@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import json
 from collections import Counter
 from collections.abc import Callable
 from pathlib import Path
 
 import pytest
 
+from narwhal.dev.target import default_template, installed
 from tools.maintenance import configuration_reference
 from tools.maintenance.configuration_reference import Page, Section, covered, render
 from tools.maintenance.configuration_reference_pages import (
@@ -98,6 +100,75 @@ def test_small_section_renders_its_fields_and_rules(small):
         "spec:demo.items",
         "spec:demo.items[].name",
     }
+
+
+def test_section_of_selected_children_keeps_the_rules_that_name_them(small):
+    first = configuration_reference.table("spec:demo/port")
+    rest = configuration_reference.table("spec:demo/mode,items")
+
+    assert [row[0] for row in first.rows] == ["`demo.port`"]
+    assert first.notes == ("`demo`: set port with mode.",)
+    assert first.lead == ""
+    assert [row[0] for row in rest.rows] == ["`demo.mode`", "`demo.items`", "`demo.items[].name`"]
+    assert rest.notes == ()
+    assert first.covered | rest.covered == configuration_reference.table("spec:demo").covered
+
+
+def test_settings_of_selected_keys_cover_the_section_between_them():
+    queue = configuration_reference.table("settings:serving/queue_capacity,queue_timeout_s")
+    whole = configuration_reference.table("settings:serving")
+
+    assert [row[:2] for row in queue.rows] == [
+        ("`serving.queueCapacity`", "`serving.queue_capacity`"),
+        ("`serving.queueTimeoutS`", "`serving.queue_timeout_s`"),
+    ]
+    assert queue.covered < whole.covered
+    assert {"spec:serving", "file:serving"} <= queue.covered
+
+
+def test_example_block_follows_the_lead(small):
+    page = Page("demo.md", "Demo", "Demo.", "Intro.", (Section("Resource", "skeleton:"),))
+
+    assert render(page).endswith(
+        "## Resource\n\n```yaml\napiVersion: narwhal-inference.com/v1alpha1\n"
+        "kind: NarwhalFleet\nmetadata:\n  name: fleet\nspec:\n"
+        "  # Kubernetes and SSH hosts\n  demo:\n```\n"
+    )
+
+
+def test_skeleton_groups_the_spec_sections_by_target():
+    lines = configuration_reference.table("skeleton:").block.splitlines()
+
+    assert lines.index("  engines:  # required") < lines.index("  # Kubernetes only")
+    assert lines.index("  # Kubernetes only") < lines.index("  routers:")
+    assert lines[-5:-1] == ["  # SSH hosts only", "  ssh:", "  # Local target only", "  local:"]
+
+
+def test_printer_column_row_holds_one_value_for_each_column():
+    head, row = configuration_reference.table("columns:").block.splitlines()[1:3]
+
+    assert head.split() == ["NAME", "SERVING", "READY", "STAGE", "ENGINES", "AGE"]
+    assert row.split() == ["fleet", "true", "True", "router-start", "2/2", "<age>"]
+
+
+def test_fleet_example_writes_the_router_keys_of_its_fields():
+    resource, written = configuration_reference.table("fleet-example:").block.split("\n\n")
+
+    assert '    queueTimeoutS: "2.0"' in resource.splitlines()
+    assert json.loads(written.removeprefix("```json").removesuffix("```")) == {
+        "model": "served-model",
+        "slo": {"ttft_s": 2.0, "tpot_s": 0.1},
+        "serving": {"queue_capacity": 64, "queue_timeout_s": 2.0},
+    }
+
+
+def test_template_example_reads_the_default_template():
+    found = configuration_reference.table("template-example:")
+
+    name = default_template()
+    count = installed()[name]["allocation"]["engine_count"]
+    assert f"template: {name}" in found.block
+    assert ("`allocation.engine_count`", f"`{count}`", "`spec.local.engineCount`") in found.rows
 
 
 def test_column_of_numbers_is_centred():

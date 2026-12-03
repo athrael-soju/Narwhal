@@ -28,6 +28,7 @@ from narwhal.deployment.pipeline.commands import STAGE_LIMITS
 from narwhal.deployment.pipeline.deploy_graph import CAPABILITIES, DEPLOY_GRAPH
 from narwhal.deployment.pipeline.graph import Fact, Rerun, StageGraph
 from narwhal.dev.graph import DIRECT_GRAPH, LAUNCHED_GRAPH
+from narwhal.diagnostics.check import cli as check_cli
 from narwhal.engines import role_switch
 from narwhal.types import RoleModel
 from tools.maintenance import product_reference_pages as text
@@ -37,12 +38,14 @@ __all__ = [
     "PAGES",
     "backend_tables",
     "contract_table",
+    "example_result",
     "main",
     "render",
     "rerun_table",
     "result_fields",
     "sample_result",
     "stage_table",
+    "target_table",
 ]
 
 DESCRIPTION = "Write the stage, engine backend and command result reference pages under docs/."
@@ -164,22 +167,42 @@ def _qualifier(graph: StageGraph, fact: Fact, rerun: Rerun) -> str:
     return ""
 
 
+def _anchor(heading: str) -> str:
+    return "#" + heading.lower().replace(" ", "-")
+
+
+def target_table() -> str:
+    """Table of the deployment targets with the runner and the section of each."""
+    rows = [
+        (text.SSH_HEADING, text.SSH_RUNNER, text.SSH_HEADING),
+        (text.KUBERNETES_HEADING, text.KUBERNETES_RUNNER, text.KUBERNETES_HEADING),
+        (text.LOCAL_DIRECT_TARGET, text.LOCAL_RUNNER, text.LOCAL_DIRECT),
+        (text.LOCAL_LAUNCHED_TARGET, text.LOCAL_RUNNER, text.LOCAL_LAUNCHED),
+    ]
+    return _table(
+        text.TARGET_HEADER,
+        [[target, runner, f"[{heading}]({_anchor(heading)})"] for target, runner, heading in rows],
+        set(),
+    )
+
+
 def _stages_body() -> list[str]:
     extra = [name for name in STAGE_LIMITS if name not in DEPLOY_GRAPH.stages]
     other = _and([f"{_code(name)} ({_number(STAGE_LIMITS[name])} s)" for name in extra])
     limits = text.SSH_LIMITS + (f" {other} have limits of their own." if extra else "")
     return [
+        target_table(),
         text.STAGE_COLUMNS,
-        "## SSH hosts",
+        f"## {text.SSH_HEADING}",
         text.SSH_TARGET,
         stage_table(DEPLOY_GRAPH, STAGE_LIMITS),
         limits,
         rerun_table(DEPLOY_GRAPH),
-        "## Kubernetes",
+        f"## {text.KUBERNETES_HEADING}",
         text.KUBERNETES_TARGET,
         stage_table(KUBERNETES_GRAPH),
         rerun_table(KUBERNETES_GRAPH),
-        "## Local fleets",
+        f"## {text.LOCAL_HEADING}",
         text.LOCAL_TARGET + _no_reuse(LAUNCHED_GRAPH, DIRECT_GRAPH),
         f"### {text.LOCAL_LAUNCHED}",
         stage_table(LAUNCHED_GRAPH),
@@ -262,6 +285,7 @@ def backend_tables(found: Sequence[EngineBackend]) -> list[str]:
         for backend in found
     ]
     return [
+        text.BACKEND_CHOICES,
         "## Capabilities",
         _table(header, capabilities, set()),
         text.BACKEND_CAPABILITIES,
@@ -382,8 +406,29 @@ def contract_table(found: Mapping[str, Contract], homes: Mapping[str, tuple[str,
     return _table(["Contract", "Schema", "Writes", "Reads", "Reference"], rows, {2, 3})
 
 
+def example_result() -> dict[str, Any]:
+    """Command result that narwhal-check prints for a fleet file that does not exist."""
+    output = io.StringIO()
+    with contextlib.redirect_stdout(output), contextlib.redirect_stderr(io.StringIO()):
+        check_cli.main(list(text.EXAMPLE_ARGUMENTS))
+    document: dict[str, Any] = json.loads(output.getvalue())
+    return document
+
+
+def _example() -> list[str]:
+    document = example_result()
+    command = " ".join([text.EXAMPLE_COMMAND, *text.EXAMPLE_ARGUMENTS])
+    return [
+        text.EXAMPLE_INTRO.format(exit_code=document["exit_code"]),
+        f"```sh\n{command}\n```",
+        f"```json\n{json.dumps(document, indent=2, sort_keys=True)}\n```",
+        text.EXAMPLE_NOTES,
+    ]
+
+
 def _command_results_body() -> list[str]:
     return [
+        *_example(),
         "## Result document",
         _result_table(result_fields(sample_result())),
         text.RESULT_RULES,

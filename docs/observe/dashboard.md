@@ -4,7 +4,7 @@ description: The variables, markers, rows and panels of the Narwhal Orchestrator
 
 # Reading the dashboard
 
-Read the Grafana dashboard that Narwhal ships, Narwhal Orchestrator, row by row. The dashboard shows the fleet status, the client traffic, role control and the engines' own metrics from one Prometheus data source.
+When latency rises, select the affected fleet and time range in Narwhal Orchestrator, compare the latency panels with the traffic, then inspect the engines that served it. [Investigate a latency rise](#investigate-a-latency-rise) walks through those steps, and the sections after it describe each row for lookup.
 
 For the metrics behind the panels, see [Traffic metrics](../reference/telemetry/traffic-metrics.md), [Role control metrics](../reference/telemetry/control-metrics.md), [Engine and runtime metrics](../reference/telemetry/engine-metrics.md) and [Deployment and process metrics](../reference/telemetry/process-metrics.md).
 
@@ -45,6 +45,14 @@ The panels carry these vertical markers:
 | **Router takeovers** | A router that claimed a new lease epoch. |
 | **Engine drains** | An engine that left placement for a drain. |
 | **Engine readmissions** | An engine that returned to placement. |
+
+## Investigate a latency rise
+
+1. Set **Fleet** to the affected fleet, and set the time range so that it starts before the rise. The headline tables count over the whole displayed range.
+2. Read **Latency** in the headline row. **TTFT %SLO** and **TPOT %SLO** show which target the 95th percentile approaches or exceeds. In the **Latency and token throughput** row, find the time at which that percentile left the SLO line.
+3. Inspect the traffic at that time. **Request outcomes** shows whether the offered rate rose and whether requests began to end as refused, rejected or expired. **Token throughput** shows whether the prompt or the output tokens per second changed with it.
+4. Find where requests waited. TTFT runs from the arrival of a request to the end of its prefill, so compare a TTFT rise with **Queue depth** and with the admission queue and prefill seat lines of **Request waiting time**. TPOT is the decode interval, so compare a TPOT rise with the decode pool in **Pool pressure**.
+5. Check the engines. The markers show an engine drain, a membership change or a router takeover at that time, and **Engine role history** shows a role change or an ejected or draining period. In the **Engines** table, read **State**, **Resident**, **Running** and **KV cache** of the engines in the loaded role.
 
 ## Read the headline row
 

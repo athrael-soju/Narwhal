@@ -4,7 +4,13 @@ description: Read the routers, the lease, the membership, the deployment stages 
 
 # Checking fleet state
 
-Check a serving fleet from the workstation: the routers and their lease, each engine's state, the stages of the deployment, and the state that each router reports on `/health` and `/ready`.
+Each view answers one question:
+
+| Question | View |
+| --- | --- |
+| Which router holds the lease, and which engines are in placement? | [`narwhal fleet status`](#check-the-routers-and-the-engines) |
+| Where did the deployment stop, and do its recorded processes still run? | [`narwhal deploy status`](#check-the-deployment) |
+| What does this router report about itself? | [`/health` and `/ready`](#read-the-state-of-a-router) of that router |
 
 For the options of each command, see [`narwhal fleet`](../reference/cli/fleet.md) and [`narwhal deploy`](../reference/cli/deploy.md). For the response fields of the routes, see [Inspection routes](../reference/http-api/inspection.md).
 

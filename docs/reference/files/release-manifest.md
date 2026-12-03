@@ -16,6 +16,32 @@ A release manifest pins the container images and the Helm chart of one Narwhal r
 
 `narwhal deploy plan` and `narwhal deploy run` read the manifest from the GitHub release of `spec.release.version` over HTTPS, or from the file that `--release-manifest` names. The download refuses a redirect to a URL that is not HTTPS. On Kubernetes, the controller reads the manifest from the chart value `releaseManifest`.
 
+## From a digest to its checks
+
+Trust in an image starts at the manifest file and ends at the image on a host. The entry of the Narwhal image has this form, with placeholders for the digests and one platform as an example:
+
+```json
+"narwhal": {
+  "reference": "ghcr.io/athrael-soju/narwhal@sha256:<digest>",
+  "digest": "sha256:<digest>",
+  "platforms": {
+    "linux/amd64": {
+      "manifest": "sha256:<platform manifest>",
+      "image_id": "sha256:<image ID>"
+    }
+  }
+}
+```
+
+| Value | Checked against | By |
+| --- | --- | --- |
+| SHA-256 of the manifest file | `spec.release.manifestSha256` of the fleet | `plan`, `run` and the controller. See [Checks](#checks). |
+| The manifest file | Its Sigstore bundle | `cosign verify-blob`. See [Signature](#signature). |
+| `reference` | The signature of the image in the registry | `cosign verify`, by hand. See [Verify the images and the chart](../../deploy/release.md#verify-the-images-and-the-chart). |
+| `digest`, or `image_id` of the host's platform | ID of the pulled image on each host, from `docker image inspect` | The `images` stage on SSH hosts. |
+
+The first two rows establish that the manifest is the one the release published. The last two tie one image to that manifest.
+
 ## Fields
 
 | Field | Required | Type | Meaning |

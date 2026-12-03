@@ -4,7 +4,18 @@ description: Fields of profiles.json, its .samples.json sidecar, first-token-cal
 
 # Profile and calibration files
 
-`narwhal-profile` writes the profile store and its sample sidecar. `narwhal-check --calibrate-first-token` writes the first-token calibration. The deployment writes the profiling limits. This page lists the fields of the four files. For what the router does with them, see [Profiles and cost models](../../concepts/profiles.md).
+Four files carry the measurements of a fleet. The router loads the fitted values. The raw samples stay beside them for refitting.
+
+| File | Holds | Written by | Read by |
+| --- | --- | --- | --- |
+| [`profiles.json`](#profilesjson) | Fitted cost model of each engine | `narwhal-profile` | The router, `narwhal-check`, `narwhal-profile` |
+| [`profiles.samples.json`](#profilessamplesjson) | Raw samples behind each fitted row | `narwhal-profile` | `narwhal-profile --refit-samples`, `--merge` and `--copy-from`, and `narwhal-check` |
+| [`first-token-calibration.json`](#first-token-calibrationjson) | First-token times of every directed engine pair | `narwhal-check --calibrate-first-token`, the `calibrate` stage | The router, `narwhal-check` |
+| [`profiling-limits.json`](#profiling-limitsjson) | Sequence limit of each engine | The `roles` stage on SSH hosts, the `discover` stage on Kubernetes | `narwhal-profile --limits` |
+
+The router never reads `profiles.samples.json`. Keep it with `profiles.json`: `--refit-samples` fits new prefill coefficients from its samples without a new sweep, and `--merge` and `--copy-from` refuse a store row that has no matching `profile` in it.
+
+This page lists the fields of the four files. For what the router does with them, see [Profiles and cost models](../../concepts/profiles.md).
 
 ## `profiles.json`
 
@@ -69,7 +80,7 @@ The cached prediction applies only inside the measured prefix and suffix ranges.
 
 ## `profiles.samples.json`
 
-The sample sidecar holds the measurements behind the store. Its path is the store path with its suffix replaced by `.samples.json`. It has no `schema` field. `narwhal-profile` refuses to merge or copy a store row that has no matching `profile` in the sidecar.
+The sample sidecar holds the measurements behind the store: the raw prefill and decode samples of each engine and the row that was fitted from them. Its path is the store path with its suffix replaced by `.samples.json`. It has no `schema` field. `narwhal-profile` refuses to merge or copy a store row that has no matching `profile` in the sidecar.
 
 A live sweep, `--refit-samples` and `--copy-from` write `method_version` 2:
 

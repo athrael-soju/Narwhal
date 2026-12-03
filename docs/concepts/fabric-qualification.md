@@ -4,7 +4,7 @@ description: Cache-equivalence groups, the KV budget of each group and the direc
 
 # Fabric qualification
 
-This page explains how a deployment decides that the network between engine hosts carries the KV handoffs of the declared workload. For the steps and the verdicts, see [Qualifying the transfer fabric](../deploy/fabric.md). For the workload fields, see [Profiling, calibration and fabric](../reference/configuration/measurement.md).
+Take two engine hosts, `h1` and `h2`. A handoff from a prefill engine on `h1` to a decode engine on `h2` crosses the fabric in one direction, and a handoff from `h2` to `h1` crosses it in the other. A deployment measures and qualifies the two directions separately, as two edges. For the steps and the verdicts, see [Qualifying the transfer fabric](../deploy/fabric.md). For the workload fields, see [Profiling, calibration and fabric](../reference/configuration/measurement.md).
 
 A prefill engine hands the KV cache of a prompt to a decode engine. When the two engines run on different hosts, the cache crosses the fabric between them, and a fabric that is too slow delays the first token of every such request. See [KV handoff](kv-handoff.md). Fabric qualification answers one question for each ordered pair of engine hosts: does the measured bitrate from the first host to the second reach the bitrate that the workload needs?
 
@@ -14,6 +14,19 @@ Four stages answer it in order:
 2. `cache-groups` groups the engines that have the same static inputs and cache geometry.
 3. `fabric-budget` computes the bitrate that each group needs.
 4. `fabric-edge` measures each directed edge and compares the rate with the budgets.
+
+## One decision
+
+The verdict for one direction follows from three values: the size of one handoff, the bitrate that the workload needs and the bitrate that the sample measured. This example uses a handoff of 1 GB from the engines on `h1` and the workload that `narwhal deploy init` writes as a starting point, with `handoffsPerS` 1, `burst` 1, `transferBudgetS` 1 and `headroom` 1.25:
+
+```text
+rate          = max(1, 1 / 1) = 1 handoff per second
+required_gbps = 8 * 1e9 * 1 * 1.25 / 1e9 = 10 Gbit/s
+```
+
+The edge `h1-to-h2` passes when its sample measures at least 10 Gbit/s. A sample of 9 Gbit/s fails `fabric-edge` for that edge, whatever the sample of `h2-to-h1` measured. The edge `h2-to-h1` has its own sample and is compared with the budget of the engines on `h2`, which differs when those engines belong to another cache-equivalence group.
+
+The sections below explain each value: [Handoff size](#handoff-size), [KV budget](#kv-budget), [Directed edges and samples](#directed-edges-and-samples) and [Verdict](#verdict).
 
 ## Handoff size
 

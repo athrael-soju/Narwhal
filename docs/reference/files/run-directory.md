@@ -4,7 +4,7 @@ description: Layout of a run directory on SSH hosts, Kubernetes and the local ta
 
 # Run directory
 
-A run directory holds the run record of one fleet and the evidence that each deployment stage wrote. This page lists its layout on each target and the files of each stage. For the fields of the record, see [Run record and deployment status](run-record.md). For the stages, see [Deployment stages](../stages.md).
+A run directory holds the run record of one fleet and the evidence that each deployment stage wrote. Find the directory of your target under [Location](#location), then follow the record to the files of a stage as in [From a failed stage to its files](#from-a-failed-stage-to-its-files). The rest of the page lists the layout on each target and the files of each stage. For the fields of the record, see [Run record and deployment status](run-record.md). For the stages, see [Deployment stages](../stages.md).
 
 ## Location
 
@@ -19,6 +19,33 @@ A run directory holds the run record of one fleet and the evidence that each dep
 When the fleet file sets no valid fleet name or namespace, the default on SSH hosts and Kubernetes is `.narwhal/runs/first-fleet`.
 
 A run directory serves one target. The runner refuses a directory that holds files but no run record, and a record of another target.
+
+## From a failed stage to its files
+
+`narwhal deploy status` reports each stage entry of `run.json`: its key, its status, the number of its latest attempt and its attempt directory. A failed entry adds its failure message and a recovery page. On an interactive terminal, the SSH target shows them as a table. Piped, the command prints one line for each entry. With the values of a test fixture, in which `preflight` failed on the router host `r1`:
+
+```text
+preflight[r1]: failed, attempt 2, <run directory>/stages/preflight/r1/attempt-2
+  budget exceeded
+  Recovery: https://athrael-soju.github.io/Narwhal/measure/preflight/#run-preflight
+```
+
+The line comes from this entry of `stages` in `run.json`, shown here with only the fields that the line uses:
+
+```json
+"preflight[r1]": {
+  "status": "failed",
+  "attempt": 2,
+  "directory": "stages/preflight/r1/attempt-2",
+  "failure": {
+    "message": "budget exceeded",
+    "recovery": "measure/preflight.md#run-preflight",
+    "context": {}
+  }
+}
+```
+
+`directory` is relative to the run directory. Open it and look for the files that the stage table of your target names for `preflight`: `host/preflight-evidence.json`, and on SSH hosts `logs/<host>.log` with the output of every command of the attempt. The `outputs` list of the entry names every file that the attempt wrote, so a file missing from it was never written. Attempt 1 keeps its files in `stages/preflight/r1/attempt-1`.
 
 ## Common layout
 

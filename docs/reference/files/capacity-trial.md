@@ -4,7 +4,14 @@ description: Fields of the narwhal.capacity-trial file and of the workload, requ
 
 # Capacity trial files
 
-A capacity trial offers a synthetic workload to a serving fleet at fixed request rates and compares each rate with latency thresholds. This page lists the fields of the trial file that `narwhal deploy run --trial` takes and of the files that the `trial` stage and `python -m narwhal.deployment.load_trial` write. For the steps, see [Running a capacity trial](../../measure/capacity-trial.md).
+A capacity trial offers a synthetic workload to a serving fleet at fixed request rates and compares each rate with latency thresholds. Two programs write its files:
+
+| Writer | Files |
+| --- | --- |
+| The load client, `python -m narwhal.deployment.load_trial`, which the `trial` stage runs once to prepare the workload and once for each rate, and which you can run on its own | `workload/` and the files inside each `rate-<rate>/` that [Files of `load_trial`](#files-of-load_trial) lists |
+| The `trial` stage of `narwhal deploy run --trial`, on SSH hosts | `trial.json`, `trial-result.json`, `prefix-caching.json`, `series.json`, `host/ring.json`, the logs, and `journal-rows.json`, `samples.json` and `reconcile.json` in each `rate-<rate>/` |
+
+Run on its own, the load client writes only its own files, to its `--out` directory. This page lists the fields of the trial file and of the files of both writers. For the steps, see [Running a capacity trial](../../measure/capacity-trial.md).
 
 ## Trial file
 
@@ -38,6 +45,39 @@ The stage refuses a trial before it offers load in these cases:
 - `checked.json` of an engine does not show `prefix_caching` as `false`.
 - `input_tokens` or `output_tokens` is outside the profiled range of an engine, or the two together exceed its `decode_max_kv_tokens`. See [Profile and calibration files](profiles.md#profile-row).
 - The profile store of the `fleet-limits` stage holds no profiles.
+
+## One rate from the trial file to its output
+
+The values are those of a test fixture. A trial file with these fields offers two rates:
+
+```json
+{
+  "schema": "narwhal.capacity-trial",
+  "schema_version": 1,
+  "input_tokens": 512,
+  "output_tokens": 64,
+  "seed": 0,
+  "requests": 100,
+  "rates_rps": [0.5, 1.0],
+  "ttft_s": 2.0,
+  "tpot_s": 0.1,
+  "attainment": 0.9
+}
+```
+
+For the rate `0.5`, the stage:
+
+1. Runs `load_trial run` with the rate and the limits of the trial file, and keeps its log in `rate-0.5.log`. Beside the options that name the router, the timeout and the workload, the command line holds:
+
+    ```text
+    --rate 0.5 --requests 100 --ttft 2 --tpot 0.1 --attainment 0.9 --max-inflight 64 --max-lag 0.05 --out <attempt directory>/rate-0.5
+    ```
+
+2. Reads `rate-0.5/summary.json`, which the client wrote. Its inputs come back as `offered` 100, `offered_rate_rps` 0.5, `offer_window_s` 200 and `required_attainment` 0.9. The measured fields, such as `attainment`, depend on the run.
+3. Adds `journal-rows.json`, `samples.json` and `reconcile.json` to `rate-0.5/`.
+4. Records the rate as a row of `rates` in `trial-result.json`: `rate_rps` 0.5, the summary fields, `passed`, `control` and `reconciled`.
+
+The stage then runs the rate `1.0` in `rate-1/`, unless the rate `0.5` failed.
 
 ## Files of the `trial` stage
 

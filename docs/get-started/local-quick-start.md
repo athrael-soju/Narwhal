@@ -4,41 +4,34 @@ description: Start four engines and a router on one machine with narwhal dev dem
 
 # Local quick start
 
-This page starts four llama.cpp engines and a router on one Linux or WSL2 machine with `narwhal dev demo`, sends one request through the router and removes the fleet. For the templates, the engine builds and the other options of a local fleet, see [Running a local fleet](../deploy/local.md).
+Start four llama.cpp engines and a router on one Linux or WSL2 machine. The demo changes the workload halfway through so you can watch engines switch between processing prompts (prefill) and generating replies (decode).
 
-## Prerequisites
+Before you begin, [install Narwhal](index.md) and check the [local fleet requirements](../deploy/local.md). Run the commands below in the Python environment where you installed Narwhal.
 
-- Complete [Get started](index.md) on the machine, and run every command on this page from that Python environment.
-- Check the machine against the requirements in [Running a local fleet](../deploy/local.md).
+## Watch the engines change roles
 
-## Start the fleet under load
-
-`demo` writes the fleet file `runs/dev/fleet.yaml`, downloads the engine build and the model that the default template pins, and starts four engines and a router. It then sends load through the router:
-
-```bash
+```sh
 narwhal dev demo
 ```
 
-The load has two phases of 30 s each with 8 requests in flight. The first phase asks for long replies, and the second sends long prompts. In a terminal, `demo` shows the live view while the load runs, and the view shows the engines change roles. For each part of the view, see [Reading the live view](../observe/live-view.md).
+The demo writes `runs/dev/fleet.yaml`, downloads the engine build and model pinned by the default template, and starts the fleet. It keeps eight requests in flight. For the first 30 seconds it asks for long replies. For the next 30 seconds it sends long prompts.
 
-`demo` then prints a JSON object with the requests that each phase sent and failed, the role switches and the final split of prefill and decode engines. It exits with status 1 when a request fails.
+In the terminal, watch the role column as the workload changes. When the demo finishes, the JSON summary gives the request and failure counts for each phase, the role switches and the final number of engines in each role. If a request fails, the command exits with status 1. For each part of the view, see [Reading the live view](../observe/live-view.md).
 
-## Send a request
+## Send your own request
 
-```bash
+```sh
 narwhal dev ask "What is the capital of France?"
 ```
 
-`ask` sends the prompt through the router and prints a JSON object with the reply, its time to first token, its output tokens per second and the engines that served its prefill and decode.
+Look for the reply and the IDs of the engines that handled prefill and decode. The same JSON response reports time to first token and output tokens per second.
 
 ## Remove the fleet
 
 !!! warning
 
-    `down --delete` deletes the run directory with its fleet file, downloads and logs. Copy the logs first when you need them.
+    Copy any logs you want to keep. This command stops the router and engines and deletes `runs/dev`, including the fleet file, downloads and logs.
 
-```bash
+```sh
 narwhal deploy down --target local --delete
 ```
-
-`down --delete` stops the router and the engines, then deletes `runs/dev`.

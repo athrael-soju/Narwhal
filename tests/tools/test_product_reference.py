@@ -31,11 +31,13 @@ from tools.maintenance import product_reference_pages as text
 from tools.maintenance.product_reference import (
     backend_tables,
     contract_table,
+    example_result,
     render,
     rerun_table,
     result_fields,
     sample_result,
     stage_table,
+    target_table,
 )
 
 GRAPHS = {
@@ -207,6 +209,18 @@ def test_every_command_result_field_has_a_description():
     assert set(result_fields(document)) == set(text.RESULT_FIELDS)
 
 
+def test_example_result_is_what_the_command_prints(capfd):
+    document = example_result()
+    assert capfd.readouterr() == ("", "")
+    assert document["command"] == text.EXAMPLE_COMMAND
+    assert document["status"] == "invalid_input"
+    assert document["exit_code"] == command_results.EXIT_CODES["invalid_input"]
+    assert [error["code"] for error in document["errors"]] == ["input_missing"]
+    page = render(text.COMMAND_RESULTS.path)
+    assert " ".join([text.EXAMPLE_COMMAND, *text.EXAMPLE_ARGUMENTS]) in page
+    assert page.index('"status": "invalid_input"') < page.index("## Result document")
+
+
 def test_every_status_has_a_meaning():
     assert list(text.STATUSES) == list(command_results.EXIT_CODES)
 
@@ -238,6 +252,21 @@ def test_stage_page_shows_every_stage_and_fact_of_each_graph(name):
         assert f"\n| `{stage}` | Once" in body, stage
     for fact in graph.facts:
         assert f"\n| `{fact}` | {graph.facts[fact].kind} |" in body, fact
+
+
+def test_stage_page_links_each_target_to_its_section():
+    page = render(text.STAGES.path)
+    table = target_table()
+    assert page.index(table) < page.index("\n## ")
+    for heading in (
+        text.SSH_HEADING,
+        text.KUBERNETES_HEADING,
+        text.LOCAL_DIRECT,
+        text.LOCAL_LAUNCHED,
+    ):
+        anchor = "#" + heading.lower().replace(" ", "-")
+        assert f"| [{heading}]({anchor}) |" in table
+        assert f"# {heading}\n" in page
 
 
 def test_stage_page_shows_every_stage_time_limit():

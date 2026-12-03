@@ -360,3 +360,14 @@
     max-width: 100%;
   }
 }
+
+.narwhal-figure {
+  margin: 1.25rem 0 1.5rem;
+}
+
+.narwhal-figure img {
+  border-radius: 0.6rem;
+  display: block;
+  margin: 0 auto;
+  width: 100%;
+}

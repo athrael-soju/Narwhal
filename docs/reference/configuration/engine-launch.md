@@ -33,6 +33,30 @@ spec:
 
 Discovery reads these inputs. A name in the form `NARWHAL_<input>` applies to every engine. A name in the form `NARWHAL_NODE_<n>_<input>` applies to engine `<n>`, counted from 1, and takes precedence.
 
+Discovery writes each input into the launch document. This input sets the context length of every engine:
+
+```yaml
+spec:
+  engines:
+    launch:
+      - name: NARWHAL_CONTEXT_LENGTH
+        value: "8192"
+```
+
+The launch entry of each engine in the generated document then holds the value as a number, among its other fields:
+
+```json
+{
+  "engines": {
+    "engine-1": {
+      "runtime": {
+        "context_length": 8192
+      }
+    }
+  }
+}
+```
+
 | Input | Default | Backends | Meaning |
 | --- | --- | --- | --- |
 | `ENGINE_BACKEND` | `vllm` | All | Engine backend: `vllm`, `sglang` or `trtllm`. Fleet-wide only. |
@@ -222,7 +246,7 @@ A TensorRT-LLM engine takes a model directory. A model file is refused.
 
 ## Launch record of one engine
 
-`narwhal deploy` writes one launch record for each engine from its entry in the document, and `narwhal-engine inspect-host` and `narwhal-engine prepare` read the record that `NARWHAL_ENGINE_LAUNCH_CONFIG` names. The record holds the fields of the launch entry and these additions:
+The launch record is output. `narwhal deploy` writes one for each engine from its entry in the document, and `narwhal-engine inspect-host` and `narwhal-engine prepare` read the record that `NARWHAL_ENGINE_LAUNCH_CONFIG` names. The record holds the fields of the launch entry and these additions:
 
 | Field | Meaning |
 | --- | --- |

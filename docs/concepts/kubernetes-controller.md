@@ -4,9 +4,21 @@ description: Reconcile passes, gate Jobs, controller fencing, fleet requests, ex
 
 # Kubernetes controller
 
-This page explains how the controller of the Kubernetes target turns a NarwhalFleet into a serving fleet: what a reconcile pass does, how the controller runs gates as Jobs, how its Lease fences its writes, and how it answers fleet requests and exports. For the steps of a deployment, see [Deploying to Kubernetes](../deploy/kubernetes.md). For the status that the controller writes, see [NarwhalFleet status](../reference/configuration/status.md).
+When a NarwhalFleet changes, the controller runs a reconcile pass on it, runs the checks of each stage that is due as gate Jobs and records the progress and the outcome in the `status` of the fleet. For the steps of a deployment, see [Deploying to Kubernetes](../deploy/kubernetes.md). For the status that the controller writes, see [NarwhalFleet status](../reference/configuration/status.md).
 
 The controller is one pod that the chart installs with `replicas: 1` and the `Recreate` strategy. It reconciles the NarwhalFleet of its own namespace by running the Kubernetes [stage graph](deployment-stages.md), the same mechanism that `narwhal deploy run` uses on the other targets. It keeps the run directory of the fleet on the state volume and reports through the `status` of the fleet.
+
+## One update through the controller
+
+An edit of `spec` on a deployed fleet passes through these steps:
+
+1. **Event.** The edit changes `metadata.generation`. The informer sees the change and queues the fleet for a pass.
+2. **Pass.** The worker checks `spec.stopped`, runs the deploy checks, prunes old run directories, creates the generated Secrets and starts the stage graph. See [Reconcile passes](#reconcile-passes).
+3. **Stages.** The stage graph compares the edited inputs with the run record on the state volume. A stage whose facts are unchanged keeps its result. A stage that the edit reruns runs again.
+4. **Gate Job.** A stage that runs creates a Job for each of its checks. The controller packs the inputs into a ConfigMap, the Job runs the check and prints the returned files to its log, and the controller verifies the files against the manifest in the log. See [Gate Jobs](#gate-jobs).
+5. **Status.** The controller writes the progress to `status` each time a stage announces work: `status.stage`, the counts in `status.stages` and the condition of the stage. After the pass it writes the outcome to the `Ready`, `Reconciling` and `Stalled` conditions, with `observedGeneration` set to the generation that the pass started from.
+
+When every stage up to `spec.until` passed, the pass ends, and the controller does nothing more until the next event. [Controller fencing](#controller-fencing) covers a controller that loses its Lease during these steps.
 
 ## Reconcile passes
 

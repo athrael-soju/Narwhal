@@ -4,7 +4,13 @@ description: Causes and recovery for a router that does not start, is not ready,
 
 # Routers and failover
 
-This page covers a router that does not start, answers `/ready` with HTTP 503, loses its lease or does not take over from a stopped primary. For how the lease and the takeover work, see [Router lease and failover](../concepts/router-failover.md). For the restart procedures, see [Recovering a router](../operate/routers.md).
+First check whether the router process still runs:
+
+- **The process exited**: `narwhal-serve` printed the cause on stderr. See [`narwhal-serve` exits before it serves](#narwhal-serve-exits-before-it-serves). A fenced router that exits with status 3 is covered in [The router is fenced](#the-router-is-fenced).
+- **The process runs and `/ready` answers HTTP 503**: Read `reason` and find it in [`/ready` answers HTTP 503](#ready-answers-http-503). The sections on the lease, fencing and the standby follow from that table. In a pair, also read which router holds the lease from `narwhal fleet status`.
+- **Both routers answer `/ready` with HTTP 200**: See [Two routers are ready](#two-routers-are-ready).
+
+For how the lease and the takeover work, see [Router lease and failover](../concepts/router-failover.md). For the restart procedures, see [Recovering a router](../operate/routers.md).
 
 Each section reads the state of a router from one of these sources:
 

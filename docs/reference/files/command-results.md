@@ -7,6 +7,35 @@ description: "The narwhal.command-result document of --format json, its statuses
 
 A command run with `--format json` prints one `narwhal.command-result` document on stdout and all other output on stderr. This page lists its fields, the status and exit code of each outcome, the action log of `narwhal fleet` and the schema version of every document that Narwhal reads and writes. For the commands that take `--format`, see the [CLI reference](../index.md).
 
+This command names a fleet file that does not exist. It prints the document below on one line, shown here indented, and exits with status 2:
+
+```sh
+narwhal-check --format json --fleet no-such-fleet.json
+```
+
+```json
+{
+  "artifacts": [],
+  "command": "narwhal-check",
+  "data": {},
+  "errors": [
+    {
+      "code": "input_missing",
+      "command": "narwhal-check",
+      "message": "[Errno 2] No such file or directory: 'no-such-fleet.json'",
+      "stage": "check"
+    }
+  ],
+  "exit_code": 2,
+  "operation": "check",
+  "schema": "narwhal.command-result",
+  "schema_version": 1,
+  "status": "invalid_input"
+}
+```
+
+`status` is the outcome and `exit_code` the process exit code that belongs to it, as in [Statuses](#statuses). `schema_version` is the version of the `command_result` contract in [Contract versions](#contract-versions). Check both before you read `data`, which each operation defines for itself.
+
 ## Result document
 
 | Field | Type | Meaning |

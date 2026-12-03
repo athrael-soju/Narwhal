@@ -4,7 +4,7 @@ description: Files and manifest fields of a narwhal.diagnostic-bundle, the sourc
 
 # Diagnostic bundle
 
-`narwhal diagnostics collect` saves router responses and run files, redacted, in a new directory with a manifest. This page lists the files of the bundle, the fields of the manifest and the redaction rules. For the steps, see [Collecting diagnostics](../../operate/diagnostics.md). For the options, see [`narwhal`](../cli/narwhal.md).
+`narwhal diagnostics collect` saves router responses and run files, redacted, in a new directory. Start with `manifest.json`: its `status` says whether every source was collected, and each row of `sources` names one source, its outcome and the file that holds its redacted copy. This page lists the files of the bundle, the fields of the manifest, the sources that the command selects and the redaction rules. For the steps, see [Collecting diagnostics](../../operate/diagnostics.md). For the options, see [`narwhal`](../cli/narwhal.md).
 
 ## Files
 
@@ -12,7 +12,7 @@ The command creates the `--out` directory with mode `0700`. The directory must n
 
 | File | Content |
 | --- | --- |
-| `manifest.json` | The `narwhal.diagnostic-bundle` document. |
+| `manifest.json` | The `narwhal.diagnostic-bundle` document. See [Manifest](#manifest). |
 | `<nnnn>-artifact.json` | Redacted copy of a source file whose name ends in `.json`. |
 | `<nnnn>-artifact.txt` | Redacted copy of any other source file. |
 | `<nnnn>-health.json`, `<nnnn>-ready.json`, `<nnnn>-state.json`, `<nnnn>-lifecycle.json` | Redacted responses of `/health`, `/ready`, `/narwhal/state` and `/narwhal/lifecycle`. |
@@ -20,38 +20,9 @@ The command creates the `--out` directory with mode `0700`. The directory must n
 
 `<nnnn>` is the four-digit index of the source in `sources` of the manifest. Files come first, in selection order, then the five router responses.
 
+Every saved file is redacted, and so are the `source`, `error` and `content_type` fields of the manifest. Redaction removes credentials always, and request and response content unless `policy.include_request_content` of the manifest is `true`. Credential files are never copied. Before you share a bundle, check that policy field, and read the saved files against the rules in [Redaction](#redaction): the rules match known secrets and credential patterns, and a secret in neither form stays in the file.
+
 The command sends each router request with the header `x-narwhal-diagnostic: true`, so a router that does not control the fleet still answers with its own documents. It follows no redirect and reads no proxy settings from the environment.
-
-## Selected files
-
-| Option | Files |
-| --- | --- |
-| `--fleet` | The fleet file. |
-| `--instance` | `instance.json`, `lifecycle.json` and `fleet.json` of the directory, then the files of the run that `lifecycle.json` names in `run`. The run must be inside the directory. |
-| `--run` | The files of the run directory in the next list. |
-| `--artifact` | The named file. |
-
-From a run directory, the command takes `fleet.json`, `profiles.json`, `teardown.json` and `router-state.json` when they exist, and the files that match these patterns:
-
-```text
-*.log  *.stdout  *.stderr  *.command.json  *.stage.json
-engine-*/*.json  engine-*/*.log  engine-*/*.stdout  engine-*/*.stderr
-verify-*/*.json  verify-*/*.log  verify-*/*.stdout  verify-*/*.stderr
-launch/run.json
-launch/stages/**/*.json  launch/stages/**/*.log  launch/stages/**/*.stdout  launch/stages/**/*.stderr
-```
-
-With `--include-request-content`, it also takes `journal.jsonl`.
-
-The command reads only regular files and follows no symbolic link in a path. It reads at most `--max-source-bytes` of each source and keeps the first bytes of a longer one.
-
-It excludes a credential file, which is a file with one of these names:
-
-- A name whose stem ends in `-secrets`
-- `.env`, a name that starts with `.env.`, or a name with the suffix `.env`, `.pem`, `.key`, `.p12` or `.pfx`
-- `id_rsa`, `id_ed25519`, `authorized_keys`, `credentials` or `credentials.json`
-
-Without `--include-request-content`, it also excludes `journal.jsonl` and `completion.json`.
 
 ## Manifest
 
@@ -101,6 +72,37 @@ Each row of `sources` holds these fields:
 | `write_error` | The bundle file could not be written. |
 
 The command exits with status 0 for a `success` bundle and 3 for a `partial` one. It exits with status 2, and writes no manifest, when an option is invalid, `--out` exists or its parent is missing, and with status 4 on another file system error.
+
+## Selected files
+
+| Option | Files |
+| --- | --- |
+| `--fleet` | The fleet file. |
+| `--instance` | `instance.json`, `lifecycle.json` and `fleet.json` of the directory, then the files of the run that `lifecycle.json` names in `run`. The run must be inside the directory. |
+| `--run` | The files of the run directory in the next list. |
+| `--artifact` | The named file. |
+
+From a run directory, the command takes `fleet.json`, `profiles.json`, `teardown.json` and `router-state.json` when they exist, and the files that match these patterns:
+
+```text
+*.log  *.stdout  *.stderr  *.command.json  *.stage.json
+engine-*/*.json  engine-*/*.log  engine-*/*.stdout  engine-*/*.stderr
+verify-*/*.json  verify-*/*.log  verify-*/*.stdout  verify-*/*.stderr
+launch/run.json
+launch/stages/**/*.json  launch/stages/**/*.log  launch/stages/**/*.stdout  launch/stages/**/*.stderr
+```
+
+With `--include-request-content`, it also takes `journal.jsonl`.
+
+The command reads only regular files and follows no symbolic link in a path. It reads at most `--max-source-bytes` of each source and keeps the first bytes of a longer one.
+
+It excludes a credential file, which is a file with one of these names:
+
+- A name whose stem ends in `-secrets`
+- `.env`, a name that starts with `.env.`, or a name with the suffix `.env`, `.pem`, `.key`, `.p12` or `.pfx`
+- `id_rsa`, `id_ed25519`, `authorized_keys`, `credentials` or `credentials.json`
+
+Without `--include-request-content`, it also excludes `journal.jsonl` and `completion.json`.
 
 ## Redaction
 

@@ -31,6 +31,26 @@ A fleet on one workstation, from a dev template that pins the model, the runtime
 
 Set `memory.engineMiB` and `memory.deviceMiB`, or `memory.engineFraction` and `memory.deviceFraction`.
 
+## What the template supplies
+
+A fleet file selects a template and sets only what differs from it. `narwhal deploy init --target local` writes this `spec` for the default template, with `templateSha256` beside `template`. The table gives some of the values that the template supplies and the fleet file field that replaces each. For every template field, see [Dev template fields](#dev-template-fields).
+
+```yaml
+spec:
+  local:
+    template: direct-ernie45-03b-v1.json
+```
+
+| Template field | Value in `direct-ernie45-03b-v1.json` | Fleet file field that replaces it |
+| --- | --- | --- |
+| `model.served_name` | `"ERNIE-4.5-0.3B"` | |
+| `allocation.engine_count` | `4` | `spec.local.engineCount` |
+| `ports.router` | `18000` | `spec.local.portBase` |
+| `ports.engine_first` | `18101` | `spec.local.portBase` plus 1 |
+| `slo.ttft_s` | `5.0` | `spec.slo.ttftS` |
+| `slo.tpot_s` | `0.5` | `spec.slo.tpotS` |
+| `serving.admission` | `"open"` | `spec.serving.admission` |
+
 ## Other sections
 
 A local fleet file takes these sections besides `spec.local`. `narwhal deploy` refuses every other section of `spec` with a message that names its replacement, where one exists.

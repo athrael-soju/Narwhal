@@ -4,7 +4,15 @@ description: Run the preflight gates with narwhal-check, save and verify directe
 
 # Running preflight and calibration
 
-Run `narwhal-check` against a fleet of running engines to check them before a router serves, to save or verify the evidence of a KV handoff across every engine pair, and to calibrate the first-token deadline. The `calibrate` and `preflight` stages of `narwhal deploy run` run the same command, so use this guide to check engines again, to recalibrate after an engine restarts, or to qualify a fleet that you run by hand.
+`narwhal-check` has three entry points. Each takes the router fleet file of a fleet of running engines:
+
+| Entry point | Adds to `--fleet` | Result | Run it again when |
+| --- | --- | --- | --- |
+| [Preflight](#run-preflight) | Nothing. Reads the profile store at `profiles.path` | One line for each check and the exit status | A router is about to start, or the fleet file, the profiles or an engine changed |
+| [Directed KV evidence](#save-directed-kv-evidence) | `--evidence-out` with a new path. Needs `engine_contract` and the attestation sidecars | The evidence file | `--verify-evidence` reports a problem: the fleet file, the profile store, the engine contract, the eligible pairs, an engine process or its attestation changed |
+| [First-token calibration](#calibrate-the-first-token-deadline) | `--calibrate-first-token`, `--input-tokens`, `--observation-timeout-s` and `--calibration-out` with a new path | The calibration file with `candidate_deadline_s` | An engine process restarts or an engine joins. `--calibration-base` measures only the groups of those engines |
+
+The `calibrate` and `preflight` stages of `narwhal deploy run` run the same command, so use this guide to check engines again, to recalibrate after an engine restarts, or to qualify a fleet that you run by hand.
 
 For every option and every gate, see [`narwhal-check`](../reference/cli/narwhal-check.md). For the files that the command writes, see [Profile and calibration files](../reference/files/profiles.md) and [Attestation and fabric evidence](../reference/files/evidence.md).
 
@@ -42,7 +50,7 @@ When an engine fails `contract`, `model` or `pace`, or its profile was measured 
 
 The last line is `all gates pass`, `all gates pass, <count> skipped` or `<count> gate(s) failed, <count> skipped`. The command exits with status 1 when a gate fails.
 
-## Choose the pairs of the consume gate
+### Choose the pairs of the consume gate
 
 By default, `consume` probes every directed pair of engines that their role pins allow, so each engine produces for and consumes from every other engine. These options change the probes:
 
@@ -68,7 +76,7 @@ narwhal-check --fleet fleet.json --evidence-out preflight-evidence.json
 
 The file records each probe with the attested identity of both engine processes before and after it, and the SHA-256 of the fleet file and of the profile store. Its `status` is `passed` only when no gate failed and none was skipped. The command exits with status 1 when a gate is skipped, when an eligible pair has no passing probe, or when the fleet file, the profile store or an engine process changed during the run.
 
-## Verify saved evidence
+### Verify saved evidence
 
 `--verify-evidence` checks a saved evidence file against the fleet as it is now. It sends no completion requests.
 

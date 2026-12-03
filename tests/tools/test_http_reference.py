@@ -129,6 +129,34 @@ def test_page_opens_with_front_matter_intro_and_route_table(page_text):
     assert page_text.endswith("## Errors\n\nEach error has a message.\n")
 
 
+def test_grouped_routes_take_a_group_column_and_a_section_before_a_route():
+    page = Page(
+        path=PAGE.path,
+        title=PAGE.title,
+        description=PAGE.description,
+        intro=PAGE.intro,
+        application="router",
+        routes=(
+            Route("GET", "/plain", "Returns nothing of note.", group="Reads"),
+            Route(
+                "POST",
+                "/widgets",
+                "Adds a widget.",
+                group="Writes",
+                before=(("Authentication", "Send a token."),),
+            ),
+        ),
+    )
+    text = render(page, document(small_app()))
+    assert (
+        "| Group | Route | Summary |\n| --- | --- | --- |\n"
+        "| Reads | `GET /plain` | |\n"
+        "| Writes | `POST /widgets` | |\n\n"
+        "## `GET /plain`\n\nReturns nothing of note.\n\n"
+        "## Authentication\n\nSend a token.\n\n## `POST /widgets`\n\nAdds a widget.\n\n"
+    ) in text
+
+
 def test_parameters_take_location_type_default_and_description(page_text):
     assert (
         "| Parameter | In | Type | Default | Description |\n| --- | --- | --- | --- | --- |\n"

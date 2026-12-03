@@ -4,20 +4,29 @@ description: The in-flight limit, saturation, the admission queue, predictive re
 
 # Admission and retries
 
-This page explains how the router decides whether to accept a completion request, how long a request can wait, and when a failed attempt runs again. For the settings, see [Serving](../reference/configuration/serving.md). For the status codes and error bodies, see [Completion routes](../reference/http-api/completions.md).
+The router checks a request in a fixed order before any engine works on it. A check can end the request, or make it wait for a seat. Once the router has sent an attempt to the engines and the attempt fails, a separate decision allows or denies a retry. For the settings, see [Serving](../reference/configuration/serving.md). For the status codes and error bodies, see [Completion routes](../reference/http-api/completions.md).
 
 ## Order of the checks
 
-A request passes these checks in order. Each one can end the request with the response in the table.
+A request passes these checks in order. Each one can end the request with the response in the table. The last column links to the steps for that response.
 
-| Check | Response | Journal `terminal` and `reason` |
-| --- | --- | --- |
-| In-flight limit at ingress | HTTP 429 `server_overloaded_error` | `rejected`, `inflight_limit` |
-| Router saturation | HTTP 429 `server_overloaded_error` | `rejected`, `saturated` |
-| Router readiness | HTTP 503 | `rejected`, `not_ready` |
-| Admission seat | HTTP 429 `server_overloaded_error` or HTTP 504 `queue_expired` | `rejected`, `inflight_limit` or `expired`, `queue_timeout` |
-| Predictive admission | HTTP 429 `server_overloaded_error` | `refused`, the cause |
-| Request deadline | HTTP 504 `request_expired` | `expired`, `deadline` |
+| Check | Response | Journal `terminal` and `reason` | Troubleshooting |
+| --- | --- | --- | --- |
+| In-flight limit at ingress | HTTP 429 `server_overloaded_error` | `rejected`, `inflight_limit` | [In-flight limit](../troubleshooting/requests.md#http-429-with-router-in-flight-limit-reached) |
+| Router saturation | HTTP 429 `server_overloaded_error` | `rejected`, `saturated` | [Saturation](../troubleshooting/requests.md#http-429-with-router-saturated) |
+| Router readiness | HTTP 503 | `rejected`, `not_ready` | [Router not ready](../troubleshooting/requests.md#http-503-with-router-is-not-ready) |
+| Admission seat | HTTP 429 `server_overloaded_error` or HTTP 504 `queue_expired` | `rejected`, `inflight_limit` or `expired`, `queue_timeout` | [In-flight limit](../troubleshooting/requests.md#http-429-with-router-in-flight-limit-reached), [HTTP 504](../troubleshooting/requests.md#http-504) |
+| Predictive admission | HTTP 429 `server_overloaded_error` | `refused`, the cause | [Projected TTFT](../troubleshooting/requests.md#http-429-with-a-projected-ttft) |
+| Request deadline | HTTP 504 `request_expired` | `expired`, `deadline` | [HTTP 504](../troubleshooting/requests.md#http-504) |
+
+## Waiting and retrying
+
+Waiting and retrying are separate, and each has its own limit:
+
+- **Waiting** happens before an attempt runs. A request waits for an admission seat in the [admission queue](#admission-queue) and then for a prefill seat, both within `serving.queue_timeout_s`. A request that waits is not a failed attempt, and the wait spends no retry credit.
+- **Retrying** happens after an attempt that the router sent to an engine has failed. The [retry conditions](#retries) and the shared [retry budget](#retry-budget) decide whether another attempt runs.
+
+A rejection or a refusal from the checks above is final for the router. No attempt was dispatched, so the router does not retry, and the client decides whether to send the request again.
 
 ## In-flight limit
 
@@ -115,4 +124,4 @@ Each failed attempt adds an entry to `attempt_failures` in the journal row of it
 
 - `admission` in `GET /narwhal/state` reports the seats in use, the limit, the queue length and the counts of rejected and refused requests. `serving` reports the attempts, the retry credits and the denied retries. `outcome_reasons` counts each reason. See [State route](../reference/http-api/state.md).
 - For the metrics of refusals, outcomes and queue waits, see [Traffic metrics](../reference/telemetry/traffic-metrics.md).
-- For the steps that follow a 429 or a 503, see [Requests and latency](../troubleshooting/requests.md).
+- For the steps that follow a 429 or a 503, see [Requests and latency](../troubleshooting/requests.md). For a failure that ended without a retry, see [Failed attempts are not retried](../troubleshooting/requests.md#failed-attempts-are-not-retried).

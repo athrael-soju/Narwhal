@@ -4,7 +4,7 @@ description: Check the signatures of a release's manifest, images and chart, pin
 
 # Verifying a release
 
-Verify the release manifest, the images and the chart of a Narwhal release before a deployment, and pin the manifest in the fleet file. The last section deploys images that you build yourself.
+Before a deployment, verify the release manifest against its signature bundle, then verify the images and the chart by the digests that the manifest names. The SHA-256 of the verified manifest is the value that the fleet file pins. To deploy images that you build yourself, see [Deploy images that you build](#deploy-images-that-you-build).
 
 For the fields of the manifest, see [Release manifest](../reference/files/release-manifest.md). For the options named here, see [`narwhal deploy`](../reference/cli/deploy.md). To move a serving fleet to a new release, see [Upgrading a fleet](../operate/upgrade.md).
 
@@ -51,6 +51,23 @@ cosign verify-blob narwhal-release-manifest.json \
 
 `narwhal deploy` runs this same check on SSH hosts. `cosign` reads the trusted root of Sigstore over HTTPS.
 
+Once the check passes, print the SHA-256 of the manifest:
+
+```bash
+sha256sum narwhal-release-manifest.json
+```
+
+A fleet pins the release with this digest and the release's version. `plan`, `run` and the Kubernetes controller compare both with the manifest that they read:
+
+```yaml
+spec:
+  release:
+    version: <version>
+    manifestSha256: <sha256 of the manifest>
+```
+
+On SSH hosts, `narwhal deploy init` writes both fields from the manifest that it reads. See [Pin the release in a fleet](#pin-the-release-in-a-fleet).
+
 ### Verify the images and the chart
 
 Read the digest of an image or of the chart from the verified manifest, then check its signature with the same two identity options. This command verifies the Narwhal image:
@@ -79,7 +96,7 @@ gh attestation verify oci://ghcr.io/athrael-soju/narwhal@sha256:<digest> --repo 
 
 ## Pin the release in a fleet
 
-A fleet pins a release in `spec.release`, with the release's `version` and the SHA-256 of the manifest file in `manifestSha256`. For the two fields, see [NarwhalFleet](../reference/configuration/narwhalfleet.md).
+A fleet pins a release in `spec.release`, with the release's `version` and, in `manifestSha256`, the SHA-256 that you printed after [verifying the manifest](#verify-the-manifest). For the two fields, see [NarwhalFleet](../reference/configuration/narwhalfleet.md).
 
 ### On SSH hosts
 

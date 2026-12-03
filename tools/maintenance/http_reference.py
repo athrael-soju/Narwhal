@@ -143,6 +143,8 @@ def render(page: Page, openapi: Document) -> str:
         parts += [f"## {heading}", text]
     rendered: dict[str, str] = {}
     for route in page.routes:
+        for heading, text in route.before:
+            parts += [f"## {heading}", text]
         parts += _route(route, openapi, rendered)
     for heading, text in page.sections:
         if RESERVED_FIELDS in text:
@@ -202,12 +204,15 @@ def main() -> int:
 def _routes(page: Page, openapi: Document) -> str:
     rows = [
         (
+            route.group,
             _code(f"{route.method} {route.path}"),
             _sentence(_operation(openapi, route).get("summary")),
         )
         for route in page.routes
     ]
-    return table(("Route", "Summary"), *rows)
+    if any(route.group for route in page.routes):
+        return table(("Group", "Route", "Summary"), *rows)
+    return table(("Route", "Summary"), *(row[1:] for row in rows))
 
 
 def _operation(openapi: Document, route: Route) -> Document:

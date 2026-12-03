@@ -26,15 +26,17 @@ from narwhal.config.serialization import document
 from narwhal.contracts import FLEET, versioned
 from narwhal.deployment.kubernetes.controller import publish, reconcile
 from narwhal.deployment.kubernetes.controller.controller import ENGINES_STOPPED
+from narwhal.deployment.kubernetes.target.deployment import LAST_STAGE
 from narwhal.deployment.pipeline.run_record import STATUSES
 from narwhal.deployment.spec import router_settings
 from narwhal.deployment.spec.fleet_resource import identity, schema, targets
 from narwhal.deployment.spec.fleet_resource.patterns import DECIMAL
-from narwhal.dev.target import installed
+from narwhal.dev.target import default_template, installed
 from narwhal.scheduling.control import SLO
 from tools.maintenance.configuration_reference_pages import (
     CONDITION_MEANINGS,
     EFFECTIVE,
+    EXAMPLE_SPEC,
     FILE_KEYS,
     FIXED_LENGTH,
     PAGES,
@@ -42,6 +44,7 @@ from tools.maintenance.configuration_reference_pages import (
     REASONS,
     SECRETS,
     SETTING_VALUES,
+    TEMPLATE_EXAMPLE,
     TEMPLATE_FIELDS,
     Page,
     Section,
@@ -57,6 +60,7 @@ SCRIPT = "tools/maintenance/configuration_reference.py"
 # A longer list of allowed values goes below the table.
 INLINE_CHOICES = 4
 STAGE = "<stage>"
+SHARED = "Kubernetes and SSH hosts"
 INT32 = 2**31 - 1
 LITERAL_WORDS = {"true", "false"}
 PROPER = ("Kubernetes", "CamelCase")
@@ -78,8 +82,8 @@ NUMBER = re.compile(r"-?\d+(\.\d+)?")
 class Table:
     """Rows of one generated table, the text around it and the fields it covers.
 
-    `lead` precedes the table. `notes` follow it as a list. `covered` names each field the
-    table documents, as namespace:path.
+    `lead` precedes the table, then `block`, a fenced example. `notes` follow the table as a
+    list. `covered` names each field the table documents, as namespace:path.
     """
 
     header: tuple[str, ...]
@@ -87,6 +91,7 @@ class Table:
     lead: str = ""
     notes: tuple[str, ...] = ()
     covered: frozenset[str] = frozenset()
+    block: str = ""
 
 
 @dataclass(frozen=True)
@@ -115,6 +120,7 @@ def render(page: Page) -> str:
         if section.table:
             found = table(section.table)
             parts += [found.lead] if found.lead and section.lead else []
+            parts += [found.block] if found.block else []
             parts += [_markdown(found)] if found.rows else []
             if found.notes:
                 parts.append("\n".join(f"- {note}" for note in found.notes))
@@ -167,6 +173,21 @@ def _numbers(column: Sequence[str]) -> bool:
 
 def _code(text: str) -> str:
     return "`" + text.replace("|", "\\|") + "`"
+
+
+def _fence(language: str, text: str) -> str:
+    return f"```{language}\n{text.rstrip()}\n```"
+
+
+def _subset(argument: str) -> tuple[str, frozenset[str]]:
+    """Section name and the children that `section/child,child` selects; none selects all."""
+    name, _, children = argument.partition("/")
+    return name, frozenset(filter(None, children.split(",")))
+
+
+def _child(path: str, root: str) -> str:
+    """Name of the child of a section that a path lies in."""
+    return path.removeprefix(root + ".").split(".")[0].removesuffix("[]")
 
 
 def _prose(text: str, literals: Sequence[str] = ()) -> str:
@@ -419,16 +440,37 @@ def _notes(entries: Sequence[Entry]) -> tuple[str, ...]:
     return tuple(dict.fromkeys(notes))
 
 
+def _root_rules(root: Entry, children: frozenset[str]) -> Entry:
+    """A section's entry with the rules that name a selected child, or every rule for no selection.
+
+    A rule that names several children goes with the first of them in the schema.
+    """
+    if not children:
+        return root
+    names = list(root.node.get("properties") or ())
+    kept = []
+    for rule in root.node.get("x-kubernetes-validations") or ():
+        named = [name for name in names if re.search(rf"\b{re.escape(name)}\b", rule["message"])]
+        if (named[0] if named else names[0]) in children:
+            kept.append(rule)
+    return Entry(root.path, {**root.node, "x-kubernetes-validations": kept}, False, root.covers)
+
+
 def _spec_table(argument: str) -> Table:
     roots = spec_fields()
+    argument, children = _subset(argument)
     names = argument.split(",")
     lead = ""
     if len(names) == 1 and roots[names[0]].get("properties"):
         node = roots[names[0]]
-        lead = _sentence(node.get("description") or "")
+        lead = "" if children else _sentence(node.get("description") or "")
         root = Entry(names[0], node, False, (names[0],))
-        rows_from = list(_entries(node, names[0]))
-        noted = [root, *rows_from]
+        rows_from = [
+            entry
+            for entry in _entries(node, names[0])
+            if not children or _child(entry.path, names[0]) in children
+        ]
+        noted = [_root_rules(root, children), *rows_from]
         covers = {f"spec:{names[0]}"}
     else:
         rows_from = []
@@ -490,7 +532,7 @@ def homes() -> dict[str, tuple[Page, ...]]:
         for section in page.sections:
             kind, _, names = section.table.partition(":")
             if kind in ("spec", "settings"):
-                for name in names.split(","):
+                for name in _subset(names)[0].split(","):
                     found.setdefault(name.split(".")[0], {})[page.path] = page
     return {name: tuple(pages.values()) for name, pages in found.items()}
 
@@ -531,7 +573,71 @@ def _columns_table(argument: str) -> Table:
         (column["name"], column["type"], _code(column["jsonPath"]))
         for column in schema.PRINTER_COLUMNS
     )
-    return Table(("Column", "Type", "Source"), rows)
+    return Table(("Column", "Type", "Source"), rows, block=_fence("text", _columns_row()))
+
+
+def _columns_row() -> str:
+    """Header and row that kubectl prints for a serving fleet of the smallest size.
+
+    The values are those the controller publishes once every stage passed. The age is a
+    placeholder, because kubectl computes it.
+    """
+    engines = schema.SCHEMA["properties"]["spec"]["properties"]["engines"]
+    count = engines["properties"]["nodes"]["minItems"]
+    values = {
+        "Serving": "true",
+        "Ready": "True",
+        "Stage": LAST_STAGE,
+        "Engines": f"{count}/{count}",
+        "Age": "<age>",
+    }
+    cells = [("NAME", identity.NAME)]
+    cells += [(column["name"].upper(), values[column["name"]]) for column in schema.PRINTER_COLUMNS]
+    widths = [max(len(head), len(value)) + 3 for head, value in cells]
+    lines = (
+        "".join(text.ljust(width) for text, width in zip(line, widths, strict=True)).rstrip()
+        for line in zip(*cells, strict=True)
+    )
+    return "\n".join(lines)
+
+
+def _skeleton(argument: str) -> Table:
+    """A NarwhalFleet with its required fields and every spec section, grouped by target."""
+    spec = schema.SCHEMA["properties"]["spec"]
+    required = set(spec.get("required") or ())
+    groups: dict[str, list[str]] = {SHARED: []}
+    for name in spec_fields():
+        if name == "local":
+            target = "Local target only"
+        else:
+            found = schema.TARGET_ONLY.get(f"spec.{name}")
+            target = {"SSH": "SSH hosts only", None: SHARED}.get(found, f"{found} only")
+        groups.setdefault(target, []).append(name)
+    lines = [
+        f"apiVersion: {identity.API_VERSION}",
+        f"kind: {identity.KIND}",
+        "metadata:",
+        f"  name: {identity.NAME}",
+        "spec:",
+    ]
+    for target, names in groups.items():
+        lines.append(f"  # {target}")
+        lines += [f"  {name}:" + ("  # required" if name in required else "") for name in names]
+    return Table((), (), block=_fence("yaml", "\n".join(lines)))
+
+
+def _fleet_example(argument: str) -> Table:
+    """Fields of a NarwhalFleet and the fleet file keys that narwhal deploy writes from them."""
+    spec = EXAMPLE_SPEC
+    written: dict[str, Any] = {"model": spec["engines"]["model"]["name"]}
+    written["slo"] = {_snake(name): float(value) for name, value in spec["slo"].items()}
+    written.update(router_settings.sections(spec))
+    resource = yaml.safe_dump({"spec": spec}, sort_keys=False).replace("'", '"')
+    return Table(
+        (),
+        (),
+        block=_fence("yaml", resource) + "\n\n" + _fence("json", json.dumps(written, indent=2)),
+    )
 
 
 def _conditions_table(argument: str) -> Table:
@@ -670,6 +776,7 @@ def _slo_rows(defaults: Mapping[str, Any]) -> Iterator[tuple[tuple[str, ...], st
 
 
 def _settings_table(argument: str) -> Table:
+    argument, keys = _subset(argument)
     defaults = file_defaults()
     sections = loading.section_keys()
     root = ".".join(router_settings.camel(part) for part in argument.split("."))
@@ -684,19 +791,20 @@ def _settings_table(argument: str) -> Table:
                 _sentence(setting.description, setting.choices),
             )
             found.append((cells, setting.field, ".".join(setting.path)))
+    done = {file.rsplit(".", 1)[-1] for *_, file in found}
+    found = [row for row in found if not keys or row[2].rsplit(".", 1)[-1] in keys]
     rows = [cells for cells, _, _ in found]
     covers = {f"file:{argument}", f"spec:{root}"}
     covers |= {f"spec:{field}" for _, field, _ in found} | {f"file:{file}" for *_, file in found}
-    done = {file.rsplit(".", 1)[-1] for *_, file in found}
     for key in sorted(sections[argument] - done):
         file = f"{argument}.{key}"
-        if file not in sections:
+        if file not in sections and (not keys or key in keys):
             entry = FILE_KEYS[file]
             default = _file_default(file, defaults)
             rows.append(("", _code(file), default, entry.values, entry.meaning))
             covers.add(f"file:{file}")
     return Table(
-        ("Field", "Router fleet file", "Default", "Values", "Meaning"),
+        ("NarwhalFleet field", "Router fleet file key", "Default", "Values", "Meaning"),
         tuple(rows),
         covered=frozenset(covers),
     )
@@ -782,6 +890,24 @@ def _template_fields_table(argument: str) -> Table:
     )
 
 
+def _template_example(argument: str) -> Table:
+    """The fleet file that names the default template, and the values that template supplies."""
+    name = default_template()
+    template: Any = installed()[name]
+    local = yaml.safe_dump({"spec": {"local": {"template": name}}}, sort_keys=False)
+    rows = []
+    for path, field in TEMPLATE_EXAMPLE:
+        value = template
+        for part in path.split("."):
+            value = value[part]
+        rows.append((_code(path), _literal(value), field))
+    return Table(
+        ("Template field", f"Value in {_code(name)}", "Fleet file field that replaces it"),
+        tuple(rows),
+        block=_fence("yaml", local),
+    )
+
+
 def _templates_table(argument: str) -> Table:
     rows = []
     for name, found in installed().items():
@@ -861,6 +987,9 @@ BUILDERS: dict[str, Callable[[str], Table]] = {
     "spec-map": _spec_map,
     "local-sections": _local_table,
     "columns": _columns_table,
+    "skeleton": _skeleton,
+    "fleet-example": _fleet_example,
+    "template-example": _template_example,
     "conditions": _conditions_table,
     "reasons": _reasons_table,
     "settings": _settings_table,

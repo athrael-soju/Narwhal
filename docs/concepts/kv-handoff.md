@@ -4,7 +4,7 @@ description: The prefill and decode legs of a request, the KV connector of each 
 
 # KV handoff
 
-This page explains how the KV cache of a request passes from the prefill engine to the decode engine, and what differs between the connectors. For the connectors that each backend supports, see [Engine backends](../reference/backends.md).
+The prefill leg of a request produces the KV cache of the prompt on the prefill engine. The decode leg needs that cache on the decode engine before it can generate the first token. The KV connector of the fleet decides how the cache passes between the two engines and how long the handoff may take. For the connectors that each backend supports, see [Engine backends](../reference/backends.md).
 
 ## Two legs
 
@@ -48,6 +48,15 @@ A llama.cpp server holds each prompt in a numbered slot. The router runs the han
 A request waits for a slot when an engine has none free. Both engines must read the same directory for slot files.
 
 ## Handoff bound
+
+Two time limits apply between the end of prefill and the first token. They measure different spans:
+
+| Limit | Span | Set by | When it is missed |
+| --- | --- | --- | --- |
+| Handoff bound | From the end of the prefill leg to the dispatch of the decode leg | The KV lease of the prefill engine | The attempt fails as an expired handoff. A request with no attempt left answers HTTP 504 with `handoff_expired`. |
+| [First token limit](#first-token-limit) | From the decode call to the first token, with the KV transfer | `engine.first_token_timeout_s` | The decode leg fails, and the failure counts against the decode engine. |
+
+The handoff bound covers the time a request waits for a decode seat. The first token limit covers the transfer and the decode engine's work once the request has a seat.
 
 With a sequential connector, the prefill engine keeps the KV cache of a request for a limited time. The router reads that time, the KV lease, from the attested launch settings of each engine:
 

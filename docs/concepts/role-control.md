@@ -4,13 +4,19 @@ description: Demand estimates, split scores, the rules that admit a role change,
 
 # Role control
 
-This page explains how the role controller estimates demand, scores engine splits and moves engines between prefill and decode. For the settings and their defaults, see [SLO and role control](../reference/configuration/role-control.md).
+The role controller changes how many engines serve prefill and how many serve decode as the workload changes. It moves one engine at a time. A fleet of four engines with two in each role can keep that split, move to three prefill engines and one decode engine, or move to one prefill engine and three decode engines. For the settings and their defaults, see [SLO and role control](../reference/configuration/role-control.md).
 
 Setting names on this page use the spelling of the router fleet file, such as `controller.reactive.step_s`. The reference gives the NarwhalFleet spelling of each.
 
 ## Roles and splits
 
-Narwhal splits its engines between two roles. Prefill engines process incoming prompts, and decode engines generate the output tokens. A split is the number of engines in each role. The role controller moves one engine at a time, so each evaluation compares the current split with the two splits that differ from it by one engine.
+Narwhal splits its engines between two roles. Prefill engines process incoming prompts, and decode engines generate the output tokens. A split is the number of engines in each role. The role controller moves one engine at a time, so each evaluation compares the current split with the adjacent splits, the two that differ from it by one engine. Every split keeps at least one engine in each role, so a fleet of four at three prefill and one decode has one adjacent split, two and two.
+
+An evaluation ends in one of three ways:
+
+- It moves one engine to an adjacent split with a better [score](#split-score).
+- It holds the current split. The demand is too thin to act on, no adjacent split passes the [rules that admit a move](#rules-that-admit-a-move), or the same move has not yet been proposed in enough evaluations in a row. The decision records `held` with the reason.
+- It admits a move that a [guard](#guards-on-the-move) blocks, such as the cooldown, the dwell time or a pin. The decision records `blocked`.
 
 The backend decides how a role changes:
 
@@ -64,6 +70,16 @@ objective  = max(ttft_ratio, tpot_ratio, decode_wait_ratio)
 The work that is already on the engines sets a lower bound on each ratio. The TTFT ratio is at least the resident and queued prefill seconds divided by `prefill_engines * slo.ttft_s`. The TPOT ratio is at least the ratio that the decode profile predicts for the resident tokens on each decode engine. Both are also at least the observed load of the role, scaled to the engine count of the split.
 
 When the decode profiles do not cover the work that a split would put on each decode engine, the TPOT ratio of that split is infinite.
+
+For example, take four engines at two prefill and two decode, `controller.reactive.utilization` at its default of 0.8, a prefill work of 0.3 engines and a decode work of 2.0 engines. The example leaves out the lower bounds and the decode wait ratio:
+
+| Split (prefill:decode) | TTFT ratio | TPOT ratio | Objective |
+| --- | --- | --- | --- |
+| 2:2, current | 0.3 / (2 * 0.8) = 0.19 | 2.0 / (2 * 0.8) = 1.25 | 1.25 |
+| 1:3 | 0.3 / (1 * 0.8) = 0.38 | 2.0 / (3 * 0.8) = 0.83 | 0.83 |
+| 3:1 | 0.3 / (3 * 0.8) = 0.13 | 2.0 / (1 * 0.8) = 2.50 | 2.50 |
+
+Decode uses more than its target at the current split. The split 1:3 lowers the objective by 0.42, and 3:1 raises it. The controller proposes a move of one prefill engine to decode, which the rules below must still admit.
 
 ## Rules that admit a move
 

@@ -5,7 +5,15 @@ description: "The 12 subcommands of narwhal-engine and every option, with types 
 
 # `narwhal-engine`
 
-`narwhal-engine` inspects an engine host, writes and checks the launch directory of an engine, and starts, probes and stops engines, with 12 subcommands. This page is the option reference. To bring up engines by hand, see [Running a router over existing engines](../../deploy/manual.md).
+`narwhal-engine` prepares, checks and starts the engines of one host, with 12 subcommands:
+
+| Task | Subcommands |
+| --- | --- |
+| Inspect a host | [`inspect-host`](#narwhal-engine-inspect-host) |
+| Prepare a launch | [`prepare`](#narwhal-engine-prepare), [`check`](#narwhal-engine-check), [`measure-cache`](#narwhal-engine-measure-cache), [`model-dimensions`](#narwhal-engine-model-dimensions) |
+| Manage a running engine | [`start`](#narwhal-engine-start), [`start-shared`](#narwhal-engine-start-shared), [`start-native`](#narwhal-engine-start-native), [`logs`](#narwhal-engine-logs), [`probe`](#narwhal-engine-probe), [`capture-cache`](#narwhal-engine-capture-cache), [`stop-native`](#narwhal-engine-stop-native) |
+
+To bring up engines by hand, see [Running a router over existing engines](../../deploy/manual.md).
 
 ## Options
 

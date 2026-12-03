@@ -4,7 +4,7 @@ description: Move a fleet on SSH hosts or on Kubernetes to a new release, upgrad
 
 # Upgrading a fleet
 
-Move a serving fleet to a new Narwhal release: pin the release in the fleet file and run the deployment again. On Kubernetes, upgrade the CRD and the chart first.
+On SSH hosts, pin the new release in the fleet file and run the deployment again. On Kubernetes, apply the CRD of the new release, then upgrade the chart, then update the fleet.
 
 For how to verify a release and read its manifest digest, see [Verifying a release](../deploy/release.md). For the chart values, see [Helm chart installation](../deploy/helm-chart.md).
 
@@ -65,9 +65,15 @@ Every stage shows `passed`, and `narwhal fleet status` prints `Every engine matc
 
 ## Upgrade a fleet on Kubernetes
 
-### Apply the CRD of the new release
+Upgrade in this order:
 
-Helm installs the CRD of the chart once and never upgrades it. Apply the CRD of the new release before the chart:
+1. [Apply the CRD of the new release](#apply-the-crd-of-the-new-release).
+2. [Upgrade the chart](#upgrade-the-chart).
+3. [Pin the release in the NarwhalFleet](#pin-the-release-in-the-narwhalfleet) and apply the fleet.
+
+Helm installs the CRD of the chart once and never upgrades it, so the chart upgrade does not replace the first step. Until the installed CRD matches the schema of the new controller, the fleet is `Stalled` with the reason `SchemaStale`.
+
+### Apply the CRD of the new release
 
 ```bash
 helm show crds oci://ghcr.io/athrael-soju/charts/narwhal --version <version> \
@@ -90,8 +96,6 @@ helm upgrade narwhal oci://ghcr.io/athrael-soju/charts/narwhal --version <versio
 `--reuse-values` keeps the image digests of the old release. An upgrade with neither flag drops the settings of the installation.
 
 A fleet that pins `spec.release` needs the release manifest in the chart. Add `--set-file releaseManifest=narwhal-release-manifest.json` with the manifest of the new release.
-
-Until the installed CRD matches the schema of the new controller, the fleet is `Stalled` with the reason `SchemaStale`.
 
 ### Pin the release in the NarwhalFleet
 

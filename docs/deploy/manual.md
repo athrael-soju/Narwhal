@@ -4,16 +4,16 @@ description: Write a router fleet file for engines that already run, attest and 
 
 # Running a router over existing engines
 
-Start a router with `narwhal-serve` over engines that your own automation runs, without `narwhal deploy`. You write the router fleet file, start an attestation sidecar beside each engine, measure the profiles, run preflight and start the router.
+In this setup you start the engines and their attestation sidecars, and you supply the router fleet file. Narwhal then profiles the engines, runs preflight and starts the router with `narwhal-serve`, each from a command that you run. `narwhal deploy` takes no part.
 
 `narwhal deploy` runs these same commands as stages. To let it run them, see [Deploying to SSH hosts](ssh.md) or [Deploying to Kubernetes](kubernetes.md). For every key of the fleet file, see [Router fleet file](../reference/configuration/router-fleet-file.md).
 
 ## Prerequisites
 
-- Complete [Get started](../get-started/index.md) on the router host and on each engine host.
-- Run every engine with the same model and the same engine build, so that every sidecar reports the same engine contract. For what each backend supports, see [Engine backends](../reference/backends.md).
-- Make the HTTP port of every engine, and the port of its attestation sidecar, reachable from the router host.
-- Keep client traffic away from the engines until the router serves. Profiling and preflight need idle engines.
+- **Engines**: Start every engine with the same model and the same engine build, so that every sidecar reports the same engine contract. For what each backend supports, see [Engine backends](../reference/backends.md). Keep client traffic away from the engines until the router serves. Profiling and preflight need idle engines.
+- **Attestation sidecars**: Complete [Get started](../get-started/index.md) on each engine host, which installs `narwhal-attest`. You start one sidecar beside each engine in [Attest the engines](#attest-the-engines).
+- **Router fleet file**: Complete [Get started](../get-started/index.md) on the router host. You write the file there in [Write the router fleet file](#write-the-router-fleet-file).
+- **Network**: Make the HTTP port of every engine, and the port of its attestation sidecar, reachable from the router host.
 
 ## Write the router fleet file
 

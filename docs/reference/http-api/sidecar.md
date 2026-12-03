@@ -7,17 +7,17 @@ description: "The attestation, process, residency, HCA, evidence, metrics and he
 
 `narwhal-attest` serves the attestation of one engine process to the router. It listens on `127.0.0.1:8010` unless `--host` and `--port` say otherwise. For how the router uses it, see [Engine attestation](../../concepts/attestation.md). For the options, see [`narwhal-attest`](../cli/narwhal-attest.md).
 
-| Route | Summary |
-| --- | --- |
-| `GET /health` | |
-| `GET /metrics` | The restart counts of this sidecar and its engine pod. |
-| `GET /v1/attestation` | |
-| `GET /v1/engine-metrics` | The engine's metrics, read with its key. |
-| `GET /v1/hca` | |
-| `GET /v1/pod-evidence` | |
-| `GET /v1/process` | |
-| `GET /v1/residency` | |
-| `GET /v1/residency/events` | |
+| Group | Route | Summary |
+| --- | --- | --- |
+| Process identity | `GET /health` | |
+| Process identity | `GET /v1/attestation` | |
+| Process identity | `GET /v1/process` | |
+| Process identity | `GET /v1/pod-evidence` | |
+| Cache observations | `GET /v1/residency` | |
+| Cache observations | `GET /v1/residency/events` | |
+| HCA counter | `GET /v1/hca` | |
+| Metrics | `GET /metrics` | The restart counts of this sidecar and its engine pod. |
+| Metrics | `GET /v1/engine-metrics` | The engine's metrics, read with its key. |
 
 ## Engine identity
 
@@ -25,16 +25,16 @@ The sidecar binds to the engine process that it reads when it starts. `/health`,
 
 ## `GET /health`
 
-Returns `{"status": "ok"}` while the engine process is the bound one.
+Returns `{"status": "ok"}` while the engine process is the bound one. On the engine host, with the default address:
+
+```bash
+curl -s http://127.0.0.1:8010/health
+```
 
 | Outcome | Status |
 | --- | :---: |
 | The engine is the bound process | 200 |
 | The engine process changed, or the sidecar cannot read the engine identity | 503 |
-
-## `GET /metrics`
-
-Returns the restart counts of the sidecar container and, with `--pod`, of each container of the engine pod, in Prometheus text format. For the metrics, see [Deployment and process metrics](../telemetry/process-metrics.md).
 
 ## `GET /v1/attestation`
 
@@ -45,35 +45,14 @@ Returns the [attestation document](../files/evidence.md#attestation-document) bo
 | The engine is the bound process | 200 |
 | The engine process changed, or the sidecar cannot read the engine identity | 503 |
 
-## `GET /v1/engine-metrics`
+## `GET /v1/process`
 
-Returns the metrics of the engine, read from the engine with its API key when the backend needs the key. Prometheus scrapes this route when the router lists it in `/narwhal/targets`.
-
-| Outcome | Status |
-| --- | :---: |
-| The engine answered its metrics | 200 |
-| The engine is unreachable or answered another status | 503 |
-
-## `GET /v1/hca`
-
-Returns the transmit counter of the HCA port that the engine sends KV through, named by `--hca`.
-
-| Field | Type | Description |
-| --- | --- | --- |
-| `device` | string | HCA device. |
-| `port` | integer | Port of the device. |
-| `boot_id` | string | Boot ID of the host. |
-| `host` | string | Host of the engine, from `--hca-host`. Absent without it. |
-| `port_xmit_data` | integer or null | `port_xmit_data` counter of the port. `null` when it cannot be read. |
-| `counter_error` | string | Why the counter cannot be read. Absent otherwise. |
-| `counter_missing` | boolean | `true` when the port exists without its counter file. Absent otherwise. |
+Returns `{"process_start_time_seconds": <float>}`, the start time of the engine process. The sidecar serves the route when it runs with `--engine-container`, `--engine-pid` or `--engine-pod-container`.
 
 | Outcome | Status |
 | --- | :---: |
-| The port was read | 200 |
-| The sidecar runs without `--hca` | 404 |
-| The engine process changed, or the sidecar cannot read the engine identity | 503 |
-| The port or the boot ID cannot be read | 503 |
+| The start time was read | 200 |
+| The engine process cannot be read | 503 |
 
 ## `GET /v1/pod-evidence`
 
@@ -84,15 +63,6 @@ Returns the pod evidence of a Kubernetes engine pod. The sidecar serves the rout
 | The evidence was read | 200 |
 | The request does not carry the engine API key | 401 |
 | The evidence cannot be read | 503 |
-
-## `GET /v1/process`
-
-Returns `{"process_start_time_seconds": <float>}`, the start time of the engine process. The sidecar serves the route when it runs with `--engine-container`, `--engine-pid` or `--engine-pod-container`.
-
-| Outcome | Status |
-| --- | :---: |
-| The start time was read | 200 |
-| The engine process cannot be read | 503 |
 
 ## `GET /v1/residency`
 
@@ -129,3 +99,37 @@ Returns the cache changes after the sequence number `after`, with `epoch`, `sequ
 | The sidecar no longer holds the changes after `after`: read `/v1/residency` again | 410 |
 | `after` is missing or not an integer | 422 |
 | The engine process changed, or the sidecar cannot read the engine identity | 503 |
+
+## `GET /v1/hca`
+
+Returns the transmit counter of the HCA port that the engine sends KV through, named by `--hca`.
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `device` | string | HCA device. |
+| `port` | integer | Port of the device. |
+| `boot_id` | string | Boot ID of the host. |
+| `host` | string | Host of the engine, from `--hca-host`. Absent without it. |
+| `port_xmit_data` | integer or null | `port_xmit_data` counter of the port. `null` when it cannot be read. |
+| `counter_error` | string | Why the counter cannot be read. Absent otherwise. |
+| `counter_missing` | boolean | `true` when the port exists without its counter file. Absent otherwise. |
+
+| Outcome | Status |
+| --- | :---: |
+| The port was read | 200 |
+| The sidecar runs without `--hca` | 404 |
+| The engine process changed, or the sidecar cannot read the engine identity | 503 |
+| The port or the boot ID cannot be read | 503 |
+
+## `GET /metrics`
+
+Returns the restart counts of the sidecar container and, with `--pod`, of each container of the engine pod, in Prometheus text format. For the metrics, see [Deployment and process metrics](../telemetry/process-metrics.md).
+
+## `GET /v1/engine-metrics`
+
+Returns the metrics of the engine, read from the engine with its API key when the backend needs the key. Prometheus scrapes this route when the router lists it in `/narwhal/targets`.
+
+| Outcome | Status |
+| --- | :---: |
+| The engine answered its metrics | 200 |
+| The engine is unreachable or answered another status | 503 |

@@ -34,7 +34,7 @@ Add any of these options to change the fleet:
 | --- | --- |
 | `--name NAME` | Names the fleet and its run directory. The default is `first-fleet`. |
 | `--jump DESTINATION` | Reaches the hosts through a jump host. |
-| `--router-pair` | Adds a standby router, HAProxy and the lease witness. See [Add a router pair](#add-a-router-pair). |
+| `--router-pair` | Adds a standby router, HAProxy and the lease witness. Optional. See [Add a router pair](#add-a-router-pair). |
 | `--engine-key` | Generates an engine API key in the secrets file. Without it, the engines run without an API key. |
 | `--gpus-per-engine N` | Gives each engine `N` GPUs and places as many engines on a host as its GPUs hold. |
 | `--interface NAME` | Names the network interface that every host serves on. The default is the interface of the default route. |
@@ -70,6 +70,8 @@ narwhal deploy init \
   --model /srv/models/served-model
 ```
 
+The fleet file names one router, on the host of the first engine. For a standby router, use the command in [Add a router pair](#add-a-router-pair) instead.
+
 `init` prints the hosts with their GPUs, the engine layout and transport, the model and its context length, the engine image, the router URL, the release and the secrets it wrote. Its last lines name the `narwhal deploy plan` command to run next.
 
 Each field of the fleet file has a comment above it that names the source of its value. `init` leaves `slo.ttftS` and `slo.tpotS` unset, and the `fleet-limits` stage derives both from the measured fleet. Edit the file to change a value, and see [NarwhalFleet](../reference/configuration/narwhalfleet.md) for the fields.
@@ -86,7 +88,9 @@ For a host that logs in with a password, add the password to the file by hand. F
 
 ## Add a router pair
 
-With `--router-pair`, `init` writes three more sections to the fleet file. The option needs three hosts or more.
+Skip to [Deploy the fleet](#deploy-the-fleet) to serve through one router.
+
+For a standby router, run `init` with `--router-pair` in place of the command in [Run init](#run-init). `init` then writes three more sections to the fleet file. The option needs three hosts or more.
 
 | Section | Process | Host that `init` chooses |
 | --- | --- | --- |
@@ -94,7 +98,7 @@ With `--router-pair`, `init` writes three more sections to the fleet file. The o
 | `spec.ssh.loadBalancer` | HAProxy, which clients send requests to | A host without a GPU when the fleet has one, and otherwise a host that runs neither router |
 | `spec.ssh.lease.witnessHost` | `narwhal-witness`, which grants the lease of the pair | The load balancer host |
 
-This command adds a third host for HAProxy and the witness:
+This command writes the fleet file for a router pair, with a third host for HAProxy and the witness:
 
 ```bash
 narwhal deploy init \

@@ -4,7 +4,19 @@ description: Causes and recovery for completion requests that return HTTP 429, 5
 
 # Requests and latency
 
-This page covers completion requests that the router refuses, rejects, expires or fails, and requests that complete outside the SLO. For how the router admits, queues and retries a request, see [Admission and retries](../concepts/admission.md). For every status code and error type, see [Completion routes](../reference/http-api/completions.md).
+Start with the HTTP status and `error.type` of the response, and keep its `x-request-id` header to find the request in the journal. For failures across the fleet, read the outcome counters and their reason labels.
+
+| Status | `error.type` | Section |
+| :---: | --- | --- |
+| 429 | `server_overloaded_error` | By `error.message`: [a projected TTFT or decode check](#http-429-with-a-projected-ttft), [`router in-flight limit reached`](#http-429-with-router-in-flight-limit-reached) or [`router saturated`](#http-429-with-router-saturated) |
+| 503 | `not_ready`, `standby` | [HTTP 503 with `Router is not ready`](#http-503-with-router-is-not-ready) |
+| 503 | `backend_unavailable`, `no_schedulable_engines` | [HTTP 503 with `No engines are available` or `Engine capacity is unavailable`](#http-503-with-no-engines-are-available-or-engine-capacity-is-unavailable) |
+| 504 | `request_expired`, `queue_expired`, `expired`, `handoff_expired`, `prefill`, `decode` | [HTTP 504](#http-504) |
+| 502 | `admission`, `prefill`, `decode` | [HTTP 502](#http-502) |
+| 400, 404 | `invalid_request_error` | [HTTP 400, 404 or 413](#http-400-404-or-413) |
+| 413 | `request_too_large` | [HTTP 400, 404 or 413](#http-400-404-or-413) |
+
+For how the router admits, queues and retries a request, see [Admission and retries](../concepts/admission.md). For every status code and error type, see [Completion routes](../reference/http-api/completions.md#errors).
 
 The router reports each outcome in three places:
 

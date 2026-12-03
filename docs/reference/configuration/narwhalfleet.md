@@ -9,6 +9,43 @@ A NarwhalFleet holds the inputs of one fleet: its engines, its routers and the s
 
 ## Resource
 
+A fleet holds these fields. Each comment starts the sections of the targets it names:
+
+```yaml
+apiVersion: narwhal-inference.com/v1alpha1
+kind: NarwhalFleet
+metadata:
+  name: fleet
+spec:
+  # Kubernetes and SSH hosts
+  release:
+  images:
+  engines:  # required
+  slo:
+  firstTokenMarginS:
+  controller:
+  serving:
+  recovery:
+  profiling:
+  calibration:
+  fabric:
+  timeouts:
+  reuseFrom:
+  # Kubernetes only
+  routers:
+  controlTokenSecret:
+  haproxy:
+  until:
+  stopped:
+  retainRuns:
+  # SSH hosts only
+  ssh:
+  # Local target only
+  local:
+```
+
+A local fleet file holds `local` in place of `engines`, and of the other sections only those that [Local target and dev templates](local.md#other-sections) lists.
+
 | Field | Values | Meaning |
 | --- | --- | --- |
 | `apiVersion` | `narwhal-inference.com/v1alpha1` | The resource's API version. |

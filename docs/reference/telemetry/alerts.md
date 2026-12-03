@@ -5,27 +5,29 @@ description: "Every shipped Prometheus alert rule: expression, duration, severit
 
 # Alert rules
 
-The monitoring stack and the Helm chart load the same Prometheus alert rules. This page lists each rule with its expression, the time its condition must hold, its severity and its meaning. For sending the alerts to an Alertmanager, see [Setting up monitoring](../../observe/monitoring.md).
+`NarwhalWatchdog` fires all the time by design. Route it to a dead man's switch: when the receiver stops getting it, Prometheus or its host is down, and no other Narwhal alert can fire. Check that the watchdog arrives before reading silence from the other rules as a healthy fleet. Every other rule fires on a fault.
 
-| Alert | Severity | For | Summary |
-| --- | --- | --- | --- |
-| `NarwhalWatchdog` | `watchdog` | | Prometheus evaluates the Narwhal alerts for this fleet. |
-| `NarwhalEngineDown` | `page` | 30s | Engine {{ $labels.iid }} stopped answering its scrape. |
-| `NarwhalHostDown` | `page` | 1m | The engine host of sidecar {{ $labels.instance }} stopped reporting. |
-| `NarwhalEngineNodeNotReady` | `page` | 1m | Engine {{ $labels.iid }} is on Kubernetes node {{ $labels.node }}, which is not Ready. |
-| `NarwhalEngineEjected` | `page` | 1m | The breaker is holding {{ $value }} engine(s) out of scheduling. |
-| `NarwhalRouterDown` | `page` | 2m | Router {{ $labels.instance }} stopped answering its scrape, and no router is active. |
-| `NarwhalStandbyRouterDown` | `warn` | 2m | Router {{ $labels.instance }} stopped answering its scrape while another router is active. |
-| `NarwhalNoRouterReady` | `page` | 1m | No router of the fleet admits traffic. |
-| `NarwhalMultipleRoutersReady` | `page` | 30s | {{ $value }} routers admit traffic at once. |
-| `NarwhalErrorBurst` | `warn` | 5m | Requests failing at {{ $value \| printf "%.2f" }}/s over 5m. |
-| `NarwhalRejectedRising` | `warn` | 5m | The router rejected {{ $value \| humanizePercentage }} of offered requests over 5m. |
-| `NarwhalExpiredRising` | `warn` | 5m | Deadlines expired {{ $value \| humanizePercentage }} of offered requests over 5m. |
-| `NarwhalRetryDeniedRising` | `warn` | 5m | The retry quota denied retries for {{ $value \| humanizePercentage }} of offered requests over 5m. |
-| `NarwhalUnservedRising` | `warn` | 10m | Request placement exceeds the configured SLO. |
-| `NarwhalPoolStarved` | `warn` | 2m | A pool contains fewer than one engine. |
-| `NarwhalPrefillBelowFloor` | `warn` | 1m | Live prefill capacity is below min_prefill. |
-| `NarwhalDecodeBelowFloor` | `warn` | 1m | Live decode capacity is below min_decode. |
+The monitoring stack and the Helm chart load the same rules. The table groups them by what failed, and a section for each rule gives its meaning and its expression. For sending the alerts to an Alertmanager, see [Setting up monitoring](../../observe/monitoring.md).
+
+| What failed | Alert | Severity | For | Summary |
+| --- | --- | --- | --- | --- |
+| Alerting | `NarwhalWatchdog` | `watchdog` | | Prometheus evaluates the Narwhal alerts for this fleet. |
+| Engines | `NarwhalEngineDown` | `page` | 30s | Engine {{ $labels.iid }} stopped answering its scrape. |
+| Engines | `NarwhalHostDown` | `page` | 1m | The engine host of sidecar {{ $labels.instance }} stopped reporting. |
+| Engines | `NarwhalEngineNodeNotReady` | `page` | 1m | Engine {{ $labels.iid }} is on Kubernetes node {{ $labels.node }}, which is not Ready. |
+| Engines | `NarwhalEngineEjected` | `page` | 1m | The breaker is holding {{ $value }} engine(s) out of scheduling. |
+| Routers | `NarwhalRouterDown` | `page` | 2m | Router {{ $labels.instance }} stopped answering its scrape, and no router is active. |
+| Routers | `NarwhalStandbyRouterDown` | `warn` | 2m | Router {{ $labels.instance }} stopped answering its scrape while another router is active. |
+| Routers | `NarwhalNoRouterReady` | `page` | 1m | No router of the fleet admits traffic. |
+| Routers | `NarwhalMultipleRoutersReady` | `page` | 30s | {{ $value }} routers admit traffic at once. |
+| Requests | `NarwhalErrorBurst` | `warn` | 5m | Requests failing at {{ $value \| printf "%.2f" }}/s over 5m. |
+| Requests | `NarwhalRejectedRising` | `warn` | 5m | The router rejected {{ $value \| humanizePercentage }} of offered requests over 5m. |
+| Requests | `NarwhalExpiredRising` | `warn` | 5m | Deadlines expired {{ $value \| humanizePercentage }} of offered requests over 5m. |
+| Requests | `NarwhalRetryDeniedRising` | `warn` | 5m | The retry quota denied retries for {{ $value \| humanizePercentage }} of offered requests over 5m. |
+| Requests | `NarwhalUnservedRising` | `warn` | 10m | Request placement exceeds the configured SLO. |
+| Pools | `NarwhalPoolStarved` | `warn` | 2m | A pool contains fewer than one engine. |
+| Pools | `NarwhalPrefillBelowFloor` | `warn` | 1m | Live prefill capacity is below min_prefill. |
+| Pools | `NarwhalDecodeBelowFloor` | `warn` | 1m | Live decode capacity is below min_decode. |
 
 A rule without a duration fires on the first evaluation that matches.
 

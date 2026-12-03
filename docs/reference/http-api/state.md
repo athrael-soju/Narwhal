@@ -11,6 +11,16 @@ description: "Every field of the narwhal.state document that GET /narwhal/state 
 | --- | --- |
 | `GET /narwhal/state` | The live scheduler picture. |
 
+## Common lookups
+
+| Question | Fields |
+| --- | --- |
+| Does this router hold the lease, and at which epoch? | [`ha`](#ha): `role`, `epoch` and `holder`. `blocked` holds the lease or takeover problem of the router, and is empty without one. |
+| Is an engine eligible for placement? | `accepts_new` of the engine in [`lifecycle.engines.*`](#lifecycleengines). |
+| Why is an engine out of placement? | `ejected`, `quarantined` and `draining` list the engines. [`holds`](#holds) and [`breaker`](#breaker) hold the detail of a quarantine or an ejection, and `state` in [`lifecycle.engines.*`](#lifecycleengines) that of a drain. |
+| Which role does each engine have? | [`pools`](#pools): the engines of the prefill pool and of the decode pool. |
+| What did the role controller decide last? | [`control.last_decision`](#controllast_decision): the proposed split in `prefill` and `decode`, with `by`, `reason`, `result` and `applied`. |
+
 ## `GET /narwhal/state`
 
 Returns the state document of the router. The route needs no control token.

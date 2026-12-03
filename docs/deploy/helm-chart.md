@@ -1,10 +1,10 @@
 ---
-description: Cluster requirements, the objects the narwhal chart installs, the install and upgrade commands and the model volume policy.
+description: Cluster requirements, the install and upgrade commands, the model volume policy and the objects the narwhal chart installs.
 ---
 
 # Helm chart installation
 
-This page installs the `narwhal` Helm chart in one namespace of a Kubernetes cluster. The chart runs the fleet controller, which builds a fleet from the namespace's NarwhalFleet resource.
+Install the `narwhal` Helm chart in the namespace that will hold the NarwhalFleet resource. The chart runs the fleet controller there, and the controller builds the fleet in the same namespace. Each namespace takes one release and one fleet, and runs nothing else.
 
 To deploy a fleet after the installation, see [Deploying to Kubernetes](kubernetes.md). For every chart value, see [Helm chart values](../reference/configuration/helm-values.md).
 
@@ -23,23 +23,6 @@ To deploy a fleet after the installation, see [Deploying to Kubernetes](kubernet
 | Pod Security | The `privileged` level in the namespace |
 
 The engine pods run on the host network and add the `IPC_LOCK` capability, which the Pod Security `baseline` level refuses. The chart's admission policy enforces the `baseline` rules on every other pod of the namespace.
-
-## What the chart installs
-
-The controller builds the engines, the gate Jobs, the router pair and HAProxy from the NarwhalFleet and owns them. The chart installs the rest:
-
-- The NarwhalFleet CustomResourceDefinition, `narwhalfleets.narwhal-inference.com`.
-- The controller Deployment `<release>-controller` with its ServiceAccount, ConfigMap, Role and RoleBinding, the Role and RoleBinding `<release>-controller-secrets`, and the ClusterRoles `<namespace>-<release>-narwhal-nodes` and `<namespace>-<release>-narwhal-secret-policy` with their bindings. The ClusterRoles read nodes, the CustomResourceDefinition and the admission policies of the namespace.
-- The admission policies `<namespace>-narwhal` and `<namespace>-narwhal-secrets` with their bindings.
-- The engines' ServiceAccount, Role and RoleBinding, all named `<release>-engine`, and the routers' ServiceAccount, Role, RoleBinding and Lease, all named `narwhal-router`.
-- The Role `<release>-fleet-editor`, which the chart leaves unbound.
-- The state PersistentVolumeClaim `narwhal-state`, named by `state.claimName`.
-- The NetworkPolicy `<release>-routers`, unless `networkPolicy.enabled` is `false`.
-- The PodDisruptionBudget `<release>-haproxy`, unless `haproxy.disruptionBudget.enabled` is `false`.
-- Prometheus and Grafana, unless `monitoring.enabled` is `false`. See [Setting up monitoring](../observe/monitoring.md).
-- The `HTTPRoute` `<release>` and, in the `inferencePool` mode, the `InferencePool` and the endpoint picker, when `gateway.mode` is set. See [Serving through a gateway](gateway.md).
-
-For what the controller does with these objects, see [Kubernetes controller](../concepts/kubernetes-controller.md). For the access rules, see [Security model](../concepts/security.md).
 
 ## Install the chart
 
@@ -104,6 +87,23 @@ kubectl rollout status deployment/narwhal-controller --namespace narwhal
 ```
 
 The controller then waits for a NarwhalFleet named `fleet` in the namespace.
+
+## What the chart installs
+
+After the installation, the namespace and the cluster hold these objects. The controller later builds the engines, the gate Jobs, the router pair and HAProxy from the NarwhalFleet and owns them.
+
+- The NarwhalFleet CustomResourceDefinition, `narwhalfleets.narwhal-inference.com`.
+- The controller Deployment `<release>-controller` with its ServiceAccount, ConfigMap, Role and RoleBinding, the Role and RoleBinding `<release>-controller-secrets`, and the ClusterRoles `<namespace>-<release>-narwhal-nodes` and `<namespace>-<release>-narwhal-secret-policy` with their bindings. The ClusterRoles read nodes, the CustomResourceDefinition and the admission policies of the namespace.
+- The admission policies `<namespace>-narwhal` and `<namespace>-narwhal-secrets` with their bindings.
+- The engines' ServiceAccount, Role and RoleBinding, all named `<release>-engine`, and the routers' ServiceAccount, Role, RoleBinding and Lease, all named `narwhal-router`.
+- The Role `<release>-fleet-editor`, which the chart leaves unbound.
+- The state PersistentVolumeClaim `narwhal-state`, named by `state.claimName`.
+- The NetworkPolicy `<release>-routers`, unless `networkPolicy.enabled` is `false`.
+- The PodDisruptionBudget `<release>-haproxy`, unless `haproxy.disruptionBudget.enabled` is `false`.
+- Prometheus and Grafana, unless `monitoring.enabled` is `false`. See [Setting up monitoring](../observe/monitoring.md).
+- The `HTTPRoute` `<release>` and, in the `inferencePool` mode, the `InferencePool` and the endpoint picker, when `gateway.mode` is set. See [Serving through a gateway](gateway.md).
+
+For what the controller does with these objects, see [Kubernetes controller](../concepts/kubernetes-controller.md). For the access rules, see [Security model](../concepts/security.md).
 
 ## Grant write access to the fleet
 

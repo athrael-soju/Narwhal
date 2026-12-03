@@ -5,7 +5,9 @@ description: "Connectors, role changes, launchers, cache capture, transfer measu
 
 # Engine backends
 
-Narwhal ships four engine backends: `llamacpp`, `sglang`, `trtllm` and `vllm`. `engine.backend` in the router fleet file names the backend of a fleet, and `engine.connector` its KV connector, which defaults to the backend's default connector. This page lists what each backend supports. For how each connector moves the KV cache, see [KV handoff](../concepts/kv-handoff.md).
+Narwhal ships four engine backends: `llamacpp`, `sglang`, `trtllm` and `vllm`. Compare what each supports in [Capabilities](#capabilities) before you choose one. For how each connector moves the KV cache, see [KV handoff](../concepts/kv-handoff.md).
+
+A fleet sets two things in the router fleet file: `engine.backend` names the backend, and `engine.connector` its KV connector, which defaults to the backend's default connector. The role model is not a setting. It follows from the backend and the connector, as the Role change column of [Connectors](#connectors) shows.
 
 ## Capabilities
 

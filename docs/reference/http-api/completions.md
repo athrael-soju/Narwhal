@@ -5,7 +5,7 @@ description: "The two completion routes of the router: body checks, streaming, r
 
 # Completion routes
 
-The router serves the OpenAI completion routes `POST /v1/completions` and `POST /v1/chat/completions`. Each request runs a prefill leg on a prefill engine and a decode leg on a decode engine. For the admission checks behind the 429 and 503 answers, see [Admission and retries](../../concepts/admission.md).
+The router serves the OpenAI completion routes `POST /v1/completions` and `POST /v1/chat/completions`. Each request runs a prefill leg on a prefill engine and a decode leg on a decode engine. The two routes share the body checks, the streaming behaviour and the [errors](#errors) below. They differ in the prompt field and in the response without `stream`. For the admission checks behind the 429 and 503 answers, see [Admission and retries](../../concepts/admission.md).
 
 | Route | Summary |
 | --- | --- |
@@ -14,11 +14,11 @@ The router serves the OpenAI completion routes `POST /v1/completions` and `POST 
 
 ## `POST /v1/completions`
 
-Serves a text completion request.
+Serves a text completion request. The prompt is the `prompt` field. Without `stream`, the response has `object` set to `text_completion`, and its choice carries the output in `text`.
 
 ## `POST /v1/chat/completions`
 
-Serves a chat completion request.
+Serves a chat completion request. The prompt is the `messages` array. Without `stream`, the response has `object` set to `chat.completion`, and its choice carries a `message` of role `assistant` with the output in `content` and any tool calls in `tool_calls`. Some backends refuse more body fields on this route: see [Backend fields and output limits](#backend-fields-and-output-limits).
 
 ## Request body
 
@@ -49,7 +49,7 @@ The router sets the reserved fields in the requests that it sends to the engines
 
 With `stream: true`, the router relays the server-sent events of the decode engine as `text/event-stream`. When the request deadline, `serving.request_timeout_s`, expires after the stream has started, the stream ends with one `data:` event whose `error` object has the phase as `type` and `expired` as `code`.
 
-Without `stream`, the router reads the decode stream and answers one JSON object with `object` set to `text_completion` or `chat.completion` and one choice. A decode stream with more than one output sequence fails the request with HTTP 502.
+Without `stream`, the router reads the decode stream and answers one JSON object with one choice, in the form of the route. A decode stream with more than one output sequence fails the request with HTTP 502.
 
 Every answer carries `x-request-id`, the request ID that the router assigns. The router forwards an `x-request-id` header of the client to the engines and records it in the journal as `client_rid`.
 

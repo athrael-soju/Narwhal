@@ -5,11 +5,13 @@ description: "Every field of spec.engines: the engine image, the model and its v
 
 # Engines and model
 
-`spec.engines` names the engine image and the checkpoint that the engines serve, and sets how discover places and connects them. For the entries of `spec.engines.launch`, see [Engine launch settings](engine-launch.md). For a deployment, see [Deploying to Kubernetes](../../deploy/kubernetes.md) or [Deploying to SSH hosts](../../deploy/ssh.md).
+`spec.engines` names the engine image and the checkpoint that the engines serve, and sets how discover places and connects them. For a deployment, see [Deploying to Kubernetes](../../deploy/kubernetes.md) or [Deploying to SSH hosts](../../deploy/ssh.md).
 
 ## `spec.engines`
 
-The engines.
+### Image and checkpoint
+
+What the engines run and serve, and on Kubernetes the volume that holds the checkpoint.
 
 | Field | Default | Values | Meaning |
 | --- | --- | --- | --- |
@@ -42,6 +44,23 @@ The engines.
 | `engines.modelVolume.csi.driver` | | DNS subdomain name, at most 63 characters | The CSI driver's name. Required. |
 | `engines.modelVolume.csi.readOnly` | `true` | `true` or `false` | Always true: engines read the model and never write it. |
 | `engines.modelVolume.csi.volumeAttributes` | | Map of up to 32; each printable text, at most 1024 characters | The driver's volume attributes. |
+
+- `engines.model`: set file and `fileSha256` together.
+- `engines.model`: set `treeSha256` with fetch: the model stage checks the fetched tree against it.
+- `engines.model.fetch`: set revision for an hf:// source, and only for one.
+- `engines.model.fetch`: set region only for an s3:// source.
+- `engines.modelVolume`: set exactly one of `persistentVolumeClaim`, `hostPath`, nfs, csi.
+- `engines.modelVolume.persistentVolumeClaim.readOnly`: the model volume is mounted read-only.
+- `engines.modelVolume.nfs.readOnly`: the model volume is mounted read-only.
+- `engines.modelVolume.csi.readOnly`: the model volume is mounted read-only.
+- `engines.modelVolume.csi.volumeAttributes`: an attribute name holds at most 253 characters.
+
+### Placement and connection
+
+What discover reads to place the engines on nodes and GPUs, and the interface, ports and API key through which the engines and routers connect. Leave out `engines.nodes` for discover to derive the engines.
+
+| Field | Default | Values | Meaning |
+| --- | --- | --- | --- |
 | `engines.resources` | | Object | The device plugins' extended resources, and the engine pods' RuntimeClass. Kubernetes only. |
 | `engines.resources.gpu` | | Extended resource name, `<domain>/<name>`, at most 316 characters | The GPU device plugin's extended resource name, &lt;domain&gt;/&lt;name&gt;. Without it, access takes the one &lt;domain&gt;/gpu resource the engine nodes offer. |
 | `engines.resources.rdma` | | Extended resource name, `<domain>/<name>`, at most 316 characters | The RDMA device plugin's extended resource name, which `ucx_rdma` engines need. On each engine node it holds only the HCA the engine's `NARWHAL_TRANSFER_NET_DEVICES` names, shared by the engine pods and the fabric Jobs. |
@@ -78,20 +97,8 @@ The engines.
 | `engines.apiKeySecret` | | Object | The Secret that holds the engines' API key. The key check refuses a key under 32 random bytes before any engine starts. Name a new Secret to rotate the key. Without it, the controller generates the Secret narwhal-engine-key, key key, which the fleet owns. Kubernetes only. |
 | `engines.apiKeySecret.name` | | DNS subdomain name, at most 253 characters | The Secret's name. Required. |
 | `engines.apiKeySecret.key` | | Secret key name, at most 253 characters | The key in the Secret. Required. |
-| `engines.launch` | | List of up to 64, unique by `name` | More launch inputs of the engine backend, as the variables discovery reads, such as `NARWHAL_ENGINE_BACKEND` or `NARWHAL_TRANSFER_NET_DEVICES`. A name another field of the fleet sets, or that names a credential, is refused. |
-| `engines.launch[].name` | | `NARWHAL_` and upper-case letters, digits and underscores, at most 128 characters | The variable's name. Required. |
-| `engines.launch[].value` | | Printable text, at most 4096 characters | The variable's value. Required. |
 
 - `engines`: nodes places every engine itself; leave out `nodeCount` and `nodeSelector`.
-- `engines.model`: set file and `fileSha256` together.
-- `engines.model`: set `treeSha256` with fetch: the model stage checks the fetched tree against it.
-- `engines.model.fetch`: set revision for an hf:// source, and only for one.
-- `engines.model.fetch`: set region only for an s3:// source.
-- `engines.modelVolume`: set exactly one of `persistentVolumeClaim`, `hostPath`, nfs, csi.
-- `engines.modelVolume.persistentVolumeClaim.readOnly`: the model volume is mounted read-only.
-- `engines.modelVolume.nfs.readOnly`: the model volume is mounted read-only.
-- `engines.modelVolume.csi.readOnly`: the model volume is mounted read-only.
-- `engines.modelVolume.csi.volumeAttributes`: an attribute name holds at most 253 characters.
 - `engines.resources`: gpu and rdma must name two resources.
 - `engines.resources.gpu`: the `kubernetes.io` and `k8s.io` domains are reserved.
 - `engines.resources.rdma`: the `kubernetes.io` and `k8s.io` domains are reserved.
@@ -103,4 +110,15 @@ The engines.
 - `engines.tolerations[]`: a toleration without a key needs operator Exists.
 - `engines.tolerations[]`: operator Exists matches no value, so leave value out.
 - `engines.tolerations[]`: `tolerationSeconds` needs effect NoExecute.
+
+### Launch inputs
+
+For the inputs that an entry may name and the launch document that discover writes from them, see [Engine launch settings](engine-launch.md).
+
+| Field | Default | Values | Meaning |
+| --- | --- | --- | --- |
+| `engines.launch` | | List of up to 64, unique by `name` | More launch inputs of the engine backend, as the variables discovery reads, such as `NARWHAL_ENGINE_BACKEND` or `NARWHAL_TRANSFER_NET_DEVICES`. A name another field of the fleet sets, or that names a credential, is refused. |
+| `engines.launch[].name` | | `NARWHAL_` and upper-case letters, digits and underscores, at most 128 characters | The variable's name. Required. |
+| `engines.launch[].value` | | Printable text, at most 4096 characters | The variable's value. Required. |
+
 - `engines.launch[].name`: another field of the fleet sets this variable, or it names a credential, which belongs in `engines.apiKeySecret` or `controlTokenSecret`.

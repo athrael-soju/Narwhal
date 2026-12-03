@@ -4,7 +4,7 @@ description: Each part of the terminal view that narwhal fleet watch and narwhal
 
 # Reading the live view
 
-Read the terminal view that `narwhal dev watch` draws for a local fleet and `narwhal fleet watch` draws for a fleet on SSH hosts. Both commands draw the same view from the `/narwhal/state` and `/metrics` routes of the router.
+The live view shows what a fleet does now: the role, the load and the state of each engine, the latency of the last 30 seconds and each role change as it happens. `narwhal dev watch` draws it for a local fleet and `narwhal fleet watch` for a fleet on SSH hosts, both from the `/narwhal/state` and `/metrics` routes of the router.
 
 For the options, see [`narwhal dev`](../reference/cli/dev.md) and [`narwhal fleet`](../reference/cli/fleet.md). For the fields behind the view, see [State route](../reference/http-api/state.md) and [Traffic metrics](../reference/telemetry/traffic-metrics.md).
 
@@ -38,6 +38,19 @@ The command reads the routers that the fleet file names, over SSH. After a takeo
 Both commands redraw every second until you press Ctrl+C. `--interval` sets the seconds between redraws. `--once` takes two readings one interval apart, prints one frame and exits. `narwhal dev watch --once` prints the frame as JSON, and `narwhal fleet watch --once` prints it as text.
 
 When the output is not a terminal, the commands print each frame as plain text with the same figures and without the history and trend columns.
+
+## Follow one role change
+
+A role change shows in three places of the view. To see one on a local fleet, run `narwhal dev demo`, which draws the same view and changes its load halfway through.
+
+1. Find an engine in the engine table and note its `role`.
+2. Watch the row. In the frame in which the controller moves the engine, `role` shows the new role, highlighted.
+3. In the frames that follow, read the `role, last <seconds> s` column of the same row. A vertical mark separates the colour of the old role from the colour of the new one.
+4. Read the `role switches` line. Its count went up, and the list, newest first, names the engine with its new role.
+
+The `controller` line shows the decision behind the change while it is the last decision, as `moved to` and the new split.
+
+The sections below describe each part of the view for lookup.
 
 ## Read the heading
 

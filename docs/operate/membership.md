@@ -4,11 +4,11 @@ description: Join an engine to a running router, remove one after it drains, and
 
 # Adding and removing engines
 
-Add an engine to the membership of a running router, remove one, and return the fleet to its fleet file with `narwhal fleet reset`. The router keeps serving during each change.
+A join or a leave changes the membership of the running router. The router keeps serving during the change. The fleet file stays as it is, so `narwhal fleet status` reports the engine as `not in fleet file` or `not a member` until the fleet file and the membership agree again.
+
+`narwhal fleet reset` moves the membership back toward the fleet file: it joins each engine that the file names and the membership lacks, and readmits each engine that is `drained` or `blocked`. It does not remove a joined engine that the file does not name. To make a join or a leave permanent, change the fleet file and run the deployment again.
 
 For the request and response fields, see [Control routes](../reference/http-api/control.md). For the checks behind a join and a leave, see [Engine lifecycle and membership](../concepts/engine-lifecycle.md).
-
-A join or a leave changes the membership of the router only. The fleet file stays as it is, so `narwhal fleet status` reports the engine as `not in fleet file` or `not a member` until the fleet file and the membership agree again.
 
 ## Prerequisites
 
@@ -46,6 +46,8 @@ The router reads the profiles file again and checks the attestation, the profile
 
 A refused join returns HTTP 409 with the reason in `error` and the failed checks in `join.failures`. An entry that the router cannot read returns HTTP 422. The membership stays as it was.
 
+The fleet file does not name the joined engine. `narwhal fleet status` lists it as `not in fleet file`, and `narwhal fleet reset` leaves it in the membership. The router saves the membership in its state handoff, so a standby that takes over keeps the engine. A router that starts from the fleet file serves only the engines that the file names. To keep the engine, add it to the fleet file and [run the deployment again](../deploy/rerun.md).
+
 ## Remove an engine
 
 The router drains the engine first and removes it once it holds no request. `deadline_s` sets the drain deadline, and the default is 300 seconds. An engine that is already drained, past its deadline or blocked can leave when it is the only engine out of service.
@@ -78,6 +80,8 @@ curl -s http://127.0.0.1:18000/narwhal/engines
 ```
 
 Stop the engine process and its sidecar after the engine has left.
+
+When the fleet file still names the engine, `narwhal fleet status` lists it as `not a member`, and `narwhal fleet reset` joins it again. To remove the engine for good, remove it from the fleet file and [run the deployment again](../deploy/rerun.md).
 
 ## Return the fleet to its fleet file
 

@@ -5,7 +5,33 @@ description: "Every subcommand and option of narwhal deploy, with types, default
 
 # `narwhal deploy`
 
-`narwhal deploy` deploys a fleet to SSH hosts, a Kubernetes cluster or this workstation, with 12 subcommands: `init`, `plan`, `run`, `status`, `down`, `discover`, `access`, `transfer-measure`, `cache-groups`, `fabric`, `shell` and `tunnel`. This page is the option reference. For the tasks, see [Deploying to SSH hosts](../../deploy/ssh.md), [Deploying to Kubernetes](../../deploy/kubernetes.md) and [Running a local fleet](../../deploy/local.md).
+`narwhal deploy` deploys a fleet to SSH hosts, a Kubernetes cluster or this workstation. A deployment to SSH hosts runs four subcommands in order:
+
+```bash
+narwhal deploy init \
+  --hosts deploy@host-a,deploy@host-b \
+  --known-hosts ssh.known_hosts \
+  --model /srv/models/served-model
+narwhal deploy plan
+narwhal deploy run
+narwhal deploy status
+```
+
+`init` writes the fleet file `narwhal-fleet.yaml`. `plan` checks the inputs and prints whether `run` would run or skip each stage. `run` runs the stages. `status` prints the state of each stage and whether each started process still runs. `down` stops what the run started. `--target` selects the target of each of these subcommands, and the default is `ssh`.
+
+The remaining subcommands apply to SSH hosts only:
+
+| Subcommand | Purpose |
+| --- | --- |
+| [`access`](#narwhal-deploy-access) | Log in once to each host with its pinned host key. |
+| [`cache-groups`](#narwhal-deploy-cache-groups) | Group the engine roles into cache-equivalence groups. |
+| [`discover`](#narwhal-deploy-discover) | Inspect the GPUs, the engine image and the checkpoint of every host. |
+| [`fabric`](#narwhal-deploy-fabric) | Size the KV budget of each cache group and qualify the edges between engine hosts. |
+| [`shell`](#narwhal-deploy-shell) | Open an interactive shell on the host of a role. |
+| [`transfer-measure`](#narwhal-deploy-transfer-measure) | Measure the KV handoffs of the engines whose backend sizes its fabric budget from them. |
+| [`tunnel`](#narwhal-deploy-tunnel) | Forward loopback ports of the workstation to the host of a role. |
+
+For the tasks, see [Deploying to SSH hosts](../../deploy/ssh.md), [Deploying to Kubernetes](../../deploy/kubernetes.md) and [Running a local fleet](../../deploy/local.md).
 
 ## `narwhal deploy init`
 

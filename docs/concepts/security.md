@@ -4,9 +4,15 @@ description: Control token, engine key and process check, secrets file, redactio
 
 # Security model
 
-This page explains which credentials a fleet holds, what each one protects, and what the router and the Helm chart enforce. For where each credential is set, see [Environment variables](../reference/configuration/environment.md), [SSH target](../reference/configuration/ssh.md) and [NarwhalFleet](../reference/configuration/narwhalfleet.md).
+A fleet has three kinds of caller, and each is handled differently. Clients send completions and present no credential to the router. Operators and the routers of a pair present the control token. The router presents the engine key to the engines. For where each credential is set, see [Environment variables](../reference/configuration/environment.md), [SSH target](../reference/configuration/ssh.md) and [NarwhalFleet](../reference/configuration/narwhalfleet.md).
 
-A fleet has two credentials of its own. The control token protects the router routes that change the fleet. The engine key protects the engines' APIs. The two values must differ, because every engine holds the engine key: the router refuses to start when they are equal, `narwhal deploy` rejects equal values in the secrets file, and the NarwhalFleet schema rejects a `spec.controlTokenSecret` that names the Secret and key of `spec.engines.apiKeySecret`.
+| Credential | Presented by | Checked by | Authorizes |
+| --- | --- | --- | --- |
+| None | A client | No part of Narwhal. An ingress in front of the routers must authenticate clients. | `POST /v1/completions`, `POST /v1/chat/completions` and every `GET` route of the router. |
+| Control token | An operator's tool such as `narwhal fleet`, and each router of a pair | The router, for its control routes. The witness, for lease requests. The standby, for the signature of the handoff. | Draining, readmitting, adding and removing engines. Claiming, renewing and releasing the router lease on a witness. |
+| Engine key | The router, `narwhal-check` and `narwhal-profile` | Each engine | Requests to the engine's own HTTP API. |
+
+The control token and the engine key are the two credentials of a fleet. The two values must differ, because every engine holds the engine key: the router refuses to start when they are equal, `narwhal deploy` rejects equal values in the secrets file, and the NarwhalFleet schema rejects a `spec.controlTokenSecret` that names the Secret and key of `spec.engines.apiKeySecret`.
 
 To report a vulnerability, open a [GitHub security advisory](https://github.com/athrael-soju/Narwhal/security/advisories/new).
 

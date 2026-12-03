@@ -5,7 +5,14 @@ description: "Every option of the narwhal-attest sidecar, with types and default
 
 # `narwhal-attest`
 
-`narwhal-attest` serves the attestation of one engine process, with its process start, cache residency, HCA counter and metrics routes. This page is the option reference. To start a sidecar by hand, see [Running a router over existing engines](../../deploy/manual.md).
+`narwhal-attest` is the sidecar of one engine process. It serves the attestation of that process to the router, so a fleet runs one sidecar for each engine. A sidecar starts from these inputs:
+
+- `--document` names the attestation document of the engine.
+- `--engine-base` names the HTTP API of the engine, and `--engine-key-env` names the variable that holds its API key when the engine requires one.
+- `--engine-container`, `--engine-pid` or `--engine-pod-container` identifies the engine process. A backend whose engine does not report its process start requires one of them.
+- `--kv-events` with `--model` turns on the residency routes, and `--hca` turns on the HCA counter route.
+
+For the routes and their answers, see [Attestation sidecar routes](../http-api/sidecar.md). To start a sidecar by hand, see [Running a router over existing engines](../../deploy/manual.md).
 
 ## Options
 

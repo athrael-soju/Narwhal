@@ -50,7 +50,7 @@ The witness keeps each nonce for 30 seconds after the time of its request.
 
 ## Answer signature
 
-Every answer of a lease route carries `X-Narwhal-Witness-Signature`, including a refusal with HTTP 401. The value is `sha256=` followed by the hexadecimal HMAC-SHA256, under the control token, of these four values joined by newline characters:
+Every answer of a lease route carries `X-Narwhal-Witness-Signature`, including a refusal with HTTP 401. The value is `sha256=` followed by the hexadecimal HMAC-SHA256, under the control token, of these four values joined by newline characters. The first value is the literal `narwhal.witness-answer`:
 
 ```text
 narwhal.witness-answer
@@ -78,19 +78,21 @@ A witness that starts without its state file grants no lease for `--max-ttl` sec
 
 ## Status codes
 
-| Status | Routes | Meaning |
-| :---: | --- | --- |
-| 200 | All | The witness granted the operation or answered the read. |
-| 400 | `acquire`, `renew`, `release` | The body is not a JSON object, or a field is missing or invalid. The answer holds only `error`, which is `send a JSON object` for a body that is not a JSON object. |
-| 401 | Lease routes | The request failed authentication. |
-| 404 | Any other route | `{"error": "no such route"}` |
-| 409 | `acquire`, `renew`, `release` | The witness refused the operation. The answer holds the lease fields and `error`. |
-| 413 | Lease routes | The `Content-Length` is not a number from 0 to 4096. The answer is `{"error": "body too long"}`, it carries no signature, and the witness closes the connection. |
-| 503 | `acquire`, `release` | The witness could not write its state file. The answer holds only `error`: `cannot write witness state <path>: <reason>`. |
+Each lease route below lists its own outcomes: HTTP 200 with the lease fields, HTTP 409 with the lease fields and `error`, and HTTP 400 or HTTP 503 with only `error`. Every lease route also refuses a request in these cases, before it runs the operation:
+
+| Case | Status | Answer |
+| --- | :---: | --- |
+| The request failed authentication | 401 | `error`, as in [Request signature](#request-signature). |
+| The `Content-Length` is not a number from 0 to 4096 | 413 | `{"error": "body too long"}`. The answer carries no signature, and the witness closes the connection. |
+| The body of a `POST` request is not a JSON object | 400 | `{"error": "send a JSON object"}` |
 
 ## `GET /lease`
 
-Returns the current lease with HTTP 200. The request is signed and has no body.
+Returns the current lease. The request is signed and has no body.
+
+| Outcome | Status | Answer |
+| --- | :---: | --- |
+| Read | 200 | The lease fields |
 
 ```json
 {
@@ -132,6 +134,7 @@ A new grant takes the epoch that is one above the larger of the stored epoch and
 | `ttl_s` is not a number | 400 | `ttl_s must be a number` |
 | `ttl_s` is out of range | 400 | `ttl_s must be positive and at most the witness's <max ttl>s` |
 | `after_epoch` is invalid | 400 | `after_epoch must be a nonnegative integer` |
+| The witness could not write its state file | 503 | `cannot write witness state <path>: <reason>` |
 
 The refusal of a second holder has this body:
 
@@ -194,6 +197,7 @@ Frees the lease of its holder, so that another router can acquire it at once. Th
 | Released | 200 | |
 | The lease is already released, or has another holder or epoch | 409 | `the lease is not this holder's epoch` |
 | `holder` or `epoch` is missing or has the wrong type | 400 | `give the holder and its epoch` |
+| The witness could not write its state file | 503 | `cannot write witness state <path>: <reason>` |
 
 The answer to a release keeps the epoch and the holder, with `remaining_s` at `0.0`:
 

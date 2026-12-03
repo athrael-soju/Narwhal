@@ -5,13 +5,35 @@ description: "Every engine role, pool, health, availability, lifecycle, membersh
 
 # Engine and runtime metrics
 
-The router exposes these metrics in Prometheus text format at `/metrics`. Use this page to look up a metric name from a scrape, a dashboard panel or an alert. This page lists the metrics of engine roles, pools, health and availability, and of the router lease, monitoring, engine lifecycle and membership. For how the router excludes and readmits engines, see [Engine health](../../concepts/engine-health.md).
+The router serves these metrics in Prometheus text format at `/metrics`. Start from the component under investigation:
 
-## Engines
+| Investigating | Section |
+| --- | --- |
+| The role of an engine, the size and load of a pool | [Roles and pools](#roles-and-pools) |
+| An engine on probation, ejected or held out of placement | [Health, ejections and holds](#health-ejections-and-holds) |
+| Which router is active, standby or fenced, and whether it admits traffic | [Router lease](#router-lease) |
+| Failing monitoring passes and event-loop delay of a router | [Monitoring loop](#monitoring-loop) |
+| A drain, a removal or a join of an engine | [Lifecycle and membership](#lifecycle-and-membership) |
+
+For how the router excludes and readmits engines, see [Engine health](../../concepts/engine-health.md).
+
+## Roles and pools
 
 | Metric | Type | Labels | Description |
 | --- | --- | --- | --- |
 | `narwhal_instance_role` | gauge | `iid`, `role` | Current pool assignment for each engine (1 = assigned this role). |
+| `narwhal_prefill_below_floor` | gauge | | 1 while the live prefill pool is below min_prefill. |
+| `narwhal_prefill_below_floor_events_total` | counter | | Prefill floor breaches. |
+| `narwhal_prefill_below_floor_seconds_total` | counter | | Seconds spent below the prefill floor. |
+| `narwhal_pool_instances` | gauge | `role` | Instances in each pool. |
+| `narwhal_pool_load` | gauge | `role` | Pool load as a ratio against its own SLO target. |
+| `narwhal_resident_requests` | gauge | `iid`, `phase` | Requests resident on each instance. |
+| `narwhal_engine_requests_total` | counter | `iid` | Requests the router has sent to each engine since it started or the engine joined, including its probes. |
+
+## Health, ejections and holds
+
+| Metric | Type | Labels | Description |
+| --- | --- | --- | --- |
 | `narwhal_probation_instances` | gauge | `iid` | Engines the drift instrument has deprioritized. |
 | `narwhal_health_windows_scored_total` | counter | `iid` | Drift windows that collected enough observations to reach a verdict. |
 | `narwhal_health_windows_undersampled_total` | counter | `iid` | Drift windows that dropped gathered evidence too sparse to score. |
@@ -28,21 +50,19 @@ The router exposes these metrics in Prometheus text format at `/metrics`. Use th
 | `narwhal_engine_readmissions_total` | counter | `iid`, `evidence` | Ejected engines returned to placement since router start or engine join, by recovery evidence. |
 | `narwhal_engine_breaker_streak` | gauge | `iid`, `class` | Consecutive engine failures held against one engine, by breaker class. |
 | `narwhal_engine_breaker_verifying` | gauge | `iid`, `kind` | 1 while this engine has a breaker verification probe in flight, by kind. |
-| `narwhal_prefill_below_floor` | gauge | | 1 while the live prefill pool is below min_prefill. |
-| `narwhal_prefill_below_floor_events_total` | counter | | Prefill floor breaches. |
-| `narwhal_prefill_below_floor_seconds_total` | counter | | Seconds spent below the prefill floor. |
-| `narwhal_pool_instances` | gauge | `role` | Instances in each pool. |
-| `narwhal_pool_load` | gauge | `role` | Pool load as a ratio against its own SLO target. |
-| `narwhal_resident_requests` | gauge | `iid`, `phase` | Requests resident on each instance. |
-| `narwhal_engine_requests_total` | counter | `iid` | Requests the router has sent to each engine since it started or the engine joined, including its probes. |
 
-## Router lease, monitoring and engine lifecycle
+## Router lease
 
 | Metric | Type | Labels | Description |
 | --- | --- | --- | --- |
 | `narwhal_router_ready` | gauge | | 1 while this router may admit new traffic. |
 | `narwhal_router_lease_epoch` | gauge | | Current router lease epoch, or zero when fencing is disabled. |
 | `narwhal_router_role` | gauge | `role` | 1 on the router's lease role: active, standby or fenced. |
+
+## Monitoring loop
+
+| Metric | Type | Labels | Description |
+| --- | --- | --- | --- |
 | `narwhal_monitoring_degraded` | gauge | | 1 while repeated monitoring-pass failures fence new admissions. |
 | `narwhal_monitoring_core_consecutive_failures` | gauge | | Consecutive monitoring passes in which any stage failed. |
 | `narwhal_monitoring_core_failures_total` | counter | | Total monitoring passes in which any stage failed. |
@@ -51,6 +71,11 @@ The router exposes these metrics in Prometheus text format at `/metrics`. Use th
 | `narwhal_event_loop_busy_seconds_total` | counter | | Event-loop thread CPU seconds since the monitoring loop started. |
 | `narwhal_monitoring_stage_failures_total` | counter | `stage` | Monitoring stage failures, by stage. |
 | `narwhal_monitoring_stage_consecutive_failures` | gauge | `stage` | Current consecutive failure streak of one monitoring stage. |
+
+## Lifecycle and membership
+
+| Metric | Type | Labels | Description |
+| --- | --- | --- | --- |
 | `narwhal_engine_draining` | gauge | `iid` | 1 while an operator drain excludes the engine from new placement. |
 | `narwhal_engine_leaving` | gauge | `iid` | 1 while a removal drains the engine before it leaves the membership. |
 | `narwhal_engine_ready_to_stop` | gauge | `iid` | 1 after a drained engine has no resident work and a recorded process identity. |

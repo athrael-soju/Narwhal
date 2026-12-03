@@ -4,13 +4,18 @@ description: Prefix block identities, the residency index of the attestation sid
 
 # Prefix residency
 
-This page explains how the router learns which prompt prefixes each engine holds in its KV cache and how placement uses them. For the sidecar routes, see [Attestation sidecar routes](../reference/http-api/sidecar.md).
+Take two prefill engines, A and B, and two requests that start with the same system prompt. Engine A prefills the first request and keeps the KV cache of its prompt. For the second request, A computes only the tokens after the shared prefix, and B computes the whole prompt. The router prices the second prefill lower on A, so the scheduler tends to send it there. For the sidecar routes, see [Attestation sidecar routes](../reference/http-api/sidecar.md).
 
 ## Purpose
 
-An engine that caches a prefix of a prompt prefills only the rest of the prompt. The router therefore prices a prefill lower on an engine that holds the prefix, which sends requests with a shared prefix to the same engine. The router needs to know the cache contents of each engine without asking the engine for each request.
+The router needs to know the cache contents of each engine without asking the engine for each request. The information reaches placement in four steps:
 
-Engines that publish cache events make this possible. vLLM and SGLang engines publish them. TensorRT-LLM and llama.cpp engines do not, and the router prices every prefill on them as cold.
+1. The engine publishes an event each time it stores or removes cache blocks.
+2. The attestation sidecar of the engine applies the events to its residency index, the set of prefixes that the engine holds.
+3. The router copies each index into a cache view and refreshes the view every `controller.monitor_interval_s`.
+4. For each request, the router counts the tokens of the prompt that each view holds, and the scheduler lowers the prefill price on those engines.
+
+vLLM and SGLang engines publish cache events. TensorRT-LLM and llama.cpp engines do not, and the router prices every prefill on them as cold.
 
 ## Block identities
 

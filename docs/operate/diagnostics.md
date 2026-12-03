@@ -4,7 +4,10 @@ description: Collect a redacted diagnostic bundle with narwhal diagnostics colle
 
 # Collecting diagnostics
 
-Save the state of a router and the files of a run in a redacted bundle with `narwhal diagnostics collect`, copy the evidence of a Kubernetes fleet to the workstation, and reach a host of an SSH fleet with `narwhal deploy shell` and `narwhal deploy tunnel`.
+This page covers two tasks:
+
+- **Save evidence**: `narwhal diagnostics collect` writes the state of a router and the files of a run to a redacted bundle. See [Collect a bundle](#collect-a-bundle). For a Kubernetes fleet, also [copy its evidence](#copy-the-evidence-of-a-kubernetes-fleet) from the cluster.
+- **Reach a host of an SSH fleet**: `narwhal deploy shell` opens a shell, and `narwhal deploy tunnel` forwards a router port. See [Reach a host of an SSH fleet](#reach-a-host-of-an-ssh-fleet).
 
 For the options, see [`narwhal`](../reference/cli/narwhal.md) and [`narwhal deploy`](../reference/cli/deploy.md). For the files of a bundle and what redaction removes, see [Diagnostic bundle](../reference/files/diagnostic-bundle.md).
 
@@ -21,7 +24,7 @@ narwhal diagnostics collect --router http://127.0.0.1:18000 --out bundle \
   --fleet narwhal-fleet.yaml --artifact .narwhal/runs/<name>/run.json
 ```
 
-`collect` creates the directory that `--out` names. The parent directory must exist, and the directory itself must not.
+`collect` writes the redacted bundle to the directory that `--out` names, and creates that directory. The parent directory must exist, and the directory itself must not. `manifest.json` in the bundle lists every source with its outcome, so read it to see what was collected.
 
 The bundle holds these sources:
 
@@ -39,7 +42,7 @@ The bundle holds these sources:
 
 ### Read the result
 
-`collect` prints a JSON object with the `status` and the `bundle` directory. `manifest.json` in the bundle lists every source with its outcome, its size and its SHA-256.
+`collect` prints a JSON object with the `status` and the `bundle` directory. For each source, `manifest.json` gives the outcome, the size and the SHA-256.
 
 | `status` | Exit status | Meaning |
 | --- | :---: | --- |
@@ -72,7 +75,9 @@ The fleet controller runs an export Job for each copy. An export replaces the ru
 
 For the layout of the directory, see [Run directory](../reference/files/run-directory.md).
 
-## Open a shell on a host
+## Reach a host of an SSH fleet
+
+### Open a shell on a host
 
 `shell` opens an interactive shell on the host of a role of an SSH fleet. `--role` names the role, such as `router` or `engine-1`:
 
@@ -82,7 +87,7 @@ narwhal deploy shell --role router
 
 When the run directory of the fleet holds a run record, the shell opens in the host image, in the deployment directory of the run, with the environment of the role loaded. Otherwise it is a login shell on the host.
 
-## Forward a router port
+### Forward a router port
 
 `tunnel` forwards ports on `127.0.0.1` of the workstation to the host of a role until it is interrupted. Each `--forward` names a workstation port and a host port. The role is `router` by default, and `--role standby-router` selects the other router of a pair.
 

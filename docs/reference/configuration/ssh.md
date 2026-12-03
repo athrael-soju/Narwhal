@@ -9,31 +9,18 @@ description: "Every field of spec.ssh and of the secrets file that it names."
 
 ## `spec.ssh`
 
-SSH hosts only: the hosts, how the workstation reaches them, the router pair, the release they install and the monitoring stack. The fleet controller ignores it. Relative paths are relative to the directory narwhal deploy runs in.
+### Hosts
+
+The host inventory, the directories on each engine host and the settings of single engines.
 
 | Field | Default | Values | Meaning |
 | --- | --- | --- | --- |
-| `ssh.knownHosts` | | Path, 1 to 4096 characters | The known-hosts file with the verified key of every host and of the jump host. narwhal deploy checks each key against it and never writes to it. Required. |
-| `ssh.jump` | | SSH destination, at most 253 characters | The one jump host every connection goes through, an alias or user@host. It authenticates with a key or the SSH agent. |
-| `ssh.secretsFile` | | Path, 1 to 4096 characters | The file that holds the router control token, the engine API key and the SSH passwords. It must be a regular file the user owns, readable by nobody else, mode 0600 or 0400. Required. |
 | `ssh.hosts` | | List of 1 to 67, unique by `name` | The hosts. Engines, routers and the load balancer that name one host share it. Required. |
 | `ssh.hosts[].name` | | DNS label, at most 63 characters | The host's name, which `engines.nodes[].node` and the router fields use. Required. |
 | `ssh.hosts[].destination` | | SSH destination, at most 253 characters | The SSH destination: an alias of your SSH config, user@host, or ssh://user@host:port. Required. |
 | `ssh.hosts[].engines` | `true` | `true` or `false` | Whether discover places engines on the host. false for a host without GPUs that runs only a router, HAProxy or the witness. |
-| `ssh.router` | | Object | The primary router. Its host is the host of engine-1 by default. Required. |
-| `ssh.router.host` | | DNS label, at most 63 characters | The name of the host in `spec.ssh.hosts`. |
-| `ssh.router.url` | | `http://HOST:PORT`, at most 256 characters | http://HOST:PORT the router binds. With a standby, the standby and the load balancer reach it there, so HOST is not a loopback address. Required. |
-| `ssh.standby` | | Object | The standby router of a router pair, on another host than the primary's. Without it, the fleet runs one router with no failover. |
-| `ssh.standby.host` | | DNS label, at most 63 characters | The name of the host in `spec.ssh.hosts`. Required. |
-| `ssh.standby.url` | | `http://HOST:PORT`, at most 256 characters | http://HOST:PORT the standby router binds. Required. |
-| `ssh.loadBalancer` | | Object | The HAProxy load balancer of a router pair. Its host is the primary router's by default. |
-| `ssh.loadBalancer.host` | | DNS label, at most 63 characters | The name of the host in `spec.ssh.hosts`. |
-| `ssh.loadBalancer.url` | | `http://HOST:PORT`, at most 256 characters | http://HOST:PORT HAProxy binds, the origin clients use. Required. |
-| `ssh.lease` | | Object | How the router pair elects its primary: through narwhal-witness, which grants the lease. |
-| `ssh.lease.witnessHost` | | DNS label, at most 63 characters | The host, from `spec.ssh.hosts`, that runs the witness on port 8470. It defaults to the load balancer's host. Give a host other than both router hosts, so the pair survives the loss of either. |
 | `ssh.modelDir` | | Path, 1 to 4096 characters | The checkpoint directory on each engine host, which the engine mounts read-only. Required unless every engine sets its own in `spec.ssh.engines`. |
 | `ssh.runDir` | | Path, 1 to 4096 characters | An existing directory on each engine host. Required unless every engine sets its own in `spec.ssh.engines`. |
-| `ssh.modelCache` | | Path, 1 to 4096 characters | The workstation directory the model stage fetches `spec.engines.model.fetch` into before it streams the tree to each engine host. Defaults to runs/models. |
 | `ssh.engines` | | List of up to 64, unique by `engine` | Settings of single engines on their hosts. |
 | `ssh.engines[].engine` | | 1 to 64 | The engine's number, from 1, as discover or `engines.nodes` numbers them. Required. |
 | `ssh.engines[].modelDir` | | Path, 1 to 4096 characters | The checkpoint directory on this engine's host. |
@@ -41,16 +28,19 @@ SSH hosts only: the hosts, how the workstation reaches them, the router pair, th
 | `ssh.engines[].address` | | IP address, at most 45 characters | The fabric address, when the interface has several global addresses. |
 | `ssh.engines[].url` | | `http://HOST:PORT`, at most 256 characters | The engine's URL, when it is reachable at another address or port. |
 | `ssh.engines[].attestationUrl` | | `http://HOST:PORT/v1/attestation`, at most 256 characters | The attestation sidecar's URL, http://HOST:PORT/v1/attestation, when it is reachable at another address or port. |
-| `ssh.monitoring` | | Object | The monitoring stack on the primary router's host. |
-| `ssh.monitoring.fleetName` | `"default"` | Fleet name, 1 to 63 characters | The fleet label of every series. |
-| `ssh.monitoring.alertmanagerUrl` | | Printable text, at most 512 characters | The Alertmanager Prometheus sends alerts to, http(s)://HOST:PORT with an optional path. Without one, alerts show only on the Prometheus alerts page. |
-| `ssh.monitoring.grafanaBindAddress` | | Printable text, at most 64 characters | The address Grafana listens on, without a port: Grafana always listens on port 3000. |
-| `ssh.monitoring.prometheusListenAddress` | | Printable text, at most 64 characters | The address and port Prometheus listens on, ADDRESS:PORT, which the capacity trial queries. |
-| `ssh.monitoring.targetsUrl` | | Printable text, at most 256 characters | The router whose targets make observe scrapes. |
 
-- `ssh`: a router pair needs `spec.ssh.loadBalancer`.
+### Workstation access
 
-## Secrets file
+How the workstation that runs `narwhal deploy` reaches the hosts, and the files it reads and keeps.
+
+| Field | Default | Values | Meaning |
+| --- | --- | --- | --- |
+| `ssh.knownHosts` | | Path, 1 to 4096 characters | The known-hosts file with the verified key of every host and of the jump host. narwhal deploy checks each key against it and never writes to it. Required. |
+| `ssh.jump` | | SSH destination, at most 253 characters | The one jump host every connection goes through, an alias or user@host. It authenticates with a key or the SSH agent. |
+| `ssh.secretsFile` | | Path, 1 to 4096 characters | The file that holds the router control token, the engine API key and the SSH passwords. It must be a regular file the user owns, readable by nobody else, mode 0600 or 0400. Required. |
+| `ssh.modelCache` | | Path, 1 to 4096 characters | The workstation directory the model stage fetches `spec.engines.model.fetch` into before it streams the tree to each engine host. Defaults to runs/models. |
+
+### Secrets file
 
 `spec.ssh.secretsFile` names a YAML mapping of secrets. `narwhal deploy` refuses the file unless it is a regular file that the user owns and no other user can read or write, and refuses any key besides these:
 
@@ -62,3 +52,29 @@ SSH hosts only: the hosts, how the workstation reaches them, the router pair, th
 | `sshPasswords` | Map of host name to password | SSH password of each host, by its name in `spec.ssh.hosts`. A host without one authenticates with a key or the SSH agent. |
 
 A host in `sshPasswords` must be a name in `spec.ssh.hosts`.
+
+### Routers, load balancer, witness and monitoring
+
+The hosts in `spec.ssh.hosts` that run the shared services of the fleet.
+
+| Field | Default | Values | Meaning |
+| --- | --- | --- | --- |
+| `ssh.router` | | Object | The primary router. Its host is the host of engine-1 by default. Required. |
+| `ssh.router.host` | | DNS label, at most 63 characters | The name of the host in `spec.ssh.hosts`. |
+| `ssh.router.url` | | `http://HOST:PORT`, at most 256 characters | http://HOST:PORT the router binds. With a standby, the standby and the load balancer reach it there, so HOST is not a loopback address. Required. |
+| `ssh.standby` | | Object | The standby router of a router pair, on another host than the primary's. Without it, the fleet runs one router with no failover. |
+| `ssh.standby.host` | | DNS label, at most 63 characters | The name of the host in `spec.ssh.hosts`. Required. |
+| `ssh.standby.url` | | `http://HOST:PORT`, at most 256 characters | http://HOST:PORT the standby router binds. Required. |
+| `ssh.loadBalancer` | | Object | The HAProxy load balancer of a router pair. Its host is the primary router's by default. |
+| `ssh.loadBalancer.host` | | DNS label, at most 63 characters | The name of the host in `spec.ssh.hosts`. |
+| `ssh.loadBalancer.url` | | `http://HOST:PORT`, at most 256 characters | http://HOST:PORT HAProxy binds, the origin clients use. Required. |
+| `ssh.lease` | | Object | How the router pair elects its primary: through narwhal-witness, which grants the lease. |
+| `ssh.lease.witnessHost` | | DNS label, at most 63 characters | The host, from `spec.ssh.hosts`, that runs the witness on port 8470. It defaults to the load balancer's host. Give a host other than both router hosts, so the pair survives the loss of either. |
+| `ssh.monitoring` | | Object | The monitoring stack on the primary router's host. |
+| `ssh.monitoring.fleetName` | `"default"` | Fleet name, 1 to 63 characters | The fleet label of every series. |
+| `ssh.monitoring.alertmanagerUrl` | | Printable text, at most 512 characters | The Alertmanager Prometheus sends alerts to, http(s)://HOST:PORT with an optional path. Without one, alerts show only on the Prometheus alerts page. |
+| `ssh.monitoring.grafanaBindAddress` | | Printable text, at most 64 characters | The address Grafana listens on, without a port: Grafana always listens on port 3000. |
+| `ssh.monitoring.prometheusListenAddress` | | Printable text, at most 64 characters | The address and port Prometheus listens on, ADDRESS:PORT, which the capacity trial queries. |
+| `ssh.monitoring.targetsUrl` | | Printable text, at most 256 characters | The router whose targets make observe scrapes. |
+
+- `ssh`: a router pair needs `spec.ssh.loadBalancer`.

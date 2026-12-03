@@ -4,7 +4,25 @@ description: Path of the router's request journal and every field of its metadat
 
 # Request journal
 
-The router appends one JSON object per line to its request journal: a metadata row when it starts, one row for each client request that ends, and one row for each fleet event. This page lists every field of each row. For the schema versions that this build writes and reads, see [Command results and contract versions](command-results.md).
+The router appends one JSON object per line to its request journal. A line is one of three rows, and one field tells them apart:
+
+| Row | Identifying field | Written |
+| --- | --- | --- |
+| [Metadata](#metadata-row) | `meta` | Once, each time the router opens the journal. |
+| [Request](#request-row) | `terminal` | When a client request ends, whatever its outcome. |
+| [Event](#event-rows) | `event` | For each fleet event, such as an ejection, a drain or a controller decision. |
+
+This page lists every field of each row. For the schema versions that this build writes and reads, see [Command results and contract versions](command-results.md).
+
+## Find a request by its ID
+
+Every response carries the request ID that the router assigned in the `x-request-id` header. The request row records it as `rid`. Search the journal of the router that answered:
+
+```sh
+grep -F '"rid": "<request ID>"' journal.jsonl
+```
+
+The row of a completed request has `"terminal": "completed"` and `"status": 200`. `prefill_iid` and `decode_iid` name the engines that served it, and `ttft_s`, `tpot_s` and `duration_s` give its times. To search by an ID that the client chose, send it as `x-request-id` on the request and search for `"client_rid": "<client ID>"`.
 
 ## Path
 

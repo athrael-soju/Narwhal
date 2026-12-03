@@ -4,7 +4,7 @@ description: Run transfer-measure, cache-groups and fabric alone against the run
 
 # Qualifying the transfer fabric
 
-Measure the KV handoffs, group the engines and qualify every directed edge between the engine hosts of an SSH fleet again, without a new deployment. Use this after a change to the network between the hosts.
+After a network change, qualify the KV transfers between the engine hosts of an SSH fleet again, without a new deployment. Each direction counts on its own: a passing transfer from host A to host B establishes only that direction, and the transfer from B to A needs its own sample. This guide calls one direction between two hosts a directed edge.
 
 `narwhal deploy run` runs the same checks as its `transfer-measure`, `cache-groups`, `fabric-budget` and `fabric-edge` stages. For how the groups and budgets are derived, see [Fabric qualification](../concepts/fabric-qualification.md). For every option, see [`narwhal deploy`](../reference/cli/deploy.md).
 
@@ -14,7 +14,13 @@ Measure the KV handoffs, group the engines and qualify every directed edge betwe
 - The fleet file and the secrets file of that run. Run every command on this page from the directory that holds them, or pass `--fleet`.
 - The fabric test port, `spec.fabric.testPort`, open between the fabric addresses of the engine hosts. See [SSH host preparation](ssh-hosts.md).
 
-The three commands write only to the directory that `--out` names. They leave the run record as it is.
+Run the three commands in this order. Each writes only to the directory that `--out` names and leaves the run record as it is:
+
+| Command | Measures or derives | Writes in `--out` |
+| --- | --- | --- |
+| [`transfer-measure`](#measure-the-kv-handoffs) | The size of a KV handoff of each engine, for backends whose handoffs are measured | `transfer-measure.json` and `<role>/transfer.json` for each engine |
+| [`cache-groups`](#derive-the-cache-groups) | The engines that share a cache geometry | `cache-groups.json` |
+| [`fabric`](#qualify-the-edges) | The budget of each group and the rate of each directed edge | `fabric.json`, `fabric-budget/<group>/budget.json` and one directory for each edge under `fabric-edge` |
 
 ## Find the files of the run
 
@@ -73,7 +79,7 @@ narwhal deploy cache-groups --config <config directory> --run .narwhal/runs/firs
 
 ## Qualify the edges
 
-`fabric` sizes the KV budget of each cache group from `spec.fabric.workload`, then measures every directed edge between two engine hosts and compares the rate with the budget of each source engine. It measures with `iperf3` over `ucx_tcp` and with `ib_write_bw` over `ucx_rdma`. For the workload fields, see [Profiling, calibration and fabric](../reference/configuration/measurement.md).
+`fabric` sizes the KV budget of each cache group from `spec.fabric.workload`, then measures every directed edge between two engine hosts and compares the rate with the budget of each source engine. Two engine hosts A and B have two edges, A to B and B to A, and each passes or fails on its own. It measures with `iperf3` over `ucx_tcp` and with `ib_write_bw` over `ucx_rdma`. For the workload fields, see [Profiling, calibration and fabric](../reference/configuration/measurement.md).
 
 `--out` names a directory that does not exist yet:
 
@@ -90,7 +96,7 @@ narwhal deploy fabric --config <config directory> --groups runs/groups/cache-gro
 | `Qualified <n> directed samples; evidence in <out>` | Every edge passed. |
 | `No directed host edges: every engine runs on one host. Preflight checks transfers between engines of one host.` | The fleet has one engine host, so `fabric` measures nothing. |
 
-When a sample is below a budget, `fabric` stops at that edge, prints `measured <rate> Gbit/s, below the <rate> Gbit/s budget of <role>` and exits with status 1. In both cases it writes the summary to `fabric.json` in `--out`, with the budget and the samples of each edge beside it. For the files, see [Attestation and fabric evidence](../reference/files/evidence.md). For the causes of a slow edge, see [Deployment stages](../troubleshooting/deploy.md).
+When a sample is below a budget, `fabric` stops at that edge, prints `measured <rate> Gbit/s, below the <rate> Gbit/s budget of <role>` and exits with status 1. In both cases it writes the summary to `fabric.json` in `--out`, with the budget of each group in `fabric-budget/<group>/budget.json` and the samples of each edge under `fabric-edge/<edge>`. For the files, see [Attestation and fabric evidence](../reference/files/evidence.md). For the causes of a slow edge, see [Deployment stages](../troubleshooting/deploy.md).
 
 ## Reuse earlier samples
 

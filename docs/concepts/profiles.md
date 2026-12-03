@@ -4,11 +4,13 @@ description: Fitted prefill and decode curves of an engine, their validation, fi
 
 # Profiles and cost models
 
-This page explains the latency model that Narwhal fits to each engine, how the router checks that a model still describes the running engine, and how the first-token deadline and the SLO targets follow from the measurements. For the steps, see [Profiling engines](../measure/profiling.md) and [Running preflight and calibration](../measure/preflight.md). For the file fields, see [Profile and calibration files](../reference/files/profiles.md).
+A profile is the fitted latency model of one engine. It gives the router two estimates for a request before the request is placed: how long the prefill of its prompt takes, and how far apart the output tokens arrive at a given decode load. Both estimates hold only inside the range that the profiling sweep measured. For the steps, see [Profiling engines](../measure/profiling.md) and [Running preflight and calibration](../measure/preflight.md). For the file fields, see [Profile and calibration files](../reference/files/profiles.md).
 
-A profile is the fitted latency model of one engine. Placement, admission and role control price every request with it, so the router predicts a request's time to first token (TTFT) and time per output token (TPOT) before it places the request. See [Placement](placement.md) and [Role control](role-control.md).
+Placement, admission and role control price every request with these estimates. The prefill estimate enters the projected time to first token (TTFT) of a request, and the decode estimate is its time per output token (TPOT). See [Placement](placement.md) and [Role control](role-control.md).
 
 ## Prefill curve
+
+The prefill curve answers how many seconds an engine needs to prefill a prompt of a given length. The scheduler adds that time to the prefill work already on the engine to price a prefill.
 
 `narwhal-profile` measures cold prefill time at several prompt lengths and fits a quadratic to the median time at each length. Every coefficient is zero or greater:
 
@@ -43,19 +45,23 @@ The prediction adds `ttft_split` when the suffix ends inside a block. The warm f
 
 ## Decode plane
 
+The decode plane answers how far apart an engine emits output tokens while it decodes a given batch. The scheduler uses it in reverse: it finds the largest batch that keeps the interval within `slo.tpot_s`.
+
 The time between output tokens grows with the work in the decode batch. `narwhal-profile` measures the token interval at several batches and fits a plane over two axes, the KV tokens in the batch and the requests in the batch:
 
 ```text
 token_interval = tpot_slope * kv_tokens + tpot_request_slope * requests + tpot_intercept
 ```
 
-From the plane and `slo.tpot_s`, the scheduler computes the largest batch that an engine decodes within the TPOT target, and from that the request rate that the engine sustains.
+From the plane and `slo.tpot_s`, the scheduler computes the largest batch that an engine decodes within the TPOT target, which is the decode headroom of [Placement](placement.md#decode-price), and from that the request rate that the engine sustains.
 
 With `serving.prefill_on_decode` set, the sweep also measures decode under concurrent prefill, and the profile carries `decode_prefill_slowdown`, the decode time that each second of prefill on the engine adds to its streams. `decode_prefill_max_share` is the largest share of time in prefill that the sweep measured.
 
 ## Measured domain
 
 A fit holds only where it was measured, so the profile records the bounds of each sweep: `prefill_min_tokens` and `prefill_max_tokens`, `decode_min_requests` and `decode_max_requests`, `decode_min_kv_tokens` and `decode_max_kv_tokens`, and `decode_min_output_tokens` and `decode_max_output_tokens`. The profile caps a decode batch at the smaller of `kv_capacity_tokens` and `decode_max_kv_tokens`, and at `decode_max_requests`.
+
+For example, take a profile whose decode sweep measured batches of up to 8 requests, so `decode_max_requests` is 8. A workload that needs a ninth stream on the engine is outside the measured domain. The profile reports no headroom for that batch, so no decode price on the engine meets the budget, and the role controller scores a split that would put nine streams on the engine with an infinite TPOT ratio. See [Role control](role-control.md#split-score). To serve that workload, profile the engines again with a sweep that covers it. See [Profiling engines](../measure/profiling.md).
 
 An engine that shares a GPU with other engines has one profile for each role mix of the group and each role of the engine. The store selects the profile by the live split of the group.
 

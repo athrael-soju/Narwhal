@@ -4,7 +4,7 @@ description: The mechanisms of the router, the engines and the deployment comman
 
 # Concepts
 
-This section explains how Narwhal decides: how the router serves a request, moves engines between roles and keeps a fleet available, and how the deployment commands qualify a fleet. For exact settings, routes, fields and metrics, see [Reference](../reference/index.md).
+Follow one completion request through the router, then one engine through its time in a fleet. Each step names the page that explains its mechanism. For exact settings, routes, fields and metrics, see [Reference](../reference/index.md).
 
 ## One request and one engine
 
@@ -22,6 +22,8 @@ A completion request meets the mechanisms in this order:
 An engine attests through its sidecar before the router places work on it, when the fleet has an engine contract. The role controller then moves it between prefill and decode while its model weights stay loaded. Failed legs, missed liveness sweeps and decode drift put the engine on hold, on probation or out of placement, and a readmission check returns it. A drain, a join or a leave changes the engines in service. One router at a time holds the lease and runs these mechanisms. The prices that they use come from the profiles that the deployment measures before the fleet serves.
 
 ## Serving
+
+These pages cover the mechanisms that act on a request.
 
 <div class="grid cards" markdown>
 
@@ -70,6 +72,8 @@ An engine attests through its sidecar before the router places work on it, when 
 </div>
 
 ## Fleet and deployment
+
+These pages cover the engines in service, the router pair and the checks that a deployment runs before a fleet serves.
 
 <div class="grid cards" markdown>
 

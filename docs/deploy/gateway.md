@@ -16,12 +16,14 @@ For the fleet itself, see [Deploying to Kubernetes](kubernetes.md). For every `g
 
 ## Choose a mode
 
-`gateway.mode` takes one of two values:
+`gateway.mode` takes one of two values. In both modes you supply the Gateway and name it in `gateway.parentRefs`, and the chart renders the `HTTPRoute` `<release>`:
 
-- **`httpRoute`**: The route sends each request to the Service `haproxy`, and HAProxy forwards it to the serving router.
-- **`inferencePool`**: The chart registers the two router pods as an `InferencePool` of the Gateway API Inference Extension. The endpoint picker tells the Gateway which router takes each request, and the request skips HAProxy.
+| Mode | You supply | The chart creates | Path of a request |
+| --- | --- | --- | --- |
+| `httpRoute` | A Gateway that accepts routes from the namespace of the fleet | The `HTTPRoute` with the Service `haproxy` on port 8000 as its backend | Gateway, HAProxy, serving router |
+| `inferencePool` | A Gateway whose implementation supports the Gateway API Inference Extension, the `InferencePool` CRD and, with `networkPolicy.enabled`, the Gateway's pods in `gateway.peers` | The `HTTPRoute` with the `InferencePool` `<release>` as its backend, the pool itself, which selects the two router pods, and the Deployment and Service `<release>-endpoint-picker` | Gateway, then the router that the endpoint picker names. The request skips HAProxy |
 
-Both modes render the `HTTPRoute` `<release>`. It matches these routes by method and exact path, and the Gateway answers 404 to every other path, `/narwhal/*` included:
+The `HTTPRoute` matches these routes by method and exact path, and the Gateway answers 404 to every other path, `/narwhal/*` included:
 
 | Method | Path |
 | --- | --- |

@@ -4,7 +4,7 @@ description: A NarwhalFleet that does not reach Ready, by the condition, reason 
 
 # Kubernetes fleets
 
-This page covers a fleet on a cluster whose `Ready` condition stays `False`. For every condition type and reason, see [NarwhalFleet status](../reference/configuration/status.md). For how the controller runs a pass, see [Kubernetes controller](../concepts/kubernetes-controller.md).
+When a fleet does not become ready, read its conditions first, then follow the section for what they show. For every condition type and reason, see [NarwhalFleet status](../reference/configuration/status.md). For how the controller runs a pass, see [Kubernetes controller](../concepts/kubernetes-controller.md).
 
 ## Read the fleet's conditions
 
@@ -23,6 +23,19 @@ kubectl get narwhalfleet fleet --namespace <namespace> -o jsonpath='{range .stat
 ```
 
 Each stage has its own condition of type `stage.narwhal-inference.com/<stage>`. Its message holds the failure of the stage and the reasons why the stage ran.
+
+Follow the section for what the conditions show:
+
+| Observation | Section |
+| --- | --- |
+| `run` prints `the API server refused the fleet`, and the fleet was not applied | [The API server refuses the fleet](#the-api-server-refuses-the-fleet) |
+| `status` prints `no status yet` | [The fleet has no status](#the-fleet-has-no-status) |
+| `Stalled` is `True` with the reason `NameRefused`, `SchemaStale`, `AdmissionPolicyMissing`, `InputRefused`, `RouterStorageImmutable` or `SecretNotOwned` | [`Stalled` is `True` with an input reason](#stalled-is-true-with-an-input-reason) |
+| `Stalled` is `True` with the reason `StageFailed` | [`Stalled` is `True` with `StageFailed`](#stalled-is-true-with-stagefailed), then [A gate Job fails](#a-gate-job-fails) or [An engine pod does not start](#an-engine-pod-does-not-start) by the failure |
+| `Reconciling` has the reason `Retrying` | [`Reconciling` has the reason `Retrying`](#reconciling-has-the-reason-retrying) |
+| `Ready` is `False` with the reason `EngineNodeNotReady` | [An engine node is not Ready](#an-engine-node-is-not-ready) |
+| `Ready` is `False` with the reason `EnginesHeld` | [The routers hold engines out of placement](#the-routers-hold-engines-out-of-placement) |
+| `run` prints `the fleet was neither ready nor stalled` | [`run` stops following the fleet](#run-stops-following-the-fleet) |
 
 ## The API server refuses the fleet
 

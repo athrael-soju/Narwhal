@@ -4,7 +4,41 @@ description: Every field of the narwhal.deployment-run record in run.json and of
 
 # Run record and deployment status
 
-`narwhal deploy run` records every stage attempt in `run.json` of the run directory. On SSH hosts and on Kubernetes it also summarises the run in `deployment-status.json`. This page lists the fields of both documents. For the other files of a run, see [Run directory](run-directory.md). For when a stage runs again, see [Deployment stages and reuse](../../concepts/deployment-stages.md).
+`narwhal deploy run` records the latest attempt of every stage in `run.json` of the run directory. On SSH hosts and on Kubernetes it also summarises the run in `deployment-status.json`. This page lists the fields of both documents. For the other files of a run, see [Run directory](run-directory.md). For when a stage runs again, see [Deployment stages and reuse](../../concepts/deployment-stages.md).
+
+| Question | File | Fields |
+| --- | --- | --- |
+| When did each stage run, why, and how did it end? | `run.json` | `started_at`, `ended_at`, `attempt`, `reasons` and `failure` of each stage entry |
+| Is the fleet deployed, and when was it last qualified, profiled and calibrated? | `deployment-status.json` | `stages[].state`, `last_passed_at`, `qualified_at`, `profiled_at`, `calibrated_at` |
+
+## One stage in both documents
+
+The values below are illustrative. A `preflight` entry of `run.json` that passed on its first attempt, with the fields that the status document uses:
+
+```json
+"preflight[r1]": {
+  "stage": "preflight",
+  "instance": "r1",
+  "status": "passed",
+  "attempt": 1,
+  "started_at": 1700000000.0,
+  "ended_at": 1700000090.0,
+  "reused": null
+}
+```
+
+`deployment-status.json` takes one row of `stages` from the entry, with `status` renamed to `state`, and the time of the latest passed `preflight` as `qualified_at`:
+
+```json
+{
+  "qualified_at": 1700000090.0,
+  "stages": [
+    {"stage": "preflight", "instance": "r1", "state": "passed"}
+  ]
+}
+```
+
+The row drops the attempt number, the times and the failure. Read those in `run.json`.
 
 ## Run record
 

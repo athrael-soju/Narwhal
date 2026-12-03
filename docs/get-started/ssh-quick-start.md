@@ -4,18 +4,17 @@ description: Deploy a first fleet to SSH hosts with one narwhal deploy run comma
 
 # SSH quick start
 
-This page deploys a first fleet to SSH hosts with one `narwhal deploy run` command from a management workstation, sends one request through the router and stops the fleet. For the fleet file, the router pair and each stage of the run, see [Deploying to SSH hosts](../deploy/ssh.md).
+Deploy a fleet to your SSH hosts, send a request through its router and stop the fleet. Every command on this page runs on the management workstation. For the fleet file, the router pair and each stage of the run, see [Deploying to SSH hosts](../deploy/ssh.md).
 
 ## Prerequisites
 
+- Complete [SSH host preparation](../deploy/ssh-hosts.md). It prepares every host and writes the key of each host to a known-hosts file on the workstation. Every engine host needs a GPU, and all engine hosts need the same GPU product. `run` logs in only to a host whose key the file holds.
 - Complete [Get started](index.md) on the workstation. The workstation needs OpenSSH 8.5 or later.
-- Prepare every host as [SSH host preparation](../deploy/ssh-hosts.md) describes. Every engine host needs a GPU, and all engine hosts need the same GPU product.
-- Write the host key of every host to a known-hosts file, as [SSH host preparation](../deploy/ssh-hosts.md) describes. `run` logs in only to a host whose key the file holds.
 - Install cosign v3 on the workstation. `run` checks the signature of the release manifest with it. See [Verifying a release](../deploy/release.md).
 
 ## Deploy the fleet
 
-Run the command from a directory that holds no `narwhal-fleet.yaml` and no `narwhal-fleet-secrets.yaml`. `--hosts` takes the SSH destination of each engine host, `--known-hosts` the known-hosts file, and `--model` the Hugging Face Hub repository of the model:
+On the management workstation, run the command from a directory that holds no `narwhal-fleet.yaml` and no `narwhal-fleet-secrets.yaml`. `--hosts` takes the SSH destination of each engine host, `--known-hosts` the known-hosts file, and `--model` the Hugging Face Hub repository of the model:
 
 ```bash
 narwhal deploy run \

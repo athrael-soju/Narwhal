@@ -7,6 +7,39 @@ description: "The narwhal.fleet document that a router reads: its sections, the 
 
 A router reads its settings from a fleet file, a `narwhal.fleet` JSON document. `narwhal deploy` writes it from the NarwhalFleet; a router run by hand reads one that the operator writes. For that path, see [Running a router over existing engines](../../deploy/manual.md).
 
+## From a NarwhalFleet
+
+A NarwhalFleet spells a setting in camel case below `spec`, with decimals as strings. The fleet file spells it in snake case at the top level, with JSON numbers. From the fields of the first block, `narwhal deploy` writes the keys of the second:
+
+```yaml
+spec:
+  engines:
+    model:
+      name: served-model
+  slo:
+    ttftS: "2.0"
+    tpotS: "0.1"
+  serving:
+    queueCapacity: 64
+    queueTimeoutS: "2.0"
+```
+
+```json
+{
+  "model": "served-model",
+  "slo": {
+    "ttft_s": 2.0,
+    "tpot_s": 0.1
+  },
+  "serving": {
+    "queue_capacity": 64,
+    "queue_timeout_s": 2.0
+  }
+}
+```
+
+The `discover` stage writes [`engines`](#engines) and [`hardware`](#hardware) from the hosts that it inspects, with [`shared_device`](#enginesshared_device) for engines that share a GPU. A fleet file written by hand sets them itself.
+
 ## Sections
 
 | Key | Default | Values | Meaning |

@@ -4,7 +4,15 @@ description: Fields of the state handoff, the lease file, the witness state file
 
 # Router state files
 
-A router keeps its restorable state in a handoff file. A router pair also keeps a lease in a lease file or in the state file of the lease witness. This page lists the fields of those three files and of the lifecycle and membership documents that the control routes return. For how the lease and the handoff work together, see [Router lease and failover](../../concepts/router-failover.md).
+The files on this page answer two separate questions. The state handoff saves the work of a router: the membership, roles, ejections, lifecycle state and counters that a restarted or standby router restores. The lease says which router of a pair controls the fleet. It is in a lease file on shared storage or in the state file of the lease witness, and it holds no router state.
+
+| File | Holds | Written by | Read by |
+| --- | --- | --- | --- |
+| [State handoff](#state-handoff) | Saved router state | The router. A standby writes the handoff that it receives from the primary. | A router that starts with `--resume` or `recovery.resume` |
+| [Lease file](#lease-file) | Lease epoch, holder and expiry | The router that claims, renews or releases the lease | Both routers of the pair |
+| [Witness state file](#witness-state-file) | Latest grant of the witness | The lease witness | The lease witness, when it starts |
+
+The page also lists the fields of the lifecycle and membership documents that the control routes return. For how the lease and the handoff work together, see [Router lease and failover](../../concepts/router-failover.md).
 
 Every document on this page starts with `schema` and `schema_version`. For the versions that this build writes and reads, see [Command results and contract versions](command-results.md).
 

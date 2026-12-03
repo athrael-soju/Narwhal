@@ -5,11 +5,13 @@ description: "Fields of spec.slo and spec.controller, with their router fleet fi
 
 # SLO and role control
 
-`spec.slo` sets the latency targets of a fleet and `spec.controller` the role controller of its routers. Each row gives the NarwhalFleet field below `spec` and its spelling in the [router fleet file](router-fleet-file.md). A NarwhalFleet takes decimals as strings, such as `"0.5"`, and the fleet file takes JSON numbers. A field left out keeps the router's default. For how the controller uses them, see [Role control](../../concepts/role-control.md).
+`spec.slo` sets the latency targets of a fleet and `spec.controller` the role controller of its routers. Each row gives a setting in its two spellings: the NarwhalFleet field, below `spec`, and the key of the [router fleet file](router-fleet-file.md) that `narwhal deploy` writes from it. A row without a NarwhalFleet field exists only in the fleet file. A NarwhalFleet takes decimals as strings, such as `"0.5"`, and the fleet file takes JSON numbers. A field left out keeps the router's default. For how the controller uses them, see [Role control](../../concepts/role-control.md).
 
 ## SLO
 
-| Field | Router fleet file | Default | Values | Meaning |
+TTFT is the time to first token of a request and TPOT its time per output token. Both targets are in seconds.
+
+| NarwhalFleet field | Router fleet file key | Default | Values | Meaning |
 | --- | --- | --- | --- | --- |
 | `slo.ttftS` | `slo.ttft_s` | | Greater than 0 | The time-to-first-token target. |
 | `slo.tpotS` | `slo.tpot_s` | | Greater than 0 | The time-per-output-token target. |
@@ -20,7 +22,7 @@ Set `spec.slo.ttftS` and `spec.slo.tpotS` together or not at all. Without them, 
 
 ## Controller
 
-| Field | Router fleet file | Default | Values | Meaning |
+| NarwhalFleet field | Router fleet file key | Default | Values | Meaning |
 | --- | --- | --- | --- | --- |
 | `controller.advisory` | `controller.advisory` | `false` | `true` or `false` | Advise role changes without applying them. |
 | `controller.minPrefill` | `controller.min_prefill` | `1` | 1 or greater | Engines the prefill role keeps at least. |
@@ -33,7 +35,7 @@ Set `spec.slo.ttftS` and `spec.slo.tpotS` together or not at all. Without them, 
 
 ## Thresholds
 
-| Field | Router fleet file | Default | Values | Meaning |
+| NarwhalFleet field | Router fleet file key | Default | Values | Meaning |
 | --- | --- | :---: | --- | --- |
 | `controller.thresholds.expand` | `controller.thresholds.expand` | `1.0` | Greater than 0 | Pressure that grows a role. |
 | `controller.thresholds.shrink` | `controller.thresholds.shrink` | `0.5` | 0 or greater, below `expand` | Pressure that shrinks a role. |
@@ -45,7 +47,7 @@ Set `spec.slo.ttftS` and `spec.slo.tpotS` together or not at all. Without them, 
 
 ## Reactive control
 
-| Field | Router fleet file | Default | Values | Meaning |
+| NarwhalFleet field | Router fleet file key | Default | Values | Meaning |
 | --- | --- | --- | --- | --- |
 | `controller.reactive.windowS` | `controller.reactive.window_s` | `120.0` | Greater than 0 | Seconds of demand evidence kept. |
 | `controller.reactive.evidenceSpanS` | `controller.reactive.evidence_span_s` | `60.0` | Greater than 0, at most `evidence_max_span_s` | Seconds of evidence a decision needs. |

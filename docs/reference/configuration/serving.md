@@ -5,29 +5,46 @@ description: "Fields of spec.serving: admission, limits, queue, retries and time
 
 # Serving
 
-`spec.serving` sets how the routers admit, queue, retry and bound requests. Each row gives the NarwhalFleet field below `spec` and its spelling in the [router fleet file](router-fleet-file.md). A NarwhalFleet takes decimals as strings, such as `"0.5"`, and the fleet file takes JSON numbers. A field left out keeps the router's default. For how admission and retries work, see [Admission and retries](../../concepts/admission.md).
+`spec.serving` sets how the routers admit, queue, retry and bound requests. Each row gives a setting in its two spellings: the NarwhalFleet field, below `spec`, and the key of the [router fleet file](router-fleet-file.md) that `narwhal deploy` writes from it. A row without a NarwhalFleet field exists only in the fleet file. A NarwhalFleet takes decimals as strings, such as `"0.5"`, and the fleet file takes JSON numbers. A field left out keeps the router's default. For how admission and retries work, see [Admission and retries](../../concepts/admission.md).
 
-## Fields
+## Admission
 
-| Field | Router fleet file | Default | Values | Meaning |
+| NarwhalFleet field | Router fleet file key | Default | Values | Meaning |
 | --- | --- | --- | --- | --- |
 | `serving.admission` | `serving.admission` | `"predictive"` | `predictive` or `open` | `predictive` refuses a request that would miss the TTFT target; `open` admits every one. |
 | `serving.admissionMargin` | `serving.admission_margin` | `0.0` | 0 or greater | Fraction of the TTFT target added to the admission budget. |
 | `serving.maxConnections` | `serving.max_connections` | `768` | 1 or greater | Requests in flight at once, the in-flight limit. |
+| `serving.prefillOnDecode` | `serving.prefill_on_decode` | `false` | `true` or `false` | Let a prefill leg run on a decode engine inside its profiled envelope. |
+
+`prefill_on_decode` requires a connector whose engines serve either leg.
+
+## Queue
+
+| NarwhalFleet field | Router fleet file key | Default | Values | Meaning |
+| --- | --- | :---: | --- | --- |
 | `serving.queueCapacity` | `serving.queue_capacity` | `0` | 0 or greater | Requests that wait for a seat; 0 answers 429 at once. |
 | `serving.queueTimeoutS` | `serving.queue_timeout_s` | `0.0` | 0 or greater; greater than 0 with a queue | Seconds a queued request waits for prefill; positive with a queue. |
+
+A positive `queue_capacity` requires a positive `queue_timeout_s`.
+
+## Retries
+
+| NarwhalFleet field | Router fleet file key | Default | Values | Meaning |
+| --- | --- | :---: | --- | --- |
 | `serving.maxAttempts` | `serving.max_attempts` | `2` | 1 to 3 | Complete prefill and decode attempts per request, 1 to 3. |
 | `serving.retryBaseS` | `serving.retry_base_s` | `0.1` | Greater than 0 | Seconds before the first retry. |
 | `serving.retryCapS` | `serving.retry_cap_s` | `1.0` | At least `retry_base_s` | Longest delay before a retry. |
 | `serving.retryBudget` | `serving.retry_budget` | `10` | 0 or greater | Retry credits in the pool. |
 | `serving.retryReplenish` | `serving.retry_replenish` | `0.1` | 0 to 1 | Credits each successful original request adds, at most 1. |
+
+## Size limits and timeouts
+
+| NarwhalFleet field | Router fleet file key | Default | Values | Meaning |
+| --- | --- | :---: | --- | --- |
 | `serving.maxRequestBytes` | `serving.max_request_bytes` | `4194304` | 1 or greater | Largest request body. |
 | `serving.maxResponseBytes` | `serving.max_response_bytes` | `16777216` | 1 or greater | Largest response body retained. |
-| `serving.prefillOnDecode` | `serving.prefill_on_decode` | `false` | `true` or `false` | Let a prefill leg run on a decode engine inside its profiled envelope. |
 | `serving.requestTimeoutS` | `serving.request_timeout_s` | `600.0` | Greater than 0 | Seconds a request may take. |
 | `serving.prefillTimeoutS` | `serving.prefill_timeout_s` | `120.0` | Greater than 0, at most `request_timeout_s` | Seconds a prefill leg may take. |
 | `serving.gracefulTimeoutS` | `serving.graceful_timeout_s` | `30.0` | Whole seconds, 0 or greater | Seconds a stopping router lets requests finish. |
 
-- A positive `queue_capacity` requires a positive `queue_timeout_s`.
-- `prefill_on_decode` requires a connector whose engines serve either leg.
-- `engine.first_token_timeout_s` in the fleet file must not exceed `request_timeout_s`.
+`engine.first_token_timeout_s` in the fleet file must not exceed `request_timeout_s`.

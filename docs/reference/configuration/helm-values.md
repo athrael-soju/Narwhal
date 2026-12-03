@@ -9,12 +9,7 @@ The narwhal chart installs the NarwhalFleet CRD, the controller and the objects 
 
 ## Objects
 
-- Always: the controller Deployment with its ServiceAccount, Roles, ClusterRoles, bindings and ConfigMap; the engine and router ServiceAccounts, Roles and bindings, a fleet editor Role and the router Lease; the admission policies of the namespace and of its Secrets, with their bindings; and the PersistentVolumeClaim of the state volume, which `helm uninstall` keeps.
-- `haproxy.disruptionBudget.enabled`: the PodDisruptionBudget of HAProxy.
-- `networkPolicy.enabled`: the NetworkPolicy of the routers.
-- `gateway.mode`: an HTTPRoute. With `inferencePool`, also the InferencePool and the endpoint picker's Deployment, Service, ServiceAccount, Role and NetworkPolicy.
-- `monitoring.enabled`: the Prometheus and Grafana Deployments, Services and ConfigMaps, with a PersistentVolumeClaim for each `storage`. `monitoring.serviceMonitors.enabled` replaces Prometheus with a ServiceMonitor, PodMonitors, a ScrapeConfig and a PrometheusRule. `monitoring.dashboardConfigMap.enabled` replaces Grafana with a dashboard ConfigMap.
-- `directEngines`: the engines' StatefulSet, headless Service and shared PersistentVolumeClaim.
+Every install renders the controller Deployment with its ServiceAccount, Roles, ClusterRoles, bindings and ConfigMap; the engine and router ServiceAccounts, Roles and bindings, a fleet editor Role and the router Lease; the admission policies of the namespace and of its Secrets, with their bindings; and the PersistentVolumeClaim of the [state volume](#state-volume). Each section below names the objects that its values add.
 
 ## Images
 
@@ -46,6 +41,8 @@ The narwhal chart installs the NarwhalFleet CRD, the controller and the objects 
 
 ## State volume
 
+These values set the PersistentVolumeClaim of the state volume, on which the controller keeps the run directory of each fleet, with its run record and the evidence of every stage attempt, and the work tree of each run. `spec.retainRuns` sets how many run directories stay, and `helm uninstall` keeps the claim. See [State volume](../../concepts/kubernetes-controller.md#state-volume).
+
 | Value | Default | Values | Meaning |
 | --- | --- | --- | --- |
 | `state` | | Object | Required. |
@@ -54,6 +51,8 @@ The narwhal chart installs the NarwhalFleet CRD, the controller and the objects 
 | `state.claimName` | `"narwhal-state"` | DNS subdomain name | The state claim's name, which the controller gives the engines and gate Jobs. Required. |
 
 ## HAProxy
+
+`haproxy.disruptionBudget.enabled` renders the PodDisruptionBudget of HAProxy.
 
 | Value | Default | Values | Meaning |
 | --- | --- | --- | --- |
@@ -75,6 +74,8 @@ The narwhal chart installs the NarwhalFleet CRD, the controller and the objects 
 
 ## Network policy
 
+`networkPolicy.enabled` renders the NetworkPolicy of the routers.
+
 | Value | Default | Values | Meaning |
 | --- | --- | --- | --- |
 | `networkPolicy` | | Object | |
@@ -82,6 +83,8 @@ The narwhal chart installs the NarwhalFleet CRD, the controller and the objects 
 | `networkPolicy.monitoring` | `[]` | List | More NetworkPolicy peers that may reach the routers, such as a cluster Prometheus. |
 
 ## Gateway
+
+A non-empty `gateway.mode` renders an HTTPRoute. With `inferencePool`, it also renders the InferencePool and the endpoint picker's Deployment, Service, ServiceAccount, Role and NetworkPolicy.
 
 | Value | Default | Values | Meaning |
 | --- | --- | --- | --- |
@@ -106,6 +109,8 @@ The narwhal chart installs the NarwhalFleet CRD, the controller and the objects 
 - `inferencePool` with `networkPolicy.enabled` requires `gateway.peers`.
 
 ## Monitoring
+
+`monitoring.enabled` renders the Prometheus and Grafana Deployments, Services and ConfigMaps, with a PersistentVolumeClaim for each `storage`. `monitoring.serviceMonitors.enabled` replaces Prometheus with a ServiceMonitor, PodMonitors, a ScrapeConfig and a PrometheusRule. `monitoring.dashboardConfigMap.enabled` replaces Grafana with a dashboard ConfigMap.
 
 | Value | Default | Values | Meaning |
 | --- | --- | --- | --- |
@@ -150,6 +155,8 @@ The narwhal chart installs the NarwhalFleet CRD, the controller and the objects 
 - `grafana.admin` takes `secretName`, `userKey` and `passwordKey` together.
 
 ## Direct engines
+
+A non-empty `directEngines` renders the engines' StatefulSet, headless Service and shared PersistentVolumeClaim.
 
 | Value | Default | Values | Meaning |
 | --- | --- | --- | --- |

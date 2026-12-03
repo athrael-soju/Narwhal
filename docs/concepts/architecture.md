@@ -4,7 +4,7 @@ description: The processes of a Narwhal fleet, the parts of the router and the p
 
 # Architecture
 
-This page explains which processes make up a fleet, what the router does inside, and how one request travels from the client through a prefill engine and a decode engine. To bring up a fleet, see [Deploy](../deploy/index.md).
+A client sends one request to the router. A prefill engine processes the prompt and a decode engine generates the reply. To bring up a fleet, see [Deploy](../deploy/index.md).
 
 ## Disaggregated serving with role changes
 
@@ -40,38 +40,38 @@ A fleet with one router needs only the router and the engines. A router pair als
 
 The engines of one fleet share a backend and a KV connector. For what each backend supports, see [Engine backends](../reference/backends.md).
 
+## Path of one request
+
+A request to `POST /v1/completions` or `POST /v1/chat/completions` passes through these steps. Each part of the router is named at the step where it first works on the request:
+
+1. **Ingress.** The ingress middleware gives the request an ID and a deadline of `serving.request_timeout_s` from its arrival. It rejects the request with HTTP 429 when the in-flight limit is reached or the router is saturated.
+2. **Validation.** The router returns HTTP 503 while it is not ready. It rejects a body that is too large, is not valid JSON or names another model. It also rejects `n` or `best_of` above 1, because the prefill leg generates one token and the two legs would disagree on the sampling width, and an output limit below the minimum output of the KV connector.
+3. **Arrival.** The router records the estimated prompt length and the requested output length as demand for the role controller, which uses it to move engines between prefill and decode. The request then takes an admission seat or waits for one.
+4. **Sizing.** The sizer asks the least busy live engine to tokenize the prompt, unless the prompt is already a list of token IDs. It hashes the token IDs into prefix blocks and looks up how many leading blocks each engine caches. See [Prefix residency](prefix-residency.md).
+5. **Prefill placement.** The scheduler prices the prefill engines for the request and picks one. In `predictive` admission mode, the router refuses the request with HTTP 429 when the projected time to first token exceeds the budget or no decode engine can take the request in time. See [Placement](placement.md) and [Admission and retries](admission.md).
+6. **Prefill leg.** The engine client sends the body to the prefill engine with `max_tokens` set to 1, `stream` set to false and the fields of the KV connector. The router discards the token that the prefill engine returns.
+7. **Decode placement.** The scheduler picks the decode engine. It avoids the engine that ran the prefill when another decode engine is available.
+8. **Decode leg.** The engine client sends the original prompt to the decode engine with the handoff parameters and `stream` set to true. The decode engine takes the KV cache from the prefill engine and generates the output. See [KV handoff](kv-handoff.md).
+9. **Relay.** The router relays the events of the decode stream to a streaming client as they arrive. For a request without `stream`, it collects the events and returns one JSON body.
+10. **Outcome.** The router releases the request from both engines, counts the outcome, and writes one row to the journal with the engines, the timings and the attempts.
+
+With a concurrent connector, the router places the decode engine before the prefill leg starts, and both legs run at the same time.
+
+When an attempt fails before any output reaches the client, the router can run a new attempt on other engines. A failed leg also counts against its engine. See [Engine health](engine-health.md).
+
 ## Parts of the router
 
-The router is one process with one event loop. It holds these parts:
+The router is one process with one event loop. The first four parts below serve each request. The role controller and the monitoring loop work between requests, and the journal records both:
 
 - **Ingress**: The middleware that counts each completion request, enforces the in-flight limit and authenticates control requests.
 - **Sizer**: The part that counts the prompt tokens of a request and matches the prompt against the prefix caches of the engines.
 - **Scheduler**: The part that prices the engines for a request and picks one for each phase. It also holds the list of engines that are excluded from placement.
 - **Engine client**: The HTTP client that runs the prefill leg and the decode leg and probes engine health.
 - **Role controller**: The part that estimates demand and moves engines between prefill and decode.
-- **Monitoring loop**: The loop that runs role control, health checks, readmission and liveness sweeps.
+- **Monitoring loop**: The loop that runs role control, health checks, readmission and liveness sweeps. See [Monitoring loop](#monitoring-loop).
 - **Journal**: The JSON Lines file that receives one row for each request and one row for each control event.
 
 Every price comes from the engine profiles, which the deployment measures before the router starts. See [Profiles and cost models](profiles.md).
-
-## Path of one request
-
-A request to `POST /v1/completions` or `POST /v1/chat/completions` passes through these steps:
-
-1. **Ingress.** The router gives the request an ID and a deadline of `serving.request_timeout_s` from its arrival. It rejects the request with HTTP 429 when the in-flight limit is reached or the router is saturated.
-2. **Validation.** The router returns HTTP 503 while it is not ready. It rejects a body that is too large, is not valid JSON or names another model. It also rejects `n` or `best_of` above 1, because the prefill leg generates one token and the two legs would disagree on the sampling width, and an output limit below the minimum output of the KV connector.
-3. **Arrival.** The router records the estimated prompt length and the requested output length as demand for the role controller. The request then takes an admission seat or waits for one.
-4. **Sizing.** The router asks the least busy live engine to tokenize the prompt, unless the prompt is already a list of token IDs. It hashes the token IDs into prefix blocks and looks up how many leading blocks each engine caches. See [Prefix residency](prefix-residency.md).
-5. **Prefill placement.** The scheduler picks the prefill engine. In `predictive` admission mode, the router refuses the request with HTTP 429 when the projected time to first token exceeds the budget or no decode engine can take the request in time. See [Placement](placement.md) and [Admission and retries](admission.md).
-6. **Prefill leg.** The router sends the body to the prefill engine with `max_tokens` set to 1, `stream` set to false and the fields of the KV connector. The router discards the token that the prefill engine returns.
-7. **Decode placement.** The scheduler picks the decode engine. It avoids the engine that ran the prefill when another decode engine is available.
-8. **Decode leg.** The router sends the original prompt to the decode engine with the handoff parameters and `stream` set to true. The decode engine takes the KV cache from the prefill engine and generates the output. See [KV handoff](kv-handoff.md).
-9. **Relay.** The router relays the events of the decode stream to a streaming client as they arrive. For a request without `stream`, it collects the events and returns one JSON body.
-10. **Outcome.** The router releases the request from both engines, counts the outcome, and writes one journal row with the engines, the timings and the attempts.
-
-With a concurrent connector, the router places the decode engine before the prefill leg starts, and both legs run at the same time.
-
-When an attempt fails before any output reaches the client, the router can run a new attempt on other engines. A failed leg also counts against its engine. See [Engine health](engine-health.md).
 
 ## Monitoring loop
 

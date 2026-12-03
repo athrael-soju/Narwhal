@@ -4,7 +4,33 @@ description: Failures of narwhal deploy run on SSH hosts, by the message each st
 
 # Deployment stages
 
-This page covers a `narwhal deploy run` on SSH hosts that stops before the fleet serves. For the stages and their order, see [Deployment stages](../reference/stages.md). For a fleet on a cluster, see [Kubernetes fleets](kubernetes.md).
+When `narwhal deploy run` stops on SSH hosts, first check whether a stage started. The evidence is in a different place in each case:
+
+- **No stage started**: `run` printed lines of the form `narwhal: deploy run: <host>: <problem>` and exited with status 1. These lines are the report. See [`run` stops before the first stage](#run-stops-before-the-first-stage).
+- **A stage stopped the run**: `run` printed `<stage>[<instance>] <status>`. The log and the `Evidence` directory of that stage hold the command and its error. See [A stage stops the run](#a-stage-stops-the-run), then the section for the stage or the kind of failure.
+
+For the order of the stages on each target, see the [Deployment stages reference](../reference/stages.md). For a fleet on a cluster, see [Kubernetes fleets](kubernetes.md).
+
+## `run` stops before the first stage
+
+`run` checks the Docker daemon, the ports and the clock of each host before it starts a stage. It prints one line for each problem and exits with status 1:
+
+```text
+narwhal: deploy run: <host>: <problem>
+```
+
+These checks belong to no stage. The run record gains no failed stage and no `Evidence` directory, and `narwhal deploy status` does not report them. Read the problems from the lines on stderr.
+
+| Problem starts with | Action |
+| --- | --- |
+| `port <number>, where <process> will listen, is held by` | Stop the process that holds the port, or move the listener as the message says. |
+| `port <number>: <first> and <second> would both listen on it on this host` | Give one of the two another port. |
+| `the model directory <path>` | Stage the checkpoint in that directory, or name a checkpoint source in the fleet file. |
+| `the engine image <image>, which <roles> run, is not on this host` | Pull or load the image on the host, or name an image that the host holds. |
+| `this host's clock runs at least <seconds>s` | Synchronise the clocks of the router hosts and the witness host. |
+| `<role>'s UCX TCP port range` | Set the range that the message names to one that overlaps no other engine's range on the host and lies outside the host's `net.ipv4.ip_local_port_range`. |
+
+For what each host needs, see [SSH host preparation](../deploy/ssh-hosts.md).
 
 ## A stage stops the run
 
@@ -36,25 +62,6 @@ narwhal deploy status
 ```
 
 `status` exits with status 1 while a stage is `failed` or `timeout`. For the fields of the record, see [Run record and deployment status](../reference/files/run-record.md).
-
-## `run` stops before the first stage
-
-`run` checks the Docker daemon, the ports and the clock of each host before it starts a stage. It prints one line for each problem and exits with status 1:
-
-```text
-narwhal: deploy run: <host>: <problem>
-```
-
-| Problem starts with | Action |
-| --- | --- |
-| `port <number>, where <process> will listen, is held by` | Stop the process that holds the port, or move the listener as the message says. |
-| `port <number>: <first> and <second> would both listen on it on this host` | Give one of the two another port. |
-| `the model directory <path>` | Stage the checkpoint in that directory, or name a checkpoint source in the fleet file. |
-| `the engine image <image>, which <roles> run, is not on this host` | Pull or load the image on the host, or name an image that the host holds. |
-| `this host's clock runs at least <seconds>s` | Synchronise the clocks of the router hosts and the witness host. |
-| `<role>'s UCX TCP port range` | Set the range that the message names to one that overlaps no other engine's range on the host and lies outside the host's `net.ipv4.ip_local_port_range`. |
-
-For what each host needs, see [SSH host preparation](../deploy/ssh-hosts.md).
 
 ## A command on a host fails
 

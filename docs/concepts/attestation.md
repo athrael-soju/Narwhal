@@ -4,7 +4,7 @@ description: The attestation sidecar, the process generation of an engine, the l
 
 # Engine attestation
 
-This page explains how a router confirms that each engine is the build, the model and the KV transfer configuration that the fleet declares, and that the engine process has not been replaced since the router last checked it. For the sidecar routes, see [Attestation sidecar routes](../reference/http-api/sidecar.md). For the fields of the documents, see [Attestation and fabric evidence](../reference/files/evidence.md).
+Attestation lets the router check two things about an engine: that it runs the build, the model and the KV transfer configuration that the fleet declares, and that it is still the process that the router admitted. For the sidecar routes, see [Attestation sidecar routes](../reference/http-api/sidecar.md). For the fields of the documents, see [Attestation and fabric evidence](../reference/files/evidence.md).
 
 ## The parts
 
@@ -18,7 +18,9 @@ A router whose fleet file has no `engine_contract` attests nothing and trusts ev
 
 ## Process generation
 
-The identity of an engine is its version and the start time of its process. The start time separates one process from the next at the same URL. A restarted engine has a new start time, and the router ejects it until it attests again.
+The identity of an engine is its version and the start time of its process. The start time separates one process from the next at the same URL, and each process is one generation of the engine.
+
+For example, the process of engine `n1` stops, and a new process starts at the same URL with the same image, model and launch arguments. The engine ID, the contract fields and the launch digest are all the same as before, so none of them shows that the process changed. Only the start time differs. Build and model identity state what runs at the URL. They cannot state that the process is the one that the router checked and trusted with the engine key. The router therefore treats the new start time as a new generation: it ejects `n1` with the reason `process_identity`, and the engine returns only after a new capture, a new sidecar and a passed attestation.
 
 A vLLM engine reports its process start over HTTP. SGLang, TensorRT-LLM and llama.cpp engines do not, so their sidecar reads the start time on the engine's host and serves it at `/v1/process`. `narwhal-attest` refuses to start for these backends without one of these options:
 

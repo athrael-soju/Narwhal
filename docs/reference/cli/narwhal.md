@@ -5,7 +5,17 @@ description: "Root options of narwhal and every option of narwhal config and nar
 
 # `narwhal`
 
-`narwhal` deploys a fleet, acts on a deployed fleet, exercises a fleet on this workstation, validates router fleet files and collects diagnostics. This page is the option reference of the root options, `narwhal config` and `narwhal diagnostics`. For the other subcommands, see [`narwhal deploy`](deploy.md), [`narwhal fleet`](fleet.md) and [`narwhal dev`](dev.md). For the tasks, see [Deploying to SSH hosts](../../deploy/ssh.md) and [Collecting diagnostics](../../operate/diagnostics.md).
+`narwhal` dispatches to five command families. This page holds the root options and the options of `narwhal config` and `narwhal diagnostics`. The other three families have their own pages.
+
+| Command | Purpose | Options |
+| --- | --- | --- |
+| `narwhal config` | Validate and inspect a router fleet file. | [`validate`](#narwhal-config-validate), [`inspect`](#narwhal-config-inspect) |
+| `narwhal diagnostics` | Save the responses and files of a router in a diagnostic bundle. | [`collect`](#narwhal-diagnostics-collect) |
+| `narwhal deploy` | Deploy a fleet to SSH hosts, a Kubernetes cluster or this workstation. | [`narwhal deploy`](deploy.md) |
+| `narwhal fleet` | Report, drain, readmit, reset and watch a deployed fleet. | [`narwhal fleet`](fleet.md) |
+| `narwhal dev` | Send requests to a local fleet and watch its engines. | [`narwhal dev`](dev.md) |
+
+For the tasks, see [Deploying to SSH hosts](../../deploy/ssh.md) and [Collecting diagnostics](../../operate/diagnostics.md).
 
 ## Options
 

@@ -5,29 +5,51 @@ description: "Every request, admission, refusal, outcome, latency histogram and 
 
 # Traffic metrics
 
-The router exposes these metrics in Prometheus text format at `/metrics`. Use this page to look up a metric name from a scrape, a dashboard panel or an alert. This page lists the metrics of requests, admission, refusals, outcomes, latency and SLO budgets. For the Grafana panels, see [Reading the dashboard](../../observe/dashboard.md).
+These metrics count completion requests: each request that the router receives, how it ended, the engine attempts that it took, the queues that it waited in and its latency against the SLO. The router serves these metrics in Prometheus text format at `/metrics`. For the Grafana panels, see [Reading the dashboard](../../observe/dashboard.md).
+
+## Request outcomes
+
+`narwhal_offered_total` counts every original request. The other counters tell the endings apart: completed, refused before dispatch, failed, expired or cancelled by the client.
 
 | Metric | Type | Labels | Description |
 | --- | --- | --- | --- |
-| `narwhal_contract_info` | gauge | `contract`, `version` | Machine-readable Narwhal metrics contract version. |
 | `narwhal_served_total` | counter | | Requests completed without error. |
 | `narwhal_slo_met_total` | counter | | Requests completed within the TTFT and TPOT SLOs. |
 | `narwhal_offered_total` | counter | | Original completion requests received, including early refusals. |
 | `narwhal_unsized_offered_total` | counter | | Original requests terminated before input sizing. |
 | `narwhal_expired_total` | counter | `reason` | Original requests terminated by their admission or total deadline, by reason. |
+| `narwhal_served_after_retry_total` | counter | | Requests completed by an attempt after the first. |
+| `narwhal_refused_total` | counter | `cause` | Requests predictive admission refused for a projected TTFT or decode SLO miss, by cause. |
+| `narwhal_rejected_total` | counter | `reason` | Requests refused with HTTP 429 for capacity or HTTP 503 for router readiness, by reason. |
+| `narwhal_standby_refusals_total` | counter | `reason` | Requests a standby refused while its primary controlled the fleet, for retry there. |
+| `narwhal_invalid_requests_total` | counter | | Client requests rejected as malformed or unsupported before dispatch. |
+| `narwhal_failed_total` | counter | `reason` | Requests that ended in an error, by reason. |
+| `narwhal_cancelled_total` | counter | | Requests abandoned by their client before completion. |
+
+## Attempts, retries and tokens
+
+One request can take more than one prefill attempt. These metrics count the HTTP attempts on the engines, the retry quota and the tokens read.
+
+| Metric | Type | Labels | Description |
+| --- | --- | --- | --- |
 | `narwhal_prefill_attempts_total` | counter | | Prefill HTTP attempts including retries. |
 | `narwhal_decode_attempts_total` | counter | | Decode HTTP attempts including retries. |
 | `narwhal_retry_attempts_total` | counter | | Additional prefill attempts after an original attempt failed. |
 | `narwhal_retry_credits_spent_total` | counter | | Retry credits spent by retries that dispatched. |
 | `narwhal_retry_denied_total` | counter | | Retries denied by the shared retry quota. |
-| `narwhal_served_after_retry_total` | counter | | Requests completed by an attempt after the first. |
 | `narwhal_decode_tokens_observed_total` | counter | | Exact decode tokens read across all attempts when supported. |
 | `narwhal_output_tokens_total` | counter | | Measured output tokens of completed requests. |
 | `narwhal_attempt_failures_total` | counter | `phase`, `reason` | Failed attempts by request phase and failure reason. |
+| `narwhal_retry_credits` | gauge | | Retry credits currently available. |
+| `narwhal_upstream_seconds_total` | counter | `phase` | Summed HTTP leg duration including transfer and failed attempts; not GPU execution time. |
+
+## Admission and queues
+
+| Metric | Type | Labels | Description |
+| --- | --- | --- | --- |
 | `narwhal_http_retained` | gauge | | Completion requests holding body, queue or response capacity. |
 | `narwhal_http_retained_limit` | gauge | | Maximum retained completion HTTP requests. |
 | `narwhal_http_retained_high_water` | gauge | | Largest number of retained completion HTTP requests. |
-| `narwhal_retry_credits` | gauge | | Retry credits currently available. |
 | `narwhal_admission_inflight` | gauge | | Requests holding an admission seat. |
 | `narwhal_admission_inflight_limit` | gauge | | Router in-flight limit: --max-concurrent, else serving.max_connections. |
 | `narwhal_router_loop_lag_seconds` | gauge | | Latest router event-loop wake-up lateness. |
@@ -43,14 +65,15 @@ The router exposes these metrics in Prometheus text format at `/metrics`. Use th
 | `narwhal_engine_seats` | gauge | `iid`, `phase` | Engine seats by phase; 0 means no seat limit. |
 | `narwhal_kv_lease_seconds` | gauge | `iid` | Producer KV lease from the engine's attestation. |
 | `narwhal_handoff_bound_seconds` | gauge | `iid` | Time after prefill completion by which decode must reach its engine. |
-| `narwhal_upstream_seconds_total` | counter | `phase` | Summed HTTP leg duration including transfer and failed attempts; not GPU execution time. |
-| `narwhal_refused_total` | counter | `cause` | Requests predictive admission refused for a projected TTFT or decode SLO miss, by cause. |
-| `narwhal_rejected_total` | counter | `reason` | Requests refused with HTTP 429 for capacity or HTTP 503 for router readiness, by reason. |
-| `narwhal_standby_refusals_total` | counter | `reason` | Requests a standby refused while its primary controlled the fleet, for retry there. |
-| `narwhal_invalid_requests_total` | counter | | Client requests rejected as malformed or unsupported before dispatch. |
-| `narwhal_failed_total` | counter | `reason` | Requests that ended in an error, by reason. |
-| `narwhal_cancelled_total` | counter | | Requests abandoned by their client before completion. |
 | `narwhal_unserved_total` | counter | | Phase placements with no SLO-eligible candidate. |
+| `narwhal_seat_seconds` | histogram | `slo` | How long an admission seat was held. |
+| `narwhal_queue_wait_seconds` | histogram | `stage`, `slo` | Wait per original request at each stage it reached: admission, prefill or decode seat. |
+
+## SLO, latency and contract version
+
+| Metric | Type | Labels | Description |
+| --- | --- | --- | --- |
+| `narwhal_contract_info` | gauge | `contract`, `version` | Machine-readable Narwhal metrics contract version. |
 | `narwhal_attainment_evidence_covered_seconds` | gauge | | Observed SLO outcome span, oldest bucket to now, capped at the retained span. |
 | `narwhal_attainment_evidence_outcomes` | gauge | | Completed-request outcomes currently held as SLO outcome diagnostics. |
 | `narwhal_attainment_evidence_buckets` | gauge | | Time buckets currently holding SLO outcome diagnostics. |
@@ -58,5 +81,3 @@ The router exposes these metrics in Prometheus text format at `/metrics`. Use th
 | `narwhal_slo_seconds` | gauge | `metric`, `slo`, `origin` | Service-level latency budget in seconds, configured or derived as origin says. |
 | `narwhal_ttft_seconds` | histogram | `slo` | Router arrival to prefill completion. |
 | `narwhal_tpot_seconds` | histogram | `slo` | Mean seconds per output token after prefill completion. |
-| `narwhal_seat_seconds` | histogram | `slo` | How long an admission seat was held. |
-| `narwhal_queue_wait_seconds` | histogram | `stage`, `slo` | Wait per original request at each stage it reached: admission, prefill or decode seat. |

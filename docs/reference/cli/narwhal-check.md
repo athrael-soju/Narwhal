@@ -5,7 +5,17 @@ description: "Every option of narwhal-check, with types and defaults, and every 
 
 # `narwhal-check`
 
-`narwhal-check` runs the preflight gates on the running engines of a fleet and on their measured profiles. It also measures the first-token time with `--calibrate-first-token` and verifies saved directed KV evidence with `--verify-evidence`. This page is the option reference. For the procedure, see [Running preflight and calibration](../../measure/preflight.md).
+`narwhal-check` runs in one of three modes on the running engines of a fleet. The options select the mode:
+
+| Mode | Select with | Result |
+| --- | --- | --- |
+| Preflight | `--fleet` and none of the options below. `--ring`, `--no-kv` and `--repeats` narrow or repeat the KV probes. | Runs the [gates](#gates) and prints each check. With `--evidence-out`, also writes the directed KV evidence file. |
+| First-token calibration | `--calibrate-first-token` with `--input-tokens`, `--observation-timeout-s` and `--calibration-out`. | Measures the first-token time of every directed engine pair and writes the calibration file. |
+| Evidence verification | `--verify-evidence`. | Checks a saved directed KV evidence file against the current fleet, profiles and engine processes. |
+
+`--print-example-config` and `--print-contract-versions` print a document and exit without a fleet.
+
+The exit status separates a failed gate from a missing input. A failed gate, an evidence problem or an incomplete calibration gives status 1, and so does a skipped gate with `--evidence-out`. A missing or conflicting option gives status 2 with a usage message, before any engine is contacted. A fleet file that does not load or an option value that the fleet rejects also gives status 2. An I/O or HTTP error during the checks gives status 1. For the procedure, see [Running preflight and calibration](../../measure/preflight.md).
 
 ## Options
 

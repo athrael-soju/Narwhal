@@ -5,37 +5,23 @@ description: "The model, health, readiness and metrics routes of the router."
 
 # Inspection routes
 
-The router exposes four inspection routes: `/v1/models`, `/health`, `/ready` and `/metrics`. They need no control token. For how to read them during operation, see [Checking fleet state](../../operate/state.md).
+The router exposes four inspection routes: `/health`, `/ready`, `/v1/models` and `/metrics`. They need no control token. For how to read them during operation, see [Checking fleet state](../../operate/state.md).
 
 | Route | Summary |
 | --- | --- |
-| `GET /v1/models` | The one model this router fronts. |
 | `GET /health` | Liveness, and the configured fleet size. |
 | `GET /ready` | Active-router readiness for external load balancers. |
+| `GET /v1/models` | The one model this router fronts. |
 | `GET /metrics` | Prometheus counters and latency histograms. |
 
-## `GET /v1/models`
+## Health and readiness
 
-Returns the one model that the router serves, `model` of the fleet file, with `owned_by` set to `narwhal`. The answer is always HTTP 200.
+`/health` and `/ready` answer different questions about one router:
 
-### Response
-
-List of the models served by the router.
-
-| Field | Type | Description |
-| --- | --- | --- |
-| `object` | string | |
-| `data` | list of objects | The model served by the router. |
-
-#### `data[]`
-
-The model served by the router.
-
-| Field | Type |
-| --- | --- |
-| `id` | string |
-| `object` | string |
-| `owned_by` | string |
+| Route | Question | HTTP 200 | HTTP 503 |
+| --- | --- | --- | --- |
+| `GET /health` | What state is this router in, and how many engines can it place on? | Every router that has not lost its lease, with the state in `status`. A standby and a router in maintenance answer HTTP 200 too. | The router lost its lease and is about to exit. |
+| `GET /ready` | Should a load balancer send completion requests to this router? | The router admits traffic. | Every other router, with the cause in `reason`. |
 
 ## `GET /health`
 
@@ -74,6 +60,29 @@ Returns HTTP 200 while the router admits traffic, and HTTP 503 with `Retry-After
 | `reason` | string | Why the router does not admit traffic. Empty when ready. |
 
 `reason` is the first of these that applies: a lease or takeover problem such as `lease renewal failed`, `shutting down`, a whole-wave drain, recovery or restart, `monitoring degraded: <stage> <class>`, `shadowing`, `lease expired`, `engine identity validation pending` and `no available engines`.
+
+## `GET /v1/models`
+
+Returns the one model that the router serves, `model` of the fleet file, with `owned_by` set to `narwhal`. The answer is always HTTP 200.
+
+### Response
+
+List of the models served by the router.
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `object` | string | |
+| `data` | list of objects | The model served by the router. |
+
+#### `data[]`
+
+The model served by the router.
+
+| Field | Type |
+| --- | --- |
+| `id` | string |
+| `object` | string |
+| `owned_by` | string |
 
 ## `GET /metrics`
 

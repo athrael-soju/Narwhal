@@ -4,7 +4,7 @@ description: The router lease on a file, a witness or a Kubernetes Lease, fencin
 
 # Router lease and failover
 
-This page explains how a pair of routers uses a lease to keep one primary, how the primary fences itself when the lease lapses, and how the standby follows the primary and takes over. For the steps after a takeover or a fenced router, see [Recovering a router](../operate/routers.md). For the options, see [`narwhal-serve`](../reference/cli/narwhal-serve.md).
+A router pair keeps one primary through a lease. A primary that cannot renew the lease fences itself before the lease expires, and the standby takes over only after it claims the lease. For the steps after a takeover or a fenced router, see [Recovering a router](../operate/routers.md). For the options, see [`narwhal-serve`](../reference/cli/narwhal-serve.md).
 
 ## The lease
 
@@ -18,33 +18,19 @@ A lease record holds three values:
 
 A claim succeeds when the lease is absent, expired, released or already held by the claiming router. The primary renews the lease every `--lease-renew-interval` seconds and releases it on a graceful shutdown, so the standby can claim it without waiting for the expiry.
 
-## Lease stores
+## One primary through lease loss
 
-One of three options selects the store. Both routers of a pair use the same store and the same `--lease-ttl`.
+This timeline follows a primary that loses its connection to a witness, with the default options: `--lease-ttl` 5, `--lease-renew-interval` 1, `--lease-safety-margin` 1, `--standby-probe-interval` 0.25 and `--standby-takeover-after` 4. Times are seconds after the primary sent the last renewal that reached the witness.
 
-| Option | Store | Clock that decides expiry |
+| Time | Primary | Standby |
 | --- | --- | --- |
-| `--lease-path` | A JSON file on storage that both router hosts mount | The wall clock of each router host |
-| `--lease-url` | A `narwhal-witness` server | The witness's own clock |
-| `--kubernetes-lease` | A `coordination.k8s.io` Lease in the namespace of the router pod | Each router's own clock, started when it first sees a version of the Lease |
+| 0 | Sends the last renewal that succeeds. The witness keeps the lease until 5, and the local deadline of the primary is 0 + 5 - 1 = 4. | Probes the primary every 0.25 s and reports `shadowing`. |
+| 1 to 3 | Its renewals do not reach the witness. It still controls the fleet, because the local deadline has not passed. | Its probes pass. |
+| 4 | The local deadline passes. The primary fences itself: it stops controlling the fleet, and `/health` returns HTTP 503 with `status: fenced`. | Its probes start to fail, because `/ready` of the primary no longer reports `control_ready: true`. |
+| About 5 | Stays fenced and waits for the witness to answer. | After 4 failed probes it attempts a takeover on every probe. The claim fails until the witness counts the lease as expired, at 5. |
+| After 5 | When the witness answers and names the new holder, the fenced router exits with status 3, and its supervisor starts it again as the standby. | Claims the lease at the next epoch, restores the handoff, checks the engines and serves as the primary. |
 
-### Lease file
-
-The router takes an exclusive `flock` on `<lease file>.lock`, reads the lease file, and replaces it with an atomic rename. The storage must therefore provide POSIX `flock`, coherent reads and atomic rename on one mount that both router hosts share. Each router compares the stored expiry with its own wall clock, so the clock offset between the router hosts must stay below `--lease-safety-margin`.
-
-With `--lease-witness`, the router reads and writes the lease only while the named marker file exists. A host that lost the mount then fails its lease operations and cannot create a second lease file in the empty mount point.
-
-### Witness
-
-`narwhal-witness` is a small HTTP server on a third host that grants the lease to one router at a time. The routers send claims, renewals and releases as requests signed with the control token, and the witness signs each answer. A router treats an answer whose signature does not match as a failed lease operation. For the routes and the signed headers, see [Witness routes](../reference/http-api/witness.md).
-
-The witness writes the epoch and the holder to its state file before it answers a claim by a new holder or a release. After a restart it reads the file and keeps a held lease for one full TTL. A witness that starts without its state file grants no lease for `--max-ttl` seconds, which outlasts any lease that it granted before. For the options, see [`narwhal-witness`](../reference/cli/narwhal-witness.md).
-
-### Kubernetes Lease
-
-The router stores the holder in `holderIdentity`, the epoch in `leaseTransitions` and the TTL in `leaseDurationSeconds`, which is why `--lease-ttl` must be a whole number of seconds with this store. The API server rejects a write that is based on an older version of the object, so two routers cannot both claim the same version.
-
-A Lease holds no expiry time that a newly started router can read. The router therefore measures `leaseDurationSeconds` on its own clock from the moment it first sees a version of the Lease, and claims only after that time passes with no renewal. When the Lease does not exist or names no holder, the router claims it at once and then waits up to one lease duration before it serves, because a holder that it never saw might still be serving. A router that watched the previous holder release the Lease serves at once.
+Between 4 and the takeover, no router controls the fleet. The old primary stops one safety margin before another router can claim the lease, which keeps the two routers from controlling the fleet at the same time. [Fencing](#fencing) names the one exception, a paused virtual machine. The sections below give the rules of each step: [Fencing](#fencing), [Standby](#standby) and [Takeover](#takeover). [Lease stores](#lease-stores) compares the three stores.
 
 ## Fencing
 
@@ -91,6 +77,34 @@ After `--standby-takeover-after` consecutive failed probes, the standby attempts
 The router logs `TAKEOVER:` or `COLD START:` with the claimed epoch and the seconds since the last probe that passed. When step 1 or step 2 fails, the standby tries again on the next probe. When a later step fails, the standby releases the lease, stays not ready and stops probing.
 
 A handoff written in a schema version that the standby cannot read blocks the takeover, which happens when the two routers run different releases. Upgrade both routers together, as in [Upgrading a fleet](../operate/upgrade.md).
+
+## Lease stores
+
+One of three options selects the store. The stores differ in the clock that decides when a lease expires. Both routers of a pair use the same store and the same `--lease-ttl`.
+
+| Option | Store | Clock that decides expiry |
+| --- | --- | --- |
+| `--lease-path` | A JSON file on storage that both router hosts mount | The wall clock of each router host |
+| `--lease-url` | A `narwhal-witness` server | The witness's own clock |
+| `--kubernetes-lease` | A `coordination.k8s.io` Lease in the namespace of the router pod | Each router's own clock, started when it first sees a version of the Lease |
+
+### Lease file
+
+The router takes an exclusive `flock` on `<lease file>.lock`, reads the lease file, and replaces it with an atomic rename. The storage must therefore provide POSIX `flock`, coherent reads and atomic rename on one mount that both router hosts share. Each router compares the stored expiry with its own wall clock, so the clock offset between the router hosts must stay below `--lease-safety-margin`.
+
+With `--lease-witness`, the router reads and writes the lease only while the named marker file exists. A host that lost the mount then fails its lease operations and cannot create a second lease file in the empty mount point.
+
+### Witness
+
+`narwhal-witness` is a small HTTP server on a third host that grants the lease to one router at a time. The routers send claims, renewals and releases as requests signed with the control token, and the witness signs each answer. A router treats an answer whose signature does not match as a failed lease operation. For the routes and the signed headers, see [Witness routes](../reference/http-api/witness.md).
+
+The witness writes the epoch and the holder to its state file before it answers a claim by a new holder or a release. After a restart it reads the file and keeps a held lease for one full TTL. A witness that starts without its state file grants no lease for `--max-ttl` seconds, which outlasts any lease that it granted before. For the options, see [`narwhal-witness`](../reference/cli/narwhal-witness.md).
+
+### Kubernetes Lease
+
+The router stores the holder in `holderIdentity`, the epoch in `leaseTransitions` and the TTL in `leaseDurationSeconds`, which is why `--lease-ttl` must be a whole number of seconds with this store. The API server rejects a write that is based on an older version of the object, so two routers cannot both claim the same version.
+
+A Lease holds no expiry time that a newly started router can read. The router therefore measures `leaseDurationSeconds` on its own clock from the moment it first sees a version of the Lease, and claims only after that time passes with no renewal. When the Lease does not exist or names no holder, the router claims it at once and then waits up to one lease duration before it serves, because a holder that it never saw might still be serving. A router that watched the previous holder release the Lease serves at once.
 
 ## What the operator observes
 

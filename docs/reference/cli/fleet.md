@@ -5,7 +5,9 @@ description: "Every command and option of narwhal fleet, with types and defaults
 
 # `narwhal fleet`
 
-`narwhal fleet` acts on a deployed fleet at the router that holds the lease, with five commands: `status`, `drain`, `readmit`, `reset` and `watch`. This page is the option reference. For the tasks, see [Checking fleet state](../../operate/state.md) and [Draining and readmitting engines](../../operate/drain.md).
+`narwhal fleet` reports the state of a deployed fleet and changes which engines take requests, with five commands: [`status`](#narwhal-fleet-status), [`drain`](#narwhal-fleet-drain), [`readmit`](#narwhal-fleet-readmit), [`reset`](#narwhal-fleet-reset) and [`watch`](#narwhal-fleet-watch). For the tasks, see [Checking fleet state](../../operate/state.md) and [Draining and readmitting engines](../../operate/drain.md).
+
+Every command acts at the router that holds the lease. On SSH hosts, the command reaches each router that the fleet file names through an SSH forward to its host, or calls each `--router` URL directly. It requests `/narwhal/state` from the routers in turn and uses the first that does not answer HTTP 503, which is the answer of a router that does not control the fleet. With more than one router, it repeats the request before each change that it sends. When every router answers 503, the command retries and then reports `no router controls the fleet`. On Kubernetes, the fleet controller runs each request.
 
 ## Shared options
 
@@ -56,6 +58,15 @@ narwhal fleet drain [-h] [--format {text,json}] [--target {ssh,kubernetes}] [--f
 
 The target rules of `status` apply. `--deadline` is positive and at most 86400. `--wait` is rejected with `--target kubernetes`. `--timeout` is positive.
 
+`drain` sends the requests in the order of the engines and prints one line for each, as `drain <engine> at <router>: <outcome>`, with the reason of the router after an outcome other than `ok`. After a request that the router does not accept, `drain` sends no more and prints `not_sent` for each engine that remains.
+
+| Outcome | Exit status | Cause |
+| --- | --- | --- |
+| `ok` | 0 | The router accepted every request with HTTP 200 or 202. |
+| `refused` | 1 | The router answered a request with another status. The line gives its reason. |
+| `degraded` | 3 | With `--wait`, an engine was `deadline_exceeded` when the wait ended. |
+| `failed` | 4 | No router controls the fleet or a router gave no answer. With `--wait`, an engine was neither `drained` nor `deadline_exceeded` when the wait ended. |
+
 ## `narwhal fleet readmit`
 
 Return each named engine that is drained or blocked to placement with one request per engine.
@@ -74,6 +85,14 @@ narwhal fleet readmit [-h] [--format {text,json}] [--target {ssh,kubernetes}]
 | `--timeout` | float | 600 | Seconds allowed for each router request, for the wait of `--wait` and for the answer of the fleet controller. |
 
 The target rules of `status` apply. `--timeout` is positive.
+
+`readmit` prints one line for each engine, as `readmit <engine> at <router>: <outcome>`. When a readmission check fails, the outcome is `refused` and the line names the failed checks. After a request that the router does not accept, `readmit` sends no more and prints `not_sent` for each engine that remains. While the router holds a whole-wave restart, `readmit` sends the members of the wave in one request, and refuses without a request when the command does not name every member.
+
+| Outcome | Exit status | Cause |
+| --- | --- | --- |
+| `ok` | 0 | The router accepted every request with HTTP 200 or 202. |
+| `refused` | 1 | The router answered a request with another status. The line gives its reason. |
+| `failed` | 4 | No router controls the fleet or a router gave no answer. |
 
 ## `narwhal fleet reset`
 

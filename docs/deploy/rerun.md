@@ -4,7 +4,7 @@ description: Change an input of a deployed fleet, preview and rerun the stages i
 
 # Rerunning a deployment
 
-Change an input of a fleet that `narwhal deploy run` deployed, then run again so that only the stages that the change affects run. This guide also stops a run at a stage and copies the profiles and calibration of an earlier run.
+Edit the fleet file and run the deployment again. Narwhal checks which stages the change affects and reuses eligible results from the previous run.
 
 For how a stage decides to run again, see [Deployment stages and reuse](../concepts/deployment-stages.md). For the inputs that rerun each stage, see [Deployment stages](../reference/stages.md).
 
@@ -17,9 +17,20 @@ For how a stage decides to run again, see [Deployment stages and reuse](../conce
 
 ## Rerun after a change
 
+The steps below follow one edit to the fleet file of an SSH fleet: a new time-to-first-token target. `spec.slo.ttftS` belongs to the `slo` input, which reruns `fleet-limits`, `preflight`, `router-start` and, with `--trial`, `trial`. The `profile` and `calibrate` stages do not depend on it, so their recorded results hold and the engines are not measured again.
+
 ### Change the input
 
-Edit the fleet file, or repair the host, image or checkpoint that a stage reported. To keep the run record, leave the name of the fleet and `--run` as they are: the default run directory is `.narwhal/runs/NAME`, where `NAME` is `spec.ssh.monitoring.fleetName` on SSH hosts and `metadata.namespace` with `--target kubernetes`.
+Edit the fleet file, or repair the host, image or checkpoint that a stage reported. The example changes `ttftS` in a fleet file that already sets both targets:
+
+```yaml
+spec:
+  slo:
+    ttftS: 2.5
+    tpotS: 0.05
+```
+
+To keep the run record, leave the name of the fleet and `--run` as they are: the default run directory is `.narwhal/runs/NAME`, where `NAME` is `spec.ssh.monitoring.fleetName` on SSH hosts and `metadata.namespace` with `--target kubernetes`.
 
 ### Preview the stages
 
@@ -41,6 +52,8 @@ On SSH hosts, each stage runs, holds its recorded result or reuses the evidence 
 | `<fact> changed` | An input, or a value that an earlier stage produced, differs from the recorded one. |
 | `<fact> is gone` | A process or object that the stage started no longer runs. |
 
+For the `ttftS` edit, `plan` in a terminal shows `profile` and `calibrate` as `holds` and `fleet-limits` as `runs: slo changed`.
+
 With `--target kubernetes`, `plan` compares the fleet file with the NarwhalFleet in the cluster and with the run record that `narwhal deploy status` last copied to the workstation. Run `narwhal deploy status --target kubernetes --fleet narwhal-fleet.yaml` first so that the copy is current.
 
 ### Run again
@@ -49,7 +62,9 @@ With `--target kubernetes`, `plan` compares the fleet file with the NarwhalFleet
 narwhal deploy run
 ```
 
-`run` skips each stage whose recorded result holds and stops at the first stage that fails. After a failure, repair the cause and run the same command again. `run` starts a new attempt of the failed stage and keeps the evidence of each attempt in its own `attempt-<n>` directory under `stages` in the run directory.
+`run` skips each stage whose recorded result holds and stops at the first stage that fails. In the example, it skips `profile` and `calibrate` and starts a new attempt of `fleet-limits`, which writes the fleet file that the routers load with the new target, and of each later stage that `plan` listed.
+
+After a failure, repair the cause and run the same command again. `run` starts a new attempt of the failed stage and keeps the evidence of each attempt in its own `attempt-<n>` directory under `stages` in the run directory.
 
 With `--target kubernetes`, `run` applies the edited NarwhalFleet, and the controller reruns the stages on its next pass.
 
@@ -59,7 +74,17 @@ With `--target kubernetes`, `run` applies the edited NarwhalFleet, and the contr
 narwhal deploy status
 ```
 
-`status` prints one line for each stage with its state, its attempt number and its evidence directory. For the fields, see [Run record and deployment status](../reference/files/run-record.md). For a stage that keeps failing, see [Deployment stages](../troubleshooting/deploy.md).
+`status` prints one line for each stage with its state, its attempt number and its evidence directory. A stage that passed on a later attempt reads `passed, attempt <n>`.
+
+`run.json` in the run directory records why each attempt ran. After the example, the two stages differ in these fields of their entries:
+
+| Field | `profile` | `fleet-limits` |
+| --- | --- | --- |
+| `attempt` | The number of the earlier run | One higher than in the earlier run |
+| `directory` | The attempt directory of the earlier run | A new `stages/fleet-limits/attempt-<n>` |
+| `reasons` | The reasons of the earlier run | `slo changed` |
+
+For the fields, see [Run record and deployment status](../reference/files/run-record.md). For a stage that keeps failing, see [Deployment stages](../troubleshooting/deploy.md).
 
 ## Stop at a stage
 

@@ -5,7 +5,15 @@ description: "Every command and option of narwhal dev, with types and defaults."
 
 # `narwhal dev`
 
-`narwhal dev` exercises a fleet that `narwhal deploy run --target local` runs on this workstation, with three commands: `ask`, `watch` and `demo`. This page is the option reference. For a first run, see [Local quick start](../../get-started/local-quick-start.md).
+`narwhal dev` works on the local fleet of one run directory, `runs/dev` unless `--run` names another. Its three commands differ in whether they start the fleet:
+
+| Command | Fleet | Action |
+| --- | --- | --- |
+| [`demo`](#narwhal-dev-demo) | Writes the fleet file when the run directory holds none, and starts the fleet when it is not up. | Sends long replies and then long prompts while the live view shows the engines change roles. |
+| [`ask`](#narwhal-dev-ask) | Needs a started fleet. | Sends prompts through the router and reports the reply and the engines that served it. |
+| [`watch`](#narwhal-dev-watch) | Needs a started fleet. | Redraws the role and the requests in flight of each engine. |
+
+In a run directory with no fleet, `ask` and `watch` stop with `no fleet here; start one with narwhal deploy run --target local --run <run>`. For a first run, see [Local quick start](../../get-started/local-quick-start.md).
 
 ## Shared options
 

@@ -7,6 +7,25 @@ description: "Every status field, condition type, condition reason and printer c
 
 The Kubernetes controller writes the status of a NarwhalFleet after each pass, and `kubectl get narwhalfleets` prints its printer columns. For how to read it during operation, see [Checking fleet state](../../operate/state.md).
 
+## Printer columns
+
+`kubectl get narwhalfleets` prints one row for the fleet of the namespace. A serving fleet of two engines whose latest pass passed every stage reads as follows, with its age in place of `<age>`:
+
+```text
+NAME    SERVING   READY   STAGE          ENGINES   AGE
+fleet   true      True    router-start   2/2       <age>
+```
+
+| Column | Type | Source |
+| --- | --- | --- |
+| Serving | boolean | `.status.serving` |
+| Ready | string | `.status.conditions[?(@.type=="Ready")].status` |
+| Stage | string | `.status.stage` |
+| Engines | string | `.status.engines` |
+| Age | date | `.metadata.creationTimestamp` |
+
+The `Ready` column holds only the status of the condition. The reason and message of each condition are in `status.conditions`, which `kubectl describe narwhalfleet fleet` prints. [Conditions](#conditions) lists the types and [Reasons](#reasons) the reasons of each.
+
 ## Fields
 
 What the controller observed. Per-instance detail stays in the run record.
@@ -106,13 +125,3 @@ What the controller observed. Per-instance detail stays in the run record.
 | `stage.narwhal-inference.com/<stage>` | `Interrupted` | An instance was interrupted. |
 | `stage.narwhal-inference.com/<stage>` | `Cancelled` | An instance was cancelled. |
 | `stage.narwhal-inference.com/<stage>` | `Invalidated` | A changed input invalidated an instance. |
-
-## Printer columns
-
-| Column | Type | Source |
-| --- | --- | --- |
-| Serving | boolean | `.status.serving` |
-| Ready | string | `.status.conditions[?(@.type=="Ready")].status` |
-| Stage | string | `.status.stage` |
-| Engines | string | `.status.engines` |
-| Age | date | `.metadata.creationTimestamp` |

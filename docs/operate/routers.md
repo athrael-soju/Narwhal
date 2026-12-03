@@ -4,7 +4,14 @@ description: Follow a takeover by the standby router, restart a router, resume a
 
 # Recovering a router
 
-Follow a takeover by the standby, bring a stopped router back, restart a single router with its saved state, and recover a router that is fenced.
+Choose the path by what `narwhal fleet status` and the router's `/ready` show:
+
+| Situation | Path |
+| --- | --- |
+| A router of a pair stopped | [Follow a takeover](#follow-a-takeover). The standby takes over by itself. Confirm the new lease holder and bring the other router back. |
+| You stop a router yourself | [Restart a router](#restart-a-router) |
+| The fleet has one router, and it must keep its roles and counters across a restart | [Resume a single router from its saved state](#resume-a-single-router-from-its-saved-state) |
+| A router runs, `/health` reports `fenced` and `/ready` returns HTTP 503 | [Recover a fenced router](#recover-a-fenced-router) |
 
 For the lease and the takeover mechanism, see [Router lease and failover](../concepts/router-failover.md). For the router options named here, see [`narwhal-serve`](../reference/cli/narwhal-serve.md). For symptoms that these steps do not clear, see [Routers and failover](../troubleshooting/routers.md).
 
@@ -39,13 +46,15 @@ narwhal deploy run
 
 `run` starts a router whose container is gone. In a pair, the `router-start` stage reads the lease first. While the other router holds the lease, the stage prints `router-start: the lease is held by <holder>`, and the started router shadows that holder.
 
-Run `narwhal fleet status` again. It no longer reports `no router stands by to take over` once one router holds the lease and the other reports `shadowing`.
+Run `narwhal fleet status` again. Once one router holds the lease and the other reports `shadowing`, the router lines read `holds the lease, ready` and `not ready (shadowing)`, and `status` no longer reports `no router stands by to take over`.
 
 ## Restart a router
 
 A router that stops on a signal fails its readiness, stops listening, saves its state handoff and releases the lease. Its requests in flight then have the graceful timeout to finish. In a pair, the standby then takes over as in [Follow a takeover](#follow-a-takeover).
 
 On SSH hosts, stop the container of the router on its host with `docker stop`, then run `narwhal deploy run`. A router that Docker restarted by itself needs no command. `narwhal deploy status` shows it as `restarted and checked`.
+
+Check the result with `narwhal fleet status`. One router line reads `holds the lease, ready`. In a pair, the other reads `not ready (shadowing)`, and `status` exits with 0 when every engine also matches the fleet file.
 
 ## Resume a single router from its saved state
 
@@ -86,3 +95,5 @@ A fenced router reports `fenced` on `/health` and returns HTTP 503 on `/ready`. 
 | `lease held by another router` | A router without a peer started while another router holds its lease. Stop the other router, or start this one with `--standby-of`. |
 
 For every other reason, see [Routers and failover](../troubleshooting/routers.md).
+
+The router has recovered when its `/health` no longer reports `fenced`. `/ready` then returns HTTP 200 on the router that holds the lease, and HTTP 503 with the reason `shadowing` on its standby.

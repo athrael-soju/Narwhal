@@ -1,24 +1,12 @@
 ---
-description: Candidate engines, prefill and decode prices, seats, prefill on decode engines and the fields that record each placement.
+description: Prefill and decode prices, candidate engines, seats, prefill on decode engines and the fields that record each placement.
 ---
 
 # Placement
 
-This page explains how the scheduler prices the engines for a request and picks one for prefill and one for decode. For the settings, see [Serving](../reference/configuration/serving.md) and [SLO and role control](../reference/configuration/role-control.md).
+The scheduler places each request twice: once for its prefill leg and once for its decode leg. For each leg it gives every candidate engine a price and picks among the engines whose price meets the budget. For the settings, see [Serving](../reference/configuration/serving.md) and [SLO and role control](../reference/configuration/role-control.md).
 
-## Candidates
-
-The scheduler places each request twice: once for its prefill leg and once for its decode leg. The candidates for a leg are the engines in that role that are available for placement. An engine is unavailable while it is ejected, draining, on hold, changing role or waiting for attestation. See [Engine health](engine-health.md).
-
-The scheduler removes these engines from the candidates when others remain:
-
-- An engine that the role controller holds for a role change.
-- For a decode leg, the engine that ran the prefill of the same request.
-- With engine-held roles, a pair of engines whose handoff path is stale. See [KV handoff](kv-handoff.md).
-
-A new attempt of a request never uses an engine on which an earlier attempt of that request failed.
-
-With router-assigned roles, when no available engine holds a role, any available engine without a pin takes work for that role.
+A price is the estimated cost of the request on one engine, in the unit of the leg's budget. A prefill price is in seconds, against `slo.ttft_s`. A decode price is in tokens, against the decode headroom of the engine.
 
 ## Prefill price
 
@@ -32,6 +20,8 @@ The profile of the engine predicts the prefill seconds from the prompt length. W
 
 A price meets the budget when it is at most `slo.ttft_s`. Among the engines that meet the budget, the scheduler picks the one with the fewest resident decode tokens, then the lowest price.
 
+For example, take a prefill engine whose resident prompts need 0.4 s and a request whose prompt the profile prices at 0.3 s. The engine is not on probation, so the price is 0.4 + 0.3 = 0.7 s. With `slo.ttft_s` at 2 s, the price meets the budget.
+
 ## Decode price
 
 The decode price is the number of tokens by which an engine would exceed its decode headroom with the request:
@@ -44,11 +34,27 @@ The headroom is the largest number of tokens that the profile predicts the engin
 
 Among the engines that meet the budget, the scheduler picks the one with the fewest resident prefill tokens, then the one that would use the smallest share of its headroom.
 
+The tokens of the request are its prompt tokens plus its output tokens. For example, take a decode engine that holds 6,000 tokens, a headroom of 10,000 tokens with one more stream, and the same request with 1,200 tokens. The price is 6,000 + 1,200 - 10,000 = -2,800 tokens, which meets the budget, and the request would bring the engine to 72% of its headroom.
+
 ### Decode correction
 
 The router compares the observed interval between output tokens on each engine with the interval that the profile predicts for the same load. It keeps a smoothed ratio of the two for each engine and divides `slo.tpot_s` by it when it computes the headroom. An engine that decodes slower than its profile therefore has less headroom.
 
 `controller.reactive.decode_correction_min` and `controller.reactive.decode_correction_max` bound the ratio. `controller.reactive.decode_correction_alpha` sets how fast it follows new observations, and an interval needs `controller.reactive.decode_correction_min_samples` token gaps to count. An interval in which the engine also ran prefill does not count.
+
+## Candidates
+
+The candidates for a leg are the engines in that role that are available for placement. An engine is unavailable while it is ejected, draining, on hold, changing role or waiting for attestation. See [Engine health](engine-health.md).
+
+The scheduler removes these engines from the candidates when others remain:
+
+- An engine that the role controller holds for a role change.
+- For a decode leg, the engine that ran the prefill of the same request.
+- With engine-held roles, a pair of engines whose handoff path is stale. See [KV handoff](kv-handoff.md).
+
+A new attempt of a request never uses an engine on which an earlier attempt of that request failed.
+
+With router-assigned roles, when no available engine holds a role, any available engine without a pin takes work for that role.
 
 ## Requests that fit no engine
 

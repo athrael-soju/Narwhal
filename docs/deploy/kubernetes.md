@@ -20,7 +20,14 @@ For every field of the resource, see [NarwhalFleet](../reference/configuration/n
 
 ### Start from the smallest fleet
 
-A namespace holds one NarwhalFleet, and its name is `fleet`. The resource needs the served model name and the model volume. Save this manifest as `narwhal-fleet.yaml` and set the three values:
+A namespace holds one NarwhalFleet, and its name is `fleet`. The resource needs the served model name and the model volume.
+
+The model volume must exist before `run`, and the checkpoint reaches it in one of two ways:
+
+- **You copy it**: Put the checkpoint in the volume at any time before `run`. The fleet file needs only the name of the volume, so you can write the file before or after the copy. The [Kubernetes quick start](../get-started/kubernetes-quick-start.md) copies first.
+- **The fleet fetches it**: Add `spec.engines.model.fetch` to the fleet file, and the `model` stage of `run` fills the volume.
+
+[Stage the checkpoint](#stage-the-checkpoint) covers both. Save this manifest as `narwhal-fleet.yaml` and set the three values:
 
 ```yaml
 apiVersion: narwhal-inference.com/v1alpha1
@@ -74,7 +81,7 @@ Choose one of the two ways to put the checkpoint in the volume.
 
 ### Stage the checkpoint by hand
 
-Copy the checkpoint directory to the root of the volume before the first run, and leave `spec.engines.model.fetch` out. Without `spec.engines.model.treeSha256`, the first `discover` that passes pins the tree that every engine node holds and reports its digest in `status.model.treeSha256`. Every later `discover` of the fleet refuses another tree.
+Copy the checkpoint into the volume before the first run, with `config.json` at the root of the volume, and leave `spec.engines.model.fetch` out. Without `spec.engines.model.treeSha256`, the first `discover` that passes pins the tree that every engine node holds and reports its digest in `status.model.treeSha256`. Every later `discover` of the fleet refuses another tree.
 
 ### Name the checkpoint source
 

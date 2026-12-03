@@ -36,6 +36,7 @@ __all__ = [
     "expositions",
     "families",
     "main",
+    "page_families",
     "render",
     "render_alerts",
     "section_families",
@@ -68,12 +69,15 @@ class Family:
 class Section:
     """Hand-written heading and text of one metric table, and the exposition it lists.
 
-    `source` names an entry of the expositions that the fixture renders.
+    `source` names an entry of the expositions that the fixture renders. A section with a
+    `pattern` lists the families of the source whose whole name matches it. A section without
+    one lists the families that no pattern of the page claims.
     """
 
     heading: str
     text: str
     source: str
+    pattern: str = ""
 
 
 @dataclass(frozen=True)
@@ -101,20 +105,21 @@ class Alert:
 
 @dataclass(frozen=True)
 class AlertPage:
-    """Hand-written parts of the alert page."""
+    """Hand-written parts of the alert page.
+
+    `groups` pairs what failed with the names of the alerts that report it, for the rule table.
+    """
 
     path: str
     title: str
     description: str
     intro: str
     after: str
+    groups: tuple[tuple[str, tuple[str, ...]], ...] = ()
 
 
 DASHBOARD = "[Reading the dashboard](../../observe/dashboard.md)"
-ROUTER = (
-    "The router exposes these metrics in Prometheus text format at `/metrics`. Use this page to "
-    "look up a metric name from a scrape, a dashboard panel or an alert."
-)
+ROUTER = "The router serves these metrics in Prometheus text format at `/metrics`."
 
 PAGES = (
     MetricPage(
@@ -125,10 +130,40 @@ PAGES = (
             "of the router, with its type, labels and description."
         ),
         intro=(
-            f"{ROUTER} This page lists the metrics of requests, admission, refusals, outcomes, "
-            f"latency and SLO budgets. For the Grafana panels, see {DASHBOARD}."
+            "These metrics count completion requests: each request that the router receives, "
+            "how it ended, the engine attempts that it took, the queues that it waited in and "
+            f"its latency against the SLO. {ROUTER} For the Grafana panels, see {DASHBOARD}."
         ),
-        sections=(Section("", "", "traffic"),),
+        sections=(
+            Section(
+                "Request outcomes",
+                "`narwhal_offered_total` counts every original request. The other counters tell "
+                "the endings apart: completed, refused before dispatch, failed, expired or "
+                "cancelled by the client.",
+                "traffic",
+                "narwhal_(offered|unsized_offered|served|slo_met|served_after_retry|refused|"
+                "rejected|standby_refusals|invalid_requests|failed|expired|cancelled)_total",
+            ),
+            Section(
+                "Attempts, retries and tokens",
+                "One request can take more than one prefill attempt. These metrics count the "
+                "HTTP attempts on the engines, the retry quota and the tokens read.",
+                "traffic",
+                "narwhal_(prefill_attempts|decode_attempts|retry_attempts|retry_credits_spent|"
+                "retry_denied|attempt_failures|upstream_seconds|decode_tokens_observed|"
+                "output_tokens)_total|narwhal_retry_credits",
+            ),
+            Section(
+                "Admission and queues",
+                "",
+                "traffic",
+                "narwhal_(http_retained.*|admission_.*|router_loop_lag_seconds|"
+                "request_sizing_delay_seconds|saturation_threshold_seconds|queued|queue_.*|"
+                "waiting_.*|engine_seats|kv_lease_seconds|handoff_bound_seconds|unserved_total|"
+                "seat_seconds)",
+            ),
+            Section("SLO, latency and contract version", "", "traffic"),
+        ),
     ),
     MetricPage(
         path="reference/telemetry/control-metrics.md",
@@ -138,11 +173,46 @@ PAGES = (
             "the router, with its type, labels and description."
         ),
         intro=(
-            f"{ROUTER} This page lists the metrics of role changes, controller decisions, demand "
-            "evidence and the decode floor. For how the controller decides, see [Role "
+            "A controller decision is a split of the engines between prefill and decode that "
+            "the role controller evaluated, with the result `applied`, `held`, `blocked` or "
+            "`advisory`. A role change is one engine that moved to the other pool. A decision "
+            "changes roles only with the result `applied`. `narwhal_flips_total` also counts "
+            "the role changes that restore a role floor, under their own `by` value.\n\n"
+            + table(
+                ("Question", "Metric"),
+                (
+                    "What did the controller decide, and how often?",
+                    "`narwhal_controller_decisions_total` by `result`, and "
+                    "`narwhal_controller_last_decision` for the latest decision and its `reason`",
+                ),
+                (
+                    "Did a role change?",
+                    "`narwhal_flips_total` by target pool `to` and caller `by`",
+                ),
+                (
+                    "Was a role change declined?",
+                    "`narwhal_flips_refused_total`",
+                ),
+                (
+                    "Does the controller only record its decisions?",
+                    "`narwhal_controller_advisory`",
+                ),
+            )
+            + f"\n\n{ROUTER} For how the controller decides, see [Role "
             "control](../../concepts/role-control.md)."
         ),
-        sections=(Section("", "", "control"),),
+        sections=(
+            Section("Controller decisions", "", "control", "narwhal_controller_.*"),
+            Section("Role changes", "", "control", "narwhal_flips?_.*"),
+            Section("Decode floor", "", "control", "narwhal_decode_.*"),
+            Section(
+                "Demand evidence",
+                "These metrics report the evidence that gates a move of an engine from decode "
+                "to prefill. See [Demand "
+                "evidence](../../concepts/role-control.md#demand-evidence).",
+                "control",
+            ),
+        ),
     ),
     MetricPage(
         path="reference/telemetry/engine-metrics.md",
@@ -152,14 +222,45 @@ PAGES = (
             "lease metric of the router, with its type, labels and description."
         ),
         intro=(
-            f"{ROUTER} This page lists the metrics of engine roles, pools, health and "
-            "availability, and of the router lease, monitoring, engine lifecycle and membership. "
-            "For how the router excludes and readmits engines, see [Engine "
+            f"{ROUTER} Start from the component under investigation:\n\n"
+            + table(
+                ("Investigating", "Section"),
+                (
+                    "The role of an engine, the size and load of a pool",
+                    "[Roles and pools](#roles-and-pools)",
+                ),
+                (
+                    "An engine on probation, ejected or held out of placement",
+                    "[Health, ejections and holds](#health-ejections-and-holds)",
+                ),
+                (
+                    "Which router is active, standby or fenced, and whether it admits traffic",
+                    "[Router lease](#router-lease)",
+                ),
+                (
+                    "Failing monitoring passes and event-loop delay of a router",
+                    "[Monitoring loop](#monitoring-loop)",
+                ),
+                (
+                    "A drain, a removal or a join of an engine",
+                    "[Lifecycle and membership](#lifecycle-and-membership)",
+                ),
+            )
+            + "\n\nFor how the router excludes and readmits engines, see [Engine "
             "health](../../concepts/engine-health.md)."
         ),
         sections=(
-            Section("Engines", "", "engines"),
-            Section("Router lease, monitoring and engine lifecycle", "", "runtime"),
+            Section(
+                "Roles and pools",
+                "",
+                "engines",
+                "narwhal_(instance_role|pool_.*|resident_requests|engine_requests_total|"
+                "prefill_below_floor.*)",
+            ),
+            Section("Health, ejections and holds", "", "engines"),
+            Section("Router lease", "", "runtime", "narwhal_router_.*"),
+            Section("Monitoring loop", "", "runtime", "narwhal_(monitoring|event_loop)_.*"),
+            Section("Lifecycle and membership", "", "runtime"),
         ),
     ),
     MetricPage(
@@ -170,9 +271,33 @@ PAGES = (
             "metrics, with the process that serves each."
         ),
         intro=(
-            "Narwhal processes other than the router serve metrics too, and the router adds "
-            "deployment metrics to its own. Each section names the process and route that serve "
-            "its metrics. For the scrape setup, see [Setting up "
+            table(
+                ("Producer", "Scrape endpoint", "Metrics"),
+                (
+                    "Router",
+                    "`/metrics` of the router",
+                    "[Deployment status](#deployment-status), [Restart counts](#restart-counts)",
+                ),
+                (
+                    "Attestation sidecar",
+                    "`/metrics` of the sidecar",
+                    "[Restart counts](#restart-counts)",
+                ),
+                ("`narwhal-witness`", "`/metrics` of the witness", "[Witness](#witness)"),
+                (
+                    "Endpoint picker",
+                    "`/metrics` on its `--metrics-port`, 9090 by default",
+                    "[Endpoint picker](#endpoint-picker)",
+                ),
+                (
+                    "`narwhal-check` and live `narwhal-profile`",
+                    "`/metrics` of the address in `--metrics-url` or `NARWHAL_TOOL_METRICS_URL`",
+                    "[Tool progress](#tool-progress)",
+                ),
+            )
+            + "\n\nFor the other router metrics, see [Traffic metrics](traffic-metrics.md), "
+            "[Role control metrics](control-metrics.md) and [Engine and runtime "
+            "metrics](engine-metrics.md). For the scrape setup, see [Setting up "
             "monitoring](../../observe/monitoring.md)."
         ),
         sections=(
@@ -218,12 +343,48 @@ ALERTS = AlertPage(
     title="Alert rules",
     description="Every shipped Prometheus alert rule: expression, duration, severity and meaning.",
     intro=(
-        "The monitoring stack and the Helm chart load the same Prometheus alert rules. This "
-        "page lists each rule with its expression, the time its condition must hold, its "
-        "severity and its meaning. For sending the alerts to an Alertmanager, see [Setting up "
+        "`NarwhalWatchdog` fires all the time by design. Route it to a dead man's switch: when "
+        "the receiver stops getting it, Prometheus or its host is down, and no other Narwhal "
+        "alert can fire. Check that the watchdog arrives before reading silence from the other "
+        "rules as a healthy fleet. Every other rule fires on a fault.\n\n"
+        "The monitoring stack and the Helm chart load the same rules. The table groups them by "
+        "what failed, and a section for each rule gives its meaning and its expression. For "
+        "sending the alerts to an Alertmanager, see [Setting up "
         "monitoring](../../observe/monitoring.md)."
     ),
     after="A rule without a duration fires on the first evaluation that matches.",
+    groups=(
+        ("Alerting", ("NarwhalWatchdog",)),
+        (
+            "Engines",
+            (
+                "NarwhalEngineDown",
+                "NarwhalHostDown",
+                "NarwhalEngineNodeNotReady",
+                "NarwhalEngineEjected",
+            ),
+        ),
+        (
+            "Routers",
+            (
+                "NarwhalRouterDown",
+                "NarwhalStandbyRouterDown",
+                "NarwhalNoRouterReady",
+                "NarwhalMultipleRoutersReady",
+            ),
+        ),
+        (
+            "Requests",
+            (
+                "NarwhalErrorBurst",
+                "NarwhalRejectedRising",
+                "NarwhalExpiredRising",
+                "NarwhalRetryDeniedRising",
+                "NarwhalUnservedRising",
+            ),
+        ),
+        ("Pools", ("NarwhalPoolStarved", "NarwhalPrefillBelowFloor", "NarwhalDecodeBelowFloor")),
+    ),
 )
 
 # Each list or count below gives every metric family of the router at least one sample, so
@@ -363,10 +524,34 @@ def section_families(texts: Mapping[str, str]) -> dict[str, list[Family]]:
     return found
 
 
+def page_families(
+    page: MetricPage, found: Mapping[str, Sequence[Family]]
+) -> list[tuple[Section, list[Family]]]:
+    """Sections of a metric page, each with the families that it lists."""
+    patterns: dict[str, list[re.Pattern[str]]] = {}
+    for section in page.sections:
+        if section.pattern:
+            patterns.setdefault(section.source, []).append(re.compile(section.pattern))
+    listed = []
+    for section in page.sections:
+        claimed = patterns.get(section.source, [])
+        if section.pattern:
+            wanted = re.compile(section.pattern)
+            kept = [f for f in found[section.source] if wanted.fullmatch(f.name)]
+        else:
+            kept = [
+                f
+                for f in found[section.source]
+                if not any(pattern.fullmatch(f.name) for pattern in claimed)
+            ]
+        listed.append((section, kept))
+    return listed
+
+
 def render(page: MetricPage, found: Mapping[str, Sequence[Family]]) -> str:
     """Markdown text of a metric page."""
     parts = _front(page.title, page.description, page.intro)
-    for section in page.sections:
+    for section, listed in page_families(page, found):
         parts += [f"## {section.heading}"] if section.heading else []
         parts += [section.text] if section.text else []
         rows = [
@@ -376,7 +561,7 @@ def render(page: MetricPage, found: Mapping[str, Sequence[Family]]) -> str:
                 ", ".join(f"`{label}`" for label in family.labels),
                 _sentence(family.help),
             )
-            for family in found[section.source]
+            for family in listed
         ]
         parts.append(table(HEADER, *rows))
     return "\n\n".join(parts) + "\n"
@@ -402,12 +587,25 @@ def alerts(path: Path = ALERT_RULES) -> list[Alert]:
 
 def render_alerts(page: AlertPage, rules: Sequence[Alert]) -> str:
     """Markdown text of the alert page."""
-    rows = [
-        (f"`{rule.name}`", f"`{rule.severity}`", rule.duration, _sentence(rule.summary))
-        for rule in rules
+    failed = {name: group for group, names in page.groups for name in names}
+    order = [group for group, _ in page.groups]
+    rows: list[tuple[str, ...]] = [
+        (
+            failed.get(rule.name, ""),
+            f"`{rule.name}`",
+            f"`{rule.severity}`",
+            rule.duration,
+            _sentence(rule.summary),
+        )
+        for rule in sorted(
+            rules, key=lambda rule: order.index(failed[rule.name]) if rule.name in failed else -1
+        )
     ]
+    header: tuple[str, ...] = ("What failed", "Alert", "Severity", "For", "Summary")
+    if not page.groups:
+        header, rows = header[1:], [row[1:] for row in rows]
     parts = _front(page.title, page.description, page.intro)
-    parts += [table(("Alert", "Severity", "For", "Summary"), *rows), page.after]
+    parts += [table(header, *rows), page.after]
     for rule in rules:
         parts.append(f"## `{rule.name}`")
         parts += [rule.description] if rule.description else []

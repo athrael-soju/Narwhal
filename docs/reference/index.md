@@ -4,9 +4,15 @@ description: The installed commands, the configuration files and every reference
 
 # Reference
 
-!!! note
+Look up an exact name, default or error here. For tasks, see [Deploy](../deploy/index.md) and [Operate](../operate/index.md).
 
-    This section holds lookup material: every command option, configuration field, HTTP route, metric and written file. For tasks, see [Deploy](../deploy/index.md) and [Operate](../operate/index.md).
+| To look up | Go to |
+| --- | --- |
+| A command option | The page of the command under [Installed commands](#installed-commands). Each page gives the type, the default and the rules of every option. |
+| A fleet setting | [NarwhalFleet](configuration/narwhalfleet.md) for the file that `narwhal deploy` reads, or [Router fleet file](configuration/router-fleet-file.md) for the file that `narwhal-serve --fleet` reads. |
+| An HTTP response | [Completion routes](http-api/completions.md) for the status codes and error types of a client request, or [Control routes](http-api/control.md) for the lifecycle, engine, target and handoff routes. |
+
+Metrics, alert rules and written files are under [Telemetry](#telemetry) and [Files](#files).
 
 ## Installed commands
 
@@ -14,7 +20,7 @@ The `narwhal-inference` package installs seven commands:
 
 | Command | Purpose | `--format` |
 | --- | --- | --- |
-| [`narwhal`](cli/narwhal.md) | Deploy and act on a fleet, exercise a fleet on a workstation, validate router fleet files and collect diagnostics. | Yes |
+| [`narwhal`](cli/narwhal.md) | Deploy and act on a fleet, send requests to a local fleet and watch it, validate router fleet files and collect diagnostics. | Yes |
 | [`narwhal-serve`](cli/narwhal-serve.md) | Run a router. | No |
 | [`narwhal-engine`](cli/narwhal-engine.md) | Prepare and launch checked engine processes. | Yes |
 | [`narwhal-check`](cli/narwhal-check.md) | Run the deployment preflight gates. | Yes |

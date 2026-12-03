@@ -7,22 +7,18 @@ description: "The lifecycle, membership, scrape target and handoff routes of the
 
 The control routes drain and readmit engines, add and remove engines, and publish the scrape targets and the state handoff of the router. For the tasks, see [Draining and readmitting engines](../../operate/drain.md) and [Adding and removing engines](../../operate/membership.md).
 
-| Route | Summary |
-| --- | --- |
-| `GET /narwhal/lifecycle` | Engine drain and readmission state. |
-| `POST /narwhal/lifecycle/drain` | Remove engines from new placement. |
-| `POST /narwhal/lifecycle/readmit` | Validate and return engines to placement. |
-| `GET /narwhal/engines` | The engine membership snapshot and its generation. |
-| `POST /narwhal/engines` | Validate an engine and add it to the fleet. |
-| `DELETE /narwhal/engines/{iid}` | Drain an engine and remove it from the fleet. |
-| `GET /narwhal/targets` | Engine scrape targets for Prometheus HTTP discovery. |
-| `GET /narwhal/handoff` | The live control-plane handoff document. |
+The `POST` and `DELETE` routes change the fleet and need the control token: see [Authentication](#authentication). The `GET` routes need no token. They answer HTTP 503 with an `error` object of type and code `standby`, a `reason` and `Retry-After: 1` when the router does not control the fleet or is stopping.
 
-## Authentication
-
-Every request with a method other than `GET`, `HEAD` and `OPTIONS` to a path other than the two completion routes needs the router control token, the value of `NARWHAL_ROUTER_TOKEN` on the router, as `Authorization: Bearer <token>`. Without it the router answers HTTP 401 with `WWW-Authenticate: Bearer` and an `error` object of type `unauthenticated` and code `router_token_required`. The body of such a request is at most 64 KiB; a larger body gets HTTP 413.
-
-`GET /narwhal/lifecycle`, `GET /narwhal/engines`, `GET /narwhal/targets` and `GET /narwhal/handoff` need no token. They answer HTTP 503 with an `error` object of type and code `standby`, a `reason` and `Retry-After: 1` when the router does not control the fleet or is stopping. For the token, see [Security model](../../concepts/security.md).
+| Group | Route | Summary |
+| --- | --- | --- |
+| Lifecycle | `GET /narwhal/lifecycle` | Engine drain and readmission state. |
+| Lifecycle | `POST /narwhal/lifecycle/drain` | Remove engines from new placement. |
+| Lifecycle | `POST /narwhal/lifecycle/readmit` | Validate and return engines to placement. |
+| Membership | `GET /narwhal/engines` | The engine membership snapshot and its generation. |
+| Membership | `POST /narwhal/engines` | Validate an engine and add it to the fleet. |
+| Membership | `DELETE /narwhal/engines/{iid}` | Drain an engine and remove it from the fleet. |
+| Monitoring | `GET /narwhal/targets` | Engine scrape targets for Prometheus HTTP discovery. |
+| Router pair | `GET /narwhal/handoff` | The live control-plane handoff document. |
 
 ## `GET /narwhal/lifecycle`
 
@@ -37,6 +33,19 @@ Returns the [lifecycle document](../files/router-state.md#lifecycle-document): t
 | The router controls the fleet, or the request is diagnostic | 200 | |
 | The router does not control the fleet, or it is stopping | 503 | `standby` |
 | `X-Narwhal-Diagnostic` is not a boolean | 422 | |
+
+## Authentication
+
+Every request with a method other than `GET`, `HEAD` and `OPTIONS` to a path other than the two completion routes needs the router control token, the value of `NARWHAL_ROUTER_TOKEN` on the router, as `Authorization: Bearer <token>`. Without it the router answers HTTP 401 with `WWW-Authenticate: Bearer` and an `error` object of type `unauthenticated` and code `router_token_required`. The body of such a request is at most 64 KiB; a larger body gets HTTP 413. For the token, see [Security model](../../concepts/security.md).
+
+This request drains the engine `e0`:
+
+```bash
+curl -s -X POST http://<router>/narwhal/lifecycle/drain \
+  -H "Authorization: Bearer $NARWHAL_ROUTER_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"engines": ["e0"]}'
+```
 
 ## `POST /narwhal/lifecycle/drain`
 

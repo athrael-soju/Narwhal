@@ -5,7 +5,9 @@ description: "Every option of narwhal-witness, with types and defaults."
 
 # `narwhal-witness`
 
-`narwhal-witness` serves the lease through which a pair of routers elects its primary. This page is the option reference. For the lease and the takeover, see [Router lease and failover](../../concepts/router-failover.md).
+`narwhal-witness` holds the lease through which a pair of routers elects its primary. The two routers that name the witness with `narwhal-serve --lease-url` acquire, renew and release the lease here, and the router that holds it is the primary. The witness stores the lease in the `--state` file on local disk and writes the file before it answers each grant and release.
+
+The options set the listener, the state file and the longest lease. For the lease routes, their signed headers and their status codes, see [Witness routes](../http-api/witness.md). For the takeover, see [Router lease and failover](../../concepts/router-failover.md).
 
 ## Options
 

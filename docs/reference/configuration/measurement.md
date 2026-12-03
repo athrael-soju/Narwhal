@@ -18,6 +18,8 @@ The profiling sweep. The sweep drops the lengths that do not fit an engine's liv
 | `profiling.decodeConcurrency` | | List of 1 to 64; each 1 to 10000000 | The concurrency levels of the decode sweep; narwhal-profile's own by default. |
 | `profiling.warmupRequests` | `2` | 0 to 100000 | Requests sent before measuring. |
 
+The lengths and concurrency levels are the points at which the `profile` stage measures each engine, so they set the range of load that the saved profile is fitted on.
+
 ## `spec.calibration`
 
 The first-token calibration.
@@ -27,6 +29,16 @@ The first-token calibration.
 | `calibration.inputTokens` | `[256, 1024, 4096]` | List of 1 to 64; each 1 to 10000000 | The input lengths calibration measures. The longest must leave two output tokens within every engine's live context. |
 | `calibration.samples` | `100` | 100 to 100000 | Samples per group, at least the 100 that preflight accepts. |
 | `calibration.observationTimeoutS` | `"20"` | Decimal, greater than 0 | Seconds calibration waits for one observation. |
+
+The input lengths are the groups whose first token the `calibrate` stage times, and `samples` the requests in each group. The calibration file's candidate deadline, `candidate_deadline_s`, is the largest candidate of the groups.
+
+## `spec.firstTokenMarginS`
+
+The `fleet-limits` stage sets the first-token deadline of the routers, `engine.first_token_timeout_s` in the fleet file, to the calibration's candidate plus this margin. The `calibration` gate of preflight fails while the deadline is at or below the candidate.
+
+| Field | Default | Values | Meaning |
+| --- | --- | --- | --- |
+| `firstTokenMarginS` | `"0.1"` | Decimal, greater than 0 | Seconds the first-token deadline adds to the calibrated candidate. |
 
 ## `spec.fabric`
 
@@ -42,8 +54,4 @@ Fabric qualification. The default workload sizes each edge for one handoff of 10
 | `fabric.workload.headroom` | `"1.25"` | Decimal, at least 1 | Multiplier on the required rate. |
 | `fabric.testPort` | `5201` | 1 to 65535 | The TCP port the fabric test listens on at each destination. The firewall between the fabric addresses must allow it. |
 
-## `spec.firstTokenMarginS`
-
-| Field | Default | Values | Meaning |
-| --- | --- | --- | --- |
-| `firstTokenMarginS` | `"0.1"` | Decimal, greater than 0 | Seconds the first-token deadline adds to the calibrated candidate. |
+The workload sets the rate that each directed edge must carry, which the fabric stages compare with the rate they measure.

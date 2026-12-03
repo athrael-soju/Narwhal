@@ -5,9 +5,16 @@ description: "Every stage of the SSH, Kubernetes and local targets: scope, order
 
 # Deployment stages
 
-`narwhal deploy run` runs the stages of one stage graph for each target: SSH hosts, Kubernetes and a local fleet. This page lists every stage of each graph and the changes that rerun it. For how the runner walks a graph, records facts and reuses an earlier run, see [Deployment stages and reuse](../concepts/deployment-stages.md).
+Each deployment target has its own stage graph. Find the target in the table below. Its section lists every stage in run order with what the stage produces and what reruns it. For how the runner walks a graph, records facts and reuses an earlier run, see [Deployment stages and reuse](../concepts/deployment-stages.md).
 
-In each stage table, After names the stages that a stage runs after directly, and Produces names the facts that it records. A reusable stage copies its result from the run that `--reuse-from` or `spec.reuseFrom` names while every fact it depends on matches. In each rerun table, a change of the fact in the first column reruns the stages in the last column. An input comes from the fleet file, the secrets file or the command line, a product from a stage, and a live fact is a product that the runner checks again on every run.
+| Target | Stages run by | Section |
+| --- | --- | --- |
+| SSH hosts | `narwhal deploy run --target ssh` | [SSH hosts](#ssh-hosts) |
+| Kubernetes | The fleet controller, for each NarwhalFleet | [Kubernetes](#kubernetes) |
+| Local fleet whose template sets `"start": "direct"` | `narwhal deploy run --target local` | [Engines that start directly](#engines-that-start-directly) |
+| Any other local fleet | `narwhal deploy run --target local` | [Engines that the launcher starts](#engines-that-the-launcher-starts) |
+
+In each stage table, After names the stages that a stage runs after directly, and Produces names the facts that it records. The rerun table below each stage table names what reruns a stage. A reusable stage copies its result from the run that `--reuse-from` or `spec.reuseFrom` names while every fact it depends on matches. In each rerun table, a change of the fact in the first column reruns the stages in the last column. An input comes from the fleet file, the secrets file or the command line, a product from a stage, and a live fact is a product that the runner checks again on every run.
 
 ## SSH hosts
 

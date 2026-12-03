@@ -5,7 +5,13 @@ description: "Every option of narwhal-serve, with types and defaults: listener, 
 
 # `narwhal-serve`
 
-`narwhal-serve` runs a router over the engines of a router fleet file. This page is the option reference. To start a router by hand, see [Running a router over existing engines](../../deploy/manual.md).
+`narwhal-serve` runs a router over the engines of a router fleet file. This command starts a router on port 8000 at an address that clients reach:
+
+```bash
+narwhal-serve --fleet fleet.json --host <router-address> --port 8000
+```
+
+The router reads its control token from `NARWHAL_ROUTER_TOKEN` and does not start without one. Without `--host`, it binds `127.0.0.1`. For the fleet file, the sidecars and the profiles that the router needs before it starts, see [Running a router over existing engines](../../deploy/manual.md).
 
 ## Options
 

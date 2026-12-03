@@ -44,7 +44,7 @@ Some settings hold the name of an environment variable, and the command reads th
 
 ### Monitoring stack
 
-`python -m narwhal.observability.stack.start.cli` reads these variables. For the command, see [Module commands](../cli/modules.md).
+`python -m narwhal.observability.stack.start.cli` reads these variables. For the command, see [Module commands](../cli/modules.md). On SSH hosts, `narwhal deploy` sets them from the router fields and `spec.ssh.monitoring`. See [SSH target](#ssh-target).
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
@@ -62,7 +62,7 @@ The command sets `NARWHAL_PROMETHEUS_URL`, `NARWHAL_GRAFANA_URL`, `NARWHAL_GRAFA
 
 ## Engine role environment
 
-`narwhal-engine inspect-host` and `narwhal-engine prepare` read the settings of one engine from the environment. `narwhal deploy` writes these variables for each engine from the fleet file. An operator who runs `narwhal-engine` by hand sets them, as in [Running a router over existing engines](../../deploy/manual.md). `<n>` is the number of the engine role `engine-<n>`.
+`narwhal-engine inspect-host` and `narwhal-engine prepare` read the settings of one engine from the environment. `narwhal deploy` writes these variables for each engine from the fleet file. To change one in a deployment, edit its fleet field, which [Variables that the fleet file sets](#variables-that-the-fleet-file-sets) gives. An operator who runs `narwhal-engine` by hand sets them, as in [Running a router over existing engines](../../deploy/manual.md). `<n>` is the number of the engine role `engine-<n>`.
 
 | Variable | Required | Meaning |
 | --- | --- | --- |
@@ -89,7 +89,7 @@ The command sets `NARWHAL_PROMETHEUS_URL`, `NARWHAL_GRAFANA_URL`, `NARWHAL_GRAFA
 
 For an SGLang engine, `narwhal deploy` also sets `NARWHAL_TRANSFER_MEASURE_TOOL` and `NARWHAL_TRANSFER_MEASURE_SHA256`, the path and SHA-256 of the transfer measurement tool. The `transfer-measure` stage checks the digest before it runs the tool, and the tool reads the engine API key from `NARWHAL_ENGINE_API_KEY`.
 
-`narwhal-engine prepare --backend kubernetes` also reads these variables:
+`narwhal-engine prepare --backend kubernetes` also reads these variables. For the fleet field behind one, see [Kubernetes target](#kubernetes-target).
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
@@ -105,7 +105,7 @@ For an SGLang engine, `narwhal deploy` also sets `NARWHAL_TRANSFER_MEASURE_TOOL`
 
 ## Variables that the fleet file sets
 
-`narwhal deploy` builds the environment of its stages from the fleet file. An error message that names one of these variables refers to the field in this table. The `discover` stage writes the values that it derives to `deployment.env` in the `--config` directory. `<n>` is the engine number, counted from 1.
+`narwhal deploy` builds the environment of its stages from the fleet file. To change one of these variables, edit the field in this table. An error message that names a variable refers to the same field. The `discover` stage writes the values that it derives to `deployment.env` in the `--config` directory. `<n>` is the engine number, counted from 1.
 
 | Variable | Fleet field |
 | --- | --- |

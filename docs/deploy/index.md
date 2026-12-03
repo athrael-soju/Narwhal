@@ -1,54 +1,27 @@
 ---
-description: The three deployment targets of narwhal deploy and the guide for each deployment task.
+description: The starting material, the narwhal deploy target and the procedure for each way to bring up a fleet.
 ---
 
 # Deploy
 
-This section covers deploying a fleet with `narwhal deploy` and running a router without it. For every option, see [`narwhal deploy`](../reference/cli/deploy.md).
+Choose a procedure by what you start from. `narwhal deploy` brings up the engines and the routers on one of three targets, which `--target` selects. Over engines that already run, you start the router by hand. For every option, see [`narwhal deploy`](../reference/cli/deploy.md).
 
 ## Targets
 
-`--target` selects where the fleet runs. Each target has one guide that takes a fleet from nothing to serving and back down.
+| You start from | `--target` | The fleet runs | Procedure |
+| --- | --- | --- | --- |
+| GPU hosts that the workstation reaches over SSH | `ssh` (default) | On those hosts | [SSH host preparation](ssh-hosts.md), then [Deploying to SSH hosts](ssh.md) |
+| A Kubernetes cluster with GPU nodes | `kubernetes` | In the cluster, under the controller that the Helm chart installs | [Helm chart installation](helm-chart.md), then [Deploying to Kubernetes](kubernetes.md) |
+| One Linux or WSL2 machine | `local` | As processes on the workstation, from a dev template | [Running a local fleet](local.md) |
+| Engines that your own automation already runs | None | On those engines, behind a router that you start by hand with `narwhal-serve` | [Running a router over existing engines](manual.md) |
 
-| `--target` | The fleet runs | Guide |
-| --- | --- | --- |
-| `ssh` (default) | On hosts that the workstation reaches over SSH | [Deploying to SSH hosts](ssh.md) |
-| `kubernetes` | In a cluster, under the controller that the Helm chart installs | [Deploying to Kubernetes](kubernetes.md) |
-| `local` | As processes on the workstation, from a dev template | [Running a local fleet](local.md) |
+Each `narwhal deploy` procedure takes a fleet from nothing to serving and back down.
 
 ## Guides
 
+The other guides cover a deployed fleet and the release that it runs:
+
 <div class="grid cards" markdown>
-
--   [Running a local fleet](local.md)
-
-    ---
-
-    Start a fleet on one machine, send load through it and remove it.
-
--   [SSH host preparation](ssh-hosts.md)
-
-    ---
-
-    Prepare each host before `narwhal deploy init`.
-
--   [Deploying to SSH hosts](ssh.md)
-
-    ---
-
-    Write the fleet file, deploy the fleet to SSH hosts, check it and stop it.
-
--   [Helm chart installation](helm-chart.md)
-
-    ---
-
-    Install the CRD and the controller in a cluster.
-
--   [Deploying to Kubernetes](kubernetes.md)
-
-    ---
-
-    Apply a NarwhalFleet and follow its controller until the fleet serves.
 
 -   [Rerunning a deployment](rerun.md)
 
@@ -73,11 +46,5 @@ This section covers deploying a fleet with `narwhal deploy` and running a router
     ---
 
     Check the release manifest and its signature, or build the images yourself.
-
--   [Running a router over existing engines](manual.md)
-
-    ---
-
-    Bring up engines, sidecars, profiles and `narwhal-serve` by hand from a router fleet file.
 
 </div>

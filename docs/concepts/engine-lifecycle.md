@@ -4,7 +4,7 @@ description: Drain states, readmission checks, joins, leaves, membership generat
 
 # Engine lifecycle and membership
 
-This page explains how the router takes an engine out of service, checks it before it returns, and adds or removes engines while the fleet serves. For the commands, see [Draining and readmitting engines](../operate/drain.md), [Restarting engines](../operate/restart-engines.md) and [Adding and removing engines](../operate/membership.md). For how the router ejects a failing engine, see [Engine health](engine-health.md).
+Draining stops new placements on an engine while it remains a member of the fleet, and a readmission returns it. Removing an engine, or adding one, changes the membership itself and raises its generation. For the commands, see [Draining and readmitting engines](../operate/drain.md), [Restarting engines](../operate/restart-engines.md) and [Adding and removing engines](../operate/membership.md). For how the router ejects a failing engine, see [Engine health](engine-health.md).
 
 The router keeps one lifecycle record for each engine that an operator or the router itself has taken out of service. The record holds the engine's state, its drain deadline, the start time of its process before the drain and the checks of its last validation. An engine with no record is `active`. The router serves the records at `GET /narwhal/lifecycle` and writes each change to the journal as an `engine_lifecycle` event. For the fields, see [Control routes](../reference/http-api/control.md) and [Router state files](../reference/files/router-state.md).
 
@@ -23,6 +23,18 @@ Every lifecycle and membership request needs a complete `engine_contract`, and o
 
 A `deadline_exceeded` engine becomes `drained` once its last resident request ends.
 
+## One engine through drain and readmission
+
+An engine `n1` that an operator drains, restarts and readmits passes through these steps. Its membership entry and the generation stay the same throughout.
+
+1. **Drain request.** `n1` becomes `draining`. The scheduler places no new request on it, and the router records the start time of its process.
+2. **Requests finish.** When the last resident request ends, `n1` becomes `drained`. When `deadline_s` passes first, it is `deadline_exceeded` until that request ends.
+3. **Restart.** Once the lifecycle document reports `ready_to_stop: true`, the operator replaces the engine process. With the default `restart: true`, readmission requires a process that started after the drain.
+4. **Readmission request.** `n1` becomes `validating`. The router revokes its trust in the engine and runs the [readmission checks](#readmission-checks).
+5. **Result.** When every check passes, `n1` returns to `active` and to placement. When a check fails, it becomes `blocked` with the reason in `error`, and it stays out of placement until a later readmission passes.
+
+The sections below give the rules of each step, then the case of a [whole wave](#whole-wave), which drains every engine at once.
+
 ## Drain
 
 A drain request names one engine, or every engine with `wave: true`. The router excludes each named engine from new placements at once and reads the start time of its process. A vLLM engine reports the start time itself. For a llama.cpp, SGLang or TensorRT-LLM engine, the router reads it from the attestation sidecar. When the router cannot read the start time, the engine is `blocked` and the request returns HTTP 503. The same request sent again retries the read.
@@ -39,10 +51,6 @@ The router refuses a drain with HTTP 409 in these cases:
 `restart` is true by default and records that the engine process must be replaced before readmission. With `restart: false`, the same process may return.
 
 The lifecycle document reports `ready_to_stop: true` for an engine once it is `drained` and no KV handoff to or from it is pending. In a whole wave, no engine is ready to stop until every engine is `drained`.
-
-## Whole wave
-
-A whole-wave drain holds the fleet. From the moment the wave starts until every engine is readmitted, the router places no request, `/health` reports `maintenance`, and `/ready` gives the wave as its reason. The router also skips its monitoring passes, so the role controller, the recovery probe, the liveness sweep, the peer release rounds and the completion of a leave all stop. The engines of a wave are validated and readmitted as one set; the router refuses a readmission of one of them.
 
 ## Readmission checks
 
@@ -69,6 +77,10 @@ A fleet of one engine with router-assigned roles skips the fabric check.
 When every check passes, the engines return to `active` and to placement, and the record keeps the new process start time in `new_process_start`. When a check fails, every engine of the request becomes `blocked`, `checks` lists what passed and `error` what failed. A peer whose process changed before or during the validation is ejected.
 
 A router that takes over while a validation runs restores the engine as `blocked` with the error `readmission validation was interrupted by router replacement`.
+
+## Whole wave
+
+A whole-wave drain holds the fleet. From the moment the wave starts until every engine is readmitted, the router places no request, `/health` reports `maintenance`, and `/ready` gives the wave as its reason. The router also skips its monitoring passes, so the role controller, the recovery probe, the liveness sweep, the peer release rounds and the completion of a leave all stop. The engines of a wave are validated and readmitted as one set; the router refuses a readmission of one of them.
 
 ## Automatic recovery
 

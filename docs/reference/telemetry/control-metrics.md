@@ -5,7 +5,52 @@ description: "Every role change, controller decision, demand evidence and decode
 
 # Role control metrics
 
-The router exposes these metrics in Prometheus text format at `/metrics`. Use this page to look up a metric name from a scrape, a dashboard panel or an alert. This page lists the metrics of role changes, controller decisions, demand evidence and the decode floor. For how the controller decides, see [Role control](../../concepts/role-control.md).
+A controller decision is a split of the engines between prefill and decode that the role controller evaluated, with the result `applied`, `held`, `blocked` or `advisory`. A role change is one engine that moved to the other pool. A decision changes roles only with the result `applied`. `narwhal_flips_total` also counts the role changes that restore a role floor, under their own `by` value.
+
+| Question | Metric |
+| --- | --- |
+| What did the controller decide, and how often? | `narwhal_controller_decisions_total` by `result`, and `narwhal_controller_last_decision` for the latest decision and its `reason` |
+| Did a role change? | `narwhal_flips_total` by target pool `to` and caller `by` |
+| Was a role change declined? | `narwhal_flips_refused_total` |
+| Does the controller only record its decisions? | `narwhal_controller_advisory` |
+
+The router serves these metrics in Prometheus text format at `/metrics`. For how the controller decides, see [Role control](../../concepts/role-control.md).
+
+## Controller decisions
+
+| Metric | Type | Labels | Description |
+| --- | --- | --- | --- |
+| `narwhal_controller_advisory` | gauge | | 1 while controller decisions are recorded without changing roles. |
+| `narwhal_controller_decisions_total` | counter | `by`, `result` | Controller decisions by caller and result. |
+| `narwhal_controller_proposed_engines` | gauge | `role` | Engine count in the most recent controller decision. |
+| `narwhal_controller_last_decision` | gauge | `by`, `reason`, `result` | 1 for the most recent controller decision and its result. |
+| `narwhal_controller_projected_slo_ratio` | gauge | `phase` | Projected SLO ratio after the most recent proposal. |
+| `narwhal_controller_phase_work_engines` | gauge | `phase` | Measured phase work in engine equivalents. |
+| `narwhal_controller_objective` | gauge | `value` | Candidate pressure and improvement over the current split. |
+| `narwhal_controller_decode_tokens_per_engine` | gauge | `value` | Projected decode tokens per engine and profiled SLO capacity. |
+| `narwhal_controller_decode_requests_per_engine` | gauge | | Projected active decode requests per engine. |
+| `narwhal_controller_decode_model` | gauge | `value` | Live decode correction and measured-domain coverage. |
+
+## Role changes
+
+| Metric | Type | Labels | Description |
+| --- | --- | --- | --- |
+| `narwhal_flips_total` | counter | `to`, `by` | Role changes by target pool and caller. |
+| `narwhal_flip_reversals_total` | counter | | Role changes that put an instance back where it came from. |
+| `narwhal_flips_refused_total` | counter | | Role-change attempts declined by timing, availability, pins, floors, or advisory mode. |
+| `narwhal_flip_inflight_total` | counter | `phase` | Requests resident on an instance at the moment it was flipped. |
+
+## Decode floor
+
+| Metric | Type | Labels | Description |
+| --- | --- | --- | --- |
+| `narwhal_decode_floor` | gauge | | Configured minimum live decode engines. |
+| `narwhal_decode_below_floor` | gauge | | 1 while live decode capacity is below min_decode. |
+| `narwhal_decode_floor_restorations_total` | counter | | Moves made to restore the live decode floor. |
+
+## Demand evidence
+
+These metrics report the evidence that gates a move of an engine from decode to prefill. See [Demand evidence](../../concepts/role-control.md#demand-evidence).
 
 | Metric | Type | Labels | Description |
 | --- | --- | --- | --- |
@@ -22,20 +67,3 @@ The router exposes these metrics in Prometheus text format at `/metrics`. Use th
 | `narwhal_demand_evidence_trend_ratio` | gauge | | Short/long decode demand ratio; consolidation refuses above 1 plus the tolerance. |
 | `narwhal_demand_evidence_refused` | gauge | `gate` | 1 on the gate currently refusing decode consolidation (risk, evidence, or trend). |
 | `narwhal_demand_evidence_risk_events_total` | counter | `kind` | Decode risk events re-arming the consolidation evidence window, by kind. |
-| `narwhal_flips_total` | counter | `to`, `by` | Role changes by target pool and caller. |
-| `narwhal_flip_reversals_total` | counter | | Role changes that put an instance back where it came from. |
-| `narwhal_flips_refused_total` | counter | | Role-change attempts declined by timing, availability, pins, floors, or advisory mode. |
-| `narwhal_controller_advisory` | gauge | | 1 while controller decisions are recorded without changing roles. |
-| `narwhal_controller_decisions_total` | counter | `by`, `result` | Controller decisions by caller and result. |
-| `narwhal_controller_proposed_engines` | gauge | `role` | Engine count in the most recent controller decision. |
-| `narwhal_controller_last_decision` | gauge | `by`, `reason`, `result` | 1 for the most recent controller decision and its result. |
-| `narwhal_controller_projected_slo_ratio` | gauge | `phase` | Projected SLO ratio after the most recent proposal. |
-| `narwhal_controller_phase_work_engines` | gauge | `phase` | Measured phase work in engine equivalents. |
-| `narwhal_controller_objective` | gauge | `value` | Candidate pressure and improvement over the current split. |
-| `narwhal_controller_decode_tokens_per_engine` | gauge | `value` | Projected decode tokens per engine and profiled SLO capacity. |
-| `narwhal_controller_decode_requests_per_engine` | gauge | | Projected active decode requests per engine. |
-| `narwhal_controller_decode_model` | gauge | `value` | Live decode correction and measured-domain coverage. |
-| `narwhal_flip_inflight_total` | counter | `phase` | Requests resident on an instance at the moment it was flipped. |
-| `narwhal_decode_floor` | gauge | | Configured minimum live decode engines. |
-| `narwhal_decode_below_floor` | gauge | | 1 while live decode capacity is below min_decode. |
-| `narwhal_decode_floor_restorations_total` | counter | | Moves made to restore the live decode floor. |

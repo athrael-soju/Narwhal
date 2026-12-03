@@ -4,12 +4,16 @@ description: Restart one engine under the individual policy, or every engine as 
 
 # Restarting engines
 
-Restart one engine of a serving fleet, or every engine as one wave, so that the router checks each new engine process before it places requests on it.
+The setting `recovery.engine_restart_policy` of the fleet selects the procedure:
 
-The setting `recovery.engine_restart_policy` selects the procedure. See [Engine recovery](../reference/configuration/recovery.md) for the setting, and [Engine lifecycle and membership](../concepts/engine-lifecycle.md) for how the router tracks each engine process.
+| Policy | Procedure | Effect on serving |
+| --- | --- | --- |
+| `individual`, the default | [Restart one engine](#restart-one-engine) | The other engines serve while one engine restarts. |
+| `whole_wave` | [Restart every engine as one wave](#restart-every-engine-as-one-wave) | The router holds the fleet until every engine restarts and passes its checks as one set. |
 
-- **`individual`**: The operator restarts one engine while the other engines serve. This is the default.
-- **`whole_wave`**: The router holds the fleet until every engine restarts and passes its checks as one set.
+In both procedures, the router checks each new engine process before it places requests on it. For an engine that stopped without a drain, see [Recover an engine that stopped by itself](#recover-an-engine-that-stopped-by-itself).
+
+See [Engine recovery](../reference/configuration/recovery.md) for the setting, and [Engine lifecycle and membership](../concepts/engine-lifecycle.md) for how the router tracks each engine process.
 
 ## Prerequisites
 

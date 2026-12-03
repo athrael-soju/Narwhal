@@ -20,15 +20,27 @@ STAGES = Page(
     "Deployment stages",
     "Every stage of the SSH, Kubernetes and local targets: scope, order, products, reuse, time "
     "limits and the changes that rerun each stage.",
-    "`narwhal deploy run` runs the stages of one stage graph for each target: SSH hosts, "
-    "Kubernetes and a local fleet. This page lists every stage of each graph and the changes that "
-    "rerun it. For how the runner walks a graph, records facts and reuses an earlier run, see "
+    "Each deployment target has its own stage graph. Find the target in the table below. Its "
+    "section lists every stage in run order with what the stage produces and what reruns it. For "
+    "how the runner walks a graph, records facts and reuses an earlier run, see "
     "[Deployment stages and reuse](../concepts/deployment-stages.md).",
 )
 
+# Who runs the stages of each target, by the heading of its section.
+TARGET_HEADER = ("Target", "Stages run by", "Section")
+SSH_HEADING = "SSH hosts"
+KUBERNETES_HEADING = "Kubernetes"
+LOCAL_HEADING = "Local fleets"
+SSH_RUNNER = "`narwhal deploy run --target ssh`"
+KUBERNETES_RUNNER = "The fleet controller, for each NarwhalFleet"
+LOCAL_RUNNER = "`narwhal deploy run --target local`"
+LOCAL_DIRECT_TARGET = 'Local fleet whose template sets `"start": "direct"`'
+LOCAL_LAUNCHED_TARGET = "Any other local fleet"
+
 STAGE_COLUMNS = (
     "In each stage table, After names the stages that a stage runs after directly, and Produces "
-    "names the facts that it records. A reusable stage copies its result from the run that "
+    "names the facts that it records. The rerun table below each stage table names what reruns "
+    "a stage. A reusable stage copies its result from the run that "
     "`--reuse-from` or `spec.reuseFrom` names while every fact it depends on matches. In each "
     "rerun table, a change of the fact in the first column reruns the stages in the last column. "
     "An input comes from the fleet file, the secrets file or the command line, a product from a "
@@ -67,10 +79,16 @@ BACKENDS = Page(
     "Engine backends",
     "Connectors, role changes, launchers, cache capture, transfer measurement and tested images "
     "of each engine backend.",
-    "Narwhal ships {count} engine backends: {names}. `engine.backend` in the router fleet file "
-    "names the backend of a fleet, and `engine.connector` its KV connector, which defaults to the "
-    "backend's default connector. This page lists what each backend supports. For how each "
-    "connector moves the KV cache, see [KV handoff](../concepts/kv-handoff.md).",
+    "Narwhal ships {count} engine backends: {names}. Compare what each supports in "
+    "[Capabilities](#capabilities) before you choose one. For how each connector moves the KV "
+    "cache, see [KV handoff](../concepts/kv-handoff.md).",
+)
+
+BACKEND_CHOICES = (
+    "A fleet sets two things in the router fleet file: `engine.backend` names the backend, and "
+    "`engine.connector` its KV connector, which defaults to the backend's default connector. The "
+    "role model is not a setting. It follows from the backend and the connector, as the Role "
+    "change column of [Connectors](#connectors) shows."
 )
 
 # Capabilities that no launcher interface class describes.
@@ -125,6 +143,22 @@ COMMAND_RESULTS = Page(
     "each outcome, the action log of `narwhal fleet` and the schema version of every document "
     "that Narwhal reads and writes. For the commands that take `--format`, see the "
     "[CLI reference](../index.md).",
+)
+
+# Arguments of the narwhal-check run whose result the page shows, with a fleet file that is absent.
+EXAMPLE_COMMAND = "narwhal-check"
+EXAMPLE_ARGUMENTS = ("--format", "json", "--fleet", "no-such-fleet.json")
+
+EXAMPLE_INTRO = (
+    "This command names a fleet file that does not exist. It prints the document below on one "
+    "line, shown here indented, and exits with status {exit_code}:"
+)
+
+EXAMPLE_NOTES = (
+    "`status` is the outcome and `exit_code` the process exit code that belongs to it, as in "
+    "[Statuses](#statuses). `schema_version` is the version of the `command_result` contract in "
+    "[Contract versions](#contract-versions). Check both before you read `data`, which each "
+    "operation defines for itself."
 )
 
 # Every key of a command result, in the order of the code that builds it.

@@ -109,28 +109,6 @@ narwhal dev ask "What is the capital of France?"
 
 `ask` sends the prompt through the router and prints a JSON object with the reply, its time to first token, its output tokens per second and the engines that served its prefill and decode.
 
-## Run a second fleet beside the first
-
-`run` refuses to start a fleet while another local fleet is up on the machine. A second fleet needs its own run directory, its own ports and the `--alongside` option. Each fleet downloads its own files and takes its own memory.
-
-### Write the second fleet file
-
-`--port-base` sets the router port. With a llama.cpp template, the engines take the ports directly above it, so choose a port whose following ports are free.
-
-This command writes the second fleet file to `runs/dev-b` with the router on port 19000 and the engines on ports 19001 to 19004:
-
-```bash
-narwhal deploy init --target local --run runs/dev-b --port-base 19000
-```
-
-### Start the second fleet
-
-```bash
-narwhal deploy run --target local --run runs/dev-b --alongside
-```
-
-Pass `--run runs/dev-b` to every `narwhal deploy` and `narwhal dev` command that addresses the second fleet.
-
 ## Send load
 
 ### Send a batch of prompts
@@ -177,4 +155,34 @@ narwhal deploy down --target local
 narwhal deploy down --target local --delete
 ```
 
-`down --delete` stops the fleet when it is still up, then deletes `runs/dev`. For a second fleet, repeat the command with its `--run`.
+`down --delete` stops the fleet when it is still up, then deletes `runs/dev`.
+
+## Run a second fleet beside the first
+
+`run` refuses to start a fleet while another local fleet is up on the machine, and names the run directory of that fleet. A second fleet needs its own run directory, its own ports and the `--alongside` option. Each fleet downloads its own files and takes its own memory.
+
+### Write the second fleet file
+
+The run directory and every port must differ from those of the first fleet:
+
+| Value | First fleet, with the defaults | Second fleet in this example |
+| --- | --- | --- |
+| Run directory, set by `--run` | `runs/dev` | `runs/dev-b` |
+| Router port, set by `--port-base` | 18000 | 19000 |
+| Engine ports | 18101 to 18104 | 19001 to 19004 |
+
+With `--port-base` and a llama.cpp template, the engines take the ports directly above the router port, so choose a port whose following ports are free.
+
+This command writes the second fleet file to `runs/dev-b`:
+
+```bash
+narwhal deploy init --target local --run runs/dev-b --port-base 19000
+```
+
+### Start the second fleet
+
+```bash
+narwhal deploy run --target local --run runs/dev-b --alongside
+```
+
+Pass `--run runs/dev-b` to every `narwhal deploy` and `narwhal dev` command that addresses the second fleet, including `down` and `down --delete`.

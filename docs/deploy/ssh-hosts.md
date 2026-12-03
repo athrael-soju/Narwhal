@@ -4,7 +4,7 @@ description: Docker, GPUs, host keys, images, the model directory, ports and the
 
 # SSH host preparation
 
-This page lists what each host of an SSH fleet needs before `narwhal deploy init` inspects it. Preparing a host needs root for its packages, firewall and sysctl settings. The deployment itself logs in as an unprivileged user.
+Prepare each host of an SSH fleet before `narwhal deploy init` inspects it, then record the host keys on the management workstation. Package installation, firewall changes and sysctl settings need root on the host. The deployment itself logs in as an unprivileged user.
 
 To deploy the fleet once the hosts are ready, see [Deploying to SSH hosts](ssh.md).
 
@@ -23,6 +23,24 @@ To deploy the fleet once the hosts are ready, see [Deploying to SSH hosts](ssh.m
 | Network interface | One interface on each host that holds one address and reaches the other hosts |
 | Clock | Synchronised clocks on the router hosts and the witness host of a router pair |
 
+## Where each step runs
+
+Every step runs on the hosts except the last, which writes the known-hosts file on the management workstation.
+
+| Step | Runs on | Needs root |
+| --- | --- | :---: |
+| [Install Docker Engine](#install-docker-engine) | Each host | Yes |
+| [Give the SSH user access to Docker](#give-the-ssh-user-access-to-docker) | Each host | Yes |
+| [Pass the GPUs to containers](#pass-the-gpus-to-containers) | Each engine host | Yes, to change Docker or a device node |
+| [Provide the images](#provide-the-images) | Each host | No |
+| [Stage the checkpoint](#stage-the-checkpoint) | Each engine host, unless the deployment fetches a source | No, in a directory that the user can write |
+| [Keep the UCX ports out of the ephemeral range](#keep-the-ucx-ports-out-of-the-ephemeral-range) | Each engine host | Yes |
+| [Open the firewall](#open-the-firewall) | Each host | Yes |
+| [Check the network interface](#check-the-network-interface) | Each host | No |
+| [Synchronise the clocks](#synchronise-the-clocks) | The router hosts and the witness host of a router pair | Yes |
+| [Verify the host](#verify-the-host) | Each host, as the SSH user | No |
+| [Record the host keys](#record-the-host-keys) | The management workstation | No |
+
 ## Choose the hosts
 
 Each host that has a GPU runs engines, and the first of them also runs the router. With no engine count set, the deployment places two engines on a single host, or one engine on each of several hosts.
@@ -33,11 +51,11 @@ A router pair needs three hosts or more. The standby router runs on a second hos
 
 ### Install Docker Engine
 
-Every step that the deployment runs on a host runs in a container of the release's host image, through the Docker socket at `/var/run/docker.sock`. Install Docker Engine on each host and run its daemon as root. The deployment refuses rootless Docker and a daemon that remaps user namespaces.
+Every step that the deployment runs on a host runs in a container of the release's host image, through the Docker socket at `/var/run/docker.sock`. Install Docker Engine on each host as root and run its daemon as root. The deployment refuses rootless Docker and a daemon that remaps user namespaces.
 
 ### Give the SSH user access to Docker
 
-Add the user that the deployment logs in as to the `docker` group on each host. The deployment runs `docker` as that user and never uses `sudo`.
+As root, add the user that the deployment logs in as to the `docker` group on each host. The deployment runs `docker` as that user and never uses `sudo`.
 
 ### Pass the GPUs to containers
 
@@ -46,26 +64,6 @@ The deployment inspects each engine host from a container that Docker starts wit
 On a host with ROCm GPUs, the container receives `/dev/kfd` and `/dev/dri`. The engine image must give its user the group of those devices, `render` or `video`, with the group ID of the host, unless the devices grant access to every user.
 
 The device nodes of the GPUs, and the transfer devices of an RDMA fleet, must grant the engine user access through their owner, group or other mode bits. The `engine-inspect` stage refuses a device that carries a POSIX access control list.
-
-## Record the host keys
-
-The deployment accepts only the host keys in the known-hosts file that `--known-hosts` names, and reads no other known-hosts file.
-
-Collect the key of each host into the file:
-
-```bash
-ssh-keyscan -t ed25519 <host> >> ssh.known_hosts
-```
-
-For an SSH port other than 22, add `-p <port>` to the command. Add the key of the jump host when the fleet uses one.
-
-Print the fingerprint of each key and compare it with a trusted source, such as the console of the provider:
-
-```bash
-ssh-keygen -lf ssh.known_hosts
-```
-
-A host that logs in with a key needs the key in the SSH agent of the workstation when the key has a passphrase. A host that logs in with a password takes it from `sshPasswords` in the secrets file. See [SSH target](../reference/configuration/ssh.md).
 
 ## Provide the images
 
@@ -174,3 +172,23 @@ nvidia-smi --query-gpu=index,name,uuid,memory.total,memory.used --format=csv
 ```
 
 Every engine host must report the same GPU name.
+
+## Record the host keys
+
+Run this step on the management workstation, in the directory that you deploy from. The deployment accepts only the host keys in the known-hosts file that `--known-hosts` names, and reads no other known-hosts file.
+
+Collect the key of each host into the file:
+
+```bash
+ssh-keyscan -t ed25519 <host> >> ssh.known_hosts
+```
+
+For an SSH port other than 22, add `-p <port>` to the command. Add the key of the jump host when the fleet uses one.
+
+Print the fingerprint of each key and compare it with a trusted source, such as the console of the provider:
+
+```bash
+ssh-keygen -lf ssh.known_hosts
+```
+
+A host that logs in with a key needs the key in the SSH agent of the workstation when the key has a passphrase. A host that logs in with a password takes it from `sshPasswords` in the secrets file. See [SSH target](../reference/configuration/ssh.md).

@@ -4,7 +4,17 @@ description: Fields of the engine attestation document, the directed KV evidence
 
 # Attestation and fabric evidence
 
-The deployment stages record what they measured about each engine and each link in JSON files. This page lists the fields of the attestation document with its engine contract, the directed KV evidence, the cache layout, `cache-groups.json`, the fabric budget and edge records, and the KV transfer measurement. For where each file is in a run, see [Run directory](run-directory.md). For the mechanisms, see [Engine attestation](../../concepts/attestation.md) and [Fabric qualification](../../concepts/fabric-qualification.md).
+The deployment stages record what they measured about each engine and each link in JSON files. Pick the file by the question you have:
+
+| Question | File | Section |
+| --- | --- | --- |
+| Which engine ran: its version, image, model and launch settings? | `engine-attestation.json` | [Attestation document](#attestation-document) |
+| Which KV transfers succeeded, between which engines? | `preflight-evidence.json` | [Directed KV evidence](#directed-kv-evidence) |
+| How large is one KV handoff of an engine? | `cache-layout.json`, or `transfer/transfer.json` for a backend whose handoffs are measured | [Cache layout](#cache-layout), [KV transfer measurement](#kv-transfer-measurement) |
+| Which engines share a cache layout and one fabric budget? | `cache-groups.json` | [`cache-groups.json`](#cache-groupsjson) |
+| What bitrate does a cache group need, and did each link reach it? | `budget/budget.json`, `edge-results.json` | [Fabric budget](#fabric-budget), [Fabric edge records](#fabric-edge-records) |
+
+For where each file is in a run, see [Run directory](run-directory.md). For the mechanisms, see [Engine attestation](../../concepts/attestation.md) and [Fabric qualification](../../concepts/fabric-qualification.md).
 
 Only the attestation document has a registered contract. The other files carry their own `schema` and `schema_version`, which the code that reads them checks.
 

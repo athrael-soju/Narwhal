@@ -6,26 +6,41 @@ hide:
 
 # Operate
 
-!!! note
-
-    This section covers a fleet that already serves on SSH hosts or on Kubernetes. To bring a fleet up, see [Deploy](../deploy/index.md). To find the cause of a failure, see [Troubleshooting](../troubleshooting/index.md).
+This section covers a fleet that already serves on SSH hosts or on Kubernetes. To bring a fleet up, see [Deploy](../deploy/index.md). To find the cause of a failure, see [Troubleshooting](../troubleshooting/index.md).
 
 ## Commands and routes
 
 `narwhal fleet` sends each request to the router that controls the fleet. On SSH hosts, it reaches each router that the fleet file names through an SSH forward and reads the control token from the secrets file. On Kubernetes, the fleet controller runs the request in a Job. For the options, see [`narwhal fleet`](../reference/cli/fleet.md).
 
-Three tasks have no command. They are HTTP requests to the router that controls the fleet, with the control token as a bearer token:
+The three tasks with a route have no command. Send the request to the router that controls the fleet, with the control token as a bearer token.
 
-| Task | Command or route | The fleet needs |
+Check state. These commands change nothing:
+
+| Task | Command | The fleet needs |
 | --- | --- | --- |
 | Read the routers, the lease and the engines | `narwhal fleet status` | A fleet file, or `--router` |
 | Read the deployment stages and live checks | `narwhal deploy status` | The run directory of `narwhal deploy run` |
+
+Take an engine out of placement and return it. The engine stays a member:
+
+| Task | Command or route | The fleet needs |
+| --- | --- | --- |
 | Drain one engine, readmit it | `narwhal fleet drain`, `narwhal fleet readmit` | `individual` restart policy, a complete engine contract, no other engine out of service |
 | Drain every engine as one wave | `POST /narwhal/lifecycle/drain` | A complete engine contract |
 | Readmit a wave | `narwhal fleet readmit` with every engine of the wave | A drained or blocked wave whose engines run new processes |
+
+Change the membership of the running router. The fleet file stays as it is:
+
+| Task | Command or route | The fleet needs |
+| --- | --- | --- |
 | Add one engine | `POST /narwhal/engines` | `individual` restart policy, a complete engine contract, no engine out of service, a profile for the new engine |
 | Remove one engine | `DELETE /narwhal/engines/<engine>` | `individual` restart policy, a complete engine contract, no other engine out of service |
 | Return the fleet to its fleet file | `narwhal fleet reset` | The run directory of `narwhal deploy run` |
+
+Restart, upgrade and collect:
+
+| Task | Command | The fleet needs |
+| --- | --- | --- |
 | Restart engines, start a stopped router, upgrade | `narwhal deploy run` | The run directory of `narwhal deploy run` |
 | Collect a diagnostic bundle | `narwhal diagnostics collect` | A router that the workstation reaches |
 

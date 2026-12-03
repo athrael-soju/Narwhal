@@ -4,7 +4,15 @@ description: Install the narwhal chart, deploy a first fleet from one NarwhalFle
 
 # Kubernetes quick start
 
-This page installs the `narwhal` chart in a namespace, deploys a first fleet from one NarwhalFleet resource with `narwhal deploy run --target kubernetes` and sends one request through the fleet. For secrets, the checkpoint source and the router settings, see [Deploying to Kubernetes](../deploy/kubernetes.md).
+Install the `narwhal` chart, stage a checkpoint, deploy a fleet from one NarwhalFleet resource and send a request through it. For secrets, a checkpoint source that the fleet fetches and the router settings, see [Deploying to Kubernetes](../deploy/kubernetes.md).
+
+## What you supply
+
+| Input | Used for |
+| --- | --- |
+| A checkpoint directory with `config.json` at its top | The model that every engine loads |
+| Storage for a PersistentVolumeClaim that every engine node can mount | The model volume. The fleet file names the claim, and the engines read `config.json` at the root of its volume. |
+| A served model name | `spec.engines.model.name` in the fleet file, and the `model` field of each request |
 
 ## Prerequisites
 
@@ -23,7 +31,9 @@ helm install narwhal oci://ghcr.io/athrael-soju/charts/narwhal --version <versio
 
 ## Stage the checkpoint
 
-Stage the checkpoint on a PersistentVolumeClaim named `models` in the `narwhal` namespace, as [Deploying to Kubernetes](../deploy/kubernetes.md) describes. By default, the chart allows only a PersistentVolumeClaim as the model volume.
+Create a PersistentVolumeClaim named `models` in the `narwhal` namespace, which the chart installation created, and copy the checkpoint into its volume with `config.json` at the root. By default, the chart allows only a PersistentVolumeClaim as the model volume.
+
+The checkpoint must be in the volume before `narwhal deploy run`, because the `discover` stage reads it on every engine node. To have the fleet fetch the checkpoint instead, see [Stage the checkpoint](../deploy/kubernetes.md#stage-the-checkpoint).
 
 ## Write the fleet file
 
@@ -71,6 +81,14 @@ The Service `haproxy` forwards the completion routes to the router that serves. 
 ```bash
 kubectl port-forward --address 127.0.0.1 --namespace narwhal svc/haproxy 18000:8000
 ```
+
+Ask the serving router whether it is ready:
+
+```bash
+curl -fsS http://127.0.0.1:18000/ready
+```
+
+The response of a ready fleet holds `"status": "ready"`. Until the fleet is ready, `curl` exits with an error.
 
 Send a chat completion with the model name from the fleet file:
 

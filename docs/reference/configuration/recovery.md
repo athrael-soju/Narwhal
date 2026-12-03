@@ -5,11 +5,13 @@ description: "Fields of spec.recovery and spec.recovery.health, with their route
 
 # Engine recovery
 
-`spec.recovery` sets how the routers take a failing engine out of placement and back, and `spec.recovery.health` the latency drift checks. Each row gives the NarwhalFleet field below `spec` and its spelling in the [router fleet file](router-fleet-file.md). A NarwhalFleet takes decimals as strings, such as `"0.5"`, and the fleet file takes JSON numbers. A field left out keeps the router's default. For how the checks work, see [Engine health](../../concepts/engine-health.md).
+`spec.recovery` sets how the routers take a failing engine out of placement and back, and `spec.recovery.health` the latency drift checks. Each row gives a setting in its two spellings: the NarwhalFleet field, below `spec`, and the key of the [router fleet file](router-fleet-file.md) that `narwhal deploy` writes from it. A row without a NarwhalFleet field exists only in the fleet file. A NarwhalFleet takes decimals as strings, such as `"0.5"`, and the fleet file takes JSON numbers. A field left out keeps the router's default. For how the checks work, see [Engine health](../../concepts/engine-health.md).
 
 ## Recovery
 
-| Field | Router fleet file | Default | Values | Meaning |
+These settings act on an engine that fails: failed request legs and missed liveness sweeps eject it, and readmission checks bring it back. See [Failure classes](../../concepts/engine-health.md#failure-classes), [Liveness sweep](../../concepts/engine-health.md#liveness-sweep) and [Readmission](../../concepts/engine-health.md#readmission).
+
+| NarwhalFleet field | Router fleet file key | Default | Values | Meaning |
 | --- | --- | --- | --- | --- |
 | `recovery.ejectAfter` | `recovery.eject_after` | `3` | 1 or greater | Failed checks before an engine leaves placement. |
 | `recovery.readmitEvery` | `recovery.readmit_every` | `10` | 1 or greater | Ticks between readmission checks. |
@@ -24,7 +26,9 @@ description: "Fields of spec.recovery and spec.recovery.health, with their route
 
 ## Health
 
-| Field | Router fleet file | Default | Values | Meaning |
+These settings act on an engine that answers every request and decodes slower than its profile. Probation raises its placement price, and the router ejects it at `evict_windows`. See [Decode drift](../../concepts/engine-health.md#decode-drift).
+
+| NarwhalFleet field | Router fleet file key | Default | Values | Meaning |
 | --- | --- | :---: | --- | --- |
 | `recovery.health.windowS` | `recovery.health.window_s` | `30.0` | 1 or greater | Seconds of latency evidence per window. |
 | `recovery.health.driftBand` | `recovery.health.drift_band` | `2.0` | Greater than 1 | Latency ratio to the profile that drifts. |

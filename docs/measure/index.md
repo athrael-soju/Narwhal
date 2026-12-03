@@ -4,26 +4,23 @@ description: The measurements of a deployment, the stage that runs each and the 
 
 # Measure
 
-!!! note
-
-    This section covers the measurements that `narwhal deploy run` takes of a fleet and the commands that repeat one of them alone. For the stage order and the facts that rerun a stage, see [Deployment stages](../reference/stages.md).
-
 ## Measurements and their stages
 
-On SSH hosts and on Kubernetes, `narwhal deploy run` takes these measurements in this order, each in a stage of its own:
+On SSH hosts and on Kubernetes, `narwhal deploy run` takes these measurements in this order, each in a stage of its own. The third column names the command that repeats a measurement outside a deployment:
 
-| Stage | Measurement | Guide |
-| --- | --- | --- |
-| `cache-capture` | The live cache layout of each engine, for backends that capture it | [Qualifying the transfer fabric](../deploy/fabric.md) |
-| `transfer-measure` | The size of a KV handoff of each engine, for backends whose handoffs are measured | [Qualifying the transfer fabric](../deploy/fabric.md) |
-| `cache-groups`, `fabric-budget`, `fabric-edge` | The cache-equivalence groups, the bandwidth that each group's handoffs need and a sample of each directed edge between engine hosts | [Qualifying the transfer fabric](../deploy/fabric.md) |
-| `profile` | The prefill and decode curves of each idle engine | [Profiling engines](profiling.md) |
-| `calibrate` | The first-token time of every directed engine pair | [Running preflight and calibration](preflight.md) |
-| `fleet-limits` | No measurement. The stage sets the first-token deadline from the calibrated candidate and writes the fleet file that the routers load | [Running preflight and calibration](preflight.md) |
-| `preflight` | The preflight gates, with a KV handoff across every directed engine pair | [Running preflight and calibration](preflight.md) |
-| `trial` | The share of requests within the latency limits at each offered rate. The stage runs on SSH hosts, and only with `--trial` | [Running a capacity trial](capacity-trial.md) |
+| Stage | Measurement | Standalone command | Guide |
+| --- | --- | --- | --- |
+| `cache-capture` | The live cache layout of each engine, for backends that capture it | `narwhal-engine capture-cache` | [Qualifying the transfer fabric](../deploy/fabric.md) |
+| `transfer-measure` | The size of a KV handoff of each engine, for backends whose handoffs are measured | `narwhal deploy transfer-measure`, on SSH hosts | [Qualifying the transfer fabric](../deploy/fabric.md) |
+| `cache-groups` | The cache-equivalence groups | `narwhal deploy cache-groups`, on SSH hosts | [Qualifying the transfer fabric](../deploy/fabric.md) |
+| `fabric-budget`, `fabric-edge` | The bandwidth that each group's handoffs need and a sample of each directed edge between engine hosts | `narwhal deploy fabric`, on SSH hosts | [Qualifying the transfer fabric](../deploy/fabric.md) |
+| `profile` | The prefill and decode curves of each idle engine | `narwhal-profile` | [Profiling engines](profiling.md) |
+| `calibrate` | The first-token time of every directed engine pair | `narwhal-check --calibrate-first-token` | [Running preflight and calibration](preflight.md) |
+| `fleet-limits` | No measurement. The stage sets the first-token deadline from the calibrated candidate and writes the fleet file that the routers load | None. Set the deadline in the router fleet file by hand | [Running preflight and calibration](preflight.md#set-the-deadline) |
+| `preflight` | The preflight gates, with a KV handoff across every directed engine pair | `narwhal-check` | [Running preflight and calibration](preflight.md) |
+| `trial` | The share of requests within the latency limits at each offered rate. The stage runs on SSH hosts, and only with `--trial` | `python -m narwhal.deployment.load_trial`, for the load client alone | [Running a capacity trial](capacity-trial.md) |
 
-The stage graph of a local fleet has the `profile` stage and none of the other stages in the table.
+The stage graph of a local fleet has the `profile` stage and none of the other stages in the table. For the stage order and the facts that rerun a stage, see [Deployment stages](../reference/stages.md).
 
 `--until` stops a run after the stage that it names. This command runs an SSH deployment up to the profiles and leaves calibration and preflight for a later run:
 

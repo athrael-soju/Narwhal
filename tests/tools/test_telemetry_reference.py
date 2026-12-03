@@ -13,12 +13,14 @@ from tools.maintenance.telemetry_reference import (
     ALERTS,
     PAGES,
     Alert,
+    AlertPage,
     Family,
     MetricPage,
     Section,
     alerts,
     expositions,
     families,
+    page_families,
     render,
     render_alerts,
     section_families,
@@ -128,6 +130,28 @@ def test_metric_page_lists_each_section_in_a_table():
     )
 
 
+def test_a_section_with_a_pattern_takes_its_families_from_the_section_without_one():
+    shop = families(EXPOSITION)
+    page = MetricPage(
+        path=SMALL.path,
+        title=SMALL.title,
+        description=SMALL.description,
+        intro=SMALL.intro,
+        sections=(
+            Section("Waits", "", "shop", "shop_wait_.*"),
+            Section("Other", "", "shop"),
+            Section("Tills", "", "tills"),
+        ),
+    )
+    listed = page_families(page, {"shop": shop, "tills": shop[2:]})
+    assert [[family.name for family in found] for _, found in listed] == [
+        ["shop_wait_seconds"],
+        ["shop_orders_total", "shop_open"],
+        ["shop_open"],
+    ]
+    assert "## Waits\n\n| Metric |" in render(page, {"shop": shop, "tills": shop[2:]})
+
+
 def test_alerts_skip_recording_rules_and_join_the_expression(rules):
     assert rules == [
         Alert(
@@ -143,7 +167,8 @@ def test_alerts_skip_recording_rules_and_join_the_expression(rules):
 
 
 def test_alert_page_has_a_table_and_a_section_for_each_rule(rules):
-    text = render_alerts(ALERTS, rules)
+    page = AlertPage(ALERTS.path, ALERTS.title, ALERTS.description, ALERTS.intro, ALERTS.after)
+    text = render_alerts(page, rules)
     assert (
         "| Alert | Severity | For | Summary |\n| --- | --- | --- | --- |\n"
         "| `ShopClosed` | `page` | 5m | Shop {{ $labels.instance }} is closed. |\n"
@@ -152,6 +177,27 @@ def test_alert_page_has_a_table_and_a_section_for_each_rule(rules):
         "## `ShopClosed`\n\nOpen the shop.\n\n```promql\nshop_open == 0\n```\n\n"
         "## `ShopWatchdog`\n\n```promql\nvector(1)\n```\n"
     ) in text
+
+
+def test_alert_table_groups_the_rules_by_what_failed(rules):
+    page = AlertPage(
+        ALERTS.path,
+        ALERTS.title,
+        ALERTS.description,
+        ALERTS.intro,
+        ALERTS.after,
+        groups=(("Alerting", ("ShopWatchdog",)), ("Shop", ("ShopClosed",))),
+    )
+    assert (
+        "| What failed | Alert | Severity | For | Summary |\n| --- | --- | --- | --- | --- |\n"
+        "| Alerting | `ShopWatchdog` | `watchdog` | | Always fires \\| by design. |\n"
+        "| Shop | `ShopClosed` | `page` | 5m | Shop {{ $labels.instance }} is closed. |\n\n"
+    ) in render_alerts(page, rules)
+
+
+def test_every_shipped_alert_is_in_exactly_one_group():
+    grouped = [name for _, names in ALERTS.groups for name in names]
+    assert sorted(grouped) == sorted(rule.name for rule in alerts())
 
 
 def test_pages_cover_the_layout():
@@ -176,13 +222,22 @@ def test_every_router_metric_is_on_exactly_one_page(found):
     listed = [
         family.name
         for page in PAGES
-        for section in page.sections
+        for section, families_ in page_families(page, found)
         if section.source in telemetry_reference.ROUTER_MODULES
-        for family in found[section.source]
+        for family in families_
     ]
     assert len(listed) == len(set(listed))
     assert served <= set(listed)
     assert set(listed) == {family.name for family in families(expositions()["router"])}
+
+
+@pytest.mark.parametrize("page", PAGES, ids=lambda page: Path(page.path).stem)
+def test_every_section_lists_a_metric_and_the_text_names_only_metrics_of_the_page(page, found):
+    listed = page_families(page, found)
+    names = {family.name for _, families_ in listed for family in families_}
+    written = page.intro + "".join(section.text for section in page.sections)
+    assert all(families_ for _, families_ in listed)
+    assert set(re.findall(r"narwhal_[a-z0-9_]+", written)) <= names
 
 
 def test_every_family_has_a_sample_in_the_fixture_so_its_labels_show():

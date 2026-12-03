@@ -5,7 +5,15 @@ description: "The deployment status, restart count, witness, endpoint picker and
 
 # Deployment and process metrics
 
-Narwhal processes other than the router serve metrics too, and the router adds deployment metrics to its own. Each section names the process and route that serve its metrics. For the scrape setup, see [Setting up monitoring](../../observe/monitoring.md).
+| Producer | Scrape endpoint | Metrics |
+| --- | --- | --- |
+| Router | `/metrics` of the router | [Deployment status](#deployment-status), [Restart counts](#restart-counts) |
+| Attestation sidecar | `/metrics` of the sidecar | [Restart counts](#restart-counts) |
+| `narwhal-witness` | `/metrics` of the witness | [Witness](#witness) |
+| Endpoint picker | `/metrics` on its `--metrics-port`, 9090 by default | [Endpoint picker](#endpoint-picker) |
+| `narwhal-check` and live `narwhal-profile` | `/metrics` of the address in `--metrics-url` or `NARWHAL_TOOL_METRICS_URL` | [Tool progress](#tool-progress) |
+
+For the other router metrics, see [Traffic metrics](traffic-metrics.md), [Role control metrics](control-metrics.md) and [Engine and runtime metrics](engine-metrics.md). For the scrape setup, see [Setting up monitoring](../../observe/monitoring.md).
 
 ## Deployment status
 

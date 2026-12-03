@@ -5,7 +5,16 @@ description: "Every option of narwhal-profile, with types, defaults and exclusio
 
 # `narwhal-profile`
 
-`narwhal-profile` measures the prefill and decode curves of running engines and writes their profiles. It also refits, merges and copies saved profiles. This page is the option reference. For the procedure, see [Profiling engines](../../measure/profiling.md).
+`narwhal-profile` measures the prefill and decode curves of running engines, and builds a profile store from saved profiles in three other ways. The options select the operation:
+
+| Operation | Select with | Input | Output |
+| --- | --- | --- | --- |
+| Live sweep | None of `--refit-samples`, `--merge` and `--copy-from`. | The running engines of the fleet file, or the engines that `--only` names. | The profile store at `profiles.path` of the fleet file, or at `--out`. |
+| Refit | `--refit-samples` and `--out`. | A sample sidecar that covers every engine of the fleet. The command sends no requests to the engines. | The store at `--out`, with new prefill curves and the same decode fits. |
+| Merge | `--merge`, repeated for each store, and `--out`. | Measured profile stores, each with its sample sidecar. Together they cover every engine of the fleet. | The store at `--out`, without the rows of engines outside the fleet. |
+| Copy | `--copy-from`, one `--only` and `--out`. | The measured profile of the `--copy-from` engine at `profiles.path`. | The store at `--out`, with the copy for the `--only` engine. |
+
+Each operation also writes a sample sidecar beside the store, at the same path with the suffix `.samples.json`. For the procedure, see [Profiling engines](../../measure/profiling.md).
 
 ## Options
 

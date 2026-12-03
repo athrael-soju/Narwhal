@@ -4,7 +4,7 @@ description: Causes and recovery steps for an engine that is ejected, held, on p
 
 # Engines
 
-This page covers an engine that the router keeps out of placement or prices as slow: how to find the cause in `narwhal fleet status`, `/narwhal/state` and the metrics, and how to return the engine to service. For the mechanism behind each state, see [Engine health](../concepts/engine-health.md) and [Engine lifecycle and membership](../concepts/engine-lifecycle.md).
+Find the state of the engine first. An engine that the router keeps out of placement and an engine that stays in placement but decodes slowly have different evidence and different recoveries. For the mechanism behind each state, see [Engine health](../concepts/engine-health.md) and [Engine lifecycle and membership](../concepts/engine-lifecycle.md).
 
 ## Finding the state of an engine
 
@@ -21,6 +21,24 @@ Read the same state from these sources:
 | Events `engine_ejected`, `engine_hold_started`, `engine_hold_ended`, `engine_probe` and `engine_readmitted` of the [request journal](../reference/files/journal.md) | The time and cause of each change |
 
 For the metrics, see [Engine and runtime metrics](../reference/telemetry/engine-metrics.md).
+
+Then follow the section for the state.
+
+The engine is out of placement and receives no new request:
+
+| State | Evidence | Recovery | Section |
+| --- | --- | --- | --- |
+| `out of placement, ejected` | The `cause` label of `narwhal_engine_ejections_total` | Under the `individual` policy, the router readmits the engine by itself once the cause is repaired. | [An engine is ejected](#an-engine-is-ejected) |
+| `blocked` under `Differs from the fleet file:` | `engines.<engine>.error` of `/narwhal/lifecycle` | Repair the failed check, then wait for the next validation or run `narwhal fleet readmit`. | [An ejected engine does not return](#an-ejected-engine-does-not-return) |
+| `out of placement, quarantined` | `holds` and `breaker.probes` of `/narwhal/state` | The hold ends when the probe of the router passes or the timed hold expires. | [An engine is quarantined](#an-engine-is-quarantined) |
+
+The engine is in placement and slow:
+
+| State | Evidence | Recovery | Section |
+| --- | --- | --- | --- |
+| Listed under `probation` of `/narwhal/state` | `health.<engine>` of `/narwhal/state` and the `health: probation` line of the router log | The engine leaves probation once its decode token interval returns to its band. | [An engine is on probation](#an-engine-is-on-probation) |
+
+For a `narwhal fleet readmit` that the router refuses, see [A readmission request is refused](#a-readmission-request-is-refused).
 
 ## An engine is ejected
 

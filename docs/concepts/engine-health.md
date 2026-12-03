@@ -4,7 +4,7 @@ description: Failure classes, ejection, liveness sweeps, health and inference ve
 
 # Engine health
 
-This page explains how the router decides that an engine is unfit for new requests and how the engine returns. For the settings, see [Engine recovery](../reference/configuration/recovery.md). For the steps to recover an engine, see [Engines](../troubleshooting/engines.md).
+When a leg of a request fails, the router puts the failure in a class, and the class decides whether the engine keeps taking new requests. A slow engine goes through a separate check, [decode drift](#decode-drift). For the settings, see [Engine recovery](../reference/configuration/recovery.md). For the steps to recover an engine, see [Engines](../troubleshooting/engines.md).
 
 ## States of an engine
 
@@ -24,16 +24,20 @@ The requests on an engine keep running when the engine becomes unavailable. Only
 
 ## Failure classes
 
-Each failed leg of a request counts against its engine in one failure class. The router keeps a streak for each engine and class. A streak of `recovery.eject_after` failures triggers the action of the class:
+Each failed leg of a request counts against its engine in one failure class. The router keeps a streak for each engine and class. Below `recovery.eject_after` failures in a row, the engine keeps taking new placements, unless a [timed hold](#holds) is configured. At that number, the streak triggers the action of the class:
 
-| Class | Failures | Action |
-| --- | --- | --- |
-| `connection` | The connection was refused or timed out while connecting. | Eject |
-| `timeout` | A call timed out. | Health verification |
-| `overload` | The engine answered 408 or 429, or a decode leg returned no first token in time. | Health verification |
-| `inference_status` | The engine answered 401 or a 5xx status. | Inference verification |
-| `kv_handoff` | A prefill response held no handoff parameters. | Inference verification |
-| `stream` | A decode stream went silent or ended without its terminator. | Inference verification |
+| Class | Failures | Action | New placements on the engine |
+| --- | --- | --- | --- |
+| `connection` | The connection was refused or timed out while connecting. | Eject | Stop until a readmission check passes. |
+| `timeout` | A call timed out. | [Health verification](#health-verification) | Continue when the engine answers its health route. Stop when it does not, because the router ejects it. |
+| `overload` | The engine answered 408 or 429, or a decode leg returned no first token in time. | [Health verification](#health-verification) | The same as `timeout`. |
+| `inference_status` | The engine answered 401 or a 5xx status. | [Inference verification](#inference-verification) | Stop at once, on a hold, until the inference probe passes. A failed probe ejects the engine. |
+| `kv_handoff` | A prefill response held no handoff parameters. | [Inference verification](#inference-verification) | The same as `inference_status`. |
+| `stream` | A decode stream went silent or ended without its terminator. | [Inference verification](#inference-verification) | The same as `inference_status`. |
+
+!!! note "A first-token timeout does not eject the engine"
+
+    A decode leg that returns no first token within `engine.first_token_timeout_s` counts as `overload`, and it starts no timed hold. A decode engine that keeps answering its health route therefore stays in placement while requests fail on it with first-token timeouts. The limit includes the time of the KV transfer. See [KV handoff](kv-handoff.md#first-token-limit). The router also records each such timeout as a risk for the role controller. See [Role control](role-control.md#demand-evidence).
 
 A timeout of the router's own connection pool counts against no engine. An engine status in the 4xx range other than 401, 408 and 429 is a client error and counts against no engine.
 

@@ -4,7 +4,7 @@ description: Take an engine out of placement with narwhal fleet drain, wait for 
 
 # Draining and readmitting engines
 
-Take one engine out of placement with `narwhal fleet drain`, wait until its requests finish, and return it to placement with `narwhal fleet readmit`.
+`narwhal fleet drain` takes one engine out of placement. New requests go elsewhere. Requests already on the engine finish there. The engine stays out of placement until `narwhal fleet readmit` returns it.
 
 For every option, see [`narwhal fleet`](../reference/cli/fleet.md). For the lifecycle states and the readmission checks, see [Engine lifecycle and membership](../concepts/engine-lifecycle.md). To restart the engine while it is drained, see [Restarting engines](restart-engines.md).
 
@@ -25,9 +25,13 @@ This command drains the engine `n1` and waits until it is drained:
 narwhal fleet drain n1 --wait
 ```
 
-The router stops placing new requests on the engine at once and moves it to the state `draining`. It reads the process identity of the engine from its attestation sidecar. The requests that the engine already holds run to their end. When the engine holds no request, its state is `drained`.
+New requests go elsewhere. Requests already on the engine finish there. The engine passes through these states:
 
-When the sidecar does not answer, the router answers HTTP 503 and holds the engine `blocked`. Return it with `readmit` once the sidecar answers.
+| State | Meaning | Readmission |
+| --- | --- | --- |
+| `draining` | The router places no new request on the engine, and the engine still holds requests. | Refused. Wait for `drained`. |
+| `drained` | The last request finished. The engine stays out of placement. | Needed to return the engine. |
+| `blocked` | The router could not read the process identity of the engine from its attestation sidecar. The drain request returns HTTP 503. | Needed, once the sidecar answers. |
 
 `drain` prints one line for each engine, in the form `drain <engine> at <router>: <outcome>`, with the reason when the router refused the request.
 

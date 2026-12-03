@@ -4,11 +4,27 @@ description: Causes and recovery steps for a local fleet that does not download,
 
 # Local fleets
 
-This page covers the failures of `narwhal deploy init`, `run`, `status` and `down` with `--target local`, by the message that each command prints. For the commands themselves, see [Running a local fleet](../deploy/local.md).
+Match the message printed by the local deployment command to the sections below. Keep the run directory while you inspect a failure. For the commands themselves, see [Running a local fleet](../deploy/local.md).
 
 `run` reports a failure in one of two forms. A failure before the first stage prints `narwhal: deploy run: <message>`. A failure inside a stage prints `narwhal: deploy run: <stage> failed: <message>`, followed by `Recovery: repair the cause and run again; run resumes at that stage`. For the stages, see [Deployment stages](../reference/stages.md).
 
 Each stage writes its logs to `launch/stages/<stage>/attempt-<n>/` under the run of the fleet, such as `runs/dev/run-<id>`. `narwhal deploy status --target local` prints the attempt directory of each stage.
+
+| Message contains | Section |
+| --- | --- |
+| `download of <file> failed`, `differs from the pinned`, `cannot be unpacked` | [A download fails](#a-download-fails) |
+| `pins no <build> engine build`, `the local target runs on Linux`, `the local target requires Python 3.11.4 or later` | [The template pins no engine build for the host](#the-template-pins-no-engine-build-for-the-host) |
+| `already holds a fleet whose spec.local differs in`, `the fleet file's settings differ from the` | [The run directory already holds a different fleet](#the-run-directory-already-holds-a-different-fleet) |
+| `a fleet is already up in` | [Another fleet is up](#another-fleet-is-up) |
+| `port <port> is unavailable on 127.0.0.1` | [A port is unavailable](#a-port-is-unavailable) |
+| `host memory check failed` | [The host memory check fails](#the-host-memory-check-fails) |
+| `run this instance with the Python environment that prepared it`, `engine binary changed`, `model file SHA-256 differs`, `model path must name a copy of` | [The Python environment or a pinned file changed](#the-python-environment-or-a-pinned-file-changed) |
+| `engine-start failed:` | [`engine-start` fails](#engine-start-fails) |
+| `router-start failed:`, `NARWHAL_ROUTER_TOKEN must hold at least 32 random bytes` | [`router-start` fails](#router-start-fails) |
+| `verify failed:` | [`verify` fails](#verify-fails) |
+| `<run directory>: degraded` | [`status` reports `degraded`](#status-reports-degraded) |
+| `another lifecycle command owns this instance`, `interrupted; run narwhal deploy run --target local to resume`, `the fleet is <phase>` | [A command is refused or interrupted](#a-command-is-refused-or-interrupted) |
+| `narwhal: deploy down:`, `was not deleted` | [`down` fails](#down-fails) |
 
 ## A download fails
 
@@ -41,10 +57,12 @@ Each stage writes its logs to `launch/stages/<stage>/attempt-<n>/` under the run
 
 ## The run directory already holds a different fleet
 
-`init` prints `<fleet file> already holds a fleet whose spec.local differs in <fields>; edit it, or name another --run`. `init` does not overwrite a fleet file.
+`init` prints `<fleet file> already holds a fleet whose spec.local differs in <fields>; edit it, or name another --run`. `init` does not overwrite a fleet file, and the run directory needs no cleanup.
 
-1. To change the existing fleet, edit the named fields under `spec.local` in the fleet file.
-2. To keep the existing fleet and write a second one, pass another directory with `--run`.
+1. Read the fields that the message names under `spec.local` of the fleet file, and compare them with the options of the `init` command.
+2. Run `narwhal deploy status --target local --run <run directory>` to see whether the existing fleet is up.
+3. To change the existing fleet, edit the named fields under `spec.local` in the fleet file.
+4. To keep the existing fleet and write a second one, pass another directory with `--run`.
 
 `run` and `plan` print `the fleet file's settings differ from the <state> fleet's; stop it with narwhal deploy down --target local --run <run directory>, then run again` when the fleet file changed while its fleet is up.
 
@@ -86,7 +104,7 @@ Each stage writes its logs to `launch/stages/<stage>/attempt-<n>/` under the run
 The instance records the Python interpreter that prepared it and the version of the engine binary. The template pins the SHA-256 of the model file.
 
 1. For the first message, activate the virtual environment that ran the first `narwhal deploy run --target local` and run the command again.
-2. For the other messages, restore the file that `spec.local.engineBinary` or `spec.local.model` names. When `init` downloaded the files, delete the run directory with `narwhal deploy down --target local --delete`, then run `init` and `run` again.
+2. For the other messages, restore the file that `spec.local.engineBinary` or `spec.local.model` names. When `init` downloaded the files, copy the logs that you need out of the run directory, delete it with `narwhal deploy down --target local --delete`, then run `init` and `run` again. `--delete` removes the fleet file, the downloads and the logs.
 
 ## `engine-start` fails
 

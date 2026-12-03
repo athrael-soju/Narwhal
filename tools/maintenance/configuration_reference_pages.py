@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Any
 
 from narwhal.deployment.spec.fleet_resource import patterns
 
@@ -565,13 +566,34 @@ REASONS: tuple[tuple[str, str, str], ...] = (
     ("<stage>", "Invalidated", "A changed input invalidated an instance."),
 )
 
+# Template fields of the example on the local page, each with the fleet file field that replaces it.
+TEMPLATE_EXAMPLE: tuple[tuple[str, str], ...] = (
+    ("model.served_name", ""),
+    ("allocation.engine_count", "`spec.local.engineCount`"),
+    ("ports.router", "`spec.local.portBase`"),
+    ("ports.engine_first", "`spec.local.portBase` plus 1"),
+    ("slo.ttft_s", "`spec.slo.ttftS`"),
+    ("slo.tpot_s", "`spec.slo.tpotS`"),
+    ("serving.admission", "`spec.serving.admission`"),
+)
+
+# Fields of the example on the router fleet file page, with the values of
+# config/fleet.example.yaml.
+EXAMPLE_SPEC: dict[str, dict[str, Any]] = {
+    "engines": {"model": {"name": "served-model"}},
+    "slo": {"ttftS": "2.0", "tpotS": "0.1"},
+    "serving": {"queueCapacity": 64, "queueTimeoutS": "2.0"},
+}
+
 KUBERNETES = "[Deploying to Kubernetes](../../deploy/kubernetes.md)"
 SSH = "[Deploying to SSH hosts](../../deploy/ssh.md)"
 FLEET_FILE = "[router fleet file](router-fleet-file.md)"
 SPELLINGS = (
-    "Each row gives the NarwhalFleet field below `spec` and its spelling in the {file}. A "
-    'NarwhalFleet takes decimals as strings, such as `"0.5"`, and the fleet file takes JSON '
-    "numbers. A field left out keeps the router's default."
+    "Each row gives a setting in its two spellings: the NarwhalFleet field, below `spec`, and "
+    "the key of the {file} that `narwhal deploy` writes from it. A row without a NarwhalFleet "
+    "field exists only in the fleet file. A NarwhalFleet takes decimals as strings, such as "
+    '`"0.5"`, and the fleet file takes JSON numbers. A field left out keeps the router\'s '
+    "default."
 )
 
 PAGES: tuple[Page, ...] = (
@@ -586,7 +608,16 @@ PAGES: tuple[Page, ...] = (
         "top-level fields, the page of each `spec` section and the sections too small for a "
         f"page of their own. For a deployment, see {KUBERNETES} or {SSH}.",
         (
-            Section("Resource", "resource:"),
+            Section(
+                "Resource",
+                "skeleton:",
+                before="A fleet holds these fields. Each comment starts the sections of the "
+                "targets it names:",
+                after="A local fleet file holds `local` in place of `engines`, and of the "
+                "other sections only those that [Local target and dev templates]"
+                "(local.md#other-sections) lists.",
+            ),
+            Section(table="resource:"),
             Section("Spec sections", "spec-map:reference/configuration/narwhalfleet.md"),
             Section(
                 "Cross-field rules",
@@ -614,10 +645,34 @@ PAGES: tuple[Page, ...] = (
         "Every field of spec.engines: the engine image, the model and its volume, devices, "
         "ports, placement, tolerations, the API key and launch inputs.",
         "`spec.engines` names the engine image and the checkpoint that the engines serve, and "
-        "sets how discover places and connects them. For the entries of `spec.engines.launch`, "
-        "see [Engine launch settings](engine-launch.md). For a deployment, see "
+        "sets how discover places and connects them. For a deployment, see "
         f"{KUBERNETES} or {SSH}.",
-        (Section("`spec.engines`", "spec:engines"),),
+        (
+            Section("`spec.engines`"),
+            Section(
+                "Image and checkpoint",
+                "spec:engines/image,model,modelVolume",
+                before="What the engines run and serve, and on Kubernetes the volume that "
+                "holds the checkpoint.",
+                level=3,
+            ),
+            Section(
+                "Placement and connection",
+                "spec:engines/resources,fabricInterface,rdma,ports,nodes,gpusPerEngine,"
+                "nodeCount,nodeSelector,tolerations,apiKeySecret",
+                before="What discover reads to place the engines on nodes and GPUs, and the "
+                "interface, ports and API key through which the engines and routers connect. "
+                "Leave out `engines.nodes` for discover to derive the engines.",
+                level=3,
+            ),
+            Section(
+                "Launch inputs",
+                "spec:engines/launch",
+                before="For the inputs that an entry may name and the launch document that "
+                "discover writes from them, see [Engine launch settings](engine-launch.md).",
+                level=3,
+            ),
+        ),
     ),
     Page(
         "reference/configuration/ssh.md",
@@ -627,7 +682,21 @@ PAGES: tuple[Page, ...] = (
         "where the routers, the load balancer and the witness run, and the monitoring stack. "
         f"For the task, see {SSH}.",
         (
-            Section("`spec.ssh`", "spec:ssh"),
+            Section("`spec.ssh`"),
+            Section(
+                "Hosts",
+                "spec:ssh/hosts,modelDir,runDir,engines",
+                before="The host inventory, the directories on each engine host and the "
+                "settings of single engines.",
+                level=3,
+            ),
+            Section(
+                "Workstation access",
+                "spec:ssh/knownHosts,jump,secretsFile,modelCache",
+                before="How the workstation that runs `narwhal deploy` reaches the hosts, and "
+                "the files it reads and keeps.",
+                level=3,
+            ),
             Section(
                 "Secrets file",
                 "secrets:",
@@ -635,6 +704,13 @@ PAGES: tuple[Page, ...] = (
                 "deploy` refuses the file unless it is a regular file that the user owns and no "
                 "other user can read or write, and refuses any key besides these:",
                 after="A host in `sshPasswords` must be a name in `spec.ssh.hosts`.",
+                level=3,
+            ),
+            Section(
+                "Routers, load balancer, witness and monitoring",
+                "spec:ssh/router,standby,loadBalancer,lease,monitoring",
+                before="The hosts in `spec.ssh.hosts` that run the shared services of the fleet.",
+                level=3,
             ),
         ),
     ),
@@ -653,6 +729,16 @@ PAGES: tuple[Page, ...] = (
                 "spec:local",
                 after="Set `memory.engineMiB` and `memory.deviceMiB`, or "
                 "`memory.engineFraction` and `memory.deviceFraction`.",
+            ),
+            Section(
+                "What the template supplies",
+                "template-example:",
+                before="A fleet file selects a template and sets only what differs from it. "
+                "`narwhal deploy init --target local` writes this `spec` for the default "
+                "template, with `templateSha256` beside `template`. The table gives some of "
+                "the values that the template supplies and the fleet file field that replaces "
+                "each. For every template field, see [Dev template fields]"
+                "(#dev-template-fields).",
             ),
             Section(
                 "Other sections",
@@ -684,6 +770,8 @@ PAGES: tuple[Page, ...] = (
             Section(
                 "SLO",
                 "settings:slo",
+                before="TTFT is the time to first token of a request and TPOT its time per "
+                "output token. Both targets are in seconds.",
                 after="Set `spec.slo.ttftS` and `spec.slo.tpotS` together or not at all. "
                 "Without them, `fleet-limits` derives both from the profiles and calibration. "
                 "The fleet file requires `slo.ttft_s` and `slo.tpot_s`.",
@@ -709,14 +797,26 @@ PAGES: tuple[Page, ...] = (
         "[Admission and retries](../../concepts/admission.md).",
         (
             Section(
-                "Fields",
-                "settings:serving",
-                after=_list(
-                    "A positive `queue_capacity` requires a positive `queue_timeout_s`.",
-                    "`prefill_on_decode` requires a connector whose engines serve either leg.",
-                    "`engine.first_token_timeout_s` in the fleet file must not exceed "
-                    "`request_timeout_s`.",
-                ),
+                "Admission",
+                "settings:serving/admission,admission_margin,max_connections,prefill_on_decode",
+                after="`prefill_on_decode` requires a connector whose engines serve either leg.",
+            ),
+            Section(
+                "Queue",
+                "settings:serving/queue_capacity,queue_timeout_s",
+                after="A positive `queue_capacity` requires a positive `queue_timeout_s`.",
+            ),
+            Section(
+                "Retries",
+                "settings:serving/max_attempts,retry_base_s,retry_cap_s,retry_budget,"
+                "retry_replenish",
+            ),
+            Section(
+                "Size limits and timeouts",
+                "settings:serving/max_request_bytes,max_response_bytes,request_timeout_s,"
+                "prefill_timeout_s,graceful_timeout_s",
+                after="`engine.first_token_timeout_s` in the fleet file must not exceed "
+                "`request_timeout_s`.",
             ),
         ),
     ),
@@ -733,12 +833,21 @@ PAGES: tuple[Page, ...] = (
             Section(
                 "Recovery",
                 "settings:recovery",
+                before="These settings act on an engine that fails: failed request legs and "
+                "missed liveness sweeps eject it, and readmission checks bring it back. See "
+                "[Failure classes](../../concepts/engine-health.md#failure-classes), "
+                "[Liveness sweep](../../concepts/engine-health.md#liveness-sweep) and "
+                "[Readmission](../../concepts/engine-health.md#readmission).",
                 after="`engine_restart_policy` `whole_wave` requires a complete "
                 "`engine_contract` in the fleet file and a positive `liveness_every`.",
             ),
             Section(
                 "Health",
                 "settings:recovery.health",
+                before="These settings act on an engine that answers every request and "
+                "decodes slower than its profile. Probation raises its placement price, and "
+                "the router ejects it at `evict_windows`. See "
+                "[Decode drift](../../concepts/engine-health.md#decode-drift).",
                 after="`min_samples` must not exceed the controller ticks in one window, "
                 "`window_s` divided by `controller.monitor_interval_s`.",
             ),
@@ -754,10 +863,35 @@ PAGES: tuple[Page, ...] = (
         "[Running preflight and calibration](../../measure/preflight.md) and "
         "[Qualifying the transfer fabric](../../deploy/fabric.md).",
         (
-            Section("`spec.profiling`", "spec:profiling"),
-            Section("`spec.calibration`", "spec:calibration"),
-            Section("`spec.fabric`", "spec:fabric"),
-            Section("`spec.firstTokenMarginS`", "spec:firstTokenMarginS"),
+            Section(
+                "`spec.profiling`",
+                "spec:profiling",
+                after="The lengths and concurrency levels are the points at which the "
+                "`profile` stage measures each engine, so they set the range of load that the "
+                "saved profile is fitted on.",
+            ),
+            Section(
+                "`spec.calibration`",
+                "spec:calibration",
+                after="The input lengths are the groups whose first token the `calibrate` "
+                "stage times, and `samples` the requests in each group. The calibration "
+                "file's candidate deadline, `candidate_deadline_s`, is the largest candidate "
+                "of the groups.",
+            ),
+            Section(
+                "`spec.firstTokenMarginS`",
+                "spec:firstTokenMarginS",
+                before="The `fleet-limits` stage sets the first-token deadline of the "
+                "routers, `engine.first_token_timeout_s` in the fleet file, to the "
+                "calibration's candidate plus this margin. The `calibration` gate of "
+                "preflight fails while the deadline is at or below the candidate.",
+            ),
+            Section(
+                "`spec.fabric`",
+                "spec:fabric",
+                after="The workload sets the rate that each directed edge must carry, which "
+                "the fabric stages compare with the rate they measure.",
+            ),
         ),
     ),
     Page(
@@ -769,10 +903,20 @@ PAGES: tuple[Page, ...] = (
         "`kubectl get narwhalfleets` prints its printer columns. For how to read it during "
         "operation, see [Checking fleet state](../../operate/state.md).",
         (
+            Section(
+                "Printer columns",
+                "columns:",
+                before="`kubectl get narwhalfleets` prints one row for the fleet of the "
+                "namespace. A serving fleet of two engines whose latest pass passed every "
+                "stage reads as follows, with its age in place of `<age>`:",
+                after="The `Ready` column holds only the status of the condition. The reason "
+                "and message of each condition are in `status.conditions`, which `kubectl "
+                "describe narwhalfleet fleet` prints. [Conditions](#conditions) lists the "
+                "types and [Reasons](#reasons) the reasons of each.",
+            ),
             Section("Fields", "status:"),
             Section("Conditions", "conditions:"),
             Section("Reasons", "reasons:"),
-            Section("Printer columns", "columns:"),
         ),
     ),
     Page(
@@ -786,6 +930,18 @@ PAGES: tuple[Page, ...] = (
         "the operator writes. For that path, see "
         "[Running a router over existing engines](../../deploy/manual.md).",
         (
+            Section(
+                "From a NarwhalFleet",
+                "fleet-example:",
+                before="A NarwhalFleet spells a setting in camel case below `spec`, with "
+                "decimals as strings. The fleet file spells it in snake case at the top "
+                "level, with JSON numbers. From the fields of the first block, `narwhal "
+                "deploy` writes the keys of the second:",
+                after="The `discover` stage writes [`engines`](#engines) and "
+                "[`hardware`](#hardware) from the hosts that it inspects, with "
+                "[`shared_device`](#enginesshared_device) for engines that share a GPU. A "
+                "fleet file written by hand sets them itself.",
+            ),
             Section(
                 "Sections",
                 "file:",
@@ -832,27 +988,13 @@ PAGES: tuple[Page, ...] = (
         (
             Section(
                 "Objects",
-                before=_list(
-                    "Always: the controller Deployment with its ServiceAccount, Roles, "
-                    "ClusterRoles, bindings and ConfigMap; the engine and router "
-                    "ServiceAccounts, Roles and bindings, a fleet editor Role and the router "
-                    "Lease; the admission policies of the namespace and of its Secrets, with "
-                    "their bindings; and the PersistentVolumeClaim of the state volume, which "
-                    "`helm uninstall` keeps.",
-                    "`haproxy.disruptionBudget.enabled`: the PodDisruptionBudget of HAProxy.",
-                    "`networkPolicy.enabled`: the NetworkPolicy of the routers.",
-                    "`gateway.mode`: an HTTPRoute. With `inferencePool`, also the InferencePool "
-                    "and the endpoint picker's Deployment, Service, ServiceAccount, Role and "
-                    "NetworkPolicy.",
-                    "`monitoring.enabled`: the Prometheus and Grafana Deployments, Services and "
-                    "ConfigMaps, with a PersistentVolumeClaim for each `storage`. "
-                    "`monitoring.serviceMonitors.enabled` replaces Prometheus with a "
-                    "ServiceMonitor, PodMonitors, a ScrapeConfig and a PrometheusRule. "
-                    "`monitoring.dashboardConfigMap.enabled` replaces Grafana with a dashboard "
-                    "ConfigMap.",
-                    "`directEngines`: the engines' StatefulSet, headless Service and shared "
-                    "PersistentVolumeClaim.",
-                ),
+                before="Every install renders the controller Deployment with its "
+                "ServiceAccount, Roles, ClusterRoles, bindings and ConfigMap; the engine and "
+                "router ServiceAccounts, Roles and bindings, a fleet editor Role and the "
+                "router Lease; the admission policies of the namespace and of its Secrets, "
+                "with their bindings; and the PersistentVolumeClaim of the "
+                "[state volume](#state-volume). Each section below names the objects that "
+                "its values add.",
             ),
             Section("Images", "helm:images,releaseManifest"),
             Section(
@@ -860,17 +1002,38 @@ PAGES: tuple[Page, ...] = (
                 "helm:controller,sidecarUser",
                 after="`sidecarUser` must differ from `controller.runAsUser` and from 10001.",
             ),
-            Section("State volume", "helm:state"),
-            Section("HAProxy", "helm:haproxy"),
+            Section(
+                "State volume",
+                "helm:state",
+                before="These values set the PersistentVolumeClaim of the state volume, on "
+                "which the controller keeps the run directory of each fleet, with its run "
+                "record and the evidence of every stage attempt, and the work tree of each "
+                "run. `spec.retainRuns` sets how many run directories stay, and `helm "
+                "uninstall` keeps the claim. See "
+                "[State volume](../../concepts/kubernetes-controller.md#state-volume).",
+            ),
+            Section(
+                "HAProxy",
+                "helm:haproxy",
+                before="`haproxy.disruptionBudget.enabled` renders the PodDisruptionBudget of "
+                "HAProxy.",
+            ),
             Section(
                 "Model volumes and runtimes",
                 "helm:modelVolumeSources,modelHostPathPrefixes,modelNfsServers,"
                 "modelNfsPathPrefixes,modelCsiDrivers,runtimeClassNames",
             ),
-            Section("Network policy", "helm:networkPolicy"),
+            Section(
+                "Network policy",
+                "helm:networkPolicy",
+                before="`networkPolicy.enabled` renders the NetworkPolicy of the routers.",
+            ),
             Section(
                 "Gateway",
                 "helm:gateway",
+                before="A non-empty `gateway.mode` renders an HTTPRoute. With `inferencePool`, "
+                "it also renders the InferencePool and the endpoint picker's Deployment, Service, "
+                "ServiceAccount, Role and NetworkPolicy.",
                 after=_list(
                     "`gateway.mode` `httpRoute` or `inferencePool` requires at least one "
                     "`parentRefs` entry.",
@@ -880,6 +1043,12 @@ PAGES: tuple[Page, ...] = (
             Section(
                 "Monitoring",
                 "helm:monitoring",
+                before="`monitoring.enabled` renders the Prometheus and Grafana Deployments, "
+                "Services and ConfigMaps, with a PersistentVolumeClaim for each `storage`. "
+                "`monitoring.serviceMonitors.enabled` replaces Prometheus with a "
+                "ServiceMonitor, PodMonitors, a ScrapeConfig and a PrometheusRule. "
+                "`monitoring.dashboardConfigMap.enabled` replaces Grafana with a dashboard "
+                "ConfigMap.",
                 after=_list(
                     "`monitoring.enabled` requires `grafana`, and `prometheus.image` unless "
                     "`serviceMonitors.enabled`, and `grafana.image` unless "
@@ -892,6 +1061,8 @@ PAGES: tuple[Page, ...] = (
             Section(
                 "Direct engines",
                 "helm:directEngines",
+                before="A non-empty `directEngines` renders the engines' StatefulSet, "
+                "headless Service and shared PersistentVolumeClaim.",
                 after="A non-empty `directEngines` requires every field below it.",
             ),
         ),

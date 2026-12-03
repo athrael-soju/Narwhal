@@ -4,7 +4,7 @@ description: Install the narwhal-inference wheel from PyPI, check its commands a
 
 # Get started
 
-This page installs the `narwhal-inference` wheel from PyPI in a virtual environment and checks the commands that it installs. A quick start for each target then starts a first fleet.
+Install Narwhal in a Python virtual environment on Linux or WSL2. Then choose the quick start that matches where your compute is: one machine, hosts you reach over SSH or a Kubernetes cluster.
 
 ## Requirements
 
@@ -35,26 +35,10 @@ narwhal --help
 
 ## Start a first fleet
 
-Each quick start takes one target from the installed package to a serving fleet:
+Choose the quick start by the compute you already have:
 
-<div class="grid cards" markdown>
-
--   [Local quick start](local-quick-start.md)
-
-    ---
-
-    Start four llama.cpp engines and a router on one Linux or WSL2 machine, on an NVIDIA GPU or on the CPU.
-
--   [SSH quick start](ssh-quick-start.md)
-
-    ---
-
-    Deploy a fleet to GPU hosts over SSH with one command from a management workstation.
-
--   [Kubernetes quick start](kubernetes-quick-start.md)
-
-    ---
-
-    Install the `narwhal` chart and deploy a fleet on GPU nodes from one NarwhalFleet resource.
-
-</div>
+| You have | Quick start | It runs |
+| --- | --- | --- |
+| One Linux or WSL2 machine, with an NVIDIA GPU or only a CPU | [Local quick start](local-quick-start.md) | Four llama.cpp engines and a router as processes on that machine |
+| GPU hosts that a management workstation reaches over SSH | [SSH quick start](ssh-quick-start.md) | A fleet on the hosts, deployed with one command from the workstation |
+| A Kubernetes cluster with GPU nodes | [Kubernetes quick start](kubernetes-quick-start.md) | The `narwhal` chart and a fleet from one NarwhalFleet resource |

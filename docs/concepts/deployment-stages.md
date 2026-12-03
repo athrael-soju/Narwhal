@@ -4,7 +4,42 @@ description: The stage graph of narwhal deploy, the facts each stage records, th
 
 # Deployment stages and reuse
 
-This page explains how `narwhal deploy run` decides which stages to run, what it records for each stage and when it copies results from an earlier run. For the stages of each target and the facts that rerun them, see [Deployment stages](../reference/stages.md). For the steps of a rerun, see [Rerunning a deployment](../deploy/rerun.md).
+`narwhal deploy run` records, for each stage, the values that the stage depended on and the files that it wrote. A later run in the same run directory runs a stage again only when one of those values or files changed, and keeps the recorded result otherwise. For the stages of each target and the facts that rerun them, see [Deployment stages](../reference/stages.md). For the steps of a rerun, see [Rerunning a deployment](../deploy/rerun.md).
+
+## One stage and its facts
+
+A fact is a named value whose change reruns stages. The `profile` stage of an SSH fleet shows how a fact ties a stage to its inputs. The stage runs once per run, after `finalize-fleet`, and three facts rerun it:
+
+| Fact | Kind | Value |
+| --- | --- | --- |
+| `profiling` | Input | The profiling sweep and warmup of the fleet file. |
+| `binding` | Product | The attested binding digest of each engine, which an earlier stage returns. |
+| `engine_contract` | Product | The contract fields of each engine's attestation. |
+
+When `profile` passes, its entry in `run.json` holds one digest for each of these facts, for each engine where the fact belongs to an engine. This excerpt shows a fleet with the engines `n1` and `n2`, with the digests cut short:
+
+```json
+"profile": {
+  "stage": "profile",
+  "status": "passed",
+  "attempt": 1,
+  "input_digests": {
+    "profiling": "hmac-sha256:...",
+    "binding[n1]": "sha256:...",
+    "binding[n2]": "sha256:...",
+    "engine_contract[n1]": "sha256:...",
+    "engine_contract[n2]": "sha256:..."
+  }
+}
+```
+
+On the next run, the runner computes the same digests from the current fleet file and from the products of the earlier stages, and compares them with the entry:
+
+- Every digest matches and the output files are intact. `profile` keeps its result and does not run.
+- The fleet file has a new sweep. The digest of `profiling` differs, and `profile` runs again with the reason `profiling changed`.
+- Engine `n1` was launched again with other settings. Its binding digest differs, and `profile` runs again with the reason `binding[n1] changed`.
+
+The rest of this page gives the general rules.
 
 ## The stage graph
 
@@ -12,7 +47,7 @@ Each target has a stage graph: one for SSH hosts, one for Kubernetes and two for
 
 - **Scope**: The kind of instance that a stage runs once for, such as the workstation, a host, an engine, a cache-equivalence group, a directed edge between engine hosts or a router host.
 - **Stage**: One step of a run. A stage names its scope, the stages it runs after and the facts it produces.
-- **Fact**: A value whose change reruns stages.
+- **Fact**: A value whose change reruns stages. See [Facts](#facts) for the three kinds.
 - **Relation**: A link from the instances of one scope to the instances of another. A fact of one engine uses a relation to rerun a stage for that engine's cache group only.
 
 A stage with a capability runs only for the instances that have it. The `model` stage, for example, runs only when the fleet file names a model source.
