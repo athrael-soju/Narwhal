@@ -6,11 +6,11 @@ description: The variables, markers, rows and panels of the Narwhal Orchestrator
 
 Read the Grafana dashboard that Narwhal ships, Narwhal Orchestrator, row by row. The dashboard shows the fleet status, the client traffic, role control and the engines' own metrics from one Prometheus data source.
 
-To run Grafana and open the dashboard, see [Setting up monitoring](monitoring.md). For the metrics behind the panels, see [Traffic metrics](../reference/telemetry/traffic-metrics.md), [Role control metrics](../reference/telemetry/control-metrics.md), [Engine and runtime metrics](../reference/telemetry/engine-metrics.md) and [Deployment and process metrics](../reference/telemetry/process-metrics.md).
+For the metrics behind the panels, see [Traffic metrics](../reference/telemetry/traffic-metrics.md), [Role control metrics](../reference/telemetry/control-metrics.md), [Engine and runtime metrics](../reference/telemetry/engine-metrics.md) and [Deployment and process metrics](../reference/telemetry/process-metrics.md).
 
 ## Prerequisites
 
-- A monitoring stack that scrapes the fleet, with Grafana open at the dashboard `narwhal-router`.
+- A monitoring stack that scrapes the fleet, with Grafana open at the dashboard `narwhal-router`, as in [Setting up monitoring](monitoring.md).
 
 ## Choose what the dashboard shows
 
@@ -59,17 +59,17 @@ The table answers what each engine does now. It has one row for each engine, 8 e
 | Column | Shows |
 | --- | --- |
 | **Engine**, **Backend** | The engine ID and the engine backend. |
-| **Role** | Prefill or decode. |
+| **Role** | Prefill or Decode, and N/A when the router reports neither. |
 | **State** | The most serious state of the engine. |
-| **Resident** | The router's requests on the engine. |
-| **Running** | The requests that the engine reports as running. |
+| **Resident** | The router's requests on the engine, as a bar scaled to the busiest engine. |
+| **Running** | The requests that the engine reports as running, as a bar scaled to the busiest engine. |
 | **KV cache** | The engine's KV cache use, on a scale to 100%. |
-| **Prefix hits** | The engine's prefix cache hit ratio. |
-| **Tokens/s** | The engine's token rate. |
+| **Prefix hits** | The share of prompt tokens that the engine served from its prefix cache. |
+| **Tokens/s** | Prompt tokens per second on a prefill engine, and output tokens per second on a decode engine. |
 
-**State** ranks the states in this order and shows the first that applies: Restarting, Unreachable, Blocked, Validating, Ejected, Draining, Quarantined, Verifying, Probation, Preflight, Profiling, Calibrating, Probing, Backlogged, Switching and Serving. Restarting is an engine that is unreachable during a drain. Preflight, Profiling and Calibrating come from a Narwhal tool that reports the engine, as in [Scrape the measurement tools](monitoring.md#scrape-the-measurement-tools). Probing is an engine that serves requests from a client other than a router or a reporting tool. Backlogged is an engine with waiting requests. Switching is an engine that still finishes requests of its previous role. For the health states, see [Engine health](../concepts/engine-health.md).
+**State** ranks the states in this order and shows the first that applies: Restarting, Unreachable, Blocked, Validating, Ejected, Leaving, Draining, Quarantined, Verifying, Probation, Preflight, Profiling, Calibrating, Probing, Backlogged, Switching and Serving. Restarting is an engine that is unreachable during a drain. Leaving is an engine that a removal drains before it leaves the membership. Preflight, Profiling and Calibrating come from a Narwhal tool that reports the engine, as in [Scrape the measurement tools](monitoring.md#scrape-the-measurement-tools). Probing is an engine that serves requests from a client other than a router or a reporting tool. Backlogged is an engine with waiting requests. Switching is an engine that still finishes requests of its previous role. For the health states, see [Engine health](../concepts/engine-health.md).
 
-**Engine role history** shows the role of each engine over time, in the rows of the table, followed by the engines that left during the displayed range. Quarantined, Draining, Ejected, Validating, Blocked, Unreachable and Restarting periods replace the role for their duration.
+**Engine role history** shows the role of each engine over time, in the rows of the table, followed by the engines that left during the displayed range. Quarantined, Draining, Leaving, Ejected, Validating, Blocked, Unreachable and Restarting periods replace the role for their duration.
 
 ## Read the Latency and token throughput row
 
@@ -83,7 +83,7 @@ The SLO line is named `SLO (configured)` or `SLO (derived)` after the origin of 
 
 - **Request outcomes**: Which outcome takes the requests that are not served? The panel plots the offered rate and the rate of each outcome: completed, failed, refused (predictive), rejected (capacity), rejected (not ready), expired, cancelled and invalid. For the cause of each, see [Requests and latency](../troubleshooting/requests.md).
 - **Fleet events**: Which alerts fired, and for which engine? The timeline has one row for each alert and engine, red while a page alert fires and amber while a warning fires. See [Alert rules](../reference/telemetry/alerts.md).
-- **Engine joins and leaves**: Did the membership change? The table counts completed, refused and cancelled joins and leaves in the displayed range.
+- **Engine joins and leaves**: Did the membership change? The table has a Join row and a Leave row for the displayed range. **Completed** counts the engines that joined or left, **Refused** counts the refused requests, and **Cancelled** counts the leaves that a readmission or a whole-wave hold ended.
 
 ## Read the Pool assignments row
 

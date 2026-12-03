@@ -12,7 +12,7 @@ For the workload file and every result file, see [Capacity trial files](../refer
 
 - A fleet that serves, with no other client traffic. The trial waits for an idle router before it offers load, and on SSH hosts it fails a rate when the routers served requests that the trial did not send.
 - For `--trial`, a fleet on SSH hosts that `narwhal deploy run` deployed with its monitoring stack. See [Deploying to SSH hosts](../deploy/ssh.md).
-- For `--trial`, engines that run with prefix caching off. The stage fails when the runtime check of an engine shows prefix caching on.
+- For `--trial`, engines that run with prefix caching off. Set the launch input `NARWHAL_PREFIX_CACHING` to `false` in `spec.engines.launch`, as in [Engine launch settings](../reference/configuration/engine-launch.md). `narwhal deploy run --trial` refuses to start while an engine has another value, and the stage fails when the runtime check of an engine shows prefix caching on.
 
 ## Run the trial stage
 
@@ -51,7 +51,7 @@ With `--trial`, the run continues past `monitoring` to the `trial` stage. The st
 
 A request is within the limits when it completes with a TTFT of at most `ttft_s` and a TPOT of at most `tpot_s`. A rate passes when the share of offered requests within the limits is at least `attainment` and the client sent every request on schedule. The stage prints `trial: rate-<rate>: <count> of <offered> offers within the limits` for each rate and stops at the first rate that fails.
 
-After the last rate, the stage queries Prometheus for the series that the trial must show: every engine target up, served requests, decode and prompt tokens, and the role and pool load series of the controlling router at every scrape. It then runs `narwhal-check --ring` on the primary router host. When all of this passes, the stage prints `trial: every rate, the reconciliation, the series and the KV ring passed`.
+After the last rate, the stage queries Prometheus for the series that the trial must show: every engine target up at every scrape, requests served and decode tokens observed by the routers, prompt and output tokens computed by the engines, and the role and pool load series of the controlling router at every scrape. It then runs `narwhal-check --ring` on the primary router host. When all of this passes, the stage prints `trial: every rate, the reconciliation, the series and the KV ring passed`.
 
 ### Read the result
 

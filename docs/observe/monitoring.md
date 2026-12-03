@@ -22,7 +22,7 @@ narwhal deploy tunnel --forward 3000:3000 --forward 9090:9090
 
 Open `http://127.0.0.1:3000/d/narwhal-router/narwhal-orchestrator` for the dashboard. While Grafana listens on a loopback address, it lets every visitor view the dashboards without a login.
 
-To listen on other addresses, set `spec.ssh.monitoring.grafanaBindAddress` and `spec.ssh.monitoring.prometheusListenAddress` in the fleet file and run `narwhal deploy run` again. Grafana always listens on port 3000. With a bind address that is not loopback, Grafana asks for a login. See [SSH target](../reference/configuration/ssh.md).
+To listen on other addresses, set `spec.ssh.monitoring.grafanaBindAddress` and `spec.ssh.monitoring.prometheusListenAddress` in the fleet file and run `narwhal deploy run` again. Grafana always listens on port 3000. With a bind address that is not loopback, Grafana asks for a login as `admin`. The password is in `~/Narwhal-deploy/<run_id>/runs/observability/grafana-admin-password` on the primary router host, where `<run_id>` is the run that started the stack. See [SSH target](../reference/configuration/ssh.md).
 
 ### Send alerts to an Alertmanager
 
@@ -125,18 +125,20 @@ For a router pair, name both routers, the load balancer that reaches the active 
 python -m narwhal.observability.stack.start.cli \
   --router-url http://127.0.0.1:8000 --router-url http://127.0.0.1:8001 \
   --targets-url http://127.0.0.1:8080 \
-  --witness-url http://127.0.0.1:8090
+  --witness-url http://127.0.0.1:8470
 ```
 
-These variables set the rest. Each has an option of the module with the same meaning:
+These variables set the rest:
 
-| Variable | Sets |
-| --- | --- |
-| `NARWHAL_SIDECAR_URLS` | The attestation sidecar origins that Prometheus scrapes, with commas between them |
-| `NARWHAL_FLEET_NAME` | The `fleet` label of every series, `default` when unset |
-| `NARWHAL_ALERTMANAGER_URL` | The Alertmanager that Prometheus sends alerts to |
-| `NARWHAL_PROMETHEUS_LISTEN_ADDRESS` | The address and port of Prometheus, `127.0.0.1:9090` when unset |
-| `NARWHAL_GRAFANA_BIND_ADDRESS` | The address of Grafana, `127.0.0.1` when unset |
+| Variable | Option | Sets |
+| --- | --- | --- |
+| `NARWHAL_SIDECAR_URLS` | `--sidecar-url` | The attestation sidecar origins that Prometheus scrapes, with commas between them |
+| `NARWHAL_FLEET_NAME` | `--fleet-name` | The `fleet` label of every series, `default` when unset |
+| `NARWHAL_ALERTMANAGER_URL` | `--alertmanager-url` | The Alertmanager that Prometheus sends alerts to |
+| `NARWHAL_PROMETHEUS_LISTEN_ADDRESS` | | The address and port of Prometheus, `127.0.0.1:9090` when unset |
+| `NARWHAL_GRAFANA_BIND_ADDRESS` | | The address of Grafana, `127.0.0.1` when unset |
+
+With a Grafana address that is not loopback, Grafana asks for a login. The user is `admin`, and the password is in `runs/observability/grafana-admin-password` under the directory where the stack started.
 
 The fleet name holds lower-case letters, digits, `.`, `_` and `-`. Starting the stack from the same directory with another fleet name removes the containers of the earlier fleet and keeps their volumes.
 

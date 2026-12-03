@@ -10,7 +10,7 @@ For how the router uses a profile, see [Profiles and cost models](../concepts/pr
 
 ## Prerequisites
 
-- A [router fleet file](../reference/configuration/router-fleet-file.md) that lists the engines and names the profile store in `profiles.path`. [Running a router over existing engines](../deploy/manual.md) shows how to write one.
+- A [router fleet file](../reference/configuration/router-fleet-file.md) that lists the engines. [Running a router over existing engines](../deploy/manual.md) shows how to write one.
 - Every engine of the fleet file runs and answers its health route.
 - The engines that the sweep uses are idle. The sweep sends its own load to them.
 
@@ -22,9 +22,9 @@ This command sweeps every engine of the fleet file:
 narwhal-profile --fleet fleet.json
 ```
 
-For each engine, the command checks the health route, reads the live context limit and drops the sweep points that do not fit it. It then measures the prefill time at each input length and the token interval at each decode input length and concurrency, and fits one profile.
+For each engine, the command checks the health route, reads the live context limit and drops the sweep points that do not fit it. It then measures the prefill time at each input length, the token interval at each decode input length and concurrency, and the prefill time of each cached prefix and uncached suffix length, and fits one profile.
 
-The command writes the profiles to `profiles.path` and the raw samples to a sidecar at the same path with the suffix `.samples.json`. It stops with an error when either file exists. Pass `--out` with a new path to write elsewhere, or `--overwrite` to replace both files.
+The command writes the profiles to `profiles.path` of the fleet file, `runs/profiles.json` when the file sets none, and the raw samples to a sidecar at the same path with the suffix `.samples.json`. It stops with an error when either file exists. Pass `--out` with a new path to write elsewhere, or `--overwrite` to replace both files.
 
 The command prints the fitted TTFT and TPOT coefficients and the decode fit error of each engine, and `wrote <count> profile(s) to <path>` at the end. It exits with status 1 when an engine fails its health check or when a fit is rejected. A decode fit is rejected when its error exceeds `profiles.max_decode_fit_mape` or `profiles.max_decode_cv_mape` of the fleet file. The sidecar then holds the error of the failed engine beside its samples.
 

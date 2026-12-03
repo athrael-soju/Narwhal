@@ -31,13 +31,14 @@ The command prints the fleet size, the model and the SLO targets, then one headi
 | `contract` | The version and the attestation of each engine match `engine_contract`. Without an `engine_contract`, the gate compares the engine versions only. |
 | `profile` | Each engine has a valid profile, measured on the engine process that runs now. |
 | `model` | Each engine serves the model of the fleet file. |
-| `pace` | A timed prefill on each engine stays within 1.5 times the fleet median and within 1.5 times the prediction of its own profile. |
+| `pace` | The faster of two timed prefills on each engine stays within 1.5 times the fleet median when three or more engines answer, and within 1.5 times the prediction of its own profile. |
 | `tokenize` | Each engine returns an exact token count. |
+| `hca` | Each engine whose sidecar publishes HCA port counters has readable counters when it shares a host with a KV peer. |
 | `produce` | A prefill probe on each engine returns handoff parameters. |
 | `consume` | A KV handoff across each engine pair ends with decoded tokens on the consumer. |
 | `slo` | Each profiled engine meets `slo.tpot_s` at its measured bounds, and the first-token deadline, the slowest prefill and `slo.router_overhead_s` together fit `slo.ttft_s`. |
 
-When an engine fails `contract`, `model` or `pace`, or its profile was measured on another engine process, the command skips `produce` and `consume`.
+When an engine fails `contract`, `model` or `pace`, or its profile was measured on another engine process, the command skips `hca`, `produce` and `consume`.
 
 The last line is `all gates pass`, `all gates pass, <count> skipped` or `<count> gate(s) failed, <count> skipped`. The command exits with status 1 when a gate fails.
 
@@ -47,7 +48,7 @@ By default, `consume` probes every directed pair of engines that their role pins
 
 - **`--ring`**: Probes a rotation of pairs that covers every engine as producer and as consumer.
 - **`--repeats N`**: Probes each pair `N` times.
-- **`--no-kv`**: Skips `produce` and `consume`.
+- **`--no-kv`**: Skips `hca`, `produce` and `consume`.
 
 For engines that share a host and whose sidecars publish HCA port counters, `consume` also checks that each handoff sent bytes through the HCA of the producer. A ring can leave such a pair without a probe, and the command then reports the unchecked path as skipped.
 
@@ -95,7 +96,7 @@ A group is one directed pair at one input length. The command sends `--samples` 
 
 For each group, the candidate deadline is the larger of the slowest sample and 1.2 times the 99th percentile, plus 0.5 s. The candidate of the file, `candidate_deadline_s`, is the largest group candidate. The command prints one line for each group with its completed and failed samples, then `candidate deadline: above <seconds>s`.
 
-The calibration is `complete` when every group has at least 100 completed samples and no failed one, no engine process changed during the run, and the candidate is below `serving.request_timeout_s`. Otherwise the file has the status `incomplete` and the command exits with status 1.
+The calibration is `complete` when `--samples` is at least 100, every sample of every group completed, every group was measured, no engine process changed during the run, and the candidate is below `serving.request_timeout_s`. Otherwise the file has the status `incomplete` and the command exits with status 1. The command also exits with status 1 when it cannot restore the engine roles.
 
 Pass `--router-url` with the URL of the active router when a router serves the fleet. The command then fails unless the router reports every engine that it measures as drained or outside the fleet.
 

@@ -75,7 +75,7 @@ The line below the figures shows three counts since the router started:
 
 The `role switches` line shows the number of role switches that the router reports and the last five, newest first, each as the engine and its new role with the time since the view saw it.
 
-The `controller` line shows the last decision of the role controller. `moved to 3P:1D` means that the controller applied a split of three prefill and one decode engines. Any other result names the split that the fleet stays at and, when it differs, the split that the controller evaluated, followed by the reason. For the decisions, see [Role control](../concepts/role-control.md).
+The `controller` line shows the last decision of the role controller. `moved to 3P:1D` means that the controller applied a split of three prefill and one decode engines. Any other line starts with the result and names the split that the fleet stays at and, when it differs, the split that the controller evaluated. The reason of the decision follows the split when the controller gives one. For the decisions, see [Role control](../concepts/role-control.md).
 
 During `narwhal dev demo`, a `load` line names the phase of the demo.
 
