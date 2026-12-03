@@ -135,7 +135,7 @@ def test_images_without_a_release_tell_nothing(env):
 
 @pytest.fixture
 def rolled(env, write_record, entry):
-    """Deployment whose roles stage passed on both hosts."""
+    """Deployment with the roles stage passed on both hosts."""
     run = write_record(entry("roles", "node-1"), entry("roles", "node-2"))
     return Deployment(run, env)
 
