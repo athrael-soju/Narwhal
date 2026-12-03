@@ -36,16 +36,6 @@ def environment(args: argparse.Namespace, environ: Mapping[str, str]) -> dict[st
     Return None after reporting every problem of the file.
     """
     env = fleet_spec.workstation(environ)
-    if args.action in ("plan", "run") and (problems := fleet_spec.retired(environ)):
-        invalid(
-            args.action,
-            [
-                "the environment sets deployment variables, which narwhal deploy no longer "
-                "reads; unset them and set their fields in the fleet file",
-                *problems,
-            ],
-        )
-        return None
     target = getattr(args, "target", "ssh")
     if args.action in ATTACH_ACTIONS and args.fleet is None:
         if target != "kubernetes":
@@ -99,9 +89,6 @@ def environment(args: argparse.Namespace, environ: Mapping[str, str]) -> dict[st
             env.update(loaded.env)
             if skipped and not written:
                 print(f"Note: {unsigned_note(args)}")
-        except fleet_spec.EnvFileRefused as error:
-            invalid(args.action, error.problems)
-            return None
         except (deploy_inputs.InputError, ValueError) as error:
             problems = getattr(error, "problems", None) or [str(error)]
             invalid(args.action, [fleet_spec.terms(problem) for problem in problems])

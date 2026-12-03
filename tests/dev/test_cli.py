@@ -1,4 +1,4 @@
-"""Test the options, retired subcommands and failures of `narwhal dev`."""
+"""Test the options and failures of `narwhal dev`."""
 
 from __future__ import annotations
 
@@ -14,38 +14,6 @@ from .conftest import write_json
 def result(capsys: pytest.CaptureFixture[str]) -> dict:
     """Read the command result printed by a `--format json` run."""
     return json.loads(capsys.readouterr().out)
-
-
-@pytest.mark.parametrize(
-    ("argv", "replacement"),
-    [
-        (["dev", "setup"], "narwhal deploy init --target local"),
-        (["dev", "up", "--instance", "runs/a"], "narwhal deploy run --target local --run runs/a"),
-        (["dev", "status"], "narwhal deploy status --target local"),
-        (["dev", "down", "--remove"], "narwhal deploy down --target local --delete"),
-        (["--format", "text", "dev", "verify"], "whose last stage verifies the fleet"),
-    ],
-    ids=["setup", "up-instance", "status", "down-remove", "verify-after-format"],
-)
-def test_a_retired_subcommand_exits_2_naming_its_replacement(capsys, argv, replacement):
-    status = main(argv)
-
-    assert status == 2
-    assert replacement in capsys.readouterr().err
-
-
-def test_a_retired_subcommand_records_invalid_input_in_json(capsys):
-    status = main(["--format", "json", "dev", "init"])
-
-    found = result(capsys)
-    assert (status, found["operation"], found["status"]) == (2, "dev init", "invalid_input")
-
-
-def test_the_retired_instance_option_names_the_run_option(tmp_path, capsys):
-    status = main(["dev", "watch", "--instance", str(tmp_path)])
-
-    assert status == 2
-    assert f"--run {tmp_path}" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize(

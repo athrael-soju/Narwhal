@@ -140,7 +140,6 @@ To serve another model or runtime, write a [custom template](../Dev-Runtime.md#t
 | Option | Default | Description | Valid values |
 | --- | --- | --- | --- |
 | `--run` | `runs/dev` | The fleet's run directory. | |
-| `--instance` | | Retired: the command refuses it and names `--run`. | |
 | `--format` | `text` | Output format, either `text` or `json` for [versioned command results](../Command-Results.md). | |
 | `--repeat` | None | Number of requests `ask` sends, of the given prompt or of the built-in prompts. | A positive integer |
 | `--concurrency` | `1` for `ask`, `8` for `demo` | Requests `ask` keeps in flight with `--repeat`, or `demo` keeps in flight. | A positive integer |
@@ -159,22 +158,9 @@ In text mode, stdout carries the result as one JSON document, and stderr carries
 | --- | :--: |
 | `observed`, `answered`, or `completed` with every request served | `0` |
 | A failed `ask` request, or an `ask --repeat` or `demo` run with a failed request | `1` |
-| Invalid arguments. A run directory with no fleet. An unreadable instance or lifecycle record. A missing runtime package. A retired subcommand or option. | `2` |
+| Invalid arguments. A run directory with no fleet. An unreadable instance or lifecycle record. A missing runtime package. | `2` |
 
 With `--format json`, the command prints a [versioned command result](../Command-Results.md), and the exit code follows its status. `narwhal deploy` follows its own [exit codes](Deploy.md).
-
-## Retired subcommands
-
-These subcommands print the command that replaces them and exit 2. `--instance` is retired with them: name the run directory with `--run`.
-
-| Retired | Replacement |
-| --- | --- |
-| `narwhal dev setup` | `narwhal deploy init --target local` |
-| `narwhal dev init` | `narwhal deploy init --target local --template NAME`, with the other options as `spec.local` fields |
-| `narwhal dev up` | `narwhal deploy run --target local` |
-| `narwhal dev verify` | `narwhal deploy run --target local`, whose last stage is `verify` |
-| `narwhal dev status` | `narwhal deploy status --target local` |
-| `narwhal dev down`, `down --remove` | `narwhal deploy down --target local`, `--delete` |
 
 ## Role-split replay
 

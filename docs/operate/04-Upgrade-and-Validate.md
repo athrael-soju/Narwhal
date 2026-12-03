@@ -10,7 +10,7 @@ The procedures below upgrade a router pair that you start and supervise yourself
 
 ## Moving from an .env to a fleet file
 
-This release reads a [NarwhalFleet](../deploy/NarwhalFleet.md) file and no `.env`, on SSH hosts and on Kubernetes. This is a breaking change. Every `narwhal deploy` subcommand but `init` and `cache-groups` reads the fleet file, `narwhal-fleet.yaml` unless `--fleet` names another. A fleet file that holds `NAME=value` lines is refused. `plan` and `run` refuse an environment that sets a deployment variable. Each refusal exits 2 and names the field of every variable. Unload the environment the `.env` set, then write the fleet with `init` from the same hosts and checkpoint:
+This release reads a [NarwhalFleet](../deploy/NarwhalFleet.md) file and no `.env`, on SSH hosts and on Kubernetes. This is a breaking change. Every `narwhal deploy` subcommand but `init` and `cache-groups` reads the fleet file, `narwhal-fleet.yaml` unless `--fleet` names another. `narwhal deploy` refuses a `--fleet` that is not a NarwhalFleet document and reads no deployment variable from the environment. Write the fleet with `init` from the same hosts and checkpoint:
 
 ```bash
 narwhal deploy init --hosts <each NARWHAL_NODE_<n>_SSH> --known-hosts config/ssh.known_hosts \
@@ -45,13 +45,11 @@ Each variable maps to one field:
 | `NARWHAL_ROUTER_URL` | `spec.ssh.router.url` |
 | `NARWHAL_STANDBY_ROUTER_URL` | `spec.ssh.standby.url` |
 | `NARWHAL_LOAD_BALANCER_URL` | `spec.ssh.loadBalancer.url` |
-| `NARWHAL_LEASE_PATH`, `NARWHAL_ROUTER_LEASE` | Nothing: a router pair elects its primary through narwhal-witness only. Name its host in `spec.ssh.lease.witnessHost` |
 | `NARWHAL_WITNESS_SSH` | `spec.ssh.lease.witnessHost` |
 | `NARWHAL_SSH_HOST_NAMES` | `spec.ssh.hosts[].name` |
 | `NARWHAL_WITNESS_URL` | `spec.ssh.lease.witnessHost`, whose address the witness listens on at port 8470 |
 | `NARWHAL_HAPROXY_IMAGE` | `spec.images.haproxy` |
 | `NARWHAL_RELEASE_VERSION` | `spec.release.version` |
-| `NARWHAL_WHEEL`, `NARWHAL_WHEEL_SHA256`, `NARWHAL_REQUIREMENTS`, `NARWHAL_REQUIREMENTS_SHA256` | Nothing: the hosts run the release's images, which `spec.release` pins |
 | `NARWHAL_RELEASE_MANIFEST_SHA256` | `spec.release.manifestSha256` |
 | `NARWHAL_MODEL_DIR` | `spec.ssh.modelDir` |
 | `NARWHAL_NODE_<n>_MODEL_DIR` | `spec.ssh.engines[engine=<n>].modelDir` |
@@ -67,7 +65,6 @@ Each variable maps to one field:
 | `NARWHAL_TARGETS_URL` | `spec.ssh.monitoring.targetsUrl` |
 | `NARWHAL_ROUTER_TOKEN` | `routerToken` in the secrets file. On Kubernetes, `spec.controlTokenSecret` |
 | `NARWHAL_ENGINE_KEY` | `engineKey` in the secrets file. On Kubernetes, `spec.engines.apiKeySecret` |
-| `NARWHAL_CONTROL_METRICS_URL`, `NARWHAL_CONTROL_CONSOLE_URL`, `NARWHAL_CONTROL_TOKEN` | Nothing: narwhal fleet drains, readmits and resets engines |
 | `NARWHAL_ENGINE_IMAGE` | `spec.engines.image` |
 | `NARWHAL_ENGINE_MODEL_NAME` | `spec.engines.model.name` |
 | `NARWHAL_MODEL_TREE_SHA256` | `spec.engines.model.treeSha256` |
@@ -87,8 +84,6 @@ Each variable maps to one field:
 | `NARWHAL_NODE_<n>_ATTEST_PORT` | `spec.engines.nodes[<n-1>].ports.attestation` |
 | `NARWHAL_NODE_<n>_KV_SIDE_CHANNEL_PORT` | `spec.engines.nodes[<n-1>].ports.sideChannel` |
 | `NARWHAL_NODE_<n>_UCX_TCP_PORT_RANGE` | `spec.engines.nodes[<n-1>].ports.ucxTcpPortRange` |
-| `NARWHAL_NIXL_SIDE_CHANNEL_PORT`, `NARWHAL_SGLANG_BOOTSTRAP_PORT` | `spec.engines.ports.sideChannel` |
-| `NARWHAL_NODE_<n>_NIXL_SIDE_CHANNEL_PORT`, `NARWHAL_NODE_<n>_SGLANG_BOOTSTRAP_PORT` | `spec.engines.nodes[<n-1>].ports.sideChannel` |
 | `NARWHAL_FABRIC_INTERFACE` | `spec.engines.fabricInterface` |
 | `NARWHAL_NODE_<n>_FABRIC_INTERFACE` | `spec.engines.nodes[<n-1>].fabricInterface` |
 | `NARWHAL_RDMA_GID_INDEX` | `spec.engines.rdma.gidIndex` |
@@ -153,12 +148,12 @@ This release removes the fleet control service, its console and its configuratio
 | Configuration overlays and overlay checks | `spec.controller`, `spec.serving` and `spec.recovery` in the fleet file, checked with `narwhal deploy plan` and applied with `narwhal deploy run` |
 | Load jobs and their live results | [Benchmark runner](../measure/05-Benchmark-Runner.md) points, and `narwhal deploy run --trial` |
 | The **Fleet control actions** and **Load jobs** annotations | The **Engine drains** and **Engine readmissions** annotations, from `narwhal_engine_draining` and `narwhal_engine_readmissions_total` |
-| `NARWHAL_CONTROL_METRICS_URL`, `NARWHAL_CONTROL_CONSOLE_URL` and `NARWHAL_CONTROL_TOKEN` | None. `make observe` ignores them, and `narwhal deploy plan` refuses them in the environment |
+| `NARWHAL_CONTROL_METRICS_URL`, `NARWHAL_CONTROL_CONSOLE_URL` and `NARWHAL_CONTROL_TOKEN` | None. `make observe` and `narwhal deploy` ignore them |
 | `GF_SECURITY_ALLOW_EMBEDDING` in the monitoring stack and the chart's Grafana | None. Nothing embeds the dashboards in frames, so Grafana again refuses to render in one |
 
 ## Moving a dev instance to the local target
 
-A workstation's fleet runs through `narwhal deploy` with `--target local`, from a fleet file, with `verify` as the last stage. This is a breaking change. `narwhal dev setup`, `init`, `up`, `verify`, `status` and `down` print the command that replaces them and exit 2, and `--run` replaces `--instance`. `narwhal dev ask`, `watch` and `demo` stay. `narwhal dev demo` sets up, starts and exercises the fleet in one step.
+A workstation's fleet runs through `narwhal deploy` with `--target local`, from a fleet file, with `verify` as the last stage. This is a breaking change. `narwhal dev` has no `setup`, `init`, `up`, `verify`, `status` or `down` subcommand, and `--run` replaces `--instance`. `narwhal dev ask`, `watch` and `demo` stay. `narwhal dev demo` sets up, starts and exercises the fleet in one step.
 
 | Retired | Replacement |
 | --- | --- |

@@ -6,7 +6,6 @@ import json
 import os
 import posixpath
 import re
-import shlex
 import stat
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -16,7 +15,6 @@ from urllib.parse import urlsplit
 
 import yaml
 
-from ...backends import RETIRED_SIDE_CHANNEL_PORTS
 from ...runtime.control_token import ROUTER_TOKEN_ENV
 from .. import model_fetch
 from ..capacity import fabric_budget
@@ -74,7 +72,6 @@ WORKSTATION_NAME = re.compile(
     "|".join(re.escape(name) for name in WORKSTATION) + r"|NARWHAL_TRIAL_.*"
 )
 GENERATED = ("NARWHAL_HOSTS", "NARWHAL_FLEET", "NARWHAL_LAUNCH_CONFIG")
-ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
 
 @dataclass(frozen=True)
@@ -132,13 +129,6 @@ MAPPING: tuple[Row, ...] = (
         "spec.ssh.loadBalancer.url",
         "ssh",
     ),
-    Row(
-        r"NARWHAL_(LEASE_PATH|ROUTER_LEASE)",
-        "NARWHAL_LEASE_PATH, NARWHAL_ROUTER_LEASE",
-        "none: a router pair elects its primary through narwhal-witness only. Name its host in "
-        "spec.ssh.lease.witnessHost",
-        "ssh",
-    ),
     Row("NARWHAL_WITNESS_SSH", "NARWHAL_WITNESS_SSH", "spec.ssh.lease.witnessHost", "ssh"),
     Row("NARWHAL_SSH_HOST_NAMES", "NARWHAL_SSH_HOST_NAMES", "spec.ssh.hosts[].name", "ssh"),
     Row(
@@ -149,12 +139,6 @@ MAPPING: tuple[Row, ...] = (
     ),
     Row("NARWHAL_HAPROXY_IMAGE", "NARWHAL_HAPROXY_IMAGE", "spec.images.haproxy"),
     Row("NARWHAL_RELEASE_VERSION", "NARWHAL_RELEASE_VERSION", "spec.release.version", "ssh"),
-    Row(
-        "NARWHAL_(WHEEL|REQUIREMENTS)(_SHA256)?",
-        "NARWHAL_WHEEL, NARWHAL_WHEEL_SHA256, NARWHAL_REQUIREMENTS, NARWHAL_REQUIREMENTS_SHA256",
-        "none: the hosts run the release's images, which spec.release pins",
-        "ssh",
-    ),
     Row(
         "NARWHAL_RELEASE_MANIFEST_SHA256",
         "NARWHAL_RELEASE_MANIFEST_SHA256",
@@ -228,11 +212,6 @@ MAPPING: tuple[Row, ...] = (
         API_KEY_ENV,
         "engineKey in the secrets file. On Kubernetes, spec.engines.apiKeySecret",
     ),
-    Row(
-        r"NARWHAL_CONTROL_(METRICS_URL|CONSOLE_URL|TOKEN)",
-        "NARWHAL_CONTROL_METRICS_URL, NARWHAL_CONTROL_CONSOLE_URL, NARWHAL_CONTROL_TOKEN",
-        "none: narwhal fleet drains, readmits and resets engines",
-    ),
     Row("NARWHAL_ENGINE_IMAGE", "NARWHAL_ENGINE_IMAGE", "spec.engines.image"),
     Row("NARWHAL_ENGINE_MODEL_NAME", "NARWHAL_ENGINE_MODEL_NAME", "spec.engines.model.name"),
     Row("NARWHAL_MODEL_TREE_SHA256", "NARWHAL_MODEL_TREE_SHA256", "spec.engines.model.treeSha256"),
@@ -265,17 +244,6 @@ MAPPING: tuple[Row, ...] = (
             node=True,
         )
         for key, name in PORT_FIELDS
-    ),
-    Row(
-        f"NARWHAL_({'|'.join(RETIRED_SIDE_CHANNEL_PORTS)})",
-        ", ".join(f"NARWHAL_{name}" for name in RETIRED_SIDE_CHANNEL_PORTS),
-        "spec.engines.ports.sideChannel",
-    ),
-    Row(
-        _node(f"({'|'.join(RETIRED_SIDE_CHANNEL_PORTS)})"),
-        ", ".join(f"NARWHAL_NODE_<n>_{name}" for name in RETIRED_SIDE_CHANNEL_PORTS),
-        "spec.engines.nodes[<n-1>].ports.sideChannel",
-        node=True,
     ),
     Row("NARWHAL_FABRIC_INTERFACE", "NARWHAL_FABRIC_INTERFACE", "spec.engines.fabricInterface"),
     Row(
@@ -464,22 +432,6 @@ def replacement(name: str) -> str | None:
     return text
 
 
-def retired(env: Mapping[str, str]) -> list[str]:
-    """Return a problem for each deployment variable `env` sets, naming its replacement field."""
-    problems = []
-    for name in sorted(env):
-        if not name.startswith("NARWHAL_") or WORKSTATION_NAME.fullmatch(name):
-            continue
-        found = replacement(name)
-        if found is None:
-            continue
-        if found.startswith(_FIELDLESS):
-            problems.append(f"{name} is retired: {found.removeprefix(_FIELDLESS)}")
-        else:
-            problems.append(f"{name} is retired: set {found}")
-    return problems
-
-
 def terms(message: str) -> str:
     """Return `message` with each deployment variable it names replaced by the fleet field."""
 
@@ -492,62 +444,29 @@ def terms(message: str) -> str:
     return fleet_env.VARIABLE.sub(one, message)
 
 
-class EnvFileRefused(InputError):
-    """`--fleet` named an `.env`: each problem names a variable and the field replacing it."""
-
-
-def parse_env(text: str, source: str = ".env") -> dict[str, str]:
-    """Return the variables of an `.env` as the shell's `set -a; . ./.env` would set them."""
-    values: dict[str, str] = {}
-    for number, line in enumerate(text.splitlines(), start=1):
-        try:
-            words = shlex.split(line, comments=True)
-        except ValueError as error:
-            raise ValueError(f"{source} line {number}: {error}") from None
-        if words[:1] == ["export"]:
-            words = words[1:]
-        if not words:
-            continue
-        name, separator, value = words[0].partition("=")
-        if len(words) != 1 or not separator or not ENV_NAME.fullmatch(name):
-            raise ValueError(f"{source} line {number}: expected NAME=value")
-        values[name] = value
-    return values
-
-
 def read_document(path: Path) -> dict[str, Any]:
     """Return the fleet document in `path`."""
     try:
         text = path.read_text()
     except UnicodeDecodeError:
         raise InputError([f"{path} is not a text file"]) from None
-    malformed = ""
     try:
         document = yaml.safe_load(text)
     except yaml.YAMLError as error:
-        document = None
         mark = getattr(error, "problem_mark", None)
         where = f" at line {mark.line + 1}" if mark is not None else ""
         problem = getattr(error, "problem", None)
-        malformed = f"{path} is not valid YAML{where}" + (f": {problem}" if problem else "")
+        raise InputError(
+            [f"{path} is not valid YAML{where}" + (f": {problem}" if problem else "")]
+        ) from None
     if isinstance(document, dict) and ("apiVersion" in document or "kind" in document):
         return document
-    try:
-        env = parse_env(text, str(path))
-    except ValueError:
-        env = {}
-    if env:
-        problems = retired(env) or [f"{path} sets no deployment variable"]
-        raise EnvFileRefused(
-            [
-                f"{path} is an .env file, which narwhal deploy no longer reads; write a "
-                f"{KIND} file: narwhal deploy init writes one from the hosts",
-                *problems,
-            ]
-        )
-    if malformed:
-        raise InputError([malformed])
-    raise InputError([f"{path} holds no {KIND}: give apiVersion {API_VERSION} and kind {KIND}"])
+    raise InputError(
+        [
+            f"{path} is not a {KIND} document with apiVersion {API_VERSION} and kind {KIND}; "
+            "write one with narwhal deploy init"
+        ]
+    )
 
 
 def check_document(document: Mapping[str, Any], *, target: str) -> list[str]:
