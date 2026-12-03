@@ -1,4 +1,4 @@
-"""These tests check that `Reader` reads the state and metrics of the lease holder."""
+"""Test that `Reader` reads the state and metrics of the lease holder."""
 
 from __future__ import annotations
 

@@ -39,7 +39,7 @@ class ScriptedClient:
 
 
 def obj(version: str) -> dict:
-    """Return an object at resource version `version`."""
+    """Build an object at resource version `version`."""
     return {"metadata": {"name": "thing", "resourceVersion": version}}
 
 

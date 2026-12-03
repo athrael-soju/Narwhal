@@ -1,4 +1,4 @@
-"""These tests check that `record.append` writes the action log at private modes."""
+"""Test that `record.append` writes the action log at private modes."""
 
 from __future__ import annotations
 
