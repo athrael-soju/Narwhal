@@ -35,7 +35,7 @@ CONFIG = {
 
 @pytest.fixture(autouse=True)
 def one_trusted_certificate(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Trust one CA certificate in each TLS context the code builds."""
+    """Trust one CA certificate in each TLS context built by the code."""
     # Loading the whole CA bundle takes most of a second on a loaded machine.
     bundle = Path(certifi.where()).read_text()
     end = "-----END CERTIFICATE-----\n"
