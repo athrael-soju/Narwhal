@@ -1,1 +1,94 @@
+---
+description: The stage graph of narwhal deploy, the facts each stage records, the conditions that rerun a stage and the evidence a new run reuses.
+---
+
 # Deployment stages and reuse
+
+This page explains how `narwhal deploy run` decides which stages to run, what it records for each stage and when it copies results from an earlier run. For the stages of each target and the facts that rerun them, see [Deployment stages](../reference/stages.md). For the steps of a rerun, see [Rerunning a deployment](../deploy/rerun.md).
+
+## The stage graph
+
+Each target has a stage graph: one for SSH hosts, one for Kubernetes and two for local fleets. A graph holds four kinds of object:
+
+- **Scope**: The kind of instance that a stage runs once for, such as the workstation, a host, an engine, a cache-equivalence group, a directed edge between engine hosts or a router host.
+- **Stage**: One step of a run. A stage names its scope, the stages it runs after and the facts it produces.
+- **Fact**: A value whose change reruns stages.
+- **Relation**: A link from the instances of one scope to the instances of another. A fact of one engine uses a relation to rerun a stage for that engine's cache group only.
+
+A stage with a capability runs only for the instances that have it. The `model` stage, for example, runs only when the fleet file names a model source.
+
+`run` walks the stages in graph order. For each stage it takes every instance of the stage's scope and decides on each instance separately, so one changed engine reruns its own stage instances and leaves the other engines' results in place. `--until` ends the run after the named stage.
+
+On SSH hosts, the instances of a stage that the graph marks concurrent run at once, up to `--concurrency`. Every other stage runs one instance at a time.
+
+## Facts
+
+A fact is one of three kinds:
+
+- **Input**: A value from the fleet file, the secrets file or the command line, such as the release, the SLO targets or the profiling sweep. The runner records a digest of each input.
+- **Product**: A value that a stage returns, such as the topology that `discover` derives or the engine contract that `attest-capture` reads. The runner records the value with the stage that produced it.
+- **Live**: A product that can change outside a run, such as the identity of an engine process or the fabric route of an edge. The runner records the value and checks it again on every run.
+
+Each fact lists the stages it reruns. A fact can rerun a stage for one instance, for the instances a relation reaches, or for every instance. A workstation fact can also rerun a stage and every stage after it: a new release reruns `images` and everything downstream.
+
+## The run record
+
+The runner writes `run.json` in the run directory before and after each attempt. The entry of a stage instance holds the attempt number, the status, the digest of every fact that reruns the stage, the products, the processes the stage started, and the path, size, mode and digest of every output file. Each attempt writes its files to its own directory, `stages/<stage>/<instance>/attempt-<n>`.
+
+The record stores input and output digests keyed with a secret salt that the run directory holds in `run.salt`. For every field, see [Run record and deployment status](../reference/files/run-record.md). For the layout, see [Run directory](../reference/files/run-directory.md).
+
+One runner works in a run directory at a time. The runner takes an exclusive lock on `run.lock` and records its process as the lock owner. A second `run` on the same directory stops with an error while the first still runs. When the owner ended without releasing the run, the next run moves the lock to `stale_locks` in the record and continues.
+
+## When a stage instance runs again
+
+A stage instance keeps its recorded result only when the result passed and nothing it depends on changed. The runner runs the instance again when any of these is true:
+
+- The record has no attempt for it.
+- The last attempt ended as `failed`, `timeout`, `cancelled` or `interrupted`.
+- An output file of the last attempt is missing or differs from its recorded size, mode or digest. The runner then also invalidates the passed results of the later stages that depend on it.
+- The definition of the stage in the graph changed, for example after an upgrade of Narwhal.
+- A live fact that the stage produced is gone.
+- The digest of a fact that reruns the stage differs from the recorded digest.
+
+`narwhal deploy plan` makes the same decisions without running a stage and prints each reason, such as `discovery changed` or `attempt 2 failed`. When a decision depends on a product that an earlier pending stage has yet to produce, `plan` reports that the stage runs after that stage if the product changes.
+
+### Live facts
+
+A probe reads each live fact from the fleet at the start of the stage that produced it. The probe compares the recorded identity of each process with the process that now runs. It returns one of these results:
+
+- **Unchanged**: The recorded result holds.
+- **Changed**: The value differs from the record. Every stage that the fact reruns sees a changed digest and runs again.
+- **Gone**: The process or object no longer exists. The stage runs again.
+- **Restarted and checked**: A supervised process restarted and passed the stage's check. The runner records the new identity and keeps the stage as passed. The later stages that the fact reruns see a changed digest and run again.
+- **Restarted, not checked**: The stage runs again.
+
+`narwhal deploy status` runs the same probes and reports each live fact as `holds`, `changed`, `gone`, `restarted and checked`, `restarted, not checked`, `not observed` or `unreadable`.
+
+On Kubernetes, the controller accepts the recorded fabric route of an edge for 1800 s without a new probe. See [Kubernetes controller](kubernetes-controller.md).
+
+### Stages that rerun an earlier stage
+
+A stage can find that a product of an earlier stage is no longer usable. The runner then invalidates the stage that produced the fact and starts the walk again from the first stage. Each fact can cause one restart in a run. A second one fails the run.
+
+## Interrupted and timed-out attempts
+
+`Ctrl+C` or `SIGTERM` ends the running attempts as `cancelled`. An attempt whose command exceeds the stage timeout ends as `timeout`. For the timeout of each stage, see `spec.timeouts` in [NarwhalFleet](../reference/configuration/narwhalfleet.md).
+
+When the runner itself dies, the entry stays `running`. The next run cleans up the helper processes that the attempt left, marks the attempt `interrupted` and runs the stage again. When a helper process survives the cleanup, the run stops and names the processes to stop by hand.
+
+For the failures of each stage, see [Deployment stages](../troubleshooting/deploy.md) in Troubleshooting.
+
+## Reuse from an earlier run
+
+A new run directory starts with no results, so every stage runs. `--reuse-from` names an earlier run of the same target. For each stage that the graph marks reusable, the runner copies the earlier output files into a new attempt and records the stage as passed without running it. On SSH hosts, the reusable stages are `profile` and `calibrate`.
+
+The runner reuses a stage instance when all of these are true:
+
+- The stage passed in the earlier run, with the same stage definition.
+- Every fact that reruns the stage has the same digest in both runs. A fact that names the run itself is left out of the comparison.
+- The host fingerprints of both runs match: the hardware, driver and interface facts that the earlier outputs were measured on.
+- Every earlier output file still matches the size, mode and digest in the earlier record.
+
+When a check fails, the stage runs, and its reasons include `reuse of run <id> blocked:` with each mismatch. The entry of a reused stage holds `reused`, with the source run, its attempt and the time of the original measurement. A stage that reuses a result which the source run itself reused keeps the time of the first measurement.
+
+Reuse applies only to a stage that is due to run. A stage whose own recorded result holds is left as it is.
