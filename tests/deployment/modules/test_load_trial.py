@@ -1,4 +1,4 @@
-"""Test the synthetic load trial offered by `load_trial` through a router."""
+"""Test the synthetic load trial run by `load_trial` through a router."""
 
 from __future__ import annotations
 
