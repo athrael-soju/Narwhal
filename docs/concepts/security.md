@@ -23,7 +23,7 @@ The router does not authenticate the clients of the serving endpoint. `POST /v1/
 
 - Terminates TLS and authenticates the client. HAProxy on SSH hosts and a Gateway on Kubernetes can terminate TLS: see [Serve over TLS](../deploy/ssh.md#serve-over-tls) and [Create the Gateway](../deploy/gateway.md#create-the-gateway). Neither authenticates the client.
 - Removes the credentials and the internal request IDs that the client sent, and sets the trusted values.
-- Forwards only the completion routes. `/narwhal/*`, `/metrics`, `/health`, `/ready`, the engine APIs and the attestation sidecars stay on the private network.
+- Forwards only the completion routes. `/narwhal/*`, `/metrics`, `/health`, `/ready`, the engine APIs and the attestation sidecars stay on the private network. HAProxy's TLS listener and the chart's HTTPRoute also forward `GET /v1/models`, `GET /health` and `GET /ready`.
 
 ## Control token
 
@@ -64,7 +64,7 @@ In an attested fleet, the router checks each new TCP connection that carries the
 
 The router sends an engine the key and places requests on it only after the engine's attestation passes, so the attestation decides who receives the engine key. Each attestation sidecar signs its reply with the attestation key over a nonce that the router sends with the read, over the sidecar's own attestation URL and over its engine's URL. The router refuses an unsigned reply, a reply signed with another key, and a reply signed over another nonce or URL. It sends that engine no key and keeps it out of placement. See [Signed attestations](attestation.md#signed-attestations).
 
-Anyone who can read the key can sign an attestation for any engine of the fleet. On SSH hosts the key is `attestationKey` in the secrets file, and only the engine hosts and the router hosts receive it. A secrets file without `attestationKey` derives the key from `routerToken`, so every holder of the control token can sign: the routers, the witness and the monitoring host. To rotate the key there, replace `attestationKey`, or `routerToken` without one, and run the deployment again. On Kubernetes, delete the Secret `narwhal-attestation-key` and restart the routers and the engine pods once the controller has generated it again.
+Anyone who can read the key can sign an attestation for any engine of the fleet. On SSH hosts the key is `attestationKey` in the secrets file, and only the engine hosts and the router hosts receive it. A secrets file without `attestationKey` derives the key from `routerToken`, so every holder of the control token can sign: the routers and the witness. `narwhal deploy plan` prints a note for such a fleet. To rotate the key there, replace `attestationKey`, or `routerToken` without one, and run the deployment again. On Kubernetes, delete the Secret `narwhal-attestation-key` and restart the routers and the engine pods once the controller has generated it again.
 
 ## Credentials in containers
 

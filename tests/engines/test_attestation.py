@@ -360,6 +360,25 @@ async def test_a_reader_without_the_attestation_key_reads_without_a_nonce(
 
 
 @pytest.mark.anyio
+async def test_a_read_that_must_be_signed_fails_without_the_attestation_key(
+    fleet, document, identity, tmp_path
+):
+    asked: list[httpx.Request] = []
+
+    def attestation(request: httpx.Request) -> httpx.Response:
+        asked.append(request)
+        return httpx.Response(200, json=make_attestation(document, identity))
+
+    transport = routes(vllm_routes() | {"/v1/attestation": attestation})
+    unkeyed = replace(fleet, attestation_key_path=tmp_path / "missing.key")
+
+    with pytest.raises(ValueError, match=r"attestation key file .* is missing"):
+        await attest_spec(unkeyed, fleet.engines[0], transport=transport, signed=True)
+
+    assert asked == []
+
+
+@pytest.mark.anyio
 async def test_a_guarded_engine_whose_process_changed_since_trust_receives_no_key(
     guarded, document, identity
 ):

@@ -22,8 +22,8 @@ def text(name: str) -> str:
 
 def instructions(dockerfile: str, name: str) -> list[str]:
     """Arguments of each instruction of a name, with continuation lines joined."""
-    joined = dockerfile.replace("\\\n", " ")
-    return re.findall(rf"(?m)^{name}\s+(.+)$", joined)
+    joined = re.sub(r"\\[ \t]*\n", " ", dockerfile)
+    return re.findall(rf"(?im)^[ \t]*{name}\s+(.+)$", joined)
 
 
 @pytest.mark.parametrize("name", DOCKERFILES)
@@ -46,15 +46,30 @@ def test_every_download_is_checked_against_a_sha256(name):
     dockerfile = text(name)
 
     for added in instructions(dockerfile, "ADD"):
-        if "https://" in added:
+        if re.search(r"\b(https?|git|ssh)://|\bgit@", added):
             assert re.match(r"--checksum=sha256:[0-9a-f]{64}\s", added), added
     for run in instructions(dockerfile, "RUN"):
         if re.search(r"\b(curl|wget)\b", run):
             assert "sha256sum" in run, run
 
 
+@pytest.mark.parametrize("name", DOCKERFILES)
+def test_every_copy_from_another_image_names_a_stage_of_the_file(name):
+    dockerfile = text(name)
+    stages = {line.split()[-1] for line in instructions(dockerfile, "FROM") if " AS " in line}
+
+    for copied in instructions(dockerfile, "COPY"):
+        source = re.match(r"--from=(\S+)", copied)
+        if source:
+            assert source[1] in stages, copied
+
+
 def test_the_build_context_excludes_private_and_local_files():
-    ignored = set(text(".dockerignore").split())
+    lines = text(".dockerignore").split()
+    ignored = set(lines)
+    restored = {line[1:] for line in lines if line.startswith("!")}
+
+    assert all("example" in path or path.endswith("fleet.stub.json") for path in restored)
 
     assert {
         ".git",
@@ -69,4 +84,10 @@ def test_the_build_context_excludes_private_and_local_files():
         "config/*.secrets",
         "config/*-secrets.*",
         "config/deployment.env",
+        "config/helm/",
+        "config/*.known_hosts",
+        ".narwhal",
+        "narwhal-fleet.yaml",
+        "narwhal-fleet-secrets.yaml",
+        "ssh.known_hosts",
     } <= ignored

@@ -127,7 +127,7 @@ spec:
         certificate: /etc/narwhal/tls.pem
 ```
 
-HAProxy binds the host and port of `tls.url` with the certificate and accepts TLS 1.2 and later. The listener forwards the same routes as the HTTP one. The `load-balancer` stage requests `/ready` at `tls.url` and verifies the certificate against the host name in the URL, so the certificate must name that host.
+HAProxy binds the host and port of `tls.url` with the certificate and accepts TLS 1.2 and later. The listener forwards the same routes as the HTTP one, except `/narwhal/targets`, which it answers with HTTP 404. HAProxy reads the certificate when its container starts: after a renewal, run `narwhal deploy run` again or restart the load balancer container. The `load-balancer` stage requests `/ready` at `tls.url` and verifies the certificate against the host name in the URL, so the certificate must name that host.
 
 The monitoring stack and the stages keep using the HTTP listener. Open only the TLS port to clients, as in [Open the firewall](ssh-hosts.md#open-the-firewall).
 

@@ -99,7 +99,7 @@ async def _attestation_problem(
     router: NarwhalRouter, spec: EngineSpec, transport: httpx.AsyncBaseTransport | None
 ) -> str:
     try:
-        await read_generation(router.cfg, spec, transport=transport)
+        await read_generation(router.cfg, spec, transport=transport, signed=True)
     except AttestationMismatch as exc:
         return f"attestation does not match the engine contract: {exc}"
     except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError) as exc:

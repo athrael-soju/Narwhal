@@ -238,7 +238,7 @@ async def allow_profile_recovery(router: NarwhalRouter, iid: str) -> bool:
                 live = binding_digest(attested.payload)
             elif bound_profiles(router.profiles, iid):
                 generation = await read_generation(
-                    router.cfg, spec, transport=router.lifecycle_transport
+                    router.cfg, spec, transport=router.lifecycle_transport, signed=True
                 )
                 live = generation.digest
             problems = profile_generation_problems(

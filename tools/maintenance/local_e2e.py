@@ -27,7 +27,8 @@ RUN = ("deploy", "run", *TARGET)
 STATUS = ("deploy", "status", *TARGET, "--format", "json")
 ASK = ("dev", "ask", "--format", "json", "Name one colour.")
 DOWN = ("deploy", "down", *TARGET, "--delete")
-HOLDS = "holds"
+HOLDS = ("holds", "restarted and checked")
+STEP_SECONDS = 600
 
 Runner = Callable[[Sequence[str], Path], "subprocess.CompletedProcess[str]"]
 
@@ -44,7 +45,18 @@ def narwhal(arguments: Sequence[str], directory: Path) -> subprocess.CompletedPr
         "from narwhal.command import main; raise SystemExit(main())",
         *arguments,
     ]
-    return subprocess.run(command, cwd=directory, capture_output=True, text=True, check=False)
+    try:
+        return subprocess.run(
+            command,
+            cwd=directory,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=STEP_SECONDS,
+        )
+    except subprocess.TimeoutExpired as expired:
+        output = f"no result within {STEP_SECONDS} seconds"
+        return subprocess.CompletedProcess(expired.cmd, 124, "", output)
 
 
 def step(run: Runner, directory: Path, name: str, arguments: Sequence[str]) -> str:
@@ -70,7 +82,7 @@ def status_problems(document: dict[str, Any]) -> list[str]:
     problems += [
         f"{check.get('key')}: {check.get('state')}"
         for check in data.get("live") or []
-        if check.get("state") != HOLDS
+        if check.get("state") not in HOLDS
     ]
     if not data.get("live"):
         problems.append("status reports no live check")
@@ -95,8 +107,12 @@ def ask_problems(document: dict[str, Any]) -> list[str]:
 def checked(name: str, output: str, problems: Callable[[dict[str, Any]], list[str]]) -> None:
     """Fail when the JSON result of a step has problems."""
     try:
-        found = problems(json.loads(output))
+        document = json.loads(output)
     except ValueError:
+        document = None
+    if isinstance(document, dict):
+        found = problems(document)
+    else:
         found = ["the command printed no JSON result"]
     if found:
         print(json.dumps({"step": name, "passed": False, "problems": found}), flush=True)
@@ -115,10 +131,12 @@ def check(directory: Path, run: Runner = narwhal) -> int:
         checked("request", step(run, directory, "request", ASK), ask_problems)
     except Failure as error:
         failure = str(error)
-    try:
-        step(run, directory, "down", DOWN)
-    except Failure as error:
-        failure = failure or str(error)
+    finally:
+        # Runs on an interrupt too: the engines outlive this process and hold the fleet's ports.
+        try:
+            step(run, directory, "down", DOWN)
+        except Failure as error:
+            failure = failure or str(error)
     summary: dict[str, Any] = {
         "passed": failure is None,
         "elapsed_s": round(time.monotonic() - started, 1),

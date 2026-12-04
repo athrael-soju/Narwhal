@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import json
+import subprocess
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
+from narwhal.deployment.ssh.target import frontends
 from narwhal.deployment.ssh.target.routers import Routers
 
 ROUTER_ENV = ". ./runs/deployment/.env.router"
@@ -126,7 +128,10 @@ def standby_context(tmp_path: Path, before: dict[str, Any]) -> SimpleNamespace:
     [
         {"fleet_sha256": "old", "engines": {"n1": "a"}},
         {"fleet_sha256": "new", "engines": {"n1": "replaced"}},
+        {"fleet_sha256": "new"},
+        {},
     ],
+    ids=["another-fleet-file", "no-engine-in-common", "no-engines-recorded", "no-record-file"],
 )
 def test_the_primary_stops_a_standby_router_that_serves_an_earlier_fleet(tmp_path, before):
     deployment = PairDeployment(tmp_path)
@@ -143,15 +148,41 @@ def test_the_primary_stops_a_standby_router_that_serves_an_earlier_fleet(tmp_pat
     assert deployment.units.discarded == ["router"]
 
 
-def test_the_primary_keeps_a_standby_router_that_serves_the_fleet_of_the_run(tmp_path):
+@pytest.mark.parametrize(
+    "engines", [{"n1": "a", "n2": "b"}, {"n1": "a", "n2": "restarted"}], ids=["same", "one-kept"]
+)
+def test_the_primary_keeps_a_standby_router_that_serves_engines_of_the_run(tmp_path, engines):
     deployment = PairDeployment(tmp_path)
-    state = {"fleet_sha256": "new", "engines": {"n1": "a"}}
+    state = {"fleet_sha256": "new", "engines": {"n1": "a", "n2": "b"}}
 
     stopped = Routers(deployment)._stop_outdated_standby(  # type: ignore[arg-type]
-        standby_context(tmp_path, dict(state)),  # type: ignore[arg-type]
+        standby_context(tmp_path, {"fleet_sha256": "new", "engines": engines}),  # type: ignore[arg-type]
         Shell(),  # type: ignore[arg-type]
         state,
     )
 
     assert stopped is None
     assert deployment.units.discarded == []
+
+
+CERTIFICATE = "-----BEGIN CERTIFICATE-----\n{}\n-----END CERTIFICATE-----\n"
+KEY_OPEN, KEY_CLOSE = (f"-----{edge} PRIVATE " + "KEY-----\n" for edge in ("BEGIN", "END"))
+KEY = KEY_OPEN + "SECRET\n" + KEY_CLOSE
+
+
+@pytest.mark.parametrize(
+    ("pem", "kept"),
+    [
+        (CERTIFICATE.format("A"), 1),
+        (CERTIFICATE.format("A") + KEY + CERTIFICATE.format("B"), 2),
+        ("-----BEGIN CERTIFICATE-----\nA\n" + KEY_OPEN + "SECRET\n", 0),
+    ],
+    ids=["one", "key-between", "truncated"],
+)
+def test_the_trusted_certificates_hold_complete_certificate_blocks_only(pem, kept):
+    found = subprocess.run(
+        ["awk", frontends.CERTIFICATE_BLOCKS], input=pem, capture_output=True, text=True, check=True
+    ).stdout
+
+    assert found.count("-----END CERTIFICATE-----") == kept
+    assert "SECRET" not in found

@@ -45,8 +45,6 @@ WITNESS_STATE = "witness/lease.json"
 WITNESS_PORT = "deploy/ssh-hosts.md#open-the-firewall"
 
 
-OWNED_STATE = ("fleet_sha256", "engines")
-
 READMIT_SECONDS = 120
 
 
@@ -311,9 +309,18 @@ class Routers:
     def _stop_outdated_standby(
         self, context: StageContext, ssh: SSH, state: Mapping[str, Any]
     ) -> Host | None:
-        """Stop the standby host's router when it serves another fleet file or other engines."""
+        """Stop the standby host's router when it serves another fleet file or none of the engines.
+
+        A standby that serves the run's fleet file and some of its engines keeps running: its own
+        router-start readmits the engines that restarted.
+        """
         before = self._standby_router_record(context)
-        if before is None or all(before[1].get(key) == state[key] for key in OWNED_STATE):
+        if before is None:
+            return None
+        earlier = before[1].get("engines")
+        engines = earlier if isinstance(earlier, Mapping) else {}
+        shared = any(engines.get(role) == identity for role, identity in state["engines"].items())
+        if before[1].get("fleet_sha256") == state["fleet_sha256"] and shared:
             return None
         if not self._stop_standby_router(context, ssh, before[0]):
             return None

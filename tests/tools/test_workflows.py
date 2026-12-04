@@ -770,8 +770,9 @@ def test_ci_runs_the_local_end_to_end_check_only_for_a_change_that_reaches_it():
     changes = next(step for step in steps if step.get("id") == "changes")
     gated = [step for step in steps if "run" in step and step.get("id") != "changes"]
 
-    assert 'git diff --name-only "$BASE"...HEAD' in changes["run"]
-    assert "src/narwhal/(gateway|backends/(sglang|trtllm|vllm))/" in changes["run"]
+    assert 'changed=$(git diff --name-only --no-renames "$BASE"...HEAD)\n' in changes["run"]
+    assert "src/narwhal/(gateway|backends/(sglang|trtllm))/" in changes["run"]
+    assert "|| true" not in changes["run"].split("reached=")[0]
     assert [step["run"] for step in gated][-1] == "make local-e2e VENV_PYTHON=python"
     assert {step["if"] for step in gated} == {"steps.changes.outputs.run == 'true'"}
     assert "local-e2e" in needs(ci["gates"])

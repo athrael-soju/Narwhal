@@ -71,3 +71,18 @@ async def test_every_read_route_needs_the_token_unless_the_open_list_names_it(ap
 
 def test_the_open_list_names_only_read_routes_of_the_router(app):
     assert set(OPEN_READS) <= set(read_paths(app))
+
+
+@pytest.mark.anyio
+async def test_a_websocket_connection_is_closed_without_reaching_the_app(app):
+    sent: list[dict] = []
+
+    async def receive() -> dict:
+        return {"type": "websocket.connect"}
+
+    async def send(message: dict) -> None:
+        sent.append(message)
+
+    await app({"type": "websocket", "path": "/narwhal/state", "headers": []}, receive, send)
+
+    assert sent == [{"type": "websocket.close", "code": 1008}]

@@ -53,6 +53,7 @@ from ..provision import discovery
 from ..spec import deploy_init, fleet_env, fleet_spec, topology
 from ..spec import inputs as deploy_inputs
 from ..spec.hosts import SSH, Host, SignalStop, load_hosts
+from ..spec.role_env import ATTESTATION_KEY_ENV
 from . import inputs as ssh_inputs
 from . import listen_ports
 from . import trial as capacity
@@ -711,7 +712,7 @@ def _topology_notes(args: argparse.Namespace, env: dict[str, str]) -> list[str]:
         left = stage_run.stranded(directory, env)
         if directory.parent == RUNS.resolve():
             left += stage_run.earlier_runs(directory, env)
-        return [ssh_inputs.survival(env), *exposed, *left]
+        return [ssh_inputs.survival(env), *exposed, *_derived_key(env), *left]
     return []
 
 
@@ -728,6 +729,18 @@ def _exposure(env: Mapping[str, str]) -> list[str]:
         "it, anyone on the internet reaches the router, and the engines and sidecars that "
         "discover places on the same interface. Set it to an address of another interface to "
         "serve there"
+    ]
+
+
+def _derived_key(env: Mapping[str, str]) -> list[str]:
+    """Note for a fleet whose attestation key derives from the control token."""
+    if env.get(ATTESTATION_KEY_ENV):
+        return []
+    return [
+        "the secrets file has no attestationKey, so the attestation key derives from "
+        "routerToken and every host that holds the control token can sign an attestation. Add "
+        "attestationKey, 64 hex digits from python -c 'import secrets; "
+        "print(secrets.token_hex(32))', and run the deployment again"
     ]
 
 

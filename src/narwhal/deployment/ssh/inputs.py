@@ -163,10 +163,15 @@ def pair(env: Mapping[str, str]) -> Pair:
             problems,
             "https",
         )
-        if not certificate.startswith("/"):
+        if not certificate.startswith("/") or ":" in certificate:
             problems.append(
                 "set NARWHAL_LOAD_BALANCER_TLS_CERTIFICATE to the absolute path of the PEM file "
-                "on the load balancer's host"
+                "on the load balancer's host, without a colon"
+            )
+        if tls_bind and _wildcard(urlsplit(tls_url).hostname or ""):
+            problems.append(
+                "set NARWHAL_LOAD_BALANCER_TLS_URL to a host name or address that the "
+                "certificate names, not the wildcard address"
             )
         if tls_bind and tls_bind == bind:
             problems.append(
