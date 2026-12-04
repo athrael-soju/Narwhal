@@ -59,10 +59,12 @@ Istio sends a retry to another pod of the pool, which is the router that the end
 
 ### Create the Gateway
 
-Create a namespace and a Gateway of class `istio` with an HTTP listener on port 80 that accepts routes from all namespaces:
+Create a namespace, a TLS Secret with the certificate and key of the serving host name, and a Gateway of class `istio`. The Gateway has an HTTPS listener on port 443 that terminates TLS with the Secret and an HTTP listener on port 80. Both accept routes from all namespaces:
 
 ```bash
 kubectl create namespace gateway
+kubectl create secret tls inference-tls --namespace gateway \
+  --cert inference.crt --key inference.key
 kubectl apply -f - <<'EOF'
 apiVersion: gateway.networking.k8s.io/v1
 kind: Gateway
@@ -72,6 +74,16 @@ metadata:
 spec:
   gatewayClassName: istio
   listeners:
+    - name: https
+      port: 443
+      protocol: HTTPS
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - name: inference-tls
+      allowedRoutes:
+        namespaces:
+          from: All
     - name: http
       port: 80
       protocol: HTTP
@@ -80,6 +92,8 @@ spec:
           from: All
 EOF
 ```
+
+To serve only over TLS, leave out the `http` listener, or attach the route to the `https` listener alone with `"sectionName":"https"` in `gateway.parentRefs`.
 
 Istio creates a Service of type `LoadBalancer` for the Gateway. On a cluster without a load balancer, the Gateway reports `Programmed=False` with the reason `AddressNotAssigned`, and the cluster IP of the Service still serves the routes. To get a `ClusterIP` Service, annotate the Gateway with `networking.istio.io/service-type: ClusterIP`.
 

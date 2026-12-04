@@ -27,6 +27,11 @@ if TYPE_CHECKING:
     from .deployment import Deployment
 
 
+TRUSTED_CERTIFICATES = "tls-certificates.pem"
+
+TLS_SECONDS = 30
+
+
 class Frontends:
     """Stage actions and live probes of the load balancer and the monitoring stack."""
 
@@ -47,6 +52,7 @@ class Frontends:
                 urlsplit(self.deployment.router_url(self.deployment.primary())).netloc,
                 urlsplit(routers.standby_url).netloc,
             ),
+            routers.balancer_tls_bind,
         )
         write_private(context.directory / "haproxy.cfg", config.encode())
         work = self.deployment.remote(context)
@@ -63,13 +69,29 @@ class Frontends:
         image = shlex.quote(images.recorded(context.outputs("images", host.id), "haproxy"))
         mount = f'"$PWD"/{shlex.quote(work)}/haproxy.cfg:{balancer.CONTAINER_CONFIG}:ro'
         options = f'--pull never --user "$(id -u):$(id -g)" --network host -v {mount}'
+        certificate = shlex.quote(routers.balancer_tls_certificate)
+        trusted = f"{work}/{TRUSTED_CERTIFICATES}"
+        readable = ""
+        if routers.balancer_tls_bind:
+            options += f" -v {certificate}:{balancer.CONTAINER_CERTIFICATE}:ro"
+            readable = (
+                ssh_target.or_fail(
+                    f"test -f {certificate} && test -r {certificate}",
+                    f"{routers.balancer_tls_certificate} is no file that the SSH user can read; "
+                    "set spec.ssh.loadBalancer.tls.certificate to the PEM file with the "
+                    "certificate, its chain and the private key",
+                )
+                + " && sed -n '/-----BEGIN CERTIFICATE-----/,/-----END CERTIFICATE-----/p' "
+                f"{certificate} > {shlex.quote(trusted)} && "
+            )
         label = f"--label {supervision.RUN_LABEL}={context.run_id}"
         output = self.deployment.step(
             context,
             host,
             "load-balancer",
             "start HAProxy",
-            ssh_target.or_fail(
+            readable
+            + ssh_target.or_fail(
                 f"docker run --rm {options} {image} haproxy -c -f {balancer.CONTAINER_CONFIG}",
                 "HAProxy refused its rendered configuration, or Docker could not run it",
             )
@@ -100,6 +122,20 @@ class Frontends:
                 ssh_target.READY_SECONDS,
                 root,
             )
+            if routers.balancer_tls_bind:
+                self.deployment.image_ssh(context, env).run(
+                    host,
+                    context.stage,
+                    f"wait for {routers.balancer_tls_url}/ready over TLS",
+                    ssh_target.host_http(
+                        root,
+                        "wait",
+                        routers.balancer_tls_url + "/ready",
+                        str(TLS_SECONDS),
+                        "--ca",
+                        trusted,
+                    ),
+                )
         except RemoteError:
             ssh.run(host, context.stage, "remove HAProxy", f"docker rm --force {name} > /dev/null")
             raise

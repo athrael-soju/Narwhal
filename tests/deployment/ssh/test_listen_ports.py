@@ -468,3 +468,11 @@ def test_recorded_in_maps_each_hosts_passed_containers_by_process(tmp_path, writ
 
     assert recorded_in(run) == {"node-1": {"router": {"c1"}, "monitoring": {"c2", "c3"}}}
     assert recorded_in(tmp_path / "none") == {}
+
+
+def test_a_tls_listener_adds_its_port_to_the_load_balancer_host(paired_env):
+    paired_env["NARWHAL_LOAD_BALANCER_TLS_URL"] = "https://192.0.2.10:8443"
+
+    found = wanted(paired_env, derive_hosts(paired_env))
+
+    assert (8443, "load-balancer") in {(p.number, p.process) for p in found["node-1"]}

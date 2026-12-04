@@ -63,4 +63,7 @@ HOST_NAME = rf"^{DNS_LABEL}$"
 ORIGIN = r"^http://[^\s/\x00-\x1f\x7f-\x9f]+/?$"
 
 
+TLS_ORIGIN = r"^https://[^\s/\x00-\x1f\x7f-\x9f]+/?$"
+
+
 PATH = r"^[^\x00-\x1f\x7f-\x9f]+$"

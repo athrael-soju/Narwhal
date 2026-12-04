@@ -300,13 +300,14 @@ Run one HTTP check of narwhal deploy run against a router or the witness, from t
 Wait for a URL to return HTTP 200.
 
 ```text
-python -m narwhal.deployment.host_http wait [-h] url seconds
+python -m narwhal.deployment.host_http wait [-h] [--ca CA] url seconds
 ```
 
 | Option | Type | Default | Description |
 | --- | --- | --- | --- |
 | `url` | string | | URL to request. |
 | `seconds` | float | | Seconds to wait. |
+| `--ca` | string | | PEM file of certificates to trust for an https URL, beside the system's. |
 
 ### `python -m narwhal.deployment.host_http responses`
 

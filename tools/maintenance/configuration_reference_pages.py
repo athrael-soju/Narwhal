@@ -87,6 +87,7 @@ PATTERNS: dict[str, str] = {
     patterns.FABRIC_INTERFACE: "Network interface name, 1 to 15 characters",
     patterns.DESTINATION: "SSH destination",
     patterns.ORIGIN: "`http://HOST:PORT`",
+    patterns.TLS_ORIGIN: "`https://HOST:PORT`",
     r"^[-._A-Za-z0-9]+$": "Secret key name",
     r"^[0-9a-f]{32}$": "32 lower-case hex digits",
     r"^[0-9a-f]{40}$": "40 lower-case hex digits",

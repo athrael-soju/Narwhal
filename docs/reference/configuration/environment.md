@@ -166,6 +166,7 @@ When the fleet sets no port for an engine, `narwhal deploy` assigns engine `<n>`
 | `NARWHAL_ROUTER_SSH`, `NARWHAL_ROUTER_URL` | `spec.ssh.router.host`, `spec.ssh.router.url` |
 | `NARWHAL_STANDBY_ROUTER_SSH`, `NARWHAL_STANDBY_ROUTER_URL` | `spec.ssh.standby.host`, `spec.ssh.standby.url` |
 | `NARWHAL_LOAD_BALANCER_SSH`, `NARWHAL_LOAD_BALANCER_URL` | `spec.ssh.loadBalancer.host`, `spec.ssh.loadBalancer.url` |
+| `NARWHAL_LOAD_BALANCER_TLS_URL`, `NARWHAL_LOAD_BALANCER_TLS_CERTIFICATE` | `spec.ssh.loadBalancer.tls.url`, `spec.ssh.loadBalancer.tls.certificate` |
 | `NARWHAL_WITNESS_SSH` | `spec.ssh.lease.witnessHost` |
 | `NARWHAL_WITNESS_URL` | The address of `spec.ssh.lease.witnessHost`, at port 8470 |
 | `NARWHAL_NODE_<n>_SSH_PASSWORD`, `NARWHAL_ROUTER_SSH_PASSWORD`, `NARWHAL_STANDBY_ROUTER_SSH_PASSWORD`, `NARWHAL_LOAD_BALANCER_SSH_PASSWORD` | `sshPasswords.<host>` in the secrets file |

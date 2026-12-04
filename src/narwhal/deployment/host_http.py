@@ -7,6 +7,7 @@ import asyncio
 import base64
 import json
 import os
+import ssl
 import statistics
 import sys
 import time
@@ -71,29 +72,43 @@ def _emit(name: str, content: bytes) -> None:
     print(f"narwhal-file {name} {base64.b64encode(content).decode()}")
 
 
+def trusting(ca: str) -> ssl.SSLContext:
+    """TLS context that trusts the system's authorities and the certificates of a PEM file."""
+    context = ssl.create_default_context()
+    context.load_verify_locations(cafile=ca)
+    context.verify_flags |= ssl.VERIFY_X509_PARTIAL_CHAIN
+    return context
+
+
 def _request(
-    url: str, data: bytes | None = None, timeout: float = 30, token: str | None = None
+    url: str,
+    data: bytes | None = None,
+    timeout: float = 30,
+    token: str | None = None,
+    context: ssl.SSLContext | None = None,
 ) -> tuple[int, bytes]:
     sent = {"content-type": "application/json", **(headers(token) if token else {})}
     request = urllib.request.Request(url, data=data, headers=sent)
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
+        with urllib.request.urlopen(request, timeout=timeout, context=context) as response:
             return response.status, response.read()
     except urllib.error.HTTPError as error:
         return error.code, error.read()
 
 
-def wait(url: str, seconds: float) -> int:
-    """Wait for a route to answer HTTP 200."""
+def wait(url: str, seconds: float, ca: str | None = None) -> int:
+    """Wait for a route to answer HTTP 200, over TLS verified with a PEM file when one is given."""
+    context = trusting(ca) if ca else None
     deadline = time.monotonic() + seconds
+    problem = ""
     while time.monotonic() < deadline:
         try:
-            if _request(url, timeout=2)[0] == 200:
+            if _request(url, timeout=2, context=context)[0] == 200:
                 return 0
-        except OSError:
-            pass
+        except OSError as error:
+            problem = f": {error}"
         time.sleep(0.5)
-    return _fail(f"{url} did not answer HTTP 200 within {seconds:g} seconds")
+    return _fail(f"{url} did not answer HTTP 200 within {seconds:g} seconds{problem}")
 
 
 def status(url: str) -> int:
@@ -470,6 +485,9 @@ def build_parser() -> argparse.ArgumentParser:
     waiting = add("wait")
     waiting.add_argument("url", help="URL to request")
     waiting.add_argument("seconds", type=float, help="seconds to wait")
+    waiting.add_argument(
+        "--ca", help="PEM file of certificates to trust for an https URL, beside the system's"
+    )
     kept = add("responses")
     kept.add_argument("base", help="base URL of the router")
     kept.add_argument(
@@ -526,7 +544,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         if args.command == "wait":
-            return wait(args.url, args.seconds)
+            return wait(args.url, args.seconds, args.ca)
         if args.command == "status":
             return status(args.url)
         if args.command == "controls":

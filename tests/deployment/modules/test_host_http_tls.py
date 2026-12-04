@@ -1,0 +1,98 @@
+"""Tests for the host HTTP checks over TLS."""
+
+from __future__ import annotations
+
+import datetime
+import http.server
+import ipaddress
+import ssl
+import threading
+from collections.abc import Iterator
+from pathlib import Path
+
+import pytest
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.x509.oid import NameOID
+
+from narwhal.deployment import host_http
+
+
+def certificate(directory: Path, name: str) -> tuple[Path, Path]:
+    """Write a self-signed certificate for 127.0.0.1: the certificate alone, and with its key."""
+    key = ec.generate_private_key(ec.SECP256R1())
+    subject = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, name)])
+    now = datetime.datetime.now(datetime.UTC)
+    signed = (
+        x509.CertificateBuilder()
+        .subject_name(subject)
+        .issuer_name(subject)
+        .public_key(key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now - datetime.timedelta(minutes=1))
+        .not_valid_after(now + datetime.timedelta(hours=1))
+        .add_extension(
+            x509.SubjectAlternativeName([x509.IPAddress(ipaddress.ip_address("127.0.0.1"))]),
+            critical=False,
+        )
+        .sign(key, hashes.SHA256())
+    )
+    public = signed.public_bytes(serialization.Encoding.PEM)
+    private = key.private_bytes(
+        serialization.Encoding.PEM,
+        serialization.PrivateFormat.PKCS8,
+        serialization.NoEncryption(),
+    )
+    alone, combined = directory / f"{name}.crt", directory / f"{name}.pem"
+    alone.write_bytes(public)
+    combined.write_bytes(public + private)
+    return alone, combined
+
+
+class Ready(http.server.BaseHTTPRequestHandler):
+    """Handler that answers every GET with HTTP 200."""
+
+    def do_GET(self) -> None:
+        """Answer HTTP 200."""
+        self.send_response(200)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    def log_message(self, *args: object) -> None:
+        """Drop the access log."""
+
+
+@pytest.fixture
+def served(tmp_path: Path) -> Iterator[tuple[str, Path]]:
+    """URL of a local TLS server and the PEM file of its certificate."""
+    alone, combined = certificate(tmp_path, "served")
+    server = http.server.HTTPServer(("127.0.0.1", 0), Ready)
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(combined)
+    server.socket = context.wrap_socket(server.socket, server_side=True)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    yield f"https://127.0.0.1:{server.server_port}/ready", alone
+    server.shutdown()
+    server.server_close()
+
+
+def test_wait_trusts_the_certificate_file_it_is_given(served):
+    url, trusted = served
+
+    assert host_http.wait(url, 5, str(trusted)) == 0
+
+
+def test_wait_refuses_a_server_with_another_certificate(served, tmp_path, capsys):
+    url, _ = served
+    other, _ = certificate(tmp_path, "other")
+
+    assert host_http.wait(url, 1, str(other)) == 1
+    assert "certificate verify failed" in capsys.readouterr().err
+
+
+def test_wait_refuses_a_certificate_for_another_host_name(served):
+    url, trusted = served
+
+    assert host_http.wait(url.replace("127.0.0.1", "localhost"), 1, str(trusted)) == 1

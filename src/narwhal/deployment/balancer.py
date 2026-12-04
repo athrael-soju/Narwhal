@@ -8,6 +8,7 @@ from importlib import resources
 
 CONFIG = "haproxy.cfg"
 CONTAINER_CONFIG = "/usr/local/etc/haproxy/haproxy.cfg"
+CONTAINER_CERTIFICATE = "/usr/local/etc/haproxy/tls.pem"
 ROUTES = "serving-routes.json"
 
 
@@ -37,15 +38,23 @@ def route_rules() -> str:
     return "\n".join(lines) + "\n"
 
 
-def render(text: str, bind: str, routers: tuple[str, str]) -> str:
-    """HAProxy configuration with the bind address, router addresses and route rules filled in."""
+def render(text: str, bind: str, routers: tuple[str, str], tls_bind: str = "") -> str:
+    """HAProxy configuration with the bind addresses, router addresses and route rules filled in.
+
+    A TLS bind address adds a listener that serves the certificate at CONTAINER_CERTIFICATE.
+    """
     for name, address in zip(("A", "B"), routers, strict=True):
         placeholder = f"ROUTER_{name}_ADDRESS:8000"
         if text.count(placeholder) != 1:
             raise ValueError(f"{CONFIG} needs one {placeholder}")
         text = text.replace(placeholder, address)
+    tls = (
+        f"    bind {tls_bind} ssl crt {CONTAINER_CERTIFICATE} ssl-min-ver TLSv1.2\n"
+        if tls_bind
+        else ""
+    )
     text, binds = re.subn(
-        r"(?m)^(\s*)bind :8000\n", lambda m: f"{m[1]}bind {bind}\n{route_rules()}", text
+        r"(?m)^(\s*)bind :8000\n", lambda m: f"{m[1]}bind {bind}\n{tls}{route_rules()}", text
     )
     if binds != 1:
         raise ValueError(f"{CONFIG} needs one `bind :8000`")
