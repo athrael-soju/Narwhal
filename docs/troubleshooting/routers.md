@@ -1,5 +1,6 @@
 ---
 description: Causes and recovery for a router that does not start, is not ready, is fenced or does not take over, and for two ready routers.
+type: troubleshooting
 ---
 
 # Routers and failover

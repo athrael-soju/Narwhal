@@ -1,5 +1,6 @@
 ---
 description: The starting material, the narwhal deploy target and the procedure for each way to bring up a fleet.
+type: guide
 ---
 
 # Deploy

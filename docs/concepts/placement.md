@@ -1,5 +1,6 @@
 ---
 description: Prefill and decode prices, candidate engines, seats, prefill on decode engines and the fields that record each placement.
+type: concept
 ---
 
 # Placement

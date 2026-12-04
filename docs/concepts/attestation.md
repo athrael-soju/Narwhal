@@ -1,5 +1,6 @@
 ---
 description: The attestation sidecar, the process generation of an engine, the launch digest, the signature over the router's nonce and the engine contract that the router checks.
+type: concept
 ---
 
 # Engine attestation
@@ -21,7 +22,7 @@ Without `engine_contract` in the fleet file, the router does not perform attesta
 
 The engine version and process start time identify an engine process. Each new process at the same URL is a new generation.
 
-For example, the process of engine `n1` stops, and a new process starts at the same URL with the same image, model and launch arguments. The engine ID, contract fields and launch digest remain unchanged after the restart. The process start time distinguishes the new process from the previously admitted process. Build and model identity state what runs at the URL. They cannot state that the process is the one whose identity the router verified before providing the engine key. The router ejects `n1` with reason `process_identity` because its process start time changed. Readmission requires a new attestation document, a new sidecar and successful attestation verification.
+For example, the process of engine `n1` stops, and a new process starts at the same URL with the same image, model and launch arguments. The engine ID, contract fields and launch digest remain unchanged after the restart. The process start time distinguishes the new process from the admitted one. Build and model identity state what runs at the URL. They cannot state that the process is the one whose identity the router verified before providing the engine key. The router ejects `n1` with reason `process_identity` because its process start time changed. Readmission requires a new attestation document, a new sidecar and successful attestation verification.
 
 A vLLM engine reports its process start over HTTP. SGLang, TensorRT-LLM and llama.cpp engines do not, so their sidecar reads the start time on the engine's host and serves it at `/v1/process`. `narwhal-attest` refuses to start for these backends without one of these options:
 

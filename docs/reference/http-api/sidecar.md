@@ -117,7 +117,7 @@ Returns the cache changes after the sequence number `after`, with `epoch`, `sequ
 | --- | :---: |
 | The changes were read | 200 |
 | The sidecar runs without `--kv-events` | 404 |
-| The sidecar no longer has the changes after `after`: read `/v1/residency` again | 410 |
+| The sidecar has dropped the changes after `after`: read `/v1/residency` again | 410 |
 | `after` is missing or not an integer | 422 |
 | The engine process changed, or the sidecar cannot read the engine identity | 503 |
 

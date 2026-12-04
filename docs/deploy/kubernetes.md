@@ -1,5 +1,6 @@
 ---
 description: Write a NarwhalFleet, stage the checkpoint, deploy the fleet with narwhal deploy --target kubernetes, check it and stop it.
+type: guide
 ---
 
 # Deploying to Kubernetes

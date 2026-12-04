@@ -1,5 +1,6 @@
 ---
 description: Measure the prefill and decode curves of running engines with narwhal-profile, then refit, merge or copy the profiles.
+type: guide
 ---
 
 # Profiling engines

@@ -1,5 +1,6 @@
 ---
 description: Day-two tasks on a running fleet, the command or route for each, what the fleet needs for it, and the guide for each.
+type: guide
 hide:
   - toc
 ---
@@ -10,7 +11,7 @@ These guides are for a fleet that already serves on SSH hosts or on Kubernetes. 
 
 ## Commands and routes
 
-`narwhal fleet` sends each request to the router that controls the fleet. On SSH hosts, it connects to each router in the fleet file through an SSH forward and reads the control token from the secrets file. On Kubernetes, the fleet controller runs the request in a Job. For the options, see [`narwhal fleet`](../reference/cli/fleet.md).
+`narwhal fleet` sends each request to the router that controls the fleet. Run the commands from the directory that contains the fleet file, or add `--fleet FILE`. On SSH hosts, it connects to each router in the fleet file through an SSH forward and reads the control token from the secrets file. On Kubernetes, the fleet controller runs the request in a Job. For the options, see [`narwhal fleet`](../reference/cli/fleet.md).
 
 The three tasks with a route have no command. Send the request to the router that controls the fleet, with the control token as a bearer token.
 

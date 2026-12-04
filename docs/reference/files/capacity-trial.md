@@ -1,5 +1,6 @@
 ---
 description: Fields of the narwhal.capacity-trial file and of the workload, request, summary and result files of a capacity trial.
+type: reference
 ---
 
 # Capacity trial files

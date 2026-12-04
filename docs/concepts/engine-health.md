@@ -1,5 +1,6 @@
 ---
 description: Failure classes, ejection, liveness sweeps, health and inference verification, holds, decode drift, probation and readmission.
+type: concept
 ---
 
 # Engine health

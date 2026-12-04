@@ -1,5 +1,6 @@
 ---
 description: The prefill and decode legs of a request, the KV connector of each backend, the handoff time bound and the transfer transport.
+type: concept
 ---
 
 # KV handoff

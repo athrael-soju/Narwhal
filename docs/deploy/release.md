@@ -1,5 +1,6 @@
 ---
 description: Check the signatures and attestations of a release's manifest, images, chart and distributions, pin the manifest in a fleet, and deploy custom images.
+type: guide
 ---
 
 # Verifying a release

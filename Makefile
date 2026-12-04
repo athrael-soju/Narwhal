@@ -12,7 +12,7 @@ TEST_ARGS ?=
 UNIT_JOBS ?= 4
 DOCS_PORT ?= 8000
 
-.PHONY: setup sync test unit lint format types links publication versions boundary check docs-build observe generate
+.PHONY: setup sync test unit lint format types links docs-lint publication versions boundary check docs-build observe generate
 .PHONY: chart-tools chart-check chart-e2e-tools chart-e2e local-e2e release-tools release-dry-run
 .PHONY: docs-setup docs-serve
 .PHONY: help fix
@@ -40,6 +40,7 @@ help:
 	  '  fix          Apply safe Ruff lint fixes, then format Python files' \
 	  '  types        Check the package and tools types with mypy' \
 	  '  links        Check documentation paths and heading anchors' \
+	  '  docs-lint    Check documentation page types, word limits and writing rules' \
 	  '  publication  Check tracked files for private data' \
 	  '  boundary     Check engine terms and the import rules of CONTRIBUTING.md' \
 	  '  versions     Check publication version metadata' \
@@ -102,6 +103,9 @@ types: $(BOOTSTRAP)
 links: $(BOOTSTRAP)
 	$(VENV_PYTHON) tools/maintenance/check_links.py
 
+docs-lint:
+	$(PYTHON) tools/maintenance/check_docs.py
+
 publication:
 	$(PYTHON) tools/maintenance/check_publication.py
 
@@ -113,7 +117,7 @@ boundary:
 
 # The `checks` job of `.github/workflows/ci.yml` runs this target and no other.
 check: REQUIRE_TOOLS = helm
-check: publication versions boundary lint format types chart-check unit links docs-build
+check: publication versions boundary lint format types chart-check unit links docs-lint docs-build
 
 docs-setup: $(BOOTSTRAP)
 	$(call venv_install,docs)

@@ -1,5 +1,6 @@
 ---
 description: Change an input of a deployed fleet, preview and rerun the stages it affects, stop at a stage and reuse the profiles of an earlier run.
+type: guide
 ---
 
 # Rerunning a deployment
@@ -50,7 +51,7 @@ On SSH hosts, each stage runs, keeps its recorded result or reuses the evidence 
 | `output <path> changed` | An evidence file of the stage changed after the stage finished. |
 | `the stage definition changed` | The definition of the stage differs from the recorded one. |
 | `<fact> changed` | An input, or a value that an earlier stage produced, differs from the recorded one. |
-| `<fact> is gone` | A process or object that the stage started no longer runs. |
+| `<fact> is gone` | A process or object that the stage started has stopped or been removed. |
 
 For the `ttftS` edit, `plan` in a terminal shows `profile` and `calibrate` as `holds` and `fleet-limits` as `runs: slo changed`.
 

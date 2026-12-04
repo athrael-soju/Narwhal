@@ -1,5 +1,6 @@
 ---
 description: Fields of the engine attestation document, the directed KV evidence, cache-groups.json, the fabric budget and edge records and the KV transfer measurement.
+type: reference
 ---
 
 # Attestation and fabric evidence

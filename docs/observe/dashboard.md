@@ -1,5 +1,6 @@
 ---
 description: The variables, markers, rows and panels of the Narwhal Orchestrator dashboard in Grafana and the question that each panel answers.
+type: guide
 ---
 
 # Reading the dashboard

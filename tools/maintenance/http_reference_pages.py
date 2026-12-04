@@ -776,8 +776,7 @@ SIDECAR = Page(
                 ("The changes were read", "200"),
                 ("The sidecar runs without `--kv-events`", "404"),
                 (
-                    "The sidecar no longer has the changes after `after`: read `/v1/residency` "
-                    "again",
+                    "The sidecar has dropped the changes after `after`: read `/v1/residency` again",
                     "410",
                 ),
                 ("`after` is missing or not an integer", "422"),

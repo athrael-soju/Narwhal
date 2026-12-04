@@ -1,5 +1,6 @@
 ---
 description: Fields of the state handoff, the lease file, the witness state file, the lease fence file and the lifecycle and membership documents.
+type: reference
 ---
 
 # Router state files

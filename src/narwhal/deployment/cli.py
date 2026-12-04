@@ -64,8 +64,8 @@ DESCRIPTIONS = {
     "plan": "Check the deployment inputs and print whether run would run or skip each stage, "
     "and why. On SSH hosts, also check the Docker daemon and the listening ports of each "
     "host.",
-    "run": "Deploy the fleet of a fleet file by running each stage whose recorded result is no "
-    "longer current. Stop at the first stage that fails. On SSH hosts with no fleet file, "
+    "run": "Deploy the fleet of a fleet file by running each stage whose recorded result is not "
+    "current. Stop at the first stage that fails. On SSH hosts with no fleet file, "
     "write one first from --hosts, --known-hosts and --model, as init does, and check "
     "each host as plan does. With --trial, also run the capacity trial. With --target "
     "kubernetes, apply the NarwhalFleet and follow its controller until the fleet is "

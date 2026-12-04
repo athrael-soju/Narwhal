@@ -21,6 +21,12 @@ repos:
         language: system
         pass_filenames: false
         files: \.md$
+      - id: docs-lint
+        name: documentation pages declare a type and follow the writing rules
+        entry: python3 tools/maintenance/check_docs.py
+        language: system
+        pass_filenames: false
+        files: ^docs/.*\.md$
       - id: mypy
         name: mypy (src, tools)
         entry: make types

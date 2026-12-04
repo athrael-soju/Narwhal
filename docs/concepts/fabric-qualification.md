@@ -1,5 +1,6 @@
 ---
 description: Cache-equivalence groups, the KV budget of each group and the directed edge samples that qualify the transfer fabric.
+type: concept
 ---
 
 # Fabric qualification

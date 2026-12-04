@@ -1,5 +1,6 @@
 ---
 description: Move a fleet on SSH hosts or on Kubernetes to a new release, upgrade the Helm chart and its CRD, and upgrade manually started routers.
+type: guide
 ---
 
 # Upgrading a fleet
@@ -93,7 +94,7 @@ helm upgrade narwhal oci://ghcr.io/athrael-soju/charts/narwhal --version <versio
   --namespace <namespace> --reset-then-reuse-values
 ```
 
-`--reuse-values` retains the previously configured image digests. An upgrade with neither flag drops the settings of the installation.
+`--reuse-values` keeps the image digests of the current installation. An upgrade with neither flag drops the settings of the installation.
 
 Update the chart's `releaseManifest` value when upgrading a fleet that pins `spec.release`: add `--set-file releaseManifest=narwhal-release-manifest.json` with the manifest of the new release.
 

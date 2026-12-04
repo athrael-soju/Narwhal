@@ -1,5 +1,6 @@
 ---
 description: Fields of profiles.json, its .samples.json sidecar, first-token-calibration.json and profiling-limits.json.
+type: reference
 ---
 
 # Profile and calibration files

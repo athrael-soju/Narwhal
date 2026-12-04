@@ -1,5 +1,6 @@
 ---
 description: Every environment variable that a Narwhal command or process reads, with its reader, its default and the fleet field that sets it.
+type: reference
 ---
 
 # Environment variables

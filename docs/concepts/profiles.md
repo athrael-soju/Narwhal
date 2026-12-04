@@ -1,5 +1,6 @@
 ---
 description: Fitted prefill and decode curves of an engine, their validation, first-token calibration, the budget estimate and derived SLO targets.
+type: concept
 ---
 
 # Profiles and cost models

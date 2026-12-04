@@ -1,5 +1,6 @@
 ---
 description: Each part of the terminal view that narwhal fleet watch and narwhal dev watch draw, and where its figures come from.
+type: guide
 ---
 
 # Reading the live view

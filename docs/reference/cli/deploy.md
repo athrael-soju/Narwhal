@@ -128,7 +128,7 @@ narwhal deploy plan [-h] [--format {text,json}] [--fleet FILE] [--run RUN]
 
 ## `narwhal deploy run`
 
-Deploy the fleet of a fleet file by running each stage whose recorded result is no longer current.
+Deploy the fleet of a fleet file by running each stage whose recorded result is not current.
 
 ```text
 narwhal deploy run [-h] [--format {text,json}] [--fleet FILE] [--run RUN]

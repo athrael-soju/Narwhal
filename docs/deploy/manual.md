@@ -1,5 +1,6 @@
 ---
 description: Write a router fleet file for engines that already run, attest and profile them, run preflight and start narwhal-serve manually.
+type: guide
 ---
 
 # Running a router with existing engines

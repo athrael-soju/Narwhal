@@ -1,5 +1,6 @@
 ---
 description: Deploy a first fleet to SSH hosts with one narwhal deploy run command, send a request and stop the fleet.
+type: guide
 ---
 
 # SSH quick start
@@ -25,7 +26,7 @@ narwhal deploy run \
 
 `run` first writes the fleet file `narwhal-fleet.yaml` and, beside it, `narwhal-fleet-secrets.yaml` at mode 0600 with a generated router token. To write them, it pulls the host image of the release on each host, uses it to inspect the host and fetches the model once into `runs/models` on the workstation.
 
-The fleet file has one router on the host of the first engine. `run` derives the engines from the hosts: two engines on a single host, or one engine on each of several hosts.
+`run` derives the engines from the hosts, two engines on a single host or one engine on each of several hosts, and puts one router on the host of the first engine.
 
 `run` then checks the Docker daemon and the listening ports of each host and runs every stage up to `monitoring`. It keeps the run record in `.narwhal/runs/first-fleet`. In a terminal, `run` shows each stage as it runs and ends with `first-fleet is serving`, the addresses of the router, Prometheus and Grafana, and the commands to check and reach the fleet.
 

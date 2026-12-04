@@ -1,5 +1,6 @@
 ---
 description: Failures of narwhal deploy run on SSH hosts, by the message each stage reports, with the recovery for each.
+type: troubleshooting
 ---
 
 # Deployment stages
@@ -155,10 +156,10 @@ The operation `start HAProxy` fails with one of these causes:
 | `restarted and checked` | The process restarted and passed its check. |
 | `restarted, not checked` | The process restarted and its check has not passed. |
 | `changed` | The process differs from the record. |
-| `gone` | The process no longer exists. |
+| `gone` | The process does not exist. |
 | `unreadable` | The check itself failed. |
 | `not observed` | Another runner owns the run, so `status` did not check the process. |
 
-Run `narwhal deploy run` again. It runs the stages whose recorded facts are no longer current. See [Rerunning a deployment](../deploy/rerun.md).
+Run `narwhal deploy run` again. It runs the stages whose recorded facts are not current. See [Rerunning a deployment](../deploy/rerun.md).
 
 `status` also prints `<container> on <host>, the <name>: <running|exited>, from a start the run never recorded; the next narwhal deploy run or down removes it` for a container that an interrupted start left on a host.
