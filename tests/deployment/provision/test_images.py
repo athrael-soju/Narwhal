@@ -80,6 +80,10 @@ def test_the_attestation_key_derives_from_the_control_token_without_revealing_it
     assert len(key) == 64
 
 
+def test_a_fleet_with_its_own_attestation_key_signs_with_it():
+    assert attestation_key("ab" * 32, "ef" * 32) == "ef" * 32
+
+
 @pytest.mark.parametrize(
     ("name", "path"),
     [

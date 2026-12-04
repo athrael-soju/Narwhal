@@ -87,9 +87,11 @@ def test_ssh_init_writes_both_files_private_with_a_new_router_token(init, two_ho
     written = init(two_hosts)
 
     secrets = yaml.safe_load(written.secrets.read_text())
-    assert written.secret_names == ["routerToken"]
-    assert set(secrets) == {"routerToken"}
+    assert written.secret_names == ["attestationKey", "routerToken"]
+    assert set(secrets) == {"attestationKey", "routerToken"}
     assert len(secrets["routerToken"]) == 64
+    assert len(secrets["attestationKey"]) == 64
+    assert secrets["attestationKey"] != secrets["routerToken"]
     for path in (written.out, written.secrets):
         assert stat.S_IMODE(path.stat().st_mode) == 0o600
     assert secrets["routerToken"] not in json.dumps(written.data())
@@ -108,7 +110,7 @@ def test_ssh_init_reports_each_value_with_its_source(init, two_hosts, release):
         "source": "--name: the fleet label of every series, and the name of the fleet's run "
         "directory",
     }
-    assert data["secrets"]["names"] == ["engineKey", "routerToken"]
+    assert data["secrets"]["names"] == ["attestationKey", "engineKey", "routerToken"]
     assert data["next"] == [
         "narwhal deploy plan --fleet "
         + str(written.out)

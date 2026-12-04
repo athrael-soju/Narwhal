@@ -56,6 +56,7 @@ from ..spec.inputs import (
     node_number,
     settings,
 )
+from ..spec.role_env import ATTESTATION_KEY_ENV
 from . import trial as capacity
 
 ROUTER_STOP_MARGIN_SECONDS = 15
@@ -291,6 +292,14 @@ def inputs(env: Mapping[str, str], trial: capacity.Snapshot | None = None) -> di
         problems.append(
             f"{ROUTER_TOKEN_ENV} equals the engine API key in {ENGINE_KEY_ENV}; the engines hold "
             "that key, so generate a separate control token"
+        )
+    own = env.get(ATTESTATION_KEY_ENV, "")
+    if own and (problem := token_problem(own, ATTESTATION_KEY_ENV)):
+        problems.append(problem)
+    elif own and own in (env.get(ROUTER_TOKEN_ENV), env.get(ENGINE_KEY_ENV)):
+        problems.append(
+            f"{ATTESTATION_KEY_ENV} equals the control token or the engine API key; generate a "
+            "separate attestation key"
         )
     if env.get(ENGINE_KEY_ENV) and token_problem(env[ENGINE_KEY_ENV], ENGINE_KEY_ENV):
         problems.append(
