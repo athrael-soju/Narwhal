@@ -15,6 +15,7 @@ from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, ClassVar, cast
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -622,6 +623,11 @@ def make_attestation(
     return payload
 
 
+def _written(url: str) -> str:
+    """URL as urlsplit writes it, the form in which a launch plan stores the fleet file's URLs."""
+    return urlsplit(url).geturl()
+
+
 def _signed_message(digest: str, nonce: str | None, attestation_url: str, engine_url: str) -> bytes:
     body = {
         "purpose": "narwhal.attestation",
@@ -637,7 +643,7 @@ def sign_attestation(
     payload: dict[str, Any], key: bytes, nonce: str | None, attestation_url: str, engine_url: str
 ) -> dict[str, Any]:
     """Attestation payload with its signature over the nonce, the sidecar's URL and the engine's."""
-    engine_url = engine_url.rstrip("/")
+    attestation_url, engine_url = _written(attestation_url), _written(engine_url).rstrip("/")
     message = _signed_message(payload["attestation_digest"], nonce, attestation_url, engine_url)
     mac = hmac.new(key, message, hashlib.sha256).hexdigest()
     signature = {
@@ -671,12 +677,12 @@ def signature_failures(cfg: FleetConfig, spec: EngineSpec, payload: Any, nonce: 
     failures = []
     if signature["nonce"] != nonce:
         failures.append("attestation is signed over another nonce than the router sent")
-    if signature["attestation_url"] != spec.attestation_url:
+    attestation_url = _written(spec.attestation_url or "")
+    if signature["attestation_url"] != attestation_url:
         failures.append(
-            f"attestation is signed for {signature['attestation_url']}, not for "
-            f"{spec.attestation_url}"
+            f"attestation is signed for {signature['attestation_url']}, not for {attestation_url}"
         )
-    engine_url = spec.url.rstrip("/")
+    engine_url = _written(spec.url).rstrip("/")
     if signature["engine_url"] != engine_url:
         failures.append(
             f"attestation is signed for the engine at {signature['engine_url']}, not for "
@@ -688,7 +694,7 @@ def signature_failures(cfg: FleetConfig, spec: EngineSpec, payload: Any, nonce: 
         return [*failures, f"attestation key unreadable: {exc}"]
     digest = payload.get("attestation_digest")
     message = _signed_message(
-        digest if isinstance(digest, str) else "", nonce, spec.attestation_url, engine_url
+        digest if isinstance(digest, str) else "", nonce, attestation_url, engine_url
     )
     expected = hmac.new(key, message, hashlib.sha256).hexdigest()
     if not hmac.compare_digest(signature["hmac_sha256"].encode(), expected.encode()):
