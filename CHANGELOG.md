@@ -4,6 +4,10 @@ All notable changes to Narwhal are documented in this file. Releases after 0.52.
 
 ## [Unreleased]
 
+### Fixed
+
+- On the local target, `run` reports the shared library that the engine binary cannot load, such as `libgomp.so.1` on a minimal container image. The local fleet prerequisites list the system dependencies of the CPU build.
+
 ### Security
 
 - A container exits with status 1 before it starts its application when a required credential file is missing or empty. Before this change, a container on an SSH host started without the credential, and a pod started with an empty Secret value.
