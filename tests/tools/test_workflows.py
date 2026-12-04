@@ -275,6 +275,22 @@ def test_only_the_release_pr_ci_job_can_start_workflows(jobs):
     )
 
 
+def test_the_release_pr_job_adds_missing_release_notes_after_release_please(jobs):
+    steps = jobs["release-pr"]["steps"]
+    [proposer] = [i for i, step in enumerate(steps) if "release-please" in step.get("uses", "")]
+    [notes] = [i for i, step in enumerate(steps) if "release.py changelog" in step.get("run", "")]
+    script = steps[notes]["run"]
+
+    assert notes > proposer
+    assert steps[notes]["if"] == steps[proposer]["if"]
+    assert steps[notes]["env"] == {"GH_TOKEN": "${{ github.token }}"}
+    assert script.index("release.py check --release; then exit 0") < script.index(
+        "release.py changelog"
+    )
+    assert "contents/CHANGELOG.md" in script
+    assert "git push" not in script
+
+
 def test_no_release_checkout_keeps_the_token(jobs):
     for name, job in jobs.items():
         for step in job["steps"]:
