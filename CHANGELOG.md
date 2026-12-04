@@ -4,6 +4,12 @@ All notable changes to Narwhal are documented in this file. Releases after 0.52.
 
 ## [Unreleased]
 
+## [0.52.1] - 2026-12-04
+
+### Fixed
+
+- The router and the attestation sidecar failed every request when installed with OpenTelemetry API 1.46.0. FastAPI's built-in telemetry is now off.
+
 ## [0.52.0](https://github.com/athrael-soju/Narwhal/compare/v0.50.0...v0.52.0) (2026-12-04)
 
 Security hardening, improved deployment reliability and router failover.
@@ -448,4 +454,5 @@ Narwhal's initial public release routes LLM inference across prefill and decode 
 
 See the configuration reference for defaults and the measurement guide for deployment requirements.
 
-[Unreleased]: https://github.com/athrael-soju/Narwhal/compare/v0.52.0...HEAD
+[Unreleased]: https://github.com/athrael-soju/Narwhal/compare/v0.52.1...HEAD
+[0.52.1]: https://github.com/athrael-soju/Narwhal/compare/v0.52.0...v0.52.1
