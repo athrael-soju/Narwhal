@@ -575,6 +575,27 @@ jobs:
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
           skip-github-release: true
+      # Release Please leaves CHANGELOG.md alone, and rebuilds the release branch whenever main
+      # changes, so the release notes are added to the branch after each rebuild.
+      - name: Add the release notes to the release PR
+        if: steps.first_release.outputs.published == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          branch=release-please--branches--main
+          number=$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$branch" --base main --state open --json number --jq '.[0].number // empty')
+          if [ -z "$number" ]; then exit 0; fi
+          git fetch --no-tags --depth=1 origin "$branch"
+          git switch --detach FETCH_HEAD
+          if python3 tools/maintenance/release.py check --release; then exit 0; fi
+          python3 tools/maintenance/release.py changelog
+          version=$(python3 -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')
+          blob=$(gh api "repos/$GITHUB_REPOSITORY/contents/CHANGELOG.md?ref=$branch" --jq .sha)
+          gh api -X PUT "repos/$GITHUB_REPOSITORY/contents/CHANGELOG.md" \
+            -f branch="$branch" -f sha="$blob" \
+            -f message="docs: add the $version release notes" \
+            -f content="$(base64 -w0 CHANGELOG.md)" > /dev/null
 
   # A workflow that GITHUB_TOKEN dispatches is the only way CI runs on a PR that the token opened.
   release-pr-ci:
