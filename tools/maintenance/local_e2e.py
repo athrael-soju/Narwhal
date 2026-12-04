@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import signal
 import subprocess
 import sys
 import tempfile
@@ -28,7 +29,7 @@ STATUS = ("deploy", "status", *TARGET, "--format", "json")
 ASK = ("dev", "ask", "--format", "json", "Name one colour.")
 DOWN = ("deploy", "down", *TARGET, "--delete")
 HOLDS = ("holds", "restarted and checked")
-STEP_SECONDS = 600
+STEP_SECONDS = 240
 
 Runner = Callable[[Sequence[str], Path], "subprocess.CompletedProcess[str]"]
 
@@ -156,6 +157,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="directory to run the fleet in, kept afterwards (default: a temporary directory)",
     )
     args = parser.parse_args(argv)
+    # A CI runner ends a job with SIGTERM; the check then removes the fleet as on an interrupt.
+    signal.signal(signal.SIGTERM, signal.default_int_handler)
     if args.work is not None:
         args.work.mkdir(parents=True, exist_ok=True)
         return check(args.work)

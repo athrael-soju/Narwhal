@@ -56,10 +56,12 @@ def test_every_download_is_checked_against_a_sha256(name):
 @pytest.mark.parametrize("name", DOCKERFILES)
 def test_every_copy_from_another_image_names_a_stage_of_the_file(name):
     dockerfile = text(name)
-    stages = {line.split()[-1] for line in instructions(dockerfile, "FROM") if " AS " in line}
+    stages = {
+        line.split()[-1] for line in instructions(dockerfile, "FROM") if " as " in line.lower()
+    }
 
     for copied in instructions(dockerfile, "COPY"):
-        source = re.match(r"--from=(\S+)", copied)
+        source = re.search(r"--from=(\S+)", copied)
         if source:
             assert source[1] in stages, copied
 

@@ -131,7 +131,7 @@ def standby_context(tmp_path: Path, before: dict[str, Any]) -> SimpleNamespace:
         {"fleet_sha256": "new"},
         {},
     ],
-    ids=["another-fleet-file", "no-engine-in-common", "no-engines-recorded", "no-record-file"],
+    ids=["another-fleet-file", "another-engine", "no-engines-recorded", "no-record-file"],
 )
 def test_the_primary_stops_a_standby_router_that_serves_an_earlier_fleet(tmp_path, before):
     deployment = PairDeployment(tmp_path)
@@ -148,15 +148,12 @@ def test_the_primary_stops_a_standby_router_that_serves_an_earlier_fleet(tmp_pat
     assert deployment.units.discarded == ["router"]
 
 
-@pytest.mark.parametrize(
-    "engines", [{"n1": "a", "n2": "b"}, {"n1": "a", "n2": "restarted"}], ids=["same", "one-kept"]
-)
-def test_the_primary_keeps_a_standby_router_that_serves_engines_of_the_run(tmp_path, engines):
+def test_the_primary_keeps_a_standby_router_that_serves_the_fleet_of_the_run(tmp_path):
     deployment = PairDeployment(tmp_path)
     state = {"fleet_sha256": "new", "engines": {"n1": "a", "n2": "b"}}
 
     stopped = Routers(deployment)._stop_outdated_standby(  # type: ignore[arg-type]
-        standby_context(tmp_path, {"fleet_sha256": "new", "engines": engines}),  # type: ignore[arg-type]
+        standby_context(tmp_path, dict(state)),  # type: ignore[arg-type]
         Shell(),  # type: ignore[arg-type]
         state,
     )
