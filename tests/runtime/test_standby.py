@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import time
+from collections.abc import Callable
 
 import httpx
 import pytest
@@ -101,19 +102,26 @@ def signed(doc: dict, token: str) -> httpx.Response:
     )
 
 
+Answer = httpx.Response | Callable[[httpx.Request], httpx.Response]
+
+
 class Primary:
     """Fake primary router that serves scripted answers and then stops answering."""
 
-    def __init__(self, *answers: httpx.Response) -> None:
+    def __init__(self, *answers: Answer) -> None:
         self.answers = list(answers)
         self.paths: list[str] = []
+        self.nonces: list[str | None] = []
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         """Serve the next scripted answer, or refuse the connection when none is left."""
         self.paths.append(request.url.path)
+        if request.url.path == "/narwhal/handoff":
+            self.nonces.append(request.headers.get(state.NONCE_HEADER))
         if not self.answers:
             raise httpx.ConnectError("primary stopped", request=request)
-        return self.answers.pop(0)
+        answer = self.answers.pop(0)
+        return answer if isinstance(answer, httpx.Response) else answer(request)
 
 
 @pytest.fixture
@@ -126,26 +134,35 @@ def standby(make_router, write_profiles):
 
 
 @pytest.fixture
-def handoff(make_router, lease_path, token) -> httpx.Response:
-    """Signed handoff of a primary that holds the file lease at epoch 1."""
-    primary = make_router()
-    primary.lease = FileLease(lease_path, "router-a:1", 5.0)
-    primary.lease.claim()
-    primary.lease_epoch, primary.lease_holder = 1, "router-a:1"
-    primary.served = 12
-    return signed(state.snapshot(primary), token)
+def primary(make_router, lease_path):
+    """Primary router that holds the file lease at epoch 1 and has served 12 requests."""
+    router = make_router()
+    router.lease = FileLease(lease_path, "router-a:1", 5.0)
+    router.lease.claim()
+    router.lease_epoch, router.lease_holder = 1, "router-a:1"
+    router.served = 12
+    return router
 
 
-@pytest.mark.anyio
-async def test_a_standby_takes_over_with_the_primary_handoff_once_the_primary_stops(
-    standby, handoff, lease_path, token, wall
-):
+@pytest.fixture
+def handoff(primary, token) -> Callable[[httpx.Request], httpx.Response]:
+    """Answer of the primary to a handoff request, signed over the nonce of the request."""
+    return lambda request: signed(
+        state.answer(primary, request.headers.get(state.NONCE_HEADER)), token
+    )
+
+
+@pytest.fixture
+def lease(lease_path, wall) -> FileLease:
+    """File lease of the standby, on a wall clock past the expiry of the primary's lease."""
     wall.now = time.time() + 10.0
-    lease = FileLease(lease_path, "router-b:1", 5.0, wall_clock=wall)
-    answers = Primary(httpx.Response(200, json={}), handoff)
+    return FileLease(lease_path, "router-b:1", 5.0, wall_clock=wall)
 
+
+async def shadow(router, lease, answers: Primary, token: str) -> None:
+    """Run the standby against the fake primary until it takes over."""
     await standby_loop(
-        standby,
+        router,
         PRIMARY,
         lease,
         probe_interval_s=0.001,
@@ -154,12 +171,68 @@ async def test_a_standby_takes_over_with_the_primary_handoff_once_the_primary_st
         token=token,
     )
 
+
+READY = httpx.Response(200, json={})
+
+
+@pytest.mark.anyio
+async def test_a_standby_takes_over_with_the_primary_handoff_once_the_primary_stops(
+    standby, handoff, lease, token
+):
+    answers = Primary(READY, handoff)
+
+    await shadow(standby, lease, answers, token)
+
     assert answers.paths[:2] == ["/ready", "/narwhal/handoff"]
     assert (standby.standby, standby.failover_blocked) == (False, "")
     assert (standby.lease_epoch, standby.lease_holder) == (2, "router-b:1")
     assert standby.served == 12
     assert standby.takeover_gap_s is not None
-    assert state.load(standby.cfg.state_path)["counters"]["served"] == 12
+    saved = state.load(standby.cfg.state_path)
+    assert (saved["counters"]["served"], saved["nonce"]) == (12, answers.nonces[0])
+
+
+@pytest.mark.parametrize(
+    ("version", "nonce", "match"),
+    [
+        pytest.param(3, "0f" * 16, "is not signed over the nonce of this request", id="replay"),
+        pytest.param(3, None, "is not signed over the nonce of this request", id="no-nonce"),
+        pytest.param(2, None, "version 2 from a primary that signs over a nonce", id="downgrade"),
+    ],
+)
+@pytest.mark.anyio
+async def test_a_standby_refuses_a_recorded_handoff_inside_the_age_window(
+    standby, primary, handoff, lease, token, caplog, version, nonce, match
+):
+    primary.served = 5
+    recorded = state.answer(primary, nonce)
+    recorded["schema_version"] = version
+    primary.served = 12
+    answers = Primary(READY, signed(recorded, token), READY, handoff)
+
+    await shadow(standby, lease, answers, token)
+
+    assert f"refused the primary's handoff: handoff {match}" in caplog.text
+    assert standby.served == 12
+    assert len(set(answers.nonces)) == len(answers.nonces) == 2
+    assert all(state.NONCE.fullmatch(sent) for sent in answers.nonces)
+
+
+@pytest.mark.anyio
+async def test_a_standby_takes_over_from_a_primary_of_the_earlier_release_and_warns(
+    standby, primary, lease, token, caplog, earlier_signature
+):
+    doc = state.answer(primary, None)
+    del doc["nonce"]
+    body = json.dumps(doc).encode()
+    answer = httpx.Response(
+        200, content=body, headers={state.SIGNATURE_HEADER: earlier_signature(doc, body, token)}
+    )
+
+    await shadow(standby, lease, Primary(READY, answer), token)
+
+    assert (standby.standby, standby.served) == (False, 12)
+    assert "the primary router-a:1 runs an earlier release" in caplog.text
 
 
 @pytest.mark.anyio

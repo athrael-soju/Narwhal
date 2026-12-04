@@ -106,7 +106,7 @@ Each `narwhal fleet` action other than `status` and `watch` that is run with `--
 | `diagnostic_bundle` | `narwhal.diagnostic-bundle` | 1 | 1 | [Diagnostic bundle](diagnostic-bundle.md) |
 | `effective_config` | `narwhal.effective-config` | 2 | 2 | [Router fleet file](../configuration/router-fleet-file.md) |
 | `fleet` | `narwhal.fleet` | 2 | 2 | [Router fleet file](../configuration/router-fleet-file.md) |
-| `handoff` | `narwhal.handoff` | 2 | 2 | [Router state files](router-state.md) |
+| `handoff` | `narwhal.handoff` | 3 | 2, 3 | [Router state files](router-state.md) |
 | `journal` | `narwhal.journal` | 1 | 1 | [Request journal](journal.md) |
 | `lease` | `narwhal.router-lease` | 1 | 1 | [Router state files](router-state.md) |
 | `lifecycle` | `narwhal.lifecycle` | 1 | 1 | [Router state files](router-state.md) |

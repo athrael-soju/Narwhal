@@ -267,6 +267,7 @@ async def _shadow(
     accepted_at = float("-inf")
     refused = ""
     incompatible = ""
+    earlier_holder = ""
     misses = 0
     transient = ""
     last_good = time.monotonic()
@@ -280,13 +281,17 @@ async def _shadow(
                         readiness.raise_for_status()
                 else:
                     readiness.raise_for_status()
-                response = await client.get(f"{primary}/narwhal/handoff")
+                nonce = handoff_state.new_nonce()
+                response = await client.get(
+                    f"{primary}/narwhal/handoff", headers={handoff_state.NONCE_HEADER: nonce}
+                )
                 response.raise_for_status()
                 fresh = _current(
                     handoff_state.verified(
                         response.content,
                         response.headers.get(handoff_state.SIGNATURE_HEADER),
                         token,
+                        nonce,
                     ),
                     accepted_at,
                     max_handoff_age_s,
@@ -318,6 +323,14 @@ async def _shadow(
                 misses += 1
                 router.primary_seen = False
             else:
+                if handoff_state.earlier_release(fresh) and fresh["holder"] != earlier_holder:
+                    earlier_holder = fresh["holder"]
+                    log.warning(
+                        "the primary %s runs an earlier release and signs its handoff over no "
+                        "nonce; the standby refuses a replayed handoff from it only by its age, "
+                        "its order and the lease; upgrade the primary",
+                        earlier_holder,
+                    )
                 doc, misses, refused, incompatible = fresh, 0, "", ""
                 accepted_at = float(fresh["at"])
                 router.primary_seen = True

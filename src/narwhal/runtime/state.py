@@ -9,6 +9,8 @@ import json
 import logging
 import math
 import os
+import re
+import secrets
 import threading
 import time
 import uuid
@@ -65,11 +67,12 @@ class HandoffReport:
     holder: str = ""
 
 
-def snapshot(router: NarwhalRouter) -> dict[str, Any]:
-    """Handoff document of the current router state."""
+def snapshot(router: NarwhalRouter, nonce: str | None = None) -> dict[str, Any]:
+    """Handoff document of the current router state, with the nonce of the request it answers."""
     controller = router.controller
     out = {
         "at": time.time(),
+        "nonce": nonce,
         "run": router.journal.run,
         "model": router.cfg.model,
         "epoch": int(router.lease_epoch),
@@ -96,6 +99,24 @@ def snapshot(router: NarwhalRouter) -> dict[str, Any]:
 
 
 SIGNATURE_HEADER = "X-Narwhal-Handoff-Signature"
+NONCE_HEADER = "X-Narwhal-Handoff-Nonce"
+NONCE_BYTES = 16
+NONCE = re.compile(r"[0-9a-f]{32}")
+# The only version a standby of an earlier release reads. It is signed over no nonce.
+NO_NONCE_VERSION = 2
+
+
+def new_nonce() -> str:
+    """Unpredictable nonce, drawn anew for each handoff request."""
+    return secrets.token_hex(NONCE_BYTES)
+
+
+def answer(router: NarwhalRouter, nonce: str | None) -> dict[str, Any]:
+    """Handoff that answers a request: the current version with its nonce, version 2 without."""
+    doc = snapshot(router, nonce)
+    if nonce is None:
+        doc["schema_version"] = NO_NONCE_VERSION
+    return doc
 
 
 class HandoffRefused(ValueError):
@@ -122,17 +143,20 @@ def incompatibility(doc: dict[str, Any]) -> str:
     ):
         return ""
     release = "an earlier" if version < current(HANDOFF) else "a later"
+    readable = " or ".join(str(number) for number in spec.reads())
     return (
         f"incompatible handoff version: the primary writes version {version} and this router "
-        f"reads version {current(HANDOFF)}, so the primary runs {release} release; upgrade both "
+        f"reads version {readable}, so the primary runs {release} release; upgrade both "
         "routers together by stopping both and starting both on the same release"
     )
 
 
 def _signed(doc: dict[str, Any], body: bytes) -> bytes:
-    """Bytes covered by the handoff signature."""
-    head = json.dumps([HANDOFF, doc.get("epoch"), doc.get("holder"), doc.get("at")])
-    return head.encode() + b"\n" + body
+    """Bytes covered by the handoff signature: from version 3 on, they include the nonce."""
+    fields = [HANDOFF, doc.get("epoch"), doc.get("holder"), doc.get("at")]
+    if doc.get("schema_version") != NO_NONCE_VERSION:
+        fields.append(doc.get("nonce"))
+    return json.dumps(fields).encode() + b"\n" + body
 
 
 def sign(doc: dict[str, Any], body: bytes, token: str) -> str:
@@ -143,8 +167,8 @@ def sign(doc: dict[str, Any], body: bytes, token: str) -> str:
     return f"sha256={digest}"
 
 
-def verified(body: bytes, signature: str | None, token: str) -> dict[str, Any]:
-    """Handoff document parsed from a signed body, refused on a bad signature or schema."""
+def verified(body: bytes, signature: str | None, token: str, nonce: str) -> dict[str, Any]:
+    """Handoff document of the signed answer to the request with this nonce, refused otherwise."""
     try:
         doc = json.loads(body)
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
@@ -155,7 +179,32 @@ def verified(body: bytes, signature: str | None, token: str) -> dict[str, Any]:
         raise HandoffIncompatible(problem)
     if not signature_matches(signature, sign(doc, body, token)):
         raise HandoffRefused("handoff signature does not match the control token")
-    return validate(doc)
+    doc = validate(doc)
+    if problem := _replay(doc, nonce):
+        raise HandoffRefused(problem)
+    return doc
+
+
+def _replay(doc: dict[str, Any], nonce: str) -> str:
+    """Reason a signed handoff does not answer the request with this nonce, or an empty string."""
+    if doc["schema_version"] != NO_NONCE_VERSION:
+        given = doc.get("nonce")
+        if isinstance(given, str) and hmac.compare_digest(given.encode(), nonce.encode()):
+            return ""
+        return "handoff is not signed over the nonce of this request: a replay"
+    if "nonce" in doc:
+        # Every handoff that a primary of this release builds has the field, and it answers a
+        # request with a nonce in the current version.
+        return (
+            f"handoff version {NO_NONCE_VERSION} from a primary that signs over a nonce: a "
+            f"replay, or {NONCE_HEADER} did not reach the primary"
+        )
+    return ""
+
+
+def earlier_release(doc: dict[str, Any]) -> bool:
+    """Whether a handoff comes from a primary of an earlier release, which signs over no nonce."""
+    return doc.get("schema_version") == NO_NONCE_VERSION and "nonce" not in doc
 
 
 def validate(doc: Any) -> dict[str, Any]:
@@ -167,6 +216,9 @@ def validate(doc: Any) -> dict[str, Any]:
         raise ValueError("handoff epoch must be a nonnegative integer")
     if not isinstance(holder, str):
         raise ValueError("handoff holder must be a string")
+    nonce = doc.get("nonce")
+    if nonce is not None and not (isinstance(nonce, str) and NONCE.fullmatch(nonce)):
+        raise ValueError("handoff nonce must be null or 32 lowercase hexadecimal digits")
     membership = doc.get("membership")
     if membership is not None:
         _validate_membership(membership)

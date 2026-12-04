@@ -229,9 +229,14 @@ Returns one Prometheus HTTP service discovery target group for each engine, with
 
 ## `GET /narwhal/handoff`
 
-Returns the live [state handoff](../files/router-state.md#state-handoff) of the router, signed in the `X-Narwhal-Handoff-Signature` header. A standby router reads it to shadow the primary.
+Returns the live [state handoff](../files/router-state.md#state-handoff) of the router, signed in the `X-Narwhal-Handoff-Signature` header. A standby router reads it to shadow the primary and sends a new nonce with each request, so that a recorded answer cannot pass as a later one. See [Signature](../files/router-state.md#signature).
+
+| Parameter | In | Type | Default | Description |
+| --- | --- | --- | --- | --- |
+| `x-narwhal-handoff-nonce` | header | string or null | | Nonce of the standby's request, 32 lowercase hexadecimal digits. The router answers with a version 3 handoff signed over it, or with version 2 when the request has none. |
 
 | Outcome | Status | Error type |
 | --- | :---: | --- |
 | The router controls the fleet | 200 | |
+| `X-Narwhal-Handoff-Nonce` is not 32 lowercase hexadecimal digits | 422 | |
 | The router does not control the fleet, or it is stopping | 503 | `standby` |

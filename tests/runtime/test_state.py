@@ -110,6 +110,7 @@ def test_apply_refuses_a_membership_that_differs_from_its_engine_list(doc, repla
     ("path", "value", "match"),
     [
         pytest.param(("epoch",), -1, "epoch", id="negative-epoch"),
+        pytest.param(("nonce",), "0F" * 16, "nonce", id="uppercase-nonce"),
         pytest.param(("holder",), 7, "holder", id="numeric-holder"),
         pytest.param(("lifecycle",), None, "lifecycle state", id="no-lifecycle"),
         pytest.param(("lifecycle", "records"), {}, "records", id="records-object"),
@@ -161,10 +162,100 @@ def test_load_returns_none_for_a_missing_or_torn_file(tmp_path, content):
     assert state.load(path) is None
 
 
-def test_verified_returns_a_handoff_the_control_token_signed(doc, token):
-    body = json.dumps(doc).encode()
+NONCE = "0f" * 16
+OTHER_NONCE = "e1" * 16
 
-    assert state.verified(body, state.sign(doc, body, token), token) == doc
+
+def body_of(doc: dict) -> bytes:
+    """Handoff body as the primary serves it."""
+    return json.dumps(doc).encode()
+
+
+def test_verified_returns_a_handoff_signed_over_the_request_nonce(router, token):
+    doc = state.answer(router, NONCE)
+    body = body_of(doc)
+
+    assert (doc["schema_version"], doc["nonce"]) == (3, NONCE)
+    assert state.verified(body, state.sign(doc, body, token), token, NONCE) == doc
+    assert not state.earlier_release(doc)
+
+
+@pytest.mark.parametrize(
+    ("nonce", "version", "match"),
+    [
+        pytest.param(OTHER_NONCE, 3, "nonce of this request: a replay", id="other-nonce"),
+        pytest.param(None, 3, "nonce of this request: a replay", id="no-nonce"),
+        pytest.param(None, 2, "version 2 from a primary that signs over a nonce", id="downgrade"),
+    ],
+)
+def test_verified_refuses_a_handoff_signed_over_another_request(
+    router, token, nonce, version, match
+):
+    doc = state.answer(router, nonce)
+    doc["schema_version"] = version
+    body = body_of(doc)
+
+    with pytest.raises(state.HandoffRefused, match=match):
+        state.verified(body, state.sign(doc, body, token), token, NONCE)
+
+
+def test_the_signature_covers_the_nonce(router, token):
+    recorded = state.answer(router, OTHER_NONCE)
+    signature = state.sign(recorded, body_of(recorded), token)
+    forged = {**recorded, "nonce": NONCE}
+
+    with pytest.raises(state.HandoffRefused, match="signature"):
+        state.verified(body_of(forged), signature, token, NONCE)
+
+
+def test_verified_accepts_version_2_of_an_earlier_release_without_a_nonce(
+    doc, token, earlier_signature
+):
+    del doc["nonce"]
+    doc["schema_version"] = 2
+    body = body_of(doc)
+
+    assert state.verified(body, earlier_signature(doc, body, token), token, NONCE) == doc
+    assert state.earlier_release(doc)
+
+
+def test_a_request_without_a_nonce_gets_version_2_signed_as_the_earlier_release_signs(
+    router, token, earlier_signature
+):
+    doc = state.answer(router, None)
+    body = body_of(doc)
+
+    assert (doc["schema_version"], doc["nonce"]) == (2, None)
+    assert state.sign(doc, body, token) == earlier_signature(doc, body, token)
+
+
+def test_verified_compares_the_nonce_in_constant_time(router, token, monkeypatch):
+    compared = []
+    compare = state.hmac.compare_digest
+
+    def spy(given, expected):
+        compared.append((given, expected))
+        return compare(given, expected)
+
+    monkeypatch.setattr(state.hmac, "compare_digest", spy)
+    doc = state.answer(router, OTHER_NONCE)
+    body = body_of(doc)
+
+    with pytest.raises(state.HandoffRefused, match="replay"):
+        state.verified(body, state.sign(doc, body, token), token, NONCE)
+
+    assert (OTHER_NONCE.encode(), NONCE.encode()) in compared
+
+
+def test_each_nonce_comes_from_secrets_and_is_new(monkeypatch):
+    drawn = [state.new_nonce() for _ in range(2)]
+    sizes = []
+    monkeypatch.setattr(state.secrets, "token_hex", lambda size: sizes.append(size) or NONCE)
+
+    assert state.new_nonce() == NONCE
+    assert sizes == [16]
+    assert drawn[0] != drawn[1]
+    assert all(state.NONCE.fullmatch(nonce) for nonce in drawn)
 
 
 @pytest.mark.parametrize(
@@ -175,21 +266,25 @@ def test_verified_returns_a_handoff_the_control_token_signed(doc, token):
         pytest.param(b"[]", None, "not an object", id="list"),
     ],
 )
-def test_verified_refuses_a_handoff_the_token_did_not_sign(doc, token, body, signer, match):
-    body = body or json.dumps(doc).encode()
+def test_verified_refuses_a_handoff_the_token_did_not_sign(router, token, body, signer, match):
+    doc = state.answer(router, NONCE)
+    body = body or body_of(doc)
     signature = state.sign(doc, body, signer or token)
 
     with pytest.raises(state.HandoffRefused, match=match):
-        state.verified(body, signature, token)
+        state.verified(body, signature, token, NONCE)
 
 
-@pytest.mark.parametrize(("version", "release"), [(1, "an earlier"), (3, "a later")])
-def test_verified_names_the_release_of_an_unreadable_handoff_version(doc, token, version, release):
+@pytest.mark.parametrize(("version", "release"), [(1, "an earlier"), (4, "a later")])
+def test_verified_names_the_release_of_an_unreadable_handoff_version(
+    router, token, version, release
+):
+    doc = state.answer(router, NONCE)
     doc["schema_version"] = version
-    body = json.dumps(doc).encode()
+    body = body_of(doc)
 
     with pytest.raises(state.HandoffIncompatible, match=release):
-        state.verified(body, state.sign(doc, body, token), token)
+        state.verified(body, state.sign(doc, body, token), token, NONCE)
 
 
 def test_sign_refuses_an_empty_token(doc):

@@ -91,7 +91,7 @@ A fenced router reports `fenced` on `/health` and returns HTTP 503 on `/ready`. 
 | `lease renewal failed` | The router lost contact with the lease store. When the store responds again and no other router claimed the lease, the router serves again by itself. Otherwise it exits, and its supervisor starts it as the standby. Restore the lease store: the witness on SSH hosts, the Lease on Kubernetes. |
 | `lease unavailable: ...` | The router cannot reach the lease store to claim the lease. Restore the lease store. |
 | `no fresh handoff` | The standby saw the lease holder fail, and its last handoff is older than `--standby-max-handoff-age`. It does not take over. Start the lease holder again. |
-| `no fresh handoff: incompatible handoff version ...` | The two routers run different releases. Stop both and start both on the same release. See [Upgrading a fleet](upgrade.md#upgrade-routers-that-run-by-hand). |
+| `no fresh handoff: incompatible handoff version ...` | The two routers run releases that share no handoff version. Stop both and start both on the same release. See [Upgrading a fleet](upgrade.md#upgrade-routers-that-run-by-hand). |
 | `lease held by another router` | A router without a peer started while another router holds its lease. Stop the other router, or start this one with `--standby-of`. |
 
 For every other reason, see [Routers and failover](../troubleshooting/routers.md).
