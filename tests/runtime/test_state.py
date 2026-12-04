@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import copy
+import hashlib
+import hmac
 import json
 
 import pytest
@@ -206,6 +208,16 @@ def test_the_signature_covers_the_nonce(router, token):
 
     with pytest.raises(state.HandoffRefused, match="signature"):
         state.verified(body_of(forged), signature, token, NONCE)
+
+
+def test_a_version_3_signature_covers_the_contract_epoch_holder_time_and_nonce(doc, token):
+    doc = {**doc, "nonce": NONCE}
+    body = body_of(doc)
+    head = json.dumps(["handoff", doc["epoch"], doc["holder"], doc["at"], NONCE]).encode()
+    digest = hmac.new(token.encode(), head + b"\n" + body, hashlib.sha256).hexdigest()
+
+    assert doc["schema_version"] == 3
+    assert state.sign(doc, body, token) == f"sha256={digest}"
 
 
 def test_verified_accepts_version_2_of_an_earlier_release_without_a_nonce(
