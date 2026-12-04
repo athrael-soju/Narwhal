@@ -13,7 +13,7 @@ import subprocess
 import sys
 import threading
 import time
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Awaitable, Callable, Collection, Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -23,7 +23,7 @@ from uuid import uuid4
 import httpx
 import uvicorn
 from fastapi import FastAPI, HTTPException, Query, Request
-from fastapi.responses import Response
+from fastapi.responses import JSONResponse, Response
 from prometheus_client.core import Metric
 
 from narwhal import processes
@@ -51,10 +51,21 @@ from .attestation import (
     read_attestation_key,
     sign_attestation,
 )
+from .fence import (
+    FENCE_HEADER,
+    FENCE_PATH,
+    STALE_EPOCH,
+    WRITE_PATH,
+    FenceGate,
+    FenceMark,
+    FenceRefused,
+    StaleLeaseEpoch,
+)
 from .host_process import process_clock
 from .pod_identity import pod_clock, read_pod
 from .residency import ResidencyIndex
 from .residency_feed import ResidencyFeed
+from .role_switch import ROLE_SWITCH_TIMEOUT_S
 from .trust import connection_hooks
 
 INFINIBAND = Path("/sys/class/infiniband")
@@ -131,6 +142,8 @@ def build_app(
     headers: Mapping[str, str] | None = None,
     evidence: Callable[[], dict[str, Any]] | None = None,
     metrics_path: str | None = None,
+    fence: FenceGate | None = None,
+    write_paths: Collection[str] = (),
 ) -> FastAPI:
     """Build the sidecar app bound to one engine process, signing for its attestation URL."""
     app = FastAPI(title="narwhal-engine-attestation")
@@ -254,6 +267,19 @@ def build_app(
             except (OSError, ValueError) as exc:
                 raise HTTPException(status_code=503, detail=f"evidence unreadable: {exc}") from exc
 
+    if fence is not None:
+        add_fence_routes(
+            app,
+            fence,
+            engine_base,
+            write_paths,
+            headers=headers or {},
+            hooks=keyed_hooks if process is not None else None,
+            check=bound_process if process is not None else None,
+            timeout_s=timeout_s,
+            transport=transport,
+        )
+
     @app.get(HCA_PATH, summary="The transmit counter of the engine's HCA port")
     async def hca_counters() -> dict[str, Any]:
         await current_identity()
@@ -295,6 +321,92 @@ def build_app(
         }
 
     return app
+
+
+FENCE_BODY_BYTES = 64 * 1024
+
+
+def add_fence_routes(
+    app: FastAPI,
+    fence: FenceGate,
+    engine_base: str,
+    write_paths: Collection[str],
+    *,
+    headers: Mapping[str, str],
+    hooks: dict[str, list[Callable[[httpx.Request], Awaitable[None]]]] | None,
+    check: Callable[[], Awaitable[None]] | None,
+    timeout_s: float,
+    transport: httpx.AsyncBaseTransport | None,
+) -> None:
+    """Add the routes that raise the lease-epoch fence and relay the router's fenced writes."""
+    allowed = frozenset(write_paths)
+    # One router request at a time: a write admitted under an older epoch reaches the engine
+    # before the fence answers a newer one.
+    ordered = asyncio.Lock()
+
+    def answer(status: int, content: dict[str, Any]) -> JSONResponse:
+        return JSONResponse(content, status, headers={FENCE_HEADER: str(fence.mark.epoch)})
+
+    async def refused(request: Request, target: str) -> JSONResponse | None:
+        length = request.headers.get("content-length", "")
+        if not length.isdecimal() or int(length) > FENCE_BODY_BYTES:
+            detail = f"a fenced request carries a body of at most {FENCE_BODY_BYTES} bytes"
+            return answer(413, {"detail": detail})
+        try:
+            fence.check(target, request.headers, await request.body())
+        except StaleLeaseEpoch as exc:
+            return answer(409, {"detail": str(exc), "code": STALE_EPOCH, "epoch": exc.fence})
+        except FenceRefused as exc:
+            return answer(exc.status, {"detail": exc.detail})
+        except OSError as exc:
+            return answer(503, {"detail": f"lease fence {fence.mark.path} unwritable: {exc}"})
+        return None
+
+    @app.post(FENCE_PATH, summary="Raise the lease-epoch fence to the epoch of a router write")
+    async def raise_fence(request: Request) -> JSONResponse:
+        async with ordered:
+            return await refused(request, FENCE_PATH) or answer(200, {"epoch": fence.mark.epoch})
+
+    @app.post(
+        WRITE_PATH + "/{path:path}",
+        summary="Send a router write to the engine once its lease epoch passes the fence",
+    )
+    async def engine_write(request: Request) -> Response:
+        target = "/" + str(request.path_params["path"])
+        query = request.url.query
+        signed = target + (f"?{query}" if query else "")
+        if target not in allowed:
+            return answer(403, {"detail": f"the sidecar sends no write to {target}"})
+        async with ordered:
+            return await relay(request, signed)
+
+    async def relay(request: Request, signed: str) -> Response:
+        if (refusal := await refused(request, signed)) is not None:
+            return refusal
+        try:
+            if check is not None:
+                await check()
+            async with httpx.AsyncClient(
+                timeout=httpx.Timeout(ROLE_SWITCH_TIMEOUT_S, connect=timeout_s),
+                transport=transport,
+                headers=dict(headers),
+                event_hooks=hooks,
+            ) as client:
+                response = await client.post(
+                    engine_base.rstrip("/") + signed,
+                    content=await request.body(),
+                    headers={"content-type": request.headers.get("content-type", "")},
+                )
+        except (httpx.HTTPError, OSError, ValueError, subprocess.SubprocessError) as exc:
+            return answer(503, {"detail": f"engine write failed: {exc}"})
+        except HTTPException as exc:
+            return answer(exc.status_code, {"detail": exc.detail})
+        return Response(
+            response.content,
+            response.status_code,
+            headers={FENCE_HEADER: str(fence.mark.epoch)},
+            media_type=response.headers.get("content-type"),
+        )
 
 
 def _kubelet(pod: str | None) -> Callable[[], dict[str, int]] | None:
@@ -412,6 +524,13 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="NAMESPACE/NAME",
         help="engine pod whose container restart counts /metrics exports",
     )
+    parser.add_argument(
+        "--fence-state",
+        type=Path,
+        metavar="FILE",
+        help="file that keeps the highest router lease epoch the sidecar has admitted. The fence "
+        "and engine write routes respond only when it is set and the engine has an API key",
+    )
     return parser
 
 
@@ -451,6 +570,13 @@ def main(
     from ..cli_support import failure
 
     backend = load_backend(args.backend)
+    key = next((v for k, v in headers.items() if k.lower() == "authorization"), "")
+    fence = None
+    if args.fence_state is not None and key.startswith("Bearer "):
+        try:
+            fence = FenceGate(key.removeprefix("Bearer "), FenceMark(args.fence_state))
+        except ValueError as exc:
+            return failure("narwhal-attest", f"load lease fence {args.fence_state}", exc, 2)
     process = None
     if args.engine_container is not None or args.engine_pid is not None:
         process = process_clock(container=args.engine_container, pid=args.engine_pid)
@@ -522,6 +648,8 @@ def main(
                 headers=headers,
                 evidence=evidence,
                 metrics_path=backend.metrics.path,
+                fence=fence,
+                write_paths=backend.role_switch.write_paths,
             ),
             host=args.host,
             port=args.port,

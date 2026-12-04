@@ -23,7 +23,7 @@ narwhal-attest [-h] [--version] --document DOCUMENT --engine-base ENGINE_BASE --
                [--timeout-s TIMEOUT_S] [--engine-key-env NAME] [--kv-events KV_EVENTS]
                [--model MODEL] [--hca DEVICE:PORT] [--hca-host HCA_HOST]
                [--engine-container ENGINE_CONTAINER | --engine-pid ENGINE_PID | --engine-pod-container ENGINE_POD_CONTAINER]
-               [--pod NAMESPACE/NAME]
+               [--pod NAMESPACE/NAME] [--fence-state FILE]
 ```
 
 | Option | Type | Default | Description |
@@ -47,6 +47,7 @@ narwhal-attest [-h] [--version] --document DOCUMENT --engine-base ENGINE_BASE --
 | `--engine-pid` | integer | | ID of the engine process whose start time identifies it. |
 | `--engine-pod-container` | string | | Runtime container ID of the engine container of this pod. The first process of the container identifies the engine, and the sidecar exits when that process ends. |
 | `--pod` | string | | Engine pod whose container restart counts /metrics exports. |
+| `--fence-state` | path | | File that keeps the highest router lease epoch the sidecar has admitted. The fence and engine write routes respond only when it is set and the engine has an API key. |
 
 - `--port` is from 0 to 65535.
 - `--engine-container`, `--engine-pid` and `--engine-pod-container` exclude each other.

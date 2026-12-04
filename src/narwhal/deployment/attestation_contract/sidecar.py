@@ -67,6 +67,7 @@ from .pod_engine import (
 
 POD_POLL_S = 5.0
 POD_LAUNCH = "launch"
+FENCE_STATE = "lease-fence.json"
 
 
 def residency_arguments(plan: dict, checked: dict) -> list[str]:
@@ -380,6 +381,8 @@ def serve(run: Path, key_file: Path, pod_evidence: Path | None = None) -> int:
         str(port),
         "--backend",
         backend.name,
+        "--fence-state",
+        str((pod_evidence or run) / FENCE_STATE),
     ]
     if not backend.identity.reports_process_start or plan.get("backend") == "kubernetes":
         arguments += process

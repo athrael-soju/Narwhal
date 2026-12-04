@@ -1,5 +1,5 @@
 ---
-description: Fields of the state handoff, the lease file, the witness state file and the lifecycle and membership documents.
+description: Fields of the state handoff, the lease file, the witness state file, the lease fence file and the lifecycle and membership documents.
 ---
 
 # Router state files
@@ -11,6 +11,7 @@ The files on this page cover two separate things. The state handoff saves the wo
 | [State handoff](#state-handoff) | Saved router state | The router. A standby writes the handoff that it receives from the primary. | A router that starts with `--resume` or `recovery.resume`, and a standby when it starts |
 | [Lease file](#lease-file) | Lease epoch, holder and expiry | The router that claims, renews or releases the lease | Both routers of the pair |
 | [Witness state file](#witness-state-file) | Latest grant of the witness | The lease witness | The lease witness, when it starts |
+| [Lease fence file](#lease-fence-file) | Highest lease epoch an engine sidecar admitted | The attestation sidecar of an engine | The same sidecar, when it starts |
 
 The page also lists the fields of the lifecycle and membership documents that the control routes return. For how the lease and the handoff work together, see [Router lease and failover](../../concepts/router-failover.md).
 
@@ -130,6 +131,22 @@ The witness writes and syncs the file before it responds to each grant of a new 
 The file has no expiry time. A witness that starts with an unreleased lease in the file treats it as held for `ttl_s` from its start. A witness that starts without the file grants no lease for `--max-ttl` seconds.
 
 For the witness routes, see [Witness routes](../http-api/witness.md).
+
+## Lease fence file
+
+| | |
+| --- | --- |
+| Schema | `narwhal.lease-fence`, version 1 |
+| Path | `narwhal-attest --fence-state`. `narwhal deploy` names `lease-fence.json` in the engine's launch directory on SSH hosts, and in the pod's `/narwhal-state` volume on Kubernetes. |
+| Written by | The attestation sidecar of the engine |
+
+The sidecar writes and syncs the file before it answers a router request whose lease epoch is higher than the one in the file. It refuses to start when the file cannot be read or has another schema.
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `epoch` | integer | Highest router lease epoch the sidecar has admitted. |
+
+For how the routers use it, see [Engine-side fence](../../concepts/router-failover.md#engine-side-fence).
 
 ## Lifecycle document
 
