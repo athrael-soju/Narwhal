@@ -693,7 +693,7 @@ The PR description covers the problem, the resulting behaviour, and how you chec
 
 Use a Conventional Commit prefix in the PR title, such as `fix: preserve queued requests` or `feat: add an engine dialect`. The required PR title check tests the prefix before squash merge. The prefix sets the release impact. Use `docs:` only for documentation changes.
 
-Release Please includes each `docs:` squash commit in the Documentation changelog section and proposes a patch release when a release contains only documentation changes.
+Release Please groups `feat:` commits under Added, `perf:` under Changed, `fix:` under Fixed and `docs:` under Documentation, and proposes a patch release when a release contains only documentation changes.
 
 Before merge:
 
@@ -723,6 +723,14 @@ python3 tools/maintenance/release.py check --release
 ```
 
 The check fails unless the package, citation, manifest and changelog versions agree.
+
+Before merging the release PR, rewrite its section of `CHANGELOG.md` in the [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) format, and put the same text in the PR description. The release workflow publishes that section as the GitHub release notes.
+
+- Head the section `## [X.Y.Z] - YYYY-MM-DD`, and add `[X.Y.Z]: https://github.com/athrael-soju/Narwhal/compare/vA.B.C...vX.Y.Z` at the end of the file.
+- Open with one line on what the release is about.
+- Use these subsections, in this order, and leave out empty ones: Breaking changes, Security, Added, Changed, Deprecated, Removed, Fixed, Known issues.
+- Write one short line per change, for the people who run Narwhal. Point to the upgrade guide when a change needs action.
+- Any push to `main` makes Release Please regenerate the release branch, which discards the edit. Merge the release PR before other PRs.
 
 After the release PR merges, the release workflow builds, signs and checks the images, the chart and the release manifest. Then it publishes the reviewed wheel and source archive to GitHub and PyPI, so a failed image build leaves no published version. It publishes only from a public repository whose `NARWHAL_RELEASES_ENABLED` variable is `true`. The `pypi` job runs last, after `attach`, and the `pypi` environment requires a maintainer's approval. Approve it once the images, chart and manifest are public, since the CLI that PyPI ships pulls them. `pypi` uploads the files that `sign` attested, and trusted publishing adds PyPI's own attestation for each.
 

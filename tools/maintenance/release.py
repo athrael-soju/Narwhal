@@ -29,7 +29,9 @@ RELEASE_BRANCH = "release-please--branches--main"
 INITIAL_RELEASE_BRANCH = "release/v0.1.0"
 VERSION = r"(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)"
 HEADING = re.compile(
-    rf"^## (?:v?({VERSION})|\[v?({VERSION})\]\([^\n]+\))(?: \(\d{{4}}-\d{{2}}-\d{{2}}\))?$", re.M
+    rf"^## (?:v?({VERSION})|\[v?({VERSION})\](?:\([^\n]+\))?)"
+    rf"(?: \(\d{{4}}-\d{{2}}-\d{{2}}\)| - \d{{4}}-\d{{2}}-\d{{2}})?$",
+    re.M,
 )
 
 

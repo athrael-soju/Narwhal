@@ -76,7 +76,13 @@ def test_validate_returns_the_version_the_metadata_agrees_on(root):
 
 
 @pytest.mark.parametrize(
-    "heading", ["## 1.2.3", "## v1.2.3 (2026-11-30)", "## [v1.2.3](https://example.com/c)"]
+    "heading",
+    [
+        "## 1.2.3",
+        "## v1.2.3 (2026-11-30)",
+        "## [v1.2.3](https://example.com/c)",
+        "## [1.2.3] - 2026-11-30",
+    ],
 )
 def test_notes_returns_the_body_of_the_first_section(tree, heading):
     root = tree({"CHANGELOG.md": f"# Changelog\n\n{heading}\n\n{NOTES}\n\n## 1.2.2\n\nold\n"})

@@ -15,9 +15,9 @@
         {"type": "yaml", "path": "deploy/helm/narwhal/Chart.yaml", "jsonpath": "$.appVersion"}
       ],
       "changelog-sections": [
-        {"type": "feat", "section": "Features"},
-        {"type": "fix", "section": "Fixes"},
-        {"type": "perf", "section": "Performance"},
+        {"type": "feat", "section": "Added"},
+        {"type": "perf", "section": "Changed"},
+        {"type": "fix", "section": "Fixed"},
         {"type": "docs", "section": "Documentation"},
         {"type": "chore", "hidden": true},
         {"type": "ci", "hidden": true},
