@@ -32,6 +32,19 @@ def test_env_carries_the_sections_in_one_variable_that_read_returns():
     assert router_settings.read({}) == {}
 
 
+def test_env_carries_the_fit_limits_in_their_own_variable():
+    env = router_settings.env(
+        {"profiles": {"maxDecodeFitMape": "0.08"}, "serving": {"maxConnections": 5}}
+    )
+
+    assert json.loads(env[router_settings.PROFILE_ENV]) == {"max_decode_fit_mape": 0.08}
+    assert "profiles" not in json.loads(env[ENV])
+    assert router_settings.read(env) == {
+        "serving": {"max_connections": 5},
+        "profiles": {"max_decode_fit_mape": 0.08},
+    }
+
+
 def test_read_refuses_a_variable_with_a_section_the_router_lacks():
     with pytest.raises(ValueError, match=ENV):
         router_settings.read({ENV: json.dumps({"other": {}})})

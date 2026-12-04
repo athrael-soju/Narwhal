@@ -285,7 +285,10 @@ def _router_fields(fleet: Fleet, document: dict[str, Any]) -> dict[str, Any]:
             load_fleet(trial)
         except ValueError as error:
             raise InputError(
-                [f"spec.slo, spec.controller, spec.serving or spec.recovery: {error}"]
+                [
+                    "spec.slo, spec.controller, spec.serving, spec.recovery or spec.profiles: "
+                    f"{error}"
+                ]
             ) from None
     return document
 

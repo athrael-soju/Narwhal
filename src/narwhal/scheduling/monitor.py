@@ -259,11 +259,7 @@ class InstanceMonitor:
             self._missed_first_token.add(iid)
 
     def decode_stalled(self, iid: str) -> bool:
-        """Whether an engine missed a first-token deadline and still has a leg awaiting one.
-
-        Such an engine is decoding streams the router does not count, such as those another
-        router dispatched before a takeover. It recovers when one of its legs streams a token.
-        """
+        """Whether an engine missed a first-token deadline and still has a leg awaiting one."""
         inst = self.instances.get(iid)
         return (
             inst is not None
@@ -294,8 +290,9 @@ class InstanceMonitor:
             window.add(self._unpriced_gap(iid, prev, now), expected)
         elif prev is not None:
             self._handoffs[iid].add(now - prev)
-        if rid not in self._decode_started:
+        if rid not in self._decode_started and iid in self._missed_first_token:
             self._missed_first_token.discard(iid)
+            self.on_capacity_change()
         self._decode_started.add(rid)
         self._last_token[rid] = now
         req = self.instances[iid].decode.get(rid)

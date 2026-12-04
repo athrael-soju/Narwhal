@@ -52,7 +52,7 @@ The scheduler removes these engines from the candidates when others remain:
 - An engine the role controller has reserved for a role change.
 - For a decode leg, the engine that ran the prefill of the same request.
 - With engine-held roles, a pair of engines whose handoff path is stale. See [KV handoff](kv-handoff.md).
-- For a decode leg, an engine on which a decode leg produced no first token within `engine.first_token_timeout_s`, while one of its decode legs still awaits a first token. The engine takes decode legs again once one of its legs streams a token. When none of its legs awaits a first token, it takes one more leg, which tests it again. The engine is decoding work that the router does not count, such as the streams of the former primary after a takeover.
+- For a decode leg, an engine on which a decode leg produced no first token within its first-token deadline, while one of its decode legs still awaits a first token. The engine takes decode legs again once one of its legs streams its first token. When none of its legs awaits a first token, it takes one more leg, which tests it again. A missed first token can mean that the engine decodes streams the router does not count, such as those of the former primary after a takeover.
 
 A new attempt of a request never uses an engine on which an earlier attempt of that request failed.
 

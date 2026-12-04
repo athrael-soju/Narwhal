@@ -306,3 +306,24 @@ def test_a_stalled_engine_with_no_leg_awaiting_a_first_token_takes_one_more(moni
     assert monitor.decode_stalled("d1") is False
     monitor.dispatched("d1", request_for("r2", phase="decode", prefill_instance="p0"))
     assert monitor.decode_stalled("d1") is True
+
+
+def test_the_first_token_that_clears_a_stall_wakes_waiting_legs(monitor, request_for):
+    changes = []
+    monitor.on_capacity_change = lambda: changes.append(1)
+    monitor.dispatched("d1", request_for("r1", phase="decode", prefill_instance="p0"))
+    monitor.missed_first_token("d1")
+
+    monitor.output_token("d1", "r1")
+    monitor.output_token("d1", "r1")
+
+    assert changes == [1]
+
+
+def test_removing_an_engine_forgets_its_stall(monitor, request_for):
+    monitor.missed_first_token("d1")
+    monitor.remove("d1")
+    monitor.add(Instance("d1", "http://d1:8000", Role.DECODE))
+    monitor.dispatched("d1", request_for("r1", phase="decode", prefill_instance="p0"))
+
+    assert monitor.decode_stalled("d1") is False

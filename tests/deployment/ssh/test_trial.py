@@ -7,6 +7,7 @@ import re
 import httpx
 import pytest
 
+from narwhal.deployment.ssh.target import trial_run
 from narwhal.deployment.ssh.trial import (
     DEFAULTS,
     SERIES,
@@ -340,3 +341,11 @@ def test_check_series_names_the_fleet_for_a_fleet_wide_series():
     _, found = check_series(query, "f", 120, ["e1"])
 
     assert found == ["request: not shown for the fleet: the routers served requests"]
+
+
+@pytest.mark.parametrize(
+    ("fleet", "backend"),
+    [({"engine": {"backend": "trtllm"}}, "trtllm"), ({"engine": {}}, "vllm"), ({}, "vllm")],
+)
+def test_the_load_client_takes_the_backend_of_the_fleet(fleet, backend):
+    assert trial_run.fleet_backend(fleet) == backend

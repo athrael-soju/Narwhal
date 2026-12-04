@@ -443,7 +443,7 @@ def inputs(env: Mapping[str, str], trial: capacity.Snapshot | None = None) -> di
         "release": Input.value(_values(env, RELEASE), "spec.release"),
         "slo": Input.value(_values(env, (*SLO, router_settings.ENV)), source),
         "deadline_margin": Input.value(_values(env, (MARGIN,)), source),
-        "profiling": Input.value(_values(env, PROFILE), source),
+        "profiling": Input.value(_values(env, (*PROFILE, router_settings.PROFILE_ENV)), source),
         "calibration": Input.value(_values(env, CALIBRATION), source),
         "fabric_workload": Input.value(
             _values(env, [name for _, name, _ in fabric_budget.WORKLOAD]), source

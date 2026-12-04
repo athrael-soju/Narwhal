@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 ENV = "NARWHAL_FLEET_SETTINGS"
+PROFILE_ENV = "NARWHAL_PROFILE_LIMITS"
 SECTIONS = ("controller", "serving", "recovery", "profiles")
 _DECIMAL = r"^(0|[1-9][0-9]{0,6})(\.[0-9]{1,6})?$"
 
@@ -359,11 +360,18 @@ def sections(spec: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def env(spec: Mapping[str, Any]) -> dict[str, str]:
-    """Environment variable that carries the settings of a fleet spec, when any are set."""
+    """Environment variables that carry the settings of a fleet spec, when any are set.
+
+    The fit limits travel apart from the router settings, because only they rerun `profile`.
+    """
     found = sections(spec)
-    if not found:
-        return {}
-    return {ENV: json.dumps(found, sort_keys=True, separators=(",", ":"))}
+    limits = found.pop("profiles", None)
+    variables = {}
+    if found:
+        variables[ENV] = json.dumps(found, sort_keys=True, separators=(",", ":"))
+    if limits:
+        variables[PROFILE_ENV] = json.dumps(limits, sort_keys=True, separators=(",", ":"))
+    return variables
 
 
 def merge(fleet: dict[str, Any], settings: Mapping[str, Any]) -> None:
@@ -382,11 +390,13 @@ def merge(fleet: dict[str, Any], settings: Mapping[str, Any]) -> None:
 def read(env: Mapping[str, str]) -> dict[str, Any]:
     """Settings carried by the stage environment."""
     text = env.get(ENV)
-    if not text:
-        return {}
-    found = json.loads(text)
+    found = json.loads(text) if text else {}
     if not isinstance(found, dict) or set(found) - set(SECTIONS):
         raise ValueError(f"{ENV} must hold the sections {', '.join(SECTIONS)}")
+    if limits := env.get(PROFILE_ENV):
+        found["profiles"] = json.loads(limits)
+        if not isinstance(found["profiles"], dict):
+            raise ValueError(f"{PROFILE_ENV} must hold an object")
     return found
 
 

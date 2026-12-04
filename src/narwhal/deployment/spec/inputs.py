@@ -201,7 +201,7 @@ def _claimed() -> dict[str, tuple[str, ...]]:
     facts: list[tuple[str, Sequence[str]]] = [
         ("slo", (*SLO, router_settings.ENV)),
         ("deadline_margin", (MARGIN,)),
-        ("profiling", PROFILE),
+        ("profiling", (*PROFILE, router_settings.PROFILE_ENV)),
         ("calibration", CALIBRATION),
         ("release", RELEASE),
         ("router", ROUTER_INPUTS),

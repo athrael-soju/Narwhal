@@ -67,7 +67,7 @@ The default limit applies to each command a stage runs, on a host or on the work
 | `host_images` | live | Release image removed from a host | The image ID of each release image the host runs. | `images` for that host |
 | `slo` | input | SLO targets, router overhead, or the router's controller, serving and recovery settings | `slo.ttft_s`, `slo.tpot_s`, `slo.router_overhead_s`, and the `controller`, `serving` and `recovery` sections the fleet file sets. | `fleet-limits`, `preflight`, `router-start` and `trial` |
 | `deadline_margin` | input | First-token deadline margin | The margin above the calibrated first-token candidate. | `fleet-limits`, `preflight`, `router-start` and `trial` |
-| `profiling` | input | Profiling sweep or warmup | The prefill and decode sweep lengths, the decode concurrency and the warmup requests. | `profile`, `fleet-limits`, `preflight`, `router-start` and `trial` |
+| `profiling` | input | Profiling sweep, warmup or fit limits | The prefill and decode sweep lengths, the decode concurrency, the warmup requests and the `profiles` fit limits. | `profile`, `fleet-limits`, `preflight`, `router-start` and `trial` |
 | `calibration` | input | First-token calibration inputs | The input tokens, samples and observation timeout. | `calibrate`, `fleet-limits`, `preflight`, `router-start` and `trial` |
 | `fabric_workload` | input | Fabric budget workload | The prompt tokens, handoffs per second, burst, transfer budget and headroom. | `transfer-measure` when the prompt tokens change; `fabric-budget` and `fabric-edge` |
 | `fabric_test` | input | Fabric test settings | The test port, and each engine's RDMA GID index and RoCE mode. | `fabric-edge` |
@@ -127,7 +127,7 @@ The fleet controller runs these stages for each NarwhalFleet. A stage has no tim
 | `control_credential` | input | Router control token Secret, or the token in it | `controlTokenSecret`, and an HMAC of the token under the fleet's salt from a key-check Job, never the token itself. | `router-start` |
 | `slo` | input | SLO targets, router overhead, or the router's controller, serving and recovery settings | `slo.ttft_s`, `slo.tpot_s`, `slo.router_overhead_s`, and the `controller`, `serving` and `recovery` sections the fleet file sets. | `fleet-limits`, `preflight` and `router-start` |
 | `deadline_margin` | input | First-token deadline margin | The margin above the calibrated first-token candidate. | `fleet-limits`, `preflight` and `router-start` |
-| `profiling` | input | Profiling sweep or warmup | The prefill and decode sweep lengths, the decode concurrency and the warmup requests. | `profile`, `fleet-limits`, `preflight` and `router-start` |
+| `profiling` | input | Profiling sweep, warmup or fit limits | The prefill and decode sweep lengths, the decode concurrency, the warmup requests and the `profiles` fit limits. | `profile`, `fleet-limits`, `preflight` and `router-start` |
 | `calibration` | input | First-token calibration inputs | The input tokens, samples and observation timeout. | `calibrate`, `fleet-limits`, `preflight` and `router-start` |
 | `fabric_workload` | input | Fabric budget workload | The prompt tokens, handoffs per second, burst, transfer budget and headroom. | `transfer-measure` when the prompt tokens change; `fabric-budget` and `fabric-edge` |
 | `fabric_test` | input | Fabric test settings | The test port, and each engine's RDMA GID index and RoCE mode. | `fabric-edge` |

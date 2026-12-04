@@ -50,6 +50,11 @@ def _load_client(argv: Sequence[str], log: Path, limit: float, env: Mapping[str,
     ).returncode
 
 
+def fleet_backend(fleet: Mapping[str, Any]) -> str:
+    """Engine backend of a fleet file, which the load client shapes its requests for."""
+    return str((fleet.get("engine") or {}).get("backend", DEFAULT_BACKEND))
+
+
 def _reachable(address: str | None) -> str:
     if address in (None, "", "0.0.0.0"):
         return "127.0.0.1"
@@ -208,7 +213,7 @@ class TrialRun:
             "--timeout",
             f"{definition.timeout_s:g}",
             "--backend",
-            str((fleet.get("engine") or {}).get("backend", DEFAULT_BACKEND)),
+            fleet_backend(fleet),
         ]
         prepared = _load_client(
             [
