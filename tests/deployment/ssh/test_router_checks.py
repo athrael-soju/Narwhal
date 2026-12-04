@@ -85,3 +85,73 @@ def test_the_overhead_measurement_loads_the_control_token(context):
 
     [script] = deployment.shell.scripts
     assert ROUTER_ENV in script
+
+
+class Units:
+    """Fake container supervisor of the standby host."""
+
+    def __init__(self) -> None:
+        self.discarded: list[str] = []
+
+    def discard(self, name: str) -> bool:
+        """Record a discarded container."""
+        self.discarded.append(name)
+        return True
+
+
+class PairDeployment(Deployment):
+    """Fake SSH deployment with a standby router host."""
+
+    def __init__(self, directory: Path) -> None:
+        super().__init__()
+        self.directory = directory
+        self.units = Units()
+        self.supervised = SimpleNamespace(supervisor=lambda *_: self.units)
+
+    def owner(self, role: str) -> SimpleNamespace:
+        """Host of the standby router."""
+        return SimpleNamespace(id="host-b")
+
+
+def standby_context(tmp_path: Path, before: dict[str, Any]) -> SimpleNamespace:
+    """Stage context whose standby router ran with the given state in an earlier run."""
+    (tmp_path / "earlier").mkdir()
+    (tmp_path / "earlier" / "router.json").write_text(json.dumps(before))
+    record = {"directory": "earlier", "processes": []}
+    return SimpleNamespace(stage="router-start", run_id="run", sibling=lambda _: record)
+
+
+@pytest.mark.parametrize(
+    "before",
+    [
+        {"fleet_sha256": "old", "engines": {"n1": "a"}},
+        {"fleet_sha256": "new", "engines": {"n1": "replaced"}},
+    ],
+)
+def test_the_primary_stops_a_standby_router_that_serves_an_earlier_fleet(tmp_path, before):
+    deployment = PairDeployment(tmp_path)
+    state = {"fleet_sha256": "new", "engines": {"n1": "a"}}
+
+    stopped = Routers(deployment)._stop_outdated_standby(  # type: ignore[arg-type]
+        standby_context(tmp_path, before),  # type: ignore[arg-type]
+        Shell(),  # type: ignore[arg-type]
+        state,
+    )
+
+    assert stopped is not None
+    assert stopped.id == "host-b"
+    assert deployment.units.discarded == ["router"]
+
+
+def test_the_primary_keeps_a_standby_router_that_serves_the_fleet_of_the_run(tmp_path):
+    deployment = PairDeployment(tmp_path)
+    state = {"fleet_sha256": "new", "engines": {"n1": "a"}}
+
+    stopped = Routers(deployment)._stop_outdated_standby(  # type: ignore[arg-type]
+        standby_context(tmp_path, dict(state)),  # type: ignore[arg-type]
+        Shell(),  # type: ignore[arg-type]
+        state,
+    )
+
+    assert stopped is None
+    assert deployment.units.discarded == []
