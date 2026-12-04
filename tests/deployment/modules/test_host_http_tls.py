@@ -69,6 +69,7 @@ def served(tmp_path: Path) -> Iterator[tuple[str, Path]]:
     alone, combined = certificate(tmp_path, "served")
     server = http.server.HTTPServer(("127.0.0.1", 0), Ready)
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
     context.load_cert_chain(combined)
     server.socket = context.wrap_socket(server.socket, server_side=True)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
