@@ -1526,8 +1526,8 @@ def router_ready(cluster: Cluster, pod: str) -> int:
 
 CONTROL_PROBE = """
 import json, os, sys, urllib.error, urllib.request
-def post(url, headers):
-    request = urllib.request.Request(url, b"{}", {"content-type": "application/json", **headers})
+def post(url, headers, data=b"{}"):
+    request = urllib.request.Request(url, data, {"content-type": "application/json", **headers})
     try:
         return urllib.request.urlopen(request, timeout=5).status
     except urllib.error.HTTPError as exc:
@@ -1538,18 +1538,19 @@ own = f"http://{os.environ['NARWHAL_POD_IP']}:8000/narwhal/engines"
 peer, balancer = sys.argv[1], sys.argv[2]
 wrong = {"Authorization": "Bearer " + "0" * 64}
 print(json.dumps({"own": post(own, {}), "own_wrong_token": post(own, wrong),
-                  "peer": post(peer, {}), "haproxy": post(balancer, {})}))
+                  "own_read": post(own, {}, None), "peer": post(peer, {}),
+                  "haproxy": post(balancer, {})}))
 """
 
 
 def control_routes(cluster: Cluster, summary: Summary) -> None:
-    """Check that the routers refuse a control request with no token and HAProxy hides the route."""
+    """Check that the routers refuse a request with no token and HAProxy hides the route."""
     domain = f"{objects.ROUTER_SERVICE}.{NAMESPACE}.svc.cluster.local"
     balancer = (
         f"http://{objects.HAPROXY}.{NAMESPACE}.svc.cluster.local:{objects.HAPROXY_PORT}"
         "/narwhal/engines"
     )
-    expected = {"own": 401, "own_wrong_token": 401, "peer": 401, "haproxy": 404}
+    expected = {"own": 401, "own_wrong_token": 401, "own_read": 401, "peer": 401, "haproxy": 404}
     found = {}
     for pod in objects.ROUTER_PODS:
         [peer] = [other for other in objects.ROUTER_PODS if other != pod]
@@ -1568,8 +1569,8 @@ def control_routes(cluster: Cluster, summary: Summary) -> None:
         )
         found[pod] = json.loads(output.strip().splitlines()[-1])
         if found[pod] != expected:
-            raise Failure(f"POST /narwhal/engines from {pod} answered {found[pod]}, not {expected}")
-    summary.passed("control-routes-need-token", route="POST /narwhal/engines", statuses=found)
+            raise Failure(f"/narwhal/engines from {pod} answered {found[pod]}, not {expected}")
+    summary.passed("control-routes-need-token", route="/narwhal/engines", statuses=found)
 
 
 def router_ephemeral(cluster: Cluster, summary: Summary) -> None:

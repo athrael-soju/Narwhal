@@ -13,6 +13,7 @@ from narwhal import command
 from narwhal.diagnostics.bundle import SNAPSHOTS, collect
 
 ROUTER = "http://router:8000"
+TOKEN = "ab" * 32
 
 
 def router(answers: dict[str, object] | None = None, seen: list | None = None):
@@ -47,12 +48,13 @@ async def test_collect_saves_every_snapshot_privately_and_reports_success(tmp_pa
     seen: list[httpx.Request] = []
     out = tmp_path / "bundle"
 
-    manifest = await collect(ROUTER, out, transport=router(seen=seen))
+    manifest = await collect(ROUTER, out, transport=router(seen=seen), token=TOKEN)
 
     assert manifest["status"] == "success"
     assert manifest["schema"] == "narwhal.diagnostic-bundle"
     assert [request.url.path for request in seen] == [path for _, path in SNAPSHOTS]
     assert all(request.headers["x-narwhal-diagnostic"] == "true" for request in seen)
+    assert all(request.headers["authorization"] == f"Bearer {TOKEN}" for request in seen)
     assert stat.S_IMODE(out.stat().st_mode) == 0o700
     for row in manifest["sources"]:
         data = (out / row["file"]).read_bytes()
@@ -367,7 +369,8 @@ async def test_every_source_times_out_once_the_overall_budget_is_spent(tmp_path,
     assert len(manifest["sources"]) == 1 + len(SNAPSHOTS)
 
 
-def test_the_json_result_reports_a_partial_bundle_as_degraded(tmp_path, clock, capsys):
+def test_the_json_result_reports_a_partial_bundle_as_degraded(tmp_path, clock, monkeypatch, capsys):
+    monkeypatch.setenv("NARWHAL_ROUTER_TOKEN", TOKEN)
     clock.step = 10.0
     out = tmp_path / "b"
 
@@ -390,8 +393,9 @@ def test_the_json_result_reports_a_partial_bundle_as_degraded(tmp_path, clock, c
     ],
 )
 def test_the_command_exits_2_for_bad_arguments_or_an_existing_bundle(
-    tmp_path, capsys, router_url, existing, cause
+    tmp_path, monkeypatch, capsys, router_url, existing, cause
 ):
+    monkeypatch.setenv("NARWHAL_ROUTER_TOKEN", TOKEN)
     out = tmp_path / "b"
     if existing:
         out.mkdir()
@@ -400,3 +404,15 @@ def test_the_command_exits_2_for_bad_arguments_or_an_existing_bundle(
 
     assert status == 2
     assert cause in capsys.readouterr().err
+
+
+def test_the_command_exits_2_without_the_control_token(tmp_path, monkeypatch, capsys):
+    monkeypatch.delenv("NARWHAL_ROUTER_TOKEN", raising=False)
+
+    status = command.main(
+        ["diagnostics", "collect", "--router", ROUTER, "--out", str(tmp_path / "b")]
+    )
+
+    assert status == 2
+    assert "NARWHAL_ROUTER_TOKEN" in capsys.readouterr().err
+    assert not (tmp_path / "b").exists()

@@ -1,0 +1,87 @@
+"""Tests for the router checks that the router-start stage runs on SSH hosts."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+
+from narwhal.deployment.ssh.target.routers import Routers
+
+ROUTER_ENV = ". ./runs/deployment/.env.router"
+
+
+class Shell:
+    """Fake host shell that records each script."""
+
+    def __init__(self) -> None:
+        self.scripts: list[str] = []
+
+    def run(self, host: Any, stage: str, operation: str, script: str) -> str:
+        """Record a script and return no output."""
+        self.scripts.append(script)
+        return ""
+
+
+class Deployment:
+    """Fake SSH deployment with one router host."""
+
+    def __init__(self) -> None:
+        self.shell = Shell()
+
+    def image_ssh(self, context: Any, env: Any = None) -> Shell:
+        """Shell of the host image."""
+        return self.shell
+
+    def router_role(self, identifier: str) -> str:
+        """Router role of the host."""
+        return "router"
+
+    def announce(self, message: str) -> None:
+        """Drop a progress message."""
+
+
+@pytest.fixture
+def context(tmp_path: Path) -> SimpleNamespace:
+    """Stage context whose fleet-limits output holds the fleet file."""
+    (tmp_path / "fleet-limits").mkdir()
+    (tmp_path / "fleet-limits" / "fleet.json").write_text(json.dumps({"model": "m"}))
+    return SimpleNamespace(
+        stage="router-start", directory=tmp_path, outputs=lambda name: tmp_path / name
+    )
+
+
+@pytest.mark.parametrize(("serving", "sourced"), [(False, True), (True, False)])
+def test_router_responses_load_the_control_token_only_for_the_fleet_reads(
+    context, serving, sourced
+):
+    deployment = Deployment()
+
+    Routers(deployment).router_responses(  # type: ignore[arg-type]
+        context, SimpleNamespace(id="host-a"), {}, "/work", "http://r:8000", False, serving=serving
+    )
+
+    [script] = deployment.shell.scripts
+    assert (ROUTER_ENV in script) is sourced
+
+
+def test_the_overhead_measurement_loads_the_control_token(context):
+    deployment = Deployment()
+    (context.directory / "overhead.json").write_text(
+        json.dumps({"problem": None, "overhead_seconds": 0.001, "rounds": []})
+    )
+
+    Routers(deployment)._overhead(  # type: ignore[arg-type]
+        context,
+        SimpleNamespace(id="host-a"),
+        {},
+        "/work",
+        "http://r:8000",
+        SimpleNamespace(router_overhead_s=0.1),
+    )
+
+    [script] = deployment.shell.scripts
+    assert ROUTER_ENV in script

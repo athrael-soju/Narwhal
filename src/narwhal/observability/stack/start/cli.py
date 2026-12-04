@@ -22,6 +22,7 @@ from narwhal.observability.stack.make_targets import (
     load_contract,
     router_urls,
 )
+from narwhal.runtime.control_token import read_token
 
 from .listeners import check_listeners
 from .readiness import DEFAULT_READY_TIMEOUT_S, HttpGet, http_get, wait_collection, wait_ready
@@ -41,18 +42,19 @@ def start(
     *,
     get: HttpGet = http_get,
     timeout_s: float = DEFAULT_READY_TIMEOUT_S,
-    target_writer: Callable[[TargetContract, str | None], None] = stage_artifacts,
+    target_writer: Callable[[TargetContract, str | None, str], None] = stage_artifacts,
 ) -> dict[str, Container]:
     """Start the stack, wait for its services and its target collection, and report each service."""
     services = configured_services(env)
     tools = tool_target(env)
+    token = read_token(env)
     stack.retire_others()
     check_listeners(services, stack)
-    target_writer(contract, tools)
+    target_writer(contract, tools, token)
     stack.up()
     launched = wait_ready(services, stack, get=get, timeout_s=timeout_s)
     prometheus = next(service for service in services if service.name == "prometheus")
-    for warning in wait_collection(prometheus, contract, get=get, timeout_s=timeout_s):
+    for warning in wait_collection(prometheus, contract, token, get=get, timeout_s=timeout_s):
         print(f"warning: {warning}", file=sys.stderr)
     for service in services:
         container = launched[service.name]

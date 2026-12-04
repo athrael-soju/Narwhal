@@ -136,6 +136,13 @@ spec:
                   items:
                     - key: {{ include "narwhal.fleet.sidecarTargetsKey" $root }}
                       path: targets/sidecars.json
+              {{- /* The fleet's Secret, which exists once the controller or the operator creates it. */}}
+              - secret:
+                  name: {{ .controlTokenSecret.name }}
+                  optional: true
+                  items:
+                    - key: {{ .controlTokenSecret.key }}
+                      path: router-token
         - name: data
           {{- if .prometheus.storage }}
           persistentVolumeClaim:

@@ -22,7 +22,7 @@ import httpx
 from .. import command_results as results
 from ..cli_support import documentation, failure, positive_seconds
 from ..deployment.kubernetes.fleet import MAX_DEADLINE_SECONDS
-from ..runtime.control_token import ROUTER_TOKEN_ENV, headers, read_token, token_problem
+from ..runtime.control_token import ROUTER_TOKEN_ENV, headers, read_token
 from . import actions, record
 from .routers import NoController, RouterClient
 from .watch import READ_SECONDS, Reader
@@ -367,6 +367,14 @@ def forwarded(env: Mapping[str, str], logs: Path) -> Iterator[Reach]:
         yield Reach(sockets, held)
 
 
+def _token(args: argparse.Namespace, loaded: Mapping[str, str]) -> str:
+    """Control token from the fleet's secrets file, or else from the environment."""
+    token = loaded.get(ROUTER_TOKEN_ENV) if args.fleet is not None else None
+    if token is None:
+        token = os.environ.get(ROUTER_TOKEN_ENV, "")
+    return read_token({ROUTER_TOKEN_ENV: token})
+
+
 async def _perform(
     args: argparse.Namespace,
     urls: Sequence[str],
@@ -378,7 +386,7 @@ async def _perform(
 ) -> dict[str, Any]:
     """Run the action through a router client."""
     async with RouterClient(
-        urls, timeout_s=timeout, headers=headers(token) if token else None, sockets=sockets
+        urls, timeout_s=timeout, headers=headers(token), sockets=sockets
     ) as client:
         return await actions.perform(
             args.action,
@@ -398,11 +406,7 @@ def _ssh(args: argparse.Namespace, timeout: float) -> dict[str, Any]:
     from ..deployment.spec import fleet_spec
 
     loaded = _loaded(args)
-    token = loaded.get(ROUTER_TOKEN_ENV) if args.fleet is not None else None
-    if token is None:
-        token = os.environ.get(ROUTER_TOKEN_ENV, "")
-    if args.action != "status" or not token_problem(token):
-        token = read_token({ROUTER_TOKEN_ENV: token})
+    token = _token(args, loaded)
     urls = _urls(args, loaded)
     directory = None if args.run is None else args.run.resolve()
     engines = None if directory is None else run_engines(directory)
@@ -478,6 +482,7 @@ def _follow(args: argparse.Namespace, once: bool) -> dict[str, Any]:
     from ..dev import watch
 
     loaded = _loaded(args)
+    token = _token(args, loaded)
     urls = _urls(args, loaded)
     directory = None if args.run is None else args.run.resolve()
     with contextlib.ExitStack() as stack:
@@ -487,7 +492,7 @@ def _follow(args: argparse.Namespace, once: bool) -> dict[str, Any]:
             env = {**fleet_spec.workstation(os.environ), **loaded}
             reach = stack.enter_context(forwarded(env, _logs(directory)))
             sockets, check = reach.sockets, reach.check
-        client = RouterClient(urls, timeout_s=READ_SECONDS, sockets=sockets)
+        client = RouterClient(urls, timeout_s=READ_SECONDS, headers=headers(token), sockets=sockets)
         reader = stack.enter_context(Reader(client, check=check))
         context = watch.Context(
             instance=directory or args.fleet,

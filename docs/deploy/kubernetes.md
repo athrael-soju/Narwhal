@@ -224,7 +224,7 @@ Ask the serving router whether it is ready in a second terminal:
 curl -fsS http://127.0.0.1:18000/ready
 ```
 
-HAProxy forwards `POST /v1/completions`, `POST /v1/chat/completions`, `GET /v1/models`, `GET /health`, `GET /ready` and `GET /narwhal/targets` to the serving router, and returns HTTP 404 for every other request. For the request bodies, see [Completion routes](../reference/http-api/completions.md).
+HAProxy forwards `POST /v1/completions`, `POST /v1/chat/completions`, `GET /v1/models`, `GET /health`, `GET /ready` and `GET /narwhal/targets` to the serving router, and returns HTTP 404 for every other request. `GET /narwhal/targets` needs the control token, which the fleet's Prometheus sends. For the request bodies, see [Completion routes](../reference/http-api/completions.md).
 
 ## Remove the fleet
 

@@ -108,7 +108,7 @@ narwhal deploy init \
   --router-pair
 ```
 
-`init` assigns the routers port 8000 and HAProxy port 8080, and the witness listens on port 8470. HAProxy forwards the completion routes, `/v1/models`, `/health`, `/ready` and `/narwhal/targets` to a router that passes its health checks, and returns HTTP 404 for every other request.
+`init` assigns the routers port 8000 and HAProxy port 8080, and the witness listens on port 8470. HAProxy forwards the completion routes, `/v1/models`, `/health`, `/ready` and `/narwhal/targets` to a router that passes its health checks, and returns HTTP 404 for every other request. `/narwhal/targets` needs the control token, which the monitoring stack's Prometheus sends.
 
 A comment above `spec.ssh.standby` lists the host losses the fleet keeps serving through. To move a role, set the `host` of its section to another name from `spec.ssh.hosts`. `plan` prints the same survival note for the layout as edited. For how the pair elects its primary, see [Router lease and failover](../concepts/router-failover.md).
 

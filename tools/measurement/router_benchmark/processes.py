@@ -30,6 +30,7 @@ def child_env(pythonpath: str | None) -> dict[str, str]:
 
 
 ROUTER_TOKEN = secrets.token_hex(32)
+ROUTER_HEADERS = {"Authorization": f"Bearer {ROUTER_TOKEN}"}
 
 
 def router_env(pythonpath: str | None) -> dict[str, str]:

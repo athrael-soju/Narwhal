@@ -51,7 +51,10 @@ def test_json_format_reports_a_missing_subcommand_as_invalid_arguments(capsys):
     ],
     ids=["diagnostics", "deploy", "fleet", "dev"],
 )
-def test_each_subcommand_runs_in_the_package_that_owns_it(tmp_path, capsys, argv, named):
+def test_each_subcommand_runs_in_the_package_that_owns_it(
+    tmp_path, monkeypatch, capsys, argv, named
+):
+    monkeypatch.setenv("NARWHAL_ROUTER_TOKEN", "ab" * 32)
     status = command.main([part.replace("{tmp}", str(tmp_path)) for part in argv])
 
     assert status == 2

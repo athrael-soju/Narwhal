@@ -601,6 +601,27 @@
           "pattern": "^(|https?://[^\\s/@?#]+:[0-9]+(/[^\\s?#]*)?)$",
           "description": "Alertmanager that Prometheus sends alerts to; without one, alerts show only on the Prometheus alerts page"
         },
+        "controlTokenSecret": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "name",
+            "key"
+          ],
+          "properties": {
+            "name": {
+              "type": "string",
+              "description": "Name of the Secret",
+              "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$"
+            },
+            "key": {
+              "type": "string",
+              "description": "Key of the Secret that holds the control token",
+              "pattern": "^[-._a-zA-Z0-9]+$"
+            }
+          },
+          "description": "The Secret with the fleet's control token, which Prometheus sends to the routers: spec.controlTokenSecret of the NarwhalFleet, or narwhal-router-token, key token, which the controller generates"
+        },
         "serviceMonitors": {
           "type": "object",
           "additionalProperties": false,

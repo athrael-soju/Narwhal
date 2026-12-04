@@ -24,6 +24,7 @@ from .files import publish_text, write_private
 from .fleet import write_fleet
 from .processes import (
     ROOT,
+    ROUTER_HEADERS,
     child_env,
     clients_ready,
     free_port,
@@ -326,8 +327,11 @@ class ScaleRun:
         rows = []
         for base, process in zip(self.bases, self.routers, strict=True):
             cpu_s = proc_seconds(process.pid)
-            metrics = metric_values((await http.get(base + "/metrics")).text)
-            admission = (await http.get(base + "/narwhal/state")).json()["admission"]
+            metrics = metric_values(
+                (await http.get(base + "/metrics", headers=ROUTER_HEADERS)).text
+            )
+            state = await http.get(base + "/narwhal/state", headers=ROUTER_HEADERS)
+            admission = state.json()["admission"]
             rows.append(
                 {
                     "cpu_s": cpu_s,
@@ -340,7 +344,9 @@ class ScaleRun:
 
     async def sample(self, http: httpx.AsyncClient) -> dict:
         """Role pools and residents of each router with the active requests of each engine."""
-        states = await asyncio.gather(*(http.get(base + "/narwhal/state") for base in self.bases))
+        states = await asyncio.gather(
+            *(http.get(base + "/narwhal/state", headers=ROUTER_HEADERS) for base in self.bases)
+        )
         engines = await asyncio.gather(
             *(http.get(line["url"] + "/metrics") for line in self.engines_run.engines)
         )
@@ -394,7 +400,7 @@ class ScaleRun:
             start_at + args.duration + ramp + args.timeout + 30.0
         )
         for base in self.bases:
-            await trial.poll_drain(http, base, args.drain_timeout)
+            await trial.poll_drain(http, base, args.drain_timeout, headers=ROUTER_HEADERS)
         drained = await self.router_edge(http)
         rows = [
             json.loads(line)

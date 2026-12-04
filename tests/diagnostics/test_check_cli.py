@@ -125,3 +125,16 @@ def test_evidence_out_over_an_existing_file_exits_2(fleet, contract, write_fleet
 
     assert status == 2
     assert "already exists" in capsys.readouterr().err
+
+
+def test_a_calibration_with_a_router_url_needs_the_control_token(
+    write_fleet, fleet, tmp_path, monkeypatch, capsys
+):
+    monkeypatch.delenv("NARWHAL_ROUTER_TOKEN", raising=False)
+    path = write_fleet(fleet)
+    argv = [*CALIBRATE.replace("f.json", str(path)).split(), "--router-url", "http://router:9000"]
+
+    status = main([*argv, "--calibration-out", str(tmp_path / "c.json")])
+
+    assert status == 2
+    assert "NARWHAL_ROUTER_TOKEN" in capsys.readouterr().err

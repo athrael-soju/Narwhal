@@ -11,7 +11,8 @@ The Narwhal commands and processes read the environment variables listed here. M
 | Variable | Read by | Default | Meaning |
 | --- | --- | --- | --- |
 | `NARWHAL_ROUTER_TOKEN` | `narwhal-serve`, `narwhal-witness` | None. Required | Router control token: at least 64 hexadecimal digits or 43 base64url characters. |
-| `NARWHAL_ROUTER_TOKEN` | `narwhal fleet` on SSH hosts | None | Control token for the request, when no fleet file sets one. `status` runs without a valid token, and every other action requires one. |
+| `NARWHAL_ROUTER_TOKEN` | `narwhal fleet` on SSH hosts | None | Control token for the request, when no fleet file sets one. Every action requires one. |
+| `NARWHAL_ROUTER_TOKEN` | `narwhal diagnostics collect`, the monitoring stack command, and `narwhal-check` and `narwhal-profile` with `--router-url` | None. Required | Control token that the command sends to the router's read routes. The monitoring stack command stages it for Prometheus. |
 | `NARWHAL_ROUTER_TOKEN` | `narwhal deploy --target local` | A token the command writes to `router-token` in the run directory | Control token of the local router. |
 | `NARWHAL_ENGINE_API_KEY` | `narwhal deploy --target local` | Unset | Engine API key of a local fleet whose fleet file sets no key variable. |
 | `NARWHAL_TOOL_METRICS_URL` | `narwhal-check`, `narwhal-profile` | Unset: no listener | Default of `--metrics-url`, as `http://host:port`. The monitoring stack command reads the same variable for its scrape target. |

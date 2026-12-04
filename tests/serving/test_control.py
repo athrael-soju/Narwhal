@@ -26,10 +26,10 @@ JOIN = {"iid": "d1", "url": "http://d1:8000", "attestation_url": "http://d1:8010
 
 @pytest.mark.parametrize(("method", "path"), CONTROL_ROUTES)
 @pytest.mark.parametrize("token", [None, "cd" * 32], ids=["no-token", "wrong-token"])
-async def test_a_control_request_without_the_token_answers_401(client, method, path, token):
+async def test_a_control_request_without_the_token_answers_401(anonymous, method, path, token):
     headers = {} if token is None else {"Authorization": f"Bearer {token}"}
 
-    response = await client.request(method, path, headers=headers, json={})
+    response = await anonymous.request(method, path, headers=headers, json={})
 
     assert response.status_code == 401
     assert response.headers["www-authenticate"] == "Bearer"

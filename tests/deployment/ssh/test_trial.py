@@ -166,11 +166,16 @@ def test_domain_problems_refuse_an_empty_profile_store():
     assert domain_problems(load_definition(), []) == ["the profile store holds no profiles"]
 
 
+TOKEN = "ab" * 32
+
+
 def router(state, metrics="narwhal_served_total 1\n", after=None):
     """Client of a fake router that returns the given state, metrics and second state."""
     reads = iter([state, after if after is not None else state])
 
     def handle(request):
+        if request.headers.get("authorization") != f"Bearer {TOKEN}":
+            return httpx.Response(401)
         if request.url.path == "/metrics":
             return httpx.Response(200, text=metrics) if metrics else httpx.Response(503)
         found = next(reads)
@@ -183,7 +188,7 @@ def test_router_sample_reads_the_state_metrics_and_lease_again():
     state = {"journal_run": "r1", "ha": {"role": "active", "epoch": 3, "holder": "node-1"}}
 
     with router(state) as client:
-        item = router_sample(client, "http://router")
+        item = router_sample(client, "http://router", TOKEN)
 
     assert item["state"] == state
     assert item["router_metrics"] == "narwhal_served_total 1\n"
@@ -193,7 +198,7 @@ def test_router_sample_reads_the_state_metrics_and_lease_again():
 
 def test_router_sample_records_each_read_that_failed():
     with router({"journal_run": "r1"}, metrics="", after={}) as client:
-        item = router_sample(client, "http://router")
+        item = router_sample(client, "http://router", TOKEN)
 
     assert set(item["errors"]) == {"router_metrics", "state_after"}
     assert item["journal_run_after"] is None

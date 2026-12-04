@@ -237,3 +237,25 @@ def test_run_refuses_an_interval_that_is_not_positive(tmp_path, interval):
 def test_run_refuses_a_fleet_that_is_not_launched(launched):
     with pytest.raises(ValueError, match="this one is stopped"):
         watch.run(launched(phase="stopped"))
+
+
+def test_the_fetch_of_a_local_fleet_sends_the_token_of_its_run_directory(
+    launched, state, monkeypatch
+):
+    root = launched()
+    (root / "router-token").write_text("ab" * 32 + "\n")
+    sent = []
+
+    def handle(request):
+        sent.append(request.headers.get("authorization"))
+        if request.url.path == "/metrics":
+            return httpx.Response(200, text=metrics())
+        return httpx.Response(200, json=state)
+
+    client = httpx.Client
+    transport = httpx.MockTransport(handle)
+    monkeypatch.setattr(httpx, "Client", lambda **options: client(transport=transport, **options))
+
+    watch.local_fetch(root)("http://r")
+
+    assert sent == ["Bearer " + "ab" * 32] * 2

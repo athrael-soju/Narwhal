@@ -15,9 +15,10 @@ from .conftest import HOLDER, STANDBY, TOKEN
 DRAIN = "/narwhal/lifecycle/drain"
 
 
-def test_status_prints_the_routers_the_members_and_the_lease_without_a_token(
-    narwhal_fleet, fleet, capsys
+def test_status_prints_the_routers_the_members_and_the_lease(
+    narwhal_fleet, fleet, monkeypatch, capsys
 ):
+    monkeypatch.setenv("NARWHAL_ROUTER_TOKEN", TOKEN)
     fleet.state["ejected"].append("d0")
 
     status = narwhal_fleet("status")
@@ -91,22 +92,25 @@ def test_a_drain_carries_the_control_token_and_reports_a_refusal_on_stderr(
     assert "engine_contract incomplete" in err
 
 
-def test_an_action_without_a_control_token_is_invalid_input(narwhal_fleet, fleet, capsys):
-    status = narwhal_fleet("drain", "d0")
+@pytest.mark.parametrize("argv", [["drain", "d0"], ["status"], ["watch", "--once"]])
+def test_an_action_without_a_control_token_is_invalid_input(narwhal_fleet, fleet, capsys, argv):
+    status = narwhal_fleet(*argv)
 
     assert status == 2
     assert "NARWHAL_ROUTER_TOKEN" in capsys.readouterr().err
     assert fleet.sent == []
 
 
-def test_watch_once_prints_a_frame_from_the_lease_holder(narwhal_fleet, capsys):
+def test_watch_once_prints_a_frame_from_the_lease_holder(narwhal_fleet, monkeypatch, capsys):
+    monkeypatch.setenv("NARWHAL_ROUTER_TOKEN", TOKEN)
     status = narwhal_fleet("watch", "--once", "--interval", "0.001")
 
     assert status == 0
     assert HOLDER in capsys.readouterr().out
 
 
-def test_watch_without_a_router_that_answers_exits_4(narwhal_fleet, fleet, capsys):
+def test_watch_without_a_router_that_answers_exits_4(narwhal_fleet, fleet, monkeypatch, capsys):
+    monkeypatch.setenv("NARWHAL_ROUTER_TOKEN", TOKEN)
     fleet.down.update(fleet.urls)
 
     status = narwhal_fleet("watch", "--once", "--format", "json")

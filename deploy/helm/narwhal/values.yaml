@@ -101,6 +101,12 @@ monitoring:
   # The Alertmanager of the chart's Prometheus, such as http://alertmanager.monitoring:9093. The
   # chart refuses it with serviceMonitors.
   alertmanagerUrl: ""
+  # The Secret with the fleet's control token, which Prometheus sends to the routers' /metrics and
+  # /narwhal/targets: spec.controlTokenSecret of the NarwhalFleet, or the Secret the controller
+  # generates.
+  controlTokenSecret:
+    name: narwhal-router-token
+    key: token
   # Leave Prometheus to the cluster's Prometheus Operator: the chart renders ServiceMonitor,
   # PodMonitor, ScrapeConfig and PrometheusRule objects. Needs dashboardConfigMap.
   serviceMonitors:

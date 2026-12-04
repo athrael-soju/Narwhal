@@ -142,6 +142,9 @@ A non-empty `gateway.mode` renders an HTTPRoute. With `inferencePool`, it also r
 | `monitoring.grafana.anonymous` | `false` | `true` or `false` | Let anyone who reaches Grafana view the dashboards without signing in. |
 | `monitoring.fleet` | `""` | Empty, or a fleet name of 1 to 63 characters | The fleet label of every series Prometheus scrapes; empty for the release name. |
 | `monitoring.alertmanagerUrl` | `""` | Empty, or `http(s)://HOST:PORT[/PATH]` | Alertmanager that Prometheus sends alerts to; without one, alerts show only on the Prometheus alerts page. |
+| `monitoring.controlTokenSecret` | | Object | The Secret with the fleet's control token, which Prometheus sends to the routers: `spec.controlTokenSecret` of the NarwhalFleet, or narwhal-router-token, key token, which the controller generates. |
+| `monitoring.controlTokenSecret.name` | `"narwhal-router-token"` | DNS subdomain name | Name of the Secret. Required. |
+| `monitoring.controlTokenSecret.key` | `"token"` | Secret key name | Key of the Secret that holds the control token. Required. |
 | `monitoring.serviceMonitors` | | Object | Leave Prometheus to the cluster's Prometheus Operator. |
 | `monitoring.serviceMonitors.enabled` | `false` | `true` or `false` | Render a ServiceMonitor, PodMonitors, a ScrapeConfig and a PrometheusRule in place of the chart's Prometheus. |
 | `monitoring.serviceMonitors.labels` | `{}` | Map; each label value | Labels the cluster's Prometheus selects the monitors and rules by. |

@@ -11,7 +11,7 @@ For the options, see [`narwhal dev`](../reference/cli/dev.md) and [`narwhal flee
 ## Prerequisites
 
 - A fleet that runs. `narwhal dev watch` needs a launched local fleet, as in [Running a local fleet](../deploy/local.md).
-- For `narwhal fleet watch`, SSH access from the workstation to the router hosts, or a router URL that the workstation reaches.
+- For `narwhal fleet watch`, SSH access from the workstation to the router hosts, or a router URL that the workstation reaches, and the control token: the secrets file of the fleet file, or `NARWHAL_ROUTER_TOKEN`. `narwhal dev watch` reads the token of the local fleet itself.
 
 ## Open the view
 

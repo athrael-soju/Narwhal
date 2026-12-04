@@ -254,7 +254,7 @@ Paths are relative to `src/narwhal/`. Put each change in the package that implem
 `make boundary` checks these import rules with `tools/maintenance/check_boundary.py`:
 
 - Outside `backends/`, code loads a backend with `narwhal.backends.load` and names no engine-specific term.
-- `profiling/` and `diagnostics/` do not import `runtime/`.
+- `profiling/` and `diagnostics/` import from `runtime/` only `runtime/control_token.py`, in `profiling/probe/drain.py` and `diagnostics/bundle.py`.
 - `runtime/` imports `serving/` at run time only for `Membership`, in `runtime/state.py`. Its other imports from `serving/` are type-only, under `TYPE_CHECKING`.
 - Config models import scheduling definitions from `scheduling/control.py` and serving policy from `serving/policy.py`. Loading either module loads no router construction in `serving/router/` or `serving/app.py`.
 - Loading the stage runner in `deployment/pipeline/runner/`, `deployment/spec/inputs.py`, `deployment/pipeline/commands.py`, the CRD schema in `deployment/spec/fleet_resource/` or the fleet environment in `deployment/spec/fleet_env.py` loads neither the SSH client in `deployment/spec/hosts.py` nor the SSH target in `deployment/ssh/target/`.

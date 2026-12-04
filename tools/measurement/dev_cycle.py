@@ -19,8 +19,10 @@ from narwhal.config import FleetConfig
 from narwhal.config.serialization import document
 from narwhal.deployment import load_trial as trial
 from narwhal.dev import lifecycle
+from narwhal.dev.launch import router_token
 from narwhal.files import digest as file_digest
 from narwhal.provenance import stamp
+from narwhal.runtime.control_token import headers
 
 DESCRIPTION = (
     "Replay the role cycle of the fleet template through a four-engine development fleet and "
@@ -238,7 +240,9 @@ def main(argv: Sequence[str] | None = None) -> int:
 
         async def execute() -> dict[str, Any]:
             async with httpx.AsyncClient(
-                timeout=template["role_cycle"]["timeout_s"], trust_env=False
+                timeout=template["role_cycle"]["timeout_s"],
+                trust_env=False,
+                headers=headers(router_token(root)),
             ) as client:
                 return await replay(client, out, instance, template)
 

@@ -19,6 +19,7 @@ from ...cli_support import (
 from ...config import FleetConfig
 from ...observability.tools import ToolActivity, serve_tool_metrics
 from ..fitting import cached_fit_possible
+from .drain import router_headers
 from .fleet import run
 from .neighbours import ColocatedWorkload
 from .offline import copy_profile, merge_profiles, refit_saved_prefill
@@ -83,6 +84,8 @@ def _main(argv: list[str]) -> int:
     sweep = _sweep(ap, args)
     colocated_workload = _colocated_workload(ap, args)
     try:
+        if args.router_url is not None:
+            router_headers()
         if args.copy_from is not None:
             if args.merge or args.refit_samples is not None or args.overwrite:
                 ap.error("--copy-from cannot combine with --merge, --refit-samples or --overwrite")
@@ -190,8 +193,8 @@ def build_parser() -> argparse.ArgumentParser:
         "--router-url",
         help="URL of the active router. The sweep fails unless /narwhal/engines and "
         "/narwhal/lifecycle of the router show every engine that the sweep uses as drained or "
-        "outside the fleet. A sweep with --only that switches engine roles requires this option "
-        "or --no-router",
+        "outside the fleet. The reads send the control token in NARWHAL_ROUTER_TOKEN. A sweep "
+        "with --only that switches engine roles requires this option or --no-router",
     )
     router.add_argument(
         "--no-router",
