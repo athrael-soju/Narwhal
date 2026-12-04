@@ -2,48 +2,64 @@
 
 ## [0.52.0](https://github.com/athrael-soju/Narwhal/compare/v0.50.0...v0.52.0) (2026-12-04)
 
-0.51.0 was never published, so its changes are included here.
+This release focuses on security, deployment reliability and router failover. We've also overhauled the test suite and rewritten the documentation to better reflect how Narwhal works today.
 
-Most of this release tightens what the router trusts. Engines sign their attestations, the router's read endpoints need the control token, credentials are mounted as files instead of environment variables, and a router that has lost its lease can no longer change engine roles.
+Since 0.51.0 was never released, all of its changes are included in 0.52.0.
 
-### Breaking changes
+### Security improvements
 
-Redeploy with `narwhal deploy run`. It reruns every stage and sets up the new key and credential files. See [Upgrade](https://athrael-soju.github.io/Narwhal/operate/upgrade/).
+* Engines now use cryptographically signed attestations, allowing the router to verify their identity before trusting them. Each signature includes a fresh nonce and the engine and attestation URLs. Engines that fail verification are removed from the fleet's available engines.
+* A router that has lost its lease can no longer change engine roles. The attestation sidecar tracks lease epochs and rejects commands from outdated routers.
+* Router inspection endpoints, metrics and API documentation now require authentication.
+* Engine credentials and router tokens are mounted as files rather than passed through environment variables.
+* SSH deployments now support TLS termination through HAProxy using `spec.ssh.loadBalancer.tls`. The reference Kubernetes Gateway also supports HTTPS.
+* SSH fleets can provide a dedicated `attestationKey` in their secrets file. If omitted, Narwhal derives one from `routerToken`.
 
-- Attestations are signed with the fleet's attestation key. The router ejects an engine whose attestation is unsigned or doesn't verify, and with an engine contract it won't start unless `engine.attestation_key_path` holds a valid key. `narwhal-attest` needs `--key-file` and `--attestation-url`.
-- `/narwhal/state`, `/narwhal/handoff`, `/narwhal/lifecycle`, `/narwhal/engines`, `/narwhal/targets`, `/metrics` and the API docs need the control token. Set `NARWHAL_ROUTER_TOKEN` for `make observe` and `narwhal diagnostics collect`. On Kubernetes, set `monitoring.controlTokenSecret` if the fleet sets `spec.controlTokenSecret`.
-- The engine key and control token are mounted as files under `credentials/`. `narwhal-engine start` won't start without them, and the controller rejects engine values that put a Secret in the environment.
-- The handoff is version 3. A router from an earlier release refuses a state file written by this one when it starts with `recovery.resume`.
-- `narwhal fleet drain` drains one engine at a time.
-- `narwhal dev setup|init|up|verify|status|down` and `--instance` are gone. Use `narwhal deploy --target local`.
-- `--fleet` no longer accepts `NAME=value` files; write one with `narwhal deploy init`. `plan` and `run` ignore deployment variables in the environment, and `narwhal deploy init --target local --name` is an error.
-- `/metrics` is no longer listed in the OpenAPI document.
-- On a host that ran the 0.13.0 monitoring stack, remove its `observability` containers before starting the new one.
+### Upgrading and breaking changes
 
-### Security
+Existing deployments need to be redeployed with `narwhal deploy run`. The deployment will provision the new credentials and attestation keys automatically, rerunning stages from `images` on SSH deployments and `discover` on Kubernetes.
 
-- Each engine's attestation sidecar remembers the newest lease epoch it has seen and rejects role changes from a router holding an older one.
-- HAProxy can serve TLS: set `spec.ssh.loadBalancer.tls`. The reference Kubernetes Gateway has an HTTPS listener.
-- SSH fleets can set `attestationKey` in the secrets file. Otherwise it's derived from `routerToken`.
+See the [upgrade guide](https://athrael-soju.github.io/Narwhal/operate/upgrade/) for detailed instructions.
 
-### Deployment
+There are a few changes to be aware of before upgrading:
 
-- The Kubernetes controller no longer touches the fleet's state volume directly.
-- A router left on the standby host by an earlier run is replaced.
-- Profiling re-measures an engine whose decode fit is rejected, up to twice.
-- First-token calibration picks up where it stopped.
+* Routers configured with an engine contract require a valid key at `engine.attestation_key_path`. Manual `narwhal-attest` invocations must also provide `--key-file` and `--attestation-url`.
+* Requests to `/narwhal/state`, `/narwhal/handoff`, `/narwhal/lifecycle`, `/narwhal/engines`, `/narwhal/targets`, `/metrics`, `/docs`, `/redoc` and `/openapi.json` must include `Authorization: Bearer $NARWHAL_ROUTER_TOKEN`. Unauthenticated requests return HTTP 401.
+* Set `NARWHAL_ROUTER_TOKEN` when using `make observe` or `narwhal diagnostics collect`. Kubernetes deployments using `spec.controlTokenSecret` must also configure `monitoring.controlTokenSecret`.
+* Engine launch directories must contain the required credential files under `credentials/`. Kubernetes engine configurations that inject Secrets through environment variables are no longer supported.
+* Router handoff now uses protocol version 3, with a signed handoff and a nonce supplied by the standby router. Older routers cannot resume from state files produced by this release.
+* `narwhal fleet drain` now accepts a single engine per invocation.
+* The old `narwhal dev` lifecycle commands (`setup`, `init`, `up`, `verify`, `status` and `down`) and the `--instance` option have been removed. Use `narwhal deploy` with `--target local` instead.
+* Legacy `NAME=value` fleet files are no longer supported. Generate fleet configurations using `narwhal deploy init`. Deployment commands `plan` and `run` no longer read deployment variables from the environment, and `--name` is not supported when initialising a local deployment. Invalid invocations exit with code 2.
+* The metrics endpoint is no longer listed in the OpenAPI specification.
+* If you're upgrading from 0.13.0, remove the old `observability` Compose containers before starting the new monitoring stack.
 
-### Fixes
+### Deployment improvements
 
-- Missing a first-token deadline no longer takes an engine out of placement. On SGLang, the deadline starts at the prefill response.
-- SGLang engines on the same host transfer KV over NVLink.
-- A file lease survives a failed renewal until its local deadline.
-- `/metrics` can serve OpenMetrics and answers HEAD.
-- The chart links to its source repository on GHCR.
+* The Kubernetes controller delegates state-volume operations to Jobs, including exports, key validation, evidence reuse and cleanup.
+* Redeploying a fleet replaces any outdated router still running on the standby host.
+* Profiling automatically retries engine measurements up to twice when the decode fit is rejected.
+* Interrupted first-token calibration can resume without starting from scratch.
 
-The test suite was rewritten in pytest and the documentation rewritten from the code, with generated CLI, configuration, HTTP and telemetry references.
+### Bug fixes
 
-Known issue: a router takeover under heavy decode load fails 1–2% of requests for about 20 seconds ([#912](https://github.com/athrael-soju/Narwhal/issues/912)).
+* Engines are no longer excluded from placement simply because they miss a first-token deadline. For SGLang, the deadline is measured from the prefill response.
+* SGLang engines running on the same host now transfer KV over NVLink.
+* A temporary failure to renew a file-based lease no longer immediately fences the primary router. The existing lease remains valid until its local deadline.
+* The metrics endpoint supports OpenMetrics and HEAD requests.
+* The Helm chart now includes its source repository metadata, allowing GHCR to link back to GitHub.
+
+### Testing and documentation
+
+We've replaced the existing test suite with a new pytest-based suite and introduced a minimum branch coverage requirement of 82%.
+
+There's also a new `make local-e2e` target for deploying and testing a fleet directly on a workstation.
+
+The documentation has been rewritten against the current implementation, with automatically generated references for CLI commands, configuration, HTTP endpoints and telemetry.
+
+### Known issues
+
+Router failover under heavy decode workloads can still cause approximately 1–2% of requests to fail during a period of around 20 seconds. We're tracking this in [#912](https://github.com/athrael-soju/Narwhal/issues/912).
 
 ## [0.50.0](https://github.com/athrael-soju/Narwhal/compare/v0.13.0...v0.50.0) (2026-12-01)
 
