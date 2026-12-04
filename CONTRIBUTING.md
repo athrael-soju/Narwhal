@@ -785,7 +785,7 @@ To check the images on another host, run `python3 tools/maintenance/release_dry_
 
 ## Documentation publishing
 
-Edit the Markdown under `docs/` through a pull request. Add each public page to `nav` in `mkdocs.yml`.
+Edit the Markdown under `docs/` through a pull request. Add each public page to `nav` in `mkdocs.yml`. When you move or remove a page, add its old path and the page that replaces it to `redirect_maps` in `mkdocs.yml`, so that its URL keeps working.
 
 Some chart files and layouts come from source files. After you change a source, run `make generate`, which regenerates all of them:
 

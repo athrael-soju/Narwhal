@@ -6,6 +6,7 @@ All notable changes to Narwhal are documented in this file. Releases after 0.52.
 
 ### Added
 
+- Each page URL of the documentation before its rewrite redirects to the page that replaces it.
 - `spec.profiles.maxDecodeFitMape` and `spec.profiles.maxDecodeCvMape` set the decode fit errors that the `profile` stage accepts, the fleet file's `profiles.max_decode_fit_mape` and `profiles.max_decode_cv_mape`. A fit limit above the default 0.05 also needs `spec.controller.reactive.movementMargin` raised to it.
 
 ### Changed
