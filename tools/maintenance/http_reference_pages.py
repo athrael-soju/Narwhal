@@ -246,7 +246,7 @@ INSPECTION = Page(
     description="The model, health, readiness and metrics routes of the router.",
     intro=(
         "The router exposes four inspection routes: `/health`, `/ready`, `/v1/models` and "
-        "`/metrics`. `/metrics` needs the control token, and the other three need none: see "
+        "`/metrics`. `/metrics` requires the control token, and the other three require none: see "
         f"{AUTHENTICATION}. For how to read them during operation, see "
         "[Checking fleet state](../../operate/state.md)."
     ),
@@ -254,7 +254,8 @@ INSPECTION = Page(
     lead=(
         (
             "Health and readiness",
-            "`/health` and `/ready` report different things about one router:\n\n"
+            "`/health` reports the state of a router and its engine counts. `/ready` reports "
+            "whether the router accepts inference traffic:\n\n"
             + table(
                 ("Route", "Question", "HTTP 200", "HTTP 503"),
                 (
@@ -266,8 +267,8 @@ INSPECTION = Page(
                 ),
                 (
                     "`GET /ready`",
-                    "Should a load balancer send completion requests to this router?",
-                    "The router admits traffic.",
+                    "Does this router accept completion requests?",
+                    "The router accepts traffic.",
                     "Every other router, with the cause in `reason`.",
                 ),
             ),
@@ -282,28 +283,39 @@ INSPECTION = Page(
         Route(
             "GET",
             "/ready",
-            "Returns HTTP 200 while the router admits traffic, and HTTP 503 with `Retry-After: "
-            "1` otherwise. A load balancer in front of a router pair sends traffic to the router "
-            "that returns HTTP 200.",
+            "Returns HTTP 200 while the router accepts traffic, and HTTP 503 with `Retry-After: "
+            "1` otherwise. The HAProxy configuration that Narwhal deploys does not use the HTTP "
+            "status. It reads the body and keeps a router in rotation while `controls_fleet` is "
+            "`true` and `reason` is not `engine identity validation pending`. A router that "
+            "controls the fleet therefore stays in rotation when `/ready` returns HTTP 503 for "
+            "another reason, such as `no available engines`, and returns HTTP 503 to completion "
+            "requests itself.",
             table(
                 ("Field", "Type", "Description"),
-                ("`status`", "`ready` or `not_ready`", "Whether the router admits traffic."),
+                (
+                    "`status`",
+                    "`ready` or `not_ready`",
+                    "`ready` when the router accepts traffic, else `not_ready`.",
+                ),
                 (
                     "`control_ready`",
                     "boolean",
                     "Whether the router controls the fleet, its monitoring loop is healthy and "
-                    "it is not stopping.",
+                    "it is not shutting down.",
                 ),
                 (
                     "`controls_fleet`",
                     "boolean",
-                    "Whether the router controls the fleet and is not stopping, whatever its "
-                    "monitoring and engines. HAProxy puts a router in rotation only while it "
-                    "reports `true`.",
+                    "Whether the router controls the fleet and is not shutting down, regardless "
+                    "of monitoring health or engine availability.",
                 ),
                 ("`epoch`", "integer", "Lease epoch known to the router."),
                 ("`holder`", "string", "Holder name of that lease."),
-                ("`reason`", "string", "Why the router does not admit traffic. Empty when ready."),
+                (
+                    "`reason`",
+                    "string",
+                    "Reason the router is not accepting traffic. Empty when the router is ready.",
+                ),
             )
             + "\n\n`reason` is the first of these that applies: a lease or takeover problem "
             "such as `lease renewal failed`, `shutting down`, a whole-wave drain, recovery or "
@@ -322,8 +334,8 @@ INSPECTION = Page(
             "Returns the router metrics in Prometheus text format 0.0.4, or in OpenMetrics 1.0.0 "
             "when the `Accept` header lists `application/openmetrics-text`. Both formats "
             "carry the same series. Sample values are floats, and the labels of a series are in "
-            "name order. The route also answers `HEAD`, and the OpenAPI schema does not list it. "
-            f"It needs the control token, and answers HTTP 401 without it: see {AUTHENTICATION}. "
+            "name order. The route also accepts `HEAD`, and the OpenAPI schema does not list it. "
+            f"It requires the control token and returns HTTP 401 without it: see {AUTHENTICATION}. "
             "For the metrics, see "
             "[Traffic metrics](../telemetry/traffic-metrics.md), [Role control "
             "metrics](../telemetry/control-metrics.md), [Engine and runtime "
@@ -342,7 +354,7 @@ STATE = Page(
     title="State route",
     description="Every field of the narwhal.state document that GET /narwhal/state returns.",
     intro=(
-        "`GET /narwhal/state` returns the live state of the router and its scheduler as the "
+        "`GET /narwhal/state` returns the current state of the router and its scheduler as the "
         "`narwhal.state` document. For how to read the state "
         "during operation, see [Checking fleet state](../../operate/state.md)."
     ),
@@ -383,7 +395,7 @@ STATE = Page(
         Route(
             "GET",
             "/narwhal/state",
-            f"Returns the state document of the router. The route needs the control token: see "
+            f"Returns the state document of the router. The route requires the control token: see "
             f"{AUTHENTICATION}.",
             table(
                 CONTROL_STATUS,
@@ -401,13 +413,13 @@ CONTROL = Page(
     title="Control routes",
     description=(
         "The lifecycle, membership, scrape target and handoff routes of the router, with their "
-        "authentication, request fields, answer fields and status codes."
+        "authentication, request fields, response fields and status codes."
     ),
     intro=(
         "The control routes drain and readmit engines, add and remove engines, and publish the "
         "scrape targets and the state handoff of the router. For the tasks, see [Draining and "
         "readmitting engines](../../operate/drain.md) and [Adding and removing "
-        "engines](../../operate/membership.md).\n\nEvery route on this page needs the control "
+        "engines](../../operate/membership.md).\n\nEvery route on this page requires the control "
         "token: see [Authentication](#authentication). The `GET` routes return HTTP 503 with an "
         "`error` object of type and code `standby`, a `reason` and `Retry-After: 1` when the "
         "router does not control the fleet or is stopping."
@@ -419,12 +431,13 @@ CONTROL = Page(
             "A request to the router needs the router control token, the value of "
             "`NARWHAL_ROUTER_TOKEN` on the router, as `Authorization: Bearer <token>`. Without it "
             "the router returns HTTP 401 with `WWW-Authenticate: Bearer` and an `error` object of "
-            "type `unauthenticated` and code `router_token_required`. The body of a request with "
-            "a method other than `GET`, `HEAD` and `OPTIONS` is at most 64 KiB; a larger body "
-            "gets HTTP 413. For the token, see [Security model](../../concepts/security.md).\n\n"
-            "`POST /v1/completions` and `POST /v1/chat/completions` need no token: clients of "
-            "the serving endpoint send them. These routes need no token for `GET`, `HEAD` and "
-            "`OPTIONS`:\n\n"
+            "type `unauthenticated` and code `router_token_required`. A request with a method "
+            "other than `GET`, `HEAD` and `OPTIONS` has a maximum body size of 64 KiB. A larger "
+            "body returns HTTP 413. For the token, see [Security "
+            "model](../../concepts/security.md).\n\n"
+            "`POST /v1/completions` and `POST /v1/chat/completions` require no token: clients "
+            "of the serving endpoint send them. These routes require no token for `GET`, `HEAD` "
+            "and `OPTIONS` requests:\n\n"
             + table(
                 ("Route", "Why it needs no token"),
                 *((f"`GET {path}`", reason) for path, reason in OPEN_READS.items()),
@@ -457,7 +470,7 @@ CONTROL = Page(
             "POST",
             "/narwhal/lifecycle/drain",
             "Removes engines from new placement until they finish their resident work, and "
-            "records the process identity of each engine for its readmission. Every answer "
+            "records the process identity of each engine for its readmission. Every response "
             f"carries the {LIFECYCLE_DOCUMENT}, with `error` set on a refusal.",
             "A drain of one engine lists exactly one engine. A whole-wave drain sets `wave` and "
             "lists every engine of the membership, or none. `engine_restart_policy: whole_wave` "
@@ -579,8 +592,8 @@ CONTROL = Page(
             "Returns the live [state handoff](../files/router-state.md#state-handoff) of the "
             "router, signed in the `X-Narwhal-Handoff-Signature` header. A standby router reads "
             "it to shadow the primary and sends a new nonce with each request, so that a recorded "
-            "answer cannot pass as a later one. The answer carries `Cache-Control: no-store`, "
-            "so that a cache between the routers does not serve an earlier answer. See "
+            "response cannot pass as a later one. The response carries `Cache-Control: no-store`, "
+            "so that a cache between the routers does not return an earlier response. See "
             "[Signature](../files/router-state.md#signature).",
             table(
                 CONTROL_STATUS,
@@ -617,8 +630,8 @@ SIDECAR = Page(
         "routes of narwhal-attest, with their fields and status codes."
     ),
     intro=(
-        "`narwhal-attest` serves the attestation of one engine process to the router. It "
-        "listens on `127.0.0.1:8010` unless `--host` and `--port` say otherwise. For how the "
+        "`narwhal-attest` exposes attestation and monitoring routes for one engine process. It "
+        "listens on `127.0.0.1:8010` unless `--host` and `--port` set another address. For how the "
         "router uses it, see [Engine attestation](../../concepts/attestation.md). For the "
         "options, see [`narwhal-attest`](../cli/narwhal-attest.md)."
     ),
@@ -626,19 +639,21 @@ SIDECAR = Page(
     lead=(
         (
             "Engine identity",
-            "The sidecar binds to the engine process it reads when it starts. `/health`, "
-            "`/v1/attestation`, `/v1/hca`, `/v1/residency` and `/v1/residency/events` read the "
-            "engine identity again on each request and return HTTP 503 when it changed or cannot "
-            "be read. A changed process needs a new sidecar. An error response has the body "
+            "The sidecar records the identity of the engine process when it starts and is bound "
+            "to that process. `/health`, `/v1/attestation`, `/v1/hca`, `/v1/residency` and "
+            "`/v1/residency/events` verify the identity on each request and return HTTP 503 when "
+            "it has changed or cannot be read. A restarted engine requires a new sidecar. An "
+            "error response has the body "
             '`{"detail": "<message>"}`.',
         ),
         (
             "Lease fence",
-            "With `--fence-state` and an engine API key, the sidecar keeps a lease fence: the "
-            "highest router lease epoch it has admitted, in the `--fence-state` file. For how "
+            "With `--fence-state` and an engine API key, the sidecar maintains a lease fence: the "
+            "highest router lease epoch it has accepted, persisted in the `--fence-state` file. "
+            "For how "
             "the routers use it, see [Engine-side fence](../../concepts/router-failover.md"
             "#engine-side-fence). Without either, `POST /v1/fence` and `POST "
-            "/v1/engine-write/{path}` answer 404.\n\n"
+            "/v1/engine-write/{path}` return HTTP 404.\n\n"
             "A router signs each request to these routes with three headers:\n\n"
             + table(
                 ("Header", "Value"),
@@ -655,10 +670,10 @@ SIDECAR = Page(
             + "\n\nThe signature of `POST /v1/fence` covers `/v1/fence`, and the signature of "
             "`POST /v1/engine-write/{path}` covers the engine route `/{path}` with its query. "
             "The sidecar accepts a signature once while it runs, and only within 30 seconds of "
-            "its own clock. A request whose epoch is at least the fence passes, and the sidecar "
-            "writes a higher epoch to the file before it answers. A request with a lower epoch "
-            'gets HTTP 409 with `{"detail": "<message>", "code": "stale_lease_epoch", "epoch": '
-            "<fence>}`. Every answer of the two routes carries the fence in the "
+            "its own clock. The sidecar accepts a request whose epoch is at least the fence, and "
+            "persists a higher epoch to the file before it responds. A request with a lower "
+            'epoch returns HTTP 409 with `{"detail": "<message>", "code": "stale_lease_epoch", '
+            '"epoch": <fence>}`. Every response of the two routes carries the fence in the '
             "`X-Narwhal-Lease-Fence` header.",
         ),
     ),
@@ -678,7 +693,7 @@ SIDECAR = Page(
             "Returns the [attestation document](../files/evidence.md#attestation-document) "
             "bound to the current engine identity, signed with the fleet's attestation key over "
             "`nonce`, the sidecar's `--attestation-url` and its engine's URL. A router sends a new "
-            "nonce with each read and refuses a reply whose signature does not cover it.",
+            "nonce with each request and rejects a response whose signature does not cover it.",
             table(
                 STATUS,
                 ("The engine is the bound process", "200"),
@@ -772,8 +787,8 @@ SIDECAR = Page(
         Route(
             "GET",
             "/v1/hca",
-            "Returns the transmit counter of the HCA port that the engine sends KV through, "
-            "named by `--hca`.",
+            "Returns the transmit counter of the HCA port that the engine uses for KV transfers, "
+            "set by `--hca`.",
             table(
                 ("Field", "Type", "Description"),
                 ("`device`", "string", "HCA device."),
@@ -845,11 +860,11 @@ SIDECAR = Page(
             "Sends the body to the engine route `/{path}`, with the query and the engine API "
             "key, once the epoch passes the fence, and returns the engine's status and body. "
             "The sidecar sends only the routes that change the role of an engine whose backend "
-            "holds the role in the engine: `/pd_role_switch` for SGLang. With a process clock, it "
+            "stores the role in the engine: `/pd_role_switch` for SGLang. With a process clock, it "
             "first checks that the engine process is the bound one.",
             table(
                 STATUS,
-                ("The engine answered", "Engine's status"),
+                ("The engine responded", "Engine's status"),
                 ("The sidecar runs without a fence", "404"),
                 ("The route is not a role write of the backend", "403"),
                 *FENCE_REFUSALS,

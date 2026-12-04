@@ -12,42 +12,46 @@ class HealthOut(BaseModel):
 
     status: str = Field(
         description="Router state, the first that applies: `ok` when the router is ready, "
-        "`fenced` when its lease role is `fenced`, `maintenance` while a whole wave holds the "
-        "fleet, `standby` for a standby, else `degraded`"
+        "`fenced` when its lease role is `fenced`, `maintenance` during a whole-wave drain, "
+        "recovery or restart, `standby` for a standby, else `degraded`"
     )
-    instances: int = Field(description="Engines in the membership")
-    available_instances: int = Field(description="Engines eligible for placement")
+    instances: int = Field(description="Number of engines in the membership")
+    available_instances: int = Field(description="Number of engines eligible for placement")
 
 
 class ModelOut(BaseModel):
     """The model served by the router."""
 
-    id: str = Field(description="Served model name, `model` of the router fleet file")
+    id: str = Field(description="Served model name, from `model` of the router fleet file")
     object: str = Field(description="Always `model`")
     owned_by: str = Field(description="Always `narwhal`")
 
 
 class ModelsOut(BaseModel):
-    """List of the models served by the router."""
+    """List that contains the model served by the router."""
 
     object: str = Field(description="Always `list`")
-    data: list[ModelOut] = Field(description="The one model that the router serves")
+    data: list[ModelOut] = Field(description="List that contains the model served by the router")
 
 
 class AdmissionOut(BaseModel):
     """Admission seats, queue depths, saturation and refusal counts."""
 
-    inflight: int = Field(description="Requests that hold an admission seat")
-    queued: int = Field(default=0, description="Requests in the admission queue")
+    inflight: int = Field(description="Number of requests with an admission seat")
+    queued: int = Field(default=0, description="Number of requests in the admission queue")
     queue_capacity: int = Field(
         default=0,
-        description="Requests the admission queue holds at most, `serving.queue_capacity`",
+        description="Maximum size of the admission queue, from `serving.queue_capacity`",
     )
     queue_high_water: int = Field(
-        default=0, description="Most requests the admission queue has held at once"
+        default=0, description="Highest recorded depth of the admission queue"
     )
-    waiting_prefill: int = Field(default=0, description="Requests that wait for a prefill seat")
-    waiting_decode: int = Field(default=0, description="Requests that wait for a decode seat")
+    waiting_prefill: int = Field(
+        default=0, description="Number of requests waiting for a prefill seat"
+    )
+    waiting_decode: int = Field(
+        default=0, description="Number of requests waiting for a decode seat"
+    )
     limit: int = Field(
         description="In-flight limit: `--max-concurrent` of `narwhal-serve`, else "
         "`serving.max_connections`"
@@ -56,14 +60,14 @@ class AdmissionOut(BaseModel):
         default=0.0,
         ge=0.0,
         allow_inf_nan=False,
-        description="How late the event loop woke from its latest 50 ms probe, in seconds",
+        description="Event loop scheduling delay that the latest 50 ms probe measured, in seconds",
     )
     sizing_delay_s: float = Field(
         default=0.0,
         ge=0.0,
         allow_inf_nan=False,
-        description="Median seconds that requests took to size over the last 2 s. 0 below 8 "
-        "samples",
+        description="Median prompt sizing time over the last 2 seconds, in seconds. 0 with "
+        "fewer than 8 samples",
     )
     saturation_threshold_s: float = Field(
         default=0.0,
@@ -79,7 +83,7 @@ class AdmissionOut(BaseModel):
         "under the reason `unclassified`. `standby_refusals` are not counted"
     )
     refused: int = Field(
-        description="Requests that predictive admission refused for a projected SLO miss"
+        description="Number of requests that predictive admission refused for a projected SLO miss"
     )
     standby_refusals: dict[str, int] = Field(
         default_factory=dict,
@@ -261,9 +265,11 @@ class LoadOut(BaseModel):
 class ThresholdsOut(BaseModel):
     """Role control thresholds from the configuration."""
 
-    expand: float = Field(description="Pressure that grows a role, `controller.thresholds.expand`")
+    expand: float = Field(
+        description="Pressure threshold for expanding a role pool, `controller.thresholds.expand`"
+    )
     shrink: float = Field(
-        description="Pressure that shrinks a role, `controller.thresholds.shrink`"
+        description="Pressure threshold for shrinking a role pool, `controller.thresholds.shrink`"
     )
     cooldown_s: float = Field(
         description="Seconds after the router starts and after each move to decode during which"
@@ -271,7 +277,7 @@ class ThresholdsOut(BaseModel):
         "restores `min_decode` skips it, and `panic_ratio` can lift it"
     )
     sustained_intervals: int = Field(
-        description="Evaluations in a row that a regular move needs, unless "
+        description="Consecutive evaluations that a regular move needs, unless "
         "`controller.reactive.confirmations` is larger, "
         "`controller.thresholds.sustained_intervals`. Urgent recoveries, `settled_departure` "
         "and a `source_shrink` move with complete demand from a role at most `shrink` to a "
@@ -284,7 +290,7 @@ class ThresholdsOut(BaseModel):
     )
     panic_ratio: float = Field(
         description="Multiple of `expand` that decode load must reach, with prefill load at "
-        "most `shrink`, for `sustained_intervals` controller calls in a row before a move to "
+        "most `shrink`, for `sustained_intervals` consecutive controller calls before a move to "
         "decode skips the cooldown, `controller.thresholds.panic_ratio`. 0 turns the bypass off"
     )
 
@@ -431,7 +437,7 @@ class MonitoringStageOut(BaseModel):
 
     failures: int = Field(default=0, description="Failures of the stage")
     consecutive: int = Field(
-        default=0, description="Failures of the stage in a row. A pass of the stage resets it"
+        default=0, description="Consecutive failures of the stage. A pass of the stage resets it"
     )
     last_class: str | None = Field(
         default=None, description="Exception class of the latest failure. Null before the first"
@@ -457,7 +463,7 @@ class MonitoringOut(BaseModel):
         "`<exception class>:<stage>`. Null while monitoring is healthy",
     )
     core_consecutive: int = Field(
-        default=0, description="Monitoring passes in a row with a failed stage"
+        default=0, description="Consecutive monitoring passes with a failed stage"
     )
     core_failures: int = Field(default=0, description="Monitoring passes with a failed stage")
     event_loop_lag_s: float = Field(
@@ -721,13 +727,13 @@ class ControllerDecisionOut(BaseModel):
     )
     confirmations: int | None = Field(
         default=None,
-        description="Evaluations in a row that proposed this move. A decode slot wait recovery, "
+        description="Consecutive evaluations that proposed this move. A decode slot wait recovery, "
         "and an approved move to decode that waited for its engine to drain, report "
         "`required_confirmations`. Null unless the decision admitted a move",
     )
     required_confirmations: int | None = Field(
         default=None,
-        description="Evaluations in a row that the move needs before it is made. Null unless "
+        description="Consecutive evaluations that the move needs before it is made. Null unless "
         "the decision admitted a move",
     )
     trigger_rid: str | None = Field(
@@ -997,14 +1003,14 @@ class HAOut(BaseModel):
         " none"
     )
     blocked: str = Field(
-        description="Why the router cannot take or keep control, such as `lease renewal "
-        "failed`, `lease held by another router`, `lease unavailable: <error>` or `shutting down`. "
-        "Empty without one"
+        description="Reason the router cannot acquire or retain control of the fleet, such as "
+        "`lease renewal failed`, `lease held by another router`, `lease unavailable: <error>` or "
+        "`shutting down`. Empty when no such condition exists"
     )
 
 
 class DrainIn(BaseModel):
-    """Engines to drain, as one engine or a whole wave."""
+    """Engines to drain, as one engine or a whole-wave drain."""
 
     engines: list[str] = Field(
         default_factory=list,
@@ -1012,7 +1018,7 @@ class DrainIn(BaseModel):
     )
     wave: bool = Field(
         default=False,
-        description="Whether to drain every engine of the membership as one whole wave",
+        description="Whether to drain every engine of the membership as a whole-wave drain",
     )
     deadline_s: float = Field(
         default=300.0,
@@ -1048,9 +1054,9 @@ class EngineSpecIn(BaseModel):
     iid: str = Field(description="Engine ID, unique in the fleet")
     url: str = Field(description="Base URL of the engine's OpenAI-compatible server")
     role: Literal["prefill", "decode"] = Field(
-        default="decode", description="Role that the engine starts in"
+        default="decode", description="Initial role of the engine"
     )
-    pin: bool = Field(default=False, description="Whether the engine keeps its starting role")
+    pin: bool = Field(default=False, description="Whether the engine keeps its initial role")
     attestation_url: str = Field(
         default="",
         description="Attestation endpoint of the engine's sidecar. A join requires it",
@@ -1068,10 +1074,10 @@ class EngineSpecOut(BaseModel):
     iid: str = Field(description="Engine ID")
     url: str = Field(description="Base URL of the engine's OpenAI-compatible server")
     role: Literal["prefill", "decode"] = Field(
-        description="Role that the engine started in. `pools` in `GET /narwhal/state` has its "
+        description="Initial role of the engine. `pools` in `GET /narwhal/state` has its "
         "current role"
     )
-    pin: bool = Field(default=False, description="Whether the engine keeps its starting role")
+    pin: bool = Field(default=False, description="Whether the engine keeps its initial role")
     attestation_url: str = Field(
         default="",
         description="Attestation endpoint of the engine's sidecar. Empty when the engine has none",
@@ -1105,11 +1111,12 @@ class MembershipOut(BaseModel):
     )
     schema_version: Literal[1] = Field(description="Contract version of the document")
     generation: int = Field(
-        description="Membership generation. It starts at 0 and each join or leave adds 1"
+        description="Membership generation counter. It starts at 0 and increments on each "
+        "successful join or leave"
     )
     engines: list[EngineSpecOut] = Field(description="Fleet file engine entry of each member")
     leaving: list[str] = Field(description="Engines that leave the membership once drained, sorted")
-    error: str = Field(default="", description="Why the request failed. Empty when it succeeded")
+    error: str = Field(default="", description="Reason the request failed. Empty on success")
     join: JoinOut | None = Field(
         default=None,
         description="Result of a join request. Null on the other requests, and on a join "
@@ -1119,7 +1126,7 @@ class MembershipOut(BaseModel):
 
 
 class ReadmitIn(BaseModel):
-    """Engines to validate and readmit, as one engine or a whole wave."""
+    """Engines to validate and readmit, as one engine or the active wave."""
 
     engines: list[str] = Field(
         default_factory=list,
@@ -1127,8 +1134,7 @@ class ReadmitIn(BaseModel):
     )
     wave: bool = Field(
         default=False,
-        description="Whether to validate and readmit the engines of the active whole wave as "
-        "one set",
+        description="Whether to validate and readmit the engines of the active wave as one set",
     )
 
 
@@ -1136,11 +1142,12 @@ class LifecycleWaveOut(BaseModel):
     """Active restart wave and whether its engines can stop."""
 
     id: str = Field(
-        description="ID of the open whole-wave drain, recovery or restart. Empty when none is open"
+        description="ID of the active whole-wave drain, recovery or restart. Empty when none is "
+        "active"
     )
-    active: bool = Field(description="Whether a whole wave is open")
+    active: bool = Field(description="Whether a whole-wave operation is active")
     ready_to_stop: bool = Field(
-        description="Whether every engine of the open wave is `drained`. False when no wave is open"
+        description="Whether a wave is active and every engine in it is `drained`"
     )
 
 
@@ -1173,16 +1180,17 @@ class LifecycleEngineOut(BaseModel):
     draining: bool = Field(
         description="Whether a lifecycle action keeps the engine out of new placement"
     )
-    accepts_new: bool = Field(description="Whether the engine is eligible for placement")
+    accepts_new: bool = Field(description="Whether the engine is eligible for new placements")
     ready_to_stop: bool = Field(
-        description="Whether the engine process can be stopped: it is `drained`, its process "
-        "start is recorded, its wave is ready and no KV handoff is pending"
+        description="Whether the engine process can be stopped. The engine must be `drained`, "
+        "its process start time must be recorded and no KV handoff may be pending. If the "
+        "engine belongs to a restart wave, the wave must also be ready to stop"
     )
     resident: ResidentOut = Field(description="Requests resident on the engine in each phase")
     pending_handoffs: int = Field(
         default=0,
-        description="Decode legs, placed or waiting, that have not yet taken their KV cache from "
-        "the engine",
+        description="Number of decode legs, placed or waiting, that have not completed their KV "
+        "transfer from the engine",
     )
     deadline_at: float | None = Field(
         description="Drain deadline as Unix time, or the time the record was made when no drain"
@@ -1195,7 +1203,7 @@ class LifecycleEngineOut(BaseModel):
         default=False, description="Whether the engine leaves the membership once drained"
     )
     wave_id: str = Field(
-        description="ID of the whole wave that the engine belongs to. Empty outside a wave"
+        description="ID of the engine's restart wave. Empty when the engine is not part of a wave"
     )
     old_process_start: float | None = Field(
         description="Start time of the engine process recorded at the drain, as Unix time. Null"
@@ -1205,10 +1213,12 @@ class LifecycleEngineOut(BaseModel):
         description="Start time of the engine process recorded at readmission, as Unix time. "
         "Null until the readmission that follows the latest drain or recovery"
     )
-    checks: list[str] = Field(description="Checks that the engine passed in its latest validation")
+    checks: list[str] = Field(
+        description="Checks that the engine passed in its latest readmission validation"
+    )
     error: str = Field(
         description="Latest error of the lifecycle record, such as a failed check or a missed "
-        "drain deadline. Empty without one"
+        "drain deadline. Empty when no error is recorded"
     )
     relaunch: bool = Field(
         default=False,
@@ -1230,7 +1240,7 @@ class LifecycleViewOut(BaseModel):
     )
 
     router: LifecycleRouterOut = Field(description="Lease control and readiness of the router")
-    wave: LifecycleWaveOut = Field(description="Open whole wave")
+    wave: LifecycleWaveOut = Field(description="Active whole-wave operation")
     engines: dict[str, LifecycleEngineOut] = Field(
         description="Lifecycle state of each engine, by engine ID"
     )
@@ -1494,7 +1504,7 @@ class FirstTokenCalibrationOut(BaseModel):
 
 
 class StateOut(BaseModel):
-    """Live router and scheduler state."""
+    """Current router and scheduler state."""
 
     model_config = ConfigDict(serialize_by_alias=True)
 
@@ -1504,11 +1514,12 @@ class StateOut(BaseModel):
     schema_version: Literal[1] = Field(description="Contract version of the document")
     journal_run: str = Field(
         default="",
-        description="Journal run ID of this start of the router, the `run` of its journal rows",
+        description="Journal run ID of the current router process, the `run` of its journal rows",
     )
-    served: int = Field(description="Requests that completed without error")
+    served: int = Field(description="Number of requests that completed without error")
     slo_met: int = Field(
-        default=0, description="Completed requests within the TTFT and TPOT targets"
+        default=0,
+        description="Number of completed requests that met both the TTFT and TPOT targets",
     )
     offered: int = Field(
         default=0,
@@ -1516,16 +1527,16 @@ class StateOut(BaseModel):
         "dispatch, apart from `admission.standby_refusals`",
     )
     unsized_offered: int = Field(
-        default=0, description="Requests that ended before the router sized their prompt"
+        default=0, description="Number of requests that ended before prompt sizing completed"
     )
     expired: int = Field(
         default=0,
         description="Requests that ended at `serving.queue_timeout_s`, at their request "
         "deadline or at the handoff bound",
     )
-    failed: int = Field(description="Requests that ended in an error")
+    failed: int = Field(description="Number of requests that ended in an error")
     cancelled: int = Field(
-        default=0, description="Requests that their client abandoned before completion"
+        default=0, description="Number of requests that the client cancelled before completion"
     )
     invalid_requests: int = Field(
         description="Requests rejected as malformed or unsupported before dispatch"
@@ -1538,8 +1549,7 @@ class StateOut(BaseModel):
     )
     control: ControlOut = Field(
         default_factory=lambda: ControlOut(),
-        description="Decision and role change counts of the role controller, with its latest "
-        "decision",
+        description="Role controller statistics and its latest decision",
     )
     monitoring: MonitoringOut = Field(
         default_factory=lambda: MonitoringOut(),
@@ -1547,7 +1557,7 @@ class StateOut(BaseModel):
     )
     ha: HAOut = Field(description="Lease role, epoch and holder of the router")
     lifecycle: LifecycleViewOut = Field(
-        description="Lifecycle state of the router, the whole wave and every engine"
+        description="Lifecycle state of the router, the active wave and every engine"
     )
     membership: MembershipStateOut = Field(
         default_factory=MembershipStateOut,

@@ -29,10 +29,10 @@ OPEN_READS = {
     "`narwhal deploy` and the local fleet read it without a credential. It returns the router's "
     "status and engine counts.",
     "/ready": "HAProxy's health checks and external load balancers read it without a credential "
-    "to find the router that controls the fleet and serves. It returns the router's readiness, "
-    "the lease epoch and holder, and the reason it does not serve.",
+    "to find the router that controls the fleet. It returns the router's readiness, the lease "
+    "epoch and holder, and the reason the router is not accepting traffic.",
     "/v1/models": "Clients of the serving endpoint call it with the completion routes, as part of "
-    "the OpenAI API, without the control token. It names only the served model.",
+    "the OpenAI API, without the control token. It returns only the served model.",
 }
 CONTROL_BODY_LIMIT = 64 * 1024
 

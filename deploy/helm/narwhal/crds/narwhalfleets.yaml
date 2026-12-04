@@ -7,7 +7,7 @@ metadata:
     "app.kubernetes.io/name": "narwhal"
     "app.kubernetes.io/part-of": "narwhal"
   annotations:
-    "narwhal-inference.com/schema-sha256": "82b35f89e0b84d68f87dd156f1b09d049e277f13de3a82bad2f0feab78705ef1"
+    "narwhal-inference.com/schema-sha256": "78f366d451b9a95055e92c8f80134832794a2ac5c8691817dde66e53f6138909"
 spec:
   group: "narwhal-inference.com"
   names:
@@ -582,12 +582,12 @@ spec:
                       description: "Advise role changes without applying them. Default false"
                     minPrefill:
                       type: "integer"
-                      description: "Engines the prefill role keeps at least. Default 1"
+                      description: "Minimum number of prefill engines. Default 1"
                       minimum: 0
                       maximum: 2147483647
                     minDecode:
                       type: "integer"
-                      description: "Engines the decode role keeps at least. Default 1"
+                      description: "Minimum number of decode engines. Default 1"
                       minimum: 0
                       maximum: 2147483647
                     monitorIntervalS:
@@ -597,12 +597,12 @@ spec:
                       pattern: "^(0|[1-9][0-9]{0,6})(\\.[0-9]{1,6})?$"
                     monitorFailureLimit:
                       type: "integer"
-                      description: "Failed ticks in a row before the controller reports itself unhealthy. Default 5"
+                      description: "Consecutive failed ticks before the controller reports itself unhealthy. Default 5"
                       minimum: 0
                       maximum: 2147483647
                     flipHistory:
                       type: "integer"
-                      description: "Role changes the controller keeps in history. Default 1000"
+                      description: "Maximum number of role changes kept in history. Default 1000"
                       minimum: 0
                       maximum: 2147483647
                     thresholds:
@@ -611,12 +611,12 @@ spec:
                       properties:
                         expand:
                           type: "string"
-                          description: "Pressure that grows a role. Default \"1.0\""
+                          description: "Pressure threshold for expanding a role pool. Default \"1.0\""
                           maxLength: 16
                           pattern: "^(0|[1-9][0-9]{0,6})(\\.[0-9]{1,6})?$"
                         shrink:
                           type: "string"
-                          description: "Pressure that shrinks a role. Default \"0.5\""
+                          description: "Pressure threshold for shrinking a role pool. Default \"0.5\""
                           maxLength: 16
                           pattern: "^(0|[1-9][0-9]{0,6})(\\.[0-9]{1,6})?$"
                         cooldownS:
@@ -626,7 +626,7 @@ spec:
                           pattern: "^(0|[1-9][0-9]{0,6})(\\.[0-9]{1,6})?$"
                         sustainedIntervals:
                           type: "integer"
-                          description: "Fewest evaluations in a row that a regular role change needs, and the controller calls in a row that a panic must last. Default 3"
+                          description: "Minimum number of consecutive evaluations that a regular role change needs, and of consecutive controller calls that a panic must last. Default 3"
                           minimum: 0
                           maximum: 2147483647
                         dwellS:
@@ -675,7 +675,7 @@ spec:
                           pattern: "^(0|[1-9][0-9]{0,6})(\\.[0-9]{1,6})?$"
                         confirmations:
                           type: "integer"
-                          description: "Decisions in a row before acting. Default 2"
+                          description: "Consecutive decisions before acting. Default 2"
                           minimum: 0
                           maximum: 2147483647
                         utilization:
@@ -1274,17 +1274,17 @@ spec:
                           maximum: 604800
                 ssh:
                   type: "object"
-                  description: "SSH hosts only: the hosts, how the workstation reaches them, the router pair, the release they install and the monitoring stack. The fleet controller ignores it. Relative paths are relative to the directory narwhal deploy runs in"
+                  description: "SSH hosts only: the hosts, how the workstation reaches them, the router pair, the release they install and the monitoring stack. The fleet controller ignores it. Relative paths resolve against the working directory of narwhal deploy"
                   properties:
                     knownHosts:
                       type: "string"
-                      description: "The known-hosts file with the verified key of every host and of the jump host. narwhal deploy checks each key against it and never writes to it"
+                      description: "The known-hosts file that contains the verified key of every host and of the jump host. narwhal deploy checks each key against it and never writes to it"
                       maxLength: 4096
                       minLength: 1
                       pattern: "^[^\\x00-\\x1f\\x7f-\\x9f]+$"
                     jump:
                       type: "string"
-                      description: "The one jump host every connection goes through, an alias or user@host. It authenticates with a key or the SSH agent"
+                      description: "Optional jump host for every connection, an alias or user@host. It authenticates with a key or the SSH agent"
                       maxLength: 253
                       pattern: "^[^-\\s\\x00-\\x1f\\x7f-\\x9f][^\\s\\x00-\\x1f\\x7f-\\x9f]*$"
                     secretsFile:
@@ -1412,13 +1412,13 @@ spec:
                       pattern: "^[^\\x00-\\x1f\\x7f-\\x9f]+$"
                     modelCache:
                       type: "string"
-                      description: "The workstation directory the model stage fetches spec.engines.model.fetch into before it streams the tree to each engine host. Defaults to runs/models"
+                      description: "The workstation directory where the model stage caches the spec.engines.model.fetch checkpoint before it streams the tree to each engine host. Defaults to runs/models"
                       maxLength: 4096
                       minLength: 1
                       pattern: "^[^\\x00-\\x1f\\x7f-\\x9f]+$"
                     engines:
                       type: "array"
-                      description: "Settings of single engines on their hosts"
+                      description: "Per-engine settings"
                       items:
                         type: "object"
                         description: "One engine's own settings on its host, by engine number"

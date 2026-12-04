@@ -54,7 +54,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--key-file",
         required=True,
         type=Path,
-        help="file that holds the fleet's attestation key, which the sidecar signs with",
+        help="file that contains the fleet's attestation key, which the sidecar signs with",
     )
     verified.add_argument("--run", required=True, type=Path, help="launch directory of the engine")
     verified.add_argument(

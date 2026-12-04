@@ -93,7 +93,7 @@ For the variable that each fleet field sets, see [Environment variables](environ
 
 ## The `narwhal.engine-launch` document
 
-On SSH hosts, the `discover` stage writes the document to `engine-launch.local.json` in the `--config` directory. The file `config/engine-launch.example.json` in the repository is a template for a document that is written by hand. For that path, see [Running a router over existing engines](../../deploy/manual.md).
+On SSH hosts, the `discover` stage writes the document to `engine-launch.local.json` in the `--config` directory. The file `config/engine-launch.example.json` in the repository is a template for a document that is written by hand. For that path, see [Running a router with existing engines](../../deploy/manual.md).
 
 | Field | Values | Meaning |
 | --- | --- | --- |

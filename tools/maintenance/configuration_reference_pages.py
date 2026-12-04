@@ -37,7 +37,7 @@ class Page:
 
 @dataclass(frozen=True)
 class Key:
-    """Allowed values and meaning of a fleet file key that has no NarwhalFleet spelling.
+    """Allowed values and meaning of a fleet file key that has no NarwhalFleet field.
 
     `default` replaces the default that the generator reads from the code.
     """
@@ -212,9 +212,9 @@ FILE_KEYS: dict[str, Key] = {
     "slo": Key("Object", f"Latency targets: {SECTION_LINKS['slo']}. Required."),
     "controller": Key("Object", f"Role controller: {SECTION_LINKS['controller']}."),
     "serving": Key("Object", f"Admission, queue, retries and limits: {SECTION_LINKS['serving']}."),
-    "engine": Key("Object", "How the router reaches and authenticates to the engines."),
+    "engine": Key("Object", "Engine connectivity and authentication settings."),
     "recovery": Key("Object", f"Ejection and readmission: {SECTION_LINKS['recovery']}."),
-    "profiles": Key("Object", "Profile store and the fit errors that a profile may have."),
+    "profiles": Key("Object", "Profile store and permitted fit errors."),
     "engine_contract": Key(
         "Object", "Engine build and model layout that every engine must attest. Optional."
     ),
@@ -224,10 +224,10 @@ FILE_KEYS: dict[str, Key] = {
         "URL, or an endpoint that the environment resolves",
         "Base URL of the engine's OpenAI-compatible server. Required.",
     ),
-    "engines[].role": Key("`prefill` or `decode`", "Role that the engine starts in."),
+    "engines[].role": Key("`prefill` or `decode`", "Initial role of the engine."),
     "engines[].pin": Key(
         "`true` or `false`",
-        "Keep the engine in its starting role. A connector that fixes engine roles needs it on "
+        "Keep the engine in its initial role. A connector that fixes engine roles needs it on "
         "every engine.",
     ),
     "engines[].attestation_url": Key(
@@ -611,10 +611,10 @@ KUBERNETES = "[Deploying to Kubernetes](../../deploy/kubernetes.md)"
 SSH = "[Deploying to SSH hosts](../../deploy/ssh.md)"
 FLEET_FILE = "[router fleet file](router-fleet-file.md)"
 SPELLINGS = (
-    "Each row shows a setting in its two spellings: the NarwhalFleet field, below `spec`, and "
-    "the {file} key that `narwhal deploy` writes from it. A row without a NarwhalFleet "
-    "field exists only in the fleet file. A NarwhalFleet takes decimals as strings, such as "
-    '`"0.5"`, and the fleet file takes JSON numbers. A field left out keeps the router\'s '
+    "Each row lists a setting under both of its names: the NarwhalFleet field, below `spec`, "
+    "and the {file} key that `narwhal deploy` writes from it. A row without a NarwhalFleet "
+    "field exists only in the fleet file. A NarwhalFleet accepts decimals as strings, such as "
+    '`"0.5"`, and the fleet file accepts JSON numbers. An omitted field keeps the router\'s '
     "default."
 )
 
@@ -700,8 +700,9 @@ PAGES: tuple[Page, ...] = (
         "reference/configuration/ssh.md",
         "SSH target",
         "Every field of spec.ssh and of the secrets file that it names.",
-        "`spec.ssh` describes a fleet on SSH hosts: the hosts, how the workstation reaches them, "
-        "where the routers, the load balancer and the witness run, and the monitoring stack. "
+        "`spec.ssh` configures a fleet on SSH hosts: the hosts, SSH access from the "
+        "workstation, the placement of the routers, the load balancer and the witness, and the "
+        "monitoring stack. "
         f"For the task, see {SSH}.",
         (
             Section("`spec.ssh`", "spec-lead:ssh"),
@@ -784,7 +785,7 @@ PAGES: tuple[Page, ...] = (
     Page(
         "reference/configuration/role-control.md",
         "SLO and role control",
-        "Fields of spec.slo and spec.controller, with their router fleet file spelling, "
+        "Fields of spec.slo and spec.controller, with their router fleet file keys, "
         "defaults and allowed values.",
         "`spec.slo` sets the latency targets of a fleet and `spec.controller` the role "
         "controller of its routers. " + SPELLINGS.format(file=FLEET_FILE) + " For how the "
@@ -813,7 +814,7 @@ PAGES: tuple[Page, ...] = (
         "reference/configuration/serving.md",
         "Serving",
         "Fields of spec.serving: admission, limits, queue, retries and timeouts, with their "
-        "router fleet file spelling, defaults and allowed values.",
+        "router fleet file keys, defaults and allowed values.",
         "`spec.serving` sets how the routers admit, queue, retry and bound requests. "
         + SPELLINGS.format(file=FLEET_FILE)
         + " For how admission and retries work, see "
@@ -847,7 +848,7 @@ PAGES: tuple[Page, ...] = (
         "reference/configuration/recovery.md",
         "Engine recovery",
         "Fields of spec.recovery and spec.recovery.health, with their router fleet file "
-        "spelling, defaults and allowed values.",
+        "keys, defaults and allowed values.",
         "`spec.recovery` sets how the routers take a failing engine out of placement and back, "
         "and `spec.recovery.health` the latency drift checks. "
         + SPELLINGS.format(file=FLEET_FILE)
@@ -947,30 +948,30 @@ PAGES: tuple[Page, ...] = (
         "reference/configuration/router-fleet-file.md",
         "Router fleet file",
         "The narwhal.fleet document that a router reads: its sections, the keys without a "
-        "NarwhalFleet spelling and the effective configuration that narwhal config inspect "
+        "NarwhalFleet field and the effective configuration that narwhal config inspect "
         "prints.",
-        "A router reads its settings from a fleet file, a `narwhal.fleet` JSON document. "
-        "`narwhal deploy` writes it from the NarwhalFleet; for a router run by hand, the "
+        "A router loads its configuration from a fleet file, a `narwhal.fleet` JSON document. "
+        "`narwhal deploy` writes it from the NarwhalFleet; for a manually started router, the "
         "operator writes it. For that path, see [Running a router over existing "
         "engines](../../deploy/manual.md).",
         (
             Section(
                 "From a NarwhalFleet",
                 "fleet-example:",
-                before="A NarwhalFleet spells a setting in camel case below `spec`, with "
-                "decimals as strings. The fleet file spells it in snake case at the top "
-                "level, with JSON numbers. From the fields of the first block, `narwhal "
+                before="NarwhalFleet fields use camel case below `spec` and represent "
+                "decimals as strings. Fleet file keys use snake case at the top level and "
+                "JSON numbers. From the fields of the first block, `narwhal "
                 "deploy` writes the keys of the second:",
                 after="The `discover` stage writes [`engines`](#engines) and "
                 "[`hardware`](#hardware) from the hosts that it inspects. Only the local "
                 "target writes [`shared_device`](#enginesshared_device), for engines that "
-                "share a GPU. A fleet file written by hand sets them itself.",
+                "share a GPU. A manually written fleet file sets them directly.",
             ),
             Section(
                 "Sections",
                 "file:",
-                after="An unknown key is an error at every level, so that a typo cannot fall "
-                "back to a default. A key that starts with `_` is ignored.",
+                after="The reader rejects an unknown key at every level, so that a typo cannot "
+                "fall back to a default. A key that starts with `_` is ignored.",
             ),
             Section("`engines`", "file:engines[]"),
             Section(
@@ -1007,7 +1008,7 @@ PAGES: tuple[Page, ...] = (
         "Every value of the narwhal chart, with its default, allowed values and the objects "
         "that it renders.",
         "The narwhal chart installs the NarwhalFleet CRD, the controller and the objects that "
-        "a fleet's namespace needs. `values.schema.json` checks every value at install. For "
+        "a fleet's namespace needs. Helm validates every value against `values.schema.json`. For "
         "the task, see [Helm chart installation](../../deploy/helm-chart.md).",
         (
             Section(
@@ -1029,11 +1030,11 @@ PAGES: tuple[Page, ...] = (
             Section(
                 "State volume",
                 "helm:state",
-                before="These values set the PersistentVolumeClaim of the state volume, on "
-                "which the controller keeps the run directory of each fleet, with its run "
-                "record and the evidence of every stage attempt, and the work tree of each "
-                "run. `spec.retainRuns` sets how many run directories stay, and `helm "
-                "uninstall` keeps the claim. See "
+                before="These values set the PersistentVolumeClaim of the state volume, where "
+                "the controller stores the run directory of each fleet, with its run record "
+                "and the evidence of every stage attempt, and the work tree of each run. "
+                "`spec.retainRuns` sets the number of run directories to retain. `helm "
+                "uninstall` does not delete the claim. See "
                 "[State volume](../../concepts/kubernetes-controller.md#state-volume).",
             ),
             Section(

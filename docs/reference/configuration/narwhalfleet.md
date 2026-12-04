@@ -73,7 +73,7 @@ A local fleet file has `local` in place of `engines`, and of the other sections 
 | `controlTokenSecret` | This page | The Secret with the routers' control token, which the routes that change membership, trust or lifecycle require: at least 32 random bytes, as 64 hex digits or 43 base64url characters. Name a new Secret to rotate the token. Without it, the controller generates the Secret narwhal-router-token, key token, which the fleet owns. |
 | `haproxy` | This page | The HAProxy load balancer in front of the routers on Kubernetes. |
 | `timeouts` | This page | Seconds a stage may run. On Kubernetes the limit covers a whole stage attempt, with its Jobs and waits. On SSH hosts it covers each command a stage runs, on a host or on the workstation. |
-| `ssh` | [SSH target](ssh.md) | SSH hosts only: the hosts, how the workstation reaches them, the router pair, the release they install and the monitoring stack. The fleet controller ignores it. Relative paths are relative to the directory narwhal deploy runs in. |
+| `ssh` | [SSH target](ssh.md) | SSH hosts only: the hosts, how the workstation reaches them, the router pair, the release they install and the monitoring stack. The fleet controller ignores it. Relative paths resolve against the working directory of narwhal deploy. |
 | `until` | This page | The last stage to run; every stage by default. |
 | `stopped` | This page | Stop the routers, HAProxy, engines and Jobs, keeping the volumes. |
 | `retainRuns` | This page | Run directories kept, the current one included. |

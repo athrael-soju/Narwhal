@@ -5,7 +5,7 @@ description: "The attestation, process, residency, HCA, evidence, metrics, healt
 
 # Attestation sidecar routes
 
-`narwhal-attest` serves the attestation of one engine process to the router. It listens on `127.0.0.1:8010` unless `--host` and `--port` say otherwise. For how the router uses it, see [Engine attestation](../../concepts/attestation.md). For the options, see [`narwhal-attest`](../cli/narwhal-attest.md).
+`narwhal-attest` exposes attestation and monitoring routes for one engine process. It listens on `127.0.0.1:8010` unless `--host` and `--port` set another address. For how the router uses it, see [Engine attestation](../../concepts/attestation.md). For the options, see [`narwhal-attest`](../cli/narwhal-attest.md).
 
 | Group | Route | Summary |
 | --- | --- | --- |
@@ -23,11 +23,11 @@ description: "The attestation, process, residency, HCA, evidence, metrics, healt
 
 ## Engine identity
 
-The sidecar binds to the engine process it reads when it starts. `/health`, `/v1/attestation`, `/v1/hca`, `/v1/residency` and `/v1/residency/events` read the engine identity again on each request and return HTTP 503 when it changed or cannot be read. A changed process needs a new sidecar. An error response has the body `{"detail": "<message>"}`.
+The sidecar records the identity of the engine process when it starts and is bound to that process. `/health`, `/v1/attestation`, `/v1/hca`, `/v1/residency` and `/v1/residency/events` verify the identity on each request and return HTTP 503 when it has changed or cannot be read. A restarted engine requires a new sidecar. An error response has the body `{"detail": "<message>"}`.
 
 ## Lease fence
 
-With `--fence-state` and an engine API key, the sidecar keeps a lease fence: the highest router lease epoch it has admitted, in the `--fence-state` file. For how the routers use it, see [Engine-side fence](../../concepts/router-failover.md#engine-side-fence). Without either, `POST /v1/fence` and `POST /v1/engine-write/{path}` answer 404.
+With `--fence-state` and an engine API key, the sidecar maintains a lease fence: the highest router lease epoch it has accepted, persisted in the `--fence-state` file. For how the routers use it, see [Engine-side fence](../../concepts/router-failover.md#engine-side-fence). Without either, `POST /v1/fence` and `POST /v1/engine-write/{path}` return HTTP 404.
 
 A router signs each request to these routes with three headers:
 
@@ -37,7 +37,7 @@ A router signs each request to these routes with three headers:
 | `X-Narwhal-Fence-At` | Unix time of the signature in seconds. |
 | `X-Narwhal-Fence-Signature` | Hexadecimal HMAC-SHA256 under the engine API key of these lines, joined by newlines: `narwhal.lease-fence`, `POST`, the route path and query the signature covers, the epoch, the `X-Narwhal-Fence-At` value and the hexadecimal SHA-256 of the body. |
 
-The signature of `POST /v1/fence` covers `/v1/fence`, and the signature of `POST /v1/engine-write/{path}` covers the engine route `/{path}` with its query. The sidecar accepts a signature once while it runs, and only within 30 seconds of its own clock. A request whose epoch is at least the fence passes, and the sidecar writes a higher epoch to the file before it answers. A request with a lower epoch gets HTTP 409 with `{"detail": "<message>", "code": "stale_lease_epoch", "epoch": <fence>}`. Every answer of the two routes carries the fence in the `X-Narwhal-Lease-Fence` header.
+The signature of `POST /v1/fence` covers `/v1/fence`, and the signature of `POST /v1/engine-write/{path}` covers the engine route `/{path}` with its query. The sidecar accepts a signature once while it runs, and only within 30 seconds of its own clock. The sidecar accepts a request whose epoch is at least the fence, and persists a higher epoch to the file before it responds. A request with a lower epoch returns HTTP 409 with `{"detail": "<message>", "code": "stale_lease_epoch", "epoch": <fence>}`. Every response of the two routes carries the fence in the `X-Narwhal-Lease-Fence` header.
 
 ## `GET /health`
 
@@ -54,7 +54,7 @@ curl -s http://127.0.0.1:8010/health
 
 ## `GET /v1/attestation`
 
-Returns the [attestation document](../files/evidence.md#attestation-document) bound to the current engine identity, signed with the fleet's attestation key over `nonce`, the sidecar's `--attestation-url` and its engine's URL. A router sends a new nonce with each read and refuses a reply whose signature does not cover it.
+Returns the [attestation document](../files/evidence.md#attestation-document) bound to the current engine identity, signed with the fleet's attestation key over `nonce`, the sidecar's `--attestation-url` and its engine's URL. A router sends a new nonce with each request and rejects a response whose signature does not cover it.
 
 | Parameter | In | Type | Default | Description |
 | --- | --- | --- | --- | --- |
@@ -123,7 +123,7 @@ Returns the cache changes after the sequence number `after`, with `epoch`, `sequ
 
 ## `GET /v1/hca`
 
-Returns the transmit counter of the HCA port that the engine sends KV through, named by `--hca`.
+Returns the transmit counter of the HCA port that the engine uses for KV transfers, set by `--hca`.
 
 | Field | Type | Description |
 | --- | --- | --- |
@@ -170,11 +170,11 @@ Raises the fence to the epoch of the request and returns `{"epoch": <fence>}`. A
 
 ## `POST /v1/engine-write/{path}`
 
-Sends the body to the engine route `/{path}`, with the query and the engine API key, once the epoch passes the fence, and returns the engine's status and body. The sidecar sends only the routes that change the role of an engine whose backend holds the role in the engine: `/pd_role_switch` for SGLang. With a process clock, it first checks that the engine process is the bound one.
+Sends the body to the engine route `/{path}`, with the query and the engine API key, once the epoch passes the fence, and returns the engine's status and body. The sidecar sends only the routes that change the role of an engine whose backend stores the role in the engine: `/pd_role_switch` for SGLang. With a process clock, it first checks that the engine process is the bound one.
 
 | Outcome | Status |
 | --- | --- |
-| The engine answered | Engine's status |
+| The engine responded | Engine's status |
 | The sidecar runs without a fence | 404 |
 | The route is not a role write of the backend | 403 |
 | `X-Narwhal-Lease-Epoch` or `X-Narwhal-Fence-At` is missing or malformed | 400 |

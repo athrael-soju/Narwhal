@@ -141,7 +141,7 @@ COMMAND_RESULTS = Page(
     "A command run with `--format json` prints one `narwhal.command-result` document on stdout "
     "and all other output on stderr. The sections below list its fields, the status and exit "
     "code of each outcome, the action log of `narwhal fleet` and the schema version of every "
-    "document Narwhal reads and writes. For the commands that take `--format`, see the "
+    "document Narwhal reads and writes. For the commands that accept `--format`, see the "
     "[CLI reference](../index.md).",
 )
 
@@ -150,12 +150,12 @@ EXAMPLE_COMMAND = "narwhal-check"
 EXAMPLE_ARGUMENTS = ("--format", "json", "--fleet", "no-such-fleet.json")
 
 EXAMPLE_INTRO = (
-    "This command passes a fleet file that does not exist. It prints the document below on one "
+    "This command names a fleet file that does not exist. It prints the document below on one "
     "line, shown here indented, and exits with status {exit_code}:"
 )
 
 EXAMPLE_NOTES = (
-    "`status` is the outcome and `exit_code` the process exit code that belongs to it, as in "
+    "`status` is the outcome and `exit_code` the corresponding process exit code, as in "
     "[Statuses](#statuses). `schema_version` is the version of the `command_result` contract in "
     "[Contract versions](#contract-versions). Check both before you read `data`, which each "
     "operation defines for itself."
@@ -168,10 +168,10 @@ RESULT_FIELDS = {
     "command": "Installed command that ran, such as `narwhal` or `narwhal-check`.",
     "operation": "Operation of the command, such as `fleet drain`.",
     "status": "Outcome of the command. See [Statuses](#statuses).",
-    "exit_code": "Exit code of the process, from the status.",
+    "exit_code": "Process exit code that corresponds to the status.",
     "data": "Fields that the operation reports. Each command sets its own.",
     "artifacts": "Files that the command registered, one object each.",
-    "artifacts[].kind": "Kind of the file, named by the command.",
+    "artifacts[].kind": "Artifact type, assigned by the command.",
     "artifacts[].path": "Absolute path of the file.",
     "artifacts[].state": (
         "`created`, `updated` or `existing` from the file's size and modification time before "
@@ -182,9 +182,9 @@ RESULT_FIELDS = {
     "errors[].message": "Error message.",
     "errors[].command": "Installed command that recorded the error.",
     "errors[].stage": "Stage or step that failed, when known.",
-    "errors[].engine": "Engine that the error concerns, when known.",
+    "errors[].engine": "ID of the affected engine, when known.",
     "errors[].field": "Option or field that failed validation, when known.",
-    "errors[].context": "Further fields of the error, when the command records them.",
+    "errors[].context": "Additional error context, when the command records it.",
 }
 
 RESULT_RULES = (
@@ -198,16 +198,16 @@ STATUSES = {
     "success": "The operation completed.",
     "failed_gate": "A check or gate failed.",
     "invalid_input": "An argument, file or value was invalid or missing.",
-    "degraded": "The operation completed short of its goal, such as a fleet that still differs "
-    "from its fleet file.",
+    "degraded": "The operation completed, but a required condition is not met, such as a fleet "
+    "that still differs from its fleet file.",
     "error": "The operation failed.",
     "interrupted": "An interrupt stopped the command.",
 }
 
 STATUS_RULES = (
-    "A command that sets no status takes it from its exit code: 0 is `success`, 1 `failed_gate`, "
-    "2 `invalid_input` and any other code `error`. A non-zero exit with no recorded error adds an "
-    "error whose code is the status."
+    "The status of a command that sets none derives from its exit code: 0 is `success`, 1 "
+    "`failed_gate`, 2 `invalid_input` and any other code `error`. A non-zero exit with no "
+    "recorded error adds an error whose code is the status."
 )
 
 ERROR_CODES = """\

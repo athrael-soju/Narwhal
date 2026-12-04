@@ -4,7 +4,7 @@ description: Layout of a run directory on SSH hosts, Kubernetes and the local ta
 
 # Run directory
 
-A run directory contains one fleet's run record and each deployment stage's evidence. Find the directory of your target under [Location](#location), then follow the record to the files of a stage as in [From a failed stage to its files](#from-a-failed-stage-to-its-files). The rest of the page lists the layout on each target and the files of each stage. For the fields of the record, see [Run record and deployment status](run-record.md). For the stages, see [Deployment stages](../stages.md).
+A run directory contains one fleet's run record and each deployment stage's evidence. Find the directory of your target under [Location](#location), then follow the record to the files of a stage as in [Locate the files of a failed stage](#locate-the-files-of-a-failed-stage). The rest of the page lists the layout on each target and the files of each stage. For the fields of the record, see [Run record and deployment status](run-record.md). For the stages, see [Deployment stages](../stages.md).
 
 ## Location
 
@@ -18,11 +18,11 @@ A run directory contains one fleet's run record and each deployment stage's evid
 
 When the fleet file sets no valid fleet name or namespace, the default on SSH hosts and Kubernetes is `.narwhal/runs/first-fleet`.
 
-A run directory serves one target. The runner refuses a directory that contains files but no run record, and a record of another target.
+A run directory serves one target. The runner rejects a directory that contains files but no run record, and a directory whose record is of another target.
 
-## From a failed stage to its files
+## Locate the files of a failed stage
 
-`narwhal deploy status` reports each stage entry of `run.json`: its key, its status, the number of its latest attempt and its attempt directory. A failed entry adds its failure message and a recovery page. On an interactive terminal, the SSH target shows them as a table. Piped, the command prints one line for each entry. With the values of a test fixture, in which `preflight` failed on the router host `r1`:
+`narwhal deploy status` reports each stage entry of `run.json`: its key, its status, the number of its latest attempt and its attempt directory. A failed entry adds its failure message and a recovery page. On an interactive terminal, the SSH target shows them as a table. Otherwise, the command prints one line for each entry. With the values of a test fixture, in which `preflight` failed on the router host `r1`:
 
 ```text
 preflight[r1]: failed, attempt 2, <run directory>/stages/preflight/r1/attempt-2
@@ -45,7 +45,7 @@ The line comes from this entry of `stages` in `run.json`, shown here with only t
 }
 ```
 
-When a step in the host image failed, `context` holds `host`, `exit_status` and `log`, the path of the log. A failed SSH command has `host`, `operation` and `log`, and one that ran out of time also has `budget_seconds`. `directory` is relative to the run directory. Open it and look for the `preflight` files listed in your target's stage table: `host/preflight-evidence.json`, and on SSH hosts `logs/<host>.log` with the output of every command of the attempt. The `outputs` list of a failed entry is empty, so list the directory to see what the attempt wrote. The evidence file is there when `narwhal-check` ran to the end and reported failed gates, with `status` `failed`. Attempt 1 keeps its files in `stages/preflight/r1/attempt-1`.
+When a step in the host image failed, `context` contains `host`, `exit_status` and `log`, the path of the log. A failed SSH command has `host`, `operation` and `log`, and one that timed out also has its time limit in `budget_seconds`. `directory` is relative to the run directory. Open it and look for the `preflight` files listed in your target's stage table: `host/preflight-evidence.json`, and on SSH hosts `logs/<host>.log` with the output of every command of the attempt. The `outputs` list of a failed entry is empty, so list the directory to see what the attempt wrote. The evidence file is there when `narwhal-check` ran to the end and reported failed gates, with `status` `failed`. Attempt 1 keeps its files in `stages/preflight/r1/attempt-1`.
 
 ## Common layout
 
@@ -95,7 +95,7 @@ Each host keeps the files of the run under `Narwhal-deploy/<run id>/` in the hom
 | `runs/deploy/<run id>/stages/...` | Attempt directories of the stages that run on the host, at the same relative paths as on the workstation. |
 | `witness/lease.json` | State file of the lease witness, on the witness host. See [Router state files](router-state.md#witness-state-file). |
 
-The launch directory of an engine is `runs/deploy/<run id>/stages/engine-prepare/<role>/attempt-<n>/launch` on its host. Its `credentials/` directory holds the engine API key, which the engine container mounts read-only. The engine commands of later stages write their records there, and each stage copies the files in the table below back to its attempt directory on the workstation.
+The launch directory of an engine is `runs/deploy/<run id>/stages/engine-prepare/<role>/attempt-<n>/launch` on its host. Its `credentials/` directory contains the engine API key, which the engine container mounts read-only. The engine commands of later stages write their records there, and each stage copies the files in the table below back to its attempt directory on the workstation.
 
 ### Files of each stage
 

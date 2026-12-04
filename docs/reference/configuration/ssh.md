@@ -5,11 +5,11 @@ description: "Every field of spec.ssh and of the secrets file that it names."
 
 # SSH target
 
-`spec.ssh` describes a fleet on SSH hosts: the hosts, how the workstation reaches them, where the routers, the load balancer and the witness run, and the monitoring stack. For the task, see [Deploying to SSH hosts](../../deploy/ssh.md).
+`spec.ssh` configures a fleet on SSH hosts: the hosts, SSH access from the workstation, the placement of the routers, the load balancer and the witness, and the monitoring stack. For the task, see [Deploying to SSH hosts](../../deploy/ssh.md).
 
 ## `spec.ssh`
 
-SSH hosts only: the hosts, how the workstation reaches them, the router pair, the release they install and the monitoring stack. The fleet controller ignores it. Relative paths are relative to the directory narwhal deploy runs in.
+SSH hosts only: the hosts, how the workstation reaches them, the router pair, the release they install and the monitoring stack. The fleet controller ignores it. Relative paths resolve against the working directory of narwhal deploy.
 
 ### Hosts
 
@@ -23,7 +23,7 @@ The host inventory, the directories on each engine host and the settings of sing
 | `ssh.hosts[].engines` | `true` | `true` or `false` | Whether discover places engines on the host. false for a host without GPUs that runs only a router, HAProxy or the witness. |
 | `ssh.modelDir` | | Path, 1 to 4096 characters | The checkpoint directory on each engine host, which the engine mounts read-only. Required unless every engine sets its own in `spec.ssh.engines`. |
 | `ssh.runDir` | | Path, 1 to 4096 characters | An existing directory on each engine host. Required unless every engine sets its own in `spec.ssh.engines`. |
-| `ssh.engines` | | List of up to 64, unique by `engine` | Settings of single engines on their hosts. |
+| `ssh.engines` | | List of up to 64, unique by `engine` | Per-engine settings. |
 | `ssh.engines[].engine` | | 1 to 64 | The engine's number, from 1, as discover or `engines.nodes` numbers them. Required. |
 | `ssh.engines[].modelDir` | | Path, 1 to 4096 characters | The checkpoint directory on this engine's host. |
 | `ssh.engines[].runDir` | | Path, 1 to 4096 characters | An existing directory on this engine's host. |
@@ -37,10 +37,10 @@ How the workstation that runs `narwhal deploy` reaches the hosts, and the files 
 
 | Field | Default | Values | Meaning |
 | --- | --- | --- | --- |
-| `ssh.knownHosts` | | Path, 1 to 4096 characters | The known-hosts file with the verified key of every host and of the jump host. narwhal deploy checks each key against it and never writes to it. Required. |
-| `ssh.jump` | | SSH destination, at most 253 characters | The one jump host every connection goes through, an alias or user@host. It authenticates with a key or the SSH agent. |
+| `ssh.knownHosts` | | Path, 1 to 4096 characters | The known-hosts file that contains the verified key of every host and of the jump host. narwhal deploy checks each key against it and never writes to it. Required. |
+| `ssh.jump` | | SSH destination, at most 253 characters | Optional jump host for every connection, an alias or user@host. It authenticates with a key or the SSH agent. |
 | `ssh.secretsFile` | | Path, 1 to 4096 characters | The file with the router control token, the engine API key and the SSH passwords. It must be a regular file the user owns, readable by nobody else, mode 0600 or 0400. Required. |
-| `ssh.modelCache` | | Path, 1 to 4096 characters | The workstation directory the model stage fetches `spec.engines.model.fetch` into before it streams the tree to each engine host. Defaults to runs/models. |
+| `ssh.modelCache` | | Path, 1 to 4096 characters | The workstation directory where the model stage caches the `spec.engines.model.fetch` checkpoint before it streams the tree to each engine host. Defaults to runs/models. |
 
 ### Secrets file
 

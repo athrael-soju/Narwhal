@@ -421,11 +421,11 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--out", required=True, type=Path, help="run directory. Must not exist")
     parser.add_argument(
-        "--api-key-env", help="name of the environment variable that holds the bearer token"
+        "--api-key-env", help="name of the environment variable that contains the bearer token"
     )
     parser.add_argument(
         "--router-token-env",
-        help="name of the environment variable that holds the router control token, which the "
+        help="name of the environment variable that contains the router control token, which the "
         "drain waits and the evidence reads send. A client_argv that runs load_trial passes it "
         "with its own --router-token-env",
     )

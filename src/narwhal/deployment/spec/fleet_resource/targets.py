@@ -101,14 +101,15 @@ _SSH_ENGINE = object_field(
 SSH = object_field(
     "SSH hosts only: the hosts, how the workstation reaches them, the router pair, the "
     "release they install and the monitoring stack. The fleet controller ignores it. Relative "
-    "paths are relative to the directory narwhal deploy runs in",
+    "paths resolve against the working directory of narwhal deploy",
     {
         "knownHosts": _path(
-            "The known-hosts file with the verified key of every host and of the jump host. "
+            "The known-hosts file that contains the verified key of every host and of the jump "
+            "host. "
             "narwhal deploy checks each key against it and never writes to it"
         ),
         "jump": string_field(
-            "The one jump host every connection goes through, an alias or user@host. It "
+            "Optional jump host for every connection, an alias or user@host. It "
             "authenticates with a key or the SSH agent",
             253,
             pattern=DESTINATION,
@@ -184,13 +185,12 @@ SSH = object_field(
             "own in spec.ssh.engines"
         ),
         "modelCache": _path(
-            "The workstation directory the model stage fetches spec.engines.model.fetch into "
-            f"before it streams the tree to each engine host. Defaults to "
+            "The workstation directory where the model stage caches the "
+            "spec.engines.model.fetch checkpoint before it streams the tree to each engine "
+            f"host. Defaults to "
             f"{model_fetch.DEFAULT_CACHE}"
         ),
-        "engines": array_field(
-            "Settings of single engines on their hosts", _SSH_ENGINE, 64, map_keys=["engine"]
-        ),
+        "engines": array_field("Per-engine settings", _SSH_ENGINE, 64, map_keys=["engine"]),
         "monitoring": object_field(
             "The monitoring stack on the primary router's host",
             {

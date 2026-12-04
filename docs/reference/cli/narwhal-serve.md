@@ -11,7 +11,7 @@ description: "Every option of narwhal-serve, with types and defaults: listener, 
 narwhal-serve --fleet fleet.json --host <router-address> --port 8000
 ```
 
-The router reads its control token from `NARWHAL_ROUTER_TOKEN` and does not start without one. Without `--host`, it binds `127.0.0.1`. For the fleet file, the sidecars and the profiles that the router needs before it starts, see [Running a router over existing engines](../../deploy/manual.md).
+The router reads its control token from `NARWHAL_ROUTER_TOKEN` and does not start without one. Without `--host`, it binds `127.0.0.1`. For the fleet file, the sidecars and the profiles that the router needs before it starts, see [Running a router with existing engines](../../deploy/manual.md).
 
 ## Options
 

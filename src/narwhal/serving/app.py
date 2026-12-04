@@ -252,7 +252,7 @@ def create_app(
         "responses": UNAUTHENTICATED | CONTROLLED_READ,
     }
 
-    @app.get("/v1/models", response_model=ModelsOut, summary="The one model this router fronts")
+    @app.get("/v1/models", response_model=ModelsOut, summary="Model served by the router")
     async def models() -> dict[str, Any]:
         return {
             "object": "list",
@@ -262,7 +262,7 @@ def create_app(
     @app.get(
         "/health",
         response_model=HealthOut,
-        summary="Liveness, and the configured fleet size",
+        summary="Router state and engine counts",
         responses={503: {"description": "The router lost its lease and is about to exit"}},
     )
     async def health(response: Response) -> dict[str, Any]:
@@ -287,7 +287,7 @@ def create_app(
             "available_instances": len(router.scheduler.live_instances()),
         }
 
-    @app.get("/ready", summary="Active-router readiness for external load balancers")
+    @app.get("/ready", summary="Whether the router accepts inference traffic")
     async def readiness() -> Response:
         serving = ready(router) and not router.stopping
         content = {
@@ -363,7 +363,7 @@ def create_app(
     @app.get(
         "/narwhal/state",
         response_model=StateOut,
-        summary="The live scheduler picture",
+        summary="Current router and scheduler state",
         **diagnosable,
     )
     async def state() -> dict[str, Any]:

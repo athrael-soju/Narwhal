@@ -107,14 +107,14 @@ monitoring:
   controlTokenSecret:
     name: narwhal-router-token
     key: token
-  # Leave Prometheus to the cluster's Prometheus Operator: the chart renders ServiceMonitor,
-  # PodMonitor, ScrapeConfig and PrometheusRule objects. Needs dashboardConfigMap.
+  # Use the cluster's Prometheus Operator instead of the bundled Prometheus: the chart renders
+  # ServiceMonitor, PodMonitor, ScrapeConfig and PrometheusRule objects. Needs dashboardConfigMap.
   serviceMonitors:
     enabled: false
     # Labels the cluster's Prometheus selects them by, such as {"release": "kube-prometheus-stack"}.
     labels: {}
-  # Leave Grafana to the cluster: the chart renders the dashboard as a ConfigMap with the label the
-  # Grafana sidecar watches.
+  # Use the cluster's Grafana instead of the bundled one: the chart renders the dashboard as a
+  # ConfigMap with the label the Grafana sidecar watches.
   dashboardConfigMap:
     enabled: false
     label: grafana_dashboard

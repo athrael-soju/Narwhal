@@ -145,7 +145,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--only",
         action="append",
         default=[],
-        help="ID of an engine to profile. Repeat the option for more engines (default: every "
+        help="ID of an engine to profile. Repeat the option to select more engines (default: every "
         "engine of the fleet)",
     )
     ap.add_argument(
@@ -160,8 +160,8 @@ def build_parser() -> argparse.ArgumentParser:
         type=Path,
         action="append",
         default=[],
-        help="measured profile store that has a sample sidecar. Repeat the option for more "
-        "stores. A later store replaces the profiles of an earlier one for the same engine "
+        help="measured profile store that has a sample sidecar. Repeat the option to combine "
+        "more stores. A later store takes precedence over an earlier one for the same engine "
         "variant. The command drops the rows of engines outside the fleet and writes the result "
         "to --out. The stores together cover every engine of the fleet. Cannot be combined with "
         "--refit-samples, --copy-from, --only or --overwrite",

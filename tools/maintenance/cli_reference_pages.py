@@ -67,7 +67,7 @@ def _links(command: str, *names: str) -> str:
 
 
 ROOT_PARSER = "narwhal.command:build_parser"
-MANUAL = "[Running a router over existing engines](../../deploy/manual.md)"
+MANUAL = "[Running a router with existing engines](../../deploy/manual.md)"
 MONITORING = "[Setting up monitoring](../../observe/monitoring.md)"
 BACKENDS = "[Engine backends](../backends.md)"
 SSH_ONLY = "`{name}` applies to SSH hosts only."
@@ -166,7 +166,7 @@ GATE_ROWS = (
 )
 GATES = "\n\n".join(
     (
-        "`narwhal-check` takes no gate name as an argument. It runs the gates in this order and "
+        "`narwhal-check` accepts no gate name as an argument. It runs the gates in this order and "
         "restores the engine roles afterwards:",
         "\n".join(
             ["| Gate | Checks |", "| --- | --- |"]
@@ -745,13 +745,14 @@ PAGES: tuple[Page, ...] = (
                 ),
                 "`--print-example-config` and `--print-contract-versions` print a document and "
                 "exit without a fleet.",
-                "The exit status separates a failed gate from a missing input. A failed gate, an "
-                "evidence problem or an incomplete calibration exits with status 1, and so does "
-                "a skipped gate with `--evidence-out`. A missing or conflicting option exits "
-                "with status 2 and a usage message, before any engine is contacted. A fleet file "
-                "that does not load or an option value the fleet rejects also exits with status "
-                "2. An I/O or HTTP error during the checks exits with status 1. For the "
-                "procedure, see [Running preflight and calibration](../../measure/preflight.md).",
+                "The exit status distinguishes a failed gate from invalid or missing input. A "
+                "failed gate, an evidence problem or an incomplete calibration exits with status "
+                "1, and so does a skipped gate with `--evidence-out`. A missing or conflicting "
+                "option exits with status 2 and a usage message, before any engine is contacted. A "
+                "fleet file that does not load or an option value the fleet rejects also exits "
+                "with status 2. An I/O or HTTP error during the checks exits with status 1. For "
+                "the procedure, see [Running preflight and "
+                "calibration](../../measure/preflight.md).",
             )
         ),
         sections=(("Gates", GATES),),
@@ -802,8 +803,8 @@ PAGES: tuple[Page, ...] = (
         description="Every option of narwhal-profile, with types, defaults and exclusions.",
         intro="\n\n".join(
             (
-                "`narwhal-profile` measures the prefill and decode curves of running engines, "
-                "and builds a profile store from saved profiles in three other ways. The "
+                "`narwhal-profile` measures the prefill and decode curves of running engines. "
+                "It can also refit, merge or copy saved profiles into a new profile store. The "
                 "options select the operation:",
                 _table(
                     ("Operation", "Select with", "Input", "Output"),
@@ -922,7 +923,7 @@ PAGES: tuple[Page, ...] = (
         ),
         intro="\n\n".join(
             (
-                "Eleven commands run as `python -m <module>` and have no installed name. An "
+                "Eleven commands run as `python -m <module>` without an installed executable. An "
                 "operator runs four of them:",
                 _list(
                     "`narwhal.deployment.load_trial` prepares and runs the capacity trial.",

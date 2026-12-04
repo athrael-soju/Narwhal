@@ -5,9 +5,9 @@ description: "The narwhal.command-result document of --format json, its statuses
 
 # Command results and contract versions
 
-A command run with `--format json` prints one `narwhal.command-result` document on stdout and all other output on stderr. The sections below list its fields, the status and exit code of each outcome, the action log of `narwhal fleet` and the schema version of every document Narwhal reads and writes. For the commands that take `--format`, see the [CLI reference](../index.md).
+A command run with `--format json` prints one `narwhal.command-result` document on stdout and all other output on stderr. The sections below list its fields, the status and exit code of each outcome, the action log of `narwhal fleet` and the schema version of every document Narwhal reads and writes. For the commands that accept `--format`, see the [CLI reference](../index.md).
 
-This command passes a fleet file that does not exist. It prints the document below on one line, shown here indented, and exits with status 2:
+This command names a fleet file that does not exist. It prints the document below on one line, shown here indented, and exits with status 2:
 
 ```sh
 narwhal-check --format json --fleet no-such-fleet.json
@@ -34,7 +34,7 @@ narwhal-check --format json --fleet no-such-fleet.json
 }
 ```
 
-`status` is the outcome and `exit_code` the process exit code that belongs to it, as in [Statuses](#statuses). `schema_version` is the version of the `command_result` contract in [Contract versions](#contract-versions). Check both before you read `data`, which each operation defines for itself.
+`status` is the outcome and `exit_code` the corresponding process exit code, as in [Statuses](#statuses). `schema_version` is the version of the `command_result` contract in [Contract versions](#contract-versions). Check both before you read `data`, which each operation defines for itself.
 
 ## Result document
 
@@ -45,10 +45,10 @@ narwhal-check --format json --fleet no-such-fleet.json
 | `command` | string | Installed command that ran, such as `narwhal` or `narwhal-check`. |
 | `operation` | string | Operation of the command, such as `fleet drain`. |
 | `status` | string | Outcome of the command. See [Statuses](#statuses). |
-| `exit_code` | integer | Exit code of the process, from the status. |
+| `exit_code` | integer | Process exit code that corresponds to the status. |
 | `data` | object | Fields that the operation reports. Each command sets its own. |
 | `artifacts` | array | Files that the command registered, one object each. |
-| `artifacts[].kind` | string | Kind of the file, named by the command. |
+| `artifacts[].kind` | string | Artifact type, assigned by the command. |
 | `artifacts[].path` | string | Absolute path of the file. |
 | `artifacts[].state` | string | `created`, `updated` or `existing` from the file's size and modification time before and after the command, or `missing`. |
 | `errors` | array | Errors of the command, one object each. Empty on success. |
@@ -56,9 +56,9 @@ narwhal-check --format json --fleet no-such-fleet.json
 | `errors[].message` | string | Error message. |
 | `errors[].command` | string | Installed command that recorded the error. |
 | `errors[].stage` | string | Stage or step that failed, when known. |
-| `errors[].engine` | string | Engine that the error concerns, when known. |
+| `errors[].engine` | string | ID of the affected engine, when known. |
 | `errors[].field` | string | Option or field that failed validation, when known. |
-| `errors[].context` | object | Further fields of the error, when the command records them. |
+| `errors[].context` | object | Additional error context, when the command records it. |
 
 Keys are sorted. The document redacts known secrets and credential patterns in `data`, in error messages and contexts, and in artifact paths. It keeps schema names, and hex digests in fields whose names end in `sha256`, `digest` or `fingerprint`.
 
@@ -69,11 +69,11 @@ Keys are sorted. The document redacts known secrets and credential patterns in `
 | `success` | 0 | The operation completed. |
 | `failed_gate` | 1 | A check or gate failed. |
 | `invalid_input` | 2 | An argument, file or value was invalid or missing. |
-| `degraded` | 3 | The operation completed short of its goal, such as a fleet that still differs from its fleet file. |
+| `degraded` | 3 | The operation completed, but a required condition is not met, such as a fleet that still differs from its fleet file. |
 | `error` | 4 | The operation failed. |
 | `interrupted` | 130 | An interrupt stopped the command. |
 
-A command that sets no status takes it from its exit code: 0 is `success`, 1 `failed_gate`, 2 `invalid_input` and any other code `error`. A non-zero exit with no recorded error adds an error whose code is the status.
+The status of a command that sets none derives from its exit code: 0 is `success`, 1 `failed_gate`, 2 `invalid_input` and any other code `error`. A non-zero exit with no recorded error adds an error whose code is the status.
 
 A command records its own error codes. An exception that ends a command records one of these:
 

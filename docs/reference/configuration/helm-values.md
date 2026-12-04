@@ -5,7 +5,7 @@ description: "Every value of the narwhal chart, with its default, allowed values
 
 # Helm chart values
 
-The narwhal chart installs the NarwhalFleet CRD, the controller and the objects that a fleet's namespace needs. `values.schema.json` checks every value at install. For the task, see [Helm chart installation](../../deploy/helm-chart.md).
+The narwhal chart installs the NarwhalFleet CRD, the controller and the objects that a fleet's namespace needs. Helm validates every value against `values.schema.json`. For the task, see [Helm chart installation](../../deploy/helm-chart.md).
 
 ## Objects
 
@@ -32,16 +32,16 @@ Every install renders the controller Deployment with its ServiceAccount, Roles, 
 | `controller.resources` | | Object | Container resource requests and limits. |
 | `controller.resources.limits` | | Map; each Kubernetes quantity or number, 0 or greater | The container's resource limits. |
 | `controller.resources.requests` | | Map; each Kubernetes quantity or number, 0 or greater | The container's resource requests. |
-| `controller.nodeSelector` | `{}` | Map; each text | The node labels the controller pod needs. |
+| `controller.nodeSelector` | `{}` | Map; each text | Node labels required to schedule the controller pod. |
 | `controller.tolerations` | `[]` | List | The controller pod's tolerations. |
-| `controller.keyCheckPeriodSeconds` | `900` | 1 to 604800 | Seconds between the controller's checks of the engine API key, apart from those an edit or a requested-at annotation asks for. Required. |
-| `sidecarUser` | `10002` | 1 or greater | The non-root user each engine pod's attestation sidecar runs as, other than `controller.runAsUser` and 10001, the Narwhal image's own user. Required. |
+| `controller.keyCheckPeriodSeconds` | `900` | 1 to 604800 | Seconds between the controller's periodic checks of the engine API key. An edit or a requested-at annotation triggers an additional check. Required. |
+| `sidecarUser` | `10002` | 1 or greater | Non-root user ID of each engine pod's attestation sidecar. It must differ from `controller.runAsUser` and from 10001, the Narwhal image's own user. Required. |
 
 `sidecarUser` must differ from `controller.runAsUser` and from 10001.
 
 ## State volume
 
-These values set the PersistentVolumeClaim of the state volume, on which the controller keeps the run directory of each fleet, with its run record and the evidence of every stage attempt, and the work tree of each run. `spec.retainRuns` sets how many run directories stay, and `helm uninstall` keeps the claim. See [State volume](../../concepts/kubernetes-controller.md#state-volume).
+These values set the PersistentVolumeClaim of the state volume, where the controller stores the run directory of each fleet, with its run record and the evidence of every stage attempt, and the work tree of each run. `spec.retainRuns` sets the number of run directories to retain. `helm uninstall` does not delete the claim. See [State volume](../../concepts/kubernetes-controller.md#state-volume).
 
 | Value | Default | Values | Meaning |
 | --- | --- | --- | --- |
@@ -124,7 +124,7 @@ A non-empty `gateway.mode` renders an HTTPRoute. With `inferencePool`, it also r
 | `monitoring.prometheus.resources` | | Object | Container resource requests and limits. |
 | `monitoring.prometheus.resources.limits` | | Map; each Kubernetes quantity or number, 0 or greater | The container's resource limits. |
 | `monitoring.prometheus.resources.requests` | | Map; each Kubernetes quantity or number, 0 or greater | The container's resource requests. |
-| `monitoring.prometheus.nodeSelector` | `{}` | Map; each text | The node labels the Prometheus pod needs. |
+| `monitoring.prometheus.nodeSelector` | `{}` | Map; each text | Node labels required to schedule the Prometheus pod. |
 | `monitoring.prometheus.tolerations` | `[]` | List | The Prometheus pod's tolerations. |
 | `monitoring.prometheus.affinity` | `{}` | Object | The Prometheus pod's affinity, in place of the default that keeps it off the routers' nodes where it can. |
 | `monitoring.grafana` | | Object | The chart's Grafana. |
@@ -145,10 +145,10 @@ A non-empty `gateway.mode` renders an HTTPRoute. With `inferencePool`, it also r
 | `monitoring.controlTokenSecret` | | Object | The Secret with the fleet's control token, which Prometheus sends to the routers: `spec.controlTokenSecret` of the NarwhalFleet, or narwhal-router-token, key token, which the controller generates. |
 | `monitoring.controlTokenSecret.name` | `"narwhal-router-token"` | DNS subdomain name | Name of the Secret. Required. |
 | `monitoring.controlTokenSecret.key` | `"token"` | Secret key name | Key of the Secret that holds the control token. Required. |
-| `monitoring.serviceMonitors` | | Object | Leave Prometheus to the cluster's Prometheus Operator. |
+| `monitoring.serviceMonitors` | | Object | Use the cluster's Prometheus Operator instead of the bundled Prometheus. |
 | `monitoring.serviceMonitors.enabled` | `false` | `true` or `false` | Render a ServiceMonitor, PodMonitors, a ScrapeConfig and a PrometheusRule in place of the chart's Prometheus. |
 | `monitoring.serviceMonitors.labels` | `{}` | Map; each label value | Labels the cluster's Prometheus selects the monitors and rules by. |
-| `monitoring.dashboardConfigMap` | | Object | Leave Grafana to the cluster: the dashboard as a ConfigMap for the Grafana sidecar. |
+| `monitoring.dashboardConfigMap` | | Object | Use the cluster's Grafana instead of the bundled one: the dashboard as a ConfigMap for the Grafana sidecar. |
 | `monitoring.dashboardConfigMap.enabled` | `false` | `true` or `false` | Render the dashboard ConfigMap in place of the chart's Grafana. |
 | `monitoring.dashboardConfigMap.label` | `"grafana_dashboard"` | Label key, at most 317 characters | The label the Grafana dashboard sidecar watches. |
 | `monitoring.dashboardConfigMap.labelValue` | `"1"` | Label value | The value of that label. |
