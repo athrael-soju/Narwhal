@@ -64,11 +64,11 @@ After a probe that passes, the standby writes the handoff to its own state file.
 
 ### Replayed handoffs
 
-A signed handoff recorded on the network between the routers cannot be passed to the standby later, because the standby accepts only a handoff signed over the nonce it sent with the same request. A version 2 handoff carries no nonce, so a recorded one passes while it is at most `--standby-max-handoff-age` seconds old, no older than the last handoff the standby accepted, and its holder and epoch match the unexpired lease.
+A signed handoff recorded on the network between the routers cannot be passed to the standby later, because the standby accepts only a handoff signed over the nonce it sent with the same request. A version 2 handoff from a primary of an earlier release carries no nonce, so a recorded one passes while it is at most `--standby-max-handoff-age` seconds old, no older than the last handoff the standby accepted, and its holder and epoch match the unexpired lease.
 
 ### Routers of two releases
 
-A router of this release writes handoff version 3, signed over the nonce, and also reads version 2, so the two routers of a pair can be upgraded one at a time:
+A router of this release writes handoff version 3, signed over the nonce, and also reads version 2, so it exchanges handoffs with a router of the previous release:
 
 | Standby | Primary | Handoff | Replay protection |
 | --- | --- | --- | --- |
