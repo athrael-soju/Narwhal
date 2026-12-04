@@ -156,7 +156,7 @@ Run `make chart-e2e` by hand after a change to any of these:
 - the router or HAProxy objects
 - the router lease
 
-`make chart-e2e` needs Docker and about 3 GB of memory. CI does not run it yet; [Qualification](#qualification) plans a nightly run.
+`make chart-e2e` needs Docker and about 3 GB of memory, so CI does not run it.
 
 To measure the router's per-request bookkeeping cost, run `python tools/measurement/bookkeeping_bench.py`. It prints one JSON line per measurement with the median microseconds per call. `--calls` sets the calls per round (default 20000) and `--rounds` the rounds (default 7).
 
@@ -196,49 +196,6 @@ make docs-build
 ```
 
 Any documentation warning fails the build.
-
-## Qualification
-
-A change runs the tiers its scope needs. Only the unit and contracts tier runs today. [#735](https://github.com/athrael-soju/Narwhal/issues/735) plans the rest: task 2 the local end-to-end tier, task 3 the fleet qualification command, and task 4 the scheduled and gated runs.
-
-| Tier | Runs | Command |
-| --- | --- | --- |
-| Unit and contracts | Every PR | `make check` |
-| Local end to end | PRs that change `src/narwhal/`, `pyproject.toml` or `constraints-dev.txt`, unless every change is under `gateway/` or a backend other than `backends/llamacpp/` | Planned in task 2: a script that runs `narwhal deploy init --target local --accelerator none`, then `plan`, `run` and `status`, sends a request with `narwhal dev ask` and removes the fleet with `narwhal deploy down --target local --delete` |
-| Kubernetes end to end | Nightly and before a milestone PR | `make chart-e2e`, by hand until task 4 adds the workflow |
-| Router performance | Before a milestone PR | `python -m tools.measurement.router_benchmark.cli compare` on a maintainer's workstation. Task 4 adds the threshold check and the per-commit history |
-| Fleet qualification | Before a milestone PR, and on demand | Planned in task 3: one command per engine backend that runs `narwhal deploy run --trial <file>`, then reads `narwhal deploy status`, `narwhal fleet status`, Prometheus and Grafana |
-
-### Tool choices
-
-Each tier has one chosen tool. A row marked *Part of the choice* is something the chosen tool needs. Versions and release dates are from PyPI and the GitHub releases API on 2026-12-04. A chosen tool has a release in the 12 months before 2026-12-04, except pytest-xdist and pytest-timeout.
-
-| Tier | Option | Decision | Reason |
-| --- | --- | --- | --- |
-| Unit and contracts | `make unit`: pytest 9.2.0 on `UNIT_JOBS` workers, with branch coverage through pytest-cov 7.1.0 | Chosen | Milestone 38 ([#688](https://github.com/athrael-soju/Narwhal/issues/688)) rewrote the suite for pytest, and `make unit` runs it with `-n $(UNIT_JOBS) --cov`. #735 adds no second runner. |
-| | pytest-xdist 3.8.0 and pytest-timeout 2.4.0 | Part of the choice, and an exception to the 12-month rule | pytest-xdist spreads the suite over `UNIT_JOBS` workers. pytest-timeout enforces the 5 s limit of each test and the 30 s limit of a `slow` test. Neither has a usable release in the last 12 months: pytest-xdist 3.8.0 is from 2025-07-01, and pytest-timeout 2.4.0 from 2025-05-05, since its 2.5.0 of 2026-08-16 was yanked as a probable accidental breaking change. Both stay because the #688 suite depends on them, both repositories have commits from the last month, and CI runs the suite with them on Python 3.11 to 3.15: `unit` on 3.11, 3.13, 3.14 and 3.15, and `checks` and `package` on 3.12. If either breaks on a new Python before a fixed release, remove it. Without pytest-xdist, the suite runs on one worker, as `make test` runs it. Without pytest-timeout, the `timeout` settings in `pyproject.toml` and the `slow` limit in `tests/conftest.py` go, and only the CI job's time limit stops a hung test. |
-| Local end to end | A script over `narwhal deploy --target local`, planned in task 2, on the default llama.cpp template with four engines and the CPU build | Chosen | It covers `init`, `plan`, `run`, `status`, a request through the router and `down --delete`. Run by hand on a workstation, those commands took 30 s and 33 s in two runs, of which `init`'s downloads took 22 s and 25 s. |
-| | A `git diff --name-only` step against the PR base in `ci.yml` | Part of the choice | It sets the `if:` of the local end-to-end job. Task 2 changes `gates` to accept that job's `skipped` result; today `gates` requires `success` from every job it needs. On the default llama.cpp template, the local run imports every package under `src/narwhal/` except `gateway/` and the other backends, because each `narwhal` command builds the full parser, which imports `deployment/` with `kubernetes/` and `ssh/`, `fleet/`, `config/`, `observability/`, `profiling/` and `diagnostics/`. `pyproject.toml` and `constraints-dev.txt` set the installed dependencies. |
-| | `on.pull_request.paths` | Rejected | It filters a whole workflow. In `ci`, it would also skip `checks`, `unit`, `package` and `image`, which run on each PR that ticks **Run CI** and on Dependabot PRs. In a separate workflow, the job would repeat the **Run CI** condition and sit outside `gates`. |
-| | dorny/paths-filter 4.0.3 | Rejected | A third-party action to pin and update, in place of one `git diff`. |
-| Kubernetes end to end | `tools/maintenance/chart_e2e.py`, through `make chart-e2e` | Chosen | Its checks cover controller restarts, router failover, forged objects and chart drift on kind. Task 4 runs it from a nightly `schedule` workflow on a GitHub-hosted `ubuntu-latest` runner, which has Docker, 4 CPUs and 16 GB of memory. A kind node advertises the runner's 4 CPUs, and kindnet requests 100m on each, so the engine pods, which request `ENGINE_CPUS = 4` each, would stay Pending. Task 4 lowers `ENGINE_CPUS`, a whole number that also sets each engine's llama.cpp threads, until the engines fit on the workers beside the Istio pods, which request 500m for istiod and 100m for each gateway proxy. No other request in the script exceeds what the runner has. The first hosted run is the feasibility gate for this runner. A scheduled run tests `main`, so the run before a milestone PR starts the same workflow with `workflow_dispatch` on the integration branch. |
-| | Chainsaw 0.2.15 and kuttl 0.29.0 | Rejected | Both assert object state, so the failover, restart and drift checks would stay as script steps behind a second binary. Chainsaw's last release is from 2026-05-06, and its `main` has had no commit since 2026-09-03. |
-| Router performance | `router_benchmark compare`, with a threshold on `ratio` | Chosen | It alternates the base and branch routers on one host, so the verdict needs no stored baseline. `ratio` is the branch's median relayed frames per router CPU-second divided by the base's. |
-| | Runner: a maintainer's workstation | Part of the choice | `compare` needs `2 + --clients + --engines` CPUs, plus the router's SMT siblings that `--cpus` lists: 18 or more with the defaults, and 5 or more with `--clients 1 --engines 2 --prefill-engines 1`, since `--prefill-engines` defaults to 2 and must be below `--engines`. A GitHub-hosted `ubuntu-latest` runner has 4, and github-action-benchmark's README reports results that vary by 10 to 20% on hosted runners. The tier does not run in CI, an exception to #735's definition of done, which has each tier run from one command locally and in CI. |
-| | Threshold and history, planned in task 4 | Part of the choice | Task 4 runs five A/A comparisons, with the same commit as base and branch, on the workstation and sets the threshold to the lowest A/A `ratio` less the A/A spread, the highest less the lowest. A sixth A/A `ratio` falls below the lowest of five one time in six, so a threshold at the lowest alone would fail an unchanged branch about once in six runs. The check fails when `ratio` is below the threshold. It also fails when `ratio` is null, which happens when a run finds no rate without saturation rejections or the base median is 0. Each comparison's output directory is named by the branch commit and kept under `runs/router-benchmark/` with the private records, because its numbers depend on the host. A workflow artifact expires within 90 days, so it cannot hold the history. |
-| | github-action-benchmark 1.22.2 | Rejected | It compares with the previous stored result only, and its default store, a `gh-pages` branch, needs `contents: write`. |
-| | Bencher 0.6.19 | Rejected | It needs a self-hosted API server or a cloud account, and an API key in CI. The code under its `plus` directories carries the Bencher Plus License, which requires a Bencher Plus subscription for production use. |
-| Fleet qualification | One command per engine backend, planned in task 3 | Chosen | Task 3 builds it from the three rows below: it deploys with the capacity trial, checks status and monitoring against stated thresholds, writes a JSON result and tears the fleet down. |
-| | Load verdict: the capacity trial, `narwhal deploy run --trial <file>` | Part of the choice | The `trial` stage already fails on a rate that misses its thresholds, reconciles each offer with the router journals and counters, and checks the Prometheus series. |
-| | Assertions: Narwhal's command results, and the Prometheus and Grafana HTTP APIs through `narwhal deploy tunnel` | Part of the choice | `narwhal deploy status --format json` and `narwhal fleet status --format json` report stage states, live checks, unrecorded containers and membership. |
-| | Runner: a maintainer's workstation | Part of the choice | The workstation already holds the fleet's SSH access. |
-| | GuideLLM 0.8.1 | Rejected | It reports SLO attainment in `benchmarks.json`, so a wrapper would compute the verdict. It installs torch and transformers. |
-| | k6 2.4.0 | Rejected | Its core has no SSE support. k6 closed the request for it in favour of the community extension xk6-sse, which time to first token would need. |
-| | AIPerf 0.14.0 | Rejected | `--goodput` writes `good_request_fraction` to its export, and the run still exits 0. It needs a Python below 3.14. |
-| | pytest-testinfra 10.2.2 | Rejected | Released on 2025-03-30. Its README says the project is not actively maintained. |
-| | Goss 0.4.10 | Rejected | It needs its binary on every host and has no SSH transport. |
-| | A self-hosted runner behind `workflow_dispatch` | Rejected | The repository is public, and the runner would hold SSH access to the GPU hosts. GitHub's [hardening guide](https://docs.github.com/en/actions/reference/security/secure-use#hardening-for-self-hosted-runners) says self-hosted runners should almost never be used for public repositories. |
-| | Actions Runner Controller 0.15.1 | Rejected | It adds a Kubernetes cluster and a GitHub App or personal access token, and its runners would hold the same SSH access. |
 
 ## Behaviour changes
 
