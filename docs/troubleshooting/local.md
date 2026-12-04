@@ -14,7 +14,7 @@ Each stage writes its logs to `launch/stages/<stage>/attempt-<n>/` under the run
 | --- | --- |
 | `download of <file> failed`, `SHA-256 <found> differs from the pinned <pinned>`, `cannot be unpacked` | [A download fails](#a-download-fails) |
 | `pins no <build> engine build`, `the local target runs on Linux, macOS`, `the local target requires Python 3.11.4 or later` | [The template pins no engine build for the host](#the-template-pins-no-engine-build-for-the-host) |
-| `needs the shared library` | [The engine build cannot load a library](#the-engine-build-cannot-load-a-library) |
+| `cannot load the shared library` | [The engine build cannot load a library](#the-engine-build-cannot-load-a-library) |
 | `already holds a fleet whose spec.local differs in`, `the fleet file's settings differ from the` | [The run directory already has a different fleet](#the-run-directory-already-has-a-different-fleet) |
 | `a fleet is already up in` | [Another fleet is up](#another-fleet-is-up) |
 | `port <port> is unavailable on 127.0.0.1` | [A port is unavailable](#a-port-is-unavailable) |
@@ -58,10 +58,11 @@ Each stage writes its logs to `launch/stages/<stage>/attempt-<n>/` under the run
 
 ## The engine build cannot load a library
 
-`run` prints `<binary> needs the shared library <library>, which this machine does not have; install it and run again`. The engine build loads the library from the system, and the dynamic loader did not find it.
+`run` or `narwhal dev demo` prints `<binary> cannot load the shared library <library>`. The dynamic loader did not open a library that the engine build needs.
 
-1. Install the package that provides the library. On Debian and Ubuntu, `libgomp1` provides `libgomp.so.1`, and `libssl3` or `libssl3t64` provides `libssl.so.3` and `libcrypto.so.3`.
-2. Run `narwhal deploy run --target local` again.
+1. When the library is `libgomp.so.1`, `libssl.so.3` or `libcrypto.so.3`, install its package. On Debian and Ubuntu, `libgomp1` provides the first, and `libssl3` or `libssl3t64` provides the other two.
+2. When the library name starts with `libllama`, `libggml` or `libmtmd`, the file belongs to the engine build. Check that the binary in `spec.local.engineBinary` has the files of its archive beside it, or remove that field so that `run` uses the build in `runs/dev/assets`.
+3. Run `narwhal deploy run --target local` again. The message names one library for each run.
 
 <a id="the-run-directory-already-holds-a-different-fleet"></a>
 

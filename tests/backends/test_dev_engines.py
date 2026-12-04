@@ -62,6 +62,12 @@ def test_llamacpp_check_returns_the_build_and_commit(fp):
         pytest.param(0, "(build 4000, commit 0abc12f)", "build 4567; found 4000", id="other-build"),
         pytest.param(1, "a\nlibggml.so: not found\n", "no llama.cpp build: libggml", id="failed"),
         pytest.param(0, "", "no llama.cpp build", id="no-build"),
+        pytest.param(
+            1,
+            "libgomp.so.1: version `GOMP_4.5' not found\n",
+            "no llama.cpp build: libgomp.so.1: version",
+            id="library-version",
+        ),
     ],
 )  # fmt: skip
 def test_llamacpp_check_rejects_a_binary_of_another_build(fp, returncode, stderr, problem):
@@ -71,14 +77,14 @@ def test_llamacpp_check_rejects_a_binary_of_another_build(fp, returncode, stderr
         direct().check(BINARY, RUNTIME)
 
 
-def test_llamacpp_check_names_a_shared_library_that_the_machine_lacks(fp):
+def test_llamacpp_check_names_a_shared_library_that_the_loader_cannot_open(fp):
     stderr = (
         f"{BINARY}: error while loading shared libraries: libgomp.so.1: "
         "cannot open shared object file: No such file or directory\n"
     )
     fp.register([str(BINARY), "--version"], stderr=stderr, returncode=127)
 
-    with pytest.raises(ValueError, match=r"needs the shared library libgomp\.so\.1, which"):
+    with pytest.raises(ValueError, match=r"cannot load the shared library libgomp\.so\.1$"):
         direct().check(BINARY, RUNTIME)
 
 
