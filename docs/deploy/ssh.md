@@ -145,7 +145,7 @@ The stages run in these groups:
 
 The `model` stage runs only with a checkpoint source, and `witness-start` and `load-balancer` only with a router pair. For every stage, see [Deployment stages](../reference/stages.md).
 
-When the last stage passes, `run` prints a panel titled `<name> is serving` with the URL of the router or the load balancer, the SLO targets and the run directory, followed by the commands for the status and for a tunnel to the fleet.
+When the last stage passes on a terminal, `run` prints a panel titled `<name> is serving` with the URL of the router or the load balancer, the SLO targets and the run directory, followed by the commands for the status and for a tunnel to the fleet. Piped, it prints `Run <id> reached <stage>; <count> stage instances ran.`
 
 When a stage fails, `run` stops and prints the stage, the cause, the evidence directory and a recovery link. Repair the cause and run the command again, and `run` resumes at that stage. For the causes, see [Deployment stages](../troubleshooting/deploy.md). For running again after a change, see [Rerunning a deployment](rerun.md).
 

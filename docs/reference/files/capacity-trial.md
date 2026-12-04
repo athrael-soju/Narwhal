@@ -102,7 +102,7 @@ The stage writes these files to its attempt directory in the [run directory](run
 | --- | --- | --- |
 | `passed` | boolean | Whether every rate, the reconciliation, the series and the KV ring passed. |
 | `rates` | list | One row for each rate that ran. |
-| `series` | list | `series` and `passed` of each Prometheus series check. |
+| `series` | list | `series` and `passed` of each Prometheus series check, one row for each check. A series with several checks has several rows. |
 | `ring` | string or null | `passed` after the KV ring check passed. |
 | `failure` | string | Error that ended the trial. Written on failure. |
 
