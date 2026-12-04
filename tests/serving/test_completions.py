@@ -12,7 +12,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from narwhal.serving import response as response_module
 from narwhal.serving.policy import ServingPolicy
-from narwhal.types import Role
+from narwhal.types import Phase, Request, Role
 
 from .conftest import DESCRIPTOR, MODEL, chunk, sse
 
@@ -284,6 +284,20 @@ async def test_a_decode_without_a_first_token_in_time_answers_504(
     assert response.status_code == 504
     assert response.json()["error"]["type"] == "decode"
     assert "no first token within" in journal()[0]["error"]
+
+
+async def test_a_decode_engine_that_misses_a_first_token_stalls_its_next_leg(
+    build, connect, make_config, engines
+):
+    app = build(make_config(serving=_serving(max_attempts=1), first_token_timeout_s=0.05))
+    client = await connect(app)
+    engines.queue("d0", "hang")
+
+    await client.post("/v1/completions", json=PROMPT)
+
+    monitor = app.state.router.monitor
+    monitor.dispatched("d0", Request("r1", 10, Phase.DECODE, prefill_instance="p0"))
+    assert monitor.decode_stalled("d0") is True
 
 
 async def test_the_original_deadline_answers_request_expired(

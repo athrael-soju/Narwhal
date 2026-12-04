@@ -10,6 +10,7 @@ All notable changes to Narwhal are documented in this file. Releases after 0.52.
 
 ### Fixed
 
+- A decode engine whose leg misses its first-token deadline takes no new decode leg until one of its legs streams a token, while another decode engine is available. After a takeover, the new primary stops sending legs to an engine that is still decoding the former primary's streams.
 - `narwhal deploy run --trial` runs on a TensorRT-LLM fleet. The load client takes the fleet's backend with `--backend`, leaves out the request fields that TensorRT-LLM refuses, draws prompts from a fixed token ID pool and counts one output token for each streamed choice.
 
 ## [0.53.1] - 2026-12-04

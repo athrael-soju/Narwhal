@@ -75,6 +75,27 @@ def test_a_decode_leg_avoids_a_consumer_with_a_stale_handoff(build, request_for)
     assert scheduler.has_fresh_consumer("p0", scheduler.live_instances(Role.DECODE)) is True
 
 
+def test_a_decode_leg_avoids_an_engine_stalled_on_a_missed_first_token(build, request_for):
+    scheduler = build("PDD")
+    scheduler.monitor.dispatched("d2", request_for("r0", 5000, "decode"))
+    scheduler.monitor.dispatched("d1", request_for("r1", phase="decode", prefill_instance="p0"))
+    scheduler.monitor.missed_first_token("d1")
+
+    leg = request_for("r2", phase="decode", prefill_instance="p0")
+
+    assert scheduler.schedule(leg).iid == "d2"
+
+
+def test_a_decode_leg_takes_a_stalled_engine_when_no_other_remains(build, request_for):
+    scheduler = build("PD")
+    scheduler.monitor.dispatched("d1", request_for("r1", phase="decode", prefill_instance="p0"))
+    scheduler.monitor.missed_first_token("d1")
+
+    leg = request_for("r2", phase="decode", prefill_instance="p0")
+
+    assert scheduler.schedule(leg).iid == "d1"
+
+
 def test_a_donor_held_for_a_role_switch_takes_no_placement_until_the_hold_lapses(
     build, request_for, clock
 ):

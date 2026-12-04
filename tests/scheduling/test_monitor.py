@@ -285,3 +285,24 @@ def test_queued_borrowed_legs_are_priced_one_after_another(lending, request_for,
     assert lending.stalled_gap("d1") == pytest.approx(0.25)
     clock.advance(0.5)
     assert lending.stalled_gap("d1") == pytest.approx(0.75)
+
+
+def test_an_engine_that_missed_a_first_token_stalls_until_one_of_its_legs_streams(
+    monitor, request_for
+):
+    monitor.dispatched("d1", request_for("r1", phase="decode", prefill_instance="p0"))
+    monitor.missed_first_token("d1")
+
+    assert (monitor.decode_stalled("d1"), monitor.decode_stalled("d2")) == (True, False)
+    monitor.output_token("d1", "r1")
+    assert monitor.decode_stalled("d1") is False
+
+
+def test_a_stalled_engine_with_no_leg_awaiting_a_first_token_takes_one_more(monitor, request_for):
+    monitor.dispatched("d1", request_for("r1", phase="decode", prefill_instance="p0"))
+    monitor.missed_first_token("d1")
+    monitor.finished("d1", "r1")
+
+    assert monitor.decode_stalled("d1") is False
+    monitor.dispatched("d1", request_for("r2", phase="decode", prefill_instance="p0"))
+    assert monitor.decode_stalled("d1") is True

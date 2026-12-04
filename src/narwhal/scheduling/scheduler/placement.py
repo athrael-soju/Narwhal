@@ -377,17 +377,25 @@ class GlobalScheduler:
         return load / (engines or len(doing)) if doing else 0.0
 
     def decode_exclusion(self, request: Request, exclude: Collection[str] = ()) -> set[str]:
-        """Engines that a decode leg avoids: its prefill engine and those with a stale handoff."""
-        producer = request.prefill_instance
-        if request.phase is not Phase.DECODE or producer is None:
+        """Engines that a decode leg avoids, while another decode engine remains.
+
+        These are its prefill engine, those with a stale handoff from it and those that missed
+        a first-token deadline and still have a leg awaiting its first token.
+        """
+        if request.phase is not Phase.DECODE:
             return set()
+        producer = request.prefill_instance
         pool = self.role_pool(Role.DECODE, self.live_instances(exclude=set(exclude)))
-        excluded = {producer} if any(inst.iid != producer for inst in pool) else set()
+        excluded = {producer} if producer is not None and len(pool) > 1 else set()
+        excluded &= {inst.iid for inst in pool}
         stale = self.stale_handoff
-        if stale is not None:
+        if stale is not None and producer is not None:
             held = {inst.iid for inst in pool if stale(producer, inst.iid)}
             if any(inst.iid not in excluded | held for inst in pool):
                 excluded |= held
+        stalled = {inst.iid for inst in pool if self.monitor.decode_stalled(inst.iid)}
+        if any(inst.iid not in excluded | stalled for inst in pool):
+            excluded |= stalled
         return excluded
 
     def has_fresh_consumer(self, producer: str, decodes: list[Instance]) -> bool:
