@@ -14,7 +14,7 @@ git switch -c describe-your-change upstream/main
 
 Run all `make` commands from the repository root. `make help` lists them.
 
-`make setup` creates `.venv` if missing and installs the package with its development dependencies, pinned by `constraints-dev.txt`:
+`make setup` creates `.venv` if missing and installs the package with its development dependencies, pinned by `constraints-dev.txt`. Each pin carries the SHA-256 of every file PyPI holds for it, and `tools/maintenance/install_pinned.py` installs only the resolved pins in pip's hash-checking mode, then the package without its dependencies:
 
 ```bash
 make setup
@@ -33,7 +33,7 @@ make docs-setup
 make check
 ```
 
-After any change to `pyproject.toml` or `constraints-dev.txt`, reinstall against the pins with:
+To add or change a pin, write it as a bare `name==version` line, with an optional `; marker`, and write its hashes with `python tools/maintenance/hash_constraints.py`. An install fails when it needs a package that the file does not pin, or a package with no wheel for the interpreter. After any change to `pyproject.toml` or `constraints-dev.txt`, reinstall against the pins with:
 
 ```bash
 make sync
@@ -45,7 +45,7 @@ To use an existing virtual environment, set `VENV_PYTHON`. It applies to `make s
 make sync VENV_PYTHON=/path/to/venv/bin/python
 ```
 
-A venv made with `uv venv` has no pip. `make sync` and `make docs-setup` install into it with `uv pip install`, which needs `uv` on `PATH`.
+A venv made with `uv venv` has no pip. `install_pinned.py` takes the same steps in it with `uv pip`, which needs `uv` on `PATH`.
 
 These targets run the checks:
 
@@ -62,7 +62,7 @@ These targets run the checks:
 | `make test`                | Runs the unit suite with the options in `TEST_ARGS`                                                                                            |
 | `make unit`                | Runs the full unit suite on `UNIT_JOBS` workers and fails when branch coverage falls below the floor in `pyproject.toml`                      |
 | `make generate`            | Regenerates the chart files, doc tables and reference layouts from their sources                                                              |
-| `make chart-check`         | Installs the pinned helm and kubeconform into `local/bin`, then lints, renders and validates the chart for each release in `tools/maintenance/chart_check.py` |
+| `make chart-check`         | Installs the pinned helm and kubeconform into `local/bin`, then lints, renders and validates the chart against pinned schemas for each release in `tools/maintenance/chart_check.py` |
 | `make chart-e2e`           | Installs the pinned kind and kubectl too, then runs the chart and the fleet controller on kind and fails over its router pair                   |
 
 Stage new files with `git add` before running `make publication`.
@@ -83,7 +83,7 @@ make test TEST_ARGS='-k failover -v'
 
 `make unit` and `make check` always run the full unit suite and ignore `TEST_ARGS`, including one set in the environment.
 
-To run the remote CI on a pull request, tick **Run CI** in its description. It runs again on each push while the box stays ticked. You can also start it from GitHub Actions or with `gh workflow run ci.yml --ref <branch>`.
+To run the remote CI on a pull request, tick **Run CI** in its description. It runs again on each push while the box stays ticked. A Dependabot pull request runs it on each push without the box. You can also start it from GitHub Actions or with `gh workflow run ci.yml --ref <branch>`.
 
 On the GitHub-hosted runners, the suite covers:
 
@@ -760,7 +760,7 @@ python3 tools/maintenance/release.py check --release
 
 The check fails unless the package, citation, manifest and changelog versions agree.
 
-After the release PR merges, the release workflow builds, signs and checks the images, the chart and the release manifest. Then it publishes the reviewed wheel and source archive to GitHub and PyPI, so a failed image build leaves no published version. It publishes only from a public repository whose `NARWHAL_RELEASES_ENABLED` variable is `true`. The `pypi` job runs last, after `attach`, and the `pypi` environment requires a maintainer's approval. Approve it once the images, chart and manifest are public, since the CLI that PyPI ships pulls them.
+After the release PR merges, the release workflow builds, signs and checks the images, the chart and the release manifest. Then it publishes the reviewed wheel and source archive to GitHub and PyPI, so a failed image build leaves no published version. It publishes only from a public repository whose `NARWHAL_RELEASES_ENABLED` variable is `true`. The `pypi` job runs last, after `attach`, and the `pypi` environment requires a maintainer's approval. Approve it once the images, chart and manifest are public, since the CLI that PyPI ships pulls them. `pypi` uploads the files that `sign` attested, and trusted publishing adds PyPI's own attestation for each.
 
 ## Image and chart publishing
 
@@ -770,19 +770,24 @@ Before the `publish` job creates the GitHub release, the same workflow publishes
 - `charts` writes the release manifest's images with `tools/maintenance/release_artifacts.py`. The images are both narwhal images and the upstream images that `src/narwhal/deployment/spec/release_manifest.py` pins. Each has its digest and, for each platform, its manifest and config digests from the registry. The job packages the narwhal chart at the release version and appVersion, with its CRD and dashboard. It sets every image default to the manifest's image, checks the package, and pushes it to `oci://ghcr.io/athrael-soju/charts`. When GHCR already holds a chart at the version, the job pulls it, checks it against the same images and keeps it.
 - `manifest` writes `narwhal-release-manifest.json` with the images' and the chart's digests.
 - `sign` runs these steps:
-    1. It checks each artifact against this run's build with `release_artifacts.py check-pushed`. GHCR's tag at the version must name the digest that `image` or `charts` passed on, and the manifest must name the same digests. When the GitHub release already holds a manifest, its bytes must equal this run's. A retry can find an image, chart or manifest that an earlier attempt pushed. When one differs, the job stops before it signs and names each artifact that differs.
+    1. It checks each artifact against this run's build with `release_artifacts.py check-pushed`. GHCR's tag at the version must name the digest that `image` or `charts` passed on, and the manifest must name the same digests. When the GitHub release already holds a manifest, its bytes must equal this run's. `release.py check-distributions` refuses a wheel or source archive that PyPI or the GitHub release holds with other bytes. A retry can find an image, chart, manifest or distribution that an earlier attempt published. When one differs, the job stops before it signs and names what differs.
     2. It signs both images and the chart keylessly with cosign, as the workflow's GitHub OIDC identity.
     3. It attaches each image's SPDX SBOM from syft as a signed attestation.
     4. It attests each image's SLSA build provenance.
-    5. It signs the manifest into `narwhal-release-manifest.json.sigstore.json` with `cosign sign-blob`.
-    6. It runs the `cosign verify` and `cosign verify-blob` of Verifying a release.
+    5. It installs the wheel with the `constraints-dev.txt` pins into an empty environment and writes that environment's SPDX SBOM with syft. It attests the wheel's and the source archive's SLSA build provenance and that SBOM with `actions/attest`.
+    6. It signs the manifest into `narwhal-release-manifest.json.sigstore.json` with `cosign sign-blob`.
+    7. It runs the `cosign verify`, `cosign verify-blob` and `gh attestation verify` checks of [Verifying a release](docs/deploy/release.md).
 
   Apart from `pypi`, `sign` is the only job that can request an OIDC token.
 - `attach` uploads the manifest and its bundle to the GitHub release. It skips an asset that is already there. It fails if the release holds a manifest with other bytes, because a fleet pins its SHA-256.
 
-The jobs use no secret. GHCR makes a new package private. On the first publish, while `pypi` waits for approval, set `narwhal`, `narwhal-host` and `charts/narwhal` to public in the package settings. Connect each to this repository if GHCR has not.
+The jobs use no secret. Each job names its own permissions and holds only what its steps use, and no checkout keeps the token. `release-pr-ci` is the only job that can start a workflow: it dispatches `ci.yml` and `pr-title.yml` on the release PR, since a PR that `GITHUB_TOKEN` opens starts no workflow by itself. GHCR makes a new package private. On the first publish, while `pypi` waits for approval, set `narwhal`, `narwhal-host` and `charts/narwhal` to public in the package settings. Connect each to this repository if GHCR has not.
 
-To bump an upstream image, change its pin in `release_manifest.py`, and the narwhal chart's default in `values.yaml`. For the monitoring images, change the pin in `src/narwhal/observability/stack/start/services.py` and `compose.yml`. The unit suite fails while they differ.
+Every Monday, `.github/workflows/digests.yml` runs `tools/maintenance/refresh_digests.py`. The script moves each image that a tracked file pins by tag and digest to the digest its tag names that day, in every file that holds the old digest, and keeps the tag. When a digest moved, the workflow force-pushes the change to `automation/image-digests`, opens or updates its pull request to `main`, and runs CI on it. An image pinned by digest alone has no tag to follow: it moves only when it holds the old digest of a tag pin, as `HAPROXY_IMAGE` in `tools/maintenance/chart_e2e.py` holds `haproxy:3.4-alpine`'s. Dependabot proposes the action pins and the Python pins weekly, except `pymdown-extensions`, which has one pin per Python range: update both by hand and rewrite their hashes with `python tools/maintenance/hash_constraints.py`.
+
+`.github/workflows/scorecard.yml` runs [OpenSSF Scorecard](https://github.com/ossf/scorecard) on each push to `main`, on each change to a branch protection rule and every Monday. It publishes the score that the README badge shows and uploads the findings to code scanning. api.scorecard.dev accepts the score only from a workflow that meets the [action's workflow restrictions](https://github.com/ossf/scorecard-action#workflow-restrictions), which `tests/tools/test_workflows.py` checks, so give that workflow no other step, job or permission.
+
+To bump an upstream image to a new tag, change its pin in `release_manifest.py`, and the narwhal chart's default in `values.yaml`. For the monitoring images, change the pin in `src/narwhal/observability/stack/start/services.py` and `compose.yml`. The unit suite fails while they differ.
 
 Before a release that changes the publishing, rehearse it:
 

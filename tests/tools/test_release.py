@@ -458,3 +458,43 @@ def test_main_pypi_status_writes_the_status_output(root, dist, web, argv, monkey
     release.main()
 
     assert output.read_text() == "status=missing\n"
+
+
+def test_main_check_distributions_accepts_files_that_pypi_and_the_release_hold(
+    root, dist, web, fp, argv, monkeypatch, capsys
+):
+    held = [asset("narwhal-release-manifest.json", b"manifest", 1), asset(WHEEL, b"wheel", 2)]
+    fp.register(
+        ["gh", "api", "--paginate", "--slurp", f"{API}/releases"],
+        stdout=json.dumps([[{"tag_name": "v1.2.3", "assets": held}]]),
+    )
+    monkeypatch.chdir(root)
+    argv("check-distributions", "--dist", str(dist))
+
+    release.main()
+
+    assert web.requested == [PYPI]
+    assert "holds other distribution files" in capsys.readouterr().out
+
+
+def test_check_distributions_accepts_a_version_neither_pypi_nor_github_holds(root, dist, web, fp):
+    fp.register(["gh", "api", "--paginate", "--slurp", f"{API}/releases"], stdout="[[]]")
+
+    release.check_distributions(root, dist)
+
+
+def test_check_distributions_refuses_a_file_the_release_holds_with_other_bytes(root, dist, web, fp):
+    fp.register(
+        ["gh", "api", "--paginate", "--slurp", f"{API}/releases"],
+        stdout=json.dumps([[{"tag_name": "v1.2.3", "assets": [asset(WHEEL, b"other", 1)]}]]),
+    )
+
+    with pytest.raises(ValueError, match=f"asset differs: {WHEEL}"):
+        release.check_distributions(root, dist)
+
+
+def test_check_distributions_refuses_files_pypi_holds_with_other_bytes(root, dist, web):
+    web.serve(PYPI, json.dumps({"urls": [uploaded(WHEEL, b"other")]}).encode())
+
+    with pytest.raises(ValueError, match="different distribution files"):
+        release.check_distributions(root, dist)

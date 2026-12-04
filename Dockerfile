@@ -5,7 +5,7 @@
 FROM python:3.15-slim-trixie@sha256:08a4c22c92b79ec821a7ad49768480039ee5b7accac3955228e75366e30abc8e AS build
 WORKDIR /src
 COPY . .
-RUN pip install --no-cache-dir -c constraints-dev.txt build setuptools \
+RUN python tools/maintenance/install_pinned.py --no-cache build setuptools \
  && python -m build --wheel --no-isolation
 
 # Tarballs, because the trixie packages of perftest and iperf3 are older.
@@ -44,10 +44,10 @@ RUN chmod 0644 /etc/apt/keyrings/docker.asc \
 COPY --from=tools /opt/tools/bin/ /usr/local/bin/
 RUN groupadd --system --gid 10001 narwhal \
  && useradd --system --uid 10001 --gid 10001 --create-home narwhal
-COPY --from=build /src/dist/*.whl /src/constraints-dev.txt /tmp/
+COPY --from=build /src/dist/*.whl /src/constraints-dev.txt /src/tools/maintenance/install_pinned.py /tmp/
 RUN wheel="$(ls /tmp/*.whl)" \
- && pip install --no-cache-dir -c /tmp/constraints-dev.txt "${wheel}" \
- && rm /tmp/*.whl /tmp/constraints-dev.txt
+ && python /tmp/install_pinned.py --no-cache --constraints /tmp/constraints-dev.txt "${wheel}" \
+ && rm /tmp/*.whl /tmp/constraints-dev.txt /tmp/install_pinned.py
 USER 10001:10001
 WORKDIR /home/narwhal
 ENTRYPOINT ["python3", "-I", "-m", "narwhal.deployment.host_image"]
@@ -56,10 +56,10 @@ CMD ["narwhal-engine", "--help"]
 FROM python:3.15-slim-trixie@sha256:08a4c22c92b79ec821a7ad49768480039ee5b7accac3955228e75366e30abc8e AS narwhal
 RUN groupadd --system --gid 10001 narwhal \
  && useradd --system --uid 10001 --gid 10001 --create-home narwhal
-COPY --from=build /src/dist/*.whl /src/constraints-dev.txt /tmp/
+COPY --from=build /src/dist/*.whl /src/constraints-dev.txt /src/tools/maintenance/install_pinned.py /tmp/
 RUN wheel="$(ls /tmp/*.whl)" \
- && pip install --no-cache-dir -c /tmp/constraints-dev.txt "${wheel}[gateway]" \
- && rm /tmp/*.whl /tmp/constraints-dev.txt
+ && python /tmp/install_pinned.py --no-cache --constraints /tmp/constraints-dev.txt "${wheel}[gateway]" \
+ && rm /tmp/*.whl /tmp/constraints-dev.txt /tmp/install_pinned.py
 USER 10001:10001
 WORKDIR /home/narwhal
 EXPOSE 8000

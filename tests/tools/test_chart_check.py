@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from pathlib import Path
 
 import pytest
@@ -48,8 +49,25 @@ def check(tools, argv, tmp_path):
     return run
 
 
+PINNED_SCHEMAS = re.compile(
+    r"^https://raw\.githubusercontent\.com/yannh/kubernetes-json-schema/[0-9a-f]{40}/"
+)
+
+
 def calls(tools: Path) -> list[list[str]]:
     return [line.split() for line in (tools / "calls.log").read_text().splitlines()]
+
+
+def unpinned_schema_locations(validate: list[str], schemas: Path) -> list[str]:
+    """Schema locations of a kubeconform call that are neither a pinned commit nor `schemas`."""
+    locations = [
+        validate[index + 1] for index, arg in enumerate(validate) if arg == "-schema-location"
+    ]
+    return [
+        location
+        for location in locations
+        if not location.startswith(f"{schemas}/") and not PINNED_SCHEMAS.match(location)
+    ]
 
 
 def test_main_lints_renders_and_validates_each_release(check, tools, tmp_path, capsys):
@@ -108,3 +126,33 @@ def test_releases_cover_each_monitoring_and_gateway_mode_and_direct_engines():
     assert built["direct-values"]["directEngines"]["count"] == 2
     assert built["route-values"]["gateway"]["mode"] == "httpRoute"
     assert built["pool-values"]["gateway"]["mode"] == "inferencePool"
+
+
+def test_each_schema_location_is_the_local_crd_schemas_or_a_pinned_commit(check, tools, tmp_path):
+    check()
+
+    validations = [call for call in calls(tools) if call[0] == "kubeconform"]
+    assert len(validations) == len(chart_check.RELEASES)
+    for validate in validations:
+        assert validate.count("-schema-location") == 2
+        assert unpinned_schema_locations(validate, tmp_path / "schemas") == []
+
+
+@pytest.mark.parametrize(
+    "location",
+    [
+        "default",
+        "https://raw.githubusercontent.com/yannh/kubernetes-json-schema/master/x.json",
+        "https://example.com/schemas/{{.ResourceKind}}.json",
+    ],
+    ids=["default", "branch", "other-host"],
+)
+def test_the_schema_check_refuses_an_unpinned_location(
+    check, tools, tmp_path, monkeypatch, location
+):
+    monkeypatch.setattr(chart_check, "KUBERNETES_SCHEMAS", location)
+
+    check()
+
+    validate = next(call for call in calls(tools) if call[0] == "kubeconform")
+    assert unpinned_schema_locations(validate, tmp_path / "schemas") == [location]
