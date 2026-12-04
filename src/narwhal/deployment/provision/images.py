@@ -24,6 +24,7 @@ from ..spec.hosts import HOST_CAUSE, ROUTER_ROLES, SSH, Host
 from ..spec.inputs import node_number
 from ..spec.role_env import (
     ATTESTATION_KEY,
+    ATTESTATION_KEY_ENV,
     ATTESTATION_KEY_PATH,
     HELPER_DIRECTORY,
     attestation_key,
@@ -138,7 +139,9 @@ def write_roles(hosts: list[Host], env: Mapping[str, str], output: Path, revisio
             "Role environment references a management credential; correct the fleet references"
         )
     limits = profiling_limits(launches, fleet)
-    key = attestation_key(required(env, ROUTER_TOKEN_ENV, "the control token"))
+    key = attestation_key(
+        required(env, ROUTER_TOKEN_ENV, "the control token"), env.get(ATTESTATION_KEY_ENV, "")
+    )
     output.mkdir(mode=0o700, parents=True)
     for host in hosts:
         directory = output / host.id

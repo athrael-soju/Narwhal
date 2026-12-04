@@ -71,7 +71,7 @@ The router sends a new random nonce of 32 bytes with each read. It verifies the 
 
 The router reads the key from the file in `engine.attestation_key_path` of its fleet file, which must hold at least 32 random bytes as 64 hex digits or 43 base64url characters. A router whose fleet file has `engine_contract` does not start without a valid key. Each target supplies the key:
 
-- **SSH**: `narwhal deploy` derives the key from `routerToken` with HMAC-SHA256 and copies it to `runs/deployment/attestation.key` on every engine and router host.
+- **SSH**: `narwhal deploy` takes the key from `attestationKey` in the secrets file, or derives it from `routerToken` with HMAC-SHA256 when the file has none, and copies it to `runs/deployment/attestation.key` on every engine and router host.
 - **Kubernetes**: The controller generates the Secret `narwhal-attestation-key`, owned by the fleet. Each router and each sidecar mounts it at `/narwhal-attestation`. The engine container does not.
 - **Local**: `narwhal deploy --target local` writes the file `attestation-key` in its run directory.
 - **Run by hand**: Write a key file for the routers and the sidecars, as in [Running a router over existing engines](../deploy/manual.md).

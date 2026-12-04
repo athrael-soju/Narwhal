@@ -65,6 +65,8 @@ def test_a_stage_time_limit_changes_no_input_digest(env):
         ({"NARWHAL_ROUTER_TOKEN": None}, "NARWHAL_ROUTER_TOKEN"),
         ({"NARWHAL_ROUTER_TOKEN": "b" * 64}, "NARWHAL_ROUTER_TOKEN equals"),
         ({"NARWHAL_ENGINE_KEY": "short"}, "NARWHAL_ENGINE_KEY must hold"),
+        ({"NARWHAL_ATTESTATION_KEY": "short"}, "NARWHAL_ATTESTATION_KEY must hold"),
+        ({"NARWHAL_ATTESTATION_KEY": "b" * 64}, "NARWHAL_ATTESTATION_KEY equals"),
         ({"NARWHAL_SSH_KNOWN_HOSTS": "/nonexistent/known_hosts"}, "NARWHAL_SSH_KNOWN_HOSTS"),
         ({"NARWHAL_NODE_1_SSH": "-oProxyCommand=x"}, "NARWHAL_NODE_1_SSH"),
         ({"NARWHAL_ENGINE_IMAGE": "ghcr.io/example/engine:latest"}, "engine-1: pin"),

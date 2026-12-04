@@ -41,6 +41,7 @@ ROUTER_OPTIONAL = (
 )
 HELPER_DIRECTORY = "runs/deployment-tools"
 ATTESTATION_KEY = "attestation.key"
+ATTESTATION_KEY_ENV = "NARWHAL_ATTESTATION_KEY"
 ATTESTATION_KEY_PATH = f"runs/deployment/{ATTESTATION_KEY}"
 ENGINE_KEY_COPY = "NARWHAL_ENGINE_API_KEY"
 
@@ -79,8 +80,10 @@ def helpers(engine: EngineLauncher) -> list[Helper]:
     return selected
 
 
-def attestation_key(router_token: str) -> str:
-    """Attestation key of an SSH fleet, derived from its control token."""
+def attestation_key(router_token: str, own: str = "") -> str:
+    """Attestation key of an SSH fleet: its own, or one derived from its control token."""
+    if own:
+        return own
     derived = hmac.new(router_token.encode(), b"narwhal.attestation-key", hashlib.sha256)
     return derived.hexdigest()
 

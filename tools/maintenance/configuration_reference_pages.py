@@ -383,8 +383,15 @@ SECRETS: tuple[tuple[str, str, str], ...] = (
         "routerToken",
         "At least 32 random bytes: 64 hex digits or 43 base64url characters",
         "Control token of the routers, which the routes that change membership, trust or "
-        "lifecycle require. Required. It must differ from `engineKey`. The fleet's attestation "
-        "key derives from it, so a new token also replaces that key.",
+        "lifecycle require. Required. It must differ from `engineKey`.",
+    ),
+    (
+        "attestationKey",
+        "At least 32 random bytes: 64 hex digits or 43 base64url characters",
+        "Key that the attestation sidecars sign with and the routers verify with. Only the "
+        "engine hosts and the router hosts receive it. It must differ from `routerToken` and "
+        "`engineKey`. Without it, the key derives from `routerToken`, so every holder of the "
+        "control token can sign an attestation.",
     ),
     (
         "engineKey",
