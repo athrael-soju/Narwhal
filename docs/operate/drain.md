@@ -33,13 +33,13 @@ New requests go elsewhere. Requests already on the engine finish there. The engi
 | `drained` | The last request finished. The engine stays out of placement. | Needed to return the engine. |
 | `blocked` | The router could not read the process identity of the engine from its attestation sidecar. The drain request returns HTTP 503. | Needed, once the sidecar responds. |
 
-`drain` prints one line for each engine, in the form `drain <engine> at <router>: <outcome>`, with the reason when the router refused the request.
+`drain` prints one line, in the form `drain <engine> at <router>: <outcome>`, with the reason when the router refused the request.
 
-`drain` accepts several engine IDs and sends one request for each, in order. The router accepts the first request and refuses the second while the first engine is out of service. `drain` then stops, prints `not_sent` for the engines after the second, and exits with status 1.
+`drain` takes one engine ID. The router refuses a drain while another engine is out of service, so readmit the engine before you drain the next.
 
 ### Set the deadline
 
-The router allows each engine 300 seconds to drain. `--deadline SECONDS` sets another limit, up to 86400 seconds:
+The router allows the engine 300 seconds to drain. `--deadline SECONDS` sets another limit, up to 86400 seconds:
 
 ```bash
 narwhal fleet drain n1 --deadline 900 --wait
@@ -49,7 +49,7 @@ When the deadline passes while requests remain, the state is `deadline_exceeded`
 
 ### Wait for the drain
 
-Without `--wait`, `drain` returns as soon as the router accepts the request. With `--wait`, it reads the lifecycle state every second until each engine is `drained` or `deadline_exceeded`. `--timeout SECONDS` limits the wait, and the default is 600 seconds.
+Without `--wait`, `drain` returns as soon as the router accepts the request. With `--wait`, it reads the lifecycle state every second until the engine is `drained` or `deadline_exceeded`. `--timeout SECONDS` limits the wait, and the default is 600 seconds.
 
 | Result of the wait | Exit status |
 | --- | :---: |

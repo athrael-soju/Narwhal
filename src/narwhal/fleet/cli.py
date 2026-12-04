@@ -31,8 +31,8 @@ TIMEOUT_SECONDS = 600.0
 DESCRIPTIONS = {
     "status": "Print the readiness of each router, the router that holds the lease, the "
     "membership and every engine that differs from the fleet file.",
-    "drain": "Take each named engine out of placement with one drain request per engine to the "
-    "router that controls the fleet.",
+    "drain": "Take one engine out of placement with a drain request to the router that controls "
+    "the fleet. The router drains one engine at a time.",
     "readmit": "Return each named engine that is drained or blocked to placement with one "
     "request per engine. The router readmits an engine when its readmission checks pass.",
     "reset": "Readmit each drained or blocked engine and join each engine that is in the fleet "
@@ -84,7 +84,9 @@ def add_commands(commands: Any) -> None:
     for name, description in DESCRIPTIONS.items():
         verb = verbs.add_parser(name, help=description, description=description)
         results.add_format(verb)
-        if name in ("drain", "readmit"):
+        if name == "drain":
+            verb.add_argument("engines", nargs=1, metavar="ENGINE", help="engine ID")
+        if name == "readmit":
             verb.add_argument("engines", nargs="+", metavar="ENGINE", help="engine ID")
         verb.add_argument(
             "--target",
@@ -146,13 +148,13 @@ def add_commands(commands: Any) -> None:
                 "--deadline",
                 type=_deadline,
                 metavar="SECONDS",
-                help=f"seconds that the router allows each engine to drain, at most "
+                help=f"seconds that the router allows the engine to drain, at most "
                 f"{MAX_DEADLINE_SECONDS:g} (default: 300)",
             )
             verb.add_argument(
                 "--wait",
                 action="store_true",
-                help="wait until each engine is drained or past its deadline. Applies on SSH hosts",
+                help="wait until the engine is drained or past its deadline. Applies on SSH hosts",
             )
         verb.add_argument(
             "--timeout",
