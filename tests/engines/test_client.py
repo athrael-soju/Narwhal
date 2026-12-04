@@ -82,7 +82,7 @@ def test_leg_failure_class_names_the_failure_kind(error, kind):
     assert leg_failure_class(error) == kind
 
 
-def test_first_output_timeout_recognises_only_a_first_token_failure():
+def test_first_output_timeout_recognizes_only_a_first_token_failure():
     assert first_output_timeout(EngineError("decode", URL, 504, "no first token within 2s"))
     assert not first_output_timeout(EngineError("decode", URL, 504, "engine went silent"))
 

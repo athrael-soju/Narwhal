@@ -333,7 +333,7 @@ def with_credentials(container: dict[str, Any], keys: Sequence[ApiKey]) -> list[
     if not keys:
         return []
     container["command"] = [
-        *(engine_set.escape(part) for part in credential_files.PREFIX),
+        *(engine_set.escape(part) for part in credential_files.prefix(k.env for k in keys)),
         *container["command"],
     ]
     container.setdefault("volumeMounts", []).append(credential_files.mount())

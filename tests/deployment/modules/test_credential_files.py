@@ -6,15 +6,23 @@ import json
 import subprocess
 import sys
 
+import pytest
+
 from narwhal.deployment import credential_files
 
 SHOW = "import json, os; print(json.dumps({k: v for k, v in os.environ.items() if 'KEY' in k}))"
 
 
-def loaded(directory) -> tuple[int, dict]:
+def start(directory, required=()) -> subprocess.CompletedProcess:
+    """Process started through the loader, with a test directory as the credential mount."""
+    loader = credential_files.prefix(required)
+    argv = [*loader[:3], str(directory), loader[4], sys.executable, "-c", SHOW]
+    return subprocess.run(argv, capture_output=True, text=True, check=False)
+
+
+def loaded(directory, required=()) -> tuple[int, dict]:
     """Exit status and credential variables of a process started through the loader."""
-    argv = [*credential_files.PREFIX[:3], str(directory), sys.executable, "-c", SHOW]
-    result = subprocess.run(argv, capture_output=True, text=True, check=False)
+    result = start(directory, required)
     return result.returncode, json.loads(result.stdout or "{}")
 
 
@@ -34,16 +42,48 @@ def test_the_loader_skips_names_that_are_no_variable_and_entries_that_are_no_fil
     assert loaded(tmp_path) == (0, {})
 
 
-def test_the_loader_runs_the_command_without_a_credential_directory(tmp_path):
+def test_the_loader_allows_a_missing_directory_without_required_credentials(tmp_path):
     assert loaded(tmp_path / "absent") == (0, {})
 
 
-def test_the_command_passes_the_mount_and_the_arguments_after_the_loader():
-    assert credential_files.command(["narwhal-serve", "--port", "8000"]) == [
+def test_the_loader_accepts_non_empty_required_credential_files(tmp_path):
+    (tmp_path / "ENGINE_KEY").write_text("k")
+    (tmp_path / "OTHER_KEY").write_text("v")
+
+    assert loaded(tmp_path, ["OTHER_KEY", "ENGINE_KEY"]) == (
+        0,
+        {"ENGINE_KEY": "k", "OTHER_KEY": "v"},
+    )
+
+
+@pytest.mark.parametrize("state", ["no directory", "empty directory", "empty file", "other file"])
+def test_the_loader_rejects_a_missing_or_empty_required_credential_file(tmp_path, state):
+    directory = tmp_path / "mount"
+    if state != "no directory":
+        directory.mkdir()
+    if state == "empty file":
+        (directory / "ENGINE_KEY").write_text("")
+    if state == "other file":
+        (directory / "ENGINE_KEY_OLD").write_text("k")
+
+    result = start(directory, ["ENGINE_KEY"])
+
+    assert (result.returncode, result.stdout) == (1, "")
+    assert result.stderr == f"credential file {directory}/ENGINE_KEY is missing or empty\n"
+
+
+def test_the_prefix_refuses_an_invalid_credential_variable_name():
+    with pytest.raises(ValueError, match="'A:B'"):
+        credential_files.prefix(["A:B"])
+
+
+def test_the_command_passes_the_mount_the_required_names_and_the_arguments_after_the_loader():
+    assert credential_files.command(["narwhal-serve", "--port", "8000"], ["B_KEY", "A_KEY"]) == [
         "/bin/sh",
         "-c",
         credential_files.LOADER,
         credential_files.MOUNT,
+        "A_KEY:B_KEY",
         "narwhal-serve",
         "--port",
         "8000",

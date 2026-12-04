@@ -311,6 +311,7 @@ def test_spec_problem_names_the_invalid_join_field(spec, match):
     [
         pytest.param(EngineSpec("d0", "http://d9:8000"), "already a member", id="member"),
         pytest.param(EngineSpec("d9", "http://d0:8000/"), "already serves", id="same-url"),
+        pytest.param(EngineSpec("d9", "HTTP://d0:8000?"), "already serves", id="normalized-url"),
         pytest.param(EngineSpec("d9", "http://d9:8000"), "attestation_url", id="no-attestation"),
     ],
 )
@@ -327,8 +328,10 @@ def test_join_refuses_an_engine_that_names_the_attestation_url_of_a_member(contr
         [dataclasses.replace(first, attestation_url=url), *rest]
     )
     spec = EngineSpec("d9", "http://d9:8000", attestation_url=url)
+    variant = EngineSpec("d9", "http://d9:8000", attestation_url="HTTP://d0:8010/v1/attestation?")
 
     assert "already attests" in join_refusal(contract_router, spec)
+    assert "already attests" in join_refusal(contract_router, variant)
 
 
 def test_join_and_leave_need_a_complete_engine_contract(router):

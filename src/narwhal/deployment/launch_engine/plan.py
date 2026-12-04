@@ -468,7 +468,13 @@ def serving_command(run: Path, plan: dict) -> tuple[list[str], list[str]]:
     if not directory.is_dir():
         raise ValueError(f"{directory} is missing; prepare a fresh launch plan")
     mount = f"type=bind,src={directory},dst={credential_files.MOUNT},readonly"
-    return ["--mount", mount], credential_files.command(["python3", *plan["args"]])
+    key = directory / plan_launcher(plan).api_key_env
+    # A launch plan from an earlier release does not record whether the engine has an API key.
+    keyed = plan.get("api_key", key.exists())
+    if keyed and not key.exists():
+        raise ValueError(f"required credential file {key} is missing; prepare a fresh launch plan")
+    required = [key.name] if keyed else []
+    return ["--mount", mount], credential_files.command(["python3", *plan["args"]], required)
 
 
 def credentials(run: Path, plan: dict) -> set[str]:
@@ -768,7 +774,9 @@ def prepare(output: Path, env: dict[str, str], *, backend: str = "container") ->
         (output / "hook" / file_name).chmod(0o644)
     if backend == "container":
         (output / CREDENTIALS).mkdir(mode=0o700)
-        if key := values.pop(engine.api_key_env, ""):
+        key = values.pop(engine.api_key_env, "")
+        plan["api_key"] = bool(key)
+        if key:
             write_private(output / CREDENTIALS / engine.api_key_env, key)
     env_file = env_file_name(plan)
     write_private(output / env_file, "".join(f"{k}={v}\n" for k, v in sorted(values.items())))

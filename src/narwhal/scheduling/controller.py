@@ -21,7 +21,7 @@ log = logging.getLogger("narwhal.controller")
 class PrefillUrgency:
     """Pending signal that a waiting request is projected to miss the TTFT target."""
 
-    signalled_at: float
+    signaled_at: float
     initial_projected_ttft_s: float
     signals: int = 1
 
@@ -30,7 +30,7 @@ class PrefillUrgency:
 class PrefillRecovery:
     """Confirmed TTFT risk passed to an urgent evaluation."""
 
-    signalled_at: float
+    signaled_at: float
     initial_projected_ttft_s: float
     signals: int
     projection: PrefillProjection
@@ -41,7 +41,7 @@ class PrefillRecovery:
             **self.projection.details(),
             "initial_projected_ttft_s": rounded(self.initial_projected_ttft_s),
             "urgent_signals": self.signals,
-            "event_to_evaluation_s": rounded(max(0.0, now - self.signalled_at)),
+            "event_to_evaluation_s": rounded(max(0.0, now - self.signaled_at)),
         }
 
 
@@ -49,7 +49,7 @@ class PrefillRecovery:
 class DecodeUrgency:
     """Pending signal that a request was refused for decode slot wait."""
 
-    signalled_at: float
+    signaled_at: float
     signals: int = 1
 
 
@@ -57,14 +57,14 @@ class DecodeUrgency:
 class DecodeRecovery:
     """Slot refusal signal passed to an urgent evaluation."""
 
-    signalled_at: float
+    signaled_at: float
     signals: int
 
     def details(self, now: float) -> dict[str, object]:
         """Recovery fields for a controller decision record."""
         return {
             "urgent_signals": self.signals,
-            "event_to_evaluation_s": rounded(max(0.0, now - self.signalled_at)),
+            "event_to_evaluation_s": rounded(max(0.0, now - self.signaled_at)),
         }
 
 
@@ -153,7 +153,7 @@ class ReactiveController:
             return False
         if self._prefill_urgency is None:
             self._prefill_urgency = PrefillUrgency(
-                signalled_at=seen,
+                signaled_at=seen,
                 initial_projected_ttft_s=projection.projected_ttft_s,
             )
         else:
@@ -174,7 +174,7 @@ class ReactiveController:
         if projection is None or not projection.breached:
             return None
         return PrefillRecovery(
-            signalled_at=urgency.signalled_at,
+            signaled_at=urgency.signaled_at,
             initial_projected_ttft_s=urgency.initial_projected_ttft_s,
             signals=urgency.signals,
             projection=projection,
@@ -194,7 +194,7 @@ class ReactiveController:
         if projection is None or not projection.breached:
             return False
         self._prefill_urgency = PrefillUrgency(
-            signalled_at=now,
+            signaled_at=now,
             initial_projected_ttft_s=projection.projected_ttft_s,
         )
         return True
@@ -204,7 +204,7 @@ class ReactiveController:
         if self.decode_recovery_enabled and not self.scheduler.roles.decode_move_waits():
             if self._decode_urgency is None:
                 self._decode_urgency = DecodeUrgency(
-                    signalled_at=self._clock() if at is None else at
+                    signaled_at=self._clock() if at is None else at
                 )
             else:
                 self._decode_urgency.signals += 1
@@ -223,7 +223,7 @@ class ReactiveController:
         if refused_at is None or refused_at < now - self.step_s:
             return None
         self._decode_evaluated_at = now
-        return DecodeRecovery(signalled_at=urgency.signalled_at, signals=urgency.signals)
+        return DecodeRecovery(signaled_at=urgency.signaled_at, signals=urgency.signals)
 
     def clear_decode_risk(self) -> None:
         """Drop the pending slot refusal signal."""

@@ -10,7 +10,7 @@ import subprocess
 import tempfile
 import uuid
 import zlib
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import IO, Any
@@ -172,15 +172,18 @@ def supervised_argv(
     environment_file: str,
     stop_timeout_s: int,
     credential_directory: str,
+    credentials: Collection[str],
 ) -> tuple[str, ...]:
-    """Command that starts a restarting container labelled with the run.
+    """Command that starts a restarting container labeled with the run.
 
     The container reads its environment from the environment file and loads the files of the
-    credential directory, mounted read-only, into the environment of its command.
+    credential directory, mounted read-only, into the environment of its command. The command
+    exits with status 1 when a required credential file is missing or empty.
     """
     from .pipeline.supervision import RUN_LABEL
 
-    credentials = f"{credential_directory}:{credential_files.MOUNT}:ro"
+    mount = f"{credential_directory}:{credential_files.MOUNT}:ro"
+    loaded = shlex.join(credential_files.command(argv, credentials))
     script = (
         f"fail() {{ printf '{HOST_CAUSE}%s\\n' \"$1\" >&2; exit 4; }}\n"
         + options(container, home=home)
@@ -189,8 +192,8 @@ def supervised_argv(
         + "exec docker run --detach --init --pull never --restart on-failure "
         + f"--stop-timeout {int(stop_timeout_s)} --name {name} "
         + f"--label {RUN_LABEL}={run_id} --env-file {shlex.quote(environment_file)} "
-        + f"-v {shlex.quote(credentials)} "
-        + f'-w "$root" "$@" {container.image} {shlex.join(credential_files.command(argv))}'
+        + f"-v {shlex.quote(mount)} "
+        + f'-w "$root" "$@" {container.image} {loaded}'
     )
     return ("/bin/sh", "-c", script, "sh")
 

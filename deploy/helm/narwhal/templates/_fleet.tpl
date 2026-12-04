@@ -16,6 +16,6 @@
 {{- define "narwhal.fleet.hostNetworkGates" -}}["fabric-probe", "fabric-server", "fabric-client", "transfer-measure"]{{- end -}}
 {{- define "narwhal.fleet.modelWriteGates" -}}["model-fetch"]{{- end -}}
 {{- define "narwhal.fleet.hostPathRefused" -}}^/(proc|sys|dev|run|var/run|etc|boot|root|home|host|var/log|var/snap|opt/cni|var/lib/(kubelet|etcd|containerd|docker|containers|cri-o|crio|rancher|k0s|cni))(/|$)|^/(var|var/lib|opt)${{- end -}}
-{{- define "narwhal.fleet.normalisedPath" -}}^(/[^/\x00-\x1f\x7f-\x9f]+)+${{- end -}}
+{{- define "narwhal.fleet.normalizedPath" -}}^(/[^/\x00-\x1f\x7f-\x9f]+)+${{- end -}}
 {{- define "narwhal.fleet.dotSegment" -}}(^|/)\.\.?(/|$){{- end -}}
 {{- define "narwhal.fleet.digest" -}}^[^\s@\x00-\x1f\x7f-\x9f]+@sha256:[0-9a-f]{64}${{- end -}}

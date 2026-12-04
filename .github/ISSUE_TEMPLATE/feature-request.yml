@@ -1,5 +1,5 @@
 name: Feature request
-description: Propose a change to Narwhal behaviour or operator workflow
+description: Propose a change to Narwhal behavior or operator workflow
 labels: ["enhancement"]
 body:
   - type: textarea
@@ -10,9 +10,9 @@ body:
     validations:
       required: true
   - type: textarea
-    id: behaviour
+    id: behavior
     attributes:
-      label: Desired behaviour
+      label: Desired behavior
       description: Describe the result, required capabilities, and constraints. Keep the scope hardware/GPU agnostic; hardware and model choices are made when work starts and retained in private execution records.
     validations:
       required: true

@@ -22,7 +22,7 @@ def snapshot(sequence=5, epoch="ep-1", blocks=(A, B)) -> dict:
         "sequence": sequence,
         "block_size": 16,
         "known": True,
-        "reason": "synchronised",
+        "reason": "synchronized",
         "groups": [
             {"group": "0", "kind": "full_attention", "identities": [b.hex() for b in blocks]}
         ],
@@ -83,7 +83,7 @@ def views(spec) -> ResidencySubscriptions:
 def test_a_new_engine_starts_cold(views):
     assert views.snapshot()["e0"] == {
         "known": False,
-        "reason": "not yet synchronised",
+        "reason": "not yet synchronized",
         "epoch": None,
         "sequence": None,
         "block_size": None,

@@ -19,7 +19,7 @@ def redactor(monkeypatch):
     ("name", "expected"),
     [("engine_key", True), ("engineKey", True), ("api-key", True), ("max_tokens", False)],
 )
-def test_credential_field_recognises_snake_kebab_and_camel_case_names(name, expected):
+def test_credential_field_recognizes_snake_kebab_and_camel_case_names(name, expected):
     assert credential_field(name) is expected
 
 
@@ -29,7 +29,7 @@ TEXT = {
     "url-credentials": ("http://user:pw@host:8000/v1", f"http://{REDACTED}@host:8000/v1"),
     "bearer": ("Authorization: Bearer abc.def", f"Authorization: Bearer {REDACTED}"),
     "basic-after-label": ("authorization: basic Zm9v", f"authorization: basic {REDACTED}"),
-    "capitalised-basic": ("Basic Zm9v but basic prose", f"Basic {REDACTED} but basic prose"),
+    "capitalized-basic": ("Basic Zm9v but basic prose", f"Basic {REDACTED} but basic prose"),
     "query-parameter": ("GET /models?token=zz", f"GET /models?token={REDACTED}"),
     "assigned-env-style": ("PGPASSWORD=hunter2 psql", f"PGPASSWORD={REDACTED} psql"),
     "assigned-camel-case": ("accessToken=xyz", f"accessToken={REDACTED}"),

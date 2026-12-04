@@ -189,8 +189,8 @@ def test_job_gets_each_credential_its_gate_kind_reads_as_a_file(fleet, kind, nam
 
     assert set(credential_files(pod(document))) == names
     assert variables(document) == ["NARWHAL_GATE_KEEP"]
-    loaded = container(document)["command"][: len(credential_files_module.PREFIX)]
-    prefix = [part.replace("$", "$$") for part in credential_files_module.PREFIX]
+    prefix = [part.replace("$", "$$") for part in credential_files_module.prefix(names)]
+    loaded = container(document)["command"][: len(prefix)]
     assert (loaded == prefix) is bool(names)
     assert (credential_files_module.mount() in container(document)["volumeMounts"]) is bool(names)
 

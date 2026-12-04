@@ -657,7 +657,7 @@ def clock_problems(
         found[host] = (
             f"this host's clock runs at least {max(ahead, behind):.1f}s {way} the clock of "
             f"{witness}, where the witness runs, which refuses a request signed more than "
-            f"{SIGNATURE_WINDOW_S:g}s from its own clock; synchronise the hosts' clocks, as "
+            f"{SIGNATURE_WINDOW_S:g}s from its own clock; synchronize the hosts' clocks, as "
             "with NTP"
         )
     return found

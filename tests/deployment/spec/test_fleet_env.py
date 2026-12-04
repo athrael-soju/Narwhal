@@ -176,7 +176,7 @@ STATE = (("10.0.0.5", "/srv/state"),)
     [
         ({}, VolumePolicy(), "set exactly one of"),
         ({"hostPath": {"path": "/data"}}, VolumePolicy(), "allows only persistentVolumeClaim"),
-        ({"hostPath": {"path": "/data/../etc"}}, VolumePolicy(ALL_SOURCES), "not a normalised"),
+        ({"hostPath": {"path": "/data/../etc"}}, VolumePolicy(ALL_SOURCES), "not a normalized"),
         ({"hostPath": {"path": "/var/lib/kubelet/x"}}, VolumePolicy(ALL_SOURCES), "kubelet"),
         ({"hostPath": {"path": "/data"}}, VolumePolicy(ALL_SOURCES), "hostPath is off"),
         ({"hostPath": {"path": "/datax"}}, VolumePolicy(ALL_SOURCES, ("/data",)), "outside"),
@@ -188,7 +188,7 @@ STATE = (("10.0.0.5", "/srv/state"),)
         (
             {"nfs": {"server": "x", "path": "m"}},
             VolumePolicy(ALL_SOURCES, nfs_servers=("x",)),
-            "nfs.path: 'm' is not a normalised",
+            "nfs.path: 'm' is not a normalized",
         ),
         (
             {"nfs": {"server": "x", "path": "/m"}},
@@ -371,8 +371,8 @@ def test_node_ports_takes_the_engine_own_ports_then_the_fleet_ports_then_the_def
         ("/a/..", False),
     ],
 )
-def test_normalised_holds_for_a_clean_absolute_path(path, result):
-    assert fleet_env.normalised(path) is result
+def test_normalized_holds_for_a_clean_absolute_path(path, result):
+    assert fleet_env.normalized(path) is result
 
 
 def test_stage_timeout_env_names_the_variable_of_a_stage():

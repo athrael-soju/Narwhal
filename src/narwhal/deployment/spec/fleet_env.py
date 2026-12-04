@@ -46,7 +46,7 @@ from .fleet_resource.identity import (
     TIMEOUT_ENV,
     TOLERATIONS_ENV,
 )
-from .fleet_resource.patterns import CONTROL, DOT_SEGMENT, HOST_PATH_REFUSED, NORMALISED
+from .fleet_resource.patterns import CONTROL, DOT_SEGMENT, HOST_PATH_REFUSED, NORMALIZED
 from .fleet_resource.schema import SCHEMA
 from .inputs import CALIBRATION, MARGIN, PROFILE, SLO
 
@@ -142,9 +142,9 @@ def stage_timeout_env(stage: str) -> str:
     return "NARWHAL_STAGE_" + re.sub(r"[^A-Z0-9]", "_", stage.upper()) + "_TIMEOUT_SECONDS"
 
 
-def normalised(path: str) -> bool:
-    """Whether a path is absolute and normalised, with no dot segments."""
-    return bool(re.fullmatch(NORMALISED, path)) and not re.search(DOT_SEGMENT, path)
+def normalized(path: str) -> bool:
+    """Whether a path is absolute and normalized, with no dot segments."""
+    return bool(re.fullmatch(NORMALIZED, path)) and not re.search(DOT_SEGMENT, path)
 
 
 STATE_EXPORTS = "stateExports"
@@ -170,8 +170,8 @@ class VolumePolicy:
             ("modelNfsPathPrefixes", self.nfs_path_prefixes),
         ):
             for prefix in prefixes:
-                if not normalised(prefix):
-                    raise ValueError(f"{name}: {prefix!r} is not a normalised absolute path")
+                if not normalized(prefix):
+                    raise ValueError(f"{name}: {prefix!r} is not a normalized absolute path")
 
     @classmethod
     def from_values(cls, values: Mapping[str, Any]) -> VolumePolicy:
@@ -296,9 +296,9 @@ def check_model_volume(fleet: Mapping[str, Any], policy: VolumePolicy) -> None:
 
 
 def _check_nfs_path(path: str, prefixes: Sequence[str]) -> None:
-    if not normalised(path):
+    if not normalized(path):
         raise ValueError(
-            f"engines.modelVolume.nfs.path: {path!r} is not a normalised absolute path"
+            f"engines.modelVolume.nfs.path: {path!r} is not a normalized absolute path"
         )
     if not prefixes:
         raise ValueError(
@@ -310,9 +310,9 @@ def _check_nfs_path(path: str, prefixes: Sequence[str]) -> None:
 
 
 def _check_host_path(path: str, prefixes: Sequence[str]) -> None:
-    if not normalised(path):
+    if not normalized(path):
         raise ValueError(
-            f"engines.modelVolume.hostPath.path: {path!r} is not a normalised absolute path"
+            f"engines.modelVolume.hostPath.path: {path!r} is not a normalized absolute path"
         )
     if re.search(HOST_PATH_REFUSED, path):
         raise ValueError(

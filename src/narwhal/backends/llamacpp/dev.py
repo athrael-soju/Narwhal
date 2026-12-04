@@ -13,6 +13,8 @@ from ...deployment.provision.direct_start import DirectEngine, DirectStart, Nomi
 
 VERSION_TIMEOUT_S = 20
 _BUILD = re.compile(r"\(build (\d+), commit ([0-9a-f]+)\)")
+# Dynamic loader error for a shared library that it cannot open.
+_MISSING_LIBRARY = re.compile(r"error while loading shared libraries: (\S+): cannot open")
 PROBE_PROMPT = " ".join(["The quick brown fox jumps over the lazy dog."] * 12)
 PROBE_OUTPUT_TOKENS = 16
 
@@ -52,6 +54,11 @@ class LlamacppDirect(DirectStart):
         except (OSError, subprocess.SubprocessError) as exc:
             raise ValueError(f"{binary} --version failed: {exc}") from exc
         found = _BUILD.search(result.stdout + result.stderr)
+        if found is None and (missing := _MISSING_LIBRARY.search(result.stderr + result.stdout)):
+            raise ValueError(
+                f"{binary} cannot load the shared library {missing.group(1)}: install the "
+                "library or check the library search path"
+            )
         if result.returncode or found is None:
             lines = (result.stderr or result.stdout).strip().splitlines()
             detail = f": {lines[-1]}" if lines else ""

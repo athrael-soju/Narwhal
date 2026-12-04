@@ -29,8 +29,9 @@ REGISTRY_DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 DIGEST_ONLY = re.compile(r"(?<![\w./:-])(?P<image>[a-z0-9][a-z0-9._/:-]*)@sha256:[0-9a-f]{64}")
 # A Python constant may split a reference into adjacent string literals across lines.
 ADJACENT_LITERALS = re.compile(r'"\s*\n\s*"')
-# Recorded history and test fixtures name digests that must not move.
-SKIPPED = ("CHANGELOG.md", "uv.lock", "constraints-dev.txt", "tests/")
+# A digest update must not change these files. The changelog records the digests of earlier
+# releases, the test fixtures use fixed digests, and constraints-dev.txt holds PyPI file hashes.
+SKIPPED = ("CHANGELOG.md", "constraints-dev.txt", "tests/")
 
 
 @dataclass
@@ -44,7 +45,7 @@ class Refresh:
 
 
 def tracked(root: Path) -> list[str]:
-    """Tracked files under `root` that may contain a pin, without recorded history and fixtures."""
+    """Tracked files under `root` that may contain an image pin, without the excluded files."""
     listed = subprocess.run(
         ["git", "ls-files", "-z"], cwd=root, check=True, capture_output=True
     ).stdout

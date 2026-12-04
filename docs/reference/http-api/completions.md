@@ -5,7 +5,7 @@ description: "The two completion routes of the router: body checks, streaming, r
 
 # Completion routes
 
-The router serves the OpenAI completion routes `POST /v1/completions` and `POST /v1/chat/completions`. Each request runs a prefill leg on a prefill engine and a decode leg on a decode engine. The two routes share the body checks, the streaming behaviour and the [errors](#errors) below. They differ in the prompt field and in the response without `stream`. For the admission checks behind the 429 and 503 responses, see [Admission and retries](../../concepts/admission.md).
+The router serves the OpenAI completion routes `POST /v1/completions` and `POST /v1/chat/completions`. Each request runs a prefill leg on a prefill engine and a decode leg on a decode engine. The two routes share the body checks, the streaming behavior and the [errors](#errors) below. They differ in the prompt field and in the response without `stream`. For the admission checks behind the 429 and 503 responses, see [Admission and retries](../../concepts/admission.md).
 
 | Route | Summary |
 | --- | --- |

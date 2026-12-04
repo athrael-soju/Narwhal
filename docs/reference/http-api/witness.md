@@ -39,7 +39,7 @@ The witness refuses a request with HTTP 401 and an `error` field in each of thes
 | --- | --- |
 | A header is missing or malformed | `sign the request with the router control token` |
 | The signature differs from the one the witness computes | `the request's signature does not match the router control token` |
-| The request time is more than 30 seconds from the clock of the witness | The offset in seconds, and `synchronise the hosts' clocks` |
+| The request time is more than 30 seconds from the clock of the witness | The offset in seconds, and `synchronize the hosts' clocks` |
 | A `POST` request was signed before the witness started | `the request was signed before the witness started: a possible replay` |
 | The nonce was used before | `the request repeats a nonce: a replay` |
 | The witness has 65,536 nonces that have not expired | `the witness holds too many recent nonces` |

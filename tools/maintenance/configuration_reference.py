@@ -212,7 +212,7 @@ def _escape(text: str) -> str:
 
 
 def _sentence(text: str, literals: Sequence[str] = ()) -> str:
-    """Description as a sentence: capitalised unless it starts with a literal, with a period."""
+    """Description as a sentence: capitalized unless it starts with a literal, with a period."""
     text = " ".join(text.split())
     if not text:
         return ""

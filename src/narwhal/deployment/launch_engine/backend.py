@@ -28,7 +28,7 @@ class LiveProbe:
 
 
 class EngineLauncher(ABC):
-    """Launch, check and attestation behaviour of one engine backend."""
+    """Launch, check and attestation behavior of one engine backend."""
 
     runtime_script: ClassVar[Path]
     side_channel: ClassVar[str]

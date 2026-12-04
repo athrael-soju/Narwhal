@@ -56,7 +56,7 @@ _MODEL_VOLUME = object_field(
             "path in modelHostPathPrefixes, which is empty by default.",
             {
                 "path": absolute_path_field(
-                    "The directory's normalised absolute path on the node", host=True
+                    "The directory's normalized absolute path on the node", host=True
                 ),
                 "type": string_field(
                     "Directory: the kubelet refuses a path that is not an existing directory",

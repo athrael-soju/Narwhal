@@ -76,6 +76,7 @@ def supervised(argv: list[str]) -> tuple[str, ...]:
         "/e.env",
         30,
         "/home/u/creds",
+        ["NARWHAL_ROUTER_TOKEN"],
     )
 
 
@@ -93,7 +94,7 @@ def test_supervised_argv_mounts_the_credentials_read_only_and_loads_them_before_
     run = shlex.split(script.rsplit("exec docker run ", 1)[1])
     assert run[run.index("-v") + 1] == "/home/u/creds:/narwhal-credentials:ro"
     assert run[run.index(IMAGE) + 1 :] == credential_files.command(
-        ["narwhal-serve", "--port", "8000"]
+        ["narwhal-serve", "--port", "8000"], ["NARWHAL_ROUTER_TOKEN"]
     )
 
 

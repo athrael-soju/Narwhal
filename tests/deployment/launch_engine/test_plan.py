@@ -88,8 +88,23 @@ def test_the_serving_container_mounts_the_key_file_and_loads_it_before_the_engin
         "--mount",
         f"type=bind,src={run / 'credentials'},dst=/narwhal-credentials,readonly",
     ]
-    assert command == [*credential_files.PREFIX, "python3", *plan["args"]]
+    assert command == [*credential_files.prefix(["VLLM_API_KEY"]), "python3", *plan["args"]]
     assert all("engine-key" not in part for part in [*options, *command, *plan["common"]])
+
+
+def test_the_serving_command_requires_the_configured_api_key_file(prepared):
+    run = prepared(env_settings={"NARWHAL_ENGINE_API_KEY": "engine-key"})
+    (run / "credentials/VLLM_API_KEY").unlink()
+
+    with pytest.raises(ValueError, match="VLLM_API_KEY is missing; prepare a fresh launch plan"):
+        serving_command(run, load(run))
+
+
+def test_the_serving_command_accepts_an_engine_without_an_api_key(prepared):
+    run = prepared()
+    plan = load(run)
+
+    assert serving_command(run, plan)[1] == [*credential_files.prefix(), "python3", *plan["args"]]
 
 
 def test_the_serving_command_needs_the_credential_directory_of_a_fresh_plan(prepared):

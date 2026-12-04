@@ -45,7 +45,7 @@ A role change shows in three places of the view. To see one on a local fleet, ru
 
 1. Find an engine in the engine table and note its `role`.
 2. Watch the row. In the frame in which the controller moves the engine, `role` shows the new role, highlighted.
-3. In the frames that follow, read the `role, last <seconds> s` column of the same row. A vertical mark separates the colour of the old role from the colour of the new one.
+3. In the frames that follow, read the `role, last <seconds> s` column of the same row. A vertical mark separates the color of the old role from the color of the new one.
 4. Read the `role switches` line. The counter increments, and the most recent entry identifies the engine and its new role.
 
 The `controller` line shows the decision behind the change while it is the last decision, as `moved to` and the new split.
@@ -66,7 +66,7 @@ The table has one row for each engine:
 | `role` | `prefill` or `decode`. The view highlights the role in the frame in which it changed. |
 | `requests` | The router's requests on the engine, as a bar and a count. |
 | `state` | `live`, `draining`, `ejected` or `quarantined`. |
-| `role, last <seconds> s` | The role of the engine in each earlier frame, newest on the right, in the colour of the role. A vertical mark shows the frame in which the role changed. |
+| `role, last <seconds> s` | The role of the engine in each earlier frame, newest on the right, in the color of the role. A vertical mark shows the frame in which the role changed. |
 
 For `ejected` and `quarantined`, see [Engine health](../concepts/engine-health.md). For `draining`, see [Draining and readmitting engines](../operate/drain.md).
 
@@ -92,6 +92,6 @@ The `controller` line shows the last decision of the role controller. `moved to 
 
 During `narwhal dev demo`, a `load` line shows the phase of the demo.
 
-## Recognise a lost or restarted router
+## Recognize a lost or restarted router
 
 When a read fails, the view shows `router unreachable:` and the error, and it tries again at the next interval. When the router changed or its counters fell, the view clears its window, the role history and the trends, and starts again from the new router's readings.

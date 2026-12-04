@@ -304,11 +304,11 @@ def permissive(fleets: Sequence[Mapping[str, Any]]) -> VolumePolicy:
             continue
         for kind, settings in source.items():
             settings = settings if isinstance(settings, Mapping) else {}
-            if kind == "hostPath" and spec_fleet_env.normalised(str(settings.get("path", ""))):
+            if kind == "hostPath" and spec_fleet_env.normalized(str(settings.get("path", ""))):
                 prefixes.append(str(settings["path"]))
             elif kind == "nfs":
                 servers.append(str(settings.get("server", "")))
-                if spec_fleet_env.normalised(str(settings.get("path", ""))):
+                if spec_fleet_env.normalized(str(settings.get("path", ""))):
                     exports.append(str(settings["path"]))
             elif kind == "csi":
                 drivers.append(str(settings.get("driver", "")))

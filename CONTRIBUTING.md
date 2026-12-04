@@ -107,7 +107,7 @@ Each package of `src/narwhal/` has its tests in `tests/<package>/`.
 
 ### Writing docstrings, comments and help text
 
-Each module and each public class, function and method has a docstring of one sentence on one line. Ruff refuses a public name without one in `src`, `tools` and `overrides`, and a module or class without one in `tests`. A test function has none, because its name states the behaviour.
+Each module and each public class, function and method has a docstring of one sentence on one line. Ruff refuses a public name without one in `src`, `tools` and `overrides`, and a module or class without one in `tests`. A test function has none, because its name states the behavior.
 
 Say what the thing is for, and leave the arguments and the steps to the code.
 
@@ -117,7 +117,7 @@ Say what the thing is for, and leave the arguments and the steps to the code.
 | Function that acts | Starts with its verb | `"""Remove an engine from placement until it is readmitted."""` |
 | Function that returns a value | Names the value | `"""Engines on probation."""` |
 | Predicate | Starts with "Whether" | `"""Whether the placement price fits the budget of its phase."""` |
-| Test module | "Tests for" and the behaviour | `"""Tests for decode drift windows and health verdicts."""` |
+| Test module | "Tests for" and the behavior | `"""Tests for decode drift windows and health verdicts."""` |
 | Fixture | Names what it provides | `"""Fake clock at t=1000 s."""` |
 
 Write a comment only for what the code cannot say: a constraint from outside Narwhal, a reason the code does not show, or the meaning of a fixture value. When a better name can replace the comment, change the name.
@@ -173,7 +173,7 @@ To count client errors through `deploy/ha/haproxy.cfg` across router takeovers, 
 
 The check writes `report.json`, the per-request rows and the HAProxy log to the `--out` directory. It exits 1 when a client request fails, apart from a request in flight on a killed router. It also exits 1 when both routers report ready at once.
 
-Fleet acceptance on GPU hosts follows [Deploying to SSH hosts](docs/deploy/ssh.md). Run the monitoring stack with `make observe` until the fleet stops, check the behaviour under test in the **Narwhal Orchestrator** dashboard, and keep screenshots of those panels with the private records.
+Fleet acceptance on GPU hosts follows [Deploying to SSH hosts](docs/deploy/ssh.md). Run the monitoring stack with `make observe` until the fleet stops, check the behavior under test in the **Narwhal Orchestrator** dashboard, and keep screenshots of those panels with the private records.
 
 ### Documentation preview
 
@@ -201,7 +201,7 @@ make docs-build
 
 Any documentation warning fails the build.
 
-## Behaviour changes
+## Behavior changes
 
 Add focused tests for serving and recovery changes, and validate process replacement and router failover on a deployed fleet with the release drills.
 
@@ -650,7 +650,7 @@ Use the [issue chooser](https://github.com/athrael-soju/Narwhal/issues/new/choos
 | Label           | Use for                                      | Set by                        |
 | --------------- | -------------------------------------------- | ----------------------------- |
 | `bug`           | A confirmed failure or regression            | Bug report form               |
-| `enhancement`   | A new capability or behaviour change         | Feature request form          |
+| `enhancement`   | A new capability or behavior change         | Feature request form          |
 | `documentation` | A change to operator or contributor guidance | Documentation correction form |
 | `triage`        | An issue awaiting its label                  | Blank issue                   |
 
@@ -689,7 +689,7 @@ A task PR targets its [milestone integration branch](#milestone-delivery). A mil
 
 Keep each branch to one change, and open a draft while work continues.
 
-The PR description covers the problem, the resulting behaviour, and how you checked it. It names the relevant issue and, for a task, its task number. For a bug fix, include reproduction steps. Note any checks that require hardware. Sanitize logs and configuration before attaching them.
+The PR description covers the problem, the resulting behavior, and how you checked it. It names the relevant issue and, for a task, its task number. For a bug fix, include reproduction steps. Note any checks that require hardware. Sanitize logs and configuration before attaching them.
 
 Use a Conventional Commit prefix in the PR title, such as `fix: preserve queued requests` or `feat: add an engine dialect`. The required PR title check tests the prefix before squash merge. The prefix sets the release impact. Use `docs:` only for documentation changes.
 

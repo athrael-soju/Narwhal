@@ -12,6 +12,7 @@ from urllib.parse import urlsplit
 import httpx
 
 from ...config import EngineSpec
+from ...engines.attestation import normalize_url
 from ...profiling.generation import AttestationMismatch, read_generation
 from ...profiling.membership import check_engine_set
 from ...types import RoleModel
@@ -57,6 +58,11 @@ def spec_problem(spec: EngineSpec) -> str:
     return ""
 
 
+def _same(first: str, second: str) -> bool:
+    """Whether two URLs are equal after normalization, apart from a trailing slash."""
+    return normalize_url(first).rstrip("/") == normalize_url(second).rstrip("/")
+
+
 def join_refusal(router: NarwhalRouter, spec: EngineSpec) -> str:
     """Reason an engine cannot join the membership, or an empty string."""
     cfg = router.cfg
@@ -68,13 +74,13 @@ def join_refusal(router: NarwhalRouter, spec: EngineSpec) -> str:
         return "joining an engine requires a complete engine_contract"
     if spec.iid in router.membership:
         return f"engine {spec.iid} is already a member"
-    if any(member.url.rstrip("/") == spec.url.rstrip("/") for member in router.membership):
+    if any(_same(member.url, spec.url) for member in router.membership):
         return f"another member already serves {spec.url}"
     if spec.shared_device is not None:
         return "an engine in a shared-device group cannot join"
     if not spec.attestation_url:
         return "attestation_url is not configured"
-    if any(member.attestation_url == spec.attestation_url for member in router.membership):
+    if any(_same(member.attestation_url, spec.attestation_url) for member in router.membership):
         return f"another member already attests at {spec.attestation_url}"
     if router.role_switch.model is RoleModel.FIXED and not spec.pin:
         return "engines with fixed roles must set pin"
@@ -89,7 +95,7 @@ def _forget_candidate(router: NarwhalRouter, spec: EngineSpec) -> None:
     if spec.iid not in router.membership:
         for table in (router.sequence_limits, router.kv_leases, router.launches):
             table.pop(spec.iid, None)
-    if all(member.url.rstrip("/") != spec.url.rstrip("/") for member in router.membership):
+    if not any(_same(member.url, spec.url) for member in router.membership):
         router.role_switch.forget(spec.url)
         router.engines.kv.forget(spec.url)
         router.trust.forget(spec.url)

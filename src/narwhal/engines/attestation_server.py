@@ -317,7 +317,7 @@ def build_app(
         index = require_residency()
         result = index.changes_after(after)
         if result is None:
-            raise HTTPException(status_code=410, detail="resynchronise from the residency snapshot")
+            raise HTTPException(status_code=410, detail="resynchronize from the residency snapshot")
         return {
             "epoch": epoch,
             "sequence": result.sequence,

@@ -1156,7 +1156,7 @@
         "spec": {
           "id": 8,
           "title": "Engine role history",
-          "description": "Role over time for the engines in the Engines table, in the same rows, followed by the engines that left during the displayed interval, each labelled with its ID. Quarantined, Draining, Leaving, Ejected, Validating, Blocked, Unreachable and Restarting periods replace the role for their duration, in the Engines State colours.",
+          "description": "Role over time for the engines in the Engines table, in the same rows, followed by the engines that left during the displayed interval, each labeled with its ID. Quarantined, Draining, Leaving, Ejected, Validating, Blocked, Unreachable and Restarting periods replace the role for their duration, in the Engines State colors.",
           "data": {
             "kind": "QueryGroup",
             "spec": {

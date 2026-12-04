@@ -21,7 +21,7 @@ To deploy the fleet once the hosts are ready, see [Deploying to SSH hosts](ssh.m
 | Checkpoint | One directory at the same absolute path on every engine host, or a source that the deployment fetches |
 | Ports | The ports in [Required ports](#required-ports) free on each host and open between the hosts |
 | Network interface | A network interface on each host with one address and connectivity to the other hosts |
-| Clock | Synchronised clocks on the router hosts and the witness host of a router pair |
+| Clock | Synchronized clocks on the router hosts and the witness host of a router pair |
 
 ## Where each step runs
 
@@ -37,7 +37,7 @@ Every step runs on the hosts except the last, which writes the known-hosts file 
 | [Keep the UCX ports out of the ephemeral range](#keep-the-ucx-ports-out-of-the-ephemeral-range) | Each engine host | Yes |
 | [Open the firewall](#open-the-firewall) | Each host | Yes |
 | [Check the network interface](#check-the-network-interface) | Each host | No |
-| [Synchronise the clocks](#synchronise-the-clocks) | The router hosts and the witness host of a router pair | Yes |
+| [Synchronize the clocks](#synchronize-the-clocks) | The router hosts and the witness host of a router pair | Yes |
 | [Verify the host](#verify-the-host) | Each host, as the SSH user | No |
 | [Record the host keys](#record-the-host-keys) | The management workstation | No |
 
@@ -144,7 +144,7 @@ The transport of the KV handoff adds a rule:
 - **`ucx_tcp`**: The interface is not a bridge such as `docker0`. UCX does not list a bridge as a TCP device.
 - **`ucx_rdma`**: Every engine host has an HCA port in the `ACTIVE` state with a verbs device.
 
-## Synchronise the clocks
+## Synchronize the clocks
 
 For a router pair, run NTP or chrony on both router hosts and on the witness host. The witness refuses a request that is signed more than 30 s from its own clock, and `plan` reports a router host whose clock is that far from the clock of the witness host.
 
