@@ -35,7 +35,7 @@ Each section reads the state of a router from one of these sources:
     | Problem | Action |
     | --- | --- |
     | `--lease-ttl must exceed --lease-renew-interval plus --lease-safety-margin` | Raise `--lease-ttl` or lower the other two options. |
-    | `give one of --lease-path, --kubernetes-lease and --lease-url` | Specify exactly one lease store option. |
+    | `give one of --lease-path, --kubernetes-lease and --lease-url` | Keep one lease store option. |
     | `--standby-of requires --lease-path, --kubernetes-lease or --lease-url for fenced takeover` | Configure the standby to use the same lease store as the primary router. |
     | `--first-start-primary requires --standby-of` | Add `--standby-of` with the URL of the other router. |
     | `the control token equals the engine API key in <variable>; generate a separate token` | Generate a control token that differs from the engine API key. |
