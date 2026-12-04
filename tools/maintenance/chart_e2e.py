@@ -1272,7 +1272,7 @@ def workstation_cli(cluster: Cluster, fleet: Fleet, summary: Summary) -> None:
         if (
             pod.get("automountServiceAccountToken") is not False
             or not all(mount.get("readOnly") for mount in mounts)
-            or any(mount["subPath"].count("/") < 3 for mount in mounts)
+            or not all("configMap" in volume for volume in pod["volumes"])
             or writers != {objects.MANAGER}
         ):
             raise Failure(f"export Job {item['metadata']['name']} is not the controller's: {item}")

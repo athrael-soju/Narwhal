@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
 import re
+import subprocess
+import sys
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -18,7 +21,16 @@ from .objects import Owner
 
 EXPORT_REQUEST = fleet_resource.EXPORT_REQUEST
 EXPORT = "export"
-MOUNT = "/narwhal-state"
+PARTS = "/narwhal-export"
+PART = "part"
+# A ConfigMap holds at most 1 MiB, and base64 of the part takes four thirds of its size.
+PART_BYTES = 700 * 1024
+PRINT = """import sys
+for index in range(int(sys.argv[2])):
+    with open(f"{sys.argv[1]}/{index}/part", "rb") as part:
+        sys.stdout.buffer.write(part.read())
+sys.stdout.flush()
+"""
 EXPORT_LOG_BYTES = 8 * 1024 * 1024
 EXPORT_RESERVE = 64 * 1024
 EXPORT_SECONDS = 300
@@ -243,48 +255,64 @@ def job_name(uid: str, nonce: str) -> str:
     return f"{EXPORT}-{hashlib.sha256(f'{uid}:{nonce}'.encode()).hexdigest()[:12]}"
 
 
-def job(
-    owner: Owner,
-    request: Request,
-    attempts: Sequence[str],
-    *,
-    image: str,
-    user: int,
-    group: int,
-    claim: str,
-    runs: str,
-) -> dict[str, Any]:
-    """Export Job that prints the run record and the wanted attempts to its log."""
-    name = job_name(owner.uid, request.nonce)
+def render(directory: Path, request: Request, attempts: Sequence[str]) -> bytes:
+    """Export of a run directory: its run record and the wanted attempts, as the Job prints them."""
     capped = len(attempts) > MAX_ATTEMPTS
-    attempts = list(attempts)[:MAX_ATTEMPTS]
+    env = {
+        _ATTEMPTS_ENV: json.dumps(list(attempts)[:MAX_ATTEMPTS]),
+        _AFTER_ENV: request.after,
+        _CAPPED_ENV: "1" if capped else "0",
+        _BYTES_ENV: str(EXPORT_LOG_BYTES),
+    }
+    command = [sys.executable, "-I", "-B", "-c", SCRIPT, str(directory)]
+    done = subprocess.run(command, env=env, capture_output=True, check=True, timeout=EXPORT_SECONDS)
+    return done.stdout
+
+
+def parts(owner: Owner, job: Mapping[str, Any], output: bytes) -> list[dict[str, Any]]:
+    """ConfigMaps that hold the export in order, owned by the export Job that prints them."""
+    name, uid = job["metadata"]["name"], job["metadata"]["uid"]
+    reference = {"apiVersion": "batch/v1", "kind": "Job", "name": name, "uid": uid}
+    documents = []
+    for index in range(part_count(len(output))):
+        chunk = output[index * PART_BYTES : (index + 1) * PART_BYTES]
+        extra = {"gate": EXPORT}
+        metadata = kubernetes_objects.metadata(
+            owner, part_name(name, index), kubernetes_objects.GATE, extra=extra
+        )
+        metadata["ownerReferences"] = [reference]
+        document = {
+            "apiVersion": "v1",
+            "kind": "ConfigMap",
+            "metadata": metadata,
+            "binaryData": {PART: base64.b64encode(chunk).decode()},
+        }
+        kubernetes_objects.check_metadata(document)
+        documents.append(document)
+    return documents
+
+
+def part_count(size: int) -> int:
+    """Number of ConfigMaps that an export of a size takes."""
+    return max(1, -(-size // PART_BYTES))
+
+
+def part_name(job: str, index: int) -> str:
+    """Name of one ConfigMap of an export Job."""
+    return f"{job}-{index}"
+
+
+def job(owner: Owner, request: Request, count: int, *, image: str, user: int, group: int) -> dict:
+    """Export Job that prints the parts of an export, mounted from its ConfigMaps, to its log."""
+    name = job_name(owner.uid, request.nonce)
     mounts = [
-        {
-            "name": "state",
-            "mountPath": f"{MOUNT}/{run_record.RECORD}",
-            "subPath": f"{runs}/{run_record.RECORD}",
-            "readOnly": True,
-        }
-    ]
-    mounts += [
-        {
-            "name": "state",
-            "mountPath": f"{MOUNT}/{attempt}",
-            "subPath": f"{runs}/{attempt}",
-            "readOnly": True,
-        }
-        for attempt in attempts
+        {"name": f"part-{index}", "mountPath": f"{PARTS}/{index}", "readOnly": True}
+        for index in range(count)
     ]
     container = {
         "name": EXPORT,
         "image": image,
-        "command": ["python3", "-I", "-B", "-c", SCRIPT, MOUNT],
-        "env": [
-            {"name": _ATTEMPTS_ENV, "value": json.dumps(list(attempts))},
-            {"name": _AFTER_ENV, "value": request.after},
-            {"name": _CAPPED_ENV, "value": "1" if capped else "0"},
-            {"name": _BYTES_ENV, "value": str(EXPORT_LOG_BYTES)},
-        ],
+        "command": ["python3", "-I", "-B", "-c", PRINT, PARTS, str(count)],
         "resources": {"requests": {"cpu": "50m", "memory": "64Mi"}, "limits": {"memory": "256Mi"}},
         "securityContext": {
             "allowPrivilegeEscalation": False,
@@ -319,9 +347,10 @@ def job(
                     "containers": [container],
                     "volumes": [
                         {
-                            "name": "state",
-                            "persistentVolumeClaim": {"claimName": claim, "readOnly": True},
+                            "name": f"part-{index}",
+                            "configMap": {"name": part_name(name, index)},
                         }
+                        for index in range(count)
                     ],
                 },
             },

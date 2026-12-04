@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import os
 import secrets
-import shutil
 import tempfile
 import time
 from collections.abc import Mapping
@@ -179,8 +178,7 @@ class Credentials:
         )
         files = {kubernetes_gate.INPUTS: kubernetes_gate.pack({"salt": salt.encode()})}
         gate = jobs.Gate(KEY_CHECK, KEY_CHECK, command, files=files)
-        keep = f"deploy/{KEY_CHECK}/{name}"
-        job = self.deployment.gates.gate_job_at(gate, name, keep, None)
+        job = self.deployment.gates.gate_job_at(gate, name, "", None)
         fleet = self.deployment.fleet()
         inputs = kubernetes_objects.inputs(fleet, job, gate.files)
         with tempfile.TemporaryDirectory() as folder:
@@ -210,10 +208,6 @@ class Credentials:
                 raise jobs.GateOutputError(f"Job {name} reported no HMAC of {what}")
             digests[name_of] = digest
         result.log.unlink(missing_ok=True)
-        if self.deployment.state_root is not None:
-            kept = self.deployment.state_root / keep
-            if kept.is_dir() and not kept.is_symlink():
-                shutil.rmtree(kept, ignore_errors=True)
         if (secret := api_key_secret(self.deployment.env)) is not None:
             weak = reported.get(ENGINE_KEY_WEAK)
             if not isinstance(weak, bool):

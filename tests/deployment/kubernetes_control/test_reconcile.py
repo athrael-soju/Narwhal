@@ -9,7 +9,7 @@ import pytest
 
 from narwhal.deployment.kubernetes.controller import reconcile
 from narwhal.deployment.kubernetes.controller.controller import SECRET
-from narwhal.deployment.kubernetes.target.deployment import FLEET
+from narwhal.deployment.kubernetes.target.deployment import FLEET, JOB
 from narwhal.deployment.spec.fleet_resource.crd import CRD_NAME
 from narwhal.runtime.kubernetes_api import (
     LEASE,
@@ -376,3 +376,22 @@ def test_a_fleet_deleted_before_its_status_write_keeps_no_status(controller, api
     reconcile_once(controller)
 
     assert FLEET_UID not in controller.written
+
+
+def test_a_pass_starts_a_job_that_empties_the_work_tree_of_a_run_it_prunes(
+    controller, api, fleet, state, accessed
+):
+    record = json.loads((accessed.directory / "run.json").read_text())
+    earlier = state / "runs" / NAMESPACE / OTHER_UID
+    earlier.mkdir(parents=True)
+    (earlier / "run.json").write_text(json.dumps({**record, "run_id": "ab" * 16}))
+    fleet["spec"].update(retainRuns=1)
+    api.put(FLEET, fleet)
+
+    reconcile_once(controller)
+
+    pruning = [job for job in api.list(JOB).items if job["metadata"]["name"].startswith("prune-")]
+    assert len(pruning) == 1
+    command = pruning[0]["spec"]["template"]["spec"]["containers"][0]["command"][-1]
+    assert "find /narwhal-state/deploy/" + "ab" * 16 in command
+    assert not earlier.exists()

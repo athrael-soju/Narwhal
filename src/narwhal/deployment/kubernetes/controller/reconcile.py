@@ -346,6 +346,7 @@ class Reconciler:
             uid,
             int(spec.get("retainRuns") or 3),
             source,
+            self._prune_tree(directory, fleet),
         )
         if (
             source
@@ -372,6 +373,19 @@ class Reconciler:
             return _stage_failed(str(stall.get("message") or ""))
         return self._run(fleet, directory, env)
 
+    def _prune_tree(self, directory: Path, fleet: Mapping[str, Any]) -> Callable[[str], bool]:
+        """Function that starts the removal of a run's work tree from the fleet's volume."""
+
+        def prune(run_id: str) -> bool:
+            try:
+                deployment = self.deployment(directory, self.controller.env(fleet))
+                return deployment.prune_work_tree(deployment.cluster(None), run_id)
+            except (ValueError, KeyError, OSError) as exc:
+                log.log.warning("the work tree of run %s is not pruned yet: %s", run_id, exc)
+                return False
+
+        return prune
+
     def _reuse_source(self, spec: Mapping[str, Any], uid: str) -> Path | None:
         """Run directory of the fleet named by spec.reuseFrom, or None."""
         source = spec.get("reuseFrom")
@@ -387,9 +401,7 @@ class Reconciler:
 
     def deployment(self, directory: Path, env: Mapping[str, str]) -> KubernetesDeployment:
         """Deployment of a fleet on the state volume, with the cluster access of the controller."""
-        deployment = KubernetesDeployment(
-            directory, env, cluster=self._cluster, max_age=MAX_AGE, state_root=self.controller.state
-        )
+        deployment = KubernetesDeployment(directory, env, cluster=self._cluster, max_age=MAX_AGE)
         deployment.announce = log.log.info
         return deployment
 
