@@ -271,13 +271,17 @@ def _gate(kind: str, **fields: Any) -> objects.GateJob:
 
 
 def _without_key(values: dict) -> dict:
-    """Engine values with the API key environment removed from every container."""
+    """Engine values with the API key's volumes and their mounts removed."""
     template = values["podTemplate"]
+    keyed = {
+        volume["name"]
+        for volume in template["volumes"]
+        if any("secret" in source for source in (volume.get("projected") or {}).get("sources", []))
+    }
+    template["volumes"] = [volume for volume in template["volumes"] if volume["name"] not in keyed]
     for container in [*template["initContainers"], *template["containers"]]:
-        container["env"] = [
-            item
-            for item in container.get("env", [])
-            if "secretKeyRef" not in (item.get("valueFrom") or {})
+        container["volumeMounts"] = [
+            mount for mount in container.get("volumeMounts", []) if mount["name"] not in keyed
         ]
     return values
 

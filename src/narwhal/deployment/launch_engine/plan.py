@@ -18,6 +18,7 @@ from urllib.parse import urlsplit
 from narwhal.files import digest, regular_file_digest, write_private
 
 from ...runtime.control_token import ROUTER_TOKEN_ENV
+from .. import credential_files
 from .backend import (
     EngineLauncher,
     ModelFormats,
@@ -36,6 +37,7 @@ KV_EVENTS_ROOT = Path("/tmp")
 MODEL_MOUNT = "/model"
 HOOK_MOUNT = "/narwhal-hooks"
 KV_EVENTS_MOUNT = "/narwhal-kv-events"
+CREDENTIALS = "credentials"
 POD_ADDRESS_ENV = "NARWHAL_POD_IP"
 POD_ADDRESS = f"$({POD_ADDRESS_ENV})"
 KV_EVENTS_SOCKETS = {"endpoint": "events.sock", "replay_endpoint": "replay.sock"}
@@ -452,9 +454,21 @@ def launch_headers(run: Path, plan: dict) -> dict[str, str] | None:
         key = os.environ.get(API_KEY_ENV, "") if named else ""
         if named and not key:
             raise ValueError(f"the engine needs its API key; this container has no {API_KEY_ENV}")
-    else:
+    elif plan.get("backend") == "native":
         key = read_env(run / env_file_name(plan)).get(plan_launcher(plan).api_key_env, "")
+    else:
+        path = run / CREDENTIALS / plan_launcher(plan).api_key_env
+        key = path.read_text() if path.exists() else ""
     return {"Authorization": f"Bearer {key}"} if key else None
+
+
+def serving_command(run: Path, plan: dict) -> tuple[list[str], list[str]]:
+    """Docker options and command of a serving container that reads its API key from a file."""
+    directory = run / CREDENTIALS
+    if not directory.is_dir():
+        raise ValueError(f"{directory} is missing; prepare a fresh launch plan")
+    mount = f"type=bind,src={directory},dst={credential_files.MOUNT},readonly"
+    return ["--mount", mount], credential_files.command(["python3", *plan["args"]])
 
 
 def credentials(run: Path, plan: dict) -> set[str]:
@@ -752,6 +766,10 @@ def prepare(output: Path, env: dict[str, str], *, backend: str = "container") ->
     for file_name, content in plan.get("config_files", {}).items():
         write_private(output / "hook" / file_name, content)
         (output / "hook" / file_name).chmod(0o644)
+    if backend == "container":
+        (output / CREDENTIALS).mkdir(mode=0o700)
+        if key := values.pop(engine.api_key_env, ""):
+            write_private(output / CREDENTIALS / engine.api_key_env, key)
     env_file = env_file_name(plan)
     write_private(output / env_file, "".join(f"{k}={v}\n" for k, v in sorted(values.items())))
     plan.update(

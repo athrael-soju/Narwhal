@@ -63,7 +63,7 @@ These targets run the checks:
 | `make test`                | Runs the unit suite with the options in `TEST_ARGS`                                                                                            |
 | `make unit`                | Runs the full unit suite on `UNIT_JOBS` workers and fails when branch coverage falls below the floor in `pyproject.toml`                      |
 | `make generate`            | Regenerates the chart files, doc tables and reference layouts from their sources                                                              |
-| `make chart-check`         | Installs the pinned helm and kubeconform into `local/bin`, then lints, renders and validates the chart against pinned schemas for each release in `tools/maintenance/chart_check.py` |
+| `make chart-check`         | Installs the pinned helm and kubeconform into `local/bin`, then lints, renders and validates the chart against pinned schemas for each release in `tools/maintenance/chart_check.py`, and fails when a rendered container reads the control token or the engine key into its environment |
 | `make chart-e2e`           | Installs the pinned kind and kubectl too, then runs the chart and the fleet controller on kind and fails over its router pair                   |
 
 Stage new files with `git add` before running `make publication`.
@@ -408,6 +408,7 @@ Each module under `src/narwhal/` has a row here or in a table below, at a path r
 | `observability/stack/artifacts.py` | Monitoring mounts staged in a private deployment directory |
 | `observability/stack/chart_dashboard.py` | The Helm chart's Grafana dashboard |
 | `deployment/remote.py` | Host steps that run in the release's `narwhal-host` image |
+| `deployment/credential_files.py` | Credential files that a container's command loads into its environment, and their Kubernetes volumes |
 | `deployment/host_image.py` | The `narwhal-host` image's entry point, run with `python -m` |
 | `deployment/host_http.py` | The HTTP checks a deploy makes from a host, run with `python -m` |
 | `deployment/balancer.py` | The SSH router pair's load balancer |

@@ -7,6 +7,7 @@ import shlex
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from narwhal.files import write_private
 
@@ -37,6 +38,7 @@ ROUTER_OPTIONAL = (
     "PROMETHEUS_LISTEN_ADDRESS",
 )
 HELPER_DIRECTORY = "runs/deployment-tools"
+ENGINE_KEY_COPY = "NARWHAL_ENGINE_API_KEY"
 
 
 @dataclass(frozen=True)
@@ -73,6 +75,12 @@ def helpers(engine: EngineLauncher) -> list[Helper]:
     return selected
 
 
+def credential_names(fleet: Mapping[str, Any]) -> frozenset[str]:
+    """Names of the role variables that hold the control token or the engine key."""
+    key_name = fleet.get("engine", {}).get("engine_api_key_env")
+    return frozenset({ROUTER_TOKEN_ENV, ENGINE_KEY_COPY, *([key_name] if key_name else [])})
+
+
 def select_values(
     role: str, node: int | None, fleet: dict, env: Mapping[str, str], *, by_reference: bool = False
 ) -> dict[str, str]:
@@ -91,7 +99,7 @@ def select_values(
 
     key_name = fleet.get("engine", {}).get("engine_api_key_env")
     if by_reference:
-        if held := sorted(n for n in (key_name, "NARWHAL_ENGINE_API_KEY") if n and env.get(n)):
+        if held := sorted(n for n in (key_name, ENGINE_KEY_COPY) if n and env.get(n)):
             raise ValueError(
                 f"{', '.join(held)} holds the engine API key; the engines read it from their "
                 "Secret, so unset it"
@@ -99,7 +107,7 @@ def select_values(
     elif key_name:
         include(key_name)
         if role == "engine":
-            values["NARWHAL_ENGINE_API_KEY"] = values[key_name]
+            values[ENGINE_KEY_COPY] = values[key_name]
 
     if role == "router":
         if by_reference:

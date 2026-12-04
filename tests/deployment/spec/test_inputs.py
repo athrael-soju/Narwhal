@@ -170,6 +170,19 @@ def test_select_values_gives_the_router_its_token_and_the_engine_urls_it_referen
 
 
 @pytest.mark.parametrize(
+    ("role", "node"), [("router", None), ("engine", 1)], ids=["router", "engine"]
+)
+def test_credential_names_cover_every_credential_value_of_a_role(role, node):
+    values = role_env.select_values(role, node, FLEET, ENGINE_ENV)
+    names = role_env.credential_names(FLEET)
+
+    held = {name for name, value in values.items() if value in ("key", "token")}
+    assert held
+    assert held <= names
+    assert not {"NARWHAL_FLEET", "NARWHAL_ENGINE_PORT"} & names
+
+
+@pytest.mark.parametrize(
     ("role", "node", "env", "cause"),
     [
         ("engine", 1, {**ENGINE_ENV, "NARWHAL_RUN_DIR": ""}, "NARWHAL_RUN_DIR is unset or empty"),
