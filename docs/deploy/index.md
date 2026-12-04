@@ -13,7 +13,7 @@ Choose a procedure by what you start from. `narwhal deploy` brings up the engine
 | GPU hosts that the workstation reaches over SSH | `ssh` (default) | On those hosts | [SSH host preparation](ssh-hosts.md), then [Deploying to SSH hosts](ssh.md) |
 | A Kubernetes cluster with GPU nodes | `kubernetes` | In the cluster, under the controller that the Helm chart installs | [Helm chart installation](helm-chart.md), then [Deploying to Kubernetes](kubernetes.md) |
 | One Linux or WSL2 machine | `local` | As processes on the workstation, from a dev template | [Running a local fleet](local.md) |
-| Engines that your own automation already runs | None | On those engines, behind a router that you start by hand with `narwhal-serve` | [Running a router over existing engines](manual.md) |
+| Engines that your own automation already runs | None | On those engines, behind a router that you start by hand with `narwhal-serve` | [Running a router with existing engines](manual.md) |
 
 Each `narwhal deploy` procedure takes a fleet from nothing to serving and back down.
 

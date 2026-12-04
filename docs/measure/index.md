@@ -16,7 +16,7 @@ On SSH hosts and on Kubernetes, `narwhal deploy run` takes these measurements in
 | `fabric-budget`, `fabric-edge` | The bandwidth that each group's handoffs need and a sample of each directed edge between engine hosts | `narwhal deploy fabric`, on SSH hosts | [Qualifying the transfer fabric](../deploy/fabric.md) |
 | `profile` | The prefill and decode curves of each idle engine | `narwhal-profile` | [Profiling engines](profiling.md) |
 | `calibrate` | The first-token time of every directed engine pair | `narwhal-check --calibrate-first-token` | [Running preflight and calibration](preflight.md) |
-| `fleet-limits` | No measurement. The stage sets the first-token deadline from the calibrated candidate and writes the fleet file that the routers load | None. Set the deadline in the router fleet file by hand | [Running preflight and calibration](preflight.md#set-the-deadline) |
+| `fleet-limits` | No measurement. The stage sets the first-token deadline from the calibrated candidate and writes the fleet file that the routers load | None. Set the deadline in the router fleet file manually | [Running preflight and calibration](preflight.md#set-the-deadline) |
 | `preflight` | The preflight gates, with a KV handoff across every directed engine pair | `narwhal-check` | [Running preflight and calibration](preflight.md) |
 | `trial` | The share of requests within the latency limits at each offered rate. The stage runs on SSH hosts, and only with `--trial` | `python -m narwhal.deployment.load_trial`, for the load client alone | [Running a capacity trial](capacity-trial.md) |
 

@@ -4,14 +4,14 @@ description: Restart one engine under the individual policy, or every engine as 
 
 # Restarting engines
 
-The setting `recovery.engine_restart_policy` of the fleet selects the procedure:
+The value of `recovery.engine_restart_policy` determines the restart procedure:
 
 | Policy | Procedure | Effect on serving |
 | --- | --- | --- |
-| `individual`, the default | [Restart one engine](#restart-one-engine) | The other engines serve while one engine restarts. |
-| `whole_wave` | [Restart every engine as one wave](#restart-every-engine-as-one-wave) | The router blocks the fleet until every engine restarts and passes its checks as one set. |
+| `individual`, the default | [Restart one engine](#restart-one-engine) | Other engines continue serving requests while the selected engine restarts. |
+| `whole_wave` | [Restart the entire fleet under `whole_wave`](#restart-the-entire-fleet-under-whole_wave) | The fleet remains unavailable until all engines have restarted and passed validation. |
 
-In both procedures, the router checks each new engine process before it places requests on it. For an engine that stopped without a drain, see [Recover an engine that stopped by itself](#recover-an-engine-that-stopped-by-itself).
+In both procedures, the router checks each new engine process before it places requests on it. For an engine that stopped without a drain, see [Recover an unexpectedly stopped engine](#recover-an-unexpectedly-stopped-engine).
 
 See [Engine recovery](../reference/configuration/recovery.md) for the setting, and [Engine lifecycle and membership](../concepts/engine-lifecycle.md) for how the router tracks each engine process.
 
@@ -43,7 +43,7 @@ Stop the container of the engine on its host with `docker stop`. Then run the de
 narwhal deploy run
 ```
 
-`run` finds that the recorded engine has stopped. It starts the engine, runs the stages that depend on the engine process again, and then runs `router-start`. A router that still runs keeps running, and `router-start` asks it to readmit the engine. `run` prints `router-start: readmitting <engines>` and waits until the router serves the new process.
+`run` finds that the recorded engine has stopped. It starts the engine, runs the stages that depend on the engine process again, and then runs `router-start`. If the router is still running, the deployment requests readmission of the restarted engine instead of restarting the router. `run` prints `router-start: readmitting <engines>` and waits until the router places requests on the new process.
 
 !!! note
 
@@ -65,17 +65,17 @@ kubectl delete pod --namespace <namespace> <engine pod>
 narwhal fleet status
 ```
 
-## Recover an engine that stopped by itself
+## Recover an unexpectedly stopped engine
 
-Under the `individual` policy, the router ejects an engine whose health or process identity check fails, and the other engines take its work. Once the engine responds on `/health` again and its attestation sidecar responds, the router runs the readmission checks by itself and returns the engine to placement.
+Under the `individual` policy, the router ejects an engine whose health or process identity check fails, and the other engines take its work. Once the engine responds on `/health` and its attestation sidecar responds again, the router automatically performs the readmission checks and returns the engine to placement.
 
-When the checks fail, the router leaves the engine `blocked` and tries again after 5, 10, 20, 40 and then every 60 seconds. `narwhal fleet status` shows the engine with the failed check.
+When the checks fail, the router leaves the engine `blocked`. Failed readmission checks are retried after 5, 10, 20 and 40 seconds, then every 60 seconds. `narwhal fleet status` shows the engine with the failed check.
 
 When the engine process is gone, start it again as in [Restart the engine on SSH hosts](#restart-the-engine-on-ssh-hosts) or [Restart the engine on Kubernetes](#restart-the-engine-on-kubernetes).
 
 When `status` reports that the engine needs a relaunch, the KV transfers of its peers to its process fail, as after a long freeze. The engine passes its health check, so stop its container or delete its pod, and restart it as above.
 
-## Restart every engine as one wave
+## Restart the entire fleet under `whole_wave`
 
 Under the `whole_wave` policy, the router changes engines only as one wave. A wave starts in one of two ways:
 

@@ -91,7 +91,7 @@ jobs:
         env:
           EXPECTED_VERSION: ${{ needs.inspect.outputs.version }}
         run: |
-          # Installs as a user does, unpinned, so the check sees what PyPI's resolver picks.
+          # Install without constraints to test the dependency resolution a user of the wheel gets.
           python -m pip install dist/*.whl
           python -c 'import importlib.metadata, os, narwhal; assert importlib.metadata.version("narwhal-inference") == os.environ["EXPECTED_VERSION"]'
           python - <<'PY'
@@ -108,7 +108,8 @@ jobs:
           print(f"Passed --help for {len(entries)} installed commands")
           PY
 
-  # Runs last: neither PyPI nor a published release takes a version twice.
+  # Publish only after every other release job has succeeded. A published release or PyPI version
+  # cannot be overwritten.
   publish:
     needs: [inspect, build, smoke, image, charts, manifest, sign]
     runs-on: ubuntu-latest

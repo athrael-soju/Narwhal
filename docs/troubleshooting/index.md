@@ -25,7 +25,7 @@ Find the first thing that you see, and follow its link. A deployment that stoppe
 | [A live check is `changed`, `gone`, `restarted, not checked` or `unreadable`, and `status` exits with status 3](deploy.md#status-reports-a-degraded-fleet) | `narwhal deploy status` on SSH hosts |
 | [`<run directory>: degraded`](local.md#status-reports-degraded) | `narwhal deploy status` with `--target local` |
 | **A router** | |
-| [`narwhal-serve` exits with `configure router from`, `load fleet` or `a startup check failed`](routers.md#narwhal-serve-exits-before-it-serves) | `narwhal-serve` on stderr |
+| [`narwhal-serve` exits with `configure router from`, `load fleet` or `a startup check failed`](routers.md#router-startup-failures) | `narwhal-serve` on stderr |
 | [`no router stands by to take over`](routers.md#the-active-router-has-no-standby) | `narwhal fleet status` |
 | [Two routers report `narwhal_router_ready` 1, and `NarwhalMultipleRoutersReady` fires](routers.md#two-routers-are-ready) | The router metrics and alerts |
 | **An engine** | |

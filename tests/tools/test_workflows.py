@@ -534,7 +534,7 @@ def test_every_workflow_build_uses_the_installed_build_dependencies():
 @pytest.mark.parametrize("name", ["ci.yml", "release.yml"])
 def test_each_smoke_install_says_it_installs_unpinned(name):
     assert (
-        "# Installs as a user does, unpinned, so the check sees what PyPI's resolver picks."
+        "# Install without constraints to test the dependency resolution a user of the wheel gets."
         "\n          python -m pip install dist/*.whl\n"
     ) in (WORKFLOWS / name).read_text()
 

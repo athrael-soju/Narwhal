@@ -35,13 +35,13 @@ Narwhal is a disaggregated inference framework. It hot-swaps prefill and decode 
 
 The button opens a codespace with Narwhal installed. Run the commands below in its terminal; the fleet runs on the CPU. On your own machine, [install Narwhal](#installing) first.
 
-A development fleet runs two to eight llama.cpp engines and a router on one Linux or WSL2 machine. It uses an NVIDIA GPU or the CPU alone. One command sets it up, starts it and puts it under load:
+A development fleet consists of two to eight llama.cpp engines and a router on a single Linux or WSL2 host. It uses an NVIDIA GPU or the CPU alone. This command sets up the fleet, starts it and sends it a demonstration workload:
 
 ```bash
 narwhal dev demo
 ```
 
-`demo` writes the fleet file `runs/dev/fleet.yaml` and downloads the engine and a model under one billion parameters (0.3 GB with the CPU build of the engine, 1.0 GB with the CUDA 12 build). It starts four engines, or the number that `--engine-count` sets, then sends long replies for 30 seconds and long prompts for 30 seconds. The live view shows the engines change roles.
+`demo` writes the fleet file `runs/dev/fleet.yaml` and downloads the engine and a model under one billion parameters (0.3 GB with the CPU build of the engine, 1.0 GB with the CUDA 12 build). It starts four engines, or the number that `--engine-count` sets, then sends long replies for 30 seconds and long prompts for 30 seconds. The live view shows engines changing roles as the workload moves from long replies to long prompts.
 
 Manage the fleet with the deployed-fleet commands and `--target local`:
 

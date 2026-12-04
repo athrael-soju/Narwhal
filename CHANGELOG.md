@@ -52,7 +52,7 @@ The `narwhal` Helm chart (`oci://ghcr.io/athrael-soju/charts/narwhal`) installs 
 2. Run `narwhal deploy init` against your hosts. `plan` and `run` refuse `.env` and the `NARWHAL_*` deployment variables, and name the fleet file field that replaces each.
 3. Run `narwhal deploy plan`, then `narwhal deploy run`.
 
-The handoff format changed: stop both routers of a 0.13.0 pair before starting 0.50.0. [Upgrading a fleet](https://athrael-soju.github.io/Narwhal/operate/upgrade/#upgrade-routers-that-run-by-hand) covers fleets deployed by hand. #529 and #675 list each breaking change with its upgrade step.
+The handoff format changed: stop both routers of a 0.13.0 pair before starting 0.50.0. [Upgrading a fleet](https://athrael-soju.github.io/Narwhal/operate/upgrade/#upgrade-manually-started-routers) covers fleets deployed by hand. #529 and #675 list each breaking change with its upgrade step.
 
 ### ⚠ Breaking changes
 

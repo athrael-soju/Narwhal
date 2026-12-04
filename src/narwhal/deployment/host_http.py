@@ -58,7 +58,7 @@ ROUTES = (
     ("lifecycle.json", "/narwhal/lifecycle"),
 )
 SERVING = ("/health", "/ready")
-RESTART_WAVE = "https://athrael-soju.github.io/Narwhal/operate/restart-engines/#restart-every-engine-as-one-wave"
+RESTART_WAVE = "https://athrael-soju.github.io/Narwhal/operate/restart-engines/#restart-the-entire-fleet-under-whole_wave"
 
 READMIT_SECONDS = 30.0
 

@@ -4,13 +4,13 @@ description: Fitted prefill and decode curves of an engine, their validation, fi
 
 # Profiles and cost models
 
-A profile is the fitted latency model of one engine. It lets the router estimate two things before it places a request: how long the prefill of its prompt takes, and how far apart the output tokens arrive at a given decode load. Both estimates are valid only inside the range the profiling sweep measured. For the steps, see [Profiling engines](../measure/profiling.md) and [Running preflight and calibration](../measure/preflight.md). For the file fields, see [Profile and calibration files](../reference/files/profiles.md).
+An engine profile contains fitted latency models for prefill and decode. The router uses these models to estimate request latency before placement. Predictions are valid only within the ranges measured during profiling. For the steps, see [Profiling engines](../measure/profiling.md) and [Running preflight and calibration](../measure/preflight.md). For the file fields, see [Profile and calibration files](../reference/files/profiles.md).
 
-Placement, admission and role control price every request with these estimates. The prefill estimate enters the projected time to first token (TTFT) of a request, and the decode estimate is its time per output token (TPOT). See [Placement](placement.md) and [Role control](role-control.md).
+Placement, admission and role control use these estimates for every request. The prefill estimate enters the projected time to first token (TTFT) of a request, and the decode estimate is its time per output token (TPOT). See [Placement](placement.md) and [Role control](role-control.md).
 
 ## Prefill curve
 
-The prefill curve predicts how many seconds an engine needs to prefill a prompt of a given length. The scheduler adds that time to the prefill work already on the engine to price a prefill.
+The prefill curve predicts how many seconds an engine needs to prefill a prompt of a given length. The scheduler combines the predicted prefill duration with the engine's existing prefill workload to calculate the prefill price.
 
 `narwhal-profile` measures cold prefill time at several prompt lengths and fits a quadratic to the median time at each length. Every coefficient is zero or greater:
 
@@ -26,7 +26,7 @@ Some engines take a fixed extra time for a prompt that is longer than one block 
 
 The fit fails when its mean relative error is above 20% or the error at any one length is above 50%.
 
-A warm prefill reuses a cached prefix and computes only the suffix. The profile carries a second fit for it when all of these are true:
+A warm prefill reuses a cached prefix and computes only the suffix. The profile includes a separate warm-prefill fit when the following conditions are met:
 
 - The engine exports a prefix-cache hit counter.
 - The warm sweep has at least two prefix lengths, two suffix lengths and five cases within the engine context.
@@ -41,11 +41,11 @@ cached_prefill_time = cached_ttft_a * (2 * prefix * suffix + suffix^2)
                     + cached_ttft_c
 ```
 
-The prediction adds `ttft_split` when the suffix ends inside a block. The warm fit applies only inside the prefix and suffix lengths that the sweep measured. Outside them, and for a profile without a warm fit, the scheduler prices a warm prompt on the cold curve. See [Prefix residency](prefix-residency.md).
+The prediction adds `ttft_split` when the suffix ends inside a block. If the request falls outside the measured prefix or suffix range, or the profile has no warm fit, the scheduler uses the cold curve. See [Prefix residency](prefix-residency.md).
 
 ## Decode plane
 
-The decode plane predicts how far apart an engine emits output tokens while it decodes a given batch. The scheduler uses it in reverse: it finds the largest batch that keeps the interval within `slo.tpot_s`.
+The decode plane predicts the interval between output tokens for a given batch size and KV token count. The scheduler uses it to calculate the largest batch that satisfies `slo.tpot_s`.
 
 The time between output tokens grows with the work in the decode batch. `narwhal-profile` measures the token interval at several batches and fits a plane over two axes, the KV tokens in the batch and the requests in the batch:
 
@@ -61,7 +61,7 @@ With `serving.prefill_on_decode` set, the sweep also measures decode under concu
 
 A fit is valid only where it was measured, so the profile records the bounds of each sweep: `prefill_min_tokens` and `prefill_max_tokens`, `decode_min_requests` and `decode_max_requests`, `decode_min_kv_tokens` and `decode_max_kv_tokens`, and `decode_min_output_tokens` and `decode_max_output_tokens`. The profile caps a decode batch at the smaller of `kv_capacity_tokens` and `decode_max_kv_tokens`, and at `decode_max_requests`.
 
-For example, take a profile whose decode sweep measured batches of up to 8 requests, so `decode_max_requests` is 8. A workload that needs a ninth stream on the engine is outside the measured domain. The profile reports no headroom for that batch, so no decode price on the engine meets the budget, and the role controller scores a split that would put nine streams on the engine with an infinite TPOT ratio. See [Role control](role-control.md#split-score). To serve that workload, profile the engines again with a sweep that covers it. See [Profiling engines](../measure/profiling.md).
+For example, a ninth concurrent request falls outside the measured domain when `decode_max_requests` is 8. The profile reports no headroom for that batch, so no decode price on the engine meets the budget, and the role controller scores a split that would put nine streams on the engine with an infinite TPOT ratio. See [Role control](role-control.md#split-score). To serve that workload, profile the engines again with a sweep that covers it. See [Profiling engines](../measure/profiling.md).
 
 An engine that shares a GPU with other engines has one profile for each role mix of the group and each role of the engine. The store selects the profile by the live split of the group.
 
@@ -119,7 +119,7 @@ deadline    = 1.2 * first_token + 0.5 + spec.firstTokenMarginS
 budget      = deadline + prefill + router overhead
 ```
 
-The estimate prices the prefill at 100 TFLOPS for each GPU of the engine with the fewest GPUs, and the KV transfer by transport:
+The estimate assumes a prefill rate of 100 TFLOPS for each GPU of the engine with the fewest GPUs, and a KV transfer rate by transport:
 
 | Transfer path | Fixed delay | Rate |
 | --- | :---: | --- |

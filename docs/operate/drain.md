@@ -10,7 +10,7 @@ For every option, see [`narwhal fleet`](../reference/cli/fleet.md). For the life
 
 ## Prerequisites
 
-- The fleet runs with `recovery.engine_restart_policy` set to `individual`, which is the default. A router with the `whole_wave` policy refuses the drain of one engine. See [Restarting engines](restart-engines.md#restart-every-engine-as-one-wave).
+- The fleet runs with `recovery.engine_restart_policy` set to `individual`, which is the default. A router with the `whole_wave` policy refuses the drain of one engine. See [Restarting engines](restart-engines.md#restart-the-entire-fleet-under-whole_wave).
 - The fleet has an engine contract. `narwhal deploy` writes one. A router without a complete `engine_contract` refuses a drain.
 - Run the commands from the directory that contains the fleet file, or add `--fleet FILE`. On Kubernetes, add `--target kubernetes`.
 - Take the engine IDs from `narwhal fleet status`. See [Checking fleet state](state.md).

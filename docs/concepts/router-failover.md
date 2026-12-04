@@ -4,7 +4,7 @@ description: The router lease on a file, a witness or a Kubernetes Lease, fencin
 
 # Router lease and failover
 
-A router pair keeps one primary through a lease. A primary that cannot renew the lease fences itself before the lease expires, and the standby takes over only after it claims the lease. For the steps after a takeover or a fenced router, see [Recovering a router](../operate/routers.md). For the options, see [`narwhal-serve`](../reference/cli/narwhal-serve.md).
+A router pair uses a shared lease to determine which router controls the fleet. A primary that cannot renew the lease fences itself before the lease expires, and the standby takes over only after it claims the lease. For the steps after a takeover or a fenced router, see [Recovering a router](../operate/routers.md). For the options, see [`narwhal-serve`](../reference/cli/narwhal-serve.md).
 
 ## The lease
 
@@ -13,14 +13,14 @@ A router pair shares one lease. The router that holds the lease is the primary a
 A lease record has three values:
 
 - **Holder**: The router ID followed by a random suffix that changes at every start of the router. `--router-id` sets the router ID.
-- **Epoch**: A counter that grows each time a router claims a lease that is absent, expired or released. A renewal keeps the epoch, and so does a claim of an unexpired lease by its holder.
-- **Expiry**: The time until which the store keeps the lease for its holder. Each claim and renewal sets it `--lease-ttl` seconds ahead.
+- **Epoch**: A counter incremented whenever a router claims an absent, expired or released lease. A renewal keeps the epoch, and so does a claim of an unexpired lease by its holder.
+- **Expiry**: The time at which the lease expires. Each successful claim or renewal extends the expiry by `--lease-ttl` seconds.
 
 A claim succeeds when the lease is absent, expired, released or already held by the claiming router. The primary renews the lease every `--lease-renew-interval` seconds and releases it on a graceful shutdown, so the standby can claim it without waiting for the expiry.
 
-## One primary through lease loss
+## Failover following lease loss
 
-This timeline follows a primary that loses its connection to a witness, with the default options: `--lease-ttl` 5, `--lease-renew-interval` 1, `--lease-safety-margin` 1, `--standby-probe-interval` 0.25 and `--standby-takeover-after` 4. Times are seconds after the primary sent the last renewal that reached the witness.
+The following timeline illustrates a primary router losing connectivity to the witness with the default lease settings: `--lease-ttl` 5, `--lease-renew-interval` 1, `--lease-safety-margin` 1, `--standby-probe-interval` 0.25 and `--standby-takeover-after` 4. Times are seconds after the primary sent the last renewal that reached the witness.
 
 | Time | Primary | Standby |
 | --- | --- | --- |
@@ -30,7 +30,7 @@ This timeline follows a primary that loses its connection to a witness, with the
 | About 5 | Stays fenced and waits for the witness to respond. | After 4 failed probes it attempts a takeover on every probe. The claim fails until the witness counts the lease as expired, at 5. |
 | After 5 | When the witness responds with the new holder, the fenced router exits with status 3, and its supervisor starts it again as the standby. | Claims the lease at the next epoch, restores the handoff, checks the engines and serves as the primary. |
 
-Between 4 and the takeover, no router controls the fleet. The old primary stops one safety margin before another router can claim the lease, which keeps the two routers from controlling the fleet at the same time. [Fencing](#fencing) describes the one exception, a paused virtual machine, and [Engine-side fence](#engine-side-fence) the writes that the engine sidecars refuse from it. The sections below give the rules of each step: [Fencing](#fencing), [Standby](#standby) and [Takeover](#takeover). [Lease stores](#lease-stores) compares the three stores.
+Between 4 and the takeover, no router controls the fleet. The primary stops controlling the fleet one safety margin before lease expiry, so the two routers never control the fleet at the same time. [Fencing](#fencing) describes the one exception, a paused virtual machine, and [Engine-side fence](#engine-side-fence) the writes that the engine sidecars refuse from it. The sections below give the rules of each step: [Fencing](#fencing), [Standby](#standby) and [Takeover](#takeover). [Lease stores](#lease-stores) compares the three stores.
 
 ## Fencing
 
@@ -42,7 +42,7 @@ deadline = time the request was sent + --lease-ttl - --lease-safety-margin
 
 The holder controls the fleet only before this deadline, so it stops `--lease-safety-margin` seconds before the store lets another router claim the lease. The router measures the deadline on `CLOCK_BOOTTIME`, which keeps counting while the host is suspended.
 
-A hypervisor that pauses a router's virtual machine can stop the guest clock. A primary that is paused past its deadline then serves again after it resumes, beside the new primary, for up to `--lease-renew-interval` seconds until its next renewal fails. The engine sidecars refuse its role changes in that time, as [Engine-side fence](#engine-side-fence) describes, but the engines serve its requests. Router hosts must not be paused by the hypervisor.
+Pausing a router's virtual machine can suspend its guest clock and prevent it from detecting lease expiry. A primary that is paused past its deadline then serves again after it resumes, beside the new primary, for up to `--lease-renew-interval` seconds until its next renewal fails. During this interval, the attestation sidecars reject role changes from the former primary, as [Engine-side fence](#engine-side-fence) describes, but the engines may continue processing its inference requests. Router hosts must not be paused by the hypervisor.
 
 A renewal fails when the store reports another holder or epoch. With a lease file or a witness, it also fails when the store has no lease or counts the lease as expired. With a Kubernetes Lease, it also fails when the Lease was deleted. With a witness or a Kubernetes Lease, a store that cannot be reached fails the renewal once the local deadline passes. With a lease file, any error on the file fails the renewal at once. On a failed renewal, the router fences itself: it stops controlling the fleet, `/health` returns HTTP 503 with `status: fenced`, and `/ready` reports `reason: lease renewal failed`.
 
@@ -50,12 +50,12 @@ The fenced router then waits for the store to respond. When the store still repo
 
 ## Engine-side fence
 
-An engine accepts any request that carries the engine API key. The attestation sidecar of each engine therefore keeps a lease fence for it: the highest lease epoch that the sidecar has admitted, in the file that `narwhal-attest --fence-state` names. `narwhal deploy` starts every sidecar with this file. For the file, see [Lease fence file](../reference/files/router-state.md#lease-fence-file), and for the routes, see [Lease fence](../reference/http-api/sidecar.md#lease-fence).
+An engine accepts any request that carries the engine API key. The attestation sidecar of each engine therefore keeps a lease fence for it: the highest lease epoch that the sidecar has admitted, in the file that `narwhal-attest --fence-state` specifies. `narwhal deploy` starts every sidecar with this file. For the file, see [Lease fence file](../reference/files/router-state.md#lease-fence-file), and for the routes, see [Lease fence](../reference/http-api/sidecar.md#lease-fence).
 
-The fence covers the role changes of engines that hold their own role, which are SGLang engines with the `mooncake` connector. A router sends its role changes through the fence when it has a lease store, the fleet names `engine_api_key_env` and the engine has an `attestation_url`:
+The fence covers the role changes of engines that hold their own role, which are SGLang engines with the `mooncake` connector. A router sends its role changes through the fence when it has a lease store, the fleet sets `engine_api_key_env` and the engine has an `attestation_url`:
 
 - The router sends each role change to `POST /v1/engine-write/<route>` of the engine's sidecar, signed under the engine API key with its lease epoch. The sidecar passes it to the engine only when the epoch is at least the fence. The router reads the engine's role from the engine.
-- When a router claims the lease, at start or in a takeover, it sends `POST /v1/fence` with its epoch to every sidecar before it serves. It sends them in parallel, each limited to `health_timeout_s`. A sidecar that does not answer keeps its fence until the router's next role change on that engine raises it.
+- When a router claims the lease, at start or in a takeover, it sends `POST /v1/fence` with its epoch to every sidecar before it serves. It sends them in parallel, each limited to `health_timeout_s`. A sidecar that does not respond keeps its fence until the router's next role change on that engine raises it.
 
 A sidecar refuses an epoch below its fence with HTTP 409 and the code `stale_lease_epoch`. Each router acts on the refusal:
 
@@ -66,8 +66,8 @@ These writes pass without a check of the epoch:
 
 - Completion legs, tokenization, the slot saves and restores of the llama.cpp connector and the router's probes. They go to the engine with the engine API key.
 - Role changes of a router without a lease store, and of a fleet without an engine API key. They go to the engine.
-- Role changes on an engine whose sidecar runs without `--fence-state`. The sidecar answers HTTP 404, and the router sends the change to the engine and logs `the sidecar <url> has no lease fence` once for each sidecar.
-- A role change that the sidecar admitted before a new holder raised the fence. It reaches the engine, and the sidecar answers the new holder only after it has.
+- Role changes on an engine whose sidecar runs without `--fence-state`. The sidecar returns HTTP 404, and the router sends the change to the engine and logs `the sidecar <url> has no lease fence` once for each sidecar.
+- A role change that the sidecar admitted before a new holder raised the fence. It reaches the engine, and the sidecar responds to the new holder only after it has.
 
 The fence compares epochs of one lease store. A lease store that counts epochs from 1 again, such as a removed lease file, a recreated Kubernetes Lease or a witness that started without its state file, is below every fence, and the routers cannot claim the fleet until the fences are cleared. See [The standby does not take over](../troubleshooting/routers.md#the-standby-does-not-take-over).
 
@@ -96,10 +96,10 @@ A router of this release writes handoff version 3, signed over the nonce, and al
 | Standby | Primary | Handoff | Replay protection |
 | --- | --- | --- | --- |
 | This release | This release | Version 3 | Nonce, age, order and lease checks |
-| This release | Earlier release | Version 2 | Age, order and lease checks. The standby logs a warning that names the primary. |
+| This release | Earlier release | Version 2 | Age, order and lease checks. The standby logs a warning that identifies the primary. |
 | Earlier release | This release | Version 2 | Age, order and lease checks |
 
-A primary of this release answers a standby of this release with version 3 only. The standby therefore refuses a version 2 handoff from it, so a replayed version 2 answer or a stripped nonce header cannot downgrade the pair. The next major release drops version 2.
+A primary of this release responds to a standby of this release with version 3 only. The standby therefore refuses a version 2 handoff from it, so a replayed version 2 response or a stripped nonce header cannot downgrade the pair. The next major release drops version 2.
 
 ## Takeover
 
@@ -116,7 +116,7 @@ After `--standby-takeover-after` consecutive failed probes, the standby attempts
 
 The router logs `TAKEOVER:` or `COLD START:` with the claimed epoch and the seconds since the last probe that passed. When step 1 or step 2 fails, the standby tries again on the next probe. When a later step fails, the standby releases the lease, stays not ready and stops probing.
 
-A handoff written in a schema version that the standby cannot read blocks the takeover, which happens when the two routers run releases that share no handoff version. Upgrade both routers together, as in [Upgrading a fleet](../operate/upgrade.md#upgrade-routers-that-run-by-hand).
+A handoff written in a schema version that the standby cannot read blocks the takeover, which happens when the two routers run releases that share no handoff version. Upgrade both routers together, as in [Upgrading a fleet](../operate/upgrade.md#upgrade-manually-started-routers).
 
 ## Lease stores
 
@@ -130,7 +130,7 @@ One of three options selects the store. The stores differ in the clock that deci
 
 ### Lease file
 
-The router takes an exclusive `flock` on `<lease file>.lock`, reads the lease file, and replaces it with an atomic rename. The storage must therefore provide POSIX `flock`, coherent reads and atomic rename on one mount that both router hosts share. Each router compares the stored expiry with its own wall clock, so the clock offset between the router hosts must stay below `--lease-safety-margin`.
+The router acquires an exclusive `flock` on `<lease file>.lock`, reads the lease file, and replaces it with an atomic rename. The storage must therefore provide POSIX `flock`, coherent reads and atomic rename on one mount that both router hosts share. Each router compares the stored expiry with its own wall clock, so the clock offset between the router hosts must stay below `--lease-safety-margin`.
 
 With `--lease-witness`, the router reads and writes the lease only while the named marker file exists. A host that lost the mount then fails its lease operations and cannot create a second lease file in the empty mount point.
 

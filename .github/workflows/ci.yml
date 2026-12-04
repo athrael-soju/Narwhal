@@ -1,12 +1,12 @@
 name: ci
 on:
   workflow_dispatch: {}
-  # A pull request runs the suite only while its description ticks "Run CI". A Dependabot pull
-  # request cannot tick it, so it runs the suite on each push.
+  # CI runs for a pull request while "Run CI" is checked in its description. For a Dependabot pull
+  # request, CI runs when it is opened, reopened or pushed to.
   pull_request:
     types: [opened, edited, synchronize, reopened]
 concurrency:
-  # A run that skips the suite must not share the suite's group, or it cancels the running suite.
+  # Skipped runs use a separate concurrency group so that they do not cancel an active CI run.
   group: ${{ (github.event_name != 'pull_request' || (github.event.pull_request.user.login == 'dependabot[bot]' && github.event.action != 'edited') || (contains(github.event.pull_request.body, '- [x] Run CI') && (github.event.action != 'edited' || (github.event.changes.body != null && !contains(github.event.changes.body.from, '- [x] Run CI'))))) && format('ci-{0}', github.ref) || format('ci-skip-{0}', github.run_id) }}
   cancel-in-progress: true
 permissions:
@@ -73,7 +73,7 @@ jobs:
       - name: Smoke-test the installed wheel outside the checkout
         run: |
           export EXPECTED_VERSION="$(python -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')"
-          # Installs as a user does, unpinned, so the check sees what PyPI's resolver picks.
+          # Install without constraints to test the dependency resolution a user of the wheel gets.
           python -m pip install dist/*.whl
           source_root="$PWD"
           cd "$(mktemp -d)"

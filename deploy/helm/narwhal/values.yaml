@@ -101,9 +101,9 @@ monitoring:
   # The Alertmanager of the chart's Prometheus, such as http://alertmanager.monitoring:9093. The
   # chart refuses it with serviceMonitors.
   alertmanagerUrl: ""
-  # The Secret with the fleet's control token, which Prometheus sends to the routers' /metrics and
-  # /narwhal/targets: spec.controlTokenSecret of the NarwhalFleet, or the Secret the controller
-  # generates.
+  # The Secret with the fleet's control token. Prometheus uses it to authenticate requests to
+  # /metrics and /narwhal/targets on the routers. It must match spec.controlTokenSecret of the
+  # NarwhalFleet, or the Secret the controller generates when that field is omitted.
   controlTokenSecret:
     name: narwhal-router-token
     key: token
