@@ -2,51 +2,51 @@
 
 ## [0.52.0](https://github.com/athrael-soju/Narwhal/compare/v0.50.0...v0.52.0) (2026-12-04)
 
+Engines now prove who they are with a signed attestation, the router's read routes need the control token, credentials reach containers as files, and a router that has lost its lease can no longer change engine roles. The test suite and the documentation are rewritten. 0.51.0 was never published, so its changes are in this release.
 
-### ⚠ BREAKING CHANGES
+### Upgrading
 
-* `narwhal dev setup|init|up|verify|status|down` and `--instance` are argparse errors. A `--fleet` file of NAME=value lines is refused as not a NarwhalFleet document. `plan` and `run` ignore a deployment variable in the environment.
-* drain one engine per command and keep a file lease through a store error ([#880](https://github.com/athrael-soju/Narwhal/issues/880))
-* **deploy:** a `--fleet` file of `NAME=value` lines is refused with exit code 2. Write a fleet file with `narwhal deploy init`.
-* **dev:** `narwhal dev setup|init|up|verify|status|down` and `--instance` are removed. Use `narwhal deploy ... --target local` and `--run`.
-* **deploy:** `plan` and `run` ignore a deployment variable in the environment. They refused it.
-* **observability:** the monitoring start command leaves the containers of the Compose project `observability` in place. Remove them before starting the stack on a host that ran 0.13.0.
-* **observability:** `/metrics` is absent from the OpenAPI document.
-* **deploy:** `narwhal deploy init --target local --name` exits 2. It was ignored.
+Redeploy with `narwhal deploy run`. A new release reruns every stage from `images` on SSH hosts and from `discover` on Kubernetes, which sets up the attestation key and the credential files. [Upgrade](https://athrael-soju.github.io/Narwhal/operate/upgrade/) has the steps.
 
-* revert the 0.51.0 release commit ([#919](https://github.com/athrael-soju/Narwhal/issues/919)) ([f7da187](https://github.com/athrael-soju/Narwhal/commit/f7da18793fe33b438b807028f93e09078bac6c02))
+- Each engine's attestation sidecar signs its attestation with the fleet's attestation key, over a nonce from the router, its own attestation URL and the engine's URL. The router ejects an engine whose attestation is unsigned, does not verify, or was signed for another URL. A router with an engine contract does not start without a valid key in `engine.attestation_key_path`. `narwhal-attest` requires `--key-file` and `--attestation-url`.
+- `/narwhal/state`, `/narwhal/handoff`, `/narwhal/lifecycle`, `/narwhal/engines`, `/narwhal/targets`, `/metrics`, `/docs`, `/redoc` and `/openapi.json` answer 401 without the control token. Send `Authorization: Bearer $NARWHAL_ROUTER_TOKEN`. Set `NARWHAL_ROUTER_TOKEN` for `make observe` and `narwhal diagnostics collect`. On Kubernetes, set `monitoring.controlTokenSecret` when the fleet sets `spec.controlTokenSecret`.
+- The engine key and the control token reach containers as files in `credentials/`. `narwhal-engine start` refuses a launch directory without it, and the controller refuses engine values that read a Secret into the environment.
+- The handoff contract is version 3: the primary signs the handoff over a nonce from the standby. A router of an earlier release refuses a state file written by this release when it starts with `recovery.resume`.
+- `narwhal fleet drain` takes one engine per command.
+- `narwhal dev setup`, `init`, `up`, `verify`, `status`, `down` and `--instance` are removed. Use `narwhal deploy` with `--target local`.
+- A `--fleet` file of `NAME=value` lines is refused with exit code 2; write a fleet file with `narwhal deploy init`. `plan` and `run` ignore deployment variables in the environment. `narwhal deploy init --target local --name` exits 2.
+- `/metrics` is no longer in the OpenAPI document.
+- Starting the monitoring stack leaves the containers of the 0.13.0 Compose project `observability` in place. Remove them first on a host that ran 0.13.0.
 
+### Security
 
-### Features
+- The attestation sidecar keeps the highest lease epoch it has seen and refuses role writes from a router with an older one.
+- `spec.ssh.loadBalancer.tls` adds a TLS listener to HAProxy with your certificate. The reference Gateway on Kubernetes has an HTTPS listener.
+- An SSH fleet can set its own attestation key as `attestationKey` in the secrets file. Without one, `narwhal deploy` derives it from `routerToken`.
 
-* **deploy:** refuse a file that is not a NarwhalFleet document with one message ([#778](https://github.com/athrael-soju/Narwhal/issues/778)) ([faf9956](https://github.com/athrael-soju/Narwhal/commit/faf995626629b970b8af34bc3f98393ec697ce65))
-* **dev:** remove the subcommands that printed their replacements ([#778](https://github.com/athrael-soju/Narwhal/issues/778)) ([faf9956](https://github.com/athrael-soju/Narwhal/commit/faf995626629b970b8af34bc3f98393ec697ce65))
-* **observability:** serve OpenMetrics from /metrics and answer HEAD ([#794](https://github.com/athrael-soju/Narwhal/issues/794)) ([faf9956](https://github.com/athrael-soju/Narwhal/commit/faf995626629b970b8af34bc3f98393ec697ce65))
-* security and supply-chain hardening, regression suite and documentation fixes ([#885](https://github.com/athrael-soju/Narwhal/issues/885)) ([7ec9a8a](https://github.com/athrael-soju/Narwhal/commit/7ec9a8a439f311ff987fff7eec82f774ccc6983c))
+### Deployment
 
+- The Kubernetes controller no longer reads or writes the fleet's state volume itself. Exports, key checks, reused evidence and pruning run as Jobs.
+- `narwhal deploy` replaces a standby-host router that still serves an earlier run's fleet.
+- Profiling measures an engine again when its decode fit is rejected, up to two times.
+- An incomplete first-token calibration resumes on the next attempt.
 
 ### Fixes
 
-* **chart:** name the source repository so GHCR links the chart to it ([#709](https://github.com/athrael-soju/Narwhal/issues/709)) ([71e6ff7](https://github.com/athrael-soju/Narwhal/commit/71e6ff73c848db100ca3086e6aecc265894bbc8f))
-* **deploy:** end a Kubernetes controller pass with the reason Stopping on a stop edit ([#878](https://github.com/athrael-soju/Narwhal/issues/878)) ([faf9956](https://github.com/athrael-soju/Narwhal/commit/faf995626629b970b8af34bc3f98393ec697ce65))
-* **deploy:** fail validation for a launch entry without a runtime record ([#878](https://github.com/athrael-soju/Narwhal/issues/878)) ([faf9956](https://github.com/athrael-soju/Narwhal/commit/faf995626629b970b8af34bc3f98393ec697ce65))
-* **deploy:** ignore a deployment variable in the environment in plan and run ([#778](https://github.com/athrael-soju/Narwhal/issues/778)) ([faf9956](https://github.com/athrael-soju/Narwhal/commit/faf995626629b970b8af34bc3f98393ec697ce65))
-* **deploy:** keep the deploy view on a clean screen at a fixed height ([#707](https://github.com/athrael-soju/Narwhal/issues/707)) ([c2a3659](https://github.com/athrael-soju/Narwhal/commit/c2a365958ac620ceebaa93944aa388070ca25f9d))
-* **deploy:** name the fleet field in the engine placement error ([#878](https://github.com/athrael-soju/Narwhal/issues/878)) ([faf9956](https://github.com/athrael-soju/Narwhal/commit/faf995626629b970b8af34bc3f98393ec697ce65))
-* **deploy:** refuse --name on deploy init --target local ([#878](https://github.com/athrael-soju/Narwhal/issues/878)) ([faf9956](https://github.com/athrael-soju/Narwhal/commit/faf995626629b970b8af34bc3f98393ec697ce65))
-* **diagnostics:** collect run.json, deployment-status.json and stages from the root of a run directory ([#878](https://github.com/athrael-soju/Narwhal/issues/878)) ([faf9956](https://github.com/athrael-soju/Narwhal/commit/faf995626629b970b8af34bc3f98393ec697ce65))
-* drain one engine per command and keep a file lease through a store error ([#880](https://github.com/athrael-soju/Narwhal/issues/880)) ([207a669](https://github.com/athrael-soju/Narwhal/commit/207a6691cec5141751849e616768c3806454282f))
-* **observability:** give each queue and waiting gauge its own HELP text ([#878](https://github.com/athrael-soju/Narwhal/issues/878)) ([faf9956](https://github.com/athrael-soju/Narwhal/commit/faf995626629b970b8af34bc3f98393ec697ce65))
-* **observability:** leave the containers of the 0.13.0 Compose project in place when monitoring starts ([#778](https://github.com/athrael-soju/Narwhal/issues/778)) ([faf9956](https://github.com/athrael-soju/Narwhal/commit/faf995626629b970b8af34bc3f98393ec697ce65))
-* **serving:** report a refused connection on any engine call in the process_excluded reason ([#878](https://github.com/athrael-soju/Narwhal/issues/878)) ([faf9956](https://github.com/athrael-soju/Narwhal/commit/faf995626629b970b8af34bc3f98393ec697ce65))
-* **serving:** stop quarantining engines that miss a first-token deadline ([#749](https://github.com/athrael-soju/Narwhal/issues/749)) ([4d688a1](https://github.com/athrael-soju/Narwhal/commit/4d688a1139e8751ba08a60fd600b5b7f8cb45c8b))
+- An engine that misses a first-token deadline stays in placement. On SGLang, the deadline starts at the prefill response.
+- SGLang engines on the same host move KV over NVLink.
+- A file lease holds until its local deadline when a renewal cannot reach the lease directory. One I/O error used to fence the primary.
+- `/metrics` serves OpenMetrics when asked and answers HEAD.
+- The chart names its source repository, so GHCR links the two.
 
+### Known issue
 
-### Documentation
+- A router takeover under a decode-heavy load fails 1 to 2% of requests for about 20 seconds ([#912](https://github.com/athrael-soju/Narwhal/issues/912)).
 
-* correct the lease expiry and lease store sentences ([#915](https://github.com/athrael-soju/Narwhal/issues/915)) ([c94f38a](https://github.com/athrael-soju/Narwhal/commit/c94f38a4219719f2d3e726386ca0ed6083236b35))
-* crop the README dev demo recording to the demo view's height ([#706](https://github.com/athrael-soju/Narwhal/issues/706)) ([c240f3b](https://github.com/athrael-soju/Narwhal/commit/c240f3b1aa4963295935a4ad9a0f67800766f678))
-* rewrite the documentation from the code and generate the reference pages ([#781](https://github.com/athrael-soju/Narwhal/issues/781)) ([faf9956](https://github.com/athrael-soju/Narwhal/commit/faf995626629b970b8af34bc3f98393ec697ce65))
+### Development
+
+- The test suite is a new pytest suite with an 82% branch coverage floor. `make local-e2e` runs a fleet on the workstation and sends it a request.
+- The documentation is rewritten from the code, and the CLI, configuration, HTTP and telemetry references are generated.
 
 ## [0.50.0](https://github.com/athrael-soju/Narwhal/compare/v0.13.0...v0.50.0) (2026-12-01)
 
