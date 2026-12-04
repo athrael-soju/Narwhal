@@ -64,7 +64,8 @@ The sidecar signs each reply to `/v1/attestation` with the fleet's attestation k
 | --- | --- |
 | `nonce` | The `nonce` query parameter of the request, or `null` without one. |
 | `attestation_url` | The sidecar's own attestation URL, from its `--attestation-url`. |
-| `hmac_sha256` | HMAC-SHA256 under the attestation key, in hex, of the canonical JSON of `{"purpose": "narwhal.attestation", "attestation_digest", "nonce", "attestation_url"}`. |
+| `engine_url` | The URL of the sidecar's engine, from `--engine-url` or else `--engine-base`, without a trailing slash. |
+| `hmac_sha256` | HMAC-SHA256 under the attestation key, in hex, of the canonical JSON of `{"purpose": "narwhal.attestation", "attestation_digest", "nonce", "attestation_url", "engine_url"}`. |
 
 The router sends a new random nonce of 32 bytes with each read. It verifies the HMAC with its own copy of the key, over the nonce it sent and the `attestation_url` of the engine in its fleet file.
 
@@ -84,7 +85,7 @@ A reader checks the signature when its fleet file names an attestation key file 
 The router verifies a reply against its attestation key, its `engine_contract` and the identity it reads from the live engine. A reply fails when any of these is true:
 
 - The reply has no `signature`.
-- `signature.nonce` is not the nonce of the read, or `signature.attestation_url` is not the engine's `attestation_url`.
+- `signature.nonce` is not the nonce of the read, `signature.attestation_url` is not the engine's `attestation_url`, or `signature.engine_url` is not the engine's `url`.
 - `signature.hmac_sha256` does not verify with the router's attestation key, or the router cannot read a valid key from `engine.attestation_key_path`.
 - A required field is missing, or the reply has an unknown field.
 - The reply has `launch` without `launch_digest`, or `launch_digest` without `launch`.

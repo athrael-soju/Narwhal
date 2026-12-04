@@ -18,9 +18,10 @@ For the routes and their responses, see [Attestation sidecar routes](../http-api
 
 ```text
 narwhal-attest [-h] [--version] --document DOCUMENT --engine-base ENGINE_BASE --key-file KEY_FILE
-               --attestation-url ATTESTATION_URL [--backend {llamacpp,sglang,trtllm,vllm}]
-               [--host HOST] [--port PORT] [--timeout-s TIMEOUT_S] [--engine-key-env NAME]
-               [--kv-events KV_EVENTS] [--model MODEL] [--hca DEVICE:PORT] [--hca-host HCA_HOST]
+               --attestation-url ATTESTATION_URL [--engine-url ENGINE_URL]
+               [--backend {llamacpp,sglang,trtllm,vllm}] [--host HOST] [--port PORT]
+               [--timeout-s TIMEOUT_S] [--engine-key-env NAME] [--kv-events KV_EVENTS]
+               [--model MODEL] [--hca DEVICE:PORT] [--hca-host HCA_HOST]
                [--engine-container ENGINE_CONTAINER | --engine-pid ENGINE_PID | --engine-pod-container ENGINE_POD_CONTAINER]
                [--pod NAMESPACE/NAME]
 ```
@@ -32,6 +33,7 @@ narwhal-attest [-h] [--version] --document DOCUMENT --engine-base ENGINE_BASE --
 | `--engine-base` | string | | Base URL of the engine's HTTP API. Required. |
 | `--key-file` | path | | File that holds the fleet's attestation key, which the sidecar signs each attestation with. Required. |
 | `--attestation-url` | string | | URL of this sidecar's /v1/attestation route as the routers' fleet file names it. Each signature covers it. Required. |
+| `--engine-url` | string | | URL of the engine as the routers' fleet file names it, when it differs from `--engine-base`. Each signature covers it. |
 | `--backend` | `llamacpp`, `sglang`, `trtllm` or `vllm` | `vllm` | Engine backend. |
 | `--host` | string | `127.0.0.1` | Bind address. |
 | `--port` | integer | `8010` | TCP port. |

@@ -38,7 +38,7 @@ curl -s http://127.0.0.1:8010/health
 
 ## `GET /v1/attestation`
 
-Returns the [attestation document](../files/evidence.md#attestation-document) bound to the current engine identity, signed with the fleet's attestation key over `nonce` and the sidecar's `--attestation-url`. A router sends a new nonce with each read and refuses a reply whose signature does not cover it.
+Returns the [attestation document](../files/evidence.md#attestation-document) bound to the current engine identity, signed with the fleet's attestation key over `nonce`, the sidecar's `--attestation-url` and its engine's URL. A router sends a new nonce with each read and refuses a reply whose signature does not cover it.
 
 | Parameter | In | Type | Default | Description |
 | --- | --- | --- | --- | --- |

@@ -638,8 +638,8 @@ SIDECAR = Page(
             "/v1/attestation",
             "Returns the [attestation document](../files/evidence.md#attestation-document) "
             "bound to the current engine identity, signed with the fleet's attestation key over "
-            "`nonce` and the sidecar's `--attestation-url`. A router sends a new nonce with each "
-            "read and refuses a reply whose signature does not cover it.",
+            "`nonce`, the sidecar's `--attestation-url` and its engine's URL. A router sends a new "
+            "nonce with each read and refuses a reply whose signature does not cover it.",
             table(
                 STATUS,
                 ("The engine is the bound process", "200"),

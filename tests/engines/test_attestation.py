@@ -35,6 +35,7 @@ from ..conftest import ATTESTATION_KEY
 from .conftest import DIGEST, STARTED, VERSION, routes, vllm_routes
 
 SIDECAR = "http://e0:8010/v1/attestation"
+ENGINE = "http://e0:8000"
 NONCE = "0f" * 32
 
 
@@ -440,9 +441,11 @@ def sidecar_reply(document, identity):
     return answer
 
 
-def signed(document, identity, *, nonce=NONCE, key=ATTESTATION_KEY, url=SIDECAR) -> dict:
-    """Attestation of the test engine, signed over a nonce for a sidecar URL."""
-    return sign_attestation(make_attestation(document, identity), key.encode(), nonce, url)
+def signed(
+    document, identity, *, nonce=NONCE, key=ATTESTATION_KEY, url=SIDECAR, engine=ENGINE
+) -> dict:
+    """Attestation of the test engine, signed over a nonce for a sidecar URL and an engine URL."""
+    return sign_attestation(make_attestation(document, identity), key.encode(), nonce, url, engine)
 
 
 def bad_signature(document, identity) -> dict:
@@ -467,6 +470,11 @@ REFUSED = [
         lambda d, i: signed(d, i, url="http://e1:8010/v1/attestation"),
         "signed for http://e1:8010",
         id="relayed",
+    ),
+    pytest.param(
+        lambda d, i: signed(d, i, engine="http://e9:8000"),
+        "signed for the engine at http://e9:8000",
+        id="another-engine",
     ),
 ]
 

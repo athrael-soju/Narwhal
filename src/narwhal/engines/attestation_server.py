@@ -119,6 +119,7 @@ def build_app(
     *,
     signing_key: bytes,
     attestation_url: str,
+    engine_url: str | None = None,
     timeout_s: float = 5.0,
     transport: httpx.AsyncBaseTransport | None = None,
     residency: ResidencyIndex | None = None,
@@ -236,7 +237,9 @@ def build_app(
     ) -> dict[str, Any]:
         identity = await current_identity()
         payload = make_attestation(document, identity)
-        return sign_attestation(payload, signing_key, nonce, attestation_url)
+        return sign_attestation(
+            payload, signing_key, nonce, attestation_url, engine_url or engine_base
+        )
 
     if evidence is not None:
         key = next((v for k, v in (headers or {}).items() if k.lower() == "authorization"), "")
@@ -341,6 +344,11 @@ def build_parser() -> argparse.ArgumentParser:
         required=True,
         help="URL of this sidecar's /v1/attestation route as the routers' fleet file names it. "
         "Each signature covers it",
+    )
+    parser.add_argument(
+        "--engine-url",
+        help="URL of the engine as the routers' fleet file names it, when it differs from "
+        "--engine-base. Each signature covers it",
     )
     parser.add_argument(
         "--backend",
@@ -503,6 +511,7 @@ def main(
                 identity,
                 signing_key=signing_key,
                 attestation_url=args.attestation_url,
+                engine_url=args.engine_url,
                 timeout_s=args.timeout_s,
                 residency=residency,
                 reader=backend.identity,
