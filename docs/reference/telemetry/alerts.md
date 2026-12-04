@@ -9,15 +9,15 @@ description: "Every shipped Prometheus alert rule: expression, duration, severit
 
 The monitoring stack and the Helm chart load the same rules. The table groups them by what failed, and a section for each rule explains its meaning and its expression. For sending the alerts to an Alertmanager, see [Setting up monitoring](../../observe/monitoring.md).
 
-| What failed | Alert | Severity | For | Summary |
+| Area | Alert | Severity | For | Summary |
 | --- | --- | --- | --- | --- |
 | Alerting | `NarwhalWatchdog` | `watchdog` | | Prometheus evaluates the Narwhal alerts for this fleet. |
-| Engines | `NarwhalEngineDown` | `page` | 30s | Engine {{ $labels.iid }} stopped answering its scrape. |
+| Engines | `NarwhalEngineDown` | `page` | 30s | Engine {{ $labels.iid }} stopped responding to its scrape. |
 | Engines | `NarwhalHostDown` | `page` | 1m | The engine host of sidecar {{ $labels.instance }} stopped reporting. |
 | Engines | `NarwhalEngineNodeNotReady` | `page` | 1m | Engine {{ $labels.iid }} is on Kubernetes node {{ $labels.node }}, which is not Ready. |
 | Engines | `NarwhalEngineEjected` | `page` | 1m | The breaker is keeping {{ $value }} engine(s) out of scheduling. |
-| Routers | `NarwhalRouterDown` | `page` | 2m | Router {{ $labels.instance }} stopped answering its scrape, and no router is active. |
-| Routers | `NarwhalStandbyRouterDown` | `warn` | 2m | Router {{ $labels.instance }} stopped answering its scrape while another router is active. |
+| Routers | `NarwhalRouterDown` | `page` | 2m | Router {{ $labels.instance }} stopped responding to its scrape, and no router is active. |
+| Routers | `NarwhalStandbyRouterDown` | `warn` | 2m | Router {{ $labels.instance }} stopped responding to its scrape while another router is active. |
 | Routers | `NarwhalNoRouterReady` | `page` | 1m | No router of the fleet admits traffic. |
 | Routers | `NarwhalMultipleRoutersReady` | `page` | 30s | {{ $value }} routers admit traffic at once. |
 | Requests | `NarwhalErrorBurst` | `warn` | 5m | Requests failing at {{ $value \| printf "%.2f" }}/s over 5m. |

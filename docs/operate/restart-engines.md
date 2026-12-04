@@ -19,7 +19,7 @@ See [Engine recovery](../reference/configuration/recovery.md) for the setting, a
 
 - Know the engine IDs and the router that holds the lease from `narwhal fleet status`. See [Checking fleet state](state.md).
 - Run the commands from the directory that contains the fleet file, or add `--fleet FILE`.
-- On Kubernetes, add `--target kubernetes` to each `narwhal fleet` command and leave out `--wait`.
+- On Kubernetes, add `--target kubernetes` to each `narwhal fleet` command and omit `--wait`.
 
 ## Restart one engine
 

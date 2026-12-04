@@ -91,7 +91,7 @@ SETTINGS: tuple[Setting, ...] = (
         "controller.thresholds.panic_ratio",
         "decimal",
         "0.0",
-        "Multiple of expand that decode load must hold, with prefill load at most shrink, for a "
+        "Multiple of expand that decode load must reach, with prefill load at most shrink, for a "
         "move to decode to skip the cooldown",
     ),
     _s(

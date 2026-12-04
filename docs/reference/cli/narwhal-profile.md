@@ -57,9 +57,9 @@ narwhal-profile [-h] [--version] [--metrics-url METRICS_URL] [--format {text,jso
 | `--cached-prefix-lens` | string | `2048,4096,8192` | Comma-separated cached prefix token counts of the warm prefill sweep. The sweep needs at least two distinct counts, and at least five prefix and suffix cases with `--cached-suffix-lens`. |
 | `--cached-suffix-lens` | string | `700,1300,2600` | Comma-separated uncached suffix token counts of the warm prefill sweep. The sweep needs at least two distinct counts. |
 | `--decode-tokens` | integer | `64` | Output tokens of each decode stream, at least 3. |
-| `--decode-repeats` | integer | `3` | Repetitions of each decode input length and concurrency point, at least 1. The fit takes their median. |
+| `--decode-repeats` | integer | `3` | Repetitions of each decode input length and concurrency point, at least 1. The fit uses their median. |
 | `--warmup-requests` | integer | `0` | Discarded requests that each engine serves in each role before its sweep, at least 0. |
-| `--prefill-repeats` | integer | `3` | Repetitions of each prefill length, at least 3. The fit takes their median. |
+| `--prefill-repeats` | integer | `3` | Repetitions of each prefill length, at least 3. The fit uses their median. |
 | `--colocated` | flag | | Send load to the other engines of the shared_device group of each profiled engine during the live sweep. Requires the five `--neighbour-`* options. |
 | `--neighbour-prefill-rps` | float | | Requests per second to each prefill neighbour. Required with `--colocated`. |
 | `--neighbour-decode-rps` | float | | Requests per second to each decode neighbour. Required with `--colocated`. |

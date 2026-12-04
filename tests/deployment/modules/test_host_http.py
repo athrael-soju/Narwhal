@@ -68,7 +68,7 @@ def authorization(web, url: str) -> str | None:
 
 
 def ready(controls: bool) -> Answer:
-    """Answer of /ready from a router that controls the fleet or does not."""
+    """Response of /ready from a router that controls the fleet or does not."""
     return Answer(503, json.dumps({"status": "not_ready", "controls_fleet": controls}).encode())
 
 

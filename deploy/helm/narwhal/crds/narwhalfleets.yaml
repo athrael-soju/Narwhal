@@ -7,7 +7,7 @@ metadata:
     "app.kubernetes.io/name": "narwhal"
     "app.kubernetes.io/part-of": "narwhal"
   annotations:
-    "narwhal-inference.com/schema-sha256": "78f366d451b9a95055e92c8f80134832794a2ac5c8691817dde66e53f6138909"
+    "narwhal-inference.com/schema-sha256": "8fc8c0cf753c0e20bea66f5da570c5d7e9f25115b42822fb632807c0258d1745"
 spec:
   group: "narwhal-inference.com"
   names:
@@ -112,7 +112,7 @@ spec:
                           pattern: "^[0-9a-f]{64}$"
                         fetch:
                           type: "object"
-                          description: "Where the model stage fetches the checkpoint from, before discovery. The stage writes the tree into the model volume, and runs again when a field here or treeSha256 changes. Leave it out to stage the checkpoint by hand."
+                          description: "Where the model stage fetches the checkpoint from, before discovery. The stage writes the tree into the model volume, and runs again when a field here or treeSha256 changes. Omit it to stage the checkpoint manually."
                           properties:
                             source:
                               type: "string"
@@ -276,7 +276,7 @@ spec:
                       properties:
                         gpu:
                           type: "string"
-                          description: "The GPU device plugin's extended resource name, <domain>/<name>. Without it, access takes the one <domain>/gpu resource the engine nodes offer"
+                          description: "The GPU device plugin's extended resource name, <domain>/<name>. Without it, access uses the one <domain>/gpu resource the engine nodes offer"
                           maxLength: 316
                           pattern: "^[a-z0-9]([-a-z0-9.]*[a-z0-9])?/[A-Za-z0-9]([-A-Za-z0-9_.]*[A-Za-z0-9])?$"
                           x-kubernetes-validations:
@@ -323,7 +323,7 @@ spec:
                             - "infiniband"
                     ports:
                       type: "object"
-                      description: "The ports every engine serves on, unless its entry of nodes sets its own. Engine n, the first being 1, takes by default engine port 8000+n, attestation port 9000+n, side channel port 5600+n and the UCX TCP ports from 20000+100(n-1) for 100 ports, so engines that share a host never share a port"
+                      description: "The ports every engine serves on, unless its entry of nodes sets its own. Engine n, the first being 1, uses by default engine port 8000+n, attestation port 9000+n, side channel port 5600+n and the UCX TCP ports from 20000+100(n-1) for 100 ports, so engines that share a host never share a port"
                       properties:
                         engine:
                           type: "integer"
@@ -420,7 +420,7 @@ spec:
                       x-kubernetes-list-type: "atomic"
                     gpusPerEngine:
                       type: "integer"
-                      description: "How many GPUs each engine takes, which sets each engine pod's GPU request on Kubernetes. Without it, each engine takes an equal share of its host's or node's GPUs. On Kubernetes without nodes, it must divide each node's GPUs, and each node runs as many engines as its GPUs allow. On SSH hosts it needs nodes, and each host needs that many GPUs for each engine nodes places there"
+                      description: "Number of GPUs each engine uses, which sets each engine pod's GPU request on Kubernetes. Without it, each engine takes an equal share of its host's or node's GPUs. On Kubernetes without nodes, it must divide each node's GPUs, and each node runs as many engines as its GPUs allow. On SSH hosts it needs nodes, and each host needs that many GPUs for each engine nodes places there"
                       minimum: 1
                       maximum: 64
                     nodeCount:
@@ -575,7 +575,7 @@ spec:
                       message: "must be greater than 0"
                 controller:
                   type: "object"
-                  description: "The role controller of the routers. A field left out keeps the router's default"
+                  description: "The role controller of the routers. An omitted field keeps the router's default"
                   properties:
                     advisory:
                       type: "boolean"
@@ -636,7 +636,7 @@ spec:
                           pattern: "^(0|[1-9][0-9]{0,6})(\\.[0-9]{1,6})?$"
                         panicRatio:
                           type: "string"
-                          description: "Multiple of expand that decode load must hold, with prefill load at most shrink, for a move to decode to skip the cooldown. Default \"0.0\""
+                          description: "Multiple of expand that decode load must reach, with prefill load at most shrink, for a move to decode to skip the cooldown. Default \"0.0\""
                           maxLength: 16
                           pattern: "^(0|[1-9][0-9]{0,6})(\\.[0-9]{1,6})?$"
                         flipResidentGuard:
@@ -728,7 +728,7 @@ spec:
                           description: "Move engines back to decode when decode recovers. Default false"
                 serving:
                   type: "object"
-                  description: "Admission, the queue, retries and request limits of the routers. A field left out keeps the router's default"
+                  description: "Admission, the queue, retries and request limits of the routers. An omitted field keeps the router's default"
                   properties:
                     admission:
                       type: "string"
@@ -812,7 +812,7 @@ spec:
                       pattern: "^(0|[1-9][0-9]{0,6})(\\.[0-9]{1,6})?$"
                 recovery:
                   type: "object"
-                  description: "How the routers take a failing engine out of placement and back. A field left out keeps the router's default"
+                  description: "How the routers take a failing engine out of placement and back. An omitted field keeps the router's default"
                   properties:
                     ejectAfter:
                       type: "integer"
@@ -1274,7 +1274,7 @@ spec:
                           maximum: 604800
                 ssh:
                   type: "object"
-                  description: "SSH hosts only: the hosts, how the workstation reaches them, the router pair, the release they install and the monitoring stack. The fleet controller ignores it. Relative paths resolve against the working directory of narwhal deploy"
+                  description: "SSH hosts only: the hosts, how the workstation connects to them, the router pair, the release they install and the monitoring stack. The fleet controller ignores it. Relative paths resolve against the working directory of narwhal deploy"
                   properties:
                     knownHosts:
                       type: "string"
@@ -1554,7 +1554,7 @@ spec:
                   message: "controlTokenSecret names the Secret and key of engines.apiKeySecret; keep the control token in its own Secret"
             status:
               type: "object"
-              description: "What the controller observed. Per-instance detail stays in the run record."
+              description: "State the controller observed. Per-instance detail stays in the run record."
               properties:
                 observedGeneration:
                   type: "integer"
@@ -1599,7 +1599,7 @@ spec:
                         pattern: "^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$"
                       message:
                         type: "string"
-                        description: "What the reason means for this fleet"
+                        description: "Meaning of the reason for this fleet"
                         maxLength: 32768
                     required:
                       - "type"
@@ -2082,7 +2082,7 @@ spec:
                         maximum: 2147483647
                       error:
                         type: "string"
-                        description: "Why the export failed"
+                        description: "Reason the export failed"
                         maxLength: 1024
                     required:
                       - "nonce"
@@ -2130,7 +2130,7 @@ spec:
                         maxLength: 32768
                       error:
                         type: "string"
-                        description: "Why the request failed"
+                        description: "Reason the request failed"
                         maxLength: 1024
                     required:
                       - "nonce"

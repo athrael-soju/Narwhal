@@ -221,7 +221,7 @@ def pypi_status(root: Path, dist: Path) -> str:
 
 
 def check_distributions(root: Path, dist: Path) -> None:
-    """Refuse distributions that differ from those PyPI or the GitHub release already hold."""
+    """Refuse distributions that differ from those PyPI or the GitHub release already have."""
     pypi_status(root, dist)
     release = release_by_tag(f"v{validate(root)}")
     if release is not None:

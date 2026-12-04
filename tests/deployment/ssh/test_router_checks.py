@@ -48,7 +48,7 @@ class Deployment:
 
 @pytest.fixture
 def context(tmp_path: Path) -> SimpleNamespace:
-    """Stage context whose fleet-limits output holds the fleet file."""
+    """Stage context whose fleet-limits output contains the fleet file."""
     (tmp_path / "fleet-limits").mkdir()
     (tmp_path / "fleet-limits" / "fleet.json").write_text(json.dumps({"model": "m"}))
     return SimpleNamespace(

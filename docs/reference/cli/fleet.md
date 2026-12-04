@@ -7,11 +7,11 @@ description: "Every command and option of narwhal fleet, with types and defaults
 
 `narwhal fleet` reports the state of a deployed fleet and changes which engines take requests, with five commands: [`status`](#narwhal-fleet-status), [`drain`](#narwhal-fleet-drain), [`readmit`](#narwhal-fleet-readmit), [`reset`](#narwhal-fleet-reset) and [`watch`](#narwhal-fleet-watch). For the tasks, see [Checking fleet state](../../operate/state.md) and [Draining and readmitting engines](../../operate/drain.md).
 
-Every command acts at the router that holds the lease. On SSH hosts, the command reaches each router in the fleet file through an SSH forward to its host, or calls each `--router` URL directly. It requests `/narwhal/state` from the routers in turn and uses the first that does not return HTTP 503, which a router returns when it does not control the fleet. With more than one router, it repeats the request before each change that it sends. When every router returns 503, the command retries and then reports `no router controls the fleet`. On Kubernetes, the fleet controller runs each request.
+Every command acts at the router that holds the lease. On SSH hosts, the command connects to each router in the fleet file through an SSH forward to its host, or calls each `--router` URL directly. It requests `/narwhal/state` from the routers in turn and uses the first that does not return HTTP 503, which a router returns when it does not control the fleet. With more than one router, it repeats the request before each change that it sends. When every router returns 503, the command retries and then reports `no router controls the fleet`. On Kubernetes, the fleet controller runs each request.
 
 ## Shared options
 
-Every `narwhal fleet` subcommand takes these options:
+Every `narwhal fleet` subcommand accepts these options:
 
 | Option | Type | Default | Description |
 | --- | --- | --- | --- |
@@ -57,7 +57,7 @@ narwhal fleet drain [-h] [--format {text,json}] [--target {ssh,kubernetes}] [--f
 
 The target rules of `status` apply. `--deadline` is positive and at most 86400. `--wait` is rejected with `--target kubernetes`. `--timeout` is positive.
 
-`drain` takes one engine, because the router refuses a drain while another engine is out of `active`. It prints one line, as `drain <engine> at <router>: <outcome>`, with the reason of the router after an outcome other than `ok`. The line omits ` at <router>` after a failure before a controlling router was found.
+`drain` accepts one engine, because the router refuses a drain while another engine is out of `active`. It prints one line, as `drain <engine> at <router>: <outcome>`, with the reason of the router after an outcome other than `ok`. The line omits ` at <router>` after a failure before a controlling router was found.
 
 | Outcome | Exit status | Cause |
 | --- | --- | --- |

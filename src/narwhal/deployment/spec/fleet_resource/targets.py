@@ -99,7 +99,7 @@ _SSH_ENGINE = object_field(
 
 
 SSH = object_field(
-    "SSH hosts only: the hosts, how the workstation reaches them, the router pair, the "
+    "SSH hosts only: the hosts, how the workstation connects to them, the router pair, the "
     "release they install and the monitoring stack. The fleet controller ignores it. Relative "
     "paths resolve against the working directory of narwhal deploy",
     {

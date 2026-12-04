@@ -150,7 +150,7 @@ EXAMPLE_COMMAND = "narwhal-check"
 EXAMPLE_ARGUMENTS = ("--format", "json", "--fleet", "no-such-fleet.json")
 
 EXAMPLE_INTRO = (
-    "This command names a fleet file that does not exist. It prints the document below on one "
+    "This command specifies a fleet file that does not exist. It prints the document below on one "
     "line, shown here indented, and exits with status {exit_code}:"
 )
 

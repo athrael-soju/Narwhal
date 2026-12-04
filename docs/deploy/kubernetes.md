@@ -200,7 +200,7 @@ When a stage fails, the controller marks the fleet `Stalled`, and `run` prints t
 narwhal deploy status --target kubernetes --fleet narwhal-fleet.yaml
 ```
 
-`status` copies the evidence again and prints the conditions of the fleet, then each stage's state from the run record and whether each pod that the run started still runs. For a serving fleet, the first line shows the fleet, its conditions, its current stage and its checked engines, and ends in `serving`.
+`status` copies the evidence again and prints the conditions of the fleet, then each stage's state from the run record and whether each pod that the run started still runs. For a running fleet, the first line shows the fleet, its conditions, its current stage and its checked engines, and ends in `serving`.
 
 The resource reports the same state to `kubectl`:
 

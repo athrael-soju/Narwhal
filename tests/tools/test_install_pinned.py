@@ -34,7 +34,7 @@ def unhashed(text: str) -> list[str]:
 
 
 def constraint_pins() -> dict[str, str]:
-    """Version of each pin whose marker holds for this interpreter."""
+    """Version of each pin whose marker matches this interpreter."""
     return {
         canonicalize_name(pin.name): pin.version
         for pin in install_pinned.parse(CONSTRAINTS)
@@ -46,7 +46,7 @@ ALPHA = install_pinned.parse(f"alpha==1.0 \\\n    --hash=sha256:{fake_hash('a')}
 
 
 class Runner:
-    """Fake `subprocess.run` that records each command and answers each resolution."""
+    """Fake `subprocess.run` that records each command and responds to each resolution."""
 
     def __init__(self) -> None:
         self.commands: list[list[str]] = []
@@ -273,7 +273,7 @@ def test_the_uv_install_takes_the_same_steps(runner):
 
 @pytest.fixture
 def dockerfile() -> str:
-    """Text of the repository's Dockerfile, which a source distribution does not hold."""
+    """Text of the repository's Dockerfile, which a source distribution does not contain."""
     path = ROOT / "Dockerfile"
     if not path.exists():
         pytest.skip("the Dockerfile is in the repository, not the source distribution")

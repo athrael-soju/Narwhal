@@ -179,7 +179,7 @@ class ServingOut(BaseModel):
         "`serving.queue_capacity`",
     )
     http_retained_high_water: int = Field(
-        default=0, description="Most completion requests the router has held at once"
+        default=0, description="Maximum completion requests the router has retained at once"
     )
     prefill_attempts: int = Field(
         default=0,
@@ -454,8 +454,8 @@ class MonitoringOut(BaseModel):
 
     degraded: bool = Field(
         default=False,
-        description="Whether `controller.monitor_failure_limit` failed monitoring passes in a "
-        "row have degraded monitoring. A degraded router is not ready",
+        description="Whether `controller.monitor_failure_limit` consecutive failed monitoring "
+        "passes have degraded monitoring. A degraded router is not ready",
     )
     reason: str | None = Field(
         default=None,
@@ -524,7 +524,7 @@ class ControllerDecisionOut(BaseModel):
         "for a role floor restoration"
     )
     reason: str = Field(
-        description="Why the controller moved, held or blocked, such as `waiting for sustained "
+        description="Reason the controller moved, held or blocked, such as `waiting for sustained "
         "demand`"
     )
     result: str = Field(description="`applied`, `held`, `blocked` or `advisory`")
@@ -1277,7 +1277,7 @@ class EngineStreaksOut(BaseModel):
 
     connection: int = Field(
         default=0,
-        description="Legs in a row that could not connect: the connection was refused or timed "
+        description="Consecutive legs that could not connect: the connection was refused or timed "
         "out, or the host did not resolve or was unreachable",
     )
     timeout: int = Field(
@@ -1292,16 +1292,16 @@ class EngineStreaksOut(BaseModel):
         "time, since the latest health response. A successful leg does not reset it",
     )
     inference_status: int = Field(
-        default=0, description="Legs in a row that got HTTP 401 or a 5xx status"
+        default=0, description="Consecutive legs that got HTTP 401 or a 5xx status"
     )
     kv_handoff: int = Field(
-        default=0, description="Prefill responses in a row with no handoff parameters"
+        default=0, description="Consecutive prefill responses with no handoff parameters"
     )
     stream: int = Field(
         default=0,
-        description="Decode streams in a row that went silent or ended without their terminator",
+        description="Consecutive decode streams that went silent or ended without their terminator",
     )
-    liveness: int = Field(default=0, description="Liveness sweeps in a row that the engine missed")
+    liveness: int = Field(default=0, description="Consecutive liveness sweeps the engine missed")
 
 
 class VerifyingOut(BaseModel):
@@ -1339,7 +1339,7 @@ class HoldEndCountOut(BaseModel):
     iid: str = Field(description="Engine ID")
     kind: Literal["timed", "inference"] = Field(description="`timed` or `inference`")
     cause: str = Field(
-        description="What ended the hold: `expired`, `superseded`, `ejected`, `unattested`, "
+        description="Cause that ended the hold: `expired`, `superseded`, `ejected`, `unattested`, "
         "`drained` or `uncovered`, or the evidence `health`, `verification` or "
         "`lifecycle`"
     )
@@ -1363,8 +1363,8 @@ class ReadmissionCountOut(BaseModel):
 
     iid: str = Field(description="Engine ID")
     evidence: str = Field(
-        description="What readmitted the engine: `health` for a health response, `verification`"
-        " for a passed inference probe, `lifecycle` for a readmission validation"
+        description="Evidence that readmitted the engine: `health` for a health response, "
+        "`verification` for a passed inference probe, `lifecycle` for a readmission validation"
     )
     count: int = Field(description="Readmissions of the engine on this evidence")
 

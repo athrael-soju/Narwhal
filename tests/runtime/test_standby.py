@@ -148,7 +148,7 @@ def primary(make_router, lease_path):
 
 @pytest.fixture
 def handoff(primary, token) -> Callable[[httpx.Request], httpx.Response]:
-    """Answer of the primary to a handoff request, signed over the nonce of the request."""
+    """Response of the primary to a handoff request, signed over the nonce of the request."""
     return lambda request: signed(
         state.answer(primary, request.headers.get(state.NONCE_HEADER)), token
     )

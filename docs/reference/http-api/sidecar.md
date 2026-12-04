@@ -92,7 +92,7 @@ Returns the prefix blocks resident in the engine cache, from the cache events of
 | Field | Type | Description |
 | --- | --- | --- |
 | `known` | boolean | Whether the sidecar has the full cache state. |
-| `reason` | string | Why the cache state is not known. |
+| `reason` | string | Reason the cache state is not known. |
 | `sequence` | integer or null | Sequence number of the latest cache event. |
 | `block_size` | integer or null | Tokens in one cache block. |
 | `groups` | list of objects | Each cache group with its `group`, `kind`, `sliding_window`, resident block `identities` and count of `unnamed` blocks. |
@@ -132,7 +132,7 @@ Returns the transmit counter of the HCA port that the engine uses for KV transfe
 | `boot_id` | string | Boot ID of the host. |
 | `host` | string | Host of the engine, from `--hca-host`. Absent without it. |
 | `port_xmit_data` | integer or null | `port_xmit_data` counter of the port. `null` when it cannot be read. |
-| `counter_error` | string | Why the counter cannot be read. Absent otherwise. |
+| `counter_error` | string | Reason the counter cannot be read. Absent otherwise. |
 | `counter_missing` | boolean | `true` when the port exists without its counter file. Absent otherwise. |
 
 | Outcome | Status |

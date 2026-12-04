@@ -6,7 +6,7 @@ description: Take an engine out of placement with narwhal fleet drain, wait for 
 
 `narwhal fleet drain` takes one engine out of placement. New requests go elsewhere. Requests already on the engine finish there. The engine stays out of placement until `narwhal fleet readmit` returns it.
 
-For every option, see [`narwhal fleet`](../reference/cli/fleet.md). For the lifecycle states and the readmission checks, see [Engine lifecycle and membership](../concepts/engine-lifecycle.md). To restart the engine while it is drained, see [Restarting engines](restart-engines.md).
+For the complete option reference, see [`narwhal fleet`](../reference/cli/fleet.md). For the lifecycle states and the readmission checks, see [Engine lifecycle and membership](../concepts/engine-lifecycle.md). To restart the engine while it is drained, see [Restarting engines](restart-engines.md).
 
 ## Prerequisites
 

@@ -425,7 +425,7 @@ Record the KV cache layout or print the model dimensions that vLLM resolves for 
 
 Narwhal runs the file inside the vLLM engine image and invokes both subcommands there. For the backends, see [Engine backends](../backends.md).
 
-Every `python -m narwhal.backends.vllm.runtime` subcommand takes these options:
+Every `python -m narwhal.backends.vllm.runtime` subcommand accepts these options:
 
 | Option | Type | Default | Description |
 | --- | --- | --- | --- |

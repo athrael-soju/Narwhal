@@ -159,7 +159,7 @@ COMPLETIONS = Page(
             "Errors",
             'An error response has the body `{"error": {"message": ..., "type": ...}}`. A 503 '
             "response for an unready router adds `code` and `reason`, and a 400 response adds "
-            "`param`. Answers marked with `Retry-After` carry `Retry-After: 1`, except a queue "
+            "`param`. Responses marked with `Retry-After` carry `Retry-After: 1`, except a queue "
             "refusal of predictive admission, which carries the seconds until the priced queue "
             "fits the TTFT budget.\n\n"
             + table(
@@ -439,7 +439,7 @@ CONTROL = Page(
             "of the serving endpoint send them. These routes require no token for `GET`, `HEAD` "
             "and `OPTIONS` requests:\n\n"
             + table(
-                ("Route", "Why it needs no token"),
+                ("Route", "Reason it needs no token"),
                 *((f"`GET {path}`", reason) for path, reason in OPEN_READS.items()),
             )
             + "\n\nThis request drains the engine `e0`:\n\n"
@@ -738,7 +738,7 @@ SIDECAR = Page(
             table(
                 ("Field", "Type", "Description"),
                 ("`known`", "boolean", "Whether the sidecar has the full cache state."),
-                ("`reason`", "string", "Why the cache state is not known."),
+                ("`reason`", "string", "Reason the cache state is not known."),
                 ("`sequence`", "integer or null", "Sequence number of the latest cache event."),
                 ("`block_size`", "integer or null", "Tokens in one cache block."),
                 (
@@ -800,7 +800,11 @@ SIDECAR = Page(
                     "integer or null",
                     "`port_xmit_data` counter of the port. `null` when it cannot be read.",
                 ),
-                ("`counter_error`", "string", "Why the counter cannot be read. Absent otherwise."),
+                (
+                    "`counter_error`",
+                    "string",
+                    "Reason the counter cannot be read. Absent otherwise.",
+                ),
                 (
                     "`counter_missing`",
                     "boolean",

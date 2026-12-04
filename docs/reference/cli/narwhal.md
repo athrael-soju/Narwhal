@@ -32,7 +32,7 @@ narwhal [-h] [--version] [--format {text,json}] {config,diagnostics,deploy,fleet
 
 ## Shared options
 
-`config validate`, `config inspect` and `diagnostics collect` take these options:
+`config validate`, `config inspect` and `diagnostics collect` accept these options:
 
 | Option | Type | Default | Description |
 | --- | --- | --- | --- |

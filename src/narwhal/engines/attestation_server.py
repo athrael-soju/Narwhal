@@ -341,7 +341,7 @@ def add_fence_routes(
     """Add the routes that raise the lease-epoch fence and relay the router's fenced writes."""
     allowed = frozenset(write_paths)
     # One router request at a time: a write admitted under an older epoch reaches the engine
-    # before the fence answers a newer one.
+    # before the fence responds to a newer one.
     ordered = asyncio.Lock()
 
     def answer(status: int, content: dict[str, Any]) -> JSONResponse:

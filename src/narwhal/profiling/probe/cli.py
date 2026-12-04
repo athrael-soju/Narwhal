@@ -258,7 +258,7 @@ def build_parser() -> argparse.ArgumentParser:
         type=int,
         default=DECODE_REPEATS,
         help="repetitions of each decode input length and concurrency point, at least 1. The "
-        "fit takes their median (default: %(default)s)",
+        "fit uses their median (default: %(default)s)",
     )
     ap.add_argument(
         "--warmup-requests",
@@ -271,7 +271,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--prefill-repeats",
         type=int,
         default=PREFILL_REPEATS,
-        help="repetitions of each prefill length, at least 3. The fit takes their median "
+        help="repetitions of each prefill length, at least 3. The fit uses their median "
         "(default: %(default)s)",
     )
     ap.add_argument(

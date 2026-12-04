@@ -51,10 +51,10 @@ def certificate(directory: Path, name: str) -> tuple[Path, Path]:
 
 
 class Ready(http.server.BaseHTTPRequestHandler):
-    """Handler that answers every GET with HTTP 200."""
+    """Handler that returns HTTP 200 for every GET."""
 
     def do_GET(self) -> None:
-        """Answer HTTP 200."""
+        """Return HTTP 200."""
         self.send_response(200)
         self.send_header("Content-Length", "0")
         self.end_headers()

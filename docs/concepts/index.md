@@ -81,7 +81,7 @@ These pages cover the engines in service, the router pair and the checks a deplo
 
     ---
 
-    How engines drain, pass readmission checks, join and leave a serving fleet.
+    How engines drain, pass readmission checks, join and leave a running fleet.
 
 -   [Router lease and failover](router-failover.md)
 
@@ -117,7 +117,7 @@ These pages cover the engines in service, the router pair and the checks a deplo
 
     ---
 
-    How the controller reconciles a NarwhalFleet resource into a serving fleet.
+    How the controller reconciles a NarwhalFleet resource into a running fleet.
 
 -   [Security model](security.md)
 

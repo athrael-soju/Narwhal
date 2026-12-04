@@ -91,8 +91,8 @@ A group has 2 to 8 engines with the same `gpu_uuid` and `device_allowance`, whos
 | `engine.tokenize` | `true` | `true` or `false` | Count prompt tokens through an engine's tokenize route. Off, the router estimates the count from `chars_per_token`. |
 | `engine.chars_per_token` | `3.8` | Greater than 0 | Characters per token of the estimate without tokenizing. |
 | `engine.tokenize_timeout_s` | `2.0` | Greater than 0 | Seconds a tokenize request may take. |
-| `engine.engine_api_key_env` | `""` | Variable name | Environment variable with the engines' API key. Empty when the engines take no key. |
-| `engine.control_connections` | `0` | 0 or greater | Connections for control requests, shared by every engine. 0 takes twice the engine count, at least 4. |
+| `engine.engine_api_key_env` | `""` | Variable name | Environment variable with the engines' API key. Empty when the engines require no key. |
+| `engine.control_connections` | `0` | 0 or greater | Connections for control requests, shared by every engine. 0 uses twice the engine count, at least 4. |
 | `engine.pool_timeout_s` | `5.0` | Greater than 0 | Seconds a request waits for a free connection to an engine. |
 | `engine.connect_timeout_s` | `10.0` | Greater than 0 | Seconds a connection to an engine may take to open. |
 | `engine.health_timeout_s` | `5.0` | Greater than 0 | Seconds a health or attestation request to an engine may take. |

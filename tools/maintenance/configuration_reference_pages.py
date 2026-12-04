@@ -274,11 +274,11 @@ FILE_KEYS: dict[str, Key] = {
     "engine.tokenize_timeout_s": Key("Greater than 0", "Seconds a tokenize request may take."),
     "engine.engine_api_key_env": Key(
         "Variable name",
-        "Environment variable with the engines' API key. Empty when the engines take no key.",
+        "Environment variable with the engines' API key. Empty when the engines require no key.",
     ),
     "engine.control_connections": Key(
         "0 or greater",
-        "Connections for control requests, shared by every engine. 0 takes twice the engine "
+        "Connections for control requests, shared by every engine. 0 uses twice the engine "
         "count, at least 4.",
     ),
     "engine.pool_timeout_s": Key(
@@ -396,7 +396,7 @@ SECRETS: tuple[tuple[str, str, str], ...] = (
     (
         "engineKey",
         "At least 32 random bytes: 64 hex digits or 43 base64url characters",
-        "API key of the engines. Without it, the engines take no key.",
+        "API key of the engines. Without it, the engines require no key.",
     ),
     (
         "modelToken",
@@ -473,7 +473,7 @@ TEMPLATE_FIELDS: dict[str, str] = {
     "gpu.minimum_total_mib": "Smallest total GPU memory in MiB that the template accepts.",
     "gpu.reserve_mib": "GPU memory in MiB that must stay free beside the engines.",
     "ports.router": "TCP port of the router.",
-    "ports.engine_first": "HTTP port of the first engine. Engine n takes this port plus n - 1.",
+    "ports.engine_first": "HTTP port of the first engine. Engine n uses this port plus n - 1.",
     "ports.attestation_first": "Attestation sidecar port of the first engine.",
     "ports.side_channel_first": "KV side-channel port of the first engine.",
     "ports.ucx_range": "`LOW-HIGH` ports of the UCX TCP listeners.",
@@ -684,7 +684,7 @@ PAGES: tuple[Page, ...] = (
                 "nodeCount,nodeSelector,tolerations,apiKeySecret",
                 before="What discover reads to place the engines on nodes and GPUs, and the "
                 "interface, ports and API key through which the engines and routers connect. "
-                "Leave out `engines.nodes` for discover to derive the engines.",
+                "Omit `engines.nodes` for discover to derive the engines.",
                 level=3,
             ),
             Section(
@@ -699,7 +699,7 @@ PAGES: tuple[Page, ...] = (
     Page(
         "reference/configuration/ssh.md",
         "SSH target",
-        "Every field of spec.ssh and of the secrets file that it names.",
+        "Every field of spec.ssh and of the secrets file that it specifies.",
         "`spec.ssh` configures a fleet on SSH hosts: the hosts, SSH access from the "
         "workstation, the placement of the routers, the load balancer and the witness, and the "
         "monitoring stack. "
@@ -767,7 +767,7 @@ PAGES: tuple[Page, ...] = (
             Section(
                 "Other sections",
                 "local-sections:",
-                before="A local fleet file takes these sections besides `spec.local`. `narwhal "
+                before="A local fleet file accepts these sections besides `spec.local`. `narwhal "
                 "deploy` refuses every other section of `spec` with a message that points "
                 "to its replacement, where one exists.",
             ),
@@ -1080,7 +1080,7 @@ PAGES: tuple[Page, ...] = (
                     "`dashboardConfigMap.enabled`.",
                     "`serviceMonitors.enabled` requires `dashboardConfigMap.enabled` and "
                     "refuses `alertmanagerUrl`.",
-                    "`grafana.admin` takes `secretName`, `userKey` and `passwordKey` together.",
+                    "`grafana.admin` requires `secretName`, `userKey` and `passwordKey` together.",
                 ),
             ),
             Section(

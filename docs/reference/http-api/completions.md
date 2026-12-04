@@ -55,7 +55,7 @@ Every response carries `x-request-id`, the request ID the router assigns. The ro
 
 ## Errors
 
-An error response has the body `{"error": {"message": ..., "type": ...}}`. A 503 response for an unready router adds `code` and `reason`, and a 400 response adds `param`. Answers marked with `Retry-After` carry `Retry-After: 1`, except a queue refusal of predictive admission, which carries the seconds until the priced queue fits the TTFT budget.
+An error response has the body `{"error": {"message": ..., "type": ...}}`. A 503 response for an unready router adds `code` and `reason`, and a 400 response adds `param`. Responses marked with `Retry-After` carry `Retry-After: 1`, except a queue refusal of predictive admission, which carries the seconds until the priced queue fits the TTFT budget.
 
 | Outcome | Status | Error type | Retry-After |
 | --- | :---: | --- | --- |

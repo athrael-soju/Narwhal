@@ -86,7 +86,7 @@ The standby refuses a handoff in these cases:
 - A version 3 handoff carries another `nonce` than the one the standby sent with the request. A recorded handoff therefore cannot be replayed to the standby.
 - A version 2 handoff has a `nonce` field. Only a primary of this release writes the field, and it responds to a standby of this release with version 3. Such a handoff is a replay, or the nonce header did not reach the primary.
 
-The standby accepts a version 2 handoff without a `nonce` field, which a primary of an earlier release serves, and logs a warning that names the primary. It checks such a handoff only by its age, its order and the lease record, as in [Standby](../../concepts/router-failover.md#standby). The next major release drops version 2.
+The standby accepts a version 2 handoff without a `nonce` field, which a primary of an earlier release serves, and logs a warning that identifies the primary. It checks such a handoff only by its age, its order and the lease record, as in [Standby](../../concepts/router-failover.md#standby). The next major release drops version 2.
 
 The file on disk carries no signature.
 
@@ -98,7 +98,7 @@ The file on disk carries no signature.
 | Path | `narwhal-serve --lease-path` |
 | Written by | The router that claims, renews or releases the lease |
 
-The lease file is on storage that both routers mount. A router takes an exclusive `flock` on `<path>.lock`, reads the file, writes a temporary file and renames it over the lease file. With `--lease-witness`, the router reads and writes the lease only while that marker file exists.
+The lease file is on storage that both routers mount. A router acquires an exclusive `flock` on `<path>.lock`, reads the file, writes a temporary file and renames it over the lease file. With `--lease-witness`, the router reads and writes the lease only while that marker file exists.
 
 | Field | Type | Meaning |
 | --- | --- | --- |

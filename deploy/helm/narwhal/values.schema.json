@@ -498,12 +498,12 @@
                 },
                 "userKey": {
                   "type": "string",
-                  "description": "Key of the Secret that holds the admin user name",
+                  "description": "Key of the Secret that contains the admin user name",
                   "pattern": "^[-._a-zA-Z0-9]+$"
                 },
                 "passwordKey": {
                   "type": "string",
-                  "description": "Key of the Secret that holds the admin password",
+                  "description": "Key of the Secret that contains the admin password",
                   "pattern": "^[-._a-zA-Z0-9]+$"
                 }
               },
@@ -616,7 +616,7 @@
             },
             "key": {
               "type": "string",
-              "description": "Key of the Secret that holds the control token",
+              "description": "Key of the Secret that contains the control token",
               "pattern": "^[-._a-zA-Z0-9]+$"
             }
           },

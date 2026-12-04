@@ -97,7 +97,7 @@ Narwhal removes credential values from command output, structured errors and dia
 - The user and password of an HTTP URL, a bearer or basic credential, a credential in a query string, and the value of an assignment such as `token=<value>`.
 - The argument that follows a command-line option whose name ends in a credential word.
 
-A diagnostic bundle also leaves out request content unless the collection includes it. See [Diagnostic bundle](../reference/files/diagnostic-bundle.md).
+A diagnostic bundle also omits request content unless the collection includes it. See [Diagnostic bundle](../reference/files/diagnostic-bundle.md).
 
 ## Admission policy
 

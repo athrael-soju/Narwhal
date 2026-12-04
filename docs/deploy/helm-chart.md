@@ -4,7 +4,7 @@ description: Cluster requirements, the install and upgrade commands, the model v
 
 # Helm chart installation
 
-Install the `narwhal` Helm chart in the namespace where you will create the NarwhalFleet resource. The chart runs the fleet controller there, and the controller builds the fleet in the same namespace. Each namespace takes one release and one fleet, and runs nothing else.
+Install the `narwhal` Helm chart in the namespace where you will create the NarwhalFleet resource. The chart runs the fleet controller there, and the controller builds the fleet in the same namespace. Each namespace has one release and one fleet, and runs nothing else.
 
 To deploy a fleet after the installation, see [Deploying to Kubernetes](kubernetes.md). For every chart value, see [Helm chart values](../reference/configuration/helm-values.md).
 
@@ -127,7 +127,7 @@ helm upgrade narwhal oci://ghcr.io/athrael-soju/charts/narwhal --version <versio
   --namespace narwhal --reset-then-reuse-values
 ```
 
-Until the CustomResourceDefinition matches the schema of the controller, the fleet is `Stalled` with the reason `SchemaStale`. For the upgrade of a serving fleet and the meaning of the flags, see [Upgrading a fleet](../operate/upgrade.md).
+Until the CustomResourceDefinition matches the schema of the controller, the fleet is `Stalled` with the reason `SchemaStale`. For the upgrade of a running fleet and the meaning of the flags, see [Upgrading a fleet](../operate/upgrade.md).
 
 ## Uninstall the chart
 

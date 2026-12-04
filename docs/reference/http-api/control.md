@@ -26,7 +26,7 @@ A request to the router needs the router control token, the value of `NARWHAL_RO
 
 `POST /v1/completions` and `POST /v1/chat/completions` require no token: clients of the serving endpoint send them. These routes require no token for `GET`, `HEAD` and `OPTIONS` requests:
 
-| Route | Why it needs no token |
+| Route | Reason it needs no token |
 | --- | --- |
 | `GET /health` | The kubelet's readiness probe of each router pod and the start checks of `narwhal deploy` and the local fleet read it without a credential. It returns the router's status and engine counts. |
 | `GET /ready` | HAProxy's health checks and external load balancers read it without a credential to find the router that controls the fleet. It returns the router's readiness, the lease epoch and holder, and the reason the router is not accepting traffic. |
@@ -244,7 +244,7 @@ Returns the live [state handoff](../files/router-state.md#state-handoff) of the 
 
 | Parameter | In | Type | Default | Description |
 | --- | --- | --- | --- | --- |
-| `x-narwhal-handoff-nonce` | header | string or null | | Nonce of the standby's request, 32 lowercase hexadecimal digits. The router answers with a version 3 handoff signed over it, or with version 2 when the request has none. |
+| `x-narwhal-handoff-nonce` | header | string or null | | Nonce of the standby's request, 32 lowercase hexadecimal digits. The router responds with a version 3 handoff signed over it, or with version 2 when the request has none. |
 
 | Outcome | Status | Error type |
 | --- | :---: | --- |

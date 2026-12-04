@@ -92,7 +92,7 @@ Run `curl` in a second terminal. Each entry of `activeTargets` has its scrape jo
 
 ### Give Prometheus the control token
 
-The routers' `/metrics` and `/narwhal/targets` need the control token. The chart's Prometheus mounts it from the Secret in `monitoring.controlTokenSecret`, by default `narwhal-router-token`, key `token`, which the controller generates for a fleet without `spec.controlTokenSecret`. When the fleet names its own Secret in `spec.controlTokenSecret`, set `monitoring.controlTokenSecret` to the same name and key. Until the Secret exists, the router and engine targets report HTTP 401.
+The routers' `/metrics` and `/narwhal/targets` need the control token. The chart's Prometheus mounts it from the Secret in `monitoring.controlTokenSecret`, by default `narwhal-router-token`, key `token`, which the controller generates for a fleet without `spec.controlTokenSecret`. When the fleet specifies its own Secret in `spec.controlTokenSecret`, set `monitoring.controlTokenSecret` to the same name and key. Until the Secret exists, the router and engine targets report HTTP 401.
 
 ### Send alerts to an Alertmanager
 
@@ -177,7 +177,7 @@ curl -fsS http://127.0.0.1:3000/api/health
 
 ### Name a router pair and set the other options
 
-For a router pair, name both routers, the load balancer that reaches the active router and the witness. The ports in this command are examples:
+For a router pair, name both routers, the load balancer that forwards to the active router and the witness. The ports in this command are examples:
 
 ```bash
 python -m narwhal.observability.stack.start.cli \

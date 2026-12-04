@@ -131,8 +131,8 @@ A non-empty `gateway.mode` renders an HTTPRoute. With `inferencePool`, it also r
 | `monitoring.grafana.image` | `"grafana/grafana:13.3.2@sha256:81556409ba48b2b922e0adb69a2511337d8ba7578f11962eefa6149a2d815101"` | Empty, or `<repository>@sha256:<hex>` | Grafana image by registry digest. |
 | `monitoring.grafana.admin` | | Object | The Secret with the Grafana admin login; without one, the controller generates the Secret grafana-admin. |
 | `monitoring.grafana.admin.secretName` | | DNS subdomain name | Name of the Secret. |
-| `monitoring.grafana.admin.userKey` | | Secret key name | Key of the Secret that holds the admin user name. |
-| `monitoring.grafana.admin.passwordKey` | | Secret key name | Key of the Secret that holds the admin password. |
+| `monitoring.grafana.admin.userKey` | | Secret key name | Key of the Secret that contains the admin user name. |
+| `monitoring.grafana.admin.passwordKey` | | Secret key name | Key of the Secret that contains the admin password. |
 | `monitoring.grafana.storage` | | Object | A claim for the Grafana data; without it, data lives as long as the pod. |
 | `monitoring.grafana.storage.storageClassName` | | DNS subdomain name | StorageClass of the data claim. Required. |
 | `monitoring.grafana.storage.size` | | Kubernetes quantity, such as `200Gi` | Requested size of the data claim, such as 20Gi. Required. |
@@ -144,7 +144,7 @@ A non-empty `gateway.mode` renders an HTTPRoute. With `inferencePool`, it also r
 | `monitoring.alertmanagerUrl` | `""` | Empty, or `http(s)://HOST:PORT[/PATH]` | Alertmanager that Prometheus sends alerts to; without one, alerts show only on the Prometheus alerts page. |
 | `monitoring.controlTokenSecret` | | Object | The Secret with the fleet's control token, which Prometheus sends to the routers: `spec.controlTokenSecret` of the NarwhalFleet, or narwhal-router-token, key token, which the controller generates. |
 | `monitoring.controlTokenSecret.name` | `"narwhal-router-token"` | DNS subdomain name | Name of the Secret. Required. |
-| `monitoring.controlTokenSecret.key` | `"token"` | Secret key name | Key of the Secret that holds the control token. Required. |
+| `monitoring.controlTokenSecret.key` | `"token"` | Secret key name | Key of the Secret that contains the control token. Required. |
 | `monitoring.serviceMonitors` | | Object | Use the cluster's Prometheus Operator instead of the bundled Prometheus. |
 | `monitoring.serviceMonitors.enabled` | `false` | `true` or `false` | Render a ServiceMonitor, PodMonitors, a ScrapeConfig and a PrometheusRule in place of the chart's Prometheus. |
 | `monitoring.serviceMonitors.labels` | `{}` | Map; each label value | Labels the cluster's Prometheus selects the monitors and rules by. |
@@ -155,7 +155,7 @@ A non-empty `gateway.mode` renders an HTTPRoute. With `inferencePool`, it also r
 
 - `monitoring.enabled` requires `grafana`, and `prometheus.image` unless `serviceMonitors.enabled`, and `grafana.image` unless `dashboardConfigMap.enabled`.
 - `serviceMonitors.enabled` requires `dashboardConfigMap.enabled` and refuses `alertmanagerUrl`.
-- `grafana.admin` takes `secretName`, `userKey` and `passwordKey` together.
+- `grafana.admin` requires `secretName`, `userKey` and `passwordKey` together.
 
 ## Direct engines
 

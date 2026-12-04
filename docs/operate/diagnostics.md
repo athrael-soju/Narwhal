@@ -36,7 +36,7 @@ The bundle contains these sources:
 | The instance, lifecycle and fleet files of a local fleet, and the files of its current run | `--instance`, in place of `--run` |
 | Any other regular file | `--artifact`, once for each file |
 
-From the run directory of an SSH or Kubernetes fleet, `--run` takes `run.json`, `deployment-status.json` and the `.json`, `.log`, `.stdout` and `.stderr` files under `stages/`. Name any other file of the run with `--artifact`.
+From the run directory of an SSH or Kubernetes fleet, `--run` collects `run.json`, `deployment-status.json` and the `.json`, `.log`, `.stdout` and `.stderr` files under `stages/`. Name any other file of the run with `--artifact`.
 
 `collect` sends its requests as diagnostic requests, so a standby router returns its own document for `/narwhal/state` and `/narwhal/lifecycle`. To compare both routers of a pair, collect one bundle from each.
 
@@ -55,7 +55,7 @@ The default timeout is 5 seconds per source and 30 seconds for the complete coll
 
 ### Check the bundle before you share it
 
-`collect` redacts each source before it writes it. It replaces the values of credential fields, bearer and basic credentials, credentials in URLs and the values of credential variables of its environment with `[REDACTED]`. For non-JSON files, the command truncates the file at the first detected credential. It leaves out credential files such as a secrets file, an `.env` file or a private key. It also removes prompts, messages and completions, and leaves out `journal.jsonl` and `completion.json`.
+`collect` redacts each source before it writes it. It replaces the values of credential fields, bearer and basic credentials, credentials in URLs and the values of credential variables of its environment with `[REDACTED]`. For non-JSON files, the command truncates the file at the first detected credential. It omits credential files such as a secrets file, an `.env` file or a private key. It also removes prompts, messages and completions, and omits `journal.jsonl` and `completion.json`.
 
 !!! warning
 
@@ -89,7 +89,7 @@ When the fleet's run directory has a run record, the shell opens in the host ima
 
 ### Forward a router port
 
-`tunnel` forwards ports on `127.0.0.1` of the workstation to the host of a role until it is interrupted. Each `--forward` takes a workstation port and a host port. The role is `router` by default, and `--role standby-router` selects the other router of a pair.
+`tunnel` forwards ports on `127.0.0.1` of the workstation to the host of a role until it is interrupted. Each `--forward` accepts a workstation port and a host port. The role is `router` by default, and `--role standby-router` selects the other router of a pair.
 
 A router listens on the address of its URL. Take the address and the port from the router line of `narwhal fleet status`, and pass the address as `--remote-address`. `--remote-address` takes an IP address, not a host name:
 

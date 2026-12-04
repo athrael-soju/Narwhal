@@ -112,7 +112,7 @@ One role controller decision with the measurements behind it.
 | `prefill` | integer | Prefill engines of the split that the decision proposes. A hold reports the best-scoring adjacent split, or the current count when it scored none. An urgent evaluation held before scoring reports the current count plus or minus 1. |
 | `decode` | integer | Decode engines of the split that the decision proposes. A hold reports the best-scoring adjacent split, or the current count when it scored none. An urgent evaluation held before scoring reports the current count plus or minus 1. |
 | `by` | string | Caller: `reactive` for an evaluation, `decode_floor` or `floor_recovery` for a role floor restoration. |
-| `reason` | string | Why the controller moved, held or blocked, such as `waiting for sustained demand`. |
+| `reason` | string | Reason the controller moved, held or blocked, such as `waiting for sustained demand`. |
 | `result` | string | `applied`, `held`, `blocked` or `advisory`. |
 | `applied` | boolean | Whether `result` is `applied`, so an engine changed role. |
 | `current_prefill` | integer or null | Prefill engines of the current split. Null in a role floor restoration, and in a regular evaluation held before scoring splits. |
@@ -192,7 +192,7 @@ Health of the monitoring loop, event loop load and failures of each stage.
 
 | Field | Type | Description |
 | --- | --- | --- |
-| `degraded` | boolean | Whether `controller.monitor_failure_limit` failed monitoring passes in a row have degraded monitoring. A degraded router is not ready. |
+| `degraded` | boolean | Whether `controller.monitor_failure_limit` consecutive failed monitoring passes have degraded monitoring. A degraded router is not ready. |
 | `reason` | string or null | First failure of the run of passes that degraded monitoring, as `<exception class>:<stage>`. Null while monitoring is healthy. |
 | `core_consecutive` | integer | Consecutive monitoring passes with a failed stage. |
 | `core_failures` | integer | Monitoring passes with a failed stage. |
@@ -359,7 +359,7 @@ Requests held by the HTTP layer, attempt and retry counts, and token totals.
 | --- | --- | --- |
 | `http_retained` | integer | Completion requests in the router, admitted or queued. |
 | `http_retained_limit` | integer | Completion requests the ingress accepts at most: the in-flight limit plus `serving.queue_capacity`. |
-| `http_retained_high_water` | integer | Most completion requests the router has held at once. |
+| `http_retained_high_water` | integer | Maximum completion requests the router has retained at once. |
 | `prefill_attempts` | integer | Attempts started, retries included. Each attempt starts with its prefill leg. |
 | `decode_attempts` | integer | Decode legs started, retries included. |
 | `retry_attempts` | integer | Attempts after the first attempt of a request. |
@@ -594,13 +594,13 @@ Consecutive failures of one engine by failure class.
 
 | Field | Type | Description |
 | --- | --- | --- |
-| `connection` | integer | Legs in a row that could not connect: the connection was refused or timed out, or the host did not resolve or was unreachable. |
+| `connection` | integer | Consecutive legs that could not connect: the connection was refused or timed out, or the host did not resolve or was unreachable. |
 | `timeout` | integer | Legs that timed out or failed with an error of no other class, such as a read or protocol error, since the latest health response. A successful leg does not reset it. |
 | `overload` | integer | Legs that got HTTP 408 or 429, and decode legs with no first token in time, since the latest health response. A successful leg does not reset it. |
-| `inference_status` | integer | Legs in a row that got HTTP 401 or a 5xx status. |
-| `kv_handoff` | integer | Prefill responses in a row with no handoff parameters. |
-| `stream` | integer | Decode streams in a row that went silent or ended without their terminator. |
-| `liveness` | integer | Liveness sweeps in a row that the engine missed. |
+| `inference_status` | integer | Consecutive legs that got HTTP 401 or a 5xx status. |
+| `kv_handoff` | integer | Consecutive prefill responses with no handoff parameters. |
+| `stream` | integer | Consecutive decode streams that went silent or ended without their terminator. |
+| `liveness` | integer | Consecutive liveness sweeps the engine missed. |
 
 #### `breaker.verifying[]`
 
@@ -639,7 +639,7 @@ Count of placement holds ended on one engine, by kind and cause.
 | --- | --- | --- |
 | `iid` | string | Engine ID. |
 | `kind` | `timed` or `inference` | `timed` or `inference`. |
-| `cause` | string | What ended the hold: `expired`, `superseded`, `ejected`, `unattested`, `drained` or `uncovered`, or the evidence `health`, `verification` or `lifecycle`. |
+| `cause` | string | Cause that ended the hold: `expired`, `superseded`, `ejected`, `unattested`, `drained` or `uncovered`, or the evidence `health`, `verification` or `lifecycle`. |
 | `count` | integer | Holds of this kind on the engine that ended for this cause. |
 
 #### `breaker.probes[]`
@@ -660,7 +660,7 @@ Count of readmissions of one engine, by evidence.
 | Field | Type | Description |
 | --- | --- | --- |
 | `iid` | string | Engine ID. |
-| `evidence` | string | What readmitted the engine: `health` for a health response, `verification` for a passed inference probe, `lifecycle` for a readmission validation. |
+| `evidence` | string | Evidence that readmitted the engine: `health` for a health response, `verification` for a passed inference probe, `lifecycle` for a readmission validation. |
 | `count` | integer | Readmissions of the engine on this evidence. |
 
 #### `residency.*`

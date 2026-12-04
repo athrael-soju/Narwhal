@@ -7,7 +7,7 @@ description: "The narwhal.command-result document of --format json, its statuses
 
 A command run with `--format json` prints one `narwhal.command-result` document on stdout and all other output on stderr. The sections below list its fields, the status and exit code of each outcome, the action log of `narwhal fleet` and the schema version of every document Narwhal reads and writes. For the commands that accept `--format`, see the [CLI reference](../index.md).
 
-This command names a fleet file that does not exist. It prints the document below on one line, shown here indented, and exits with status 2:
+This command specifies a fleet file that does not exist. It prints the document below on one line, shown here indented, and exits with status 2:
 
 ```sh
 narwhal-check --format json --fleet no-such-fleet.json

@@ -16,7 +16,7 @@ ASK = {"data": {"output_tokens": 4, "engines": {"prefill": "n1", "decode": "n3"}
 
 
 class Fleet:
-    """Fake narwhal command that records each call and answers from a table."""
+    """Fake narwhal command that records each call and responds from a table."""
 
     def __init__(self, **answers: tuple[int, str]) -> None:
         self.answers = {"status": (0, json.dumps(STATUS)), "ask": (0, json.dumps(ASK)), **answers}
@@ -25,7 +25,7 @@ class Fleet:
     def __call__(
         self, arguments: Sequence[str], directory: Path
     ) -> subprocess.CompletedProcess[str]:
-        """Answer one command by its action."""
+        """Respond to one command by its action."""
         action = arguments[1]
         self.calls.append(action)
         code, output = self.answers.get(action, (0, ""))

@@ -40,7 +40,7 @@ narwhal-serve [-h] [--version] --fleet FLEET [--host HOST] [--port PORT]
 | `--max-concurrent` | integer | the fleet file's max_connections | Requests in flight at once. |
 | `--graceful-timeout` | integer | the fleet file's graceful_timeout_s | Whole seconds that in-flight requests get to finish at shutdown. Zero or greater. |
 | `--shutdown-drain` | float | `0.5` | Seconds that a stopping router keeps serving after its readiness fails and before it stops listening. Zero or greater. Set it longer than the health-check interval of the load balancer. |
-| `--standby-of` | string | | URL of the primary router that this router shadows as a standby. The standby reports not ready while it follows the handoff of the primary. It attempts a takeover once the primary stops answering and the lease expires. |
+| `--standby-of` | string | | URL of the primary router that this router shadows as a standby. The standby reports not ready while it follows the handoff of the primary. It attempts a takeover once the primary stops responding and the lease expires. |
 | `--first-start-primary` | flag | | Start as the primary when the lease is absent or has never been held, or when a file or witness lease has no holder or expired more than `--standby-max-handoff-age` seconds ago. Start as the standby of `--standby-of` otherwise. |
 | `--standby-probe-interval` | float | 0.25 | Seconds between the standby's probes of the primary. Positive. |
 | `--standby-takeover-after` | integer | 4 | Consecutive failed probes before the standby attempts a takeover. At least 1. |

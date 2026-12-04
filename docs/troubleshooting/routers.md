@@ -158,8 +158,8 @@ The standby attempts a takeover after `--standby-takeover-after` consecutive fai
     | Line ends with | Cause | Action |
     | --- | --- | --- |
     | `handoff signature does not match the control token` | The two routers have different control tokens. | Give both the same token and restart the standby. |
-    | `handoff is not signed over the nonce of this request: a replay` | The handoff answers another request than the one the standby sent. Something between the routers replays recorded answers. | Find the process that answers in place of the primary at the URL of `--standby-of`. |
-    | `handoff version 2 from a primary that signs over a nonce: a replay, or X-Narwhal-Handoff-Nonce did not reach the primary` | A proxy between the routers drops the nonce header, or recorded answers are replayed. | Let the proxy pass `X-Narwhal-Handoff-Nonce`, or point `--standby-of` at the primary directly. |
+    | `handoff is not signed over the nonce of this request: a replay` | The handoff responds to a different request from the one the standby sent. Something between the routers replays recorded responses. | Find the process that responds in place of the primary at the URL of `--standby-of`. |
+    | `handoff version 2 from a primary that signs over a nonce: a replay, or X-Narwhal-Handoff-Nonce did not reach the primary` | A proxy between the routers drops the nonce header, or recorded responses are replayed. | Let the proxy pass `X-Narwhal-Handoff-Nonce`, or point `--standby-of` at the primary directly. |
     | `HTTP 422` | A proxy between the routers changes `X-Narwhal-Handoff-Nonce`, so the primary refuses the request. | Let the proxy pass `X-Narwhal-Handoff-Nonce` unchanged, or point `--standby-of` at the primary directly. |
 
 A completed takeover logs `TAKEOVER: claimed epoch <epoch> after <count> failed probes; applied run <run> with <count> roles; <seconds>s since last good answer`. A takeover with no handoff, which a witness or a Kubernetes Lease allows, logs a line that starts with `COLD START`.

@@ -264,7 +264,7 @@ PAGES: tuple[Page, ...] = (
                     )
                     + "\n\nWith `--target local`:\n\n"
                     + _list(
-                        "`init` takes `--run`, `--template`, `--engine-count`, `--port-base`, "
+                        "`init` accepts `--run`, `--template`, `--engine-count`, `--port-base`, "
                         "`--accelerator` and `--model`, and rejects every other "
                         "option except `--format`.",
                         "`--engine-count` is from 2 to 8, and `--port-base` is from 1 to 65535.",
@@ -343,7 +343,7 @@ PAGES: tuple[Page, ...] = (
                 (
                     "cache-groups",
                     SSH_ONLY.format(name="cache-groups")
-                    + " `ROLE` is `engine-<n>`. Each role takes at most one `--cache-layout` and "
+                    + " `ROLE` is `engine-<n>`. Each role accepts at most one `--cache-layout` and "
                     "one `--transfer-record`.",
                 ),
                 (
@@ -362,7 +362,7 @@ PAGES: tuple[Page, ...] = (
                     "tunnel",
                     SSH_ONLY.format(name="tunnel")
                     + " `--role` is a role of the host inventory. Each port of `--forward` is "
-                    "from 1 to 65535, and each `--forward` takes a distinct local port. "
+                    "from 1 to 65535, and each `--forward` uses a distinct local port. "
                     "`tunnel` rejects `--format json`.",
                 ),
             ),
@@ -448,7 +448,7 @@ PAGES: tuple[Page, ...] = (
                     "The target rules of `status` apply. `--deadline` is positive and at most "
                     "86400. `--wait` is rejected with `--target kubernetes`. `--timeout` is "
                     "positive.\n\n"
-                    "`drain` takes one engine, because the router refuses a drain while "
+                    "`drain` accepts one engine, because the router refuses a drain while "
                     "another engine is out of `active`. It prints one line, as "
                     "`drain <engine> at <router>: <outcome>`, with the reason of the router "
                     "after an outcome other than `ok`. The line omits ` at <router>` after a "
@@ -488,7 +488,7 @@ PAGES: tuple[Page, ...] = (
                 + ". For the tasks, see [Checking fleet state](../../operate/state.md) and "
                 "[Draining and readmitting engines](../../operate/drain.md).",
                 "Every command acts at the router that holds the lease. On SSH hosts, the "
-                "command reaches each router in the fleet file through an SSH forward to its "
+                "command connects to each router in the fleet file through an SSH forward to its "
                 "host, or calls each `--router` URL directly. It requests `/narwhal/state` from "
                 "the routers in turn and uses the first that does not return HTTP 503, which a "
                 "router returns when it does not control the fleet. With more than one router, "
@@ -677,7 +677,7 @@ PAGES: tuple[Page, ...] = (
                         ),
                     ),
                 ),
-                f"To bring up engines by hand, see {MANUAL}.",
+                f"To start engines manually, see {MANUAL}.",
             )
         ),
     ),

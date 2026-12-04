@@ -82,7 +82,7 @@ The command exits with status 0 for a `success` bundle and 3 for a `partial` one
 | `--run` | The files of the run directory in the next list. |
 | `--artifact` | The named file. |
 
-From a run directory, the command takes `fleet.json`, `profiles.json`, `teardown.json` and `router-state.json` when they exist, and the files that match these patterns:
+From a run directory, the command collects `fleet.json`, `profiles.json`, `teardown.json` and `router-state.json` when they exist, and the files that match these patterns:
 
 ```text
 *.log  *.stdout  *.stderr  *.command.json  *.stage.json
@@ -92,7 +92,7 @@ launch/run.json
 launch/stages/**/*.json  launch/stages/**/*.log  launch/stages/**/*.stdout  launch/stages/**/*.stderr
 ```
 
-With `--include-request-content`, it also takes `journal.jsonl`.
+With `--include-request-content`, it also collects `journal.jsonl`.
 
 The command reads only regular files and follows no symbolic link in a path. It reads at most `--max-source-bytes` of each source and keeps the first bytes of a longer one.
 

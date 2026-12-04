@@ -319,7 +319,7 @@ def create_app(
             None,
             pattern=f"^{handoff_state.NONCE.pattern}$",
             description="Nonce of the standby's request, 32 lowercase hexadecimal digits. The "
-            "router answers with a version 3 handoff signed over it, or with version 2 when the "
+            "router responds with a version 3 handoff signed over it, or with version 2 when the "
             "request has none",
         ),
     ) -> JSONResponse:

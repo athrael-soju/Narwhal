@@ -494,7 +494,7 @@ def _first_run_options(action: argparse.ArgumentParser) -> None:
         "--interface",
         metavar="NAME",
         help="network interface that every host serves on. The routers, HAProxy, the engines and "
-        "their sidecars take its address on their host. Each host must have one address on "
+        "their sidecars use its address on their host. Each host must have one address on "
         "it (default: the interface of the default route)",
     )
 
@@ -570,7 +570,7 @@ def _init_options(action: argparse.ArgumentParser) -> None:
         metavar="NAME",
         help="network interface that every host serves on, written as "
         "spec.engines.fabricInterface. The routers, HAProxy, the engines and their sidecars "
-        "take its address on their host. Each host must have one address on it. Over "
+        "use its address on their host. Each host must have one address on it. Over "
         "ucx_tcp, init writes no fabricInterface for a bridge. Applies with --target ssh "
         "(default: the interface of the default route)",
     )

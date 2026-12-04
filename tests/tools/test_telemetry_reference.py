@@ -184,7 +184,7 @@ def test_alert_table_groups_the_rules_by_what_failed(rules):
         groups=(("Alerting", ("ShopWatchdog",)), ("Shop", ("ShopClosed",))),
     )
     assert (
-        "| What failed | Alert | Severity | For | Summary |\n| --- | --- | --- | --- | --- |\n"
+        "| Area | Alert | Severity | For | Summary |\n| --- | --- | --- | --- | --- |\n"
         "| Alerting | `ShopWatchdog` | `watchdog` | | Always fires \\| by design. |\n"
         "| Shop | `ShopClosed` | `page` | 5m | Shop {{ $labels.instance }} is closed. |\n\n"
     ) in render_alerts(page, rules)

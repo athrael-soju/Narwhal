@@ -89,7 +89,7 @@ def attestation_key(router_token: str, own: str = "") -> str:
 
 
 def credential_names(fleet: Mapping[str, Any]) -> frozenset[str]:
-    """Names of the variables that hold the control token, the engine key or the attestation key."""
+    """Names of the variables with the control token, the engine key or the attestation key."""
     key_name = fleet.get("engine", {}).get("engine_api_key_env")
     return frozenset(
         {ROUTER_TOKEN_ENV, ENGINE_KEY_COPY, ATTESTATION_KEY_ENV, *([key_name] if key_name else [])}

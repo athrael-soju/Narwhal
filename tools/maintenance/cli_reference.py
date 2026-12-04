@@ -178,7 +178,7 @@ def _command(command: Command, parser: argparse.ArgumentParser, alone: bool) -> 
     if shared:
         names = [section.command.removeprefix(command.name).strip() for section in leaves]
         every = not command.only and len(leaves) == len(below) and not any(map(_nested, names))
-        subject = f"Every `{command.name}` subcommand takes" if every else f"{_and(names)} take"
+        subject = f"Every `{command.name}` subcommand accepts" if every else f"{_and(names)} accept"
         parts += ["## Shared options"] if alone else []
         parts += [f"{subject} these options:", *_tables(shared)]
     for section in below:

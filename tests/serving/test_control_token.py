@@ -23,7 +23,7 @@ FLEET_READS = [
 
 
 def read_paths(app) -> list[str]:
-    """Path of every route of the application that answers GET or HEAD."""
+    """Path of every route of the application that accepts GET or HEAD."""
     return sorted(
         {
             route.path.replace("{iid}", "d0")

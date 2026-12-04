@@ -1,5 +1,5 @@
 # Development, documentation and runtime dependencies, pinned for the repository gates with the
-# SHA-256 of every file PyPI holds for each pin. Write the hashes with
+# SHA-256 of every file PyPI publishes for each pin. Write the hashes with
 # python tools/maintenance/hash_constraints.py
 # Install: python tools/maintenance/install_pinned.py --project . --extras dev --editable
 annotated-doc==0.0.5 \

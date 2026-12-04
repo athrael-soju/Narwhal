@@ -90,16 +90,16 @@ _SPEC = object_field(
         ),
         "controller": router_settings.schema(
             "controller",
-            "The role controller of the routers. A field left out keeps the router's default",
+            "The role controller of the routers. An omitted field keeps the router's default",
         ),
         "serving": router_settings.schema(
             "serving",
-            "Admission, the queue, retries and request limits of the routers. A field left out "
+            "Admission, the queue, retries and request limits of the routers. An omitted field "
             "keeps the router's default",
         ),
         "recovery": router_settings.schema(
             "recovery",
-            "How the routers take a failing engine out of placement and back. A field left out "
+            "How the routers take a failing engine out of placement and back. An omitted field "
             "keeps the router's default",
         ),
         "profiling": PROFILING,
@@ -174,7 +174,7 @@ _CONDITION = object_field(
             min_length=1,
             pattern=r"^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$",
         ),
-        "message": string_field("What the reason means for this fleet", 32768),
+        "message": string_field("Meaning of the reason for this fleet", 32768),
     },
     required=["type", "status", "lastTransitionTime", "reason", "message"],
 )
@@ -191,7 +191,7 @@ _STAGE_STATUS = object_field(
 
 
 _STATUS = object_field(
-    "What the controller observed. Per-instance detail stays in the run record.",
+    "State the controller observed. Per-instance detail stays in the run record.",
     {
         "observedGeneration": {
             "type": "integer",
@@ -250,7 +250,7 @@ _STATUS = object_field(
                         "The SHA-256 of the pod's log", 64, pattern=r"^[0-9a-f]{64}$"
                     ),
                     "size": integer_field("The size of the pod's log in bytes", 0, 2**31 - 1),
-                    "error": string_field("Why the export failed", 1024),
+                    "error": string_field("Reason the export failed", 1024),
                 },
                 required=["nonce"],
             ),
@@ -272,7 +272,7 @@ _STATUS = object_field(
                         "The result's outcome", 16, enum=["ok", "degraded", "refused", "failed"]
                     ),
                     "result": string_field("The result document, as JSON", 32 * 1024),
-                    "error": string_field("Why the request failed", 1024),
+                    "error": string_field("Reason the request failed", 1024),
                 },
                 required=["nonce"],
             ),

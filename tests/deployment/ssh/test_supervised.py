@@ -34,7 +34,7 @@ class Docker:
         self.calls: list[tuple[list[str], str | None]] = []
 
     def __call__(self, argv, *, input=None):
-        """Answer a command of the supervisor."""
+        """Respond to a command of the supervisor."""
         argv = list(argv)
         self.calls.append((argv, input))
         if argv[:2] == ["docker", "inspect"]:
@@ -44,7 +44,7 @@ class Docker:
 
 
 class Deployment:
-    """Fake SSH deployment whose fleet names NARWHAL_ENGINE_KEY as the engine key variable."""
+    """Fake SSH deployment whose fleet specifies NARWHAL_ENGINE_KEY as the engine key variable."""
 
     def __init__(self, fleet: Path) -> None:
         self.fleet = fleet
