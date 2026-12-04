@@ -154,7 +154,7 @@ def test_slo_budgets_carry_their_origin_and_the_slo_label(router_state, scrape):
     assert values(scrape(router_state), "narwhal_slo_seconds", {"origin": "derived"}) == [2, 0.05]
 
 
-def test_outcome_reasons_render_as_labelled_counters(router_state, scrape):
+def test_outcome_reasons_render_as_labeled_counters(router_state, scrape):
     router_state["outcome_reasons"] |= {
         "failed": {"engine_error": 2},
         "refused": {"ttft": 1},

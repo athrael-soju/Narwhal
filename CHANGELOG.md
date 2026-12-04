@@ -4,9 +4,13 @@ All notable changes to Narwhal are documented in this file. Releases after 0.52.
 
 ## [Unreleased]
 
+### Changed
+
+- Messages and documentation use American English spelling. The changed messages are `not yet synchronized`, `synchronize the hosts' clocks`, `resynchronize from the residency snapshot` and `is not a normalized absolute path`. The `ssh-hosts` page section is now `#synchronize-the-clocks`. No field, option or metric name changes.
+
 ### Fixed
 
-- Attestation verification accepts engine and attestation URLs that the fleet file configures with an upper-case scheme or an empty query string. The router refuses a join when a member has the same normalised URL.
+- Attestation verification accepts engine and attestation URLs that the fleet file configures with an upper-case scheme or an empty query string. The router refuses a join when a member has the same normalized URL.
 - On the local target, `run` reports the shared library that the engine binary cannot load, such as `libgomp.so.1` on a minimal container image. The local fleet prerequisites list the system dependencies of the CPU build.
 
 ### Security

@@ -86,7 +86,7 @@ The admission policy `<namespace>-narwhal` and its binding apply to every pod, J
 
 The policy trusts the engine, router, gate and HAProxy labels only on an object whose sender it trusts: the controller's ServiceAccount for a workload, the Deployment controller for a ReplicaSet, and the Job, StatefulSet or ReplicaSet controller for a pod. It refuses anyone else who sends a pod or workload with those labels. Nobody can add the labels to an existing pod or take them off one. The policy checks an update to a pod only for its images and ephemeral containers. The direct engines are `direct-engine` pods, and the policy grants them nothing.
 
-Admission cannot stop a user who can act as the controller, and the routers' NetworkPolicy admits any pod labelled as Prometheus. With `monitoring.enabled` off or `monitoring.serviceMonitors.enabled` set, the NetworkPolicy leaves that label out; scrape with a cluster Prometheus through `networkPolicy.monitoring`.
+Admission cannot stop a user who can act as the controller, and the routers' NetworkPolicy admits any pod labeled as Prometheus. With `monitoring.enabled` off or `monitoring.serviceMonitors.enabled` set, the NetworkPolicy leaves that label out; scrape with a cluster Prometheus through `networkPolicy.monitoring`.
 The namespace runs with the Pod Security `privileged` level, because `baseline` refuses the engine pods' host network and `IPC_LOCK`. If the cluster enforces `baseline` by default, label the namespace `pod-security.kubernetes.io/enforce=privileged`. The admission policy then enforces the baseline's rules on every other pod.
 
 `helm uninstall` keeps the policy and its binding, and the state claim. Delete the policy and binding by hand once the namespace runs no fleet: `kubectl delete validatingadmissionpolicybinding <namespace>-narwhal` and `kubectl delete validatingadmissionpolicy <namespace>-narwhal`. If the fleet is gone for good, delete the claim or the namespace, since its run directories hold the salts and the key check's HMACs. The API server takes a few seconds to use a changed policy, so it refuses a direct engine that needs a source an install or upgrade adds to the allow-lists, until you upgrade again.
@@ -230,7 +230,7 @@ The cluster's Prometheus picks up the objects whose labels match its `serviceMon
 
 Several fleets can share one Prometheus: each series carries its fleet's `fleet` label, and every rule matches and aggregates within one fleet. Each release's `PrometheusRule` holds the same rules, and Alertmanager merges the identical alerts.
 
-With `monitoring.dashboardConfigMap.enabled`, the chart runs no Grafana. It renders the chart's dashboard as the ConfigMap `<release>-dashboard`, labelled for the Grafana dashboard sidecar. The dashboard is in Grafana's v2 dashboard format, which the cluster's Grafana must read. Pick the cluster's Prometheus in the dashboard's data source variable.
+With `monitoring.dashboardConfigMap.enabled`, the chart runs no Grafana. It renders the chart's dashboard as the ConfigMap `<release>-dashboard`, labeled for the Grafana dashboard sidecar. The dashboard is in Grafana's v2 dashboard format, which the cluster's Grafana must read. Pick the cluster's Prometheus in the dashboard's data source variable.
 
 ## Checking the chart
 

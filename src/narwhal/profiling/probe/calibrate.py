@@ -51,7 +51,7 @@ def calibration_rounds(pairs: list[Pair], slots: Mapping[str, str]) -> list[list
     """Rounds of engine pairs in which each device produces once and consumes once at most."""
     produced: dict[str, dict[int, Pair]] = {}
     consumed: dict[str, dict[int, Pair]] = {}
-    colour: dict[Pair, int] = {}
+    color: dict[Pair, int] = {}
     for pair in pairs:
         at_producer = produced.setdefault(slots[pair[0]], {})
         at_consumer = consumed.setdefault(slots[pair[1]], {})
@@ -66,18 +66,18 @@ def calibration_rounds(pairs: list[Pair], slots: Mapping[str, str]) -> list[list
                 consumer_side = not consumer_side
                 wanted = other if wanted == free else free
             for edge in path:
-                del produced[slots[edge[0]]][colour[edge]]
-                del consumed[slots[edge[1]]][colour[edge]]
+                del produced[slots[edge[0]]][color[edge]]
+                del consumed[slots[edge[1]]][color[edge]]
             for edge in path:
-                colour[edge] = other if colour[edge] == free else free
-                produced[slots[edge[0]]][colour[edge]] = edge
-                consumed[slots[edge[1]]][colour[edge]] = edge
-        colour[pair] = free
+                color[edge] = other if color[edge] == free else free
+                produced[slots[edge[0]]][color[edge]] = edge
+                consumed[slots[edge[1]]][color[edge]] = edge
+        color[pair] = free
         at_producer[free] = pair
         at_consumer[free] = pair
     rounds: dict[int, list[Pair]] = {}
     for pair in pairs:
-        rounds.setdefault(colour[pair], []).append(pair)
+        rounds.setdefault(color[pair], []).append(pair)
     return [rounds[index] for index in sorted(rounds)]
 
 

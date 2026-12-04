@@ -28,7 +28,7 @@ disable_created_metrics()
 
 
 def gauge(name: str, help_text: str, samples: Samples) -> GaugeMetricFamily:
-    """Gauge family with one series for each labelled sample."""
+    """Gauge family with one series for each labeled sample."""
     family = GaugeMetricFamily(name, help_text)
     for labels, value in samples:
         family.add_sample(name, dict(labels), value)
@@ -36,7 +36,7 @@ def gauge(name: str, help_text: str, samples: Samples) -> GaugeMetricFamily:
 
 
 def counter(name: str, help_text: str, samples: Samples) -> CounterMetricFamily:
-    """Counter family with one series for each labelled sample, named with a `_total` suffix."""
+    """Counter family with one series for each labeled sample, named with a `_total` suffix."""
     if not name.endswith("_total"):
         raise ValueError(f"counter {name} must end in _total")
     family = CounterMetricFamily(name, help_text)

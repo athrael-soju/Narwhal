@@ -670,7 +670,7 @@ Router view of the prefix cache of one engine.
 | Field | Type | Description |
 | --- | --- | --- |
 | `known` | boolean | Whether the view of the engine's prefix cache is known. An unknown view reports no cached blocks, so prefill on the engine is priced as cold. |
-| `reason` | string | Reason that the sidecar or the router gives for the state of the view, such as `not yet synchronised`. |
+| `reason` | string | Reason that the sidecar or the router gives for the state of the view, such as `not yet synchronized`. |
 | `epoch` | string or null | Epoch of the sidecar's residency index, which changes when the sidecar restarts. Null before the first snapshot, and after the router drops the view on a failed refresh, a missing attestation sidecar or an engine with no cache events. |
 | `sequence` | integer or null | Sequence number of the latest cache event batch in the view. Null before the first snapshot, after the router drops the view, and while the sidecar has applied no batch. |
 | `block_size` | integer or null | Tokens in one cache block of the engine. Null until the router reads it from a sidecar that has seen a stored block. |

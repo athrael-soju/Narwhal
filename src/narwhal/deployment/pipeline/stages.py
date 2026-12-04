@@ -148,7 +148,7 @@ def _cleanup(
     started = time.monotonic()
     escalated = False
     deadline = started + grace
-    signalled: set[int] = set()
+    signaled: set[int] = set()
     leader_only = False
     while True:
         members = _discover(owned, leader)
@@ -175,14 +175,14 @@ def _cleanup(
                 break
             escalated = True
             deadline = now + kill
-            signalled.clear()
+            signaled.clear()
         targets = {
             pid: ticks
             for pid, ticks in live.items()
-            if pid not in signalled and not (hold_leader and escalated and pid == leader)
+            if pid not in signaled and not (hold_leader and escalated and pid == leader)
         }
         _signal(targets, signal.SIGKILL if escalated else signal.SIGTERM)
-        signalled.update(targets)
+        signaled.update(targets)
         time.sleep(0.02)
     if child is not None:
         child.poll()

@@ -177,7 +177,7 @@ def test_template_example_reads_the_default_template():
     assert ("`allocation.engine_count`", f"`{count}`", "`spec.local.engineCount`") in found.rows
 
 
-def test_column_of_numbers_is_centred():
+def test_column_of_numbers_is_centered():
     table = configuration_reference.Table(("Name", "Count"), (("`a`", "`4`"), ("`b`", "")))
     assert configuration_reference._markdown(table).splitlines()[1] == "| --- | :---: |"
 

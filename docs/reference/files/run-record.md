@@ -4,7 +4,7 @@ description: Every field of the narwhal.deployment-run record in run.json and of
 
 # Run record and deployment status
 
-`narwhal deploy run` records the latest attempt of every stage in `run.json` of the run directory. On SSH hosts and on Kubernetes it also summarises the run in `deployment-status.json`. For the other files of a run, see [Run directory](run-directory.md). For when a stage runs again, see [Deployment stages and reuse](../../concepts/deployment-stages.md).
+`narwhal deploy run` records the latest attempt of every stage in `run.json` of the run directory. On SSH hosts and on Kubernetes it also summarizes the run in `deployment-status.json`. For the other files of a run, see [Run directory](run-directory.md). For when a stage runs again, see [Deployment stages and reuse](../../concepts/deployment-stages.md).
 
 | Question | File | Fields |
 | --- | --- | --- |

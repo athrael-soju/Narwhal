@@ -16,11 +16,11 @@ from ..engines.residency import cached_prefix_blocks
 
 @dataclass
 class EngineResidency:
-    """Cached prefix blocks of one engine, as last synchronised from its sidecar."""
+    """Cached prefix blocks of one engine, as last synchronized from its sidecar."""
 
     iid: str
     known: bool = False
-    reason: str = "not yet synchronised"
+    reason: str = "not yet synchronized"
     epoch: str | None = None
     process_start_time_seconds: float | None = None
     sequence: int | None = None

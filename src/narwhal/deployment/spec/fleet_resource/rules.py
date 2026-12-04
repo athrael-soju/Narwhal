@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-from .patterns import DECIMAL, DOT_SEGMENT, HOST_PATH_REFUSED, NORMALISED
+from .patterns import DECIMAL, DOT_SEGMENT, HOST_PATH_REFUSED, NORMALIZED
 
 
 def cel_rule(rule: str, message: str) -> dict:
@@ -162,7 +162,7 @@ def read_only_field() -> dict:
 
 
 def absolute_path_field(description: str, *, host: bool = False) -> dict:
-    """Schema of a normalised absolute path, with host system directories refused on request."""
+    """Schema of a normalized absolute path, with host system directories refused on request."""
     rules = [cel_rule("!" + cel_match(DOT_SEGMENT), "must not hold a . or .. segment")]
     if host:
         rules.append(
@@ -171,4 +171,4 @@ def absolute_path_field(description: str, *, host: bool = False) -> dict:
                 "must not be or lie in a node's system, kubelet or container runtime directory",
             )
         )
-    return string_field(description, 4096, pattern=NORMALISED, rules=rules)
+    return string_field(description, 4096, pattern=NORMALIZED, rules=rules)

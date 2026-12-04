@@ -174,7 +174,7 @@ def supervised_argv(
     credential_directory: str,
     credentials: Collection[str],
 ) -> tuple[str, ...]:
-    """Command that starts a restarting container labelled with the run.
+    """Command that starts a restarting container labeled with the run.
 
     The container reads its environment from the environment file and loads the files of the
     credential directory, mounted read-only, into the environment of its command. The command

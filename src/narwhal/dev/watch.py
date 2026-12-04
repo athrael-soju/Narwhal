@@ -374,14 +374,14 @@ def panel(
         if engine["iid"] in switched:
             style = f"bold reverse {style}"
         load = Table.grid(padding=(0, 1))
-        colour = ROLE_STYLES.get(role, "white")
+        color = ROLE_STYLES.get(role, "white")
         load.add_row(
             ProgressBar(
                 total=scale,
                 completed=engine["requests"],
                 width=12,
-                complete_style=colour,
-                finished_style=colour,
+                complete_style=color,
+                finished_style=color,
             ),
             Text(str(engine["requests"]), justify="right"),
         )
