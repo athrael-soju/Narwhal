@@ -1,5 +1,6 @@
 ---
 description: Path of the router's request journal and every field of its metadata, request and event rows.
+type: reference
 ---
 
 # Request journal

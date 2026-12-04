@@ -1,5 +1,6 @@
 ---
 description: Collect a redacted diagnostic bundle with narwhal diagnostics collect, copy the evidence of a Kubernetes fleet, and reach a host with deploy shell and deploy tunnel.
+type: guide
 ---
 
 # Collecting diagnostics

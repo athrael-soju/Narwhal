@@ -1,5 +1,6 @@
 ---
 description: Drain states, readmission checks, joins, leaves, membership generations and the engine restart policy.
+type: concept
 ---
 
 # Engine lifecycle and membership

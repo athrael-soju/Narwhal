@@ -1,5 +1,6 @@
 ---
 description: The attestation sidecar, the process generation of an engine, the launch digest, the signature over the router's nonce and the engine contract that the router checks.
+type: concept
 ---
 
 # Engine attestation

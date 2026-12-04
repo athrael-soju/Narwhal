@@ -1,5 +1,6 @@
 ---
 description: Restart one engine under the individual policy, or every engine as one wave under the whole_wave policy, and return the engines to placement.
+type: guide
 ---
 
 # Restarting engines

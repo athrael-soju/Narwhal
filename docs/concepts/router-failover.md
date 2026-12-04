@@ -1,5 +1,6 @@
 ---
 description: The router lease on a file, a witness or a Kubernetes Lease, fencing of the holder and at the engine sidecars, and the standby's handoff and takeover.
+type: concept
 ---
 
 # Router lease and failover

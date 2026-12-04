@@ -1,5 +1,6 @@
 ---
 description: The processes of a Narwhal fleet, the parts of the router and the path of one request from arrival to its journal row.
+type: concept
 ---
 
 # Architecture

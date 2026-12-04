@@ -1,5 +1,6 @@
 ---
 description: Take an engine out of placement with narwhal fleet drain, wait for its requests to finish and return it with narwhal fleet readmit.
+type: guide
 ---
 
 # Draining and readmitting engines

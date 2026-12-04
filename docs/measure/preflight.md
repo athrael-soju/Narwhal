@@ -1,5 +1,6 @@
 ---
 description: Run the preflight gates with narwhal-check, save and verify directed KV evidence, and calibrate the first-token deadline.
+type: guide
 ---
 
 # Running preflight and calibration

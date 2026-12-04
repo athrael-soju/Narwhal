@@ -1,5 +1,6 @@
 ---
 description: Causes and recovery for completion requests that return HTTP 429, 503, 504 or 502, and for requests that miss the SLO.
+type: troubleshooting
 ---
 
 # Requests and latency

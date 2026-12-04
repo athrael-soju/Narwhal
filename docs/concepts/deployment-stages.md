@@ -1,5 +1,6 @@
 ---
 description: The stage graph of narwhal deploy, the facts each stage records, the conditions that rerun a stage and the evidence a new run reuses.
+type: concept
 ---
 
 # Deployment stages and reuse

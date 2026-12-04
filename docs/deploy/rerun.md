@@ -1,5 +1,6 @@
 ---
 description: Change an input of a deployed fleet, preview and rerun the stages it affects, stop at a stage and reuse the profiles of an earlier run.
+type: guide
 ---
 
 # Rerunning a deployment

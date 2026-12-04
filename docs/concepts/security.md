@@ -1,5 +1,6 @@
 ---
 description: Control token, engine key and process check, secrets file, redaction, and the chart's admission and network policies.
+type: concept
 ---
 
 # Security model

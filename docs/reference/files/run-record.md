@@ -1,5 +1,6 @@
 ---
 description: Every field of the narwhal.deployment-run record in run.json and of the narwhal.deployment-status document.
+type: reference
 ---
 
 # Run record and deployment status

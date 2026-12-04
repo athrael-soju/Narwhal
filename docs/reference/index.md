@@ -1,5 +1,6 @@
 ---
 description: The installed commands, the configuration files and every reference page for the CLI, the configuration, the HTTP API, the telemetry and the files.
+type: reference
 ---
 
 # Reference

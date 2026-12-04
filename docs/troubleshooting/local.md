@@ -1,5 +1,6 @@
 ---
 description: Causes and recovery steps for a local fleet that does not download, start, verify or stop.
+type: troubleshooting
 ---
 
 # Local fleets

@@ -1,5 +1,6 @@
 ---
 description: The launch inputs of spec.engines.launch and every field of the narwhal.engine-launch document, with the rules of each engine backend.
+type: reference
 ---
 
 # Engine launch settings

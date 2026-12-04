@@ -1,5 +1,6 @@
 ---
 description: Docker, GPUs, host keys, images, the model directory, ports and the fabric interface that each SSH host needs before narwhal deploy init.
+type: guide
 ---
 
 # SSH host preparation

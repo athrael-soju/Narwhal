@@ -1,5 +1,6 @@
 ---
 description: Offer a synthetic workload to a fleet at fixed rates with deploy run --trial or the load trial module, and check each rate against latency thresholds.
+type: guide
 ---
 
 # Running a capacity trial

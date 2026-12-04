@@ -1,5 +1,6 @@
 ---
 description: What Narwhal is, the parts of a fleet and where each section of the documentation starts.
+type: guide
 hide:
   - toc
 ---

@@ -1,5 +1,6 @@
 ---
 description: Read the routers, the lease, the membership, the deployment stages and the router states of a running fleet.
+type: guide
 ---
 
 # Checking fleet state

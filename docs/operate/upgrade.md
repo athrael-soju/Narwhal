@@ -1,5 +1,6 @@
 ---
 description: Move a fleet on SSH hosts or on Kubernetes to a new release, upgrade the Helm chart and its CRD, and upgrade manually started routers.
+type: guide
 ---
 
 # Upgrading a fleet

@@ -1,5 +1,6 @@
 ---
 description: Day-two tasks on a running fleet, the command or route for each, what the fleet needs for it, and the guide for each.
+type: guide
 hide:
   - toc
 ---

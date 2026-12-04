@@ -1,5 +1,6 @@
 ---
 description: Cluster requirements, the install and upgrade commands, the model volume policy and the objects the narwhal chart installs.
+type: guide
 ---
 
 # Helm chart installation

@@ -1,5 +1,6 @@
 ---
 description: Follow a takeover by the standby router, restart a router, resume a single router from its saved state and recover a fenced router.
+type: guide
 ---
 
 # Recovering a router

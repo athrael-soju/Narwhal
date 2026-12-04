@@ -1,5 +1,6 @@
 ---
 description: What the live view, the monitoring stack and the dashboard each show, when to use which, and the page for each.
+type: guide
 hide:
   - toc
 ---

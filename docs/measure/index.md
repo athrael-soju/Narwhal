@@ -1,5 +1,6 @@
 ---
 description: The measurements of a deployment, the stage that runs each and the guide for running one alone.
+type: guide
 ---
 
 # Measure

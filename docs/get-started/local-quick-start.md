@@ -1,5 +1,6 @@
 ---
 description: Start four engines and a router on one machine with narwhal dev demo, send a request and remove the fleet.
+type: guide
 ---
 
 # Local quick start

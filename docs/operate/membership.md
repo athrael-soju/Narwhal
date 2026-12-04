@@ -1,5 +1,6 @@
 ---
 description: Join an engine to a running router, remove one after it drains, and return the membership to the fleet file with narwhal fleet reset.
+type: guide
 ---
 
 # Adding and removing engines

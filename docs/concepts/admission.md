@@ -1,5 +1,6 @@
 ---
 description: The in-flight limit, saturation, the admission queue, predictive refusal, the request deadline and the retry budget.
+type: concept
 ---
 
 # Admission and retries

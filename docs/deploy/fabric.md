@@ -1,5 +1,6 @@
 ---
 description: Run transfer-measure, cache-groups and fabric alone against the run directory of an SSH fleet and read their verdicts.
+type: guide
 ---
 
 # Qualifying the transfer fabric

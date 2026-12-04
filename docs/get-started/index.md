@@ -1,5 +1,6 @@
 ---
 description: Install the narwhal-inference wheel from PyPI, check its commands and choose the quick start of a target.
+type: guide
 ---
 
 # Get started

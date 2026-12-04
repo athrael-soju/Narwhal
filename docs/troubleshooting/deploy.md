@@ -1,5 +1,6 @@
 ---
 description: Failures of narwhal deploy run on SSH hosts, by the message each stage reports, with the recovery for each.
+type: troubleshooting
 ---
 
 # Deployment stages

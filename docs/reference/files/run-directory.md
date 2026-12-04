@@ -1,5 +1,6 @@
 ---
 description: Layout of a run directory on SSH hosts, Kubernetes and the local target, and the evidence files of each stage.
+type: reference
 ---
 
 # Run directory

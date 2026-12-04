@@ -1,5 +1,6 @@
 ---
 description: Prefix block identities, the residency index of the attestation sidecar, the router's cache views and their use in placement.
+type: concept
 ---
 
 # Prefix residency

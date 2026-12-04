@@ -1,5 +1,6 @@
 ---
 description: Install the narwhal chart, deploy a first fleet from one NarwhalFleet resource and send a request.
+type: guide
 ---
 
 # Kubernetes quick start

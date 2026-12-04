@@ -1,5 +1,6 @@
 ---
 description: Reconcile passes, gate Jobs, controller fencing, fleet requests, exports and the state volume of the Kubernetes controller.
+type: concept
 ---
 
 # Kubernetes controller

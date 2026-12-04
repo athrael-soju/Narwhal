@@ -1,5 +1,6 @@
 ---
 description: A NarwhalFleet that does not reach Ready, by the condition, reason and message that the controller reports.
+type: troubleshooting
 ---
 
 # Kubernetes fleets

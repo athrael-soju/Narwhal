@@ -1,5 +1,6 @@
 ---
 description: Demand estimates, split scores, the rules that admit a role change, role floors and the urgent recovery evaluations.
+type: concept
 ---
 
 # Role control

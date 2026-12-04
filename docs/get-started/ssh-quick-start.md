@@ -1,5 +1,6 @@
 ---
 description: Deploy a first fleet to SSH hosts with one narwhal deploy run command, send a request and stop the fleet.
+type: guide
 ---
 
 # SSH quick start

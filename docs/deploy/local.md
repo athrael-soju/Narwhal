@@ -1,5 +1,6 @@
 ---
 description: Start a fleet on one machine with narwhal deploy --target local, send load through it and remove it.
+type: guide
 ---
 
 # Running a local fleet

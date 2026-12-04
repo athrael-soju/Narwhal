@@ -1,5 +1,6 @@
 ---
 description: Write the fleet file and secrets file for SSH hosts, configure the checkpoint source, add a router pair, then plan, run, check and stop the fleet.
+type: guide
 ---
 
 # Deploying to SSH hosts

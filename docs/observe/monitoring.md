@@ -1,5 +1,6 @@
 ---
 description: Run Prometheus and Grafana for a fleet on SSH hosts, on Kubernetes or beside a manually started fleet, send alerts to Alertmanager and scrape the measurement tools.
+type: guide
 ---
 
 # Setting up monitoring
