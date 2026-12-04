@@ -71,18 +71,22 @@ class Frontends:
         options = f'--pull never --user "$(id -u):$(id -g)" --network host -v {mount}'
         certificate = shlex.quote(routers.balancer_tls_certificate)
         trusted = f"{work}/{TRUSTED_CERTIFICATES}"
-        readable = ""
         if routers.balancer_tls_bind:
             options += f" -v {certificate}:{balancer.CONTAINER_CERTIFICATE}:ro"
-            readable = (
-                ssh_target.or_fail(
-                    f"test -f {certificate} && test -r {certificate}",
-                    f"{routers.balancer_tls_certificate} is no file that the SSH user can read; "
-                    "set spec.ssh.loadBalancer.tls.certificate to the PEM file with the "
-                    "certificate, its chain and the private key",
-                )
-                + " && sed -n '/-----BEGIN CERTIFICATE-----/,/-----END CERTIFICATE-----/p' "
-                f"{certificate} > {shlex.quote(trusted)} && "
+            unreadable = shlex.quote(
+                f"{routers.balancer_tls_certificate} is no file that the SSH user can read; set "
+                "spec.ssh.loadBalancer.tls.certificate to the PEM file with the certificate, its "
+                "chain and the private key"
+            )
+            ssh.run(
+                host,
+                context.stage,
+                "read the TLS certificate",
+                f"cd {shlex.quote(root)} && "
+                f"{{ test -f {certificate} && test -r {certificate} || "
+                f"{{ echo {unreadable} >&2; exit 1; }}; }} && "
+                "sed -n '/-----BEGIN CERTIFICATE-----/,/-----END CERTIFICATE-----/p' "
+                f"{certificate} > {shlex.quote(trusted)}",
             )
         label = f"--label {supervision.RUN_LABEL}={context.run_id}"
         output = self.deployment.step(
@@ -90,8 +94,7 @@ class Frontends:
             host,
             "load-balancer",
             "start HAProxy",
-            readable
-            + ssh_target.or_fail(
+            ssh_target.or_fail(
                 f"docker run --rm {options} {image} haproxy -c -f {balancer.CONTAINER_CONFIG}",
                 "HAProxy refused its rendered configuration, or Docker could not run it",
             )
