@@ -23,6 +23,7 @@ For the complete option reference with defaults, see [`narwhal deploy`](../refer
 | Memory | 1.5 GB of host memory on the CPU, or 4.4 GB of GPU memory with the CUDA 12 build |
 | Ports | 18000 and 18101 to 18104 free on `127.0.0.1` |
 | GPU | Optional. The `cuda12` build needs an NVIDIA driver with CUDA 12 support |
+| Libraries | On Linux, the CPU build loads GNU OpenMP and OpenSSL 3 from the system. On Debian and Ubuntu, install `libgomp1` and `libssl3`, which Ubuntu 24.04 names `libssl3t64`. A minimal container image such as `python:3.12-slim` has no `libgomp1` |
 
 ## Start the fleet
 

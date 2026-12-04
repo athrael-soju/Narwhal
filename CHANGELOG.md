@@ -4,6 +4,10 @@ All notable changes to Narwhal are documented in this file. Releases after 0.52.
 
 ## [Unreleased]
 
+### Fixed
+
+- On the local target, `run` names the shared library that the engine build cannot load, such as `libgomp.so.1` on a minimal container image. The local fleet prerequisites list the libraries of the CPU build.
+
 ## [0.53.0] - 2026-12-04
 
 ### Added

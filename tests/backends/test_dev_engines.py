@@ -71,6 +71,17 @@ def test_llamacpp_check_rejects_a_binary_of_another_build(fp, returncode, stderr
         direct().check(BINARY, RUNTIME)
 
 
+def test_llamacpp_check_names_a_shared_library_that_the_machine_lacks(fp):
+    stderr = (
+        f"{BINARY}: error while loading shared libraries: libgomp.so.1: "
+        "cannot open shared object file: No such file or directory\n"
+    )
+    fp.register([str(BINARY), "--version"], stderr=stderr, returncode=127)
+
+    with pytest.raises(ValueError, match=r"needs the shared library libgomp\.so\.1, which"):
+        direct().check(BINARY, RUNTIME)
+
+
 def test_llamacpp_check_reports_a_binary_that_cannot_run(fp):
     def fail(process):
         raise PermissionError(13, "Permission denied")
