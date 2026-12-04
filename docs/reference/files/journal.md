@@ -97,7 +97,7 @@ The router writes one request row when a client request ends, whatever its outco
 | `error_type` | string or null | Error type sent to the client. Null on a completed request. |
 | `error_code` | string or null | Error code sent to the client. |
 | `reason` | string or null | Reason label that the outcome metrics carry. `unclassified` when an outcome that counts reasons gave none. |
-| `terminal` | string | Outcome. See [Outcomes](#outcomes). |
+| `terminal` | string | Outcome. See [Terminal outcomes](#terminal-outcomes). |
 
 A request row also has these fields when they apply:
 
@@ -110,7 +110,7 @@ A request row also has these fields when they apply:
 | `readiness_reason` | string | The router was not ready. The value is the reason that `/ready` reports. |
 | `standby_refusal` | `true` | A router that retries refusals on its peer rejected the request before counting it as offered. |
 
-### Outcomes
+### Terminal outcomes
 
 | `terminal` | Meaning |
 | --- | --- |

@@ -49,7 +49,7 @@ The queue grants seats in arrival order. A request leaves the queue without a se
 - The queue already has `serving.queue_capacity` requests when the request arrives. The router rejects the request.
 - The request has waited `serving.queue_timeout_s`. The router returns HTTP 504 with `queue_expired`. The same budget covers the wait for a prefill seat.
 - The request reaches its deadline.
-- In `predictive` mode, the request no longer passes the admission checks at its current price. The router refuses it.
+- In `predictive` mode, the request fails the admission checks at its current price. The router refuses it.
 
 ## Predictive admission
 

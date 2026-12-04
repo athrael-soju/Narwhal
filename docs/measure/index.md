@@ -11,7 +11,7 @@ On SSH hosts and on Kubernetes, `narwhal deploy run` takes these measurements in
 | Stage | Measurement | Standalone command | Guide |
 | --- | --- | --- | --- |
 | `cache-capture` | The live cache layout of each engine, for backends that capture it | `narwhal-engine capture-cache` | [Qualifying the transfer fabric](../deploy/fabric.md) |
-| `transfer-measure` | The size of a KV handoff of each engine, for backends whose handoffs are measured | `narwhal deploy transfer-measure`, on SSH hosts | [Qualifying the transfer fabric](../deploy/fabric.md) |
+| `transfer-measure` | The KV handoff size of each engine, on backends that measure it | `narwhal deploy transfer-measure`, on SSH hosts | [Qualifying the transfer fabric](../deploy/fabric.md) |
 | `cache-groups` | The cache-equivalence groups | `narwhal deploy cache-groups`, on SSH hosts | [Qualifying the transfer fabric](../deploy/fabric.md) |
 | `fabric-budget`, `fabric-edge` | The bandwidth that each group's handoffs need and a sample of each directed edge between engine hosts | `narwhal deploy fabric`, on SSH hosts | [Qualifying the transfer fabric](../deploy/fabric.md) |
 | `profile` | The prefill and decode curves of each idle engine | `narwhal-profile` | [Profiling engines](profiling.md) |

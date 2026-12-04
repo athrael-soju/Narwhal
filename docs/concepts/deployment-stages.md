@@ -94,7 +94,7 @@ A probe reads each live fact from the fleet at the start of the stage that produ
 
 - **Unchanged**: The recorded result holds.
 - **Changed**: The value differs from the record. Every stage that the fact reruns sees a changed digest and runs again.
-- **Gone**: The process or object no longer exists. The stage runs again.
+- **Gone**: The process or object does not exist. The stage runs again.
 - **Restarted and checked**: A supervised process restarted and passed the stage's check. The runner records the new identity and keeps the stage as passed. The later stages that the fact reruns see a changed digest and run again.
 - **Restarted, not checked**: `plan`, or `status` while another runner owns the run, found a restarted process and did not run its check. `run` runs the check first and reruns the stage only if the check fails.
 - **Not observed**: In `plan`, or in `status` while another runner owns the run, the probe needs a stage that has not passed yet. The runner keeps the recorded value.
@@ -106,7 +106,7 @@ On Kubernetes, the controller accepts the recorded fabric route of an edge for 1
 
 ### Stages that rerun an earlier stage
 
-A stage can find that a product of an earlier stage is no longer usable. The runner then invalidates the stage that produced the fact and starts the walk again from the first stage. Each fact can cause one restart in a run. A second one fails the run.
+A stage can find that a product of an earlier stage is unusable. The runner then invalidates the stage that produced the fact and starts the walk again from the first stage. Each fact can cause one restart in a run. A second one fails the run.
 
 ## Interrupted and timed-out attempts
 

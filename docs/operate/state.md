@@ -91,8 +91,8 @@ On SSH hosts, `status` prints one line for each stage with its state, its attemp
 | `holds` | The recorded fact is still current. |
 | `restarted and checked` | The process restarted and passed its check. `status` records the new process in the run record. |
 | `restarted, not checked` | The process restarted. Another command has locked the run directory, so `status` did not check or record it. |
-| `changed` | The recorded fact is no longer current. |
-| `gone` | The recorded process or fact no longer exists. |
+| `changed` | The recorded fact is not current. |
+| `gone` | The recorded process or fact does not exist. |
 | `unreadable` | `status` could not read the fact from the host. |
 | `not observed` | `status` cannot observe this fact. |
 

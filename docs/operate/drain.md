@@ -12,7 +12,7 @@ For the complete option reference, see [`narwhal fleet`](../reference/cli/fleet.
 
 - The fleet runs with `recovery.engine_restart_policy` set to `individual`, which is the default. A router with the `whole_wave` policy refuses to drain a single engine. See [Restarting engines](restart-engines.md#restart-the-entire-fleet-under-whole_wave).
 - The fleet has an engine contract. `narwhal deploy` writes one. A router without a complete `engine_contract` refuses a drain.
-- Run the commands from the directory that contains the fleet file, or add `--fleet FILE`. On Kubernetes, add `--target kubernetes`.
+- Run the commands where `narwhal fleet` finds the fleet file. See [Commands and routes](index.md#commands-and-routes). On Kubernetes, add `--target kubernetes`.
 - Take the engine IDs from `narwhal fleet status`. See [Checking fleet state](state.md).
 
 ## Drain an engine
@@ -73,7 +73,7 @@ When a check fails, the router leaves the engine `blocked`, and `readmit` prints
 
 ## Check the result
 
-`narwhal fleet status` shows the engine as `active` and `in placement`, and no longer lists it under `Differs from the fleet file:`.
+`narwhal fleet status` shows the engine as `active` and `in placement`, and does not list it under `Differs from the fleet file:`.
 
 ```bash
 narwhal fleet status

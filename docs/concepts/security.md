@@ -92,7 +92,7 @@ A local fleet keeps its control token in a `router-token` file, which it also cr
 
 Narwhal removes credential values from command output, structured errors and diagnostic bundles: the data, artifact paths and errors of a command result, what a command writes to stderr under `--format json`, the tool output that a Kubernetes gate Job reports, and every file of a diagnostic bundle. The redactor replaces each match with `[REDACTED]`. It removes these values:
 
-- The value of every environment variable whose name contains `KEY`, `TOKEN`, `PASSWORD`, `PASSWD`, `SECRET`, `CREDENTIAL` or `AUTHORIZATION`.
+- The value of every environment variable whose name contains a credential word, such as `KEY`, `TOKEN` or `SECRET`. [Redaction](../reference/files/diagnostic-bundle.md#redaction) lists every word.
 - The value of a field whose name ends in a credential word such as `password`, `token`, `api_key` or `secret`, and that value wherever else it appears.
 - The user and password of an HTTP URL, a bearer or basic credential, a credential in a query string, and the value of an assignment such as `token=<value>`.
 - The argument that follows a command-line option whose name ends in a credential word.

@@ -184,7 +184,7 @@ narwhal config validate --fleet .narwhal/runs/first-fleet/stages/fleet-limits/at
 narwhal deploy status
 ```
 
-`status` prints the state, the attempt and the evidence directory of each stage from the run record, then logs in to the hosts and checks that each process the run started still runs. It exits with status 1 when a stage failed or timed out, and with status 3 when a process no longer runs as recorded.
+`status` prints the state, the attempt and the evidence directory of each stage from the run record, then logs in to the hosts and checks that each process the run started still runs. It exits with status 1 when a stage failed or timed out, and with status 3 when a process does not run as recorded.
 
 For the engines and their roles as the router reports them, see [Checking fleet state](../operate/state.md).
 

@@ -93,7 +93,7 @@ narwhal deploy run --target local
 
 With the default template and four engines, the first `run` after `init` takes about 2 s on the CPU and about 24 s on an NVIDIA GPU.
 
-When a stage fails, `run` reports the stage. Repair the cause and run the command again, and `run` resumes at that stage. For the causes, see [Local fleets](../troubleshooting/local.md).
+When a stage fails, `run` reports the stage. After you repair the cause, the next `run` starts at the failed stage. For the causes, see [Local fleets](../troubleshooting/local.md).
 
 ### Check the fleet
 

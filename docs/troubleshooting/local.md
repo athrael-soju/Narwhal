@@ -156,7 +156,7 @@ With a template that starts its engines directly, `engine-start` starts every en
 
 | Problem | Meaning |
 | --- | --- |
-| `<name> process identity expired` | The named engine, sidecar or router no longer runs. |
+| `<name> process identity expired` | The named engine, sidecar or router has stopped. |
 | `owned process count differs from the configured engines` | The number of running processes differs from the engines and the router of the fleet. |
 | `<name> health: <error>` | The process runs and its `/health` does not return HTTP 200. |
 | `router readiness: <error>` | The router's `/ready` does not return HTTP 200. |
@@ -165,7 +165,7 @@ With a template that starts its engines directly, `engine-start` starts every en
 
 `status` also lists the message of the last failed stage.
 
-1. For a process that no longer runs, read its log, then run `narwhal deploy run --target local`. `run` starts the stages again from the one whose process stopped.
+1. For a process that has stopped, read its log, then run `narwhal deploy run --target local`. `run` starts the stages again from the one whose process stopped.
 2. For surviving or interrupted processes, stop the fleet with `narwhal deploy down --target local`. When `down` reports that a process survived, inspect the listed PIDs and stop them, then run `down` again.
 
 ## A command is refused or interrupted
