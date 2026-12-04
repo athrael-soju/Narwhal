@@ -101,6 +101,7 @@ STATE_MOUNT = "/narwhal-state"
 INPUT_MOUNT = "/narwhal-input"
 MODEL_MOUNT = "/model"
 INPUT_VOLUME = "narwhal-input"
+KEEP_VOLUME = "narwhal-keep"
 STATE_VOLUME = "narwhal-state"
 MODEL_VOLUME = engine_set.MODEL_VOLUME
 INPUTS_BYTES = 1024 * 1024
@@ -548,9 +549,9 @@ class GateJob:
             raise ValueError(f"{self.name}: the command must be a list of strings")
         if not isinstance(self.deadline_seconds, int) or self.deadline_seconds < 1:
             raise ValueError(f"{self.name}: the time limit must be a positive whole second")
-        if not isinstance(self.keep, str) or not KEEP.fullmatch(self.keep):
+        if not isinstance(self.keep, str) or (self.keep and not KEEP.fullmatch(self.keep)):
             raise ValueError(
-                f"{self.name}: keep must be a directory under deploy/, not {self.keep!r}"
+                f"{self.name}: keep must be a directory under deploy/ or empty, not {self.keep!r}"
             )
         if self.node is not None:
             _name(self.node, f"{self.name}'s node")
@@ -663,9 +664,13 @@ def job(fleet: Fleet, gate: GateJob) -> dict[str, Any]:
             "allowPrivilegeEscalation": False,
             "capabilities": capabilities,
         }
-    mounts: list[dict[str, Any]] = [
+    # A gate that names no keep directory keeps its output only for the life of its pod.
+    kept: dict[str, Any] = (
         {"name": STATE_VOLUME, "mountPath": KEEP_MOUNT, "subPath": gate.keep}
-    ]
+        if gate.keep
+        else {"name": KEEP_VOLUME, "mountPath": KEEP_MOUNT}
+    )
+    mounts: list[dict[str, Any]] = [kept]
     for path in sorted(gate.state):
         mount = {"name": STATE_VOLUME, "mountPath": f"{STATE_MOUNT}/{path}", "subPath": path}
         mounts.append(mount if gate.state[path] else {**mount, "readOnly": True})
@@ -680,10 +685,12 @@ def job(fleet: Fleet, gate: GateJob) -> dict[str, Any]:
     elif model:
         mounts.append({"name": MODEL_VOLUME, "mountPath": MODEL_MOUNT, "readOnly": True})
     container["volumeMounts"] = mounts
-    volumes: list[dict[str, Any]] = [
-        {"name": STATE_VOLUME, "persistentVolumeClaim": {"claimName": fleet.state_claim}},
-        *with_credentials(container, keys),
-    ]
+    volumes: list[dict[str, Any]] = list(with_credentials(container, keys))
+    if gate.keep or gate.state:
+        claim = {"claimName": fleet.state_claim}
+        volumes.insert(0, {"name": STATE_VOLUME, "persistentVolumeClaim": claim})
+    if not gate.keep:
+        volumes.append({"name": KEEP_VOLUME, "emptyDir": {"sizeLimit": TMP_LIMIT}})
     if gate.inputs:
         volumes.append({"name": INPUT_VOLUME, "configMap": {"name": gate.inputs}})
     if model:

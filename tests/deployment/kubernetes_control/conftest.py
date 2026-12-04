@@ -423,7 +423,6 @@ def make_deployment(
             directory,
             options.pop("env", env),
             cluster=lambda env, logs: ApiCluster(api),  # type: ignore[arg-type]
-            state_root=options.pop("state_root", tmp_path),
             **options,
         )
         deployment.clock = clock

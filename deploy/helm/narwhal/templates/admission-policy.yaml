@@ -424,10 +424,8 @@ spec:
         variables.workloadKept || variables.controllerPath
           || variables.containers.all(c, !has(c.volumeMounts)
             || c.volumeMounts.all(m, !(m.name in variables.stateVolumes)
-              || (has(m.subPath) && (m.subPath.startsWith('deploy/')
-                  || (has(m.readOnly) && m.readOnly
-                      && m.subPath.matches('^runs/[^/]+/[^/]+/(run[.]json|stages/.+)$'))))))
-      message: only the controller's own pods mount the state claim's root; every other container mounts a directory under deploy/, or a run record or attempts under runs/ read-only
+              || (has(m.subPath) && m.subPath.startsWith('deploy/'))))
+      message: only the controller's own pods mount the state claim's root; every other container mounts a directory under deploy/
       reason: Forbidden
     - expression: |-
         object.kind != 'Pod' || variables.requester == '{{ $controller }}'

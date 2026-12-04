@@ -8,7 +8,7 @@ import os
 import re
 import shutil
 import stat
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -54,16 +54,22 @@ def read_private(path: Path) -> dict[str, Any] | None:
     return found if isinstance(found, dict) else None
 
 
-WORK_TREES = "deploy"
-
-
 _UID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 
 
 def prune_runs(
-    state: Path, namespace: str, keep: str, retain: int, source: str | None = None
+    state: Path,
+    namespace: str,
+    keep: str,
+    retain: int,
+    source: str | None = None,
+    prune_tree: Callable[[str], bool] | None = None,
 ) -> list[str]:
-    """Delete the oldest run directories of earlier fleets and return the UIDs kept."""
+    """Delete the oldest run directories of earlier fleets and return the UIDs kept.
+
+    prune_tree starts the removal of a run's work tree, which is on the fleet's state volume.
+    A run directory whose work tree it could not start to remove stays for the next pass.
+    """
     parent = state / RUNS / namespace
     found = []
     for path in parent.iterdir() if parent.is_dir() else ():
@@ -75,21 +81,12 @@ def prune_runs(
     found.sort(reverse=True)
     kept = found[: max(retain - 1, 0)]
     for _, name, path in found[len(kept) :]:
-        log.info("pruning the run directory of fleet %s", name)
         record = read_record(path)
+        if record is not None and prune_tree is not None and not prune_tree(str(record["run_id"])):
+            continue
+        log.info("pruning the run directory of fleet %s", name)
         shutil.rmtree(path, ignore_errors=True)
-        if record is not None:
-            _prune_work_tree(state / WORK_TREES / record["run_id"])
     return [name for _, name, _ in kept]
-
-
-def _prune_work_tree(tree: Path) -> None:
-    if tree.is_symlink() or not tree.is_dir():
-        return
-    log.info("pruning the work tree %s", tree)
-    shutil.rmtree(tree, ignore_errors=True)
-    if tree.exists():
-        log.warning("the work tree %s is not fully deleted", tree)
 
 
 def write_private(directory: Path, name: str, document: Mapping[str, Any]) -> None:
