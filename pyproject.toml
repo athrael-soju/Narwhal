@@ -42,8 +42,6 @@ dependencies = [
   "httpx2>=2.16.2",
   "lightkube>=1.0.2,<2",
   "msgpack>=1.2.2",
-  # FastAPI 0.165 calls opentelemetry-api's get_logger with arguments that 1.46.0 refuses.
-  "opentelemetry-api<1.46",
   "prometheus-client>=0.26.0",
   "pydantic>=2.13.5",
   "pyyaml>=6.0.3",
