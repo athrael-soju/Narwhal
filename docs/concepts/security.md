@@ -64,7 +64,7 @@ In an attested fleet, the router checks each new TCP connection that carries the
 
 The router sends an engine the key and places requests on it only after the engine's attestation passes, so the attestation decides who receives the engine key. Each attestation sidecar signs its reply with the attestation key over a nonce that the router sends with the read and over the sidecar's own attestation URL. The router refuses an unsigned reply, a reply signed with another key, and a reply signed over another nonce or URL. It sends that engine no key and keeps it out of placement. See [Signed attestations](attestation.md#signed-attestations).
 
-Anyone who can read the key can sign an attestation for any engine of the fleet. On SSH hosts the key derives from `routerToken`. To rotate it there, rotate `routerToken` and run the deployment again. On Kubernetes, delete the Secret `narwhal-attestation-key` and restart the routers and the engine pods once the controller has generated it again.
+Anyone who can read the key can sign an attestation for any engine of the fleet. On SSH hosts the key derives from `routerToken`, so every holder of the control token can sign: the routers, the witness, the monitoring host and the operator's workstation. To rotate it there, rotate `routerToken` and run the deployment again. On Kubernetes, delete the Secret `narwhal-attestation-key` and restart the routers and the engine pods once the controller has generated it again.
 
 ## Credentials in containers
 

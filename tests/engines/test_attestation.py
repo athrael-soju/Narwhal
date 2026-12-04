@@ -262,7 +262,7 @@ async def test_read_hca_counters_is_none_without_a_port_and_names_a_sidecar_fail
 async def test_attest_spec_verifies_the_sidecar_attestation_against_the_live_engine(
     fleet, document, identity
 ):
-    transport = routes(vllm_routes() | {"/v1/attestation": make_attestation(document, identity)})
+    transport = routes(vllm_routes() | {"/v1/attestation": sidecar_reply(document, identity)})
 
     attested = await attest_spec(fleet, fleet.engines[0], transport=transport)
 
@@ -298,7 +298,7 @@ async def test_a_guarded_engine_receives_the_key_once_its_attestation_verifies(
 
     transport = routes(
         {
-            "/v1/attestation": make_attestation(document, identity),
+            "/v1/attestation": sidecar_reply(document, identity),
             "/v1/process": {"process_start_time_seconds": STARTED},
             "/server_info": server_info,
         }
@@ -308,6 +308,54 @@ async def test_a_guarded_engine_receives_the_key_once_its_attestation_verifies(
 
     assert attested.failures == ()
     assert keys == ["Bearer secret"]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "copied",
+    [make_attestation, lambda document, identity: signed(document, identity)],
+    ids=["unsigned", "recorded"],
+)
+async def test_a_guarded_engine_that_serves_a_copied_attestation_receives_no_key(
+    guarded, document, identity, copied
+):
+    keys: list[str | None] = []
+
+    def server_info(request: httpx.Request) -> httpx.Response:
+        keys.append(request.headers.get("authorization"))
+        return httpx.Response(200, json={"version": VERSION})
+
+    transport = routes(
+        {
+            "/v1/attestation": copied(document, identity),
+            "/v1/process": {"process_start_time_seconds": STARTED},
+            "/server_info": server_info,
+        }
+    )
+
+    attested = await attest_spec(guarded, guarded.engines[0], transport=transport)
+
+    assert attested.failures
+    assert keys == []
+
+
+@pytest.mark.anyio
+async def test_a_reader_without_the_attestation_key_reads_without_a_nonce(
+    fleet, document, identity
+):
+    nonces: list[str | None] = []
+
+    def attestation(request: httpx.Request) -> httpx.Response:
+        nonces.append(request.url.params.get("nonce"))
+        return httpx.Response(200, json=make_attestation(document, identity))
+
+    transport = routes(vllm_routes() | {"/v1/attestation": attestation})
+
+    attested = await attest_spec(
+        replace(fleet, attestation_key_path=None), fleet.engines[0], transport=transport
+    )
+
+    assert (nonces, attested.failures) == ([None], ())
 
 
 @pytest.mark.anyio
@@ -380,6 +428,16 @@ async def test_attested_launches_reads_each_engine_launch(fleet):
     bare = [replace(fleet.engines[0], attestation_url="")]
     with pytest.raises(ValueError, match="e0"):
         await attested_launches(bare, timeout_s=1.0, transport=transport)
+
+
+def sidecar_reply(document, identity):
+    """Attestation route of a sidecar that signs over the nonce of each read."""
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        nonce = request.url.params.get("nonce")
+        return httpx.Response(200, json=signed(document, identity, nonce=nonce))
+
+    return answer
 
 
 def signed(document, identity, *, nonce=NONCE, key=ATTESTATION_KEY, url=SIDECAR) -> dict:

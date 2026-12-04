@@ -410,9 +410,15 @@ async def attest_spec(
     trusted_start: float | None = None,
     identify: IdentityRead | None = None,
 ) -> AttestedIdentity:
-    """Read and verify the attestation of a configured engine, without its signature."""
+    """Read and verify the attestation of a configured engine.
+
+    A reader whose fleet names an attestation key that is present reads over a fresh nonce
+    and verifies the signature. Without the key, the signature is not checked.
+    """
     timeout = cfg.health_timeout_s if timeout_s is None else timeout_s
-    payload = await read_attestation(spec, timeout_s=timeout, transport=transport)
+    path = cfg.attestation_key_path
+    nonce = new_nonce() if path is not None and path.exists() else None
+    payload = await read_attestation(spec, timeout_s=timeout, transport=transport, nonce=nonce)
     return await attest_identity(
         cfg,
         spec,
@@ -422,6 +428,7 @@ async def attest_spec(
         headers=headers,
         trusted_start=trusted_start,
         identify=identify,
+        nonce=nonce,
     )
 
 

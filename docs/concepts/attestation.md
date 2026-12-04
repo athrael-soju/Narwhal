@@ -77,7 +77,7 @@ The router reads the key from the file in `engine.attestation_key_path` of its f
 
 The attestation key is a separate secret from the engine key. The engine containers do not mount it. To rotate it, see [Attestation key](security.md#attestation-key).
 
-Only the router checks the signature. `finalize-fleet`, `narwhal-check` and `narwhal-profile` read the attestation without a nonce and check its contract and digests.
+A reader checks the signature when its fleet file names an attestation key file that is present: the routers, and `narwhal-check` and `narwhal-profile` on a host that holds the key. `finalize-fleet`, and those two commands on a host without the key, read the attestation without a nonce and check its contract and digests.
 
 ## Verification by the router
 
