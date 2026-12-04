@@ -156,6 +156,27 @@ def test_renew_fences_when_the_lock_stays_held_past_the_holder_deadline(make_fil
     assert clock.now >= 1000.0 + TTL - MARGIN
 
 
+def test_renew_keeps_the_lease_until_its_local_deadline_while_the_directory_is_away(
+    make_file_lease, tmp_path, clock, wall
+):
+    shared = tmp_path / "shared"
+    shared.mkdir()
+    lease = make_file_lease(path=shared / "router.lease")
+    lease.claim()
+    shared.rename(tmp_path / "away")
+
+    assert lease.renew()
+    assert lease.owned
+
+    clock.advance(TTL - MARGIN)
+    assert not lease.renew()
+
+    (tmp_path / "away").rename(shared)
+    wall.advance(TTL - MARGIN)
+    assert lease.renew()
+    assert lease.valid()
+
+
 def test_claim_reports_a_lock_held_for_a_whole_lease_period(make_file_lease):
     lease = make_file_lease()
     with lease.lock_path.open("a+") as held:

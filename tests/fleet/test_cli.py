@@ -156,8 +156,15 @@ def test_options_that_do_not_go_together_are_invalid_input(
         ["status", "--router", "http://user@host:8000"],
         ["drain", "d0", "--deadline", "86401"],
         ["drain", "--router", HOLDER],
+        ["drain", "d0", "d1"],
     ],
-    ids=["router-without-scheme", "router-with-userinfo", "deadline-over-a-day", "no-engine"],
+    ids=[
+        "router-without-scheme",
+        "router-with-userinfo",
+        "deadline-over-a-day",
+        "no-engine",
+        "two-engines",
+    ],
 )
 def test_an_argument_error_exits_2_with_a_usage_message(capsys, argv):
     with pytest.raises(SystemExit) as exited:

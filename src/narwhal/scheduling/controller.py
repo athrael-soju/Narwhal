@@ -305,15 +305,11 @@ class ReactiveController:
                 max(0, len(live) - self.scheduler.min_decode),
             ),
         )
-        effective_prefill = {inst.iid for inst in self.scheduler.live_instances(Role.PREFILL)}
+        prefill = self.scheduler.live_instances(Role.PREFILL)
         moved = 0
-        while len(effective_prefill) < target:
-            decode = self.scheduler.live_instances(Role.DECODE)
-            if len(decode) <= self.scheduler.min_decode:
-                break
-            pool = [inst for inst in decode if inst.iid not in self.scheduler.pinned]
-            if not pool:
-                break
+        decode = self.scheduler.live_instances(Role.DECODE)
+        pool = [inst for inst in decode if inst.iid not in self.scheduler.pinned]
+        if len(prefill) < target and len(decode) > self.scheduler.min_decode and pool:
             mover = min(pool, key=lambda inst: len(inst.prefill) + len(inst.decode))
             moved_engine = self.scheduler.roles.flip(
                 Role.PREFILL,
@@ -322,16 +318,11 @@ class ReactiveController:
                 bypass_cooldown=True,
                 bypass_dwell=True,
             )
-            if moved_engine is None:
-                break
-            effective_prefill.add(mover.iid)
-            moved += 1
-            break
+            moved = int(moved_engine is not None)
         self.scheduler.refresh_floor_state()
         if moved:
             log.warning(
-                "CONTROL restored min_prefill with %d recovery move(s): %d live prefill",
-                moved,
+                "CONTROL moved one engine to prefill to restore min_prefill: %d live prefill",
                 self.scheduler.prefill_live(),
             )
         return moved
