@@ -144,7 +144,8 @@ def test_router_pods_mount_the_attestation_key_from_its_secret(fleet):
 def test_router_command_loads_the_credential_files_before_the_router_starts(fleet):
     command = router(objects.routers(fleet, settings()))["command"]
 
-    prefix = [part.replace("$", "$$") for part in credential_files_module.PREFIX]
+    loader = credential_files_module.prefix(["NARWHAL_ROUTER_TOKEN", "NARWHAL_ENGINE_KEY"])
+    prefix = [part.replace("$", "$$") for part in loader]
     assert command[: len(prefix)] == prefix
     assert command[len(prefix) : len(prefix) + 3] == ["python3", "-I", "-c"]
     assert "$(NARWHAL_POD_IP)" in command

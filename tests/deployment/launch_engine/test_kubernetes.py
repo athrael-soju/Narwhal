@@ -104,8 +104,11 @@ def test_the_engine_and_the_sidecar_read_the_api_key_from_a_file_of_its_secret(
             {"secret": "engine-key", "key": "token", "path": "NARWHAL_ENGINE_KEY"}
         ],
     }
-    prefix = [part.replace("$", "$$") for part in credential_files.PREFIX]
-    for name, volume in (("engine", "engine-credentials"), ("attestation", "sidecar-credentials")):
+    for name, volume, variable in (
+        ("engine", "engine-credentials", "VLLM_API_KEY"),
+        ("attestation", "sidecar-credentials", "NARWHAL_ENGINE_KEY"),
+    ):
+        prefix = [part.replace("$", "$$") for part in credential_files.prefix([variable])]
         assert pods[name]["command"][: len(prefix)] == prefix
         assert credential_files.mount(volume) in pods[name]["volumeMounts"]
     assert pods["attestation"]["securityContext"]["runAsUser"] == 10002

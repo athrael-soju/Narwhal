@@ -84,6 +84,8 @@ class Supervised:
         container = self.deployment.container_of(context, host)
         environment_file = f"{work}/{name}.env"
         credential_directory = f"{root}/{CREDENTIAL_ROOT}/{name}"
+        secret = credential_names(ssh_target.read_json(Path(env["NARWHAL_FLEET"])))
+        credentials = {key: value for key, value in environment.items() if key in secret}
         command = remote.supervised_argv(
             container,
             units.name(name),
@@ -93,8 +95,8 @@ class Supervised:
             environment_file,
             stop_timeout_s,
             credential_directory,
+            [key for key, value in credentials.items() if value],
         )
-        secret = credential_names(ssh_target.read_json(Path(env["NARWHAL_FLEET"])))
         spec = supervision.ProcessSpec(
             name,
             command,
@@ -102,7 +104,7 @@ class Supervised:
             Path(f"{work}/{name}.log"),
             {key: value for key, value in environment.items() if key not in secret},
             stop_timeout_s,
-            {key: value for key, value in environment.items() if key in secret},
+            credentials,
         )
         started = units.start(
             spec, environment_file=environment_file, credential_directory=credential_directory

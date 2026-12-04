@@ -4,6 +4,10 @@ All notable changes to Narwhal are documented in this file. Releases after 0.52.
 
 ## [Unreleased]
 
+### Security
+
+- A container exits with status 1 when the file of a credential it needs is missing or empty. Before, it started without the credential.
+
 ## [0.53.0] - 2026-12-04
 
 ### Added

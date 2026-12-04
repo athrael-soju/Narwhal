@@ -120,8 +120,9 @@ def test_a_keyed_engine_loads_its_key_file_into_the_engine_environment(engine_ru
     keys.mkdir()
     (keys / "VLLM_API_KEY").write_text("engine-key-value")
 
-    assert argv[: len(credential_files.PREFIX)] == list(credential_files.PREFIX)
-    assert argv[len(credential_files.PREFIX) : len(credential_files.PREFIX) + 4] == [
+    prefix = list(credential_files.prefix(["VLLM_API_KEY"]))
+    assert argv[: len(prefix)] == prefix
+    assert argv[len(prefix) : len(prefix) + 4] == [
         "python3",
         "-I",
         "-B",
@@ -131,6 +132,7 @@ def test_a_keyed_engine_loads_its_key_file_into_the_engine_environment(engine_ru
         [
             *argv[:3],
             str(keys),
+            argv[4],
             sys.executable,
             "-c",
             "import os; print(os.environ['VLLM_API_KEY'])",

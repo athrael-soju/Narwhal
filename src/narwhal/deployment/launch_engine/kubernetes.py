@@ -332,13 +332,14 @@ def credential_volume(plan: dict, name: str, variable: str) -> list[dict]:
     return [credential_files.secret_volume(name, [(variable, secret["name"], secret["key"])])]
 
 
-def with_credentials(plan: dict, container: dict, volume: str) -> dict:
-    """Container that mounts its credential volume and loads it before its command."""
+def with_credentials(plan: dict, container: dict, volume: str, variable: str) -> dict:
+    """Container that mounts its credential volume and loads the variable before its command."""
     if plan["kubernetes"].get("api_key_secret") is None:
         return container
+    loader = credential_files.prefix([variable])
     return {
         **container,
-        "command": [literal(part) for part in credential_files.PREFIX] + container["command"],
+        "command": [literal(part) for part in loader] + container["command"],
         "volumeMounts": [*container["volumeMounts"], credential_files.mount(volume)],
     }
 
@@ -453,6 +454,7 @@ def pod_spec(run: Path, plan: dict, probe: list[str], maps: tuple[str, str, str]
                     **security,
                 },
                 ENGINE_CREDENTIALS,
+                plan_launcher(plan).api_key_env,
             ),
             sidecar(
                 plan,
@@ -566,7 +568,7 @@ def sidecar(plan: dict, mounts: list[dict]) -> dict:
             "seccompProfile": {"type": "RuntimeDefault"},
         },
     }
-    return with_credentials(plan, container, SIDECAR_CREDENTIALS)
+    return with_credentials(plan, container, SIDECAR_CREDENTIALS, API_KEY_ENV)
 
 
 def access_objects(plan: dict) -> dict:

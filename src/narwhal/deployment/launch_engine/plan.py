@@ -468,7 +468,9 @@ def serving_command(run: Path, plan: dict) -> tuple[list[str], list[str]]:
     if not directory.is_dir():
         raise ValueError(f"{directory} is missing; prepare a fresh launch plan")
     mount = f"type=bind,src={directory},dst={credential_files.MOUNT},readonly"
-    return ["--mount", mount], credential_files.command(["python3", *plan["args"]])
+    key = plan_launcher(plan).api_key_env
+    required = [key] if (directory / key).exists() else []
+    return ["--mount", mount], credential_files.command(["python3", *plan["args"]], required)
 
 
 def credentials(run: Path, plan: dict) -> set[str]:
