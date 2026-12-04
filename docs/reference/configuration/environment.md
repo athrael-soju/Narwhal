@@ -11,7 +11,8 @@ The Narwhal commands and processes read the environment variables listed here. M
 | Variable | Read by | Default | Meaning |
 | --- | --- | --- | --- |
 | `NARWHAL_ROUTER_TOKEN` | `narwhal-serve`, `narwhal-witness` | None. Required | Router control token: at least 64 hexadecimal digits or 43 base64url characters. |
-| `NARWHAL_ROUTER_TOKEN` | `narwhal fleet` on SSH hosts | None | Control token for the request, when no fleet file sets one. `status` runs without a valid token, and every other action requires one. |
+| `NARWHAL_ROUTER_TOKEN` | `narwhal fleet` on SSH hosts | None | Control token for the request, when no fleet file sets one. Every action requires one. |
+| `NARWHAL_ROUTER_TOKEN` | `narwhal diagnostics collect`, the monitoring stack command, and `narwhal-check` and `narwhal-profile` with `--router-url` | None. Required | Control token that the command sends to the router's read routes. The monitoring stack command stages it for Prometheus. |
 | `NARWHAL_ROUTER_TOKEN` | `narwhal deploy --target local` | A token the command writes to `router-token` in the run directory | Control token of the local router. |
 | `NARWHAL_ENGINE_API_KEY` | `narwhal deploy --target local` | Unset | Engine API key of a local fleet whose fleet file sets no key variable. |
 | `NARWHAL_TOOL_METRICS_URL` | `narwhal-check`, `narwhal-profile` | Unset: no listener | Default of `--metrics-url`, as `http://host:port`. The monitoring stack command reads the same variable for its scrape target. |
@@ -225,8 +226,8 @@ Narwhal sets these variables in the containers, pods and engine processes that i
 | `NARWHAL_ROUTERS_DOMAIN` | Router pods | DNS domain under which a router finds its peer. |
 | `NARWHAL_ROLE` | Engine pod containers | Engine role, from `metadata.name`. The container launcher checks its launch file against the SHA-256 pinned for this role. |
 | `NARWHAL_EXPORT_ATTEMPTS`, `NARWHAL_EXPORT_AFTER`, `NARWHAL_EXPORT_CAPPED`, `NARWHAL_EXPORT_BYTES` | The Job that exports run files from the state volume | Attempts to export, the cursor to continue after, whether the export is capped (`1`) and the byte budget of the export log. |
-| `NARWHAL_ENGINE_KEY` | Sidecar pods | Engine API key, from the Secret in `spec.engines.apiKeySecret`. |
-| `NARWHAL_MODEL_TOKEN` | The Job that stages the checkpoint in the model volume | Token of the checkpoint source. |
+| `NARWHAL_ENGINE_KEY` | Sidecar pods | Engine API key, from a file of the Secret in `spec.engines.apiKeySecret` that the container loads before the sidecar starts. |
+| `NARWHAL_MODEL_TOKEN` | The Job that stages the checkpoint in the model volume | Token of the checkpoint source, from a file of its Secret. |
 | `NARWHAL_GATE_KEEP` | Gate Jobs | Directory in which the gate keeps the files that it returns. |
 | `NARWHAL_HOST_DEV` | The host container on an SSH host | Device number of `/dev` on the host. |
 | `NARWHAL_CAPTURE_CACHE`, `NARWHAL_CACHE_PLAN`, `NARWHAL_CACHE_OUTPUT` | vLLM and TensorRT-LLM engine processes | Switch, plan path and output path of the cache capture hook. The hook runs when `NARWHAL_CAPTURE_CACHE` is `1`. |

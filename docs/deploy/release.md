@@ -1,5 +1,5 @@
 ---
-description: Check the signatures of a release's manifest, images and chart, pin the manifest in a fleet, and deploy images that you build.
+description: Check the signatures and attestations of a release's manifest, images, chart and distributions, pin the manifest in a fleet, and deploy images that you build.
 ---
 
 # Verifying a release
@@ -16,7 +16,7 @@ For the fields of the manifest, see [Release manifest](../reference/files/releas
 
 ## What a release publishes
 
-Each release attaches two files to its GitHub release: the manifest `narwhal-release-manifest.json` and its signature bundle `narwhal-release-manifest.json.sigstore.json`. The manifest lists every image of the release by digest:
+Each release attaches the wheel, the source archive, the manifest `narwhal-release-manifest.json` and the manifest's signature bundle `narwhal-release-manifest.json.sigstore.json` to its GitHub release. The manifest lists every image of the release by digest:
 
 | Entry | Image |
 | --- | --- |
@@ -26,7 +26,7 @@ Each release attaches two files to its GitHub release: the manifest `narwhal-rel
 | `engines.<backend>` | The tested engine image of each backend that has one |
 | `charts.narwhal` | The Helm chart, `oci://ghcr.io/athrael-soju/charts/narwhal` at the release's version |
 
-The release workflow signs the two Narwhal images, the chart and the manifest with keyless `cosign`, and attaches an SPDX SBOM and a build provenance attestation to each Narwhal image.
+The release workflow signs the two Narwhal images, the chart and the manifest with keyless `cosign`, and attaches an SPDX SBOM and a build provenance attestation to each Narwhal image. It also attests the build provenance and an SPDX SBOM of the wheel and the source archive, which it publishes to the GitHub release and to PyPI.
 
 ## Verify the release by hand
 
@@ -88,11 +88,32 @@ cosign verify-attestation --type spdxjson ghcr.io/athrael-soju/narwhal@sha256:<d
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
 
-`gh attestation verify` checks the build provenance of a Narwhal image:
+`gh attestation verify` checks the build provenance of a Narwhal image against the identity of the release workflow:
 
 ```bash
-gh attestation verify oci://ghcr.io/athrael-soju/narwhal@sha256:<digest> --repo athrael-soju/Narwhal
+gh attestation verify oci://ghcr.io/athrael-soju/narwhal@sha256:<digest> --repo athrael-soju/Narwhal \
+  --cert-identity-regex '^https://github\.com/athrael-soju/Narwhal/\.github/workflows/release\.yml@refs/heads/main$'
 ```
+
+### Verify the wheel and the source archive
+
+The wheel and the source archive each carry SLSA build provenance and an SPDX SBOM. The SBOM lists the packages that the wheel installs with the `constraints-dev.txt` pins on CPython 3.12, so a fresh `pip install` can resolve other versions. Download both files from the GitHub release:
+
+```bash
+gh release download v<version> --repo athrael-soju/Narwhal --pattern 'narwhal_inference-*'
+```
+
+Check the build provenance and the SBOM of the wheel:
+
+```bash
+gh attestation verify narwhal_inference-<version>-py3-none-any.whl --repo athrael-soju/Narwhal \
+  --cert-identity-regex '^https://github\.com/athrael-soju/Narwhal/\.github/workflows/release\.yml@refs/heads/main$'
+gh attestation verify narwhal_inference-<version>-py3-none-any.whl --repo athrael-soju/Narwhal \
+  --cert-identity-regex '^https://github\.com/athrael-soju/Narwhal/\.github/workflows/release\.yml@refs/heads/main$' \
+  --predicate-type https://spdx.dev/Document/v2.3
+```
+
+Repeat both commands for `narwhal_inference-<version>.tar.gz`. PyPI holds its own publish attestation for each file at `https://pypi.org/integrity/narwhal-inference/<version>/<file>/provenance`.
 
 ## Pin the release in a fleet
 

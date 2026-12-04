@@ -14,6 +14,7 @@ from narwhal.files import digest, write_once, write_private
 from ...contracts import API_GROUP
 from ...engines.pod_identity import SERVICE_ACCOUNT
 from ...runtime.control_token import ROUTER_TOKEN_ENV
+from .. import credential_files
 from ..pipeline import stages
 from ..spec.fleet_resource.identity import ATTESTATION_KEY_MOUNT, ATTESTATION_KEY_SECRET
 from . import checkpoint as checkpoint_module
@@ -69,6 +70,8 @@ DOWNWARD_ENV = (
 SIDECAR_ENV = (*DOWNWARD_ENV, ("NARWHAL_POD_NAME", "metadata.name"))
 SIDECAR = "attestation"
 ATTESTATION_KEY_VOLUME = "narwhal-attestation-key"
+ENGINE_CREDENTIALS = "engine-credentials"
+SIDECAR_CREDENTIALS = "sidecar-credentials"
 TOKEN_SECONDS = 3600
 RBAC_API = "rbac.authorization.k8s.io/v1"
 BOOTSTRAP = f"""import hashlib, json, os, runpy, sys
@@ -305,7 +308,6 @@ def config_map(name: str, data: dict[str, str]) -> dict:
 
 def pod_env(run: Path, plan: dict) -> list[dict]:
     """Environment entries of the engine containers."""
-    secret = plan["kubernetes"].get("api_key_secret")
     credential = plan_launcher(plan).api_key_env
     env: list[dict] = [
         {"name": name, "valueFrom": {"fieldRef": {"fieldPath": field}}}
@@ -319,9 +321,26 @@ def pod_env(run: Path, plan: dict) -> list[dict]:
                 f"it from the Secret {API_KEY_SECRET_ENV} names"
             )
         values.append({"name": name, "value": literal(value)})
-    if secret is not None:
-        values.append({"name": credential, "valueFrom": {"secretKeyRef": dict(secret)}})
     return env + sorted(values, key=lambda item: item["name"])
+
+
+def credential_volume(plan: dict, name: str, variable: str) -> list[dict]:
+    """Volume that delivers the engine API key as a file named after a variable, if it has one."""
+    secret = plan["kubernetes"].get("api_key_secret")
+    if secret is None:
+        return []
+    return [credential_files.secret_volume(name, [(variable, secret["name"], secret["key"])])]
+
+
+def with_credentials(plan: dict, container: dict, volume: str) -> dict:
+    """Container that mounts its credential volume and loads it before its command."""
+    if plan["kubernetes"].get("api_key_secret") is None:
+        return container
+    return {
+        **container,
+        "command": [literal(part) for part in credential_files.PREFIX] + container["command"],
+        "volumeMounts": [*container["volumeMounts"], credential_files.mount(volume)],
+    }
 
 
 def credential_variables(plan: dict) -> str:
@@ -418,19 +437,23 @@ def pod_spec(run: Path, plan: dict, probe: list[str], maps: tuple[str, str, str]
             },
         ],
         "containers": [
-            {
-                "name": "engine",
-                "image": plan["image"],
-                "command": command("serve", credential_variables(plan), *plan["args"]),
-                "env": env,
-                "ports": [
-                    {"name": "http", "containerPort": urlsplit(plan["endpoint"]).port},
-                    {"name": "kv-side-channel", "containerPort": plan["side_channel_port"]},
-                ],
-                "resources": resources,
-                "volumeMounts": [*serving, engine_volume, state(True)],
-                **security,
-            },
+            with_credentials(
+                plan,
+                {
+                    "name": "engine",
+                    "image": plan["image"],
+                    "command": command("serve", credential_variables(plan), *plan["args"]),
+                    "env": env,
+                    "ports": [
+                        {"name": "http", "containerPort": urlsplit(plan["endpoint"]).port},
+                        {"name": "kv-side-channel", "containerPort": plan["side_channel_port"]},
+                    ],
+                    "resources": resources,
+                    "volumeMounts": [*serving, engine_volume, state(True)],
+                    **security,
+                },
+                ENGINE_CREDENTIALS,
+            ),
             sidecar(
                 plan,
                 [
@@ -457,6 +480,8 @@ def pod_spec(run: Path, plan: dict, probe: list[str], maps: tuple[str, str, str]
             {"name": "shm", "emptyDir": {"medium": "Memory"}},
             *([{"name": "kv-events", "emptyDir": {}}] if plan["kv_events"] is not None else []),
             {"name": "narwhal-engine", "emptyDir": {"sizeLimit": ENGINE_VOLUME_LIMIT}},
+            *credential_volume(plan, ENGINE_CREDENTIALS, plan_launcher(plan).api_key_env),
+            *credential_volume(plan, SIDECAR_CREDENTIALS, API_KEY_ENV),
             {
                 "name": ATTESTATION_KEY_VOLUME,
                 "secret": {
@@ -499,16 +524,12 @@ def pod_spec(run: Path, plan: dict, probe: list[str], maps: tuple[str, str, str]
     }
 
 
-def sidecar_env(plan: dict) -> list[dict]:
+def sidecar_env() -> list[dict]:
     """Environment entries of the attestation sidecar."""
-    env: list[dict] = [
+    return [
         {"name": name, "valueFrom": {"fieldRef": {"fieldPath": field}}}
         for name, field in SIDECAR_ENV
     ]
-    secret = plan["kubernetes"].get("api_key_secret")
-    if secret is not None:
-        env.append({"name": API_KEY_ENV, "valueFrom": {"secretKeyRef": dict(secret)}})
-    return env
 
 
 def sidecar(plan: dict, mounts: list[dict]) -> dict:
@@ -517,7 +538,7 @@ def sidecar(plan: dict, mounts: list[dict]) -> dict:
     group = plan["kubernetes"]["sidecar_group"]
     launch = {"name": LAUNCH_VOLUME, "mountPath": str(LAUNCH_MOUNT), "readOnly": True}
     account = {"name": "narwhal-api", "mountPath": str(SERVICE_ACCOUNT), "readOnly": True}
-    return {
+    container = {
         "name": SIDECAR,
         "image": plan["kubernetes"]["sidecar_image"],
         "command": [
@@ -533,7 +554,7 @@ def sidecar(plan: dict, mounts: list[dict]) -> dict:
             "--key-file",
             f"{ATTESTATION_KEY_MOUNT}/key",
         ],
-        "env": sidecar_env(plan),
+        "env": sidecar_env(),
         "ports": [{"name": "attestation", "containerPort": plan["attestation_port"]}],
         "volumeMounts": [*mounts, launch, account],
         "securityContext": {
@@ -545,6 +566,7 @@ def sidecar(plan: dict, mounts: list[dict]) -> dict:
             "seccompProfile": {"type": "RuntimeDefault"},
         },
     }
+    return with_credentials(plan, container, SIDECAR_CREDENTIALS)
 
 
 def access_objects(plan: dict) -> dict:

@@ -23,7 +23,7 @@ description: "Every field of the narwhal.state document that GET /narwhal/state 
 
 ## `GET /narwhal/state`
 
-Returns the state document of the router. The route needs no control token.
+Returns the state document of the router. The route needs the control token: see [Authentication](control.md#authentication).
 
 | Parameter | In | Type | Default | Description |
 | --- | --- | --- | --- | --- |
@@ -35,58 +35,58 @@ Live router and scheduler state.
 
 | Field | Type | Description |
 | --- | --- | --- |
-| `schema` | `narwhal.state` | |
-| `schema_version` | `1` | |
-| `journal_run` | string | |
-| `served` | integer | |
-| `slo_met` | integer | |
-| `offered` | integer | |
-| `unsized_offered` | integer | |
-| `expired` | integer | |
-| `failed` | integer | |
-| `cancelled` | integer | |
-| `invalid_requests` | integer | |
-| `controller` | string | |
-| `token_accounting` | string | |
-| `control` | object | Role controller decision and role change counts, with the last decision. |
+| `schema` | `narwhal.state` | Contract name, `narwhal.state`. |
+| `schema_version` | `1` | Contract version of the document. |
+| `journal_run` | string | Journal run ID of this start of the router, the `run` of its journal rows. |
+| `served` | integer | Requests that completed without error. |
+| `slo_met` | integer | Completed requests within the TTFT and TPOT targets. |
+| `offered` | integer | Completion requests received, including those rejected or refused before dispatch, apart from `admission.standby_refusals`. |
+| `unsized_offered` | integer | Requests that ended before the router sized their prompt. |
+| `expired` | integer | Requests that ended at `serving.queue_timeout_s`, at their request deadline or at the handoff bound. |
+| `failed` | integer | Requests that ended in an error. |
+| `cancelled` | integer | Requests that their client abandoned before completion. |
+| `invalid_requests` | integer | Requests rejected as malformed or unsupported before dispatch. |
+| `controller` | string | Role controller in use, always `reactive`. |
+| `token_accounting` | string | How the router counts output tokens: `token_ids` from the token IDs in the stream, `reported` from the usage the engine reports, `unavailable` when the backend supports neither. |
+| `control` | object | Decision and role change counts of the role controller, with its latest decision. |
 | `monitoring` | object | Health of the monitoring loop, event loop load and failures of each stage. |
 | `ha` | object | Lease role, epoch and holder of the router. |
-| `lifecycle` | object | Lifecycle state of the router, the wave and every engine. |
+| `lifecycle` | object | Lifecycle state of the router, the whole wave and every engine. |
 | `membership` | object | Membership generation and counts of join and leave outcomes. |
 | `admission` | object | Admission seats, queue depths, saturation and refusal counts. |
-| `outcome_reasons` | map of maps of integers | |
+| `outcome_reasons` | map of maps of integers | Requests counted by outcome, `failed`, `rejected`, `expired` or `refused`, and reason. Every reason the router defines appears, with 0 when it has not occurred. |
 | `seats` | object | Mean prompt length and seat limits of each engine. |
-| `handoff` | map of objects | KV lease, renewal margin and handoff bound of one engine, in seconds. |
+| `handoff` | map of objects | KV lease, renewal margin and handoff bound of each engine, by engine ID. |
 | `serving` | object | Requests held by the HTTP layer, attempt and retry counts, and token totals. |
 | `http_pools` | object | Connection limits and pool timeout of the router's HTTP pools to the engines. |
-| `pools` | object | Engines in the prefill pool and in the decode pool. |
-| `load` | object | Load of the prefill pool and of the decode pool. |
+| `pools` | object | Engines in the prefill role and in the decode role. |
+| `load` | object | Observed load of the prefill and the decode role. |
 | `thresholds` | object | Role control thresholds from the configuration. |
 | `slo` | object | TTFT and TPOT targets and their origin. |
-| `first_token_timeout_s` | number | |
+| `first_token_timeout_s` | number | Seconds a decode leg may take to return its first token, `engine.first_token_timeout_s`. |
 | `first_token_calibration` | object | First-token deadline calibration and its status on each engine. |
-| `resident` | map of objects | Requests resident on an engine in each phase. |
-| `pinned` | list of strings | |
-| `min_prefill` | integer | |
-| `min_decode` | integer | |
-| `below_floor` | object | Breaches of the prefill engine minimum and the time spent below it. |
-| `ejected` | list of strings | |
-| `peer_release` | map of objects | Peer release rounds run for one engine and seconds to the next. |
-| `draining` | list of strings | |
-| `probation` | list of strings | |
-| `health` | map of objects | Decode drift window counts of one engine. |
-| `unserved` | integer | |
-| `panic_bypasses` | integer | |
-| `attainment` | object | Coverage of the retained SLO outcome history. |
-| `demand_history` | map of maps of integers or numbers | |
-| `demand_evidence` | object | Demand evidence that gates a move of an engine from decode to prefill. |
-| `flips_refused` | list of objects | One role change that the scheduler refused. |
-| `flips` | list of objects | One role change of an engine. |
-| `quarantined` | list of strings | |
-| `holds` | object | Placement holds in effect. |
-| `breaker` | object | Failure streaks, verifications, holds, probes, ejections and readmissions of the engines. |
-| `residency` | map of objects | Router view of the prefix cache of one engine. |
-| `decode_floor` | object | Decode engine minimum and the moves made to restore it. |
+| `resident` | map of objects | Legs resident on each engine in each phase, by engine ID. |
+| `pinned` | list of strings | Engines that keep their role: those with `pin` set, or every engine when the backend has fixed roles. |
+| `min_prefill` | integer | Minimum of prefill engines available for placement, `controller.min_prefill`. |
+| `min_decode` | integer | Minimum of decode engines available for placement, `controller.min_decode`. |
+| `below_floor` | object | Breaches of `controller.min_prefill` and the time spent below it. |
+| `ejected` | list of strings | Engines ejected from placement until a readmission check passes, sorted. |
+| `peer_release` | map of objects | Peer release rounds of each engine that is ejected or `drained`, `deadline_exceeded`, `validating` or `blocked`, by engine ID. Empty under the `whole_wave` restart policy. |
+| `draining` | list of strings | Engines that a lifecycle action keeps out of new placement, sorted. |
+| `probation` | list of strings | Engines on decode drift probation, whose placement prices carry `recovery.health.probation_penalty_s`, sorted. |
+| `health` | map of objects | Decode drift window counts of each engine that the drift tracker has seen, by engine ID. A drift ejection or a leave drops the engine's entry. |
+| `unserved` | integer | Leg placements for which no engine met the budget, so the scheduler chose the cheapest. |
+| `panic_bypasses` | integer | Attempts to move an engine to decode that skipped the cooldown under sustained decode load with prefill load at most `shrink`, `controller.thresholds.panic_ratio`. A later guard can still block the move. |
+| `attainment` | object | Size and coverage of the history of SLO outcomes. |
+| `demand_history` | map of maps of integers or numbers | Size of each demand history (`unsized`, `arrivals`, `expected_decode`, `observed_decode`, `residency`), with `pending` unsized arrivals. |
+| `demand_evidence` | object | Demand evidence that gates a move from decode to prefill. |
+| `flips_refused` | list of objects | Latest 20 moves that a guard blocked or advisory mode withheld, oldest first. |
+| `flips` | list of objects | Latest role changes, at most `controller.flip_history`, oldest first. The router drops the entries of engines that left. |
+| `quarantined` | list of strings | Engines on a timed or inference hold, sorted. |
+| `holds` | object | Holds in effect, by kind. |
+| `breaker` | object | Failure streaks, verifications in progress, and counts of ejections, holds, probes and readmissions. |
+| `residency` | map of objects | Router view of the prefix cache index of each engine, by engine ID. |
+| `decode_floor` | object | Available decode engines against `controller.min_decode`, and the moves that restored it. |
 
 #### `control`
 
@@ -94,97 +94,97 @@ Role controller decision and role change counts, with the last decision.
 
 | Field | Type | Description |
 | --- | --- | --- |
-| `advisory` | boolean | |
-| `last_decision` | object or null | One role controller decision with the measurements behind it. |
-| `decisions` | map of integers | |
-| `flips` | map of integers | |
-| `flip_reversals` | integer | |
-| `flips_refused` | integer | |
-| `flip_inflight` | map of integers | |
+| `advisory` | boolean | Whether `controller.advisory` is set, so decisions record `advisory` and change no role. |
+| `last_decision` | object or null | Latest decision of the role controller. Null before the first. |
+| `decisions` | map of integers | Decisions counted by `<by>:<result>`, such as `reactive:held`. |
+| `flips` | map of integers | Role changes counted by `<by>:<new role>`, such as `reactive:decode`. |
+| `flip_reversals` | integer | Role changes that moved an engine back to the role it left in its previous change. |
+| `flips_refused` | integer | Moves that a guard blocked or advisory mode withheld. |
+| `flip_inflight` | map of integers | Requests resident on engines when they changed role, by phase: `prefill` and `decode`. |
 
 #### `control.last_decision`
 
 One role controller decision with the measurements behind it.
 
-| Field | Type |
-| --- | --- |
-| `at` | number |
-| `prefill` | integer |
-| `decode` | integer |
-| `by` | string |
-| `reason` | string |
-| `result` | string |
-| `applied` | boolean |
-| `current_prefill` | integer or null |
-| `current_decode` | integer or null |
-| `prefill_work` | number or null |
-| `decode_work` | number or null |
-| `projected_ttft_ratio` | number or null |
-| `projected_tpot_ratio` | number or null |
-| `projected_decode_wait_ratio` | number or null |
-| `objective` | number or null |
-| `objective_delta` | number or null |
-| `decode_tokens_per_engine` | number or null |
-| `decode_slo_capacity_tokens` | number or null |
-| `decode_kv_capacity_tokens` | number or null |
-| `decode_request_limit` | integer or null |
-| `decode_requests_per_engine` | number or null |
-| `pending_decode_requests` | integer or null |
-| `pending_decode_tokens` | number or null |
-| `decode_profile_covered` | boolean or null |
-| `decode_correction` | number or null |
-| `arrivals` | integer or null |
-| `output_observations` | integer or null |
-| `demand_complete` | boolean or null |
-| `arrivals_beyond_profile` | integer or null |
-| `unsized_offers` | integer or null |
-| `decision_basis` | string or null |
-| `observed_prefill_ratio` | number or null |
-| `recovery_prefill_ratio` | number or null |
-| `observed_decode_ratio` | number or null |
-| `recovery_decode_ratio` | number or null |
-| `eligibility_rule` | string or null |
-| `demand_horizon_s` | number or null |
-| `steady_horizon_s` | number or null |
-| `steady_prefill_work` | number or null |
-| `steady_decode_work` | number or null |
-| `steady_demand_s` | number or null |
-| `departure_age_s` | number or null |
-| `departure_reverses` | boolean or null |
-| `confirmations` | integer or null |
-| `required_confirmations` | integer or null |
-| `trigger_rid` | string or null |
-| `projected_ttft_s` | number or null |
-| `ttft_slo_s` | number or null |
-| `trigger_projected_ttft_ratio` | number or null |
-| `resident_prefill_s` | number or null |
-| `queued_prefill_s` | number or null |
-| `waiting_prefill` | integer or null |
-| `initial_projected_ttft_s` | number or null |
-| `urgent_signals` | integer or null |
-| `event_to_evaluation_s` | number or null |
-| `candidate_projected_ttft_s` | number or null |
-| `candidate_projected_ttft_ratio` | number or null |
-| `projected_ttft_improvement_s` | number or null |
-| `current_decode_ratio` | number or null |
-| `candidate_decode_ratio` | number or null |
-| `projected_decode_improvement` | number or null |
-| `decode_capacity_safe` | boolean or null |
-| `role_floors_safe` | boolean or null |
-| `source_pressure_safe` | boolean or null |
-| `evidence_span_s` | number or null |
-| `evidence_arrivals` | integer or null |
-| `evidence_required_span_s` | number or null |
-| `evidence_required_arrivals` | integer or null |
-| `evidence_max_span_s` | number or null |
-| `evidence_closed` | boolean or null |
-| `risk_kind` | string or null |
-| `risk_age_s` | number or null |
-| `evidence_short_decode_engines` | number or null |
-| `evidence_long_decode_engines` | number or null |
-| `evidence_trend_ratio` | number or null |
-| `evidence_envelope_decode_engines` | number or null |
-| `evidence_blocked_gate` | string or null |
+| Field | Type | Description |
+| --- | --- | --- |
+| `at` | number | Router monotonic clock reading at the decision, in seconds. |
+| `prefill` | integer | Prefill engines of the split that the decision proposes. A hold reports the best-scoring adjacent split, or the current count when it scored none. An urgent evaluation held before scoring reports the current count plus or minus 1. |
+| `decode` | integer | Decode engines of the split that the decision proposes. A hold reports the best-scoring adjacent split, or the current count when it scored none. An urgent evaluation held before scoring reports the current count plus or minus 1. |
+| `by` | string | Caller: `reactive` for an evaluation, `decode_floor` or `floor_recovery` for a role floor restoration. |
+| `reason` | string | Why the controller moved, held or blocked, such as `waiting for sustained demand`. |
+| `result` | string | `applied`, `held`, `blocked` or `advisory`. |
+| `applied` | boolean | Whether `result` is `applied`, so an engine changed role. |
+| `current_prefill` | integer or null | Prefill engines of the current split. Null in a role floor restoration, and in a regular evaluation held before scoring splits. |
+| `current_decode` | integer or null | Decode engines of the current split. Null in a role floor restoration, and in a regular evaluation held before scoring splits. |
+| `prefill_work` | number or null | Prefill work of the scored demand, in engines. Null in a role floor restoration and while fleet health is changing. |
+| `decode_work` | number or null | Decode work of the scored demand, in engines. Null in a role floor restoration and while fleet health is changing. |
+| `projected_ttft_ratio` | number or null | TTFT ratio of the proposed split. Null when the decision scored no split or the ratio is infinite. |
+| `projected_tpot_ratio` | number or null | TPOT ratio of the proposed split. Null when the decision scored no split or the ratio is infinite. |
+| `projected_decode_wait_ratio` | number or null | Decode wait ratio of the proposed split. Null when the decision scored no split. |
+| `objective` | number or null | Objective of the proposed split, the worst of its three ratios. Null when the decision scored no split or it is infinite. |
+| `objective_delta` | number or null | Objective of the current split minus that of the proposed split; positive is an improvement. Null when no split was scored or it is not finite. |
+| `decode_tokens_per_engine` | number or null | Resident decode tokens divided by the larger of the decode engines of the proposed split and the engines with resident decode legs, or the current decode engines when no engine has any. Null when the decision scored no split. |
+| `decode_slo_capacity_tokens` | number or null | Decode tokens per engine that the profiles of the available engines keep within `slo.tpot_s` at the split, averaged over the profiles. Null without a scored split, or when an available engine has no profile. |
+| `decode_kv_capacity_tokens` | number or null | Smallest KV capacity among the profiles of the available engines at the split, in tokens. Null without a scored split, when an available engine has no profile, or when a profile has no KV capacity. |
+| `decode_request_limit` | integer or null | Smallest, over the profiles of the available engines at the split, of the most concurrent decode requests that each profile covers at the mean resident tokens per decode request. Null without a scored split or resident decode requests, or when an available engine has no profile. |
+| `decode_requests_per_engine` | number or null | Resident decode requests divided by the larger of the decode engines of the proposed split and the engines with resident decode legs, or the current decode engines when no engine has any. Null when the decision scored no split. |
+| `pending_decode_requests` | integer or null | Requests in prefill or waiting for admission or placement, which decode has yet to serve. Null when the decision scored no split. |
+| `pending_decode_tokens` | number or null | Prompt tokens plus half the expected output tokens of the pending decode requests. Null when the decision scored no split. |
+| `decode_profile_covered` | boolean or null | Whether the decode profiles of the proposed split cover its decode work. Null when the decision scored no split. |
+| `decode_correction` | number or null | Median decode correction of the decode engines. 1.0 without a decode engine. Null when the decision scored no split. |
+| `arrivals` | integer or null | Arrivals, sized and unsized, in the scored demand. Null in a role floor restoration and while fleet health is changing. |
+| `output_observations` | integer or null | Completed requests in the output history, which covers four times `controller.reactive.window_s`. Null in a role floor restoration and while fleet health is changing. |
+| `demand_complete` | boolean or null | Whether the demand is complete; with incomplete demand the controller acts only on observed load. Null in a role floor restoration and while fleet health is changing. |
+| `arrivals_beyond_profile` | integer or null | Arrivals longer than the measured prefill lengths of at least one profile. Null in a role floor restoration and while fleet health is changing. |
+| `unsized_offers` | integer or null | Arrivals in the window that the router could not size, including those still pending. Null in a role floor restoration and while fleet health is changing. |
+| `decision_basis` | string or null | `demand_projection`, `prefill_pressure_recovery`, `decode_pressure_recovery`, `projected_ttft_recovery` or `early_decode_recovery`. Null in a role floor restoration, and in a regular evaluation held before scoring splits. |
+| `observed_prefill_ratio` | number or null | Observed prefill load, as a fraction of `slo.ttft_s`. Null in a role floor restoration and while fleet health is changing. |
+| `recovery_prefill_ratio` | number or null | Observed prefill load, raised while requests wait for prefill to the resident and queued prefill seconds over prefill engines times `slo.ttft_s`. Null in a role floor restoration and while fleet health is changing. |
+| `observed_decode_ratio` | number or null | Observed decode load, computed as `load.decode` of the state document. Null in a role floor restoration and while fleet health is changing. |
+| `recovery_decode_ratio` | number or null | Decode load that incomplete demand acts on, equal to `observed_decode_ratio`. Null in a role floor restoration and while fleet health is changing. |
+| `eligibility_rule` | string or null | `projected_ttft_recovery`, `early_decode_recovery`, `mixed_pressure`, `settled_departure`, `steady_demand` or `source_shrink`. Null in a role floor restoration, and in a regular evaluation held before scoring splits. |
+| `demand_horizon_s` | number or null | Seconds of demand that the proposed split was scored on: the confirmation period for a departure move, otherwise `controller.reactive.window_s`. Null when no split was scored. |
+| `steady_horizon_s` | number or null | Confirmation period in seconds. Null when the decision scored no split. |
+| `steady_prefill_work` | number or null | Prefill work over the confirmation period, in engines. Null when no split was scored, in an urgent evaluation, or with incomplete demand. |
+| `steady_decode_work` | number or null | Decode work over the confirmation period, in engines. Null when no split was scored, in an urgent evaluation, or with incomplete demand. |
+| `steady_demand_s` | number or null | Seconds that demand over the confirmation period has matched the window demand. Null when they differ, with incomplete demand, in an urgent evaluation, or without a scored split. |
+| `departure_age_s` | number or null | Seconds since the departure started. Null without a departure in progress or a scored split. |
+| `departure_reverses` | boolean or null | Whether, when the departure started, it opposed every reactive move of the last `window_s + evidence_span_s` and the latest of them was at least `evidence_span_s` old. Null without a departure in progress or a scored split. |
+| `confirmations` | integer or null | Evaluations in a row that proposed this move. A decode slot wait recovery, and an approved move to decode that waited for its engine to drain, report `required_confirmations`. Null unless the decision admitted a move. |
+| `required_confirmations` | integer or null | Evaluations in a row that the move needs before it is made. Null unless the decision admitted a move. |
+| `trigger_rid` | string or null | Request ID of the waiting request with the highest projected TTFT. Null outside an urgent evaluation on projected TTFT. |
+| `projected_ttft_s` | number or null | Projected TTFT of that request in seconds, including its wait so far. Null outside an urgent evaluation on projected TTFT. |
+| `ttft_slo_s` | number or null | TTFT target in seconds, `slo.ttft_s`. Null outside an urgent evaluation on projected TTFT. |
+| `trigger_projected_ttft_ratio` | number or null | `projected_ttft_s` divided by `ttft_slo_s`. Null outside an urgent evaluation on projected TTFT. |
+| `resident_prefill_s` | number or null | Predicted prefill seconds resident on the prefill engines. Null outside an urgent evaluation on projected TTFT. |
+| `queued_prefill_s` | number or null | Predicted prefill seconds of the requests waiting for prefill. Null when the decision has neither scored demand nor a TTFT projection. |
+| `waiting_prefill` | integer or null | Requests waiting for prefill. Null outside an urgent evaluation on projected TTFT. |
+| `initial_projected_ttft_s` | number or null | Highest projected TTFT, in seconds, among the signals that armed the urgent evaluation. Null outside an urgent evaluation on projected TTFT. |
+| `urgent_signals` | integer or null | Signals that armed the urgent evaluation: arrivals projected to miss `slo.ttft_s`, or `slot_wait` refusals. Null outside an urgent evaluation. |
+| `event_to_evaluation_s` | number or null | Seconds from the first of those signals to the evaluation. Null outside an urgent evaluation. |
+| `candidate_projected_ttft_s` | number or null | Projected TTFT in seconds with one decode engine moved to prefill, for the engine that projects highest. Null unless a TTFT recovery scored the move. |
+| `candidate_projected_ttft_ratio` | number or null | `candidate_projected_ttft_s` divided by `slo.ttft_s`. Null unless a TTFT recovery scored the move. |
+| `projected_ttft_improvement_s` | number or null | `projected_ttft_s` minus `candidate_projected_ttft_s`. Null unless a TTFT recovery scored the move. |
+| `current_decode_ratio` | number or null | Worse of the TPOT ratio and the decode wait ratio of the current split. Null unless a decode slot wait recovery scored the move. |
+| `candidate_decode_ratio` | number or null | Worse of the TPOT ratio and the decode wait ratio of the proposed split. Null unless a decode slot wait recovery scored the move. |
+| `projected_decode_improvement` | number or null | `current_decode_ratio` minus `candidate_decode_ratio`. Null unless a decode slot wait recovery scored the move. |
+| `decode_capacity_safe` | boolean or null | Whether the decode tokens per engine fit the KV capacity of the profiles. True for a move to decode and when no KV capacity is known. Null when no split was scored. |
+| `role_floors_safe` | boolean or null | Whether the proposed split keeps `controller.min_prefill` and `controller.min_decode`. Null when the decision scored no split. |
+| `source_pressure_safe` | boolean or null | Whether the role that loses the engine stays within its pressure limit. Null when the decision scored no split. |
+| `evidence_span_s` | number or null | `span_s` of the demand evidence. Null unless the decision scored a move to prefill. |
+| `evidence_arrivals` | integer or null | `arrivals` of the demand evidence. Null unless the decision scored a move to prefill. |
+| `evidence_required_span_s` | number or null | `required_span_s` of the demand evidence. Null unless the decision scored a move to prefill. |
+| `evidence_required_arrivals` | integer or null | `required_arrivals` of the demand evidence. Null unless the decision scored a move to prefill. |
+| `evidence_max_span_s` | number or null | `max_span_s` of the demand evidence. Null unless the decision scored a move to prefill. |
+| `evidence_closed` | boolean or null | `closed` of the demand evidence. Null unless the decision scored a move to prefill. |
+| `risk_kind` | string or null | `risk_kind` of the demand evidence. Null unless the decision scored a move to prefill after a restart event. |
+| `risk_age_s` | number or null | `risk_age_s` of the demand evidence. Null unless the decision scored a move to prefill after a restart event. |
+| `evidence_short_decode_engines` | number or null | `short_decode_engines` of the demand evidence. Null unless the decision scored a move to prefill. |
+| `evidence_long_decode_engines` | number or null | `long_decode_engines` of the demand evidence. Null unless the decision scored a move to prefill. |
+| `evidence_trend_ratio` | number or null | `trend_ratio` of the demand evidence. Null unless the decision scored a move to prefill with a long estimate above 0. |
+| `evidence_envelope_decode_engines` | number or null | `envelope_decode_engines` of the demand evidence. Null unless the decision scored a move to prefill. |
+| `evidence_blocked_gate` | string or null | `blocked_gate` of the demand evidence. Null unless the decision scored a move to prefill. |
 
 #### `monitoring`
 
@@ -192,38 +192,38 @@ Health of the monitoring loop, event loop load and failures of each stage.
 
 | Field | Type | Description |
 | --- | --- | --- |
-| `degraded` | boolean | |
-| `reason` | string or null | |
-| `core_consecutive` | integer | |
-| `core_failures` | integer | |
-| `event_loop_lag_s` | number | |
-| `event_loop_lag_high_water_s` | number | |
-| `event_loop_busy_s` | number | |
-| `stages` | map of objects | Failure counts of one monitoring stage. |
+| `degraded` | boolean | Whether `controller.monitor_failure_limit` failed monitoring passes in a row have degraded monitoring. A degraded router is not ready. |
+| `reason` | string or null | First failure of the run of passes that degraded monitoring, as `<exception class>:<stage>`. Null while monitoring is healthy. |
+| `core_consecutive` | integer | Monitoring passes in a row with a failed stage. |
+| `core_failures` | integer | Monitoring passes with a failed stage. |
+| `event_loop_lag_s` | number | How late the latest monitoring pass started, in seconds. |
+| `event_loop_lag_high_water_s` | number | Largest `event_loop_lag_s` so far. |
+| `event_loop_busy_s` | number | CPU seconds the event loop thread has used since the monitoring loop started. |
+| `stages` | map of objects | Failure counts of each stage of the monitoring pass, by stage name. |
 
 #### `monitoring.stages.*`
 
 Failure counts of one monitoring stage.
 
-| Field | Type |
-| --- | --- |
-| `failures` | integer |
-| `consecutive` | integer |
-| `last_class` | string or null |
-| `last_at` | number or null |
+| Field | Type | Description |
+| --- | --- | --- |
+| `failures` | integer | Failures of the stage. |
+| `consecutive` | integer | Failures of the stage in a row. A pass of the stage resets it. |
+| `last_class` | string or null | Exception class of the latest failure. Null before the first. |
+| `last_at` | number or null | Router monotonic clock reading at the latest failure, in seconds. Null before the first. |
 
 #### `ha`
 
 Lease role, epoch and holder of the router.
 
-| Field | Type |
-| --- | --- |
-| `ready` | boolean |
-| `role` | `active`, `standby` or `fenced` |
-| `standby` | boolean |
-| `epoch` | integer |
-| `holder` | string |
-| `blocked` | string |
+| Field | Type | Description |
+| --- | --- | --- |
+| `ready` | boolean | Whether the router controls the fleet with healthy monitoring, has verified the engine processes against `engine_contract` when the fleet file sets one, is not held by a whole wave and has an engine available for placement. |
+| `role` | `active`, `standby` or `fenced` | Lease role: `fenced` while `blocked` is set or the lease has lapsed, else `standby` or `active`. |
+| `standby` | boolean | Whether the router runs as a standby. Also true after a failed lease claim at start, a failed lease renewal and during shutdown. A lease that lapses before a renewal fails leaves it false, with `role` `fenced`. |
+| `epoch` | integer | Epoch of the lease that the router last held. 0 when it has held none. |
+| `holder` | string | Holder name of the lease that the router last held. Empty when it has held none. |
+| `blocked` | string | Why the router cannot take or keep control, such as `lease renewal failed`, `lease held by another router`, `lease unavailable: <error>` or `shutting down`. Empty without one. |
 
 #### `lifecycle`
 
@@ -231,32 +231,32 @@ Lifecycle state of the router, the wave and every engine.
 
 | Field | Type | Description |
 | --- | --- | --- |
-| `engine_restart_policy` | `individual` or `whole_wave` | |
-| `process_starts` | map of numbers | |
-| `router` | object | Whether the router controls the fleet and is ready. |
-| `wave` | object | Active restart wave and whether its engines can stop. |
-| `engines` | map of objects | Drain and readmission state of one engine. |
-| `events` | list of objects | |
+| `engine_restart_policy` | `individual` or `whole_wave` | `recovery.engine_restart_policy`: `individual` or `whole_wave`. |
+| `process_starts` | map of numbers | Start time of the verified process of each engine, as Unix time, by engine ID. |
+| `router` | object | Lease control and readiness of the router. |
+| `wave` | object | Open whole wave. |
+| `engines` | map of objects | Lifecycle state of each engine, by engine ID. |
+| `events` | list of objects | Latest `engine_lifecycle` events, at most 200, oldest first. |
 
 #### `lifecycle.router`
 
 Whether the router controls the fleet and is ready.
 
-| Field | Type |
-| --- | --- |
-| `controls_fleet` | boolean |
-| `ready` | boolean |
-| `fleet_sha256` | string |
+| Field | Type | Description |
+| --- | --- | --- |
+| `controls_fleet` | boolean | Whether the router is not a standby and holds a valid lease, or runs without a lease store. |
+| `ready` | boolean | Whether the router controls the fleet with healthy monitoring, has verified the engine processes against `engine_contract` when the fleet file sets one, is not held by a whole wave and has an engine available for placement. |
+| `fleet_sha256` | string | SHA-256 of the router fleet file that the router loaded. Empty when its configuration did not come from a file. |
 
 #### `lifecycle.wave`
 
 Active restart wave and whether its engines can stop.
 
-| Field | Type |
-| --- | --- |
-| `id` | string |
-| `active` | boolean |
-| `ready_to_stop` | boolean |
+| Field | Type | Description |
+| --- | --- | --- |
+| `id` | string | ID of the open whole-wave drain, recovery or restart. Empty when none is open. |
+| `active` | boolean | Whether a whole wave is open. |
+| `ready_to_stop` | boolean | Whether every engine of the open wave is `drained`. False when no wave is open. |
 
 #### `lifecycle.engines.*`
 
@@ -264,63 +264,63 @@ Drain and readmission state of one engine.
 
 | Field | Type | Description |
 | --- | --- | --- |
-| `state` | string | |
-| `draining` | boolean | |
-| `accepts_new` | boolean | |
-| `ready_to_stop` | boolean | |
-| `resident` | object | Requests resident on an engine in each phase. |
-| `pending_handoffs` | integer | |
-| `deadline_at` | number or null | |
-| `restart_required` | boolean | |
-| `leaving` | boolean | |
-| `wave_id` | string | |
-| `old_process_start` | number or null | |
-| `new_process_start` | number or null | |
-| `checks` | list of strings | |
-| `error` | string | |
-| `relaunch` | boolean | |
+| `state` | string | Lifecycle state: `active`, `draining`, `drained`, `deadline_exceeded`, `validating` or `blocked`. |
+| `draining` | boolean | Whether a lifecycle action keeps the engine out of new placement. |
+| `accepts_new` | boolean | Whether the engine is eligible for placement. |
+| `ready_to_stop` | boolean | Whether the engine process can be stopped: it is `drained`, its process start is recorded, its wave is ready and no KV handoff is pending. |
+| `resident` | object | Requests resident on the engine in each phase. |
+| `pending_handoffs` | integer | Decode legs, placed or waiting, that have not yet taken their KV cache from the engine. |
+| `deadline_at` | number or null | Drain deadline as Unix time, or the time the record was made when no drain made it. Null without a lifecycle record. |
+| `restart_required` | boolean | Whether readmission requires an engine process that started after the drain. |
+| `leaving` | boolean | Whether the engine leaves the membership once drained. |
+| `wave_id` | string | ID of the whole wave that the engine belongs to. Empty outside a wave. |
+| `old_process_start` | number or null | Start time of the engine process recorded at the drain, as Unix time. Null until recorded. |
+| `new_process_start` | number or null | Start time of the engine process recorded at readmission, as Unix time. Null until the readmission that follows the latest drain or recovery. |
+| `checks` | list of strings | Checks that the engine passed in its latest validation. |
+| `error` | string | Latest error of the lifecycle record, such as a failed check or a missed drain deadline. Empty without one. |
+| `relaunch` | boolean | Whether the engine is `blocked` after a validation that failed only on fabric handoffs while `restart_required` is false, so that a relaunch can clear it. |
 
 #### `lifecycle.engines.*.resident`
 
 Requests resident on an engine in each phase.
 
-| Field | Type |
-| --- | --- |
-| `prefill` | integer |
-| `decode` | integer |
+| Field | Type | Description |
+| --- | --- | --- |
+| `prefill` | integer | Prefill legs resident on the engine. |
+| `decode` | integer | Decode legs resident on the engine. |
 
 #### `membership`
 
 Membership generation and counts of join and leave outcomes.
 
-| Field | Type |
-| --- | --- |
-| `generation` | integer |
-| `joins` | map of integers |
-| `leaves` | map of integers |
+| Field | Type | Description |
+| --- | --- | --- |
+| `generation` | integer | Membership generation. It starts at 0, each join or leave adds 1, and the state handoff carries it to the next router. |
+| `joins` | map of integers | Join requests that this router process handled, counted by outcome: `joined` or `refused`. |
+| `leaves` | map of integers | Leave requests that this router process handled, counted by outcome: `left`, `refused` or `cancelled`. |
 
 #### `admission`
 
 Admission seats, queue depths, saturation and refusal counts.
 
-| Field | Type |
-| --- | --- |
-| `inflight` | integer |
-| `queued` | integer |
-| `queue_capacity` | integer |
-| `queue_high_water` | integer |
-| `waiting_prefill` | integer |
-| `waiting_decode` | integer |
-| `limit` | integer |
-| `loop_lag_s` | number |
-| `sizing_delay_s` | number |
-| `saturation_threshold_s` | number |
-| `rejected` | integer |
-| `refused` | integer |
-| `standby_refusals` | map of integers |
-| `engine_auth` | string |
-| `mode` | string |
-| `margin` | number |
+| Field | Type | Description |
+| --- | --- | --- |
+| `inflight` | integer | Requests that hold an admission seat. |
+| `queued` | integer | Requests in the admission queue. |
+| `queue_capacity` | integer | Requests the admission queue holds at most, `serving.queue_capacity`. |
+| `queue_high_water` | integer | Most requests the admission queue has held at once. |
+| `waiting_prefill` | integer | Requests that wait for a prefill seat. |
+| `waiting_decode` | integer | Requests that wait for a decode seat. |
+| `limit` | integer | In-flight limit: `--max-concurrent` of `narwhal-serve`, else `serving.max_connections`. |
+| `loop_lag_s` | number | How late the event loop woke from its latest 50 ms probe, in seconds. |
+| `sizing_delay_s` | number | Median seconds that requests took to size over the last 2 s. 0 below 8 samples. |
+| `saturation_threshold_s` | number | Loop lag or sizing delay in seconds at which ingress rejects new requests as saturated, a quarter of `slo.ttft_s`. |
+| `rejected` | integer | Requests rejected with HTTP 429 at the in-flight limit or on saturation, or with HTTP 503 while the router was not ready. A response of 400 or above that ends a request before dispatch without an outcome, other than 400, 404, 413 and 422, counts under the reason `unclassified`. `standby_refusals` are not counted. |
+| `refused` | integer | Requests that predictive admission refused for a projected SLO miss. |
+| `standby_refusals` | map of integers | Requests this router rejected as a standby while its primary was live, by reason. The client retries them at the primary. |
+| `engine_auth` | string | How the router authenticates to the engines: `engine-credential` when `engine.engine_api_key_env` is set, else `boundary`. |
+| `mode` | string | Admission mode, `serving.admission`: `predictive` or `open`. |
+| `margin` | number | Fraction of `slo.ttft_s` added to the TTFT budget, `serving.admission_margin`. |
 
 #### `seats`
 
@@ -328,28 +328,28 @@ Mean prompt length and seat limits of each engine.
 
 | Field | Type | Description |
 | --- | --- | --- |
-| `mean_input_len` | number or null | |
-| `engines` | map of objects | Prefill and decode seat limits of one engine. |
+| `mean_input_len` | number or null | Mean prompt length in tokens over the last `controller.reactive.window_s`, to one decimal. Null without a prompt in that time. |
+| `engines` | map of objects | Seat limits of each engine, by engine ID. |
 
 #### `seats.engines.*`
 
 Prefill and decode seat limits of one engine.
 
-| Field | Type |
-| --- | --- |
-| `prefill` | integer |
-| `decode` | integer |
-| `sequence_limit` | integer or null |
+| Field | Type | Description |
+| --- | --- | --- |
+| `prefill` | integer | Prompts of the mean length that the engine prefills within `slo.ttft_s`, from its profile. 0 without a profile or a recent prompt. |
+| `decode` | integer | Decode seat limit: the lower of the attested sequence limit and `decode_max_requests` of the profile. 0 without either. |
+| `sequence_limit` | integer or null | Sequence limit from the attested launch settings of the engine. Null when the engine attests none. |
 
 #### `handoff.*`
 
 KV lease, renewal margin and handoff bound of one engine, in seconds.
 
-| Field | Type |
-| --- | --- |
-| `kv_lease_s` | integer or null |
-| `renewal_s` | integer or null |
-| `bound_s` | number or null |
+| Field | Type | Description |
+| --- | --- | --- |
+| `kv_lease_s` | integer or null | KV lease of the engine as a prefill engine, from its attested launch settings, in seconds. Null when the engine attests none. |
+| `renewal_s` | integer or null | KV lease minus the handoff bound, in whole seconds. Null without a KV lease. |
+| `bound_s` | number or null | Handoff bound: seconds after the prefill leg ends within which the router must dispatch the decode leg. Null without a KV lease. |
 
 #### `serving`
 
@@ -357,193 +357,193 @@ Requests held by the HTTP layer, attempt and retry counts, and token totals.
 
 | Field | Type | Description |
 | --- | --- | --- |
-| `http_retained` | integer | |
-| `http_retained_limit` | integer | |
-| `http_retained_high_water` | integer | |
-| `prefill_attempts` | integer | |
-| `decode_attempts` | integer | |
-| `retry_attempts` | integer | |
-| `retry_credits` | number | |
-| `retry_credits_spent` | integer | |
-| `retry_denied` | integer | |
-| `served_after_retry` | integer | |
-| `attempt_failures` | list of objects | Count of failed attempts for one phase and reason. |
-| `decode_tokens_observed` | integer | |
-| `output_tokens` | integer | |
-| `upstream_seconds` | map of numbers | |
+| `http_retained` | integer | Completion requests in the router, admitted or queued. |
+| `http_retained_limit` | integer | Completion requests the ingress accepts at most: the in-flight limit plus `serving.queue_capacity`. |
+| `http_retained_high_water` | integer | Most completion requests the router has held at once. |
+| `prefill_attempts` | integer | Attempts started, retries included. Each attempt starts with its prefill leg. |
+| `decode_attempts` | integer | Decode legs started, retries included. |
+| `retry_attempts` | integer | Attempts after the first attempt of a request. |
+| `retry_credits` | number | Credits of the retry budget that are neither spent nor reserved. |
+| `retry_credits_spent` | integer | Retry credits spent by retries that the router dispatched. |
+| `retry_denied` | integer | Retries denied because the retry budget had no credit. |
+| `served_after_retry` | integer | Requests completed by an attempt after the first. |
+| `attempt_failures` | list of objects | Failed attempts counted by phase and reason. |
+| `decode_tokens_observed` | integer | Output tokens read from the decode streams of every attempt, failed attempts included. |
+| `output_tokens` | integer | Output tokens of completed requests, counted from token IDs or taken from the usage the engine reports. |
+| `upstream_seconds` | map of numbers | Seconds spent in engine calls by phase, `prefill` and `decode`, with transfers and failed attempts included. |
 
 #### `serving.attempt_failures[]`
 
 Count of failed attempts for one phase and reason.
 
-| Field | Type |
-| --- | --- |
-| `phase` | string |
-| `reason` | string |
-| `count` | integer |
+| Field | Type | Description |
+| --- | --- | --- |
+| `phase` | string | Phase of the request when the attempt failed, such as `prefill` or `decode`. |
+| `reason` | string | Failure reason, such as `engine_timeout` or `handoff`. |
+| `count` | integer | Failed attempts with this phase and reason. |
 
 #### `http_pools`
 
 Connection limits and pool timeout of the router's HTTP pools to the engines.
 
-| Field | Type |
-| --- | --- |
-| `data_connections` | integer |
-| `control_connections` | integer |
-| `pool_timeout_s` | number |
+| Field | Type | Description |
+| --- | --- | --- |
+| `data_connections` | integer | Most connections the router opens to each engine for request legs, `serving.max_connections`. |
+| `control_connections` | integer | Most connections the router opens for engine control calls, across all engines: `engine.control_connections`, or twice the engine count and at least 4 when that is 0. |
+| `pool_timeout_s` | number | Seconds a call waits for a free connection to an engine, `engine.pool_timeout_s`. |
 
 #### `pools`
 
 Engines in the prefill pool and in the decode pool.
 
-| Field | Type |
-| --- | --- |
-| `prefill` | list of strings |
-| `decode` | list of strings |
+| Field | Type | Description |
+| --- | --- | --- |
+| `prefill` | list of strings | Engines in the prefill role, available or not, sorted. |
+| `decode` | list of strings | Engines in the decode role, available or not, sorted. |
 
 #### `load`
 
 Load of the prefill pool and of the decode pool.
 
-| Field | Type |
-| --- | --- |
-| `prefill` | number |
-| `decode` | number |
+| Field | Type | Description |
+| --- | --- | --- |
+| `prefill` | number | Mean prefill load of the available engines that do prefill work, as a fraction of `slo.ttft_s`. |
+| `decode` | number | Mean decode load of the available engines that do decode work. An engine's load is its observed token interval minus its idle interval, over `slo.tpot_s` minus the idle interval. The idle interval is that of the profile at no load times the engine's decode correction. Without a profile, or when the idle interval reaches `slo.tpot_s`, the load is the observed interval over `slo.tpot_s`. |
 
 #### `thresholds`
 
 Role control thresholds from the configuration.
 
-| Field | Type |
-| --- | --- |
-| `expand` | number |
-| `shrink` | number |
-| `cooldown_s` | number |
-| `sustained_intervals` | integer |
-| `dwell_s` | number |
-| `panic_ratio` | number |
+| Field | Type | Description |
+| --- | --- | --- |
+| `expand` | number | Pressure that grows a role, `controller.thresholds.expand`. |
+| `shrink` | number | Pressure that shrinks a role, `controller.thresholds.shrink`. |
+| `cooldown_s` | number | Seconds after the router starts and after each move to decode during which a reactive move to decode is blocked, `controller.thresholds.cooldown_s`. A move that restores `min_decode` skips it, and `panic_ratio` can lift it. |
+| `sustained_intervals` | integer | Evaluations in a row that a regular move needs, unless `controller.reactive.confirmations` is larger, `controller.thresholds.sustained_intervals`. Urgent recoveries, `settled_departure` and a `source_shrink` move with complete demand from a role at most `shrink` to a role at `expand` or above need one. It is also the length of the panic streak, in controller calls. |
+| `dwell_s` | number | Seconds an engine keeps its role after a change or a join, `controller.thresholds.dwell_s`. A move that restores `min_prefill` skips it. |
+| `panic_ratio` | number | Multiple of `expand` that decode load must reach, with prefill load at most `shrink`, for `sustained_intervals` controller calls in a row before a move to decode skips the cooldown, `controller.thresholds.panic_ratio`. 0 turns the bypass off. |
 
 #### `slo`
 
 TTFT and TPOT targets and their origin.
 
-| Field | Type |
-| --- | --- |
-| `ttft_s` | number |
-| `tpot_s` | number |
-| `origin` | `configured` or `derived` |
+| Field | Type | Description |
+| --- | --- | --- |
+| `ttft_s` | number | TTFT target in seconds, `slo.ttft_s`. |
+| `tpot_s` | number | TPOT target in seconds, `slo.tpot_s`. |
+| `origin` | `configured` or `derived` | Where the targets come from: `configured` by the operator, or `derived` by `fleet-limits` from the profiles and calibration. |
 
 #### `first_token_calibration`
 
 First-token deadline calibration and its status on each engine.
 
-| Field | Type |
-| --- | --- |
-| `status` | `measured`, `reused` or `uncalibrated` |
-| `captured_at_unix` | number or null |
-| `candidate_deadline_s` | number or null |
-| `engines` | map of `measured` or `reused` |
+| Field | Type | Description |
+| --- | --- | --- |
+| `status` | `measured`, `reused` or `uncalibrated` | `measured` when every engine runs the calibrated process, `reused` when an engine restarted since the capture, `uncalibrated` without a calibration. |
+| `captured_at_unix` | number or null | Unix time of the calibration capture. Null when uncalibrated. |
+| `candidate_deadline_s` | number or null | Largest candidate first-token deadline of the calibration, in seconds. Null when uncalibrated. |
+| `engines` | map of `measured` or `reused` | `measured` or `reused` for each engine, by engine ID. |
 
 #### `resident.*`
 
 Requests resident on an engine in each phase.
 
-| Field | Type |
-| --- | --- |
-| `prefill` | integer |
-| `decode` | integer |
+| Field | Type | Description |
+| --- | --- | --- |
+| `prefill` | integer | Prefill legs resident on the engine. |
+| `decode` | integer | Decode legs resident on the engine. |
 
 #### `below_floor`
 
 Breaches of the prefill engine minimum and the time spent below it.
 
-| Field | Type |
-| --- | --- |
-| `active` | boolean |
-| `live_prefill` | integer |
-| `since` | number or null |
-| `breaches` | integer |
-| `cumulative_s` | number |
+| Field | Type | Description |
+| --- | --- | --- |
+| `active` | boolean | Whether a breach of `controller.min_prefill` is in progress. A breach starts only after the available prefill engines have met the minimum. |
+| `live_prefill` | integer | Prefill engines available for placement. |
+| `since` | number or null | Router monotonic clock reading at the start of the breach, in seconds. Null without one. |
+| `breaches` | integer | Times the available prefill engines fell below `controller.min_prefill` after meeting it. |
+| `cumulative_s` | number | Seconds spent below `controller.min_prefill` after first meeting it, including the breach in progress. |
 
 #### `peer_release.*`
 
 Peer release rounds run for one engine and seconds to the next.
 
-| Field | Type |
-| --- | --- |
-| `rounds` | integer |
-| `next_round_s` | number or null |
+| Field | Type | Description |
+| --- | --- | --- |
+| `rounds` | integer | Peer release rounds started for the engine since it went out of service for its current reason. A change of reason restarts the count. |
+| `next_round_s` | number or null | Seconds until the next round. Null when the backend's schedule has no round left. |
 
 #### `health.*`
 
 Decode drift window counts of one engine.
 
-| Field | Type |
-| --- | --- |
-| `scored` | integer |
-| `undersampled` | integer |
-| `last_scored_s_ago` | number or null |
-| `prefill_paused` | boolean |
-| `prefill_pauses` | integer |
+| Field | Type | Description |
+| --- | --- | --- |
+| `scored` | integer | Drift windows that closed with a score. |
+| `undersampled` | integer | Drift windows that closed with residuals but fewer than `recovery.health.min_samples`. |
+| `last_scored_s_ago` | number or null | Seconds since the latest scored window closed. Null before the first. |
+| `prefill_paused` | boolean | Whether the drift window is paused because the engine runs prefill work. |
+| `prefill_pauses` | integer | Times the drift window restarted because the engine took prefill work. |
 
 #### `attainment`
 
 Coverage of the retained SLO outcome history.
 
-| Field | Type |
-| --- | --- |
-| `bucket_s` | number |
-| `retained_s` | number |
-| `covered_s` | number |
-| `buckets` | integer |
-| `outcomes` | integer |
-| `pruned_buckets` | integer |
-| `pruned_outcomes` | integer |
+| Field | Type | Description |
+| --- | --- | --- |
+| `bucket_s` | number | Width of one bucket of the outcome history, `controller.monitor_interval_s` seconds. |
+| `retained_s` | number | Seconds of outcome history kept, four times `controller.reactive.window_s`. |
+| `covered_s` | number | Seconds from the start of the oldest retained bucket to now, at most `retained_s`. |
+| `buckets` | integer | Retained buckets. |
+| `outcomes` | integer | Retained outcomes: requests that ended other than `cancelled`, `rejected` or `invalid`, each with whether it met each target. |
+| `pruned_buckets` | integer | Buckets dropped once more than `retained_s` older than the newest bucket. The router prunes only when an outcome opens a new bucket. |
+| `pruned_outcomes` | integer | Outcomes in the dropped buckets. |
 
 #### `demand_evidence`
 
 Demand evidence that gates a move of an engine from decode to prefill.
 
-| Field | Type |
-| --- | --- |
-| `span_s` | number |
-| `arrivals` | integer |
-| `required_span_s` | number |
-| `required_arrivals` | integer |
-| `max_span_s` | number |
-| `closed` | boolean |
-| `risk_kind` | string or null |
-| `risk_age_s` | number or null |
-| `risk_events` | map of integers |
-| `short_decode_engines` | number or null |
-| `long_decode_engines` | number or null |
-| `trend_ratio` | number or null |
-| `envelope_decode_engines` | number or null |
-| `blocked_gate` | string |
+| Field | Type | Description |
+| --- | --- | --- |
+| `span_s` | number | Seconds from the oldest arrival counted in the evidence to now. |
+| `arrivals` | integer | Sized arrivals since the latest restart event, over at most `max_span_s`. |
+| `required_span_s` | number | Span that closes the evidence with enough arrivals, `controller.reactive.evidence_span_s`. |
+| `required_arrivals` | integer | Arrivals that close the evidence over `required_span_s`, `controller.reactive.evidence_min_arrivals`. |
+| `max_span_s` | number | Longest span the evidence covers, `controller.reactive.evidence_max_span_s`. |
+| `closed` | boolean | Whether the evidence is closed. |
+| `risk_kind` | string or null | Latest restart event: `first_token_timeout` for a decode leg with no first token in time, `p_to_d_recovery` for a move to decode. Null before the first. |
+| `risk_age_s` | number or null | Seconds since the latest restart event. Null before the first. |
+| `risk_events` | map of integers | Restart events counted by kind: `first_token_timeout` and `p_to_d_recovery`. |
+| `short_decode_engines` | number or null | Decode work over the last `required_span_s`, in engines. Null when it is infinite. |
+| `long_decode_engines` | number or null | Decode work of the latest window estimate, in engines. Null when it is infinite. |
+| `trend_ratio` | number or null | `short_decode_engines` divided by `long_decode_engines`. Null while the long estimate is 0 or when the ratio is not finite. |
+| `envelope_decode_engines` | number or null | Larger of the short and long decode estimates, which scores a move to prefill, in engines. Null when it is infinite. |
+| `blocked_gate` | string | Gate that blocks a move to prefill: `evidence`, `risk`, `trend`, or `none`. |
 
 #### `flips_refused[]`
 
 One role change that the scheduler refused.
 
-| Field | Type |
-| --- | --- |
-| `at` | number |
-| `to` | string |
-| `why` | string |
+| Field | Type | Description |
+| --- | --- | --- |
+| `at` | number | Router monotonic clock reading at the refusal, in seconds. |
+| `to` | string | Role of the refused move: `prefill` or `decode`. |
+| `why` | string | Guard that blocked the move, or `advisory mode`. |
 
 #### `flips[]`
 
 One role change of an engine.
 
-| Field | Type |
-| --- | --- |
-| `at` | number |
-| `iid` | string |
-| `to` | string |
-| `by` | string |
-| `prefill_inflight` | integer |
-| `decode_inflight` | integer |
-| `drained_s` | number or null |
+| Field | Type | Description |
+| --- | --- | --- |
+| `at` | number | Router monotonic clock reading at the role change, in seconds. |
+| `iid` | string | Engine ID. |
+| `to` | string | New role: `prefill` or `decode`. |
+| `by` | string | Caller: `reactive`, `decode_floor` or `floor_recovery`. |
+| `prefill_inflight` | integer | Prefill requests on the engine at the change. |
+| `decode_inflight` | integer | Decode requests on the engine at the change. |
+| `drained_s` | number or null | Seconds until the work of the old role on the engine finished. Null until it does. |
 
 #### `holds`
 
@@ -551,28 +551,28 @@ Placement holds in effect.
 
 | Field | Type | Description |
 | --- | --- | --- |
-| `timed` | list of objects | Timed placement hold on one engine. |
-| `inference` | list of objects | Placement hold on one engine until an inference probe passes. |
+| `timed` | list of objects | Holds of `recovery.failure_quarantine_s` after a failed leg. |
+| `inference` | list of objects | Holds of inference suspects, which last until the inference probe passes. |
 
 #### `holds.timed[]`
 
 Timed placement hold on one engine.
 
-| Field | Type |
-| --- | --- |
-| `iid` | string |
-| `held_s` | number or null |
-| `remaining_s` | number |
+| Field | Type | Description |
+| --- | --- | --- |
+| `iid` | string | Engine ID. |
+| `held_s` | number or null | Seconds since the hold started. |
+| `remaining_s` | number | Seconds until the hold ends. |
 
 #### `holds.inference[]`
 
 Placement hold on one engine until an inference probe passes.
 
-| Field | Type |
-| --- | --- |
-| `iid` | string |
-| `held_s` | number or null |
-| `recorded_producers` | list of strings |
+| Field | Type | Description |
+| --- | --- | --- |
+| `iid` | string | Engine ID. |
+| `held_s` | number or null | Seconds since the hold started. |
+| `recorded_producers` | list of strings | Prefill engines of the failed decode streams that made the engine a suspect. The inference probe tries a live one of them first. |
 
 #### `breaker`
 
@@ -580,116 +580,117 @@ Failure streaks, verifications, holds, probes, ejections and readmissions of the
 
 | Field | Type | Description |
 | --- | --- | --- |
-| `failures` | map of objects | Consecutive failures of one engine by failure class. |
-| `verifying` | list of objects | Verification in progress on one engine. |
-| `ejections` | list of objects | Count of ejections of one engine for one cause. |
-| `hold_starts` | list of objects | Count of placement holds started on one engine, by kind. |
-| `hold_ends` | list of objects | Count of placement holds ended on one engine, by kind and cause. |
-| `probes` | list of objects | Count of probes of one engine, by kind and outcome. |
-| `readmissions` | list of objects | Count of readmissions of one engine, by evidence. |
+| `failures` | map of objects | Failure streaks of each engine by failure class, by engine ID. |
+| `verifying` | list of objects | Health and inference verifications in progress. |
+| `ejections` | list of objects | Ejections counted by engine and cause. |
+| `hold_starts` | list of objects | Holds started, counted by engine and kind. |
+| `hold_ends` | list of objects | Holds ended, counted by engine, kind and cause. |
+| `probes` | list of objects | Verification probes counted by engine, kind and outcome. |
+| `readmissions` | list of objects | Readmissions counted by engine and evidence. |
 
 #### `breaker.failures.*`
 
 Consecutive failures of one engine by failure class.
 
-| Field | Type |
-| --- | --- |
-| `connection` | integer |
-| `timeout` | integer |
-| `overload` | integer |
-| `inference_status` | integer |
-| `kv_handoff` | integer |
-| `stream` | integer |
-| `liveness` | integer |
+| Field | Type | Description |
+| --- | --- | --- |
+| `connection` | integer | Legs in a row that could not connect: the connection was refused or timed out, or the host did not resolve or was unreachable. |
+| `timeout` | integer | Legs that timed out or failed with an error of no other class, such as a read or protocol error, since the latest health response. A successful leg does not reset it. |
+| `overload` | integer | Legs that got HTTP 408 or 429, and decode legs with no first token in time, since the latest health response. A successful leg does not reset it. |
+| `inference_status` | integer | Legs in a row that got HTTP 401 or a 5xx status. |
+| `kv_handoff` | integer | Prefill responses in a row with no handoff parameters. |
+| `stream` | integer | Decode streams in a row that went silent or ended without their terminator. |
+| `liveness` | integer | Liveness sweeps in a row that the engine missed. |
 
 #### `breaker.verifying[]`
 
 Verification in progress on one engine.
 
-| Field | Type |
-| --- | --- |
-| `iid` | string |
-| `kind` | string |
+| Field | Type | Description |
+| --- | --- | --- |
+| `iid` | string | Engine ID. |
+| `kind` | string | `verify_health` or `verify_inference`. |
 
 #### `breaker.ejections[]`
 
 Count of ejections of one engine for one cause.
 
-| Field | Type |
-| --- | --- |
-| `iid` | string |
-| `cause` | string |
-| `count` | integer |
+| Field | Type | Description |
+| --- | --- | --- |
+| `iid` | string | Engine ID. |
+| `cause` | string | `connection`, `liveness`, `health_probe`, `inference_probe`, `drift`, `process_identity`, `profile_generation` or `role_switch`. |
+| `count` | integer | Ejections of the engine for this cause. |
 
 #### `breaker.hold_starts[]`
 
 Count of placement holds started on one engine, by kind.
 
-| Field | Type |
-| --- | --- |
-| `iid` | string |
-| `kind` | `timed` or `inference` |
-| `count` | integer |
+| Field | Type | Description |
+| --- | --- | --- |
+| `iid` | string | Engine ID. |
+| `kind` | `timed` or `inference` | `timed` for a hold of `recovery.failure_quarantine_s`, `inference` for a hold until the inference probe passes. |
+| `count` | integer | Holds of this kind started on the engine. |
 
 #### `breaker.hold_ends[]`
 
 Count of placement holds ended on one engine, by kind and cause.
 
-| Field | Type |
-| --- | --- |
-| `iid` | string |
-| `kind` | `timed` or `inference` |
-| `cause` | string |
-| `count` | integer |
+| Field | Type | Description |
+| --- | --- | --- |
+| `iid` | string | Engine ID. |
+| `kind` | `timed` or `inference` | `timed` or `inference`. |
+| `cause` | string | What ended the hold: `expired`, `superseded`, `ejected`, `unattested`, `drained` or `uncovered`, or the evidence `health`, `verification` or `lifecycle`. |
+| `count` | integer | Holds of this kind on the engine that ended for this cause. |
 
 #### `breaker.probes[]`
 
 Count of probes of one engine, by kind and outcome.
 
-| Field | Type |
-| --- | --- |
-| `iid` | string |
-| `kind` | string |
-| `outcome` | string |
-| `count` | integer |
+| Field | Type | Description |
+| --- | --- | --- |
+| `iid` | string | Engine ID. |
+| `kind` | string | `verify_health` or `verify_inference`. |
+| `outcome` | string | `passed`, `failed`, `inconclusive`, `unavailable`, `producer_failed` or `consumer_failed`. |
+| `count` | integer | Probes of the engine of this kind with this outcome. |
 
 #### `breaker.readmissions[]`
 
 Count of readmissions of one engine, by evidence.
 
-| Field | Type |
-| --- | --- |
-| `iid` | string |
-| `evidence` | string |
-| `count` | integer |
+| Field | Type | Description |
+| --- | --- | --- |
+| `iid` | string | Engine ID. |
+| `evidence` | string | What readmitted the engine: `health` for a health response, `verification` for a passed inference probe, `lifecycle` for a readmission validation. |
+| `count` | integer | Readmissions of the engine on this evidence. |
 
 #### `residency.*`
 
 Router view of the prefix cache of one engine.
 
-| Field | Type |
-| --- | --- |
-| `known` | boolean |
-| `reason` | string |
-| `epoch` | string or null |
-| `sequence` | integer or null |
-| `block_size` | integer or null |
-| `resident_blocks` | map of integers |
-| `resyncs` | integer |
+| Field | Type | Description |
+| --- | --- | --- |
+| `known` | boolean | Whether the view of the engine's prefix cache is known. An unknown view reports no cached blocks, so prefill on the engine is priced as cold. |
+| `reason` | string | Reason that the sidecar or the router gives for the state of the view, such as `not yet synchronised`. |
+| `epoch` | string or null | Epoch of the sidecar's residency index, which changes when the sidecar restarts. Null before the first snapshot, and after the router drops the view on a failed refresh, a missing attestation sidecar or an engine with no cache events. |
+| `sequence` | integer or null | Sequence number of the latest cache event batch in the view. Null before the first snapshot, after the router drops the view, and while the sidecar has applied no batch. |
+| `block_size` | integer or null | Tokens in one cache block of the engine. Null until the router reads it from a sidecar that has seen a stored block. |
+| `resident_blocks` | map of integers | Resident block identities, counted by cache group. |
+| `resyncs` | integer | Full snapshots that the router has read from the sidecar. |
 
 #### `decode_floor`
 
 Decode engine minimum and the moves made to restore it.
 
-| Field | Type |
-| --- | --- |
-| `min_decode` | integer |
-| `live_decode` | integer |
-| `below_floor` | boolean |
-| `restoration_moves` | integer |
+| Field | Type | Description |
+| --- | --- | --- |
+| `min_decode` | integer | Minimum of decode engines available for placement, `controller.min_decode`. |
+| `live_decode` | integer | Decode engines available for placement. |
+| `below_floor` | boolean | Whether `live_decode` is below `min_decode`. |
+| `restoration_moves` | integer | Prefill engines moved to decode to restore `min_decode`. |
 
 | Outcome | Status | Error type |
 | --- | :---: | --- |
 | The router controls the fleet, or the request is diagnostic | 200 | |
+| No control token | 401 | `unauthenticated` |
 | The router does not control the fleet, or it is stopping | 503 | `standby` |
 | `X-Narwhal-Diagnostic` is not a boolean | 422 | |

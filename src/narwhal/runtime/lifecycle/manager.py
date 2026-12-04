@@ -402,7 +402,11 @@ class LifecycleManager:
 
         self.refresh()
         wave_members = [rec for rec in self.records.values() if rec.wave_id == self.wave_id]
-        wave_ready = bool(wave_members) and all(rec.state == "drained" for rec in wave_members)
+        wave_ready = (
+            bool(self.wave_id)
+            and bool(wave_members)
+            and all(rec.state == "drained" for rec in wave_members)
+        )
         eligible = {instance.iid for instance in self.router.scheduler.live_instances()}
         engines: dict[str, dict[str, Any]] = {}
         for iid, instance in sorted(self.router.monitor.instances.items()):

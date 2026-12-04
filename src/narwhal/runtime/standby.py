@@ -14,6 +14,7 @@ import httpx
 from ..contracts import ContractVersionError
 from ..profiling.calibration import verify_calibration
 from ..profiling.membership import engine_set_problem
+from . import control_token
 from . import state as handoff_state
 from .lease import LeaseError, LeaseRecord, RouterLease
 
@@ -266,11 +267,15 @@ async def _shadow(
         doc = None
     accepted_at = float("-inf")
     refused = ""
+    failed_status = 0
     incompatible = ""
+    earlier_holder = ""
     misses = 0
     transient = ""
     last_good = time.monotonic()
-    async with httpx.AsyncClient(timeout=probe_interval_s * 0.8, transport=transport) as client:
+    async with httpx.AsyncClient(
+        timeout=probe_interval_s * 0.8, transport=transport, headers=control_token.headers(token)
+    ) as client:
         while True:
             try:
                 readiness = await client.get(f"{primary}/ready")
@@ -280,13 +285,20 @@ async def _shadow(
                         readiness.raise_for_status()
                 else:
                     readiness.raise_for_status()
-                response = await client.get(f"{primary}/narwhal/handoff")
+                nonce = handoff_state.new_nonce()
+                response = await client.get(
+                    f"{primary}/narwhal/handoff", headers={handoff_state.NONCE_HEADER: nonce}
+                )
+                if response.is_error and response.status_code != failed_status:
+                    failed_status = response.status_code
+                    log.warning("handoff request failed: HTTP %d", failed_status)
                 response.raise_for_status()
                 fresh = _current(
                     handoff_state.verified(
                         response.content,
                         response.headers.get(handoff_state.SIGNATURE_HEADER),
                         token,
+                        nonce,
                     ),
                     accepted_at,
                     max_handoff_age_s,
@@ -318,7 +330,15 @@ async def _shadow(
                 misses += 1
                 router.primary_seen = False
             else:
-                doc, misses, refused, incompatible = fresh, 0, "", ""
+                if handoff_state.earlier_release(fresh) and fresh["holder"] != earlier_holder:
+                    earlier_holder = fresh["holder"]
+                    log.warning(
+                        "the primary %s runs an earlier release and signs its handoff over no "
+                        "nonce; the standby refuses a replayed handoff from it only by its age, "
+                        "its order and the lease; upgrade the primary",
+                        earlier_holder,
+                    )
+                doc, misses, refused, incompatible, failed_status = fresh, 0, "", "", 0
                 accepted_at = float(fresh["at"])
                 router.primary_seen = True
                 last_good = time.monotonic()

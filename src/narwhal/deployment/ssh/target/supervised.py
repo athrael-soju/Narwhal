@@ -17,11 +17,14 @@ from ...pipeline.deploy_graph import (
 from ...pipeline.runner.context import StageContext
 from ...remote import ImageShell
 from ...spec.hosts import ROUTER_ROLES, SSH, Host
+from ...spec.role_env import credential_names
 from ..inputs import paired
 from . import deployment as ssh_target
 
 if TYPE_CHECKING:
     from .deployment import Deployment
+
+CREDENTIAL_ROOT = "runs/deployment/credentials"
 
 
 def _container_of(process: Mapping[str, Any], run_id: str) -> str:
@@ -80,6 +83,7 @@ class Supervised:
         )
         container = self.deployment.container_of(context, host)
         environment_file = f"{work}/{name}.env"
+        credential_directory = f"{root}/{CREDENTIAL_ROOT}/{name}"
         command = remote.supervised_argv(
             container,
             units.name(name),
@@ -88,16 +92,21 @@ class Supervised:
             home,
             environment_file,
             stop_timeout_s,
+            credential_directory,
         )
+        secret = credential_names(ssh_target.read_json(Path(env["NARWHAL_FLEET"])))
         spec = supervision.ProcessSpec(
             name,
             command,
             Path(root),
             Path(f"{work}/{name}.log"),
-            dict(environment),
+            {key: value for key, value in environment.items() if key not in secret},
             stop_timeout_s,
+            {key: value for key, value in environment.items() if key in secret},
         )
-        started = units.start(spec, environment_file=environment_file)
+        started = units.start(
+            spec, environment_file=environment_file, credential_directory=credential_directory
+        )
         try:
             shell = self.deployment.image_ssh(context, env)
             for url, seconds in checks:

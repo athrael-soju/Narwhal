@@ -136,13 +136,10 @@ def test_generated_secret_refuses_a_name_or_key_kubernetes_refuses(owner, name, 
         objects.generated_secret(owner, name, key, "v")
 
 
-def test_api_key_is_set_from_its_secret_key():
+def test_api_key_is_a_file_named_after_its_variable_from_its_secret_key():
     key = objects.ApiKey("NARWHAL_ENGINE_KEY", "engine-key-v2", "key")
 
-    assert key.variable() == {
-        "name": "NARWHAL_ENGINE_KEY",
-        "valueFrom": {"secretKeyRef": {"name": "engine-key-v2", "key": "key"}},
-    }
+    assert key.file() == ("NARWHAL_ENGINE_KEY", "engine-key-v2", "key")
 
 
 @pytest.mark.parametrize(

@@ -205,6 +205,25 @@ def test_start_writes_and_removes_a_private_environment_file(tmp_path, docker, c
     assert docker.calls[-2] == ["rm", "-f", "--", "/env/router"]
 
 
+def test_start_keeps_credentials_out_of_the_environment_file_and_writes_each_to_a_file(
+    tmp_path, docker, containers
+):
+    process = spec(tmp_path, environment={"PORT": "8000"}, credentials={"ROUTER_TOKEN": "t"})
+
+    containers.start(process, environment_file="/env/router", credential_directory="/creds")
+
+    assert docker.inputs == ["t", f"NARWHAL_SUPERVISOR_CONTAINER={NAME}\nPORT=8000\n"]
+    assert docker.calls[0][-1] == "/creds"
+    assert docker.calls[1][-1] == "/creds/ROUTER_TOKEN"
+    assert docker.calls[-2] == ["rm", "-f", "--", "/env/router"]
+    assert ["rm", "-f", "--", "/creds/ROUTER_TOKEN"] not in docker.calls
+
+
+def test_start_refuses_credentials_without_their_directory(tmp_path, containers):
+    with pytest.raises(SupervisionError, match="directory of its credentials"):
+        containers.start(spec(tmp_path, credentials={"ROUTER_TOKEN": "t"}))
+
+
 def test_start_discards_a_container_that_stopped_after_its_start(tmp_path, docker, containers):
     docker.started = {"running": False, "status": "exited"}
 

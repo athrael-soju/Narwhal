@@ -13,6 +13,7 @@ from urllib.parse import urlsplit
 
 from narwhal.files import digest as file_digest
 
+from ..spec.fleet_resource.identity import ATTESTATION_KEY_SECRET
 from .checkpoint import json_digest
 from .kubernetes import LAUNCH_VOLUME, MANIFESTS, SIDECAR
 
@@ -186,17 +187,34 @@ def check(
     template = values["podTemplate"]
     for container in [*template["initContainers"], *template["containers"]]:
         for item in container.get("env", []):
-            reference = (item.get("valueFrom") or {}).get("secretKeyRef")
+            if "secretKeyRef" in (item.get("valueFrom") or {}):
+                raise ValueError(
+                    f"the engine pod's {container['name']} container reads {item['name']} from "
+                    "a Secret into its environment; prepare the engines again, so their pods "
+                    "read the API key from a file"
+                )
+    for volume in template["volumes"]:
+        sources = list((volume.get("projected") or {}).get("sources") or [])
+        if "secret" in volume:
+            sources.append({"secret": {**volume["secret"], "name": volume["secret"]["secretName"]}})
+        for source in sources:
+            reference = source.get("secret")
             if reference is None:
                 continue
-            if api_key_secret is None or (reference["name"], reference["key"]) != (
+            keys = {item["key"] for item in reference.get("items", [])}
+            if (reference["name"], keys) == (
+                ATTESTATION_KEY_SECRET["name"],
+                {ATTESTATION_KEY_SECRET["key"]},
+            ):
+                continue
+            if api_key_secret is None or (reference["name"], keys) != (
                 api_key_secret["name"],
-                api_key_secret["key"],
+                {api_key_secret["key"]},
             ):
                 raise ValueError(
                     f"the engines read their API key from Secret {reference['name']} key "
-                    f"{reference['key']}; set the fleet's engine API key to that Secret and "
-                    "key, so the routers and gate Jobs send it"
+                    f"{', '.join(sorted(keys))}; set the fleet's engine API key to that Secret "
+                    "and key, so the routers and gate Jobs send it"
                 )
 
 

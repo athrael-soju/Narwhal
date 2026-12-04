@@ -50,7 +50,7 @@ The router refuses a drain with HTTP 409 in these cases:
 
 `restart` is true by default and records that the engine process must be replaced before readmission. With `restart: false`, the same process may return.
 
-The lifecycle document reports `ready_to_stop: true` for an engine once it is `drained` and no KV handoff to or from it is pending. In a whole wave, no engine is ready to stop until every engine is `drained`.
+The lifecycle document reports `ready_to_stop: true` for an engine once it is `drained` and no KV handoff from it is pending. In a whole wave, no engine is ready to stop until every engine is `drained`.
 
 ## Readmission checks
 

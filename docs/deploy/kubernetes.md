@@ -144,7 +144,7 @@ spec:
       key: <key>
 ```
 
-To rotate a value, name a new Secret. For what each credential protects, see [Security model](../concepts/security.md).
+To rotate a value, name a new Secret. The pods read each value from a file of its Secret, not from an environment variable. For what each credential protects and which pods receive it, see [Security model](../concepts/security.md#credentials-in-containers).
 
 ## Set the routers and HAProxy
 
@@ -224,7 +224,7 @@ Ask the serving router whether it is ready in a second terminal:
 curl -fsS http://127.0.0.1:18000/ready
 ```
 
-HAProxy forwards `POST /v1/completions`, `POST /v1/chat/completions`, `GET /v1/models`, `GET /health`, `GET /ready` and `GET /narwhal/targets` to the serving router, and returns HTTP 404 for every other request. For the request bodies, see [Completion routes](../reference/http-api/completions.md).
+HAProxy forwards `POST /v1/completions`, `POST /v1/chat/completions`, `GET /v1/models`, `GET /health`, `GET /ready` and `GET /narwhal/targets` to the serving router, and returns HTTP 404 for every other request. `GET /narwhal/targets` needs the control token, which the fleet's Prometheus sends. For the request bodies, see [Completion routes](../reference/http-api/completions.md).
 
 ## Remove the fleet
 

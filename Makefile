@@ -5,11 +5,8 @@ VENV_PYTHON ?= .venv/bin/python
 # A VENV_PYTHON override disables automatic `.venv` creation.
 BOOTSTRAP := $(filter .venv/bin/python,$(VENV_PYTHON))
 
-venv_install = if $(VENV_PYTHON) -m pip --version >/dev/null 2>&1; then \
-	  $(VENV_PYTHON) -m pip install $(1); \
-	else \
-	  uv pip install --python $(VENV_PYTHON) $(1); \
-	fi
+# Installs the checkout editable with extra $(1), only from the hashed pins of constraints-dev.txt.
+venv_install = $(VENV_PYTHON) tools/maintenance/install_pinned.py --project . --extras $(1) --editable
 
 TEST_ARGS ?=
 UNIT_JOBS ?= 4
@@ -22,12 +19,12 @@ DOCS_PORT ?= 8000
 
 .venv/bin/python:
 	$(PYTHON) -m venv .venv
-	.venv/bin/pip install -e '.[dev]' -c constraints-dev.txt
+	.venv/bin/python tools/maintenance/install_pinned.py --project . --extras dev --editable
 
 setup: .venv/bin/python
 
 sync: $(BOOTSTRAP)
-	$(call venv_install,-e '.[dev]' -c constraints-dev.txt)
+	$(call venv_install,dev)
 
 help:
 	@printf '%s\n' \
@@ -118,7 +115,7 @@ check: REQUIRE_TOOLS = helm
 check: publication versions boundary lint format types chart-check unit links docs-build
 
 docs-setup: $(BOOTSTRAP)
-	$(call venv_install,-e '.[docs]' -c constraints-dev.txt)
+	$(call venv_install,docs)
 
 docs-serve: $(BOOTSTRAP)
 	$(VENV_PYTHON) -m zensical serve --dev-addr 127.0.0.1:$(DOCS_PORT)

@@ -23,6 +23,7 @@ from rich.table import Table
 from rich.text import Text
 
 from narwhal.observability.metrics import families
+from narwhal.runtime import control_token
 
 from ..logo import SMALL, art
 from . import lifecycle
@@ -470,9 +471,11 @@ def _context(root: Path, config: dict[str, Any], interval: float = 1.0) -> Conte
     )
 
 
-def http_fetch(url: str) -> tuple[dict[str, Any], str]:
-    """State and metrics text fetched from the router."""
-    with httpx.Client(timeout=FETCH_TIMEOUT_S, trust_env=False) as client:
+def http_fetch(url: str, token: str) -> tuple[dict[str, Any], str]:
+    """State and metrics text fetched from the router with its control token."""
+    with httpx.Client(
+        timeout=FETCH_TIMEOUT_S, trust_env=False, headers=control_token.headers(token)
+    ) as client:
         state = client.get(url + "/narwhal/state")
         state.raise_for_status()
         metrics = client.get(url + "/metrics")
@@ -505,11 +508,19 @@ def run(
         _context(root, config, interval),
         once=once,
         frames=frames,
-        fetch=fetch or http_fetch,
+        fetch=fetch or local_fetch(root),
         out=out,
         clock=clock,
         sleep=sleep,
     )
+
+
+def local_fetch(root: Path) -> Fetch:
+    """Fetch of the local fleet in a run directory, with the control token of its router."""
+    from .launch import router_token
+
+    token = router_token(root)
+    return lambda url: http_fetch(url, token)
 
 
 def follow(
@@ -518,7 +529,7 @@ def follow(
     *,
     once: bool = False,
     frames: int | None = None,
-    fetch: Fetch = http_fetch,
+    fetch: Fetch,
     out: TextIO | None = None,
     clock: Callable[[], float] = time.monotonic,
     sleep: Callable[[float], None] = time.sleep,

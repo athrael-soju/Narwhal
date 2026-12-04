@@ -105,10 +105,11 @@ For the request fields and the lifecycle document, see [Control routes](../refer
 
 ### Wait until the wave can stop
 
-Read the lifecycle document until `wave.ready_to_stop` is `true`. Every engine is then `drained`. The route needs no control token.
+Read the lifecycle document until `wave.ready_to_stop` is `true`. Every engine is then `drained`. The route needs the control token.
 
 ```bash
-curl -s http://127.0.0.1:18000/narwhal/lifecycle
+curl -s http://127.0.0.1:18000/narwhal/lifecycle \
+  -H "Authorization: Bearer $NARWHAL_ROUTER_TOKEN"
 ```
 
 ### Restart every engine

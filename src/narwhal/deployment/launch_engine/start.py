@@ -30,6 +30,7 @@ from .plan import (
     model_file_changed,
     read_env,
     remove_kv_events_directory,
+    serving_command,
 )
 
 READY_SECONDS = 180
@@ -68,17 +69,19 @@ def _create_container(run: Path, plan: dict) -> str:
     check_model_files(plan)
     if (run / "container.id").exists():
         raise ValueError("launch already has a container; inspect its recorded ID before recovery")
+    credentials, command = serving_command(run, plan)
     cid = docker(
         [
             "create",
             "--name",
             plan["name"],
             *container_options(plan),
+            *credentials,
             *(CONTAINER_CAPTURE_ENV if capture else ()),
             "--entrypoint",
-            "python3",
+            command[0],
             plan["image"],
-            *plan["args"],
+            *command[1:],
         ],
         run,
         "launch.log",
@@ -440,7 +443,7 @@ def start_shared(runs: list[Path], ready_seconds: int) -> None:
                     not state.get("Running")
                     or type(state.get("Pid")) is not int
                     or state["Pid"] < 1
-                    or command != plan["args"]
+                    or command != serving_command(run, plan)[1][1:]
                     or image_id != checked["image_id"]
                 ):
                     raise ValueError(f"{role}: live process, image or arguments differ from plan")
@@ -451,7 +454,7 @@ def start_shared(runs: list[Path], ready_seconds: int) -> None:
                     status="running",
                     process_id=state["Pid"],
                     image_id=image_id,
-                    engine_args=command,
+                    engine_args=plan["args"],
                     gpu_after=after,
                     observed_delta_mib=after["used_mib"] - before["used_mib"],
                     aggregate_delta_mib=aggregate_delta,

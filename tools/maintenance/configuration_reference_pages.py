@@ -277,8 +277,8 @@ FILE_KEYS: dict[str, Key] = {
     ),
     "engine.control_connections": Key(
         "0 or greater",
-        "Connections to each engine for control requests. 0 takes twice the engine count, at "
-        "least 4.",
+        "Connections for control requests, shared by every engine. 0 takes twice the engine "
+        "count, at least 4.",
     ),
     "engine.pool_timeout_s": Key(
         "Greater than 0", "Seconds a request waits for a free connection to an engine."
@@ -366,8 +366,8 @@ EFFECTIVE: dict[str, str] = {
     "at least 4, when it is 0.",
     "derived.data_keepalive_connections": "Idle data connections kept to each engine: half of "
     "`serving.max_connections`, at least 1.",
-    "derived.control_keepalive_connections": "Idle control connections kept to each engine: "
-    "half of `derived.control_connections`, at least 1.",
+    "derived.control_keepalive_connections": "Idle control connections kept across every "
+    "engine: half of `derived.control_connections`, at least 1.",
     "derived.max_concurrent": "Requests in flight at once: `serving.max_connections`.",
     "derived.http_retained_limit": "Requests in the router at once: `serving.max_connections` "
     "plus `serving.queue_capacity`.",

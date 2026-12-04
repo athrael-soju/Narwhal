@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 
 import pytest
+import yaml
 
 from narwhal.backends import load as load_backend
 from narwhal.backends import names as backend_names
@@ -24,6 +25,7 @@ from narwhal.observability.tools import METRICS_URL_ENV
 
 SHIPPED = json.loads((BASE / "grafana-narwhal.json").read_text())
 PROMETHEUS_YML = (BASE / "prometheus.yml").read_text()
+TOKEN = "ab" * 32
 SERIES = [load_backend(name).metrics.dashboard_series for name in backend_names()]
 
 
@@ -99,7 +101,7 @@ def test_the_shipped_dashboard_renders_with_every_placeholder_filled():
 def mounts(tmp_path_factory):
     """Mount directory staged for a single router and one tool target."""
     root = tmp_path_factory.mktemp("stage") / "mounts"
-    stage_artifacts(load_contract(["http://10.0.0.1:8000"]), tools="127.0.0.1:18030", root=root)
+    stage_artifacts(load_contract(["http://10.0.0.1:8000"]), "127.0.0.1:18030", TOKEN, root=root)
     return root
 
 
@@ -153,6 +155,7 @@ def test_stage_artifacts_writes_every_mount_with_container_permissions(mounts):
         "grafana-provisioning/datasources/prometheus.yml",
         "prometheus/prometheus-alerts.yml",
         "prometheus/prometheus.yml",
+        "prometheus/router-token",
         "prometheus/targets/router.json",
         "prometheus/targets/sidecars.json",
         "prometheus/targets/tools.json",
@@ -166,8 +169,19 @@ def test_stage_artifacts_writes_every_mount_with_container_permissions(mounts):
     assert "10.0.0.1:8000" in (mounts / "prometheus/prometheus.yml").read_text()
 
 
+def test_prometheus_sends_the_staged_token_to_the_router_and_its_engine_targets(mounts):
+    config = yaml.safe_load((mounts / "prometheus/prometheus.yml").read_text())
+    jobs = {job["job_name"]: job for job in config["scrape_configs"]}
+    token_file = {"credentials_file": "/etc/prometheus/router-token"}
+
+    assert (mounts / "prometheus/router-token").read_text() == TOKEN
+    assert jobs["narwhal-router"]["authorization"] == token_file
+    assert jobs["engines"]["http_sd_configs"][0]["authorization"] == token_file
+    assert all("authorization" not in jobs[name] for name in ("engines", "sidecars"))
+
+
 def test_stage_artifacts_rejects_a_symlinked_mount_directory(tmp_path, single_router):
     (tmp_path / "mounts").symlink_to(tmp_path)
 
     with pytest.raises(ValueError, match="real directory"):
-        stage_artifacts(single_router, root=tmp_path / "mounts")
+        stage_artifacts(single_router, None, TOKEN, root=tmp_path / "mounts")

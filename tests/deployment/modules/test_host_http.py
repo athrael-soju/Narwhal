@@ -61,28 +61,53 @@ def test_wait_fails_naming_the_route_after_the_deadline(web, clock, capsys):
     assert f"{BASE}/health did not answer HTTP 200 within 3 seconds" in capsys.readouterr().err
 
 
+def authorization(web, url: str) -> str | None:
+    """Authorization header of the last request to a URL."""
+    [*_, sent] = [headers for found, headers in web.requests if found == url]
+    return {name.lower(): value for name, value in sent.items()}.get("authorization")
+
+
+def ready(controls: bool) -> Answer:
+    """Answer of /ready from a router that controls the fleet or does not."""
+    return Answer(503, json.dumps({"status": "not_ready", "controls_fleet": controls}).encode())
+
+
 @pytest.mark.parametrize(
     ("answers", "status", "out", "err"),
     [
-        pytest.param({BASE: 503, OTHER: 200}, 0, OTHER, "", id="one"),
-        pytest.param({BASE: 200, OTHER: 200}, 1, "", "all answer", id="two"),
-        pytest.param({BASE: 503}, 1, "", f"{OTHER} answered nothing", id="none"),
+        pytest.param({BASE: False, OTHER: True}, 0, OTHER, "", id="one"),
+        pytest.param({BASE: True, OTHER: True}, 1, "", "all report controls_fleet", id="two"),
+        pytest.param({BASE: False}, 1, "", f"{OTHER} answered nothing", id="none"),
     ],
 )
 def test_control_finds_the_one_router_that_controls_the_fleet(
     web, clock, capsys, answers, status, out, err
 ):
-    for base, code in answers.items():
-        web.add(base + host_http.CONTROLLED, Answer(code))
+    for base, controls in answers.items():
+        web.add(base + "/ready", ready(controls))
 
     assert host_http.control(2, [BASE, OTHER]) == status
 
     found = capsys.readouterr()
     assert found.out.strip() == out
     assert err in found.err
+    assert all(authorization(web, url) is None for url, _ in web.requests)
 
 
-def test_responses_keeps_each_answer_and_names_the_routes_that_failed(web, capsys):
+@pytest.mark.parametrize(
+    ("answer", "out"),
+    [(ready(True), "true"), (ready(False), "false"), (Answer(200, b"[]"), "false")],
+    ids=["controls", "standby", "not-json-object"],
+)
+def test_controls_reads_controls_fleet_from_ready(web, capsys, answer, out):
+    web.add(f"{BASE}/ready", answer)
+
+    assert host_http.main(["controls", BASE]) == 0
+    assert capsys.readouterr().out.strip() == out
+
+
+def test_responses_keeps_each_answer_and_names_the_routes_that_failed(web, monkeypatch, capsys):
+    monkeypatch.setenv("NARWHAL_ROUTER_TOKEN", TOKEN)
     for name, path in host_http.ROUTES:
         web.add(BASE + path, Answer(200, name.encode()))
     web.add(f"{BASE}/narwhal/state", Answer(503, b"standby"))
@@ -95,6 +120,7 @@ def test_responses_keeps_each_answer_and_names_the_routes_that_failed(web, capsy
     assert remote.files(out)["state.json"] == b"standby"
     assert remote.files(out)["completion.json"] == b"{}"
     assert "/narwhal/state answered HTTP 503" in err
+    assert authorization(web, f"{BASE}/metrics") == f"Bearer {TOKEN}"
 
 
 def test_responses_of_a_load_balancer_keep_the_serving_routes(web, capsys):
@@ -160,7 +186,10 @@ class Router:
         pytest.param(Router(0.05, counts=False), 0.1, "counters reset in 3", id="uncounted"),
     ],
 )
-def test_overhead_reports_the_median_window_against_the_limit(web, capsys, router, limit, problem):
+def test_overhead_reports_the_median_window_against_the_limit(
+    web, monkeypatch, capsys, router, limit, problem
+):
+    monkeypatch.setenv("NARWHAL_ROUTER_TOKEN", TOKEN)
     web.add(f"{BASE}/v1/completions", router.complete)
     web.add(f"{BASE}/metrics", router.metrics)
 
@@ -168,6 +197,7 @@ def test_overhead_reports_the_median_window_against_the_limit(web, capsys, route
 
     result = json.loads(remote.files(capsys.readouterr().out)["overhead.json"])
     assert status == 0
+    assert authorization(web, f"{BASE}/metrics") == f"Bearer {TOKEN}"
     assert result["problem"] == problem or problem in result["problem"]
     if problem is None:
         assert result["overhead_seconds"] == pytest.approx(0.05)

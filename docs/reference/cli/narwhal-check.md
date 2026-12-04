@@ -42,7 +42,7 @@ narwhal-check [-h] [--version] [--format {text,json}] [--fleet FLEET] [--ring]
 | `--calibration-out` | path | | JSON path of the first-token calibration file to write. The path must not exist. |
 | `--calibration-base` | path | | Calibration file of an earlier run. The calibration measures its missing and incomplete groups and reuses the rest. |
 | `--pairs-with` | string | | Engine ID. The calibration measures only the groups that include this engine and lists the other groups as unmeasured. A later run takes the file as `--calibration-base`. |
-| `--router-url` | string | | URL of the active router. The calibration fails unless the router reports every engine that it measures as drained or outside the fleet. |
+| `--router-url` | string | | URL of the active router. The calibration fails unless the router reports every engine that it measures as drained or outside the fleet. The reads send the control token in NARWHAL_ROUTER_TOKEN. |
 | `--repeats` | integer | `1` | KV transfer probes per pair. A value below 1 counts as 1. With `--calibrate-first-token`, any value other than 1 is an error. |
 | `--no-kv` | flag | | Skip the hca, produce and consume gates. |
 | `--evidence-out` | path | no evidence file | JSON path of the directed KV evidence file to write from a full-mesh preflight. The path must not exist. Requires engine_contract in the fleet config. |

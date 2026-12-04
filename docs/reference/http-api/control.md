@@ -7,7 +7,7 @@ description: "The lifecycle, membership, scrape target and handoff routes of the
 
 The control routes drain and readmit engines, add and remove engines, and publish the scrape targets and the state handoff of the router. For the tasks, see [Draining and readmitting engines](../../operate/drain.md) and [Adding and removing engines](../../operate/membership.md).
 
-The `POST` and `DELETE` routes change the fleet and need the control token: see [Authentication](#authentication). The `GET` routes need no token. They return HTTP 503 with an `error` object of type and code `standby`, a `reason` and `Retry-After: 1` when the router does not control the fleet or is stopping.
+Every route on this page needs the control token: see [Authentication](#authentication). The `GET` routes return HTTP 503 with an `error` object of type and code `standby`, a `reason` and `Retry-After: 1` when the router does not control the fleet or is stopping.
 
 | Group | Route | Summary |
 | --- | --- | --- |
@@ -20,6 +20,27 @@ The `POST` and `DELETE` routes change the fleet and need the control token: see 
 | Monitoring | `GET /narwhal/targets` | Engine scrape targets for Prometheus HTTP discovery. |
 | Router pair | `GET /narwhal/handoff` | The live control-plane handoff document. |
 
+## Authentication
+
+A request to the router needs the router control token, the value of `NARWHAL_ROUTER_TOKEN` on the router, as `Authorization: Bearer <token>`. Without it the router returns HTTP 401 with `WWW-Authenticate: Bearer` and an `error` object of type `unauthenticated` and code `router_token_required`. The body of a request with a method other than `GET`, `HEAD` and `OPTIONS` is at most 64 KiB; a larger body gets HTTP 413. For the token, see [Security model](../../concepts/security.md).
+
+`POST /v1/completions` and `POST /v1/chat/completions` need no token: clients of the serving endpoint send them. These routes need no token for `GET`, `HEAD` and `OPTIONS`:
+
+| Route | Why it needs no token |
+| --- | --- |
+| `GET /health` | The kubelet's readiness probe of each router pod and the start checks of `narwhal deploy` and the local fleet read it without a credential. It returns the router's status and engine counts. |
+| `GET /ready` | HAProxy's health checks and external load balancers read it without a credential to find the router that controls the fleet and serves. It returns the router's readiness, the lease epoch and holder, and the reason it does not serve. |
+| `GET /v1/models` | Clients of the serving endpoint call it with the completion routes, as part of the OpenAI API, without the control token. It names only the served model. |
+
+This request drains the engine `e0`:
+
+```bash
+curl -s -X POST http://<router>/narwhal/lifecycle/drain \
+  -H "Authorization: Bearer $NARWHAL_ROUTER_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"engines": ["e0"]}'
+```
+
 ## `GET /narwhal/lifecycle`
 
 Returns the [lifecycle document](../files/router-state.md#lifecycle-document): the drain and readmission state of the router, the restart wave and every engine.
@@ -31,21 +52,9 @@ Returns the [lifecycle document](../files/router-state.md#lifecycle-document): t
 | Outcome | Status | Error type |
 | --- | :---: | --- |
 | The router controls the fleet, or the request is diagnostic | 200 | |
+| No control token | 401 | `unauthenticated` |
 | The router does not control the fleet, or it is stopping | 503 | `standby` |
 | `X-Narwhal-Diagnostic` is not a boolean | 422 | |
-
-## Authentication
-
-Every request with a method other than `GET`, `HEAD` and `OPTIONS` to a path other than the two completion routes needs the router control token, the value of `NARWHAL_ROUTER_TOKEN` on the router, as `Authorization: Bearer <token>`. Without it the router returns HTTP 401 with `WWW-Authenticate: Bearer` and an `error` object of type `unauthenticated` and code `router_token_required`. The body of such a request is at most 64 KiB; a larger body gets HTTP 413. For the token, see [Security model](../../concepts/security.md).
-
-This request drains the engine `e0`:
-
-```bash
-curl -s -X POST http://<router>/narwhal/lifecycle/drain \
-  -H "Authorization: Bearer $NARWHAL_ROUTER_TOKEN" \
-  -H "Content-Type: application/json" \
-  -d '{"engines": ["e0"]}'
-```
 
 ## `POST /narwhal/lifecycle/drain`
 
@@ -55,12 +64,12 @@ Removes engines from new placement until they finish their resident work, and re
 
 Engines to drain, as one engine or a whole wave.
 
-| Field | Type | Default |
-| --- | --- | --- |
-| `engines` | list of strings | |
-| `wave` | boolean | `false` |
-| `deadline_s` | number | `300.0` |
-| `restart` | boolean | `true` |
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `engines` | list of strings | | Engines to drain, by engine ID. |
+| `wave` | boolean | `false` | Whether to drain every engine of the membership as one whole wave. |
+| `deadline_s` | number | `300.0` | Seconds the drain may take before the engine is past its deadline. It must be above 0. |
+| `restart` | boolean | `true` | Whether readmission requires an engine process that started after the drain. |
 
 A drain of one engine lists exactly one engine. A whole-wave drain sets `wave` and lists every engine of the membership, or none. `engine_restart_policy: whole_wave` allows only whole-wave drains, and a whole-wave drain needs `restart: true`. `deadline_s` is positive. A drain of the last schedulable engine must be a whole-wave drain, and only one lifecycle action runs at a time.
 
@@ -80,10 +89,10 @@ Validates drained engines and returns them to placement. Every response carries 
 
 Engines to validate and readmit, as one engine or a whole wave.
 
-| Field | Type | Default |
-| --- | --- | --- |
-| `engines` | list of strings | |
-| `wave` | boolean | `false` |
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `engines` | list of strings | | Engines to validate and readmit, by engine ID. |
+| `wave` | boolean | `false` | Whether to validate and readmit the engines of the active whole wave as one set. |
 
 A readmission of one engine lists exactly one engine and is refused while a whole-wave drain is active. A whole-wave readmission sets `wave` and lists every engine of the active wave, or none. Each engine must be `drained` or `blocked`, and an engine drained for a restart must have a recorded process identity.
 
@@ -105,13 +114,13 @@ Membership document: generation, engines and the result of the request.
 
 | Field | Type | Description |
 | --- | --- | --- |
-| `schema` | `narwhal.membership` | |
-| `schema_version` | `1` | |
-| `generation` | integer | |
-| `engines` | list of objects | Engine entry in the membership. |
-| `leaving` | list of strings | |
-| `error` | string | |
-| `join` | object or null | Result of a join request, with the checks passed and failed. |
+| `schema` | `narwhal.membership` | Contract name, `narwhal.membership`. |
+| `schema_version` | `1` | Contract version of the document. |
+| `generation` | integer | Membership generation. It starts at 0 and each join or leave adds 1. |
+| `engines` | list of objects | Fleet file engine entry of each member. |
+| `leaving` | list of strings | Engines that leave the membership once drained, sorted. |
+| `error` | string | Why the request failed. Empty when it succeeded. |
+| `join` | object or null | Result of a join request. Null on the other requests, and on a join rejected with HTTP 422 for its body or with HTTP 503 before the router checked the entry. |
 
 #### `engines[]`
 
@@ -119,38 +128,39 @@ Engine entry in the membership.
 
 | Field | Type | Description |
 | --- | --- | --- |
-| `iid` | string | |
-| `url` | string | |
-| `role` | `prefill` or `decode` | |
-| `pin` | boolean | |
-| `attestation_url` | string | |
-| `shared_device` | object or null | GPU share of an engine that runs on a shared device. |
+| `iid` | string | Engine ID. |
+| `url` | string | Base URL of the engine's OpenAI-compatible server. |
+| `role` | `prefill` or `decode` | Role that the engine started in. `pools` in `GET /narwhal/state` has its current role. |
+| `pin` | boolean | Whether the engine keeps its starting role. |
+| `attestation_url` | string | Attestation endpoint of the engine's sidecar. Empty when the engine has none. |
+| `shared_device` | object or null | Share of one GPU that the engine uses in a group of engines on that GPU. Null when it has a GPU of its own. |
 
 #### `engines[].shared_device`
 
 GPU share of an engine that runs on a shared device.
 
-| Field | Type |
-| --- | --- |
-| `group` | string |
-| `gpu_uuid` | string |
-| `device_allowance` | number |
-| `gpu_memory_utilization` | number |
+| Field | Type | Description |
+| --- | --- | --- |
+| `group` | string | Name of the group of engines that share the GPU. |
+| `gpu_uuid` | string | UUID of the shared GPU. |
+| `device_allowance` | number | Fraction of the GPU's memory that the group may take, above 0 and at most 1. |
+| `gpu_memory_utilization` | number | Fraction of the GPU's memory that this engine takes, above 0 and at most 1. |
 
 #### `join`
 
 Result of a join request, with the checks passed and failed.
 
-| Field | Type |
-| --- | --- |
-| `iid` | string |
-| `joined` | boolean |
-| `checks` | list of strings |
-| `failures` | list of strings |
+| Field | Type | Description |
+| --- | --- | --- |
+| `iid` | string | Engine ID of the candidate. |
+| `joined` | boolean | Whether the candidate joined the membership. |
+| `checks` | list of strings | Checks that the candidate passed. |
+| `failures` | list of strings | Checks that the candidate failed. Empty when the router refused the entry before validation, with the reason in `error`. |
 
 | Outcome | Status | Error type |
 | --- | :---: | --- |
 | The router controls the fleet | 200 | |
+| No control token | 401 | `unauthenticated` |
 | The router does not control the fleet, or it is stopping | 503 | `standby` |
 
 ## `POST /narwhal/engines`
@@ -163,12 +173,12 @@ Engine entry to add to the fleet.
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
-| `iid` | string | | Required. |
-| `url` | string | | Required. |
-| `role` | `prefill` or `decode` | `"decode"` | |
-| `pin` | boolean | `false` | |
-| `attestation_url` | string | `""` | |
-| `shared_device` | object or null | | GPU share of an engine that runs on a shared device. |
+| `iid` | string | | Engine ID, unique in the fleet. Required. |
+| `url` | string | | Base URL of the engine's OpenAI-compatible server. Required. |
+| `role` | `prefill` or `decode` | `"decode"` | Role that the engine starts in. |
+| `pin` | boolean | `false` | Whether the engine keeps its starting role. |
+| `attestation_url` | string | `""` | Attestation endpoint of the engine's sidecar. A join requires it. |
+| `shared_device` | object or null | | Share of one GPU that the engine uses in a group of engines on that GPU. The router refuses a join that sets it. |
 
 #### `shared_device`
 
@@ -176,10 +186,10 @@ GPU share of an engine that runs on a shared device.
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
-| `group` | string | | Required. |
-| `gpu_uuid` | string | | Required. |
-| `device_allowance` | number | | Required. |
-| `gpu_memory_utilization` | number | | Required. |
+| `group` | string | | Name of the group of engines that share the GPU. Required. |
+| `gpu_uuid` | string | | UUID of the shared GPU. Required. |
+| `device_allowance` | number | | Fraction of the GPU's memory that the group may take, above 0 and at most 1. Required. |
+| `gpu_memory_utilization` | number | | Fraction of the GPU's memory that this engine takes, above 0 and at most 1. Required. |
 
 ### Response
 
@@ -220,18 +230,25 @@ The response has the fields of `GET /narwhal/engines`.
 
 ## `GET /narwhal/targets`
 
-Returns one Prometheus HTTP service discovery target group for each engine, with the labels `iid`, `backend`, `__scheme__` and `__metrics_path__`. When the fleet sets an engine API key and the backend needs it to read the engine, the target is the `/v1/engine-metrics` route of the engine's attestation sidecar. For the scrape setup, see [Setting up monitoring](../../observe/monitoring.md).
+Returns one Prometheus HTTP service discovery target group for each engine, with the labels `iid`, `backend`, `__scheme__` and `__metrics_path__`. When the fleet sets an engine API key and the backend needs it to read the engine, the target is the `/v1/engine-metrics` route of the engine's attestation sidecar. Prometheus sends the control token with each discovery request. For the scrape setup, see [Setting up monitoring](../../observe/monitoring.md).
 
 | Outcome | Status | Error type |
 | --- | :---: | --- |
 | The router controls the fleet | 200 | |
+| No control token | 401 | `unauthenticated` |
 | The router does not control the fleet, or it is stopping | 503 | `standby` |
 
 ## `GET /narwhal/handoff`
 
-Returns the live [state handoff](../files/router-state.md#state-handoff) of the router, signed in the `X-Narwhal-Handoff-Signature` header. A standby router reads it to shadow the primary.
+Returns the live [state handoff](../files/router-state.md#state-handoff) of the router, signed in the `X-Narwhal-Handoff-Signature` header. A standby router reads it to shadow the primary and sends a new nonce with each request, so that a recorded answer cannot pass as a later one. The answer carries `Cache-Control: no-store`, so that a cache between the routers does not serve an earlier answer. See [Signature](../files/router-state.md#signature).
+
+| Parameter | In | Type | Default | Description |
+| --- | --- | --- | --- | --- |
+| `x-narwhal-handoff-nonce` | header | string or null | | Nonce of the standby's request, 32 lowercase hexadecimal digits. The router answers with a version 3 handoff signed over it, or with version 2 when the request has none. |
 
 | Outcome | Status | Error type |
 | --- | :---: | --- |
 | The router controls the fleet | 200 | |
+| No control token | 401 | `unauthenticated` |
+| `X-Narwhal-Handoff-Nonce` is not 32 lowercase hexadecimal digits | 422 | |
 | The router does not control the fleet, or it is stopping | 503 | `standby` |

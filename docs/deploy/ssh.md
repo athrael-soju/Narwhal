@@ -82,7 +82,7 @@ Each field of the fleet file has a comment above it with the source of its value
 
 ### Keep the secrets file private
 
-The secrets file has the routers' control token as `routerToken`, and `engineKey` and `modelToken` when the options asked for them. `init` writes it at mode `0600`. Every later command refuses a secrets file that belongs to another user or whose mode grants its group or other users any access.
+The secrets file has the routers' control token as `routerToken`, and `engineKey` and `modelToken` when the options asked for them. `init` writes it at mode `0600`. Every later command refuses a secrets file that belongs to another user or whose mode grants its group or other users any access. On the hosts, the containers receive the control token and the engine key as read-only files, so `docker inspect` shows neither. See [Credentials in containers](../concepts/security.md#credentials-in-containers).
 
 For a host that logs in with a password, add the password to the file by hand. For its keys, see [SSH target](../reference/configuration/ssh.md).
 
@@ -108,7 +108,7 @@ narwhal deploy init \
   --router-pair
 ```
 
-`init` assigns the routers port 8000 and HAProxy port 8080, and the witness listens on port 8470. HAProxy forwards the completion routes, `/v1/models`, `/health`, `/ready` and `/narwhal/targets` to a router that passes its health checks, and returns HTTP 404 for every other request.
+`init` assigns the routers port 8000 and HAProxy port 8080, and the witness listens on port 8470. HAProxy forwards the completion routes, `/v1/models`, `/health`, `/ready` and `/narwhal/targets` to a router that passes its health checks, and returns HTTP 404 for every other request. `/narwhal/targets` needs the control token, which the monitoring stack's Prometheus sends.
 
 A comment above `spec.ssh.standby` lists the host losses the fleet keeps serving through. To move a role, set the `host` of its section to another name from `spec.ssh.hosts`. `plan` prints the same survival note for the layout as edited. For how the pair elects its primary, see [Router lease and failover](../concepts/router-failover.md).
 

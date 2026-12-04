@@ -60,16 +60,30 @@ SETTINGS: tuple[Setting, ...] = (
         "controller.thresholds.cooldown_s",
         "decimal",
         "10.0",
-        "Seconds after a move to decode before the next move to decode",
+        "Seconds after the router starts and after each move to decode during which a reactive "
+        "move to decode is blocked",
     ),
     _s(
         "controller.thresholds.sustained_intervals",
         "int",
         3,
-        "Evaluations in a row a pressure must last before a role changes",
+        "Fewest evaluations in a row that a regular role change needs, and the controller calls "
+        "in a row that a panic must last",
     ),
-    _s("controller.thresholds.dwell_s", "decimal", "0.0", "Seconds an engine stays in a role"),
-    _s("controller.thresholds.panic_ratio", "decimal", "0.0", "Pressure that skips the cooldown"),
+    _s(
+        "controller.thresholds.dwell_s",
+        "decimal",
+        "0.0",
+        "Seconds an engine keeps its role after a change or a join; a move that restores "
+        "min_prefill skips it",
+    ),
+    _s(
+        "controller.thresholds.panic_ratio",
+        "decimal",
+        "0.0",
+        "Multiple of expand that decode load must hold, with prefill load at most shrink, for a "
+        "move to decode to skip the cooldown",
+    ),
     _s(
         "controller.thresholds.flip_resident_guard",
         "int",

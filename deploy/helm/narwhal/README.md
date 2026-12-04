@@ -173,7 +173,7 @@ Tested with Istio 1.32.0 on the Gateway API v1.7.0 standard-channel CRDs and the
 
 By default, the chart runs Prometheus and Grafana from the files `make observe` stages: [`prometheus.yml`](../../../src/narwhal/observability/stack/prometheus.yml), [`prometheus-alerts.yml`](../../../src/narwhal/observability/stack/prometheus-alerts.yml) and the Grafana provisioning under [`src/narwhal/observability/stack/grafana`](../../../src/narwhal/observability/stack/grafana). The chart links them from `files/observability/`.
 
-Prometheus scrapes `router-0` and `router-1` by their pod DNS names. It reads the engine targets from `/narwhal/targets` through the Service `haproxy`, which reaches the active router, and scrapes each engine once. It also scrapes each engine pod's attestation sidecar at `engine-<n>.engines.<namespace>.svc:<attestation port>`, which gives the kubelet restart counts of the pod's containers and the `NarwhalHostDown` alert. The controller lists the sidecars in the ConfigMap `sidecar-targets`, which Prometheus mounts as its `sidecars.json`. Until `discover` passes, the ConfigMap does not exist and Prometheus scrapes no sidecar. Every series gets the `fleet` label. The Services `prometheus` (port 9090) and `grafana` (port 3000) serve them in the namespace. Grafana asks everyone to sign in unless you set `monitoring.grafana.anonymous`. It runs without the image renderer.
+Prometheus scrapes `router-0` and `router-1` by their pod DNS names. It reads the engine targets from `/narwhal/targets` through the Service `haproxy`, which reaches the active router, and scrapes each engine once. The routers' `/metrics` and `/narwhal/targets` need the control token, which Prometheus mounts from the Secret in `monitoring.controlTokenSecret` and sends with those requests only. It also scrapes each engine pod's attestation sidecar at `engine-<n>.engines.<namespace>.svc:<attestation port>`, which gives the kubelet restart counts of the pod's containers and the `NarwhalHostDown` alert. The controller lists the sidecars in the ConfigMap `sidecar-targets`, which Prometheus mounts as its `sidecars.json`. Until `discover` passes, the ConfigMap does not exist and Prometheus scrapes no sidecar. Every series gets the `fleet` label. The Services `prometheus` (port 9090) and `grafana` (port 3000) serve them in the namespace. Grafana asks everyone to sign in unless you set `monitoring.grafana.anonymous`. It runs without the image renderer.
 
 The chart holds the dashboard rendered, at `files/observability/grafana-narwhal.json`. `tools/maintenance/crd_schema.py` writes it, and a unit test fails while it differs from what `make observe` renders.
 
@@ -181,6 +181,7 @@ The chart holds the dashboard rendered, at `files/observability/grafana-narwhal.
 | --- | --- |
 | `monitoring.enabled` | Run Prometheus and Grafana, default `true` |
 | `monitoring.fleet` | The `fleet` label of every series, so one Prometheus and one dashboard can hold several fleets. Default: the release name |
+| `monitoring.controlTokenSecret` | `{"name", "key"}` of the Secret with the fleet's control token: `spec.controlTokenSecret` of the NarwhalFleet, or by default `narwhal-router-token`, key `token`, which the controller generates. Prometheus, or the monitors with `monitoring.serviceMonitors.enabled`, send it to the routers |
 | `monitoring.alertmanagerUrl` | The Alertmanager that the chart's Prometheus sends alerts to, `http(s)://HOST:PORT` with an optional path. Without one, alerts show only on the Prometheus alerts page. Refused with `monitoring.serviceMonitors.enabled`, where the cluster's Prometheus sends the alerts to the Alertmanager its own configuration names |
 | `monitoring.prometheus.image`, `monitoring.grafana.image` | The images by registry digest, the release's Prometheus v3.16.0 and Grafana 13.3.2 by default |
 | `monitoring.grafana.admin` | `{"secretName", "userKey", "passwordKey"}`: a Secret you made that holds the Grafana admin login, and its keys for the user name and the password, all three. Without it, the controller creates `grafana-admin`, as under [Controller](#controller) |
@@ -223,6 +224,8 @@ The `ServiceMonitor` selects the routers by the labels `app.kubernetes.io/name: 
 
 Each target gets the job name, address and `fleet` label that the bundled Prometheus gives it, and the 5-second scrape interval of `prometheus.yml`, which the router rules need. The Prometheus Operator also adds a `namespace` label to the router and sidecar series. The engine series from the `ScrapeConfig` carry none.
 
+The `ServiceMonitor` and the `ScrapeConfig` send the control token from the Secret in `monitoring.controlTokenSecret`, which the Prometheus Operator reads in the release's namespace.
+
 The cluster's Prometheus picks up the objects whose labels match its `serviceMonitorSelector`, `podMonitorSelector` (for the endpoint picker), `scrapeConfigSelector` and `ruleSelector`, so put those labels in `monitoring.serviceMonitors.labels`. A Prometheus without a `scrapeConfigSelector` scrapes no engine. The routers' NetworkPolicy admits the cluster's Prometheus only through `networkPolicy.monitoring`.
 
 Several fleets can share one Prometheus: each series carries its fleet's `fleet` label, and every rule matches and aggregates within one fleet. Each release's `PrometheusRule` holds the same rules, and Alertmanager merges the identical alerts.
@@ -239,7 +242,7 @@ With `monitoring.dashboardConfigMap.enabled`, the chart runs no Grafana. It rend
 - a release behind a Gateway, in each mode
 - a release with direct engines
 
-It verifies the manifests against the Kubernetes API schemas, the Prometheus Operator v0.95.2 CRDs that `tools/maintenance/operator_schemas.py` pins and the Gateway API CRDs that `tools/maintenance/gateway_crds.py` pins. The values and manifests of each release stay under `runs/chart`.
+It verifies the manifests against the Kubernetes API schemas of the `yannh/kubernetes-json-schema` commit that `tools/maintenance/chart_check.py` pins, the Prometheus Operator v0.95.2 CRDs that `tools/maintenance/operator_schemas.py` pins and the Gateway API CRDs that `tools/maintenance/gateway_crds.py` pins. The values and manifests of each release stay under `runs/chart`.
 
 `python -m tools.maintenance.chart_live --kubeconfig <file> --namespace <ns> --release <name>` checks an installed release against an API server: the controller's grants, the objects it builds, the pods the admission policy must refuse and its model volume rules. With `--lifecycle <chart> <values> --upgrade-set <key>=<value>`, it also uninstalls, installs, upgrades, uninstalls and installs the release again with the admission policy in place.
 

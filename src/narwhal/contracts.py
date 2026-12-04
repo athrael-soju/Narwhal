@@ -49,7 +49,9 @@ CONTRACTS: dict[str, Contract] = {
     FLEET: Contract("narwhal.fleet", 2),
     EFFECTIVE_CONFIG: Contract("narwhal.effective-config", 2),
     PROFILES: Contract("narwhal.profiles"),
-    HANDOFF: Contract("narwhal.handoff", 2),
+    # Version 2, signed over no nonce, is what a router pair of mixed releases exchanges while it
+    # upgrades one router at a time. The next major release drops it.
+    HANDOFF: Contract("narwhal.handoff", 3, older=(2,)),
     LEASE: Contract("narwhal.router-lease"),
     WITNESS: Contract("narwhal.witness-lease"),
     LIFECYCLE: Contract("narwhal.lifecycle"),

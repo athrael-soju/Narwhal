@@ -19,6 +19,7 @@ PROMETHEUS, GRAFANA = configured_services({})
 P, G = PROMETHEUS.listener.url, GRAFANA.listener.url
 TARGETS, QUERY = f"{P}/api/v1/targets", f"{P}/api/v1/query"
 ENGINES = "http://10.0.0.1:8000/narwhal/targets"
+TOKEN = "ab" * 32
 PAIR = load_contract(["http://10.0.0.1:8000,http://10.0.0.2:8000"], "http://10.0.0.9:8080")
 
 
@@ -68,7 +69,7 @@ def collect(clock):
 
     def run(contract, get):
         return wait_collection(
-            PROMETHEUS, contract, get=get, timeout_s=1, clock=clock, sleep=clock.sleep
+            PROMETHEUS, contract, TOKEN, get=get, timeout_s=1, clock=clock, sleep=clock.sleep
         )
 
     return run
@@ -171,7 +172,7 @@ def test_wait_collection_returns_no_warning_for_a_ready_single_router(
     get = fake_get(collection)
 
     assert collect(single_router, get) == []
-    assert ENGINES in get.urls
+    assert get.headers[ENGINES] == {"Authorization": f"Bearer {TOKEN}"}
 
 
 def test_wait_collection_warns_about_a_down_router_of_a_pair_while_the_other_serves(

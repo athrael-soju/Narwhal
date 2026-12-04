@@ -70,7 +70,7 @@ On SSH hosts, `narwhal fleet` reaches each router through an SSH forward to its 
 narwhal fleet status --router http://127.0.0.1:18000
 ```
 
-Repeat `--router` for each router of a pair. Without a fleet file, every action except `status` reads the control token from `NARWHAL_ROUTER_TOKEN`.
+Repeat `--router` for each router of a pair. Without a fleet file, every action reads the control token from `NARWHAL_ROUTER_TOKEN`.
 
 ### Watch the fleet
 

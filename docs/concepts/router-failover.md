@@ -57,10 +57,26 @@ The primary writes its control state as a handoff document to its state file aft
 Every `--standby-probe-interval` seconds, the standby runs one probe:
 
 1. It reads `/ready` of the primary and requires `control_ready: true`.
-2. It fetches the handoff and checks its signature, its schema version and its age. It refuses a handoff that is older than the one it accepted last or more than `--standby-max-handoff-age` seconds from its own clock.
+2. It fetches the handoff with a new random nonce and checks its signature, its schema version, its nonce and its age. It refuses a handoff that is not signed over the nonce of this request, that is older than the one it accepted last, or that is more than `--standby-max-handoff-age` seconds from its own clock.
 3. It reads the lease and requires an unexpired record with the holder and epoch in the handoff.
 
 After a probe that passes, the standby writes the handoff to its own state file. A failed step counts as one failed probe. Two documents end the probing instead: a signed handoff with another schema name or without an integer schema version, and a lease file with a schema or schema version that the standby cannot read. The standby then never takes over, and `/ready` reports a reason that starts with `standby polling stopped`.
+
+### Replayed handoffs
+
+A signed handoff recorded on the network between the routers cannot be passed to the standby later, because the standby accepts only a handoff signed over the nonce it sent with the same request. A version 2 handoff from a primary of an earlier release carries no nonce, so a recorded one passes while it is at most `--standby-max-handoff-age` seconds old, no older than the last handoff the standby accepted, and its holder and epoch match the unexpired lease.
+
+### Routers of two releases
+
+A router of this release writes handoff version 3, signed over the nonce, and also reads version 2, so it exchanges handoffs with a router of the previous release:
+
+| Standby | Primary | Handoff | Replay protection |
+| --- | --- | --- | --- |
+| This release | This release | Version 3 | Nonce, age, order and lease checks |
+| This release | Earlier release | Version 2 | Age, order and lease checks. The standby logs a warning that names the primary. |
+| Earlier release | This release | Version 2 | Age, order and lease checks |
+
+A primary of this release answers a standby of this release with version 3 only. The standby therefore refuses a version 2 handoff from it, so a replayed version 2 answer or a stripped nonce header cannot downgrade the pair. The next major release drops version 2.
 
 ## Takeover
 
@@ -76,7 +92,7 @@ After `--standby-takeover-after` consecutive failed probes, the standby attempts
 
 The router logs `TAKEOVER:` or `COLD START:` with the claimed epoch and the seconds since the last probe that passed. When step 1 or step 2 fails, the standby tries again on the next probe. When a later step fails, the standby releases the lease, stays not ready and stops probing.
 
-A handoff written in a schema version that the standby cannot read blocks the takeover, which happens when the two routers run different releases. Upgrade both routers together, as in [Upgrading a fleet](../operate/upgrade.md).
+A handoff written in a schema version that the standby cannot read blocks the takeover, which happens when the two routers run releases that share no handoff version. Upgrade both routers together, as in [Upgrading a fleet](../operate/upgrade.md#upgrade-routers-that-run-by-hand).
 
 ## Lease stores
 

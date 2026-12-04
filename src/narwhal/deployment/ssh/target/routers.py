@@ -405,9 +405,9 @@ class Routers:
                     host,
                     context.stage,
                     "ask which router controls the fleet",
-                    ssh_target.host_http(remote_dir, "status", candidate + "/narwhal/targets"),
+                    ssh_target.host_http(remote_dir, "controls", candidate),
                 )
-                if answered == "200":
+                if answered == "true":
                     controlling = candidate
                     break
             else:
@@ -448,6 +448,7 @@ class Routers:
             str(OVERHEAD_ROUNDS),
             "--warmup",
             str(OVERHEAD_WARMUP),
+            role=self.deployment.router_role(host.id),
         )
         ssh = self.deployment.image_ssh(context, env)
         output = ssh.run(host, context.stage, "measure the router overhead", script)
@@ -497,9 +498,9 @@ class Routers:
                 host,
                 context.stage,
                 "ask whether the router controls the fleet",
-                ssh_target.host_http(remote_dir, "status", candidate + "/narwhal/targets"),
+                ssh_target.host_http(remote_dir, "controls", candidate),
             )
-            if controls == "200":
+            if controls == "true":
                 controlling = candidate
                 break
         if controlling is not None:
@@ -550,7 +551,8 @@ class Routers:
         body = json.dumps({"model": fleet["model"], "prompt": _COMPLETION_PROMPT, "max_tokens": 32})
         args = ["responses", url] + (["--completion", body] if completion else [])
         args += ["--serving"] if serving else []
-        script = ssh_target.host_http(remote_dir, *args)
+        role = None if serving else self.deployment.router_role(host.id)
+        script = ssh_target.host_http(remote_dir, *args, role=role)
         output = self.deployment.image_ssh(context, env).run(
             host, context.stage, "check the router", script
         )

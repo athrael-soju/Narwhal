@@ -13,7 +13,7 @@ For the options, see [`narwhal`](../reference/cli/narwhal.md) and [`narwhal depl
 
 ## Collect a bundle
 
-`collect` reads a router over HTTP, so the workstation must reach the router. For a fleet on SSH hosts, [forward the router port](#forward-a-router-port) first.
+`collect` reads a router over HTTP, so the workstation must reach the router. For a fleet on SSH hosts, [forward the router port](#forward-a-router-port) first. `collect` sends the control token from `NARWHAL_ROUTER_TOKEN`, and exits with status 2 without it.
 
 ### Run the collection
 
@@ -99,4 +99,4 @@ narwhal deploy tunnel --forward 18000:<router port> --remote-address <router add
 
 `tunnel` prints `Keep this terminal open; Ctrl-C closes its forwards. SSH errors appear here.` and keeps the forward open. The router is then reachable at `http://127.0.0.1:18000` on the workstation.
 
-The `POST` and `DELETE` control routes of the router need the control token as a bearer token. For the routes, see [Control routes](../reference/http-api/control.md).
+Every route of the router except the completion routes, `/v1/models`, `/health` and `/ready` needs the control token as a bearer token. For the routes, see [Authentication](../reference/http-api/control.md#authentication).

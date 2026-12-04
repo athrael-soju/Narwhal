@@ -27,6 +27,7 @@
 {{- end }}
 {{- end }}
 {{- $interval := $config.global.scrape_interval }}
+{{- $authorization := dict "type" "Bearer" "credentials" (dict "name" .controlTokenSecret.name "key" .controlTokenSecret.key) }}
 {{- $labels := merge (fromYaml (include "narwhal.labels" (dict "root" $root "component" "monitoring"))) (.serviceMonitors.labels | default (dict)) }}
 {{- $alerts := fromYaml ($.Files.Get "files/observability/prometheus-alerts.yml") }}
 {{- if hasKey $alerts "Error" }}
@@ -48,6 +49,8 @@ spec:
     - port: http
       path: /metrics
       interval: {{ $interval }}
+      authorization:
+        {{- toYaml $authorization | nindent 8 }}
       relabelings:
         - sourceLabels: [__meta_kubernetes_pod_name]
           targetLabel: __address__
@@ -108,6 +111,8 @@ spec:
   httpSDConfigs:
     - url: {{ replace "<<targets>>" (printf "haproxy.%s:8000" $suffix) $discovery.url | quote }}
       refreshInterval: {{ $discovery.refresh_interval }}
+      authorization:
+        {{- toYaml $authorization | nindent 8 }}
   relabelings:
     - targetLabel: job
       replacement: engines

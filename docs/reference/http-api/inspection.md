@@ -5,7 +5,7 @@ description: "The model, health, readiness and metrics routes of the router."
 
 # Inspection routes
 
-The router exposes four inspection routes: `/health`, `/ready`, `/v1/models` and `/metrics`. They need no control token. For how to read them during operation, see [Checking fleet state](../../operate/state.md).
+The router exposes four inspection routes: `/health`, `/ready`, `/v1/models` and `/metrics`. `/metrics` needs the control token, and the other three need none: see [Authentication](control.md#authentication). For how to read them during operation, see [Checking fleet state](../../operate/state.md).
 
 | Route | Summary |
 | --- | --- |
@@ -31,21 +31,11 @@ Returns HTTP 200, or HTTP 503 from a router that lost its lease and is about to 
 
 Router state and engine counts.
 
-| Field | Type |
-| --- | --- |
-| `status` | string |
-| `instances` | integer |
-| `available_instances` | integer |
-
-`instances` counts the engines in the membership and `available_instances` the engines eligible for placement. `status` takes the first value that applies:
-
-| `status` | Router |
-| --- | --- |
-| `ok` | Ready to serve. |
-| `fenced` | Its lease is fenced. |
-| `maintenance` | A whole-wave drain, recovery or restart blocks placement. |
-| `standby` | Shadows the primary router. |
-| `degraded` | Not ready for another reason. |
+| Field | Type | Description |
+| --- | --- | --- |
+| `status` | string | Router state, the first that applies: `ok` when the router is ready, `fenced` when its lease role is `fenced`, `maintenance` while a whole wave holds the fleet, `standby` for a standby, else `degraded`. |
+| `instances` | integer | Engines in the membership. |
+| `available_instances` | integer | Engines eligible for placement. |
 
 ## `GET /ready`
 
@@ -54,7 +44,8 @@ Returns HTTP 200 while the router admits traffic, and HTTP 503 with `Retry-After
 | Field | Type | Description |
 | --- | --- | --- |
 | `status` | `ready` or `not_ready` | Whether the router admits traffic. |
-| `control_ready` | boolean | Whether the router controls the fleet and is not stopping. |
+| `control_ready` | boolean | Whether the router controls the fleet, its monitoring loop is healthy and it is not stopping. |
+| `controls_fleet` | boolean | Whether the router controls the fleet and is not stopping, whatever its monitoring and engines. HAProxy puts a router in rotation only while it reports `true`. |
 | `epoch` | integer | Lease epoch known to the router. |
 | `holder` | string | Holder name of that lease. |
 | `reason` | string | Why the router does not admit traffic. Empty when ready. |
@@ -71,21 +62,21 @@ List of the models served by the router.
 
 | Field | Type | Description |
 | --- | --- | --- |
-| `object` | string | |
-| `data` | list of objects | The model served by the router. |
+| `object` | string | Always `list`. |
+| `data` | list of objects | The one model that the router serves. |
 
 #### `data[]`
 
 The model served by the router.
 
-| Field | Type |
-| --- | --- |
-| `id` | string |
-| `object` | string |
-| `owned_by` | string |
+| Field | Type | Description |
+| --- | --- | --- |
+| `id` | string | Served model name, `model` of the router fleet file. |
+| `object` | string | Always `model`. |
+| `owned_by` | string | Always `narwhal`. |
 
 ## `GET /metrics`
 
-Returns the router metrics in Prometheus text format 0.0.4, or in OpenMetrics 1.0.0 when the `Accept` header lists `application/openmetrics-text`. Both formats carry the same series. Sample values are floats, and the labels of a series are in name order. The route also answers `HEAD`, and the OpenAPI schema does not list it. For the metrics, see [Traffic metrics](../telemetry/traffic-metrics.md), [Role control metrics](../telemetry/control-metrics.md), [Engine and runtime metrics](../telemetry/engine-metrics.md) and [Deployment and process metrics](../telemetry/process-metrics.md).
+Returns the router metrics in Prometheus text format 0.0.4, or in OpenMetrics 1.0.0 when the `Accept` header lists `application/openmetrics-text`. Both formats carry the same series. Sample values are floats, and the labels of a series are in name order. The route also answers `HEAD`, and the OpenAPI schema does not list it. It needs the control token, and answers HTTP 401 without it: see [Authentication](control.md#authentication). For the metrics, see [Traffic metrics](../telemetry/traffic-metrics.md), [Role control metrics](../telemetry/control-metrics.md), [Engine and runtime metrics](../telemetry/engine-metrics.md) and [Deployment and process metrics](../telemetry/process-metrics.md).
 
 The deployment status metrics appear when `narwhal-serve` runs with `--deployment-status`, and the restart count when `NARWHAL_SUPERVISOR_CONTAINER` is set to the router's container.

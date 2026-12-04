@@ -27,6 +27,8 @@ from narwhal.files import write_private
 from .. import redaction
 from ..contracts import DIAGNOSTIC_BUNDLE, versioned
 from ..provenance import source_digest, version
+from ..runtime.control_token import headers as token_headers
+from ..runtime.control_token import read_token
 
 SNAPSHOTS = (
     ("health", "/health"),
@@ -39,8 +41,9 @@ DIAGNOSTIC_HEADERS = {"x-narwhal-diagnostic": "true"}
 DESCRIPTION = "Collect router snapshots and run files into a redacted diagnostic bundle."
 COLLECT_DESCRIPTION = (
     "Save the router's /health, /ready, /narwhal/state, /narwhal/lifecycle and /metrics responses "
-    "and the selected files, redacted, in a new bundle directory with a manifest. The bundle "
-    "leaves out credential files."
+    "and the selected files, redacted, in a new bundle directory with a manifest. The router "
+    "reads need the control token in NARWHAL_ROUTER_TOKEN. The bundle leaves out credential "
+    "files."
 )
 _REQUEST_FILES = {"journal.jsonl", "completion.json"}
 _REQUEST_KEY = re.compile(
@@ -220,6 +223,7 @@ async def collect(
     max_source_bytes: int = 8 * 1024 * 1024,
     include_request_content: bool = False,
     transport: httpx.AsyncBaseTransport | None = None,
+    token: str = "",
 ) -> dict[str, Any]:
     """Collect router snapshots and artifacts into a new private bundle and return its manifest."""
     parsed = urlsplit(router)
@@ -350,7 +354,7 @@ async def collect(
         transport=transport,
         trust_env=False,
         follow_redirects=False,
-        headers=DIAGNOSTIC_HEADERS,
+        headers={**DIAGNOSTIC_HEADERS, **(token_headers(token) if token else {})},
     ) as client:
         for name, endpoint in SNAPSHOTS:
             url = router.rstrip("/") + endpoint
@@ -482,6 +486,7 @@ def run(args: argparse.Namespace) -> int:
     command_results.set_operation("diagnostics collect")
     command_results.add_artifact("diagnostic_manifest", args.out / "manifest.json")
     try:
+        token = read_token()
         manifest = asyncio.run(
             collect(
                 args.router,
@@ -494,6 +499,7 @@ def run(args: argparse.Namespace) -> int:
                 timeout=args.timeout,
                 max_source_bytes=args.max_source_bytes,
                 include_request_content=args.include_request_content,
+                token=token,
             )
         )
     except (OSError, ValueError) as exc:

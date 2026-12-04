@@ -180,13 +180,18 @@ def test_a_sweep_records_the_sequence_limit_it_applied(sweep, tmp_path):
     assert evidence(tmp_path)["e0"]["max_num_seqs"] == 2
 
 
-def test_an_sglang_sweep_refuses_an_engine_the_router_still_serves(fleet_file, routed, capsys):
+def test_an_sglang_sweep_refuses_an_engine_the_router_still_serves(
+    fleet_file, routed, monkeypatch, capsys
+):
+    monkeypatch.setenv("NARWHAL_ROUTER_TOKEN", "ab" * 32)
     membership = versioned(MEMBERSHIP, {"engines": [{"iid": "e1", "url": "http://127.0.0.1:2"}]})
     lifecycle = versioned(
         LIFECYCLE, {"router": {"controls_fleet": True}, "engines": {"e1": {"state": "active"}}}
     )
 
     def handle(request):
+        if request.headers.get("authorization") != "Bearer " + "ab" * 32:
+            return httpx.Response(401)
         document = membership if request.url.path == "/narwhal/engines" else lifecycle
         return httpx.Response(200, json=document)
 
@@ -200,6 +205,14 @@ def test_an_sglang_sweep_refuses_an_engine_the_router_still_serves(fleet_file, r
 
     assert main(["--fleet", str(fleet), *arguments]) == 1
     assert "peer e1 is active" in capsys.readouterr().err
+
+
+def test_a_sweep_with_a_router_url_needs_the_control_token(fleet_file, monkeypatch, capsys):
+    monkeypatch.delenv("NARWHAL_ROUTER_TOKEN", raising=False)
+    fleet = fleet_file(engine={"backend": "sglang"})
+
+    assert main(["--fleet", str(fleet), "--only", "e0", "--router-url", "http://router:9000"]) == 2
+    assert "NARWHAL_ROUTER_TOKEN" in capsys.readouterr().err
 
 
 def test_an_sglang_sweep_needs_attestation_urls_for_its_pairs(fleet_file, capsys):

@@ -7,7 +7,7 @@ metadata:
     "app.kubernetes.io/name": "narwhal"
     "app.kubernetes.io/part-of": "narwhal"
   annotations:
-    "narwhal-inference.com/schema-sha256": "76faa43589459043baf8d443377f0ee9eb5e64ec114d5857e0078de31ea40ce8"
+    "narwhal-inference.com/schema-sha256": "4e21aa90e25a6d188b286576e936ddd7761dc7135f662ce6c06fab23b86b617a"
 spec:
   group: "narwhal-inference.com"
   names:
@@ -621,22 +621,22 @@ spec:
                           pattern: "^(0|[1-9][0-9]{0,6})(\\.[0-9]{1,6})?$"
                         cooldownS:
                           type: "string"
-                          description: "Seconds after a move to decode before the next move to decode. Default \"10.0\""
+                          description: "Seconds after the router starts and after each move to decode during which a reactive move to decode is blocked. Default \"10.0\""
                           maxLength: 16
                           pattern: "^(0|[1-9][0-9]{0,6})(\\.[0-9]{1,6})?$"
                         sustainedIntervals:
                           type: "integer"
-                          description: "Evaluations in a row a pressure must last before a role changes. Default 3"
+                          description: "Fewest evaluations in a row that a regular role change needs, and the controller calls in a row that a panic must last. Default 3"
                           minimum: 0
                           maximum: 2147483647
                         dwellS:
                           type: "string"
-                          description: "Seconds an engine stays in a role. Default \"0.0\""
+                          description: "Seconds an engine keeps its role after a change or a join; a move that restores min_prefill skips it. Default \"0.0\""
                           maxLength: 16
                           pattern: "^(0|[1-9][0-9]{0,6})(\\.[0-9]{1,6})?$"
                         panicRatio:
                           type: "string"
-                          description: "Pressure that skips the cooldown. Default \"0.0\""
+                          description: "Multiple of expand that decode load must hold, with prefill load at most shrink, for a move to decode to skip the cooldown. Default \"0.0\""
                           maxLength: 16
                           pattern: "^(0|[1-9][0-9]{0,6})(\\.[0-9]{1,6})?$"
                         flipResidentGuard:

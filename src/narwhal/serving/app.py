@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 
 import httpx
-from fastapi import Depends, FastAPI
+from fastapi import Depends, FastAPI, Header
 from fastapi import Request as HTTPRequest
 from fastapi.responses import JSONResponse, Response
 from prometheus_client.core import Metric
@@ -70,7 +70,7 @@ UNAUTHENTICATED: dict[int | str, dict[str, Any]] = {
 
 
 class Unauthenticated(Exception):
-    """Control request without the router control token."""
+    """Request without the router control token."""
 
     pass
 
@@ -242,12 +242,12 @@ def create_app(
         "responses": UNAUTHENTICATED,
     }
     controlled: dict[str, Any] = {
-        "dependencies": [Depends(require_control)],
-        "responses": CONTROLLED_READ,
+        "dependencies": [Depends(require_token), Depends(require_control)],
+        "responses": UNAUTHENTICATED | CONTROLLED_READ,
     }
     diagnosable: dict[str, Any] = {
-        "dependencies": [Depends(require_control_or_diagnostic)],
-        "responses": CONTROLLED_READ,
+        "dependencies": [Depends(require_token), Depends(require_control_or_diagnostic)],
+        "responses": UNAUTHENTICATED | CONTROLLED_READ,
     }
 
     @app.get("/v1/models", response_model=ModelsOut, summary="The one model this router fronts")
@@ -291,6 +291,7 @@ def create_app(
         content = {
             "status": "ready" if serving else "not_ready",
             "control_ready": control_ready(router) and not router.stopping,
+            "controls_fleet": controls_fleet(router) and not router.stopping,
             "epoch": router.lease_epoch,
             "holder": router.lease_holder,
             "reason": router.failover_blocked
@@ -311,8 +312,19 @@ def create_app(
         return JSONResponse(status_code=503, content=content, headers={"retry-after": "1"})
 
     @app.get("/narwhal/handoff", summary="The live control-plane handoff document", **controlled)
-    async def handoff() -> JSONResponse:
-        response = JSONResponse(content=handoff_state.snapshot(router))
+    async def handoff(
+        x_narwhal_handoff_nonce: str | None = Header(
+            None,
+            pattern=f"^{handoff_state.NONCE.pattern}$",
+            description="Nonce of the standby's request, 32 lowercase hexadecimal digits. The "
+            "router answers with a version 3 handoff signed over it, or with version 2 when the "
+            "request has none",
+        ),
+    ) -> JSONResponse:
+        response = JSONResponse(
+            content=handoff_state.answer(router, x_narwhal_handoff_nonce),
+            headers={"cache-control": "no-store"},
+        )
         body = bytes(response.body)
         signature = handoff_state.sign(json.loads(body), body, control_token)
         response.headers[handoff_state.SIGNATURE_HEADER] = signature
