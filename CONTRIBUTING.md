@@ -392,10 +392,12 @@ Each module under `src/narwhal/` has a row here or in a table below, at a path r
 | `engines/pod_identity.py` | The live identity of an engine container in a Kubernetes pod |
 | `engines/attestation.py` | Engine identity and attestation documents, their checks and their reads from a sidecar, and the identity read of an engine that publishes no process start |
 | `engines/attestation_server.py` | `narwhal-attest`: the attestation sidecar of one engine |
+| `engines/fence.py` | The lease fence of a sidecar, and the router writes signed with a lease epoch that pass it |
 | `runtime/state.py` | Router state snapshots and signed handoffs |
 | `runtime/control_token.py` | The router's control token and its signatures, with the standard library only |
 | `runtime/lease.py` | Router failover leases, and the file lease of SSH hosts |
-| `runtime/standby.py` | Lease renewal and the standby loop |
+| `runtime/standby.py` | Lease renewal, the standby loop and the router fenced by a sidecar's refusal |
+| `runtime/fencing.py` | The router's lease epoch at the engine sidecars: the fence it raises and its signed role writes |
 | `runtime/control.py` | The lease a router starts with, and its claim or standby at start |
 | `runtime/monitoring.py` | The monitoring, liveness, readmission and control loops |
 | `runtime/release.py` | Peer KV release rounds after an engine drains |

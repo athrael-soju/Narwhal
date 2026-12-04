@@ -65,6 +65,7 @@ For every option of the command, see [`narwhal-serve`](../reference/cli/narwhal-
     | `reason` | Cause | Section or page |
     | --- | --- | --- |
     | `lease renewal failed` | The router lost its lease and fenced itself. | [The router is fenced](#the-router-is-fenced) |
+    | `a sidecar refused lease epoch <epoch>: it has seen epoch <fence>` | An engine sidecar refused a role change of the router, because another router claimed a later epoch. | [The router is fenced](#the-router-is-fenced) |
     | `lease unavailable: <error>` | The lease store did not respond to a claim. | [The lease store refuses or fails](#the-lease-store-refuses-or-fails) |
     | `lease held by another router` | A router that has no `--standby-of` found the lease held at start. | [A restarted router stays not ready](#a-restarted-router-stays-not-ready) |
     | `no fresh handoff`, or another takeover reason | The standby stopped a takeover. | [The standby does not take over](#the-standby-does-not-take-over) |
@@ -88,6 +89,8 @@ A fenced router admits no request. It then waits until the lease store responds 
 
 - **No other router claimed the lease**: The router claims its own lease again and logs `router fenced at epoch <epoch> serves again at epoch <epoch>: the lease store answers again, and no other router claimed the lease meanwhile`.
 - **Another router holds the lease**: The router logs `router fenced at epoch <epoch>: the router no longer holds the lease; exiting with status 3 so that its supervisor starts it again as the standby`, and exits with status 3.
+
+A router whose role change an engine sidecar refused logs `router fenced at epoch <epoch>: a sidecar refused lease epoch <epoch>: it has seen epoch <fence>; exiting with status 3 so that its supervisor starts it again as the standby`, and exits with status 3. See [Engine-side fence](../concepts/router-failover.md#engine-side-fence).
 
 1. Read the error in the `waiting for the lease store to answer` line, and repair the lease store as in [The lease store refuses or fails](#the-lease-store-refuses-or-fails).
 2. Run `narwhal fleet status` and confirm that one router holds the lease and is ready.
@@ -148,6 +151,7 @@ The standby attempts a takeover after `--standby-takeover-after` consecutive fai
     | A reason that starts with `no profile for <engines>:` | The profile file of the standby lacks an engine that the primary served. | Give the standby the profile file of the primary. |
     | `lease expired while applying handoff` or `lease expired during identity validation` | The takeover took longer than the lease lifetime. | The standby releases the lease. Restart it as the standby, and read its log for the slow step. |
     | `standby polling stopped: <error>` | The standby loop stopped on an error. The log has the traceback after `standby polling stopped on an error`. | Restart the standby. |
+    | `the sidecar of <engine> refused lease epoch <epoch>: it has seen epoch <fence>` | The engine's sidecar admitted a later epoch than the claim. Another router claimed that epoch, or the lease store counts epochs from 1 again. | Run `narwhal fleet status`. When no other router holds the lease, [clear the lease fences](#clear-the-lease-fences). |
 
 3. Search the log of the standby for `refused the primary's handoff` and find the rest of the line in this table.
 
@@ -158,6 +162,16 @@ The standby attempts a takeover after `--standby-takeover-after` consecutive fai
     | `handoff version 2 from a primary that signs over a nonce: a replay, or X-Narwhal-Handoff-Nonce did not reach the primary` | A proxy between the routers drops the nonce header, or recorded answers are replayed. | Let the proxy pass `X-Narwhal-Handoff-Nonce`, or point `--standby-of` at the primary directly. |
 
 A completed takeover logs `TAKEOVER: claimed epoch <epoch> after <count> failed probes; applied run <run> with <count> roles; <seconds>s since last good answer`. A takeover with no handoff, which a witness or a Kubernetes Lease allows, logs a line that starts with `COLD START`.
+
+### Clear the lease fences
+
+A lease store that counts epochs from 1 again, such as a removed lease file, a recreated Kubernetes Lease or a witness that started without its state file, is below the fence of every engine sidecar. Clear the fences, then start the routers again:
+
+1. Stop both routers.
+2. Clear the fence of each engine:
+    - On SSH hosts, remove `lease-fence.json` from the engine's launch directory, `runs/deploy/<run id>/stages/engine-prepare/<role>/attempt-<n>/launch` on its host, and restart its sidecar with `docker restart narwhal-<run id>-sidecar-<n>`.
+    - On Kubernetes, delete the engine pods. Their replacements start with empty fences.
+3. Start the routers as in [Recovering a router](../operate/routers.md).
 
 ## A restarted router stays not ready
 

@@ -19,6 +19,9 @@ class RoleSwitcher(ABC):
     model: ClassVar[RoleModel]
     requires_idle: ClassVar[bool] = False
     connectors: ClassVar[frozenset[str] | None] = None
+    # Engine routes whose POSTs change the role; a router with a lease sends them through the
+    # engine's sidecar, which refuses a stale lease epoch.
+    write_paths: ClassVar[tuple[str, ...]] = ()
 
     @property
     def engine_held(self) -> bool:

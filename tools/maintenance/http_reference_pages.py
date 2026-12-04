@@ -582,12 +582,22 @@ IDENTITY = (
     "503",
 )
 
+FENCE_REFUSALS = (
+    ("`X-Narwhal-Lease-Epoch` or `X-Narwhal-Fence-At` is missing or malformed", "400"),
+    (
+        "The signature is not under the engine API key, is more than 30 seconds from the "
+        "sidecar's clock, or was accepted before",
+        "401",
+    ),
+    ("`stale_lease_epoch`: the epoch is below the fence", "409"),
+)
+
 SIDECAR = Page(
     path="reference/http-api/sidecar.md",
     title="Attestation sidecar routes",
     description=(
-        "The attestation, process, residency, HCA, evidence, metrics and health routes of "
-        "narwhal-attest, with their fields and status codes."
+        "The attestation, process, residency, HCA, evidence, metrics, health and lease fence "
+        "routes of narwhal-attest, with their fields and status codes."
     ),
     intro=(
         "`narwhal-attest` serves the attestation of one engine process to the router. It "
@@ -604,6 +614,35 @@ SIDECAR = Page(
             "engine identity again on each request and return HTTP 503 when it changed or cannot "
             "be read. A changed process needs a new sidecar. An error response has the body "
             '`{"detail": "<message>"}`.',
+        ),
+        (
+            "Lease fence",
+            "With `--fence-state` and an engine API key, the sidecar keeps a lease fence: the "
+            "highest router lease epoch it has admitted, in the `--fence-state` file. For how "
+            "the routers use it, see [Engine-side fence](../../concepts/router-failover.md"
+            "#engine-side-fence). Without either, `POST /v1/fence` and `POST "
+            "/v1/engine-write/{path}` answer 404.\n\n"
+            "A router signs each request to these routes with three headers:\n\n"
+            + table(
+                ("Header", "Value"),
+                ("`X-Narwhal-Lease-Epoch`", "Lease epoch of the router, a positive integer."),
+                ("`X-Narwhal-Fence-At`", "Unix time of the signature in seconds."),
+                (
+                    "`X-Narwhal-Fence-Signature`",
+                    "Hexadecimal HMAC-SHA256 under the engine API key of these lines, joined "
+                    "by newlines: `narwhal.lease-fence`, `POST`, the route path and query the "
+                    "signature covers, the epoch, the `X-Narwhal-Fence-At` value and the "
+                    "hexadecimal SHA-256 of the body.",
+                ),
+            )
+            + "\n\nThe signature of `POST /v1/fence` covers `/v1/fence`, and the signature of "
+            "`POST /v1/engine-write/{path}` covers the engine route `/{path}` with its query. "
+            "The sidecar accepts a signature once while it runs, and only within 30 seconds of "
+            "its own clock. A request whose epoch is at least the fence passes, and the sidecar "
+            "writes a higher epoch to the file before it answers. A request with a lower epoch "
+            'gets HTTP 409 with `{"detail": "<message>", "code": "stale_lease_epoch", "epoch": '
+            "<fence>}`. Every answer of the two routes carries the fence in the "
+            "`X-Narwhal-Lease-Fence` header.",
         ),
     ),
     routes=(
@@ -761,6 +800,42 @@ SIDECAR = Page(
                 ("The engine is unreachable or returned another status", "503"),
             ),
             group="Metrics",
+        ),
+        Route(
+            "POST",
+            "/v1/fence",
+            'Raises the fence to the epoch of the request and returns `{"epoch": <fence>}`. A '
+            "router sends it to every sidecar when it claims the lease, before it serves.",
+            table(
+                STATUS,
+                ("The epoch passed the fence", "200"),
+                ("The sidecar runs without a fence", "404"),
+                *FENCE_REFUSALS,
+                ("The fence file cannot be written", "503"),
+            ),
+            group="Lease fence",
+        ),
+        Route(
+            "POST",
+            "/v1/engine-write/{path}",
+            "Sends the body to the engine route `/{path}`, with the query and the engine API "
+            "key, once the epoch passes the fence, and returns the engine's status and body. "
+            "The sidecar sends only the routes that change the role of an engine whose backend "
+            "holds the role in the engine: `/pd_role_switch` for SGLang. With a process clock, it "
+            "first checks that the engine process is the bound one.",
+            table(
+                STATUS,
+                ("The engine answered", "Engine's status"),
+                ("The sidecar runs without a fence", "404"),
+                ("The route is not a role write of the backend", "403"),
+                *FENCE_REFUSALS,
+                (
+                    "The engine process changed or cannot be reached, or the fence file cannot "
+                    "be written",
+                    "503",
+                ),
+            ),
+            group="Lease fence",
         ),
     ),
 )

@@ -149,6 +149,8 @@ def create_app(
         if stop is not None:
             stop()
 
+    router.on_lease_lost = stop_server
+
     @contextlib.asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         await check_startup(router, standby=bool(standby_of))

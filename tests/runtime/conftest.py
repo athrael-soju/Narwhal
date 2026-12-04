@@ -101,11 +101,12 @@ def make_config(tmp_path) -> Callable[..., FleetConfig]:
     def make(**overrides) -> FleetConfig:
         engines = [EngineSpec(iid, f"http://{iid}:8000", role=role) for iid, role in ENGINES]
         settings = {
+            "engines": engines,
             "profiles_path": tmp_path / "profiles.json",
             "state_path": tmp_path / "state" / "handoff.json",
             **overrides,
         }
-        return FleetConfig(model="m", engines=engines, slo=SLO(ttft_s=2.0, tpot_s=0.1), **settings)
+        return FleetConfig(model="m", slo=SLO(ttft_s=2.0, tpot_s=0.1), **settings)
 
     return make
 

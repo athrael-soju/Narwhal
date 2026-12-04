@@ -12,9 +12,11 @@ from typing import TYPE_CHECKING, Any
 import httpx
 
 from ..contracts import ContractVersionError
+from ..engines.fence import StaleLeaseEpoch
 from ..profiling.calibration import verify_calibration
 from ..profiling.membership import engine_set_problem
 from . import state as handoff_state
+from .fencing import announce_epoch
 from .lease import LeaseError, LeaseRecord, RouterLease
 
 if TYPE_CHECKING:
@@ -94,6 +96,25 @@ async def lease_renew_loop(
     )
     if on_lost is not None:
         on_lost()
+
+
+def lease_refused(router: NarwhalRouter, refusal: StaleLeaseEpoch) -> None:
+    """Fence a router whose write a sidecar refused for a stale lease epoch, and set its exit."""
+    if router.lease_lost:
+        return
+    router.standby = True
+    router.lease_lost = True
+    router.failover_blocked = str(refusal)
+    router.exit_status = LEASE_LOST_EXIT
+    log.error(
+        "router fenced at epoch %d: %s; exiting with status %d so that its supervisor starts it "
+        "again as the standby",
+        refusal.epoch,
+        refusal,
+        LEASE_LOST_EXIT,
+    )
+    if router.on_lease_lost is not None:
+        router.on_lease_lost()
 
 
 async def _renew_until_lost(router: NarwhalRouter, lease: RouterLease, interval_s: float) -> None:
@@ -423,6 +444,9 @@ async def _take_control(
             return
         router.lease_epoch = lease.epoch
         router.lease_holder = lease.holder
+        if problem := await announce_epoch(router):
+            router.failover_blocked = problem
+            return
         from .lifecycle.identity import allow_profile_recovery, check_process_identities
 
         router.lifecycle.identities_ready = False

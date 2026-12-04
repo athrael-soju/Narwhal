@@ -14,6 +14,7 @@ EFFECTIVE_CONFIG = "effective_config"
 PROFILES = "profiles"
 HANDOFF = "handoff"
 LEASE = "lease"
+LEASE_FENCE = "lease_fence"
 WITNESS = "witness"
 LIFECYCLE = "lifecycle"
 JOURNAL = "journal"
@@ -53,6 +54,7 @@ CONTRACTS: dict[str, Contract] = {
     # upgrades one router at a time. The next major release drops it.
     HANDOFF: Contract("narwhal.handoff", 3, older=(2,)),
     LEASE: Contract("narwhal.router-lease"),
+    LEASE_FENCE: Contract("narwhal.lease-fence"),
     WITNESS: Contract("narwhal.witness-lease"),
     LIFECYCLE: Contract("narwhal.lifecycle"),
     MEMBERSHIP: Contract("narwhal.membership"),

@@ -1,0 +1,225 @@
+"""Tests for the router's lease epoch at the engine sidecars and its refusals."""
+
+from __future__ import annotations
+
+import httpx
+import pytest
+
+from narwhal.backends.sglang.identity import SglangIdentity
+from narwhal.config import EngineContract, EngineSpec
+from narwhal.engines.attestation import AttestationDocument, EngineIdentity
+from narwhal.engines.attestation_server import build_app
+from narwhal.engines.fence import FENCE_PATH, WRITE_PATH, FenceGate, FenceMark
+from narwhal.runtime import state
+from narwhal.runtime.control import Standby, take_control
+from narwhal.runtime.fencing import announce_epoch
+from narwhal.runtime.lease import FileLease
+from narwhal.runtime.standby import LEASE_LOST_EXIT, standby_loop
+from narwhal.types import Role
+
+from .conftest import ENGINES
+
+pytestmark = pytest.mark.anyio
+
+KEY = "engine-key"
+SWITCH = "/pd_role_switch"
+STARTED = 1_700_000_000.5
+
+
+class Fleet(httpx.AsyncBaseTransport):
+    """SGLang engines in the prefill role and their fenced sidecars, by host and port."""
+
+    def __init__(self, tmp_path, *, fenced: bool = True) -> None:
+        self.writes: list[str] = []
+        self.sent: list[httpx.Request] = []
+        self.marks = {iid: FenceMark(tmp_path / f"{iid}-fence.json") for iid, _ in ENGINES}
+        self.sidecars = {
+            iid: httpx.ASGITransport(
+                build_app(
+                    AttestationDocument(EngineContract(), {}),
+                    f"http://{iid}:8000",
+                    EngineIdentity("1", STARTED),
+                    transport=httpx.MockTransport(self.engine),
+                    reader=SglangIdentity(),
+                    process=lambda: STARTED,
+                    headers={"authorization": f"Bearer {KEY}"},
+                    fence=FenceGate(KEY, mark) if fenced else None,
+                    write_paths=(SWITCH,),
+                )
+            )
+            for iid, mark in self.marks.items()
+        }
+
+    def engine(self, request: httpx.Request) -> httpx.Response:
+        """Answer of an engine: the prefill role, and success for each role switch."""
+        if request.url.path == SWITCH:
+            self.writes.append(request.url.host)
+            return httpx.Response(200, json={"success": True})
+        return httpx.Response(
+            200, json={"version": "1", "internal_states": [{"disaggregation_mode": "prefill"}]}
+        )
+
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        """Answer from the sidecar on port 8010 or the engine of the request's host."""
+        self.sent.append(request)
+        if request.url.port == 8010:
+            return await self.sidecars[request.url.host].handle_async_request(request)
+        return self.engine(request)
+
+    def raise_fence(self, epoch: int) -> None:
+        """Raise every sidecar's fence, as a router that claimed the epoch does."""
+        for mark in self.marks.values():
+            mark.admit(epoch)
+
+
+@pytest.fixture
+def fleet(tmp_path) -> Fleet:
+    """Fenced SGLang fleet of the three engines."""
+    return Fleet(tmp_path)
+
+
+@pytest.fixture
+def make_sglang(make_router, monkeypatch, lease_path):
+    """Make an SGLang router with the engine key, sidecars and, unless told otherwise, a lease."""
+    monkeypatch.setenv("NARWHAL_TEST_KEY", KEY)
+
+    def make(transport: httpx.AsyncBaseTransport, *, epoch: int | None = 2):
+        engines = [
+            EngineSpec(
+                iid,
+                f"http://{iid}:8000",
+                role=role,
+                attestation_url=f"http://{iid}:8010/v1/attestation",
+            )
+            for iid, role in ENGINES
+        ]
+        router = make_router(
+            transport,
+            engines=engines,
+            backend="sglang",
+            connector="mooncake",
+            engine_api_key_env="NARWHAL_TEST_KEY",
+        )
+        if epoch is not None:
+            router.lease = FileLease(lease_path, "router-a:1", 5.0)
+            router.lease_epoch = epoch
+        return router
+
+    return make
+
+
+async def test_a_role_write_of_the_lease_holder_reaches_the_engine_through_its_sidecar(
+    fleet, make_sglang
+):
+    router = make_sglang(fleet)
+    fleet.raise_fence(2)
+
+    error = await router.switch_role("d0", Role.DECODE)
+
+    assert error is None
+    assert fleet.writes == ["d0"]
+    written = [r for r in fleet.sent if r.url.path.endswith(SWITCH)]
+    assert [(r.url.port, r.url.path) for r in written] == [(8010, WRITE_PATH + SWITCH)]
+    assert fleet.marks["d0"].epoch == 2
+
+
+async def test_a_former_primary_refused_by_a_sidecar_treats_it_as_a_lost_lease(
+    fleet, make_sglang, caplog
+):
+    router = make_sglang(fleet, epoch=2)
+    stopped: list[bool] = []
+    router.on_lease_lost = lambda: stopped.append(True)
+    fleet.raise_fence(3)
+
+    await router._apply_switch("d0", Role.DECODE)
+
+    assert fleet.writes == []
+    assert (router.standby, router.lease_lost, router.exit_status) == (True, True, LEASE_LOST_EXIT)
+    assert router.failover_blocked == "a sidecar refused lease epoch 2: it has seen epoch 3"
+    assert stopped == [True]
+    assert "d0" not in router.scheduler.ejected
+    assert "router fenced at epoch 2" in caplog.text
+
+
+async def test_a_router_without_a_lease_sends_its_role_writes_to_the_engine(fleet, make_sglang):
+    router = make_sglang(fleet, epoch=None)
+    fleet.raise_fence(9)
+
+    error = await router.switch_role("d0", Role.DECODE)
+
+    assert error is None
+    assert fleet.writes == ["d0"]
+    assert all(request.url.port == 8000 for request in fleet.sent)
+
+
+async def test_a_router_and_a_sidecar_of_the_earlier_release_keep_unfenced_role_writes(
+    tmp_path, make_sglang, caplog
+):
+    fleet = Fleet(tmp_path, fenced=False)
+    router = make_sglang(fleet)
+
+    error = await router.switch_role("d0", Role.DECODE)
+
+    assert error is None
+    assert fleet.writes == ["d0"]
+    assert "the sidecar http://d0:8010 has no lease fence" in caplog.text
+
+
+async def test_announcing_the_epoch_raises_every_sidecar_fence(fleet, make_sglang):
+    router = make_sglang(fleet, epoch=4)
+
+    assert await announce_epoch(router) == ""
+    assert {iid: mark.epoch for iid, mark in fleet.marks.items()} == {
+        "p0": 4,
+        "d0": 4,
+        "d1": 4,
+    }
+
+
+async def test_a_primary_whose_claim_a_sidecar_fences_stays_blocked_and_releases_the_lease(
+    fleet, make_sglang, lease_path
+):
+    router = make_sglang(fleet, epoch=None)
+    router.lease = FileLease(lease_path, "router-a:1", 5.0)
+    fleet.raise_fence(3)
+
+    tasks = await take_control(router, Standby(), renew_interval_s=60.0, token="t", on_lost=list)
+    for task in tasks:
+        task.cancel()
+
+    assert router.lease_epoch == 1
+    assert router.standby
+    assert router.failover_blocked == (
+        "the sidecar of p0 refused lease epoch 1: it has seen epoch 3"
+    )
+    assert FileLease(lease_path, "router-b:1", 5.0).claim()
+
+
+async def test_a_standby_takes_over_after_raising_the_fence_of_every_sidecar(
+    fleet, make_sglang, write_profiles, lease_path, token
+):
+    write_profiles(["p0", "d0", "d1"])
+    primary = make_sglang(fleet, epoch=1)
+    primary.lease = FileLease(lease_path, "router-a:1", 0.5)
+    primary.lease.claim()
+    primary.lease_holder = "router-a:1"
+    doc = state.answer(primary, None)
+    standby = make_sglang(fleet, epoch=None)
+    standby.standby = True
+    state.save(standby, doc)
+    lease = FileLease(lease_path, "router-b:1", 5.0, wall_clock=lambda: doc["at"] + 1.0)
+    standby.lease = lease
+
+    await standby_loop(
+        standby,
+        "http://router-a:8000",
+        lease,
+        probe_interval_s=0.001,
+        takeover_after=1,
+        transport=httpx.MockTransport(lambda request: httpx.Response(503)),
+        token=token,
+    )
+
+    assert (standby.standby, standby.lease_epoch, standby.failover_blocked) == (False, 2, "")
+    assert {mark.epoch for mark in fleet.marks.values()} == {2}
+    assert fleet.sent[0].url.path == FENCE_PATH

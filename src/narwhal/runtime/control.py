@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING
 
 import httpx
 
+from .fencing import announce_epoch
 from .lease import LeaseError, LeaseOptions, RouterLease, new_holder
 from .standby import (
     MAX_HANDOFF_AGE_S,
@@ -104,6 +105,10 @@ async def take_control(
                 delay,
             )
             await asyncio.sleep(delay)
+        if claimed and (problem := await announce_epoch(router)):
+            router.failover_blocked = problem
+            router.standby = True
+            await asyncio.to_thread(lease.release)
     if standby.peer and not claimed:
         if lease is None:
             raise ValueError("automatic standby takeover requires a shared lease")
