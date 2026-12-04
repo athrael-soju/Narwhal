@@ -45,7 +45,7 @@ The line comes from this entry of `stages` in `run.json`, shown here with only t
 }
 ```
 
-`directory` is relative to the run directory. Open it and look for the `preflight` files listed in your target's stage table: `host/preflight-evidence.json`, and on SSH hosts `logs/<host>.log` with the output of every command of the attempt. The `outputs` list of a failed entry is empty, so list the directory to see what the attempt wrote. The evidence file is there when `narwhal-check` ran to the end and reported failed gates, with `status` `failed`. Attempt 1 keeps its files in `stages/preflight/r1/attempt-1`.
+When a command on a host failed, `context` holds `host`, `exit_status` and `log`, the path of the log. `directory` is relative to the run directory. Open it and look for the `preflight` files listed in your target's stage table: `host/preflight-evidence.json`, and on SSH hosts `logs/<host>.log` with the output of every command of the attempt. The `outputs` list of a failed entry is empty, so list the directory to see what the attempt wrote. The evidence file is there when `narwhal-check` ran to the end and reported failed gates, with `status` `failed`. Attempt 1 keeps its files in `stages/preflight/r1/attempt-1`.
 
 ## Common layout
 
@@ -123,7 +123,7 @@ The launch directory of an engine is `runs/deploy/<run id>/stages/engine-prepare
 | `sidecar-start` | Engine | Only `logs/`. The sidecar writes `sidecar-<number>.log` and `sidecar-<number>.env` in the attempt directory on the host. |
 | `sidecar-verify` | Engine | `check/`, the sidecar's verification evidence |
 | `finalize-fleet` | Router host | `host/fleet.json`, the fleet file with the engine contract |
-| `profile` | | `fleet.json`, the fleet file that the sweep used; `host/` with `profiles.json` and `profiles.samples.json` |
+| `profile` | | `fleet.json`, the fleet file that the sweep used; `host/` with `fleet.json`, `profiles.json` and `profiles.samples.json` |
 | `calibrate` | | `host/` with `fleet.json`, `first-token-calibration.json` and, when an earlier calibration was reused, `calibration-base.json` |
 | `fleet-limits` | | `fleet.json`, the fleet file that the routers load, with `profiles.json`, `profiles.samples.json` and `first-token-calibration.json` |
 | `preflight` | Router host | `host/preflight-evidence.json` |
