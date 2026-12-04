@@ -30,7 +30,7 @@ DIGEST_ONLY = re.compile(r"(?<![\w./:-])(?P<image>[a-z0-9][a-z0-9._/:-]*)@sha256
 # A Python constant may split a reference into adjacent string literals across lines.
 ADJACENT_LITERALS = re.compile(r'"\s*\n\s*"')
 # Recorded history and test fixtures name digests that must not move.
-SKIPPED = ("CHANGELOG.md", "uv.lock", "constraints-dev.txt", "tests/")
+SKIPPED = ("CHANGELOG.md", "constraints-dev.txt", "tests/")
 
 
 @dataclass
