@@ -4,6 +4,8 @@ All notable changes to Narwhal are documented in this file. Releases after 0.52.
 
 ## [Unreleased]
 
+## [0.53.1] - 2026-12-04
+
 ### Changed
 
 - Messages and documentation use American English spelling. The changed messages are `not yet synchronized`, `synchronize the hosts' clocks`, `resynchronize from the residency snapshot` and `is not a normalized absolute path`. The `ssh-hosts` page section is now `#synchronize-the-clocks`. No field, option or metric name changes.
@@ -477,6 +479,7 @@ Narwhal's initial public release routes LLM inference across prefill and decode 
 
 See the configuration reference for defaults and the measurement guide for deployment requirements.
 
-[Unreleased]: https://github.com/athrael-soju/Narwhal/compare/v0.53.0...HEAD
+[Unreleased]: https://github.com/athrael-soju/Narwhal/compare/v0.53.1...HEAD
+[0.53.1]: https://github.com/athrael-soju/Narwhal/compare/v0.53.0...v0.53.1
 [0.53.0]: https://github.com/athrael-soju/Narwhal/compare/v0.52.1...v0.53.0
 [0.52.1]: https://github.com/athrael-soju/Narwhal/compare/v0.52.0...v0.52.1
