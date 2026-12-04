@@ -399,6 +399,20 @@ async def test_a_token_id_prompt_is_sized_locally(build, connect, make_config, e
     assert all(path != "/tokenize" for _, path, _ in engines.requests)
 
 
+@pytest.mark.parametrize("stream", [True, False], ids=["streamed", "buffered"])
+async def test_a_served_request_returns_its_retry_credits_once(build, connect, make_config, stream):
+    app = build(make_config(serving=_serving(retry_budget=2, retry_replenish=0.5)))
+    client = await connect(app)
+    budget = app.state.router.retry_budget
+    budget.reserve()
+    budget.spend()
+
+    response = await client.post("/v1/completions", json={**PROMPT, "stream": stream})
+
+    assert response.status_code == 200
+    assert budget.available == 1.5
+
+
 def _serving(**fields):
     """Serving policy with 1 ms retry delays."""
     return ServingPolicy(**{"retry_base_s": 0.001, "retry_cap_s": 0.001, **fields})

@@ -47,6 +47,7 @@ class RequestLifecycle:
         self.decode_attempts = 0
         self.attempt_failures: list[dict[str, Any]] = []
         self.output_started = False
+        self.retry_credited = False
         self.phase = "admission"
         self.queue_waits: dict[str, float] = {}
         self.admission_price: dict[str, Any] | None = None
@@ -88,6 +89,12 @@ class RequestLifecycle:
         router.controller.demand.unsized_pending += 1
         state.demand_pending = True
         return state
+
+    def credit_retry_budget(self) -> None:
+        """Return the request's credits to the retry budget once, when its output starts or ends."""
+        if not self.retry_credited:
+            self.retry_credited = True
+            self.router.retry_budget.succeeded()
 
     def resolve_demand(self, *, retain_unsized: bool = False) -> None:
         """Settle the unsized demand counted for the request at arrival."""
@@ -311,7 +318,7 @@ class RequestLifecycle:
             else None
         )
         if completed:
-            router.retry_budget.succeeded()
+            self.credit_retry_budget()
             if measured is not None:
                 router.output_tokens += measured
                 router.controller.saw_completion(req.input_len, req.wanted_len, measured)

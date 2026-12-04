@@ -206,7 +206,7 @@ SETTINGS: tuple[Setting, ...] = (
         "serving.retry_replenish",
         "decimal",
         "0.1",
-        "Credits each successful original request adds, at most 1",
+        "Credits each request adds when its output starts streaming or it completes, at most 1",
     ),
     _s("serving.max_request_bytes", "int", 4 * 1024 * 1024, "Largest request body"),
     _s("serving.max_response_bytes", "int", 16 * 1024 * 1024, "Largest response body retained"),

@@ -119,11 +119,11 @@ The router logs `TAKEOVER:` or `COLD START:` with the claimed epoch and the seco
 
 ### Requests after a takeover
 
-The handoff carries no resident requests. The new primary prices and places work from its own requests only, while the engines finish the streams of the former primary. A primary that loses its lease shuts its server down: it accepts no new connection and lets the requests it admitted finish for up to `serving.graceful_timeout_s`, unless its process ends first.
+The handoff carries no resident requests. The new primary prices and places work from its own requests only, while the engines finish the streams of the former primary. A primary that loses its lease, or that stops and releases it to the standby, shuts its server down: it accepts no new connection and lets the requests it admitted finish for up to `serving.graceful_timeout_s`, unless its process ends first. A stopping primary does not claim back a lease it released: the standby takes over at the epoch of the last handoff.
 
 - Requests that a load balancer held during the takeover arrive together. The new primary admits them as any other requests: in `predictive` admission mode, a request whose projected time to first token exceeds the budget is refused with HTTP 429 and `retry-after`. See [Admission and retries](admission.md).
 - A decode leg placed on an engine that is still busy with the former primary's streams can miss its first-token deadline, which fails the attempt with HTTP 504. The scheduler then holds that engine back from new decode legs until one of its legs streams a token. See [Placement](placement.md#candidates).
-- A request whose decode leg failed before any output is retried on another engine within `serving.max_attempts` and the shared retry budget. A new primary starts with a full budget of `serving.retry_budget` credits. Requests that fail after it empties end with HTTP 504 and `retry_reason` `shared_budget`.
+- A request whose decode leg failed before any output is retried on another engine within `serving.max_attempts` and the shared retry budget. A new primary starts with a full budget of `serving.retry_budget` credits and earns more as its requests start streaming. Requests failing while it is empty end with HTTP 504 and `retry_reason` `shared_budget`.
 
 A handoff written in a schema version that the standby cannot read blocks the takeover, which happens when the two routers run releases that share no handoff version. Upgrade both routers together, as in [Upgrading a fleet](../operate/upgrade.md#upgrade-manually-started-routers).
 

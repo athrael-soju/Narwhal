@@ -80,6 +80,8 @@ async def lease_renew_loop(
         raise ValueError("lease renewal requires a configured lease")
     try:
         await _renew_until_lost(router, lease, interval_s)
+        if router.stopping and not router.lease_lost:
+            return
         why = "the router no longer holds the lease"
     except Exception:
         log.exception("router fenced: lease renewal stopped on an error")
@@ -135,6 +137,10 @@ async def _renew_until_lost(router: NarwhalRouter, lease: RouterLease, interval_
             router.lease_epoch = lease.epoch
             router.lease_holder = lease.holder
             continue
+        if router.stopping:
+            # A stopping router released its lease to the standby, whose takeover requires the
+            # epoch it saw in the last handoff. Claiming the lease back would raise that epoch.
+            return
         epoch = lease.epoch
         router.standby = True
         router.lease_lost = True

@@ -7,7 +7,7 @@ metadata:
     "app.kubernetes.io/name": "narwhal"
     "app.kubernetes.io/part-of": "narwhal"
   annotations:
-    "narwhal-inference.com/schema-sha256": "d9c0993c3556a66ef5a220bb4e8047115c44dbcf3a18b3859327fe5613aff402"
+    "narwhal-inference.com/schema-sha256": "c89f3af895cfd1a31377dd63f659a1d09e7518269ec66b24c28d41ae58ff0444"
 spec:
   group: "narwhal-inference.com"
   names:
@@ -779,7 +779,7 @@ spec:
                       maximum: 2147483647
                     retryReplenish:
                       type: "string"
-                      description: "Credits each successful original request adds, at most 1. Default \"0.1\""
+                      description: "Credits each request adds when its output starts streaming or it completes, at most 1. Default \"0.1\""
                       maxLength: 16
                       pattern: "^(0|[1-9][0-9]{0,6})(\\.[0-9]{1,6})?$"
                     maxRequestBytes:

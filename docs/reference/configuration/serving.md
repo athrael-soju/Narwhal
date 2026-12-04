@@ -35,7 +35,7 @@ A positive `queue_capacity` requires a positive `queue_timeout_s`.
 | `serving.retryBaseS` | `serving.retry_base_s` | `0.1` | Greater than 0 | Seconds before the first retry. |
 | `serving.retryCapS` | `serving.retry_cap_s` | `1.0` | At least `retry_base_s` | Longest delay before a retry. |
 | `serving.retryBudget` | `serving.retry_budget` | `10` | 0 or greater | Retry credits in the pool. |
-| `serving.retryReplenish` | `serving.retry_replenish` | `0.1` | 0 to 1 | Credits each successful original request adds, at most 1. |
+| `serving.retryReplenish` | `serving.retry_replenish` | `0.1` | 0 to 1 | Credits each request adds when its output starts streaming or it completes, at most 1. |
 
 ## Size limits and timeouts
 

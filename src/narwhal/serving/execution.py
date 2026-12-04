@@ -728,6 +728,7 @@ async def run_decode(
                 async for batch in attempt:
                     if streaming:
                         state.output_started = True
+                        state.credit_retry_budget()
                         state.request.cache_identities = {}
                         yield batch
                     else:

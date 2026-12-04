@@ -149,7 +149,7 @@ A request fails without a retry, and the last entry of `attempt_failures` in its
     | `original_deadline` | The backoff would pass the deadline of the request. |
     | `shared_budget` | The retry budget held no credit. |
 
-2. For `shared_budget`, read `narwhal_retry_credits`. The budget has `serving.retry_budget` credits, and each completed request returns `serving.retry_replenish` of a credit. A budget at zero means that attempts fail faster than requests complete.
+2. For `shared_budget`, read `narwhal_retry_credits`. The budget has `serving.retry_budget` credits, and each request returns `serving.retry_replenish` of a credit when its output starts, or when it completes without streaming. A budget at zero means that attempts fail faster than requests start their output.
 3. Split `narwhal_attempt_failures_total` by `reason` to find the failures that spend the budget, and repair their cause as in [HTTP 502](#http-502).
 
 ## HTTP 400, 404 or 413
