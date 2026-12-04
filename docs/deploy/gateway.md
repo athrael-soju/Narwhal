@@ -4,26 +4,26 @@ description: Serve a Kubernetes fleet through a Gateway API Gateway, as an HTTPR
 
 # Serving through a gateway
 
-Attach a serving Kubernetes fleet to a Gateway API Gateway that the cluster already runs. The `gateway` values of the chart render the route, and no deployment stage takes part.
+Use the Helm chart's `gateway` values to expose an existing Kubernetes fleet through a Gateway API Gateway that the cluster already runs. No deployment stage is required.
 
-For the fleet itself, see [Deploying to Kubernetes](kubernetes.md). For every `gateway` value, see [Helm chart values](../reference/configuration/helm-values.md).
+For the fleet itself, see [Deploying to Kubernetes](kubernetes.md). For the complete `gateway` value reference, see [Helm chart values](../reference/configuration/helm-values.md).
 
 ## Prerequisites
 
-- Deploy a fleet that serves, as in [Deploying to Kubernetes](kubernetes.md).
+- Deploy a fleet that is ready to serve inference requests, as in [Deploying to Kubernetes](kubernetes.md).
 - Run a Gateway API implementation in the cluster. The chart is tested with Istio 1.32.0, the Gateway API v1.7.0 standard-channel CRDs and the Inference Extension v1.6.2 `InferencePool` CRD.
 - Use a workstation with `helm`, `kubectl` and, for Istio, `istioctl`.
 
 ## Choose a mode
 
-`gateway.mode` takes one of two values. In both modes you supply the Gateway and name it in `gateway.parentRefs`, and the chart renders the `HTTPRoute` `<release>`:
+`gateway.mode` accepts one of two values. In both modes you supply the Gateway and specify it in `gateway.parentRefs`, and the chart renders the `HTTPRoute` `<release>`:
 
 | Mode | You supply | The chart creates | Path of a request |
 | --- | --- | --- | --- |
 | `httpRoute` | A Gateway that accepts routes from the namespace of the fleet | The `HTTPRoute` with the Service `haproxy` on port 8000 as its backend | Gateway, HAProxy, serving router |
-| `inferencePool` | A Gateway whose implementation supports the Gateway API Inference Extension, the `InferencePool` CRD and, with `networkPolicy.enabled`, the Gateway's pods in `gateway.peers` | The `HTTPRoute` with the `InferencePool` `<release>` as its backend, the pool itself, which selects the two router pods, and the Deployment, Service, ServiceAccount, Role and RoleBinding `<release>-endpoint-picker`, with a NetworkPolicy under `networkPolicy.enabled` and a PodMonitor under `monitoring.serviceMonitors.enabled` | Gateway, then the router the endpoint picker selects. The request skips HAProxy |
+| `inferencePool` | A Gateway whose implementation supports the Gateway API Inference Extension, the `InferencePool` CRD and, with `networkPolicy.enabled`, the Gateway's pods in `gateway.peers` | The `HTTPRoute` with the `InferencePool` `<release>` as its backend, the pool itself, which selects the two router pods, and the Deployment, Service, ServiceAccount, Role and RoleBinding `<release>-endpoint-picker`, with a NetworkPolicy under `networkPolicy.enabled` and a PodMonitor under `monitoring.serviceMonitors.enabled` | The Gateway forwards requests directly to the router selected by the endpoint picker, bypassing HAProxy |
 
-The `HTTPRoute` matches these routes by method and exact path, and the Gateway returns 404 for every other path, `/narwhal/*` included:
+The `HTTPRoute` matches the following HTTP methods and exact paths. The Gateway returns HTTP 404 for every other path, `/narwhal/*` included:
 
 | Method | Path |
 | --- | --- |
@@ -55,14 +55,16 @@ istioctl install -y --set profile=minimal \
   --set meshConfig.defaultHttpRetryPolicy.attempts=0
 ```
 
-Istio sends a retry to another pod of the pool, which is the router that the endpoint picker did not pick. `meshConfig.defaultHttpRetryPolicy.attempts=0` turns the retries off.
+`meshConfig.defaultHttpRetryPolicy.attempts=0` disables Istio's default HTTP retries, which would send a retried request to a router other than the one selected by the endpoint picker.
 
 ### Create the Gateway
 
-Create a namespace and a Gateway of class `istio` with an HTTP listener on port 80 that accepts routes from all namespaces:
+Create a namespace, a TLS Secret containing the certificate and private key for the serving hostname, and a Gateway using the `istio` GatewayClass. The Gateway has an HTTPS listener on port 443 that terminates TLS with the Secret and an HTTP listener on port 80. Both accept routes from all namespaces:
 
 ```bash
 kubectl create namespace gateway
+kubectl create secret tls inference-tls --namespace gateway \
+  --cert inference.crt --key inference.key
 kubectl apply -f - <<'EOF'
 apiVersion: gateway.networking.k8s.io/v1
 kind: Gateway
@@ -72,6 +74,16 @@ metadata:
 spec:
   gatewayClassName: istio
   listeners:
+    - name: https
+      port: 443
+      protocol: HTTPS
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - name: inference-tls
+      allowedRoutes:
+        namespaces:
+          from: All
     - name: http
       port: 80
       protocol: HTTP
@@ -80,6 +92,8 @@ spec:
           from: All
 EOF
 ```
+
+To serve only over TLS, omit the `http` listener, or attach the route to the `https` listener alone with `"sectionName":"https"` in `gateway.parentRefs`.
 
 Istio creates a Service of type `LoadBalancer` for the Gateway. On a cluster without a load balancer, the Gateway reports `Programmed=False` with the reason `AddressNotAssigned`, and the cluster IP of the Service still serves the routes. To get a `ClusterIP` Service, annotate the Gateway with `networking.istio.io/service-type: ClusterIP`.
 
@@ -138,7 +152,7 @@ Read the address of the Gateway's Service:
 kubectl get service --namespace gateway
 ```
 
-Ask the serving router whether it is ready through the Gateway, from a host that reaches that address:
+Ask the serving router whether it is ready through the Gateway, from a host with network connectivity to that address:
 
 ```bash
 curl -fsS http://<gateway address>/ready

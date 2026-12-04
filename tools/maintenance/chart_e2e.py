@@ -6,6 +6,7 @@ import argparse
 import base64
 import contextlib
 import copy
+import datetime
 import hashlib
 import itertools
 import json
@@ -22,6 +23,11 @@ from collections.abc import Callable, Iterator, Sequence
 from pathlib import Path
 from typing import Any
 
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.x509.oid import NameOID
+
 DESCRIPTION = (
     "Run the narwhal chart and the fleet controller on a local kind cluster with no GPUs. make "
     "chart-e2e runs this command. Docker builds the Narwhal image and runs the cluster, which has "
@@ -37,6 +43,7 @@ sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(1, str(ROOT))
 
 from narwhal.config.loading import load as load_fleet
+from narwhal.deployment import credential_files
 from narwhal.deployment.kubernetes import cli as kubernetes_cli
 from narwhal.deployment.kubernetes import objects
 from narwhal.deployment.kubernetes import placement as kubernetes_placement
@@ -1526,8 +1533,8 @@ def router_ready(cluster: Cluster, pod: str) -> int:
 
 CONTROL_PROBE = """
 import json, os, sys, urllib.error, urllib.request
-def post(url, headers):
-    request = urllib.request.Request(url, b"{}", {"content-type": "application/json", **headers})
+def post(url, headers, data=b"{}"):
+    request = urllib.request.Request(url, data, {"content-type": "application/json", **headers})
     try:
         return urllib.request.urlopen(request, timeout=5).status
     except urllib.error.HTTPError as exc:
@@ -1538,18 +1545,19 @@ own = f"http://{os.environ['NARWHAL_POD_IP']}:8000/narwhal/engines"
 peer, balancer = sys.argv[1], sys.argv[2]
 wrong = {"Authorization": "Bearer " + "0" * 64}
 print(json.dumps({"own": post(own, {}), "own_wrong_token": post(own, wrong),
-                  "peer": post(peer, {}), "haproxy": post(balancer, {})}))
+                  "own_read": post(own, {}, None), "peer": post(peer, {}),
+                  "haproxy": post(balancer, {})}))
 """
 
 
 def control_routes(cluster: Cluster, summary: Summary) -> None:
-    """Check that the routers refuse a control request with no token and HAProxy hides the route."""
+    """Check that the routers refuse a request with no token and HAProxy hides the route."""
     domain = f"{objects.ROUTER_SERVICE}.{NAMESPACE}.svc.cluster.local"
     balancer = (
         f"http://{objects.HAPROXY}.{NAMESPACE}.svc.cluster.local:{objects.HAPROXY_PORT}"
         "/narwhal/engines"
     )
-    expected = {"own": 401, "own_wrong_token": 401, "peer": 401, "haproxy": 404}
+    expected = {"own": 401, "own_wrong_token": 401, "own_read": 401, "peer": 401, "haproxy": 404}
     found = {}
     for pod in objects.ROUTER_PODS:
         [peer] = [other for other in objects.ROUTER_PODS if other != pod]
@@ -1568,8 +1576,8 @@ def control_routes(cluster: Cluster, summary: Summary) -> None:
         )
         found[pod] = json.loads(output.strip().splitlines()[-1])
         if found[pod] != expected:
-            raise Failure(f"POST /narwhal/engines from {pod} answered {found[pod]}, not {expected}")
-    summary.passed("control-routes-need-token", route="POST /narwhal/engines", statuses=found)
+            raise Failure(f"/narwhal/engines from {pod} answered {found[pod]}, not {expected}")
+    summary.passed("control-routes-need-token", route="/narwhal/engines", statuses=found)
 
 
 def router_ephemeral(cluster: Cluster, summary: Summary) -> None:
@@ -1975,7 +1983,10 @@ ISTIO_PROXY_IMAGE = (
 )
 GATEWAY_NAMESPACE = "gateway"
 GATEWAY_NAME = "inference"
-GATEWAY_URL = f"http://{GATEWAY_NAME}-istio.{GATEWAY_NAMESPACE}.svc.cluster.local"
+GATEWAY_HOST = f"{GATEWAY_NAME}-istio.{GATEWAY_NAMESPACE}.svc.cluster.local"
+GATEWAY_URL = f"http://{GATEWAY_HOST}"
+GATEWAY_TLS_URL = f"https://{GATEWAY_HOST}"
+GATEWAY_TLS_SECRET = f"{GATEWAY_NAME}-tls"
 GATEWAY_PEERS = [
     {
         "namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": GATEWAY_NAMESPACE}},
@@ -1985,14 +1996,15 @@ GATEWAY_PEERS = [
 PICKER = f"{RELEASE}-endpoint-picker"
 PICKER_SELECTOR = f"{objects.COMPONENT_LABEL}=endpoint-picker"
 GATEWAY_PROBE = """
-import json, socket, sys, time, urllib.error, urllib.request
-base, model, picker = sys.argv[1], sys.argv[2], sys.argv[3]
+import json, socket, ssl, sys, time, urllib.error, urllib.request
+base, model, picker, trusted = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
+context = ssl.create_default_context(cadata=trusted) if trusted else None
 def call(method, path, body=None):
     data = json.dumps(body).encode() if body is not None else (b"{}" if method == "POST" else None)
     request = urllib.request.Request(base + path, data, {"content-type": "application/json"},
                                      method=method)
     try:
-        with urllib.request.urlopen(request, timeout=60) as response:
+        with urllib.request.urlopen(request, timeout=60, context=context) as response:
             return response.status
     except urllib.error.HTTPError as exc:
         if exc.code != 404:
@@ -2075,6 +2087,31 @@ def accepted(item: dict) -> bool:
     )
 
 
+def self_signed(host: str) -> tuple[str, str]:
+    """PEM certificate and private key of a self-signed certificate for a host name."""
+    key = ec.generate_private_key(ec.SECP256R1())
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, host)])
+    now = datetime.datetime.now(datetime.UTC)
+    certificate = (
+        x509.CertificateBuilder()
+        .subject_name(name)
+        .issuer_name(name)
+        .public_key(key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now - datetime.timedelta(minutes=5))
+        .not_valid_after(now + datetime.timedelta(days=1))
+        .add_extension(x509.SubjectAlternativeName([x509.DNSName(host)]), critical=False)
+        .add_extension(x509.BasicConstraints(ca=True, path_length=None), critical=True)
+        .sign(key, hashes.SHA256())
+    )
+    private = key.private_bytes(
+        serialization.Encoding.PEM,
+        serialization.PrivateFormat.PKCS8,
+        serialization.NoEncryption(),
+    )
+    return certificate.public_bytes(serialization.Encoding.PEM).decode(), private.decode()
+
+
 def install_gateway(cluster: Cluster, summary: Summary) -> None:
     """Install the Gateway API CRDs, Istio and a Gateway, and wait for the Gateway."""
     bundles = gateway_crds.install(SCHEMAS)
@@ -2111,6 +2148,15 @@ def install_gateway(cluster: Cluster, summary: Summary) -> None:
         capture=True,
     )
     admin(cluster, "create", "namespace", GATEWAY_NAMESPACE)
+    certificate, key = self_signed(GATEWAY_HOST)
+    secret = {
+        "apiVersion": "v1",
+        "kind": "Secret",
+        "metadata": {"name": GATEWAY_TLS_SECRET, "namespace": GATEWAY_NAMESPACE},
+        "type": "kubernetes.io/tls",
+        "stringData": {"tls.crt": certificate, "tls.key": key},
+    }
+    admin(cluster, "apply", "-f", "-", input=json.dumps(secret))
     gateway = {
         "apiVersion": "gateway.networking.k8s.io/v1",
         "kind": "Gateway",
@@ -2127,7 +2173,14 @@ def install_gateway(cluster: Cluster, summary: Summary) -> None:
                     "port": 80,
                     "protocol": "HTTP",
                     "allowedRoutes": {"namespaces": {"from": "All"}},
-                }
+                },
+                {
+                    "name": "https",
+                    "port": 443,
+                    "protocol": "HTTPS",
+                    "tls": {"mode": "Terminate", "certificateRefs": [{"name": GATEWAY_TLS_SECRET}]},
+                    "allowedRoutes": {"namespaces": {"from": "All"}},
+                },
             ],
         },
     }
@@ -2178,12 +2231,26 @@ def gateway_values(document: dict, mode: str) -> dict:
     return values
 
 
-def probe_gateway(cluster: Cluster, image: str, model: dict, name: str, picker: str) -> dict:
-    """HTTP status of each router route through the Gateway, probed from the fleet's namespace."""
+def probe_gateway(
+    cluster: Cluster, image: str, model: dict, name: str, picker: str, *, tls: bool = False
+) -> dict:
+    """HTTP status of each router route through the Gateway, probed from the fleet's namespace.
+
+    With tls, the probe uses the HTTPS listener and trusts only the Gateway's certificate.
+    """
+    trusted = ""
+    if tls:
+        secret = json.loads(
+            admin(
+                cluster, "get", "secret", GATEWAY_TLS_SECRET, "-n", GATEWAY_NAMESPACE, "-o", "json"
+            )
+        )
+        trusted = base64.b64decode(secret["data"]["tls.crt"]).decode()
+    base = GATEWAY_TLS_URL if tls else GATEWAY_URL
     job = pod_job(
         name,
         image,
-        ["python3", "-I", "-c", GATEWAY_PROBE, GATEWAY_URL, model["served_name"], picker],
+        ["python3", "-I", "-c", GATEWAY_PROBE, base, model["served_name"], picker, trusted],
         {},
     )
     cluster.apply(job)
@@ -2227,6 +2294,10 @@ def gateway_routes(cluster: Cluster, document: dict, model: dict, summary: Summa
     if found != ROUTE_STATUSES:
         raise Failure(f"through the HTTPRoute to HAProxy: {found}, not {ROUTE_STATUSES}")
     summary.passed("gateway-http-route", backend=objects.HAPROXY, statuses=found)
+    found = probe_gateway(cluster, image, model, "gateway-tls-probe", "", tls=True)
+    if found != ROUTE_STATUSES:
+        raise Failure(f"through the Gateway's HTTPS listener: {found}, not {ROUTE_STATUSES}")
+    summary.passed("gateway-tls", listener="https", statuses=found)
 
 
 def gateway_pool(cluster: Cluster, document: dict, model: dict, summary: Summary) -> None:
@@ -2512,8 +2583,12 @@ def fleet_status(cluster: Cluster, fleet: Fleet, inside: str) -> dict:
         "-c",
         "router",
         "--",
-        *("python3", "-I", "-m", "narwhal.deployment.host_http", "fleet"),
-        *("--request", json.dumps(request), *urls),
+        *credential_files.command(
+            [
+                *("python3", "-I", "-m", "narwhal.deployment.host_http", "fleet"),
+                *("--request", json.dumps(request), *urls),
+            ]
+        ),
         check=False,
     )
     for line in output.splitlines():

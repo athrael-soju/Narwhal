@@ -1,22 +1,24 @@
 ---
-description: Run Prometheus and Grafana for a fleet on SSH hosts, on Kubernetes or beside a fleet run by hand, send alerts to Alertmanager and scrape the measurement tools.
+description: Run Prometheus and Grafana for a fleet on SSH hosts, on Kubernetes or beside a manually started fleet, send alerts to Alertmanager and scrape the measurement tools.
 ---
 
 # Setting up monitoring
 
-The monitoring stack is Prometheus and Grafana with the scrape configuration, the alert rules and the dashboard that Narwhal ships. Who starts it depends on the target:
+Narwhal provides a monitoring stack consisting of Prometheus, Grafana, scrape configuration, alert rules and dashboards. The installation procedure depends on the deployment target:
 
-| Fleet | Prometheus and Grafana are started by | Left to you |
+| Fleet | Prometheus and Grafana are started by | Manual configuration |
 | --- | --- | --- |
 | [On SSH hosts](#monitor-a-fleet-on-ssh-hosts) | The `monitoring` stage of `narwhal deploy run` | Reaching the stack and naming an Alertmanager |
 | [On Kubernetes](#monitor-a-fleet-on-kubernetes) | The Helm chart, or the cluster's own Prometheus Operator and Grafana | Reaching the stack, naming an Alertmanager and choosing between the two |
-| [Local, or run by hand](#monitor-a-fleet-that-you-run-by-hand) | You, with `make observe` | Starting the stack and naming its targets |
+| [Local, or manually started](#monitor-a-manually-started-fleet) | You, with `make observe` | Starting the stack and naming its targets |
 
 For the panels, see [Reading the dashboard](dashboard.md). For the alerts, see [Alert rules](../reference/telemetry/alerts.md).
 
 ## Monitor a fleet on SSH hosts
 
-`narwhal deploy run` starts the stack. Its `monitoring` stage starts three containers with Docker Compose on the host of the primary router: Prometheus, Grafana and the Grafana image renderer. Prometheus scrapes both routers of a pair, the engines that the router lists at `/narwhal/targets`, each attestation sidecar and the lease witness of a router pair. It keeps 30 days of samples.
+The `monitoring` stage of `narwhal deploy run` starts Prometheus, Grafana and the Grafana image renderer using Docker Compose on the primary router host. Prometheus scrapes both routers of a pair, the engines that the router lists at `/narwhal/targets`, each attestation sidecar and the lease witness of a router pair. Prometheus retains metrics for 30 days.
+
+Prometheus uses the fleet's control token to authenticate router metrics and target-discovery requests. The stage writes the token to `runs/observability/mounts/prometheus/router-token` in the run's directory on the host, where `mounts` has mode 0700. Prometheus sends it with each router scrape and each read of `/narwhal/targets`. Prometheus sends no token to the engines, the sidecars or the witness.
 
 ### Open Grafana
 
@@ -26,9 +28,9 @@ By default, Prometheus listens on `127.0.0.1:9090` and Grafana on `127.0.0.1:300
 narwhal deploy tunnel --forward 3000:3000 --forward 9090:9090
 ```
 
-Open `http://127.0.0.1:3000/d/narwhal-router/narwhal-orchestrator` for the dashboard. While Grafana listens on a loopback address, it lets every visitor view the dashboards without a login.
+Open `http://127.0.0.1:3000/d/narwhal-router/narwhal-orchestrator` for the dashboard. Anonymous dashboard access is enabled when Grafana is bound to a loopback address.
 
-To listen on other addresses, set `spec.ssh.monitoring.grafanaBindAddress` and `spec.ssh.monitoring.prometheusListenAddress` in the fleet file and run `narwhal deploy run` again. Grafana always listens on port 3000. With a bind address that is not loopback, Grafana asks for a login as `admin`. The password is in `~/Narwhal-deploy/<run_id>/runs/observability/grafana-admin-password` on the primary router host, where `<run_id>` is the run that started the stack. See [SSH target](../reference/configuration/ssh.md).
+To listen on other addresses, set `spec.ssh.monitoring.grafanaBindAddress` and `spec.ssh.monitoring.prometheusListenAddress` in the fleet file and run `narwhal deploy run` again. Grafana always listens on port 3000. Grafana requires administrator authentication when bound to a non-loopback address. The user is `admin`. The password is in `~/Narwhal-deploy/<run_id>/runs/observability/grafana-admin-password` on the primary router host, where `<run_id>` is the run that started the stack. See [SSH target](../reference/configuration/ssh.md).
 
 ### Check the scrape
 
@@ -42,7 +44,7 @@ Each entry of `activeTargets` has its scrape job in `scrapePool` and its state i
 
 ### Send alerts to an Alertmanager
 
-Without an Alertmanager, firing alerts show only on the `/alerts` page of Prometheus and in the dashboard. Narwhal does not run an Alertmanager or route pages.
+Without an Alertmanager, firing alerts show only on the `/alerts` page of Prometheus and in the dashboard. Narwhal does not deploy Alertmanager or configure alert notifications.
 
 Set `spec.ssh.monitoring.alertmanagerUrl` to the URL of your Alertmanager, as `http(s)://HOST:PORT` with an optional path:
 
@@ -57,11 +59,11 @@ Run `narwhal deploy run` again. The changed setting reruns the stages that depen
 
 ### Render the dashboard as an image
 
-Grafana renders a dashboard or a panel to an image through the renderer, at the path `/render/d/narwhal-router/narwhal-orchestrator`. The renderer caps the height of an image at 3,000 px by default, in its `BROWSER_MAX_HEIGHT` setting. At a width of 1,600 px the dashboard is about 3,800 px high, so a render of the whole dashboard stops in the **Deployment** row. Render the lower rows as single panels.
+Grafana renders a dashboard or a panel to an image through the renderer, at the path `/render/d/narwhal-router/narwhal-orchestrator`. The renderer's default maximum image height, set by `BROWSER_MAX_HEIGHT`, is 3,000 pixels. At a width of 1,600 pixels, the complete dashboard is about 3,800 pixels high and exceeds that limit, so a render of the whole dashboard stops in the **Deployment** row. Render the lower rows as single panels.
 
 ## Monitor a fleet on Kubernetes
 
-With its default values, the Helm chart starts Prometheus and Grafana in the namespace of the fleet, as the Services `prometheus` on port 9090 and `grafana` on port 3000. The chart's Grafana runs without the image renderer. To leave both to the cluster's own monitoring instead, see [Use the cluster's Prometheus and Grafana](#use-the-clusters-prometheus-and-grafana).
+With its default values, the Helm chart starts Prometheus and Grafana in the namespace of the fleet, as the Services `prometheus` on port 9090 and `grafana` on port 3000. The Helm chart deploys Grafana without the image renderer. To leave both to the cluster's own monitoring instead, see [Use the cluster's Prometheus and Grafana](#use-the-clusters-prometheus-and-grafana).
 
 ### Open Grafana
 
@@ -71,7 +73,7 @@ Forward the Grafana Service to the workstation:
 kubectl port-forward --address 127.0.0.1 --namespace <namespace> svc/grafana 13000:3000
 ```
 
-Grafana asks for a login unless `monitoring.grafana.anonymous` is set. Without `monitoring.grafana.admin`, the controller creates the Secret `grafana-admin` with the user `admin`. This command prints its password:
+Grafana requires authentication unless `monitoring.grafana.anonymous` is enabled. If `monitoring.grafana.admin` is not configured, the controller creates the `grafana-admin` Secret with the username `admin`. This command prints its password:
 
 ```bash
 kubectl get secret grafana-admin --namespace <namespace> -o jsonpath='{.data.password}' | base64 -d
@@ -87,6 +89,10 @@ curl -fsS http://127.0.0.1:19090/api/v1/targets
 ```
 
 Run `curl` in a second terminal. Each entry of `activeTargets` has its scrape job in `scrapePool` and reads `up` in `health` after a scrape succeeds.
+
+### Give Prometheus the control token
+
+The routers' `/metrics` and `/narwhal/targets` need the control token. The chart's Prometheus mounts it from the Secret in `monitoring.controlTokenSecret`, by default `narwhal-router-token`, key `token`, which the controller generates for a fleet without `spec.controlTokenSecret`. When the fleet specifies its own Secret in `spec.controlTokenSecret`, set `monitoring.controlTokenSecret` to the same name and key. Until the Secret exists, the router and engine targets report HTTP 401.
 
 ### Send alerts to an Alertmanager
 
@@ -109,17 +115,17 @@ helm upgrade --install narwhal oci://ghcr.io/athrael-soju/charts/narwhal --versi
   --set-json 'networkPolicy.monitoring=[{"namespaceSelector":{"matchLabels":{"kubernetes.io/metadata.name":"monitoring"}}}]'
 ```
 
-`networkPolicy.monitoring` admits the cluster's Prometheus to the routers. In Grafana, choose the cluster's Prometheus in the **Data source** variable of the dashboard.
+`networkPolicy.monitoring` admits the cluster's Prometheus to the routers. The `ServiceMonitor` and the `ScrapeConfig` send the control token from the Secret in `monitoring.controlTokenSecret`, which the Prometheus Operator reads in the fleet's namespace. In Grafana, choose the cluster's Prometheus in the **Data source** variable of the dashboard.
 
-While no router serves, the cluster's Prometheus reports the warning `PrometheusSDRefreshFailure` with `no such host` for the engines' `ScrapeConfig`. The warning clears about 10 minutes after HAProxy responds.
+While no router is serving, the cluster's Prometheus reports the warning `PrometheusSDRefreshFailure` with `no such host` for the engines' `ScrapeConfig`. The warning clears about 10 minutes after HAProxy responds.
 
 The fleet's Prometheus scrapes only the fleet. Node GPU health, volume usage and Job outcomes come from the cluster's own monitoring, such as a GPU exporter, the kubelet volume statistics and kube-state-metrics.
 
-For every monitoring value and the objects that it renders, see [Helm chart values](../reference/configuration/helm-values.md).
+For the complete monitoring value reference and the objects that each value renders, see [Helm chart values](../reference/configuration/helm-values.md).
 
-## Monitor a fleet that you run by hand
+## Monitor a manually started fleet
 
-For a router that you started yourself or for a local fleet, you start the stack. `make observe` starts the same stack as a deployment, on the machine where you run it.
+For a manually started router or a local fleet, start the stack yourself. `make observe` starts the same stack as a deployment, on the machine where you run it.
 
 ### Check the host
 
@@ -132,19 +138,20 @@ For a router that you started yourself or for a local fleet, you start the stack
 
 ### Start the stack
 
-`make observe` reads the router from `NARWHAL_ROUTER_URL`. This command starts the stack for the router of a local fleet on its default port:
+`make observe` reads the router from `NARWHAL_ROUTER_URL` and the control token from `NARWHAL_ROUTER_TOKEN`. Prometheus sends the token to the routers' `/metrics` and `/narwhal/targets`, which need it. A local fleet started without `NARWHAL_ROUTER_TOKEN` keeps its token in `router-token` in its run directory. This command starts the stack for the router of a local fleet on its default port:
 
 ```bash
-NARWHAL_ROUTER_URL=http://127.0.0.1:18000 make observe
+NARWHAL_ROUTER_TOKEN=$(cat runs/dev/router-token) \
+  NARWHAL_ROUTER_URL=http://127.0.0.1:18000 make observe
 ```
 
-Without a checkout, run the module that `make observe` runs:
+Without a checkout, run the module that `make observe` runs, with `NARWHAL_ROUTER_TOKEN` set:
 
 ```bash
 python -m narwhal.observability.stack.start.cli --router-url http://127.0.0.1:18000
 ```
 
-The command writes the Prometheus and Grafana files to `runs/observability/mounts` under the current directory, starts the containers and waits up to 60 seconds for the services and then for Prometheus to scrape the targets. It prints `<service> ready at <URL>` with the container ID and the image for Prometheus and for Grafana. It fails with `observability startup failed:` and the cause when another process uses a listener port, when the router target is down or when an engine target is not up.
+The command writes the Prometheus and Grafana files and the token to `runs/observability/mounts` under the current directory, starts the containers and waits up to 60 seconds for the services and then for Prometheus to scrape the targets. It prints `<service> ready at <URL>` with the container ID and the image for Prometheus and for Grafana. It fails with `observability startup failed:` and the cause when `NARWHAL_ROUTER_TOKEN` is unset, when another process uses a listener port, when the router target is down or when an engine target is not up.
 
 ### Check the stack
 
@@ -170,7 +177,7 @@ curl -fsS http://127.0.0.1:3000/api/health
 
 ### Name a router pair and set the other options
 
-For a router pair, name both routers, the load balancer that reaches the active router and the witness. The ports in this command are examples:
+For a router pair, name both routers, the load balancer that forwards to the active router and the witness. The ports in this command are examples:
 
 ```bash
 python -m narwhal.observability.stack.start.cli \
@@ -189,7 +196,7 @@ These variables set the rest:
 | `NARWHAL_PROMETHEUS_LISTEN_ADDRESS` | | The address and port of Prometheus, `127.0.0.1:9090` when unset |
 | `NARWHAL_GRAFANA_BIND_ADDRESS` | | The address of Grafana, `127.0.0.1` when unset |
 
-With a Grafana address that is not loopback, Grafana asks for a login. The user is `admin`, and the password is in `runs/observability/grafana-admin-password` under the directory where the stack started.
+With a non-loopback Grafana address, Grafana requires authentication. The user is `admin`, and the password is in `runs/observability/grafana-admin-password` under the directory where the stack started.
 
 The fleet name can contain lower-case letters, digits, `.`, `_` and `-`. Starting the stack from the same directory with another fleet name removes the containers of the earlier fleet and keeps their volumes.
 

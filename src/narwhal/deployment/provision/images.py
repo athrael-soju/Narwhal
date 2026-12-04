@@ -22,7 +22,16 @@ from ..launch_engine.backend import launcher
 from ..spec import release_manifest
 from ..spec.hosts import HOST_CAUSE, ROUTER_ROLES, SSH, Host
 from ..spec.inputs import node_number
-from ..spec.role_env import HELPER_DIRECTORY, helpers, select_values, write_environment
+from ..spec.role_env import (
+    ATTESTATION_KEY,
+    ATTESTATION_KEY_ENV,
+    ATTESTATION_KEY_PATH,
+    HELPER_DIRECTORY,
+    attestation_key,
+    helpers,
+    select_values,
+    write_environment,
+)
 from .engine_launch import (
     check_hardware,
     expose_colocated_gpus,
@@ -68,7 +77,14 @@ def role_files(host: Host, helper_names: Sequence[str]) -> list[str]:
         files.extend(helper_names)
     if set(ROUTER_ROLES) & set(host.roles):
         files.extend(("fleet.local.json", "profiling-limits.json"))
+    if attested(host):
+        files.append(ATTESTATION_KEY)
     return files
+
+
+def attested(host: Host) -> bool:
+    """Whether a host runs a router or an attestation sidecar, which read the attestation key."""
+    return any(role in ROUTER_ROLES or role.startswith("engine-") for role in host.roles)
 
 
 def target(name: str) -> str:
@@ -79,6 +95,8 @@ def target(name: str) -> str:
         return "runs/deployment/fleet.json"
     if name == "profiling-limits.json":
         return "runs/deployment/profiling-limits.json"
+    if name == ATTESTATION_KEY:
+        return ATTESTATION_KEY_PATH
     if name.endswith(".py"):
         return f"{HELPER_DIRECTORY}/{name}"
     return f"config/{name}"
@@ -121,10 +139,15 @@ def write_roles(hosts: list[Host], env: Mapping[str, str], output: Path, revisio
             "Role environment references a management credential; correct the fleet references"
         )
     limits = profiling_limits(launches, fleet)
+    key = attestation_key(
+        required(env, ROUTER_TOKEN_ENV, "the control token"), env.get(ATTESTATION_KEY_ENV, "")
+    )
     output.mkdir(mode=0o700, parents=True)
     for host in hosts:
         directory = output / host.id
         directory.mkdir(mode=0o700)
+        if attested(host):
+            write_private(directory / ATTESTATION_KEY, key + "\n")
         for role in host.roles:
             write_environment(directory / f".env.{role}", selected[role])
             if role in launches:

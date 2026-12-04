@@ -14,7 +14,7 @@ git switch -c describe-your-change upstream/main
 
 Run all `make` commands from the repository root. `make help` lists them.
 
-`make setup` creates `.venv` if missing and installs the package with its development dependencies, pinned by `constraints-dev.txt`:
+`make setup` creates `.venv` if missing and installs the package with its development dependencies, pinned by `constraints-dev.txt`. Each pin includes the SHA-256 hash of every distribution PyPI publishes for it. `tools/maintenance/install_pinned.py` installs only the resolved pins in pip's hash-checking mode, then installs the package without resolving its dependencies:
 
 ```bash
 make setup
@@ -33,10 +33,11 @@ make docs-setup
 make check
 ```
 
-After any change to `pyproject.toml` or `constraints-dev.txt`, reinstall against the pins with:
+To add or change a pin, write it as a bare `name==version` line, with an environment marker (`; marker`) if it needs one, and regenerate the hashes with `python tools/maintenance/hash_constraints.py`. An install fails when it needs a package that the file does not pin, or a package with no wheel for the interpreter. After any change to `pyproject.toml` or `constraints-dev.txt`, reinstall against the pins with:
 
 ```bash
 make sync
+make docs-setup
 ```
 
 To use an existing virtual environment, set `VENV_PYTHON`. It applies to `make sync`, tests, linting, formatting, and documentation:
@@ -45,7 +46,7 @@ To use an existing virtual environment, set `VENV_PYTHON`. It applies to `make s
 make sync VENV_PYTHON=/path/to/venv/bin/python
 ```
 
-A venv made with `uv venv` has no pip. `make sync` and `make docs-setup` install into it with `uv pip install`, which needs `uv` on `PATH`.
+A venv created with `uv venv` has no pip. In it, `install_pinned.py` runs the same steps with `uv pip`, which needs `uv` on `PATH`.
 
 These targets run the checks:
 
@@ -56,14 +57,15 @@ These targets run the checks:
 | `make types`               | Runs mypy on the `narwhal` package in `src/` and on `tools/`, with the settings in `pyproject.toml`, and fails on untyped function definitions |
 | `make publication`         | Scans the Git index for private files, files that `.gitignore` ignores, and private key material                                               |
 | `make versions`            | Checks that the `pyproject.toml` version has the form `MAJOR.MINOR.PATCH` and equals the `CITATION.cff` version                                |
-| `make boundary`            | Fails when a module in `src/narwhal/` outside `backends/` imports a backend package or names an engine-specific term, or an import breaks a rule of [Source responsibilities](#source-responsibilities) |
+| `make boundary`            | Fails when a module in `src/narwhal/` outside `backends/` imports a backend package or uses an engine-specific term, or an import breaks a rule of [Source responsibilities](#source-responsibilities) |
 | `make links`               | Checks links and HTML targets in unfenced Markdown, heading anchors, and canonical Narwhal URLs                                                |
 | `make docs-build`          | Builds the public site in strict mode and reports navigation, asset, and rendering errors                                                      |
 | `make test`                | Runs the unit suite with the options in `TEST_ARGS`                                                                                            |
 | `make unit`                | Runs the full unit suite on `UNIT_JOBS` workers and fails when branch coverage falls below the floor in `pyproject.toml`                      |
 | `make generate`            | Regenerates the chart files, doc tables and reference layouts from their sources                                                              |
-| `make chart-check`         | Installs the pinned helm and kubeconform into `local/bin`, then lints, renders and validates the chart for each release in `tools/maintenance/chart_check.py` |
+| `make chart-check`         | Installs the pinned helm and kubeconform into `local/bin`, then lints, renders and validates the chart against pinned schemas for each release in `tools/maintenance/chart_check.py`, and fails when a rendered container reads the control token or the engine key into its environment |
 | `make chart-e2e`           | Installs the pinned kind and kubectl too, then runs the chart and the fleet controller on kind and fails over its router pair                   |
+| `make local-e2e`           | Runs a fleet with `narwhal deploy --target local` on CPUs, sends it a request and removes it                                                    |
 
 Stage new files with `git add` before running `make publication`.
 
@@ -83,7 +85,7 @@ make test TEST_ARGS='-k failover -v'
 
 `make unit` and `make check` always run the full unit suite and ignore `TEST_ARGS`, including one set in the environment.
 
-To run the remote CI on a pull request, tick **Run CI** in its description. It runs again on each push while the box stays ticked. You can also start it from GitHub Actions or with `gh workflow run ci.yml --ref <branch>`.
+To run the remote CI on a pull request, tick **Run CI** in its description. It runs again on each push while the box stays ticked. A Dependabot pull request runs it on each push without the box. You can also start it from GitHub Actions or with `gh workflow run ci.yml --ref <branch>`.
 
 On the GitHub-hosted runners, the suite covers:
 
@@ -149,7 +151,7 @@ Run `make chart-check` after a change to any of these:
 - the monitoring files in `src/narwhal/observability/stack`
 - the Kubernetes launch backend
 
-Run `make chart-e2e` by hand after a change to any of these:
+Run `make chart-e2e` manually after a change to any of these:
 
 - the fleet controller
 - the chart's controller, RBAC, admission policy or direct engines
@@ -157,6 +159,8 @@ Run `make chart-e2e` by hand after a change to any of these:
 - the router lease
 
 `make chart-e2e` needs Docker and about 3 GB of memory, so CI does not run it.
+
+`make local-e2e` runs `narwhal deploy --target local` on CPUs: `init` with the default llama.cpp template, `plan`, `run` and `status`, one request through the router, and `down --delete`. It downloads the llama.cpp build and a small model, and fails when a command fails, a live check does not hold or the request returns no token. CI runs it on a pull request that changes `src/narwhal/` outside `gateway/` and the SGLang and TensorRT-LLM backends, `pyproject.toml`, `constraints-dev.txt`, the `Makefile`, `.github/workflows/ci.yml`, `tools/maintenance/install_pinned.py` or the check itself.
 
 To measure the router's per-request bookkeeping cost, run `python tools/measurement/bookkeeping_bench.py`. It prints one JSON line per measurement with the median microseconds per call. `--calls` sets the calls per round (default 20000) and `--rounds` the rounds (default 7).
 
@@ -254,7 +258,7 @@ Paths are relative to `src/narwhal/`. Put each change in the package that implem
 `make boundary` checks these import rules with `tools/maintenance/check_boundary.py`:
 
 - Outside `backends/`, code loads a backend with `narwhal.backends.load` and names no engine-specific term.
-- `profiling/` and `diagnostics/` do not import `runtime/`.
+- `profiling/` and `diagnostics/` import from `runtime/` only `runtime/control_token.py`, in `profiling/probe/drain.py` and `diagnostics/bundle.py`.
 - `runtime/` imports `serving/` at run time only for `Membership`, in `runtime/state.py`. Its other imports from `serving/` are type-only, under `TYPE_CHECKING`.
 - Config models import scheduling definitions from `scheduling/control.py` and serving policy from `serving/policy.py`. Loading either module loads no router construction in `serving/router/` or `serving/app.py`.
 - Loading the stage runner in `deployment/pipeline/runner/`, `deployment/spec/inputs.py`, `deployment/pipeline/commands.py`, the CRD schema in `deployment/spec/fleet_resource/` or the fleet environment in `deployment/spec/fleet_env.py` loads neither the SSH client in `deployment/spec/hosts.py` nor the SSH target in `deployment/ssh/target/`.
@@ -349,10 +353,12 @@ Each module under `src/narwhal/` has a row here or in a table below, at a path r
 | `engines/pod_identity.py` | The live identity of an engine container in a Kubernetes pod |
 | `engines/attestation.py` | Engine identity and attestation documents, their checks and their reads from a sidecar, and the identity read of an engine that publishes no process start |
 | `engines/attestation_server.py` | `narwhal-attest`: the attestation sidecar of one engine |
+| `engines/fence.py` | The lease fence of a sidecar, and the router writes signed with a lease epoch that pass it |
 | `runtime/state.py` | Router state snapshots and signed handoffs |
 | `runtime/control_token.py` | The router's control token and its signatures, with the standard library only |
 | `runtime/lease.py` | Router failover leases, and the file lease of SSH hosts |
-| `runtime/standby.py` | Lease renewal and the standby loop |
+| `runtime/standby.py` | Lease renewal, the standby loop and the router fenced by a sidecar's refusal |
+| `runtime/fencing.py` | The router's lease epoch at the engine sidecars: the fence it raises and its signed role writes |
 | `runtime/control.py` | The lease a router starts with, and its claim or standby at start |
 | `runtime/monitoring.py` | The monitoring, liveness, readmission and control loops |
 | `runtime/release.py` | Peer KV release rounds after an engine drains |
@@ -407,6 +413,7 @@ Each module under `src/narwhal/` has a row here or in a table below, at a path r
 | `observability/stack/artifacts.py` | Monitoring mounts staged in a private deployment directory |
 | `observability/stack/chart_dashboard.py` | The Helm chart's Grafana dashboard |
 | `deployment/remote.py` | Host steps that run in the release's `narwhal-host` image |
+| `deployment/credential_files.py` | Credential files that a container's command loads into its environment, and their Kubernetes volumes |
 | `deployment/host_image.py` | The `narwhal-host` image's entry point, run with `python -m` |
 | `deployment/host_http.py` | The HTTP checks a deploy makes from a host, run with `python -m` |
 | `deployment/balancer.py` | The SSH router pair's load balancer |
@@ -632,7 +639,7 @@ Keep evaluation builders, deployment-specific datasets, experiment configuration
 | `narwhal fleet` action logs               | `fleet/actions.jsonl` in the run directory under `runs/`                                         |
 | Helm values files of a deployment         | The ignored `config/helm/` directory                                                             |
 
-A benchmark point's `summary.shareable.json` is the one evidence file meant for publication. Benchmark evidence lists what it holds. It keeps `narwhal_revision`, `model_id`, `benchmark_client_version`, `engine_version`, `checkpoint_revision` and `gpu_shape` exactly as the plan supplies them, so review those labels for sensitive data before you publish the file.
+A benchmark point's `summary.shareable.json` is the one evidence file meant for publication. Benchmark evidence lists its contents. It keeps `narwhal_revision`, `model_id`, `benchmark_client_version`, `engine_version`, `checkpoint_revision` and `gpu_shape` exactly as the plan supplies them, so review those labels for sensitive data before you publish the file.
 
 Site automation provides the hosts, their credentials and packages, the network configuration, and the staged checkpoint and engine image, as the production boundary lists. The transfer fabric that it configures must pass Qualify the transfer fabric.
 
@@ -717,29 +724,34 @@ python3 tools/maintenance/release.py check --release
 
 The check fails unless the package, citation, manifest and changelog versions agree.
 
-After the release PR merges, the release workflow builds, signs and checks the images, the chart and the release manifest. Then it publishes the reviewed wheel and source archive to GitHub and PyPI, so a failed image build leaves no published version. It publishes only from a public repository whose `NARWHAL_RELEASES_ENABLED` variable is `true`. The `pypi` job runs last, after `attach`, and the `pypi` environment requires a maintainer's approval. Approve it once the images, chart and manifest are public, since the CLI that PyPI ships pulls them.
+After the release PR merges, the release workflow builds, signs and checks the images, the chart and the release manifest. Then it publishes the reviewed wheel and source archive to GitHub and PyPI, so a failed image build leaves no published version. It publishes only from a public repository whose `NARWHAL_RELEASES_ENABLED` variable is `true`. The `pypi` job runs last, after `attach`, and the `pypi` environment requires a maintainer's approval. Approve it once the images, chart and manifest are public, since the CLI that PyPI ships pulls them. `pypi` uploads the files that `sign` attested, and trusted publishing adds PyPI's own attestation for each.
 
 ## Image and chart publishing
 
 Before the `publish` job creates the GitHub release, the same workflow publishes the narwhal and narwhal-host images and the narwhal Helm chart to GitHub's container registry. After it, the workflow attaches the signed release manifest to the GitHub release. Its `image`, `charts`, `manifest`, `sign` and `attach` jobs run only when `inspect` finds a merged release commit:
 
-- `image` builds the `Dockerfile`'s default target and its `host` target at the release commit, and pushes `ghcr.io/athrael-soju/narwhal:<version>` and `ghcr.io/athrael-soju/narwhal-host:<version>`. When GHCR already holds an image at the version, the job keeps it and does not build it again. That image must carry the release commit in its `org.opencontainers.image.revision` label, so a retry with `release_sha` never moves a tag.
-- `charts` writes the release manifest's images with `tools/maintenance/release_artifacts.py`. The images are both narwhal images and the upstream images that `src/narwhal/deployment/spec/release_manifest.py` pins. Each has its digest and, for each platform, its manifest and config digests from the registry. The job packages the narwhal chart at the release version and appVersion, with its CRD and dashboard. It sets every image default to the manifest's image, checks the package, and pushes it to `oci://ghcr.io/athrael-soju/charts`. When GHCR already holds a chart at the version, the job pulls it, checks it against the same images and keeps it.
+- `image` builds the `Dockerfile`'s default target and its `host` target at the release commit, and pushes `ghcr.io/athrael-soju/narwhal:<version>` and `ghcr.io/athrael-soju/narwhal-host:<version>`. When GHCR already has an image at the version, the job keeps it and does not build it again. That image must carry the release commit in its `org.opencontainers.image.revision` label, so a retry with `release_sha` never moves a tag.
+- `charts` writes the release manifest's images with `tools/maintenance/release_artifacts.py`. The images are both narwhal images and the upstream images that `src/narwhal/deployment/spec/release_manifest.py` pins. Each has its digest and, for each platform, its manifest and config digests from the registry. The job packages the narwhal chart at the release version and appVersion, with its CRD and dashboard. It sets every image default to the manifest's image, checks the package, and pushes it to `oci://ghcr.io/athrael-soju/charts`. When GHCR already has a chart at the version, the job pulls it, checks it against the same images and keeps it.
 - `manifest` writes `narwhal-release-manifest.json` with the images' and the chart's digests.
 - `sign` runs these steps:
-    1. It checks each artifact against this run's build with `release_artifacts.py check-pushed`. GHCR's tag at the version must name the digest that `image` or `charts` passed on, and the manifest must name the same digests. When the GitHub release already holds a manifest, its bytes must equal this run's. A retry can find an image, chart or manifest that an earlier attempt pushed. When one differs, the job stops before it signs and names each artifact that differs.
+    1. It checks each artifact against this run's build with `release_artifacts.py check-pushed`. GHCR's tag at the version must name the digest that `image` or `charts` passed on, and the manifest must name the same digests. When the GitHub release already contains a manifest, its bytes must equal this run's. `release.py check-distributions` rejects a wheel or source archive whose bytes differ from the copy on PyPI or the GitHub release. A retry can find an image, chart, manifest or distribution that an earlier attempt published. When one differs, the job stops before it signs and names what differs.
     2. It signs both images and the chart keylessly with cosign, as the workflow's GitHub OIDC identity.
     3. It attaches each image's SPDX SBOM from syft as a signed attestation.
     4. It attests each image's SLSA build provenance.
-    5. It signs the manifest into `narwhal-release-manifest.json.sigstore.json` with `cosign sign-blob`.
-    6. It runs the `cosign verify` and `cosign verify-blob` of Verifying a release.
+    5. It installs the wheel with the `constraints-dev.txt` pins into an empty environment and writes that environment's SPDX SBOM with syft. It attests the wheel's and the source archive's SLSA build provenance and that SBOM with `actions/attest`.
+    6. It signs the manifest into `narwhal-release-manifest.json.sigstore.json` with `cosign sign-blob`.
+    7. It runs the `cosign verify`, `cosign verify-blob` and `gh attestation verify` checks of [Verifying a release](docs/deploy/release.md).
 
   Apart from `pypi`, `sign` is the only job that can request an OIDC token.
-- `attach` uploads the manifest and its bundle to the GitHub release. It skips an asset that is already there. It fails if the release holds a manifest with other bytes, because a fleet pins its SHA-256.
+- `attach` uploads the manifest and its bundle to the GitHub release. It skips an asset that is already there. It fails if the release has a manifest with other bytes, because a fleet pins its SHA-256.
 
-The jobs use no secret. GHCR makes a new package private. On the first publish, while `pypi` waits for approval, set `narwhal`, `narwhal-host` and `charts/narwhal` to public in the package settings. Connect each to this repository if GHCR has not.
+The jobs use no secret. Each job declares its own permissions, limited to what its steps use, and no checkout keeps the token. `release-pr-ci` is the only job that can start a workflow: it dispatches `ci.yml` and `pr-title.yml` on the release PR, since a PR created with `GITHUB_TOKEN` triggers no workflows. GHCR makes a new package private. On the first publish, while `pypi` waits for approval, set `narwhal`, `narwhal-host` and `charts/narwhal` to public in the package settings. Connect each to this repository if GHCR has not.
 
-To bump an upstream image, change its pin in `release_manifest.py`, and the narwhal chart's default in `values.yaml`. For the monitoring images, change the pin in `src/narwhal/observability/stack/start/services.py` and `compose.yml`. The unit suite fails while they differ.
+Every Monday, `.github/workflows/digests.yml` runs `tools/maintenance/refresh_digests.py`. The script updates each image that a tracked file pins by tag and digest to the tag's current digest, in every file that contains the old digest, and keeps the tag. When a digest moved, the workflow force-pushes the change to `automation/image-digests`, opens or updates its pull request to `main`, and runs CI on it. An image pinned by digest alone has no tag to follow: it is updated only when its digest equals the old digest of a tag pin, as `HAPROXY_IMAGE` in `tools/maintenance/chart_e2e.py` equals that of `haproxy:3.4-alpine`. Dependabot proposes the action pins and the Python pins weekly, except `pymdown-extensions`, which has one pin per Python version range: update both manually and regenerate their hashes with `python tools/maintenance/hash_constraints.py`.
+
+`.github/workflows/scorecard.yml` runs [OpenSSF Scorecard](https://github.com/ossf/scorecard) on each push to `main`, on each change to a branch protection rule and every Monday. It publishes the score that the README badge shows and uploads the findings to code scanning. api.scorecard.dev accepts the score only from a workflow that meets the [action's workflow restrictions](https://github.com/ossf/scorecard-action#workflow-restrictions), which `tests/tools/test_workflows.py` checks, so give that workflow no other step, job or permission.
+
+To bump an upstream image to a new tag, change its pin in `release_manifest.py`, and the narwhal chart's default in `values.yaml`. For the monitoring images, change the pin in `src/narwhal/observability/stack/start/services.py` and `compose.yml`. The unit suite fails while they differ.
 
 Before a release that changes the publishing, rehearse it:
 
@@ -767,7 +779,7 @@ Edit the Markdown under `docs/` through a pull request. Add each public page to 
 Some chart files and layouts come from source files. After you change a source, run `make generate`, which regenerates all of them:
 
 - The chart's CRD, templates and dashboard come from `SCHEMA` in `src/narwhal/deployment/spec/fleet_resource/schema.py`, through `tools/maintenance/crd_schema.py`.
-- The reference layouts in `deploy/layouts` are the fleet that `narwhal deploy init` writes for the faked hosts of the SSH quick start. For the Kubernetes quick start, they hold the inputs the controller cannot default, with example values. `tools/maintenance/reference_layouts.py` defines and writes them.
+- The reference layouts in `deploy/layouts` are the fleet that `narwhal deploy init` writes for the faked hosts of the SSH quick start. For the Kubernetes quick start, they contain the inputs the controller cannot default, with example values. `tools/maintenance/reference_layouts.py` defines and writes them.
 
 The unit suite fails while a page, chart or layout differs from its source.
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import time
 
 import pytest
@@ -11,6 +12,7 @@ from narwhal.runtime.lifecycle.join import join_refusal, spec_problem
 from narwhal.runtime.lifecycle.leave import complete_leaves, leave_refusal
 from narwhal.runtime.lifecycle.manager import RECOVERY_RETRY_S
 from narwhal.runtime.lifecycle.records import LifecycleError, ValidationOutcome
+from narwhal.serving.router.membership import Membership
 from narwhal.types import Request
 
 ALL = ["p0", "d0", "d1"]
@@ -67,6 +69,14 @@ def test_a_drained_engine_with_a_recorded_identity_is_ready_to_stop(router):
     assert (view["state"], view["ready_to_stop"], view["accepts_new"]) == ("drained", True, False)
     assert actions(router) == ["drain_started", "process_recorded", "drain_complete"]
     assert manager.held_out() == {"d0": "drained"}
+
+
+def test_a_drained_engine_outside_a_wave_leaves_the_wave_not_ready_to_stop(router):
+    manager = router.lifecycle
+    manager.begin(["d0"], wave=False, deadline_s=30.0)
+    manager.record_old_identity("d0", 1500.0)
+
+    assert manager.view()["wave"] == {"id": "", "active": False, "ready_to_stop": False}
 
 
 def test_a_drain_without_a_process_identity_is_blocked_until_one_is_recorded(router):
@@ -308,6 +318,17 @@ def test_join_refusal_names_why_the_fleet_cannot_take_the_engine(contract_router
     router = contract_router
 
     assert match in join_refusal(router, spec)
+
+
+def test_join_refuses_an_engine_that_names_the_attestation_url_of_a_member(contract_router):
+    url = "http://d0:8010/v1/attestation"
+    first, *rest = contract_router.membership.specs
+    contract_router.membership = Membership.initial(
+        [dataclasses.replace(first, attestation_url=url), *rest]
+    )
+    spec = EngineSpec("d9", "http://d9:8000", attestation_url=url)
+
+    assert "already attests" in join_refusal(contract_router, spec)
 
 
 def test_join_and_leave_need_a_complete_engine_contract(router):

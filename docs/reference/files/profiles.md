@@ -4,18 +4,18 @@ description: Fields of profiles.json, its .samples.json sidecar, first-token-cal
 
 # Profile and calibration files
 
-Four files carry the measurements of a fleet. The router loads the fitted values. The raw samples stay beside them for refitting.
+Four files store the measurements of a fleet: the fitted profiles that the router loads, the raw samples kept for refitting, the first-token calibration and the profiling limits.
 
-| File | Holds | Written by | Read by |
+| File | Contents | Written by | Read by |
 | --- | --- | --- | --- |
 | [`profiles.json`](#profilesjson) | Fitted cost model of each engine | `narwhal-profile` | The router, `narwhal-check`, `narwhal-profile` |
-| [`profiles.samples.json`](#profilessamplesjson) | Raw samples behind each fitted row | `narwhal-profile` | `narwhal-profile --refit-samples`, `--merge` and `--copy-from`, and `narwhal-check` |
+| [`profiles.samples.json`](#profilessamplesjson) | Raw samples used to fit each row | `narwhal-profile` | `narwhal-profile --refit-samples`, `--merge` and `--copy-from`, and `narwhal-check` |
 | [`first-token-calibration.json`](#first-token-calibrationjson) | First-token times of every directed engine pair | `narwhal-check --calibrate-first-token`, the `calibrate` stage | The router, `narwhal-check` |
 | [`profiling-limits.json`](#profiling-limitsjson) | Sequence limit of each engine | The `roles` stage on SSH hosts, the `discover` stage on Kubernetes | `narwhal-profile --limits` |
 
 The router never reads `profiles.samples.json`. Keep it with `profiles.json`: `--refit-samples` fits new prefill coefficients from its samples without a new sweep, and `--merge` and `--copy-from` refuse a store row that has no matching `profile` in it.
 
-For what the router does with them, see [Profiles and cost models](../../concepts/profiles.md).
+For how the router uses them, see [Profiles and cost models](../../concepts/profiles.md).
 
 ## `profiles.json`
 
@@ -42,7 +42,7 @@ A reader rejects any other top-level field, a non-finite number, an unknown row 
 | --- | --- | --- |
 | `iid` | string | Engine ID. |
 | `generation_digest` | string or null | `sha256:` digest that binds the profile to the engine process generation that was measured. |
-| `nominal` | boolean | Written only when `true`: the row has stated figures and was not measured. A nominal row has no `generation_digest`. |
+| `nominal` | boolean | Written only when `true`: the row contains predefined values, not measured ones. A nominal row has no `generation_digest`. |
 | `ttft_a`, `ttft_b`, `ttft_c` | float | Coefficients of the cold prefill time, each zero or greater. |
 | `ttft_block_tokens` | integer | Block size in tokens of the split step. Set together with `ttft_split`. |
 | `ttft_split` | float | Seconds added to the prefill time of a prompt that ends inside a block. |
@@ -111,6 +111,7 @@ Each entry of `engines` has these fields:
 | `prefill_share` | object | `samples` with `slowdown` and `max_share`, or with the `reason` the share was left unfitted. |
 | `cached_prefill` | object | `samples` with the cached fit, or with the `reason` the engine kept a cold fit. |
 | `colocated_load` | object | Neighbour load of a shared-device measurement. |
+| `rejected_measurements` | list of strings | Rejection message of each earlier measurement of the engine in this run. Written when a decode fit was rejected. |
 | `profile` | object | The profile row that the sweep produced. |
 | `error` | string | Error of a failed sweep, in place of `profile`. |
 | `copied_from` | object | Written by `--copy-from`: source `iid`, the source store path `profiles`, its `profiles_sha256` and `kv_capacity_tokens`. |

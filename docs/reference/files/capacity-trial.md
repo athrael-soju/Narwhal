@@ -4,7 +4,7 @@ description: Fields of the narwhal.capacity-trial file and of the workload, requ
 
 # Capacity trial files
 
-A capacity trial offers a synthetic workload to a serving fleet at fixed request rates and compares each rate with latency thresholds. Two programs write its files:
+A capacity trial sends a synthetic workload to a running fleet at fixed request rates and checks each rate against latency and attainment thresholds. Two programs write its files:
 
 | Writer | Files |
 | --- | --- |
@@ -26,27 +26,27 @@ The `trial` stage copies the file to `trial.json` in its attempt directory.
 | --- | --- | --- | :---: | --- |
 | `schema` | yes | string | | `narwhal.capacity-trial`. |
 | `schema_version` | yes | integer | | `1`. |
-| `input_tokens` | yes | integer | | Prompt tokens of each request, at least 1. |
-| `output_tokens` | yes | integer | | Output tokens of each request, at least 1. |
+| `input_tokens` | yes | integer | | Number of input tokens of each request. Minimum 1. |
+| `output_tokens` | yes | integer | | Number of output tokens of each request. Minimum 1. |
 | `seed` | yes | integer | | Seed of the prompts, zero or greater. |
-| `requests` | yes | integer | | Requests offered at each rate, at least 1. |
+| `requests` | yes | integer | | Number of requests offered at each rate. Minimum 1. |
 | `rates_rps` | yes | list of numbers | | Request rates in requests per second, positive and in increasing order. |
 | `ttft_s` | yes | number | | Time to first token limit of a request, in seconds. |
 | `tpot_s` | yes | number | | Time per output token limit of a request, in seconds. |
 | `attainment` | yes | number | | Fraction of the offered requests that must meet both limits, above 0 and at most 1. |
-| `max_inflight` | no | integer | `64` | Requests in flight at once. |
-| `max_lag_s` | no | number | `0.05` | Seconds that a request may start after its scheduled time. |
+| `max_inflight` | no | integer | `64` | Maximum number of concurrent in-flight requests. |
+| `max_lag_s` | no | number | `0.05` | Maximum delay between the scheduled and the actual start of a request, in seconds. |
 | `timeout_s` | no | number | `120.0` | Seconds allowed for each request and for each wait for the router to drain. |
 
 The reader rejects an unknown field.
 
-The stage refuses a trial before it offers load in these cases:
+The stage rejects a trial before it sends any request in these cases:
 
 - `checked.json` of an engine does not show `prefix_caching` as `false`.
 - `input_tokens` or `output_tokens` is outside the profiled range of an engine, or the two together exceed its `decode_max_kv_tokens`. See [Profile and calibration files](profiles.md#profile-row).
 - The profile store of the `fleet-limits` stage has no profiles.
 
-## One rate from the trial file to its output
+## Example of one request rate
 
 The values are those of a test fixture. A trial file with these fields offers two rates:
 
@@ -102,7 +102,7 @@ The stage writes these files to its attempt directory in the [run directory](run
 | --- | --- | --- |
 | `passed` | boolean | Whether every rate, the reconciliation, the series and the KV ring passed. |
 | `rates` | list | One row for each rate that ran. |
-| `series` | list | `series` and `passed` of each Prometheus series check. |
+| `series` | list | `series` and `passed` of each Prometheus series check, one row for each check. A series with several checks has several rows. |
 | `ring` | string or null | `passed` after the KV ring check passed. |
 | `failure` | string | Error that ended the trial. Written on failure. |
 

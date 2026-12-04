@@ -16,13 +16,16 @@ from typing import Any
 from narwhal import __version__
 
 from ...contracts import API_GROUP as GROUP
+from .. import credential_files
 from ..balancer import route_rules
 from ..launch_engine import engine_set
-from ..launch_engine.kubernetes import MODEL_VOLUME_SOURCES
+from ..launch_engine.kubernetes import ATTESTATION_KEY_VOLUME, MODEL_VOLUME_SOURCES
 from ..pipeline import supervision
 from ..spec import router_settings
 from ..spec.fleet_resource.identity import (
     API_VERSION,
+    ATTESTATION_KEY_MOUNT,
+    ATTESTATION_KEY_SECRET,
     CONFIG_SHA256,
     ENGINE_SERVICE,
     HAPROXY_REPLICAS,
@@ -302,7 +305,7 @@ def generated_secret(owner: Owner, name: str, key: str, value: str) -> dict[str,
 
 @dataclass(frozen=True)
 class ApiKey:
-    """Credential read from a Secret key into an environment variable."""
+    """Credential that a Secret key delivers as a file named after its variable."""
 
     env: str
     secret: str
@@ -319,9 +322,21 @@ class ApiKey:
         """Name and key of the Secret."""
         return {"name": self.secret, "key": self.key}
 
-    def variable(self) -> dict[str, Any]:
-        """Container environment variable that reads the Secret key."""
-        return {"name": self.env, "valueFrom": {"secretKeyRef": self.reference()}}
+    def file(self) -> tuple[str, str, str]:
+        """Variable, Secret name and key of the credential file."""
+        return self.env, self.secret, self.key
+
+
+def with_credentials(container: dict[str, Any], keys: Sequence[ApiKey]) -> list[dict[str, Any]]:
+    """Mount the credential files of a container, wrap its command and return their volume."""
+    if not keys:
+        return []
+    container["command"] = [
+        *(engine_set.escape(part) for part in credential_files.PREFIX),
+        *container["command"],
+    ]
+    container.setdefault("volumeMounts", []).append(credential_files.mount())
+    return [credential_files.secret_volume(credential_files.VOLUME, [k.file() for k in keys])]
 
 
 @dataclass(frozen=True)
@@ -618,12 +633,15 @@ def job(fleet: Fleet, gate: GateJob) -> dict[str, Any]:
         model = fleet.model_volume
     env: list[dict[str, Any]] = [{"name": KEEP_ENV, "value": KEEP_MOUNT}]
     env += [{"name": name, "value": engine_set.escape(gate.env[name])} for name in sorted(gate.env)]
-    if fleet.api_key and gate.kind in CREDENTIAL_KINDS:
-        env.append(fleet.api_key.variable())
-    if fleet.control_token and gate.kind in CONTROL_KINDS:
-        env.append(fleet.control_token.variable())
-    if fleet.model_token and gate.kind in MODEL_WRITE_KINDS:
-        env.append(fleet.model_token.variable())
+    keys = [
+        key
+        for key, kinds in (
+            (fleet.api_key, CREDENTIAL_KINDS),
+            (fleet.control_token, CONTROL_KINDS),
+            (fleet.model_token, MODEL_WRITE_KINDS),
+        )
+        if key is not None and gate.kind in kinds
+    ]
     container: dict[str, Any] = {
         "name": GATE,
         "image": gate.image or (fleet.fabric_image if fabric else fleet.narwhal_image),
@@ -663,7 +681,8 @@ def job(fleet: Fleet, gate: GateJob) -> dict[str, Any]:
         mounts.append({"name": MODEL_VOLUME, "mountPath": MODEL_MOUNT, "readOnly": True})
     container["volumeMounts"] = mounts
     volumes: list[dict[str, Any]] = [
-        {"name": STATE_VOLUME, "persistentVolumeClaim": {"claimName": fleet.state_claim}}
+        {"name": STATE_VOLUME, "persistentVolumeClaim": {"claimName": fleet.state_claim}},
+        *with_credentials(container, keys),
     ]
     if gate.inputs:
         volumes.append({"name": INPUT_VOLUME, "configMap": {"name": gate.inputs}})
@@ -1209,12 +1228,10 @@ def routers(fleet: Fleet, settings: Routers) -> list[dict[str, Any]]:
         {"name": "NARWHAL_POD_NAME", "valueFrom": {"fieldRef": {"fieldPath": "metadata.name"}}},
         {"name": "NARWHAL_ROUTERS_DOMAIN", "value": domain},
     ]
-    if fleet.api_key:
-        env.append(fleet.api_key.variable())
     if fleet.control_token is None:
         raise ValueError("the routers need the control token's Secret, spec.controlTokenSecret")
-    env.append(fleet.control_token.variable())
-    container = {
+    keys = [*([fleet.api_key] if fleet.api_key else []), fleet.control_token]
+    container: dict[str, Any] = {
         "name": ROUTER,
         "image": fleet.narwhal_image,
         "command": command,
@@ -1242,8 +1259,10 @@ def routers(fleet: Fleet, settings: Routers) -> list[dict[str, Any]]:
             {"name": ROUTER_VOLUME, "mountPath": ROUTER_HOME},
             {"name": TMP_VOLUME, "mountPath": TMP_MOUNT},
             {"name": DEPLOYMENT_STATUS, "mountPath": DEPLOYMENT_STATUS_MOUNT, "readOnly": True},
+            {"name": ATTESTATION_KEY_VOLUME, "mountPath": ATTESTATION_KEY_MOUNT, "readOnly": True},
         ],
     }
+    credentials = with_credentials(container, keys)
     token = {
         "name": API_VOLUME,
         "projected": {
@@ -1300,6 +1319,7 @@ def routers(fleet: Fleet, settings: Routers) -> list[dict[str, Any]]:
                 "emptyDir": {"sizeLimit": settings.unpacked_limit()},
             },
             token,
+            *credentials,
             *([own] if (own := settings.volume()) else []),
             {"name": TMP_VOLUME, "emptyDir": {"sizeLimit": TMP_LIMIT}},
             {
@@ -1308,6 +1328,14 @@ def routers(fleet: Fleet, settings: Routers) -> list[dict[str, Any]]:
                     "name": DEPLOYMENT_STATUS,
                     "optional": True,
                     "defaultMode": 0o444,
+                },
+            },
+            {
+                "name": ATTESTATION_KEY_VOLUME,
+                "secret": {
+                    "secretName": ATTESTATION_KEY_SECRET["name"],
+                    "items": [{"key": ATTESTATION_KEY_SECRET["key"], "path": "key"}],
+                    "defaultMode": 0o440,
                 },
             },
         ],

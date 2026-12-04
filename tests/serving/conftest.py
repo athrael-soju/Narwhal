@@ -301,13 +301,15 @@ async def connect(
     """Make an HTTP client of a router application, closed after the test."""
     async with contextlib.AsyncExitStack() as stack:
 
-        async def connect(app: FastAPI | None = None) -> httpx.AsyncClient:
+        async def connect(app: FastAPI | None = None, *, token: bool = True) -> httpx.AsyncClient:
             app = app or build()
             stack.push_async_callback(app.state.router.engines.aclose)
             stack.callback(app.state.router.journal.close)
             transport = httpx.ASGITransport(app=app)
             return await stack.enter_async_context(
-                httpx.AsyncClient(transport=transport, base_url="http://router")
+                httpx.AsyncClient(
+                    transport=transport, base_url="http://router", headers=AUTH if token else None
+                )
             )
 
         yield connect
@@ -328,8 +330,14 @@ def router(app: FastAPI) -> Any:
 
 @pytest.fixture
 async def client(connect: Callable[..., Any], app: FastAPI) -> httpx.AsyncClient:
-    """HTTP client of the default application."""
+    """HTTP client of the default application that sends the control token."""
     return await connect(app)
+
+
+@pytest.fixture
+async def anonymous(connect: Callable[..., Any], app: FastAPI) -> httpx.AsyncClient:
+    """HTTP client of the default application without the control token."""
+    return await connect(app, token=False)
 
 
 @pytest.fixture

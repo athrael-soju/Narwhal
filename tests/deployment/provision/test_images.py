@@ -22,9 +22,11 @@ from narwhal.deployment.provision.images import (
 from narwhal.deployment.spec import release_manifest
 from narwhal.deployment.spec.hosts import Host
 from narwhal.deployment.spec.release_manifest import Image, Manifest, Platform
+from narwhal.deployment.spec.role_env import attestation_key
 
 ROUTER = Host("node-1", "SSH_A", None, ("engine-1", "router", "load-balancer"))
 ENGINE = Host("node-2", "SSH_B", None, ("engine-2",))
+WITNESS = Host("node-3", "SSH_C", None, ("witness",))
 
 
 def image(reference, digit):
@@ -57,12 +59,29 @@ def test_role_files_give_engine_hosts_helpers_and_router_hosts_the_fleet():
         ".env.engine-2",
         "engine-launch.engine-2.json",
         "probe.py",
+        "attestation.key",
     ]
     assert set(role_files(ROUTER, [])) >= {
         ".env.router",
         "fleet.local.json",
         "profiling-limits.json",
+        "attestation.key",
     }
+    assert "attestation.key" not in role_files(WITNESS, [])
+
+
+def test_the_attestation_key_derives_from_the_control_token_without_revealing_it():
+    token = "ab" * 32
+
+    key = attestation_key(token)
+
+    assert key == attestation_key(token)
+    assert key not in (token, attestation_key("cd" * 32))
+    assert len(key) == 64
+
+
+def test_a_fleet_with_its_own_attestation_key_signs_with_it():
+    assert attestation_key("ab" * 32, "ef" * 32) == "ef" * 32
 
 
 @pytest.mark.parametrize(
@@ -73,6 +92,7 @@ def test_role_files_give_engine_hosts_helpers_and_router_hosts_the_fleet():
         ("profiling-limits.json", "runs/deployment/profiling-limits.json"),
         ("probe.py", "runs/deployment-tools/probe.py"),
         ("engine-launch.engine-1.json", "config/engine-launch.engine-1.json"),
+        ("attestation.key", "runs/deployment/attestation.key"),
     ],
 )
 def test_target_places_each_role_file_in_the_deployment_directory(name, path):

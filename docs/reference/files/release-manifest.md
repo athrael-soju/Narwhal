@@ -37,7 +37,7 @@ Trust in an image starts at the manifest file and ends at the image on a host. T
 | --- | --- | --- |
 | SHA-256 of the manifest file | `spec.release.manifestSha256` of the fleet | `plan`, `run` and the controller. See [Checks](#checks). |
 | The manifest file | Its Sigstore bundle | `cosign verify-blob`. See [Signature](#signature). |
-| `reference` | The signature of the image in the registry | `cosign verify`, by hand. See [Verify the images and the chart](../../deploy/release.md#verify-the-images-and-the-chart). |
+| `reference` | The signature of the image in the registry | `cosign verify`, run manually. See [Verify the images and the chart](../../deploy/release.md#verify-the-images-and-the-chart). |
 | `digest`, or `image_id` of the host's platform | ID of the pulled image on each host, from `docker image inspect` | The `images` stage on SSH hosts. |
 
 The first two rows establish that the manifest is the one the release published. The last two tie one image to that manifest.

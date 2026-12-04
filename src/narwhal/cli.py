@@ -167,7 +167,7 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="URL",
         help="URL of the primary router that this router shadows as a standby. The standby "
         "reports not ready while it follows the handoff of the primary. It attempts a takeover "
-        "once the primary stops answering and the lease expires",
+        "once the primary stops responding and the lease expires",
     )
     ap.add_argument(
         "--first-start-primary",

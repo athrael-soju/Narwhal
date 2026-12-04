@@ -14,6 +14,7 @@ EFFECTIVE_CONFIG = "effective_config"
 PROFILES = "profiles"
 HANDOFF = "handoff"
 LEASE = "lease"
+LEASE_FENCE = "lease_fence"
 WITNESS = "witness"
 LIFECYCLE = "lifecycle"
 JOURNAL = "journal"
@@ -49,15 +50,18 @@ CONTRACTS: dict[str, Contract] = {
     FLEET: Contract("narwhal.fleet", 2),
     EFFECTIVE_CONFIG: Contract("narwhal.effective-config", 2),
     PROFILES: Contract("narwhal.profiles"),
-    HANDOFF: Contract("narwhal.handoff", 2),
+    # Version 2, signed over no nonce, is what a router pair of mixed releases exchanges while it
+    # upgrades one router at a time. The next major release drops it.
+    HANDOFF: Contract("narwhal.handoff", 3, older=(2,)),
     LEASE: Contract("narwhal.router-lease"),
+    LEASE_FENCE: Contract("narwhal.lease-fence"),
     WITNESS: Contract("narwhal.witness-lease"),
     LIFECYCLE: Contract("narwhal.lifecycle"),
     MEMBERSHIP: Contract("narwhal.membership"),
     JOURNAL: Contract("narwhal.journal"),
     STATE: Contract("narwhal.state"),
     METRICS: Contract("narwhal.metrics", 4),
-    ATTESTATION: Contract("narwhal.attestation"),
+    ATTESTATION: Contract("narwhal.attestation", 2, (1,)),
     CLI: Contract("narwhal.contract-manifest"),
     COMMAND_RESULT: Contract("narwhal.command-result"),
     DIAGNOSTIC_BUNDLE: Contract("narwhal.diagnostic-bundle"),

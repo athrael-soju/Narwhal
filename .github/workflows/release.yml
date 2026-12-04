@@ -49,6 +49,8 @@ jobs:
     if: needs.inspect.outputs.release == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -58,10 +60,10 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12'
-      - run: pip install -e '.[dev]' -c constraints-dev.txt
+      - run: python tools/maintenance/install_pinned.py --project . --extras dev,docs --editable
       - run: make check VENV_PYTHON=python
       - run: python tools/maintenance/release.py check --release
-      - run: python -m build
+      - run: python -m build --no-isolation
       - run: twine check dist/*
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -73,6 +75,7 @@ jobs:
     needs: [inspect, build]
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions: {}
     strategy:
       matrix:
         python: ['3.11', '3.12', '3.13', '3.14', '3.15']
@@ -88,6 +91,7 @@ jobs:
         env:
           EXPECTED_VERSION: ${{ needs.inspect.outputs.version }}
         run: |
+          # Install without constraints to test the dependency resolution a user of the wheel gets.
           python -m pip install dist/*.whl
           python -c 'import importlib.metadata, os, narwhal; assert importlib.metadata.version("narwhal-inference") == os.environ["EXPECTED_VERSION"]'
           python - <<'PY'
@@ -104,7 +108,8 @@ jobs:
           print(f"Passed --help for {len(entries)} installed commands")
           PY
 
-  # Runs last: neither PyPI nor a published release takes a version twice.
+  # Publish only after every other release job has succeeded. A published release or PyPI version
+  # cannot be overwritten.
   publish:
     needs: [inspect, build, smoke, image, charts, manifest, sign]
     runs-on: ubuntu-latest
@@ -235,7 +240,7 @@ jobs:
           python-version: '3.12'
       # Needs the installed package: the release tool reads engine images from its registered backends.
       - name: Install the package
-        run: pip install . -c constraints-dev.txt
+        run: python tools/maintenance/install_pinned.py --project .
       - name: Install the pinned helm
         run: |
           python3 tools/maintenance/chart_tools.py "$RUNNER_TEMP/tools"
@@ -317,7 +322,7 @@ jobs:
           python-version: '3.12'
       # Needs the installed package: the release tool reads engine images from its registered backends.
       - name: Install the package
-        run: pip install . -c constraints-dev.txt
+        run: python tools/maintenance/install_pinned.py --project .
       - name: Write the release manifest
         env:
           GH_TOKEN: ${{ github.token }}
@@ -355,6 +360,7 @@ jobs:
       NARWHAL_CHART_DIGEST: ${{ needs.charts.outputs.narwhal }}
       CERTIFICATE_IDENTITY_REGEXP: '^https://github\.com/athrael-soju/Narwhal/\.github/workflows/release\.yml@refs/heads/main$'
       CERTIFICATE_OIDC_ISSUER: https://token.actions.githubusercontent.com
+      DISTRIBUTION_SBOM_TYPE: https://spdx.dev/Document/v2.3
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -364,6 +370,13 @@ jobs:
         with:
           name: release-manifest
           path: ${{ runner.temp }}/manifest
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-distributions
+          path: dist
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
       - name: Install the pinned cosign and syft
         run: |
           python3 tools/maintenance/chart_tools.py --release "$RUNNER_TEMP/tools"
@@ -393,6 +406,7 @@ jobs:
             --manifest "$RUNNER_TEMP/manifest/narwhal-release-manifest.json" \
             --image "narwhal=$IMAGE@$DIGEST" --image "narwhal-host=$HOST_IMAGE@$HOST_DIGEST" \
             --chart "narwhal=$CHARTS/narwhal@$NARWHAL_CHART_DIGEST" "${held[@]}"
+          python3 tools/maintenance/release.py check-distributions --dist dist
       - name: Write each image's SBOM
         env:
           SYFT_CHECK_FOR_APP_UPDATE: 'false'
@@ -401,6 +415,18 @@ jobs:
           syft scan "registry:$IMAGE@$DIGEST" --quiet --output "spdx-json=$RUNNER_TEMP/sbom.spdx.json"
           syft scan "registry:$HOST_IMAGE@$HOST_DIGEST" --quiet \
             --output "spdx-json=$RUNNER_TEMP/host-sbom.spdx.json"
+      # The SBOM lists the wheel installed with the constraints-dev.txt pins on CPython 3.12.
+      - name: Write the distributions' SBOM
+        env:
+          SYFT_CHECK_FOR_APP_UPDATE: 'false'
+        run: |
+          set -euo pipefail
+          python -m venv "$RUNNER_TEMP/installed"
+          python tools/maintenance/install_pinned.py --python "$RUNNER_TEMP/installed/bin/python" dist/*.whl
+          "$RUNNER_TEMP/installed/bin/python" -m pip uninstall --yes pip
+          syft scan "dir:$RUNNER_TEMP/installed" --quiet \
+            --source-name narwhal-inference --source-version "$VERSION" \
+            --output "spdx-json@2.3=$RUNNER_TEMP/distributions-sbom.spdx.json"
       - name: Sign both images, the chart and the manifest, and attach the SBOMs
         run: |
           set -euo pipefail
@@ -426,7 +452,18 @@ jobs:
           subject-name: ghcr.io/athrael-soju/narwhal-host
           subject-digest: ${{ needs.image.outputs.host-digest }}
           push-to-registry: true
+      - name: Attest the distributions' build provenance
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: dist/*
+      - name: Attest the distributions' SBOM
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: dist/*
+          sbom-path: ${{ runner.temp }}/distributions-sbom.spdx.json
       - name: Verify each signature as the deployment page does
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           for reference in "$IMAGE@$DIGEST" "$HOST_IMAGE@$HOST_DIGEST" \
@@ -444,6 +481,13 @@ jobs:
             --bundle "$RUNNER_TEMP/manifest/narwhal-release-manifest.json.sigstore.json" \
             --certificate-identity-regexp "$CERTIFICATE_IDENTITY_REGEXP" \
             --certificate-oidc-issuer "$CERTIFICATE_OIDC_ISSUER"
+          for file in dist/*; do
+            gh attestation verify "$file" --repo "$GITHUB_REPOSITORY" \
+              --cert-identity-regex "$CERTIFICATE_IDENTITY_REGEXP" > /dev/null
+            gh attestation verify "$file" --repo "$GITHUB_REPOSITORY" \
+              --cert-identity-regex "$CERTIFICATE_IDENTITY_REGEXP" \
+              --predicate-type "$DISTRIBUTION_SBOM_TYPE" > /dev/null
+          done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-manifest-bundle
@@ -509,14 +553,13 @@ jobs:
       contents: write
       pull-requests: write
       issues: write
-      actions: write
+    outputs:
+      published: ${{ steps.first_release.outputs.published }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: main
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: '3.12'
+          persist-credentials: false
       - id: first_release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -532,14 +575,25 @@ jobs:
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
           skip-github-release: true
+
+  # A workflow that GITHUB_TOKEN dispatches is the only way CI runs on a PR that the token opened.
+  release-pr-ci:
+    needs: release-pr
+    if: >-
+      always() && needs.release-pr.result == 'success' &&
+      needs.release-pr.outputs.published == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+      pull-requests: read
+    steps:
       - name: Dispatch CI on the release PR
-        if: steps.first_release.outputs.published == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           branch=release-please--branches--main
           number=$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$branch" --base main --state open --json number --jq '.[0].number // empty')
           if [ -z "$number" ]; then exit 0; fi
-          # Dispatch CI explicitly for the bot-created release PR.
           gh workflow run ci.yml --repo "$GITHUB_REPOSITORY" --ref "$branch"
           gh workflow run pr-title.yml --repo "$GITHUB_REPOSITORY" --ref "$branch" -f pr_number="$number"

@@ -91,7 +91,7 @@ The monitoring loop runs one pass every `controller.monitor_interval_s`. Only th
 
 A second loop refreshes the prefix cache views of the engines at the same interval, as the `residency` stage. Between passes, a request that is projected to miss its time to first token wakes the loop for an early role evaluation. With `controller.reactive.decode_recovery` set, a refusal for decode slot wait does the same.
 
-A stage that raises an error counts as a failed pass. After `controller.monitor_failure_limit` failed passes in a row, the router reports monitoring as degraded and stops placing new prefill work. `/ready` then returns HTTP 503 with a reason that starts with `monitoring degraded`. The first pass with no failure clears the state.
+A stage that raises an error counts as a failed pass. After `controller.monitor_failure_limit` consecutive failed passes, the router reports monitoring as degraded and stops placing new prefill work. `/ready` then returns HTTP 503 with a reason that starts with `monitoring degraded`. The first pass with no failure clears the state.
 
 ## What the operator observes
 

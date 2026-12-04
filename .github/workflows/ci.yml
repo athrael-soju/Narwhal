@@ -1,18 +1,19 @@
 name: ci
 on:
   workflow_dispatch: {}
-  # A pull request runs the suite only while its description ticks "Run CI".
+  # CI runs for a pull request while "Run CI" is checked in its description. For a Dependabot pull
+  # request, CI runs when it is opened, reopened or pushed to.
   pull_request:
     types: [opened, edited, synchronize, reopened]
 concurrency:
-  # A run that skips the suite must not share the suite's group, or it cancels the running suite.
-  group: ${{ (github.event_name != 'pull_request' || (contains(github.event.pull_request.body, '- [x] Run CI') && (github.event.action != 'edited' || (github.event.changes.body != null && !contains(github.event.changes.body.from, '- [x] Run CI'))))) && format('ci-{0}', github.ref) || format('ci-skip-{0}', github.run_id) }}
+  # Skipped runs use a separate concurrency group so that they do not cancel an active CI run.
+  group: ${{ (github.event_name != 'pull_request' || (github.event.pull_request.user.login == 'dependabot[bot]' && github.event.action != 'edited') || (contains(github.event.pull_request.body, '- [x] Run CI') && (github.event.action != 'edited' || (github.event.changes.body != null && !contains(github.event.changes.body.from, '- [x] Run CI'))))) && format('ci-{0}', github.ref) || format('ci-skip-{0}', github.run_id) }}
   cancel-in-progress: true
 permissions:
   contents: read
 jobs:
   checks:
-    if: ${{ (github.event_name != 'pull_request' || (contains(github.event.pull_request.body, '- [x] Run CI') && (github.event.action != 'edited' || (github.event.changes.body != null && !contains(github.event.changes.body.from, '- [x] Run CI'))))) }}
+    if: ${{ (github.event_name != 'pull_request' || (github.event.pull_request.user.login == 'dependabot[bot]' && github.event.action != 'edited') || (contains(github.event.pull_request.body, '- [x] Run CI') && (github.event.action != 'edited' || (github.event.changes.body != null && !contains(github.event.changes.body.from, '- [x] Run CI'))))) }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -24,7 +25,7 @@ jobs:
         with:
           python-version: '3.12'
           cache: pip
-      - run: pip install -e '.[dev,docs]' -c constraints-dev.txt
+      - run: python tools/maintenance/install_pinned.py --project . --extras dev,docs --editable
       - name: Pull the pinned Prometheus image for the State query tests
         run: |
           docker pull "$(sed -n 's/^ *image: *\(prom\/prometheus:.*\)$/\1/p' src/narwhal/observability/stack/compose.yml)"
@@ -34,7 +35,7 @@ jobs:
         run: python tools/maintenance/release.py check --release
 
   unit:
-    if: ${{ (github.event_name != 'pull_request' || (contains(github.event.pull_request.body, '- [x] Run CI') && (github.event.action != 'edited' || (github.event.changes.body != null && !contains(github.event.changes.body.from, '- [x] Run CI'))))) }}
+    if: ${{ (github.event_name != 'pull_request' || (github.event.pull_request.user.login == 'dependabot[bot]' && github.event.action != 'edited') || (contains(github.event.pull_request.body, '- [x] Run CI') && (github.event.action != 'edited' || (github.event.changes.body != null && !contains(github.event.changes.body.from, '- [x] Run CI'))))) }}
     runs-on: ubuntu-latest
     timeout-minutes: 8
     strategy:
@@ -49,11 +50,11 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
           cache: pip
-      - run: pip install -e '.[dev]' -c constraints-dev.txt
+      - run: python tools/maintenance/install_pinned.py --project . --extras dev --editable
       - run: make unit VENV_PYTHON=python
 
   package:
-    if: ${{ (github.event_name != 'pull_request' || (contains(github.event.pull_request.body, '- [x] Run CI') && (github.event.action != 'edited' || (github.event.changes.body != null && !contains(github.event.changes.body.from, '- [x] Run CI'))))) }}
+    if: ${{ (github.event_name != 'pull_request' || (github.event.pull_request.user.login == 'dependabot[bot]' && github.event.action != 'edited') || (contains(github.event.pull_request.body, '- [x] Run CI') && (github.event.action != 'edited' || (github.event.changes.body != null && !contains(github.event.changes.body.from, '- [x] Run CI'))))) }}
     runs-on: ubuntu-latest
     timeout-minutes: 12
     strategy:
@@ -66,12 +67,13 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ matrix.python }}
-      - run: python -m pip install build twine
-      - run: python -m build
+      - run: python tools/maintenance/install_pinned.py build twine setuptools
+      - run: python -m build --no-isolation
       - run: twine check dist/*
       - name: Smoke-test the installed wheel outside the checkout
         run: |
           export EXPECTED_VERSION="$(python -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')"
+          # Install without constraints to test the dependency resolution a user of the wheel gets.
           python -m pip install dist/*.whl
           source_root="$PWD"
           cd "$(mktemp -d)"
@@ -88,12 +90,12 @@ jobs:
           git init -q
           git add -A
           git -c user.name='Narwhal CI' -c user.email='ci@narwhal.invalid' commit -qm 'test: stage source archive for deployment bundle checks'
-          python -m pip install '.[dev,docs]' -c constraints-dev.txt
+          python tools/maintenance/install_pinned.py --project . --extras dev,docs
           make docs-build VENV_PYTHON=python
           make unit VENV_PYTHON=python
 
   image:
-    if: ${{ (github.event_name != 'pull_request' || (contains(github.event.pull_request.body, '- [x] Run CI') && (github.event.action != 'edited' || (github.event.changes.body != null && !contains(github.event.changes.body.from, '- [x] Run CI'))))) }}
+    if: ${{ (github.event_name != 'pull_request' || (github.event.pull_request.user.login == 'dependabot[bot]' && github.event.action != 'edited') || (contains(github.event.pull_request.body, '- [x] Run CI') && (github.event.action != 'edited' || (github.event.changes.body != null && !contains(github.event.changes.body.from, '- [x] Run CI'))))) }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -107,16 +109,55 @@ jobs:
             docker build --target "$target" --tag "narwhal-ci-$target" .
           done
 
+  local-e2e:
+    if: ${{ (github.event_name != 'pull_request' || (github.event.pull_request.user.login == 'dependabot[bot]' && github.event.action != 'edited') || (contains(github.event.pull_request.body, '- [x] Run CI') && (github.event.action != 'edited' || (github.event.changes.body != null && !contains(github.event.changes.body.from, '- [x] Run CI'))))) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Find whether the change reaches the local fleet
+        id: changes
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          if [ -z "$BASE" ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          changed=$(git diff --name-only --no-renames "$BASE"...HEAD)
+          reached=$(printf '%s\n' "$changed" \
+            | grep -E '^(src/narwhal/|pyproject\.toml$|constraints-dev\.txt$|Makefile$|\.github/workflows/ci\.yml$|tools/maintenance/(local_e2e|install_pinned)\.py$)' \
+            | grep -v -E '^src/narwhal/(gateway|backends/(sglang|trtllm))/' || true)
+          if [ -n "$reached" ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        if: steps.changes.outputs.run == 'true'
+        with:
+          python-version: '3.12'
+          cache: pip
+      - if: steps.changes.outputs.run == 'true'
+        run: python tools/maintenance/install_pinned.py --project . --extras dev --editable
+      - if: steps.changes.outputs.run == 'true'
+        run: make local-e2e VENV_PYTHON=python
+
   gates:
-    if: ${{ always() && (github.event_name != 'pull_request' || (contains(github.event.pull_request.body, '- [x] Run CI') && (github.event.action != 'edited' || (github.event.changes.body != null && !contains(github.event.changes.body.from, '- [x] Run CI'))))) }}
-    needs: [checks, unit, package, image]
+    if: ${{ always() && (github.event_name != 'pull_request' || (github.event.pull_request.user.login == 'dependabot[bot]' && github.event.action != 'edited') || (contains(github.event.pull_request.body, '- [x] Run CI') && (github.event.action != 'edited' || (github.event.changes.body != null && !contains(github.event.changes.body.from, '- [x] Run CI'))))) }}
+    needs: [checks, unit, package, image, local-e2e]
     runs-on: ubuntu-latest
     timeout-minutes: 1
     steps:
-      - name: Require source, version-matrix, package and image checks
+      - name: Require source, version-matrix, package, image and local end-to-end checks
         env:
           CHECKS_RESULT: ${{ needs.checks.result }}
           UNIT_RESULT: ${{ needs.unit.result }}
           PACKAGE_RESULT: ${{ needs.package.result }}
           IMAGE_RESULT: ${{ needs.image.result }}
-        run: test "$CHECKS_RESULT" = success && test "$UNIT_RESULT" = success && test "$PACKAGE_RESULT" = success && test "$IMAGE_RESULT" = success
+          LOCAL_E2E_RESULT: ${{ needs.local-e2e.result }}
+        run: test "$CHECKS_RESULT" = success && test "$UNIT_RESULT" = success && test "$PACKAGE_RESULT" = success && test "$IMAGE_RESULT" = success && test "$LOCAL_E2E_RESULT" = success

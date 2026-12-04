@@ -1,12 +1,12 @@
 ---
-description: Check the signatures of a release's manifest, images and chart, pin the manifest in a fleet, and deploy images that you build.
+description: Check the signatures and attestations of a release's manifest, images, chart and distributions, pin the manifest in a fleet, and deploy custom images.
 ---
 
 # Verifying a release
 
-Before a deployment, verify the release manifest against its signature bundle, then verify the images and the chart by their digests in the manifest. The SHA-256 of the verified manifest is the value that the fleet file pins. To deploy images that you build yourself, see [Deploy images that you build](#deploy-images-that-you-build).
+Before a deployment, verify the release manifest against its signature bundle, then verify the images and the chart by their digests in the manifest. The SHA-256 of the verified manifest is the value that the fleet file pins. To deploy images that you build yourself, see [Deploy custom images](#deploy-custom-images).
 
-For the fields of the manifest, see [Release manifest](../reference/files/release-manifest.md). For the options named here, see [`narwhal deploy`](../reference/cli/deploy.md). To move a serving fleet to a new release, see [Upgrading a fleet](../operate/upgrade.md).
+For the fields of the manifest, see [Release manifest](../reference/files/release-manifest.md). For the options named here, see [`narwhal deploy`](../reference/cli/deploy.md). To move a running fleet to a new release, see [Upgrading a fleet](../operate/upgrade.md).
 
 ## Prerequisites
 
@@ -14,9 +14,9 @@ For the fields of the manifest, see [Release manifest](../reference/files/releas
 - Install `cosign` on the workstation. On SSH hosts, `narwhal deploy` calls `cosign verify-blob` and stops when `cosign` is not on `PATH`.
 - Install the GitHub CLI `gh` to download the release files and to check build provenance.
 
-## What a release publishes
+## Release artifacts
 
-Each release attaches two files to its GitHub release: the manifest `narwhal-release-manifest.json` and its signature bundle `narwhal-release-manifest.json.sigstore.json`. The manifest lists every image of the release by digest:
+Each GitHub release includes the Python wheel, the source distribution, the release manifest `narwhal-release-manifest.json` and the manifest signature bundle `narwhal-release-manifest.json.sigstore.json`. The manifest lists every image of the release by digest:
 
 | Entry | Image |
 | --- | --- |
@@ -26,9 +26,9 @@ Each release attaches two files to its GitHub release: the manifest `narwhal-rel
 | `engines.<backend>` | The tested engine image of each backend that has one |
 | `charts.narwhal` | The Helm chart, `oci://ghcr.io/athrael-soju/charts/narwhal` at the release's version |
 
-The release workflow signs the two Narwhal images, the chart and the manifest with keyless `cosign`, and attaches an SPDX SBOM and a build provenance attestation to each Narwhal image.
+The release workflow signs the two Narwhal images, the chart and the manifest with keyless `cosign`, and attaches an SPDX SBOM and a build provenance attestation to each Narwhal image. It also publishes build provenance and SPDX SBOM attestations for both Python distributions, which it uploads to the GitHub release and to PyPI.
 
-## Verify the release by hand
+## Verify the release manually
 
 ### Download the manifest and its bundle
 
@@ -51,13 +51,13 @@ cosign verify-blob narwhal-release-manifest.json \
 
 `narwhal deploy` runs this same check on SSH hosts. `cosign` reads the trusted root of Sigstore over HTTPS.
 
-Once the check passes, print the SHA-256 of the manifest:
+After the verification succeeds, print the SHA-256 of the manifest:
 
 ```bash
 sha256sum narwhal-release-manifest.json
 ```
 
-A fleet pins the release with this digest and the release's version. `plan`, `run` and the Kubernetes controller compare both with the manifest that they read:
+Set `spec.release.version` and `spec.release.manifestSha256` to the verified release version and manifest digest. The deployment commands and the Kubernetes controller validate both values against the release manifest:
 
 ```yaml
 spec:
@@ -88,11 +88,32 @@ cosign verify-attestation --type spdxjson ghcr.io/athrael-soju/narwhal@sha256:<d
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
 
-`gh attestation verify` checks the build provenance of a Narwhal image:
+`gh attestation verify` checks the build provenance of a Narwhal image against the identity of the release workflow:
 
 ```bash
-gh attestation verify oci://ghcr.io/athrael-soju/narwhal@sha256:<digest> --repo athrael-soju/Narwhal
+gh attestation verify oci://ghcr.io/athrael-soju/narwhal@sha256:<digest> --repo athrael-soju/Narwhal \
+  --cert-identity-regex '^https://github\.com/athrael-soju/Narwhal/\.github/workflows/release\.yml@refs/heads/main$'
 ```
+
+### Verify the wheel and the source archive
+
+The wheel and the source archive each carry SLSA build provenance and an SPDX SBOM. The SBOM lists the packages that the wheel installs with the `constraints-dev.txt` pins on CPython 3.12, so a fresh `pip install` can resolve other versions. Download both files from the GitHub release:
+
+```bash
+gh release download v<version> --repo athrael-soju/Narwhal --pattern 'narwhal_inference-*'
+```
+
+Check the build provenance and the SBOM of the wheel:
+
+```bash
+gh attestation verify narwhal_inference-<version>-py3-none-any.whl --repo athrael-soju/Narwhal \
+  --cert-identity-regex '^https://github\.com/athrael-soju/Narwhal/\.github/workflows/release\.yml@refs/heads/main$'
+gh attestation verify narwhal_inference-<version>-py3-none-any.whl --repo athrael-soju/Narwhal \
+  --cert-identity-regex '^https://github\.com/athrael-soju/Narwhal/\.github/workflows/release\.yml@refs/heads/main$' \
+  --predicate-type https://spdx.dev/Document/v2.3
+```
+
+Repeat both commands for `narwhal_inference-<version>.tar.gz`. PyPI publishes its own publish attestation for each file at `https://pypi.org/integrity/narwhal-inference/<version>/<file>/provenance`.
 
 ## Pin the release in a fleet
 
@@ -130,9 +151,9 @@ The controller reads the manifest from the chart value `releaseManifest`. Add th
 
 The controller refuses a fleet that sets `spec.release` until the SHA-256 of `releaseManifest` equals `spec.release.manifestSha256`. It also refuses the fleet when the chart's Narwhal, Prometheus or Grafana image has a digest other than the one in the manifest. Where the fleet sets no image, the controller runs the HAProxy, host and engine images of the manifest.
 
-`plan` and `run` check no manifest signature on this target, so verify the manifest by hand before you install it.
+`plan` and `run` check no manifest signature on this target, so verify the manifest manually before you install it.
 
-## Deploy images that you build
+## Deploy custom images
 
 A manifest that you write has no signature of the release workflow. `--skip-signature-check` deploys such a manifest on SSH hosts. It needs `--release-manifest`, and the SHA-256 and version checks still apply.
 
@@ -151,7 +172,7 @@ docker push <registry>/narwhal:<version>
 docker push <registry>/narwhal-host:<version>
 ```
 
-Every engine host and every cluster node must reach `<registry>`.
+Every engine host and every cluster node must have network access to `<registry>`.
 
 ### Write the manifest
 

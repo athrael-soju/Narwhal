@@ -592,7 +592,7 @@ def render_alerts(page: AlertPage, rules: Sequence[Alert]) -> str:
             rules, key=lambda rule: order.index(failed[rule.name]) if rule.name in failed else -1
         )
     ]
-    header: tuple[str, ...] = ("What failed", "Alert", "Severity", "For", "Summary")
+    header: tuple[str, ...] = ("Area", "Alert", "Severity", "For", "Summary")
     if not page.groups:
         header, rows = header[1:], [row[1:] for row in rows]
     parts = _front(page.title, page.description, page.intro)

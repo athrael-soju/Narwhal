@@ -4,14 +4,15 @@ description: Every environment variable that a Narwhal command or process reads,
 
 # Environment variables
 
-The Narwhal commands and processes read the environment variables listed here. Most `NARWHAL_` variables are set by `narwhal deploy` from the fleet file, and the operator sets only the few in the first section. For the fleet fields, see [NarwhalFleet](narwhalfleet.md). For the launch inputs of `spec.engines.launch`, which have the same form, see [Engine launch settings](engine-launch.md).
+The Narwhal commands and processes read the environment variables listed here. `narwhal deploy` sets most `NARWHAL_` variables from the fleet file, and the operator sets only the few in the first section. For the fleet fields, see [NarwhalFleet](narwhalfleet.md). For the launch inputs of `spec.engines.launch`, which have the same form, see [Engine launch settings](engine-launch.md).
 
 ## Variables that the operator sets
 
 | Variable | Read by | Default | Meaning |
 | --- | --- | --- | --- |
 | `NARWHAL_ROUTER_TOKEN` | `narwhal-serve`, `narwhal-witness` | None. Required | Router control token: at least 64 hexadecimal digits or 43 base64url characters. |
-| `NARWHAL_ROUTER_TOKEN` | `narwhal fleet` on SSH hosts | None | Control token for the request, when no fleet file sets one. `status` runs without a valid token, and every other action requires one. |
+| `NARWHAL_ROUTER_TOKEN` | `narwhal fleet` on SSH hosts | None | Control token for the request, when no fleet file sets one. Every action requires one. |
+| `NARWHAL_ROUTER_TOKEN` | `narwhal diagnostics collect`, the monitoring stack command, and `narwhal-check` and `narwhal-profile` with `--router-url` | None. Required | Control token that the command sends to the router's read routes. The monitoring stack command stages it for Prometheus. |
 | `NARWHAL_ROUTER_TOKEN` | `narwhal deploy --target local` | A token the command writes to `router-token` in the run directory | Control token of the local router. |
 | `NARWHAL_ENGINE_API_KEY` | `narwhal deploy --target local` | Unset | Engine API key of a local fleet whose fleet file sets no key variable. |
 | `NARWHAL_TOOL_METRICS_URL` | `narwhal-check`, `narwhal-profile` | Unset: no listener | Default of `--metrics-url`, as `http://host:port`. The monitoring stack command reads the same variable for its scrape target. |
@@ -19,22 +20,22 @@ The Narwhal commands and processes read the environment variables listed here. M
 | `NARWHAL_KUBERNETES_CONTEXT` | `narwhal deploy` and `narwhal fleet` with `--target kubernetes` | Unset: the current context | Context in which `kubectl` runs. |
 | `NARWHAL_KUBERNETES_STATE_CLAIM` | `narwhal deploy` with `--target kubernetes` | `narwhal-state` | Name of the claim of the state volume, used when the workstation validates a fleet file. |
 | `NARWHAL_STAGE_CLEANUP_GRACE_SECONDS` | `narwhal deploy`, `narwhal-engine` | `10` | Seconds between SIGTERM and SIGKILL when a stage command is stopped. |
-| `NARWHAL_STAGE_KILL_GRACE_SECONDS` | `narwhal deploy`, `narwhal-engine` | `5` | Seconds that the stop waits after SIGKILL. |
-| `NARWHAL_STAGE_TIMEOUT_SECONDS` | `narwhal-engine` | `300` | Time budget in seconds of each command `narwhal-engine` runs. `narwhal deploy` takes the value from `spec.timeouts.defaultSeconds`. |
-| `NARWHAL_STAGE_<STAGE>_TIMEOUT_SECONDS` | `narwhal-engine` | `NARWHAL_STAGE_TIMEOUT_SECONDS` | Time budget of one stage. `<STAGE>` is the stage name in upper case with each other character replaced by `_`. `narwhal deploy` takes the value from `spec.timeouts.stages`. |
+| `NARWHAL_STAGE_KILL_GRACE_SECONDS` | `narwhal deploy`, `narwhal-engine` | `5` | Time to wait after SIGKILL, in seconds. |
+| `NARWHAL_STAGE_TIMEOUT_SECONDS` | `narwhal-engine` | `300` | Default timeout of each command that `narwhal-engine` runs, in seconds. `narwhal deploy` sets it from `spec.timeouts.defaultSeconds`. |
+| `NARWHAL_STAGE_<STAGE>_TIMEOUT_SECONDS` | `narwhal-engine` | `NARWHAL_STAGE_TIMEOUT_SECONDS` | Timeout of one stage, in seconds. `<STAGE>` is the stage name in upper case with each other character replaced by `_`. `narwhal deploy` sets it from `spec.timeouts.stages`. |
 | `NARWHAL_DOCKER_RECONCILE_SECONDS` | `narwhal-engine` | `30` | Time budget in seconds for reporting and removing the containers of a launch directory. |
 | `NARWHAL_SUPERVISOR_CONTAINER` | `narwhal-serve`, `narwhal-attest` | Unset: no restart count | Name of the Docker container that runs the process. The process reads the restart count of that container. `narwhal deploy` sets it in the containers that it starts. |
 | `NARWHAL_FLEET` | The router application, when it is created without a configuration | None. Required in that case | Path of the router fleet file. `narwhal-serve` reads `--fleet` instead. |
 
-Each duration is a finite number above zero.
+Each duration must be a finite number above zero.
 
-For the SSH and Kubernetes targets, `narwhal deploy` drops every other `NARWHAL_` variable of the shell from the environment of its stages and takes the values from the fleet file. It keeps `NARWHAL_KUBECTL`, `NARWHAL_KUBERNETES_CONTEXT`, `NARWHAL_KUBERNETES_STATE_CLAIM`, `NARWHAL_STAGE_CLEANUP_GRACE_SECONDS` and `NARWHAL_STAGE_KILL_GRACE_SECONDS`.
+For the SSH and Kubernetes targets, `narwhal deploy` removes every other inherited `NARWHAL_` variable from the environment of its stages and sets the values from the fleet file. It keeps `NARWHAL_KUBECTL`, `NARWHAL_KUBERNETES_CONTEXT`, `NARWHAL_KUBERNETES_STATE_CLAIM`, `NARWHAL_STAGE_CLEANUP_GRACE_SECONDS` and `NARWHAL_STAGE_KILL_GRACE_SECONDS`.
 
 <a id="variables-that-a-setting-names"></a>
 
 ### Variables referenced by a setting
 
-Some settings take the name of an environment variable, and the command reads the value from that variable:
+Some settings accept the name of an environment variable, and the command reads the value from that variable:
 
 | Setting | Read by | Meaning |
 | --- | --- | --- |
@@ -64,12 +65,12 @@ The command sets `NARWHAL_PROMETHEUS_URL`, `NARWHAL_GRAFANA_URL`, `NARWHAL_GRAFA
 
 ## Engine role environment
 
-`narwhal-engine inspect-host` and `narwhal-engine prepare` read the settings of one engine from the environment. `narwhal deploy` writes these variables for each engine from the fleet file. To change one that a fleet field sets, edit the field listed in [Variables that the fleet file sets](#variables-that-the-fleet-file-sets). An operator who runs `narwhal-engine` by hand sets them, as in [Running a router over existing engines](../../deploy/manual.md). `<n>` is the number of the engine role `engine-<n>`.
+`narwhal-engine inspect-host` and `narwhal-engine prepare` read the settings of one engine from the environment. `narwhal deploy` writes these variables for each engine from the fleet file. To change one that a fleet field sets, edit the field listed in [Variables that the fleet file sets](#variables-that-the-fleet-file-sets). An operator who runs `narwhal-engine` manually sets them, as in [Running a router with existing engines](../../deploy/manual.md). `<n>` is the number of the engine role `engine-<n>`.
 
 | Variable | Required | Meaning |
 | --- | --- | --- |
 | `NARWHAL_ENGINE_LAUNCH_CONFIG` | Yes | Path of the [launch record](engine-launch.md#launch-record-of-one-engine) of the engine. |
-| `NARWHAL_ENGINE_IMAGE` | Container and Kubernetes plans | Engine image. A container plan takes an image ID or a registry digest. A Kubernetes plan takes a registry digest. |
+| `NARWHAL_ENGINE_IMAGE` | Container and Kubernetes plans | Engine image. A container plan accepts an image ID or a registry digest. A Kubernetes plan accepts a registry digest. |
 | `NARWHAL_ENGINE_MODEL_NAME` | Yes | Served model name. |
 | `NARWHAL_ENGINE_PORT` | Yes | TCP port of the engine. |
 | `NARWHAL_ATTEST_PORT` | Yes | TCP port of the attestation sidecar. |
@@ -165,6 +166,7 @@ When the fleet sets no port for an engine, `narwhal deploy` assigns engine `<n>`
 | `NARWHAL_ROUTER_SSH`, `NARWHAL_ROUTER_URL` | `spec.ssh.router.host`, `spec.ssh.router.url` |
 | `NARWHAL_STANDBY_ROUTER_SSH`, `NARWHAL_STANDBY_ROUTER_URL` | `spec.ssh.standby.host`, `spec.ssh.standby.url` |
 | `NARWHAL_LOAD_BALANCER_SSH`, `NARWHAL_LOAD_BALANCER_URL` | `spec.ssh.loadBalancer.host`, `spec.ssh.loadBalancer.url` |
+| `NARWHAL_LOAD_BALANCER_TLS_URL`, `NARWHAL_LOAD_BALANCER_TLS_CERTIFICATE` | `spec.ssh.loadBalancer.tls.url`, `spec.ssh.loadBalancer.tls.certificate` |
 | `NARWHAL_WITNESS_SSH` | `spec.ssh.lease.witnessHost` |
 | `NARWHAL_WITNESS_URL` | The address of `spec.ssh.lease.witnessHost`, at port 8470 |
 | `NARWHAL_NODE_<n>_SSH_PASSWORD`, `NARWHAL_ROUTER_SSH_PASSWORD`, `NARWHAL_STANDBY_ROUTER_SSH_PASSWORD`, `NARWHAL_LOAD_BALANCER_SSH_PASSWORD` | `sshPasswords.<host>` in the secrets file |
@@ -225,8 +227,8 @@ Narwhal sets these variables in the containers, pods and engine processes that i
 | `NARWHAL_ROUTERS_DOMAIN` | Router pods | DNS domain under which a router finds its peer. |
 | `NARWHAL_ROLE` | Engine pod containers | Engine role, from `metadata.name`. The container launcher checks its launch file against the SHA-256 pinned for this role. |
 | `NARWHAL_EXPORT_ATTEMPTS`, `NARWHAL_EXPORT_AFTER`, `NARWHAL_EXPORT_CAPPED`, `NARWHAL_EXPORT_BYTES` | The Job that exports run files from the state volume | Attempts to export, the cursor to continue after, whether the export is capped (`1`) and the byte budget of the export log. |
-| `NARWHAL_ENGINE_KEY` | Sidecar pods | Engine API key, from the Secret in `spec.engines.apiKeySecret`. |
-| `NARWHAL_MODEL_TOKEN` | The Job that stages the checkpoint in the model volume | Token of the checkpoint source. |
+| `NARWHAL_ENGINE_KEY` | Sidecar pods | Engine API key, from a file of the Secret in `spec.engines.apiKeySecret` that the container loads before the sidecar starts. |
+| `NARWHAL_MODEL_TOKEN` | The Job that stages the checkpoint in the model volume | Token of the checkpoint source, from a file of its Secret. |
 | `NARWHAL_GATE_KEEP` | Gate Jobs | Directory in which the gate keeps the files that it returns. |
 | `NARWHAL_HOST_DEV` | The host container on an SSH host | Device number of `/dev` on the host. |
 | `NARWHAL_CAPTURE_CACHE`, `NARWHAL_CACHE_PLAN`, `NARWHAL_CACHE_OUTPUT` | vLLM and TensorRT-LLM engine processes | Switch, plan path and output path of the cache capture hook. The hook runs when `NARWHAL_CAPTURE_CACHE` is `1`. |

@@ -6,7 +6,7 @@ description: Start a fleet on one machine with narwhal deploy --target local, se
 
 Start two to eight engines and a router on one Linux or WSL2 machine with `narwhal deploy --target local`, send load through the router, then stop the fleet and delete its files.
 
-For every option and its default, see [`narwhal deploy`](../reference/cli/deploy.md) and [`narwhal dev`](../reference/cli/dev.md).
+For the complete option reference with defaults, see [`narwhal deploy`](../reference/cli/deploy.md) and [`narwhal dev`](../reference/cli/dev.md).
 
 ## Prerequisites
 
@@ -99,7 +99,7 @@ When a stage fails, `run` reports the stage. Repair the cause and run the comman
 narwhal deploy status --target local
 ```
 
-`status` prints the state of the fleet first, then each stage's state from the run record and whether each engine and the router still runs. For a serving fleet, the first line ends in `ready`.
+`status` prints the state of the fleet first, then each stage's state from the run record and whether each engine and the router still runs. For a running fleet, the first line ends in `ready`.
 
 ### Send a request
 

@@ -4,9 +4,9 @@ description: Write a NarwhalFleet, stage the checkpoint, deploy the fleet with n
 
 # Deploying to Kubernetes
 
-Write a NarwhalFleet for a cluster of GPU nodes, deploy it with `narwhal deploy run --target kubernetes`, send a request through HAProxy, then stop the fleet. The fleet controller of the namespace runs every stage. The workstation applies the resource and follows it.
+Write a NarwhalFleet for a cluster of GPU nodes, deploy it with `narwhal deploy run --target kubernetes`, send a request through HAProxy, then stop the fleet. The namespace's fleet controller executes the deployment stages, while the CLI applies the resource and monitors its status.
 
-For every field of the resource, see [NarwhalFleet](../reference/configuration/narwhalfleet.md). For every option, see [`narwhal deploy`](../reference/cli/deploy.md).
+For every field of the resource, see [NarwhalFleet](../reference/configuration/narwhalfleet.md). For the complete option reference, see [`narwhal deploy`](../reference/cli/deploy.md).
 
 ## Prerequisites
 
@@ -18,14 +18,14 @@ For every field of the resource, see [NarwhalFleet](../reference/configuration/n
 
 ## Write the fleet file
 
-### Start from the smallest fleet
+### Minimal fleet configuration
 
 A namespace has one NarwhalFleet, and its name is `fleet`. The resource needs the served model name and the model volume.
 
-The model volume must exist before `run`, and the checkpoint reaches it in one of two ways:
+The model volume must exist before `run`. Populate it using one of the following methods:
 
-- **You copy it**: Put the checkpoint in the volume at any time before `run`. The fleet file needs only the name of the volume, so you can write the file before or after the copy. The [Kubernetes quick start](../get-started/kubernetes-quick-start.md) copies first.
-- **The fleet fetches it**: Add `spec.engines.model.fetch` to the fleet file, and the `model` stage of `run` fills the volume.
+- **Manual copy**: Copy the checkpoint into the volume before `run`. The fleet file needs only the name of the volume, so you can write the file before or after the copy. The [Kubernetes quick start](../get-started/kubernetes-quick-start.md) copies first.
+- **Fetch during deployment**: Configure `spec.engines.model.fetch` to download the checkpoint into the volume during the `model` stage.
 
 [Stage the checkpoint](#stage-the-checkpoint) covers both. Save this manifest as `narwhal-fleet.yaml` and set the three values:
 
@@ -52,18 +52,18 @@ With these fields alone, `discover` runs the engines on every Ready, schedulable
 
 Skip this step when the engines run on every GPU node.
 
-Set any of these fields of `spec.engines` to limit or place the engines:
+Configure the following fields in `spec.engines` to control engine placement:
 
 | Field | Effect |
 | --- | --- |
-| `nodeSelector` | Limits the engines to the nodes that carry the labels. |
-| `nodeCount` | Limits the engines to the first nodes, by name, of those that qualify. |
+| `nodeSelector` | Restricts engine placement to nodes with matching labels. |
+| `nodeCount` | Selects the specified number of eligible nodes, in name order. |
 | `tolerations` | Lets the engine pods and the gate Jobs run on nodes with the taints. |
 | `gpusPerEngine` | Sets the GPU request of each engine pod. Each node runs as many engines as its GPUs allow. |
-| `nodes` | Names the node of each engine, in place of the engines that `discover` derives. |
-| `resources.gpu` | Names the extended resource of the GPU device plugin when the nodes offer more than one `<domain>/gpu` resource. |
-| `resources.rdma` | Names the extended resource of the RDMA device plugin, which `ucx_rdma` engines need. |
-| `resources.runtimeClassName` | Names the RuntimeClass of nodes whose default container runtime exposes no GPUs. |
+| `nodes` | Specifies the node of each engine, in place of the engines that `discover` derives. |
+| `resources.gpu` | Specifies the extended resource of the GPU device plugin when the nodes offer more than one `<domain>/gpu` resource. |
+| `resources.rdma` | Specifies the extended resource of the RDMA device plugin, which `ucx_rdma` engines need. |
+| `resources.runtimeClassName` | Specifies the RuntimeClass to use when the default container runtime does not expose GPUs. |
 
 For the types and rules, see [Engines and model](../reference/configuration/engines.md).
 
@@ -77,13 +77,13 @@ Skip this step to run the chart's images.
 
 `spec.engines.modelVolume` is the volume that serves the checkpoint to every engine pod at `/model`, read-only. Set exactly one source: `persistentVolumeClaim`, `hostPath`, `nfs` or `csi`. The chart allows only `persistentVolumeClaim` until the cluster administrator allows another source, as in [Allow the model volume source](helm-chart.md#allow-the-model-volume-source).
 
-Choose one of the two ways to put the checkpoint in the volume.
+Populate the volume using one of the following methods.
 
-### Stage the checkpoint by hand
+### Stage the checkpoint manually
 
-Copy the checkpoint into the volume before the first run, with `config.json` at the root of the volume, and leave `spec.engines.model.fetch` out. Without `spec.engines.model.treeSha256`, the first `discover` that passes pins the tree on every engine node and reports its digest in `status.model.treeSha256`. Every later `discover` of the fleet refuses another tree.
+Copy the checkpoint into the volume before the first run, with `config.json` at the root of the volume, and omit `spec.engines.model.fetch`. Without `spec.engines.model.treeSha256`, the first successful `discover` pins the tree on every engine node and reports its digest in `status.model.treeSha256`. Every later `discover` of the fleet refuses another tree.
 
-### Name the checkpoint source
+### Configure the checkpoint source
 
 With `spec.engines.model.fetch`, the `model` stage fetches the checkpoint into the volume before `discover`. A model-fetch Job mounts the volume writable. For a `hostPath` volume, one Job runs on each engine node. Set `source` to one of these:
 
@@ -123,7 +123,7 @@ kubectl create secret generic model-token --namespace narwhal \
 
 ## Supply your own secrets
 
-Skip this step to let the controller generate both secrets. It then creates the Secrets `narwhal-router-token`, key `token`, and `narwhal-engine-key`, key `key`, which the fleet owns.
+Skip this step to let the controller generate both secrets. It then creates the Secrets `narwhal-router-token`, key `token`, and `narwhal-engine-key`, key `key`, which the fleet owns. The controller always generates the attestation key in the Secret `narwhal-attestation-key`, key `key`. See [Signed attestations](../concepts/attestation.md#signed-attestations).
 
 Each value is at least 32 random bytes. The control token is at least 64 hex digits or 43 base64url characters. Generate a value with Python:
 
@@ -131,7 +131,7 @@ Each value is at least 32 random bytes. The control token is at least 64 hex dig
 python -c 'import secrets; print(secrets.token_hex(32))'
 ```
 
-Create one Secret for each value and name them in the fleet. `controlTokenSecret` and `engines.apiKeySecret` must name two different Secret keys.
+Create one Secret for each value and specify them in the fleet. `controlTokenSecret` and `engines.apiKeySecret` must specify two different Secret keys.
 
 ```yaml
 spec:
@@ -144,7 +144,7 @@ spec:
       key: <key>
 ```
 
-To rotate a value, name a new Secret. For what each credential protects, see [Security model](../concepts/security.md).
+To rotate a value, specify a new Secret. The pods read each value from a file of its Secret, not from an environment variable. For what each credential protects and which pods receive it, see [Security model](../concepts/security.md#credentials-in-containers).
 
 ## Set the routers and HAProxy
 
@@ -158,7 +158,7 @@ The controller runs two routers, `router-0` and `router-1`, and HAProxy in front
 | `spec.routers.size` | `1Gi` | Sets the request of the claim, or the size limit of the emptyDir. |
 | `spec.routers.args` | None | Adds `narwhal-serve` options, such as `--lease-ttl 6`. |
 | `spec.haproxy.replicas` | One for each engine node, at most 2 | Sets the number of HAProxy pods. |
-| `spec.haproxy.clusterDomain` | `cluster.local` | Names the DNS domain of the cluster. |
+| `spec.haproxy.clusterDomain` | `cluster.local` | Specifies the DNS domain of the cluster. |
 
 For how the pair elects the serving router, see [Router lease and failover](../concepts/router-failover.md).
 
@@ -182,7 +182,7 @@ narwhal deploy run --target kubernetes
 
 `run` applies the NarwhalFleet with server-side apply, then follows the controller until the fleet is ready or stalled. It prints one line for each change of a stage, with the state of the stage and the count of passed stages. For a ready fleet, its last line says that every stage up to `router-start` passed and reports the count of checked engines.
 
-`run` creates the run directory `.narwhal/runs/<namespace>` and copies the run record and the evidence of each finished attempt into it. Pass `--run` to name another directory.
+`run` creates the run directory `.narwhal/runs/<namespace>` and copies the run record and the evidence of each finished attempt into it. Pass `--run` to specify another directory.
 
 The stages run in this order: `access`, `model`, `discover`, `engine-prepare`, `install`, `engine-start`, `engine-check`, `cache-capture`, `transfer-measure`, `cache-groups`, `fabric-budget`, `fabric-edge`, `attest-capture`, `sidecar-start`, `sidecar-verify`, `finalize-fleet`, `profile`, `calibrate`, `fleet-limits`, `preflight` and `router-start`. The controller skips `model` without `spec.engines.model.fetch`, and `cache-capture` or `transfer-measure` when the engine backend lacks the capability. For each stage, see [Deployment stages](../reference/stages.md).
 
@@ -200,7 +200,7 @@ When a stage fails, the controller marks the fleet `Stalled`, and `run` prints t
 narwhal deploy status --target kubernetes --fleet narwhal-fleet.yaml
 ```
 
-`status` copies the evidence again and prints the conditions of the fleet, then each stage's state from the run record and whether each pod that the run started still runs. For a serving fleet, the first line shows the fleet, its conditions, its current stage and its checked engines, and ends in `serving`.
+`status` copies the evidence again and prints the conditions of the fleet, then each stage's state from the run record and whether each pod that the run started still runs. For a running fleet, the first line shows the fleet, its conditions, its current stage and its checked engines, and ends in `serving`.
 
 The resource reports the same state to `kubectl`:
 
@@ -224,7 +224,7 @@ Ask the serving router whether it is ready in a second terminal:
 curl -fsS http://127.0.0.1:18000/ready
 ```
 
-HAProxy forwards `POST /v1/completions`, `POST /v1/chat/completions`, `GET /v1/models`, `GET /health`, `GET /ready` and `GET /narwhal/targets` to the serving router, and returns HTTP 404 for every other request. For the request bodies, see [Completion routes](../reference/http-api/completions.md).
+HAProxy forwards `POST /v1/completions`, `POST /v1/chat/completions`, `GET /v1/models`, `GET /health`, `GET /ready` and `GET /narwhal/targets` to the serving router, and returns HTTP 404 for every other request. `GET /narwhal/targets` needs the control token, which the fleet's Prometheus sends. For the request bodies, see [Completion routes](../reference/http-api/completions.md).
 
 ## Remove the fleet
 

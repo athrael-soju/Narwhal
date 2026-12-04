@@ -13,7 +13,10 @@ alerting:
         - targets: [<<alertmanagers>>]
 
 scrape_configs:
+  # /metrics and /narwhal/targets on the routers require the control token.
   - job_name: narwhal-router
+    authorization:
+      credentials_file: /etc/prometheus/router-token
     file_sd_configs:
       - files: ["/etc/prometheus/targets/router.json"]
     relabel_configs: &fleet
@@ -23,6 +26,8 @@ scrape_configs:
     http_sd_configs:
       - url: http://<<targets>>/narwhal/targets
         refresh_interval: 15s
+        authorization:
+          credentials_file: /etc/prometheus/router-token
     relabel_configs: *fleet
   # The targets come from the fleet, so a host that stops reporting stays a target.
   - job_name: sidecars

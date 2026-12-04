@@ -18,9 +18,10 @@ from typing import Any
 DESCRIPTION = (
     "Check the release identity of the checkout and publish its GitHub release and distributions. "
     "check compares the version metadata. candidate reports whether a commit is a release commit. "
-    "pypi-status reports the state of the version on PyPI. publish creates the tag and the GitHub "
-    "release of HEAD and uploads the missing distributions. title checks the PR title for a "
-    "conventional commit prefix."
+    "pypi-status reports the state of the version on PyPI. check-distributions refuses "
+    "distributions that PyPI or the GitHub release holds with other bytes. publish creates the tag "
+    "and the GitHub release of HEAD and uploads the missing distributions. title checks the PR "
+    "title for a conventional commit prefix."
 )
 
 REPOSITORY = "athrael-soju/Narwhal"
@@ -219,6 +220,15 @@ def pypi_status(root: Path, dist: Path) -> str:
     return "matching" if set(uploaded) == expected else "partial"
 
 
+def check_distributions(root: Path, dist: Path) -> None:
+    """Refuse distributions that differ from those PyPI or the GitHub release already have."""
+    pypi_status(root, dist)
+    release = release_by_tag(f"v{validate(root)}")
+    if release is not None:
+        files = {path.name: path for path in dist.iterdir() if path.is_file()}
+        verify_assets([asset for asset in release["assets"] if asset["name"] in files], files)
+
+
 def release_by_tag(tag: str) -> dict | None:
     """GitHub release of a tag, or None."""
     pages = json.loads(
@@ -315,7 +325,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=DESCRIPTION)
     parser.add_argument(
         "action",
-        choices=["check", "candidate", "publish", "pypi-status", "title"],
+        choices=["check", "candidate", "publish", "pypi-status", "check-distributions", "title"],
         help="release action to run",
     )
     parser.add_argument(
@@ -337,8 +347,8 @@ def main() -> None:
         "--dist",
         type=Path,
         default=Path("dist"),
-        help="directory of the distribution files. Applies to pypi-status and "
-        "publish (default: %(default)s)",
+        help="directory of the distribution files. Applies to pypi-status, "
+        "check-distributions and publish (default: %(default)s)",
     )
     args = parser.parse_args()
     root = Path.cwd()
@@ -360,6 +370,9 @@ def main() -> None:
             with Path(os.environ["GITHUB_OUTPUT"]).open("a") as output:
                 output.write(f"status={status}\n")
             print(f"PyPI release status: {status}")
+        elif args.action == "check-distributions":
+            check_distributions(root, args.dist)
+            print("Neither PyPI nor the GitHub release holds other distribution files")
         else:
             publish(root, args.dist)
     except (ValueError, subprocess.CalledProcessError) as error:

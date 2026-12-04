@@ -45,6 +45,8 @@ WITNESS_STATE = "witness/lease.json"
 WITNESS_PORT = "deploy/ssh-hosts.md#open-the-firewall"
 
 
+OWNED_STATE = ("fleet_sha256", "engines")
+
 READMIT_SECONDS = 120
 
 
@@ -212,15 +214,17 @@ class Routers:
             if kept is not None:
                 self._measure(context, host, env, remote_dir, (url, peer), values)
                 return kept
+        stopped = []
+        if primary and (standby := self._stop_outdated_standby(context, ssh, state)):
+            stopped.append(standby)
         lease = self._lease_state(context, ssh, host, remote_dir, routers)
-        stopped_own = False
         own = primary and lease["live"] and self.deployment.supervised.holds(lease, host)
         if own and self.deployment.supervised.stop_earlier(context, units, "router"):
             self.deployment.announce(
                 f"router-start: {host.id}'s router of the earlier attempt holds the lease; "
                 "stopped it so its lease can age out"
             )
-            stopped_own = True
+            stopped.append(host)
             lease = self._lease_state(context, ssh, host, remote_dir, routers)
         if primary and (hold := float(lease.get("hold_s") or 0)) > 0:
             self.deployment.announce(
@@ -233,8 +237,8 @@ class Routers:
         for _ in range(3):
             if not primary or lease.get("holder") is None:
                 break
-            if lease["live"] and not (
-                stopped_own and self.deployment.supervised.holds(lease, host)
+            if lease["live"] and not any(
+                self.deployment.supervised.holds(lease, router) for router in stopped
             ):
                 break
             expired = lease["now"] - lease["expires_at"]
@@ -289,29 +293,57 @@ class Routers:
     def _stop_other_lease_standby(
         self, context: StageContext, ssh: SSH, lease_options: Sequence[str]
     ) -> None:
-        standby = self.deployment.owner("standby-router")
-        record = context.sibling(standby.id)
-        if record is None or not record.get("directory"):
+        before = self._standby_router_record(context)
+        if before is None:
             return
-        earlier = self.deployment.directory / record["directory"] / "router.json"
-        settings_before = (
-            ssh_target.read_json(earlier).get("settings") if earlier.is_file() else None
-        )
+        settings_before = before[1].get("settings")
         if isinstance(settings_before, dict) and settings_before.get("lease") == list(
             lease_options
         ):
             return
+        if self._stop_standby_router(context, ssh, before[0]):
+            self.deployment.announce(
+                f"router-start: {self.deployment.owner('standby-router').id}'s standby router "
+                "runs on other lease options; stopped it so it cannot take over the old lease "
+                "while the primary starts"
+            )
+
+    def _stop_outdated_standby(
+        self, context: StageContext, ssh: SSH, state: Mapping[str, Any]
+    ) -> Host | None:
+        """Stop the standby host's router when it serves another fleet file or other engines."""
+        before = self._standby_router_record(context)
+        if before is None or all(before[1].get(key) == state[key] for key in OWNED_STATE):
+            return None
+        if not self._stop_standby_router(context, ssh, before[0]):
+            return None
+        standby = self.deployment.owner("standby-router")
+        self.deployment.announce(
+            f"router-start: {standby.id}'s router serves the fleet file or engines of an earlier "
+            "run; stopped it so the primary's router can take the lease"
+        )
+        return standby
+
+    def _standby_router_record(
+        self, context: StageContext
+    ) -> tuple[Mapping[str, Any], dict[str, Any]] | None:
+        record = context.sibling(self.deployment.owner("standby-router").id)
+        if record is None or not record.get("directory"):
+            return None
+        earlier = self.deployment.directory / record["directory"] / "router.json"
+        return record, ssh_target.read_json(earlier) if earlier.is_file() else {}
+
+    def _stop_standby_router(
+        self, context: StageContext, ssh: SSH, record: Mapping[str, Any]
+    ) -> bool:
+        standby = self.deployment.owner("standby-router")
         units = self.deployment.supervised.supervisor(ssh, standby, context.stage, context.run_id)
         stopped = False
         for process in record.get("processes", []):
             if process.get("name") == "router":
                 with contextlib.suppress(supervision.IdentityMismatch):
                     stopped |= units.stop(supervision.identity_from_record(process))  # type: ignore[arg-type]
-        if units.discard("router") or stopped:
-            self.deployment.announce(
-                f"router-start: {standby.id}'s standby router runs on other lease options; "
-                "stopped it so it cannot take over the old lease while the primary starts"
-            )
+        return units.discard("router") or stopped
 
     @staticmethod
     def _router_stop_timeout(fleet: Path) -> int:
@@ -405,9 +437,9 @@ class Routers:
                     host,
                     context.stage,
                     "ask which router controls the fleet",
-                    ssh_target.host_http(remote_dir, "status", candidate + "/narwhal/targets"),
+                    ssh_target.host_http(remote_dir, "controls", candidate),
                 )
-                if answered == "200":
+                if answered == "true":
                     controlling = candidate
                     break
             else:
@@ -448,6 +480,7 @@ class Routers:
             str(OVERHEAD_ROUNDS),
             "--warmup",
             str(OVERHEAD_WARMUP),
+            role=self.deployment.router_role(host.id),
         )
         ssh = self.deployment.image_ssh(context, env)
         output = ssh.run(host, context.stage, "measure the router overhead", script)
@@ -497,9 +530,9 @@ class Routers:
                 host,
                 context.stage,
                 "ask whether the router controls the fleet",
-                ssh_target.host_http(remote_dir, "status", candidate + "/narwhal/targets"),
+                ssh_target.host_http(remote_dir, "controls", candidate),
             )
-            if controls == "200":
+            if controls == "true":
                 controlling = candidate
                 break
         if controlling is not None:
@@ -550,7 +583,8 @@ class Routers:
         body = json.dumps({"model": fleet["model"], "prompt": _COMPLETION_PROMPT, "max_tokens": 32})
         args = ["responses", url] + (["--completion", body] if completion else [])
         args += ["--serving"] if serving else []
-        script = ssh_target.host_http(remote_dir, *args)
+        role = None if serving else self.deployment.router_role(host.id)
+        script = ssh_target.host_http(remote_dir, *args, role=role)
         output = self.deployment.image_ssh(context, env).run(
             host, context.stage, "check the router", script
         )

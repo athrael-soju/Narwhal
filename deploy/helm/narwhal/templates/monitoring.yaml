@@ -12,7 +12,7 @@
 {{- fail "src/narwhal/observability/stack/prometheus.yml has no <<targets>> placeholder" }}
 {{- end }}
 {{- $config = replace "<<targets>>" (printf "haproxy.%s:8000" $suffix) $config }}
-{{- /* toJson, so YAML reads a fleet named null or true as a string. */}}
+{{- /* Encode the fleet name as JSON so that YAML reads a name such as null or true as a string. */}}
 {{- $config = replace "<<fleet>>" (.fleet | default $.Release.Name | toJson) $config }}
 {{- $alertmanager := urlParse (.alertmanagerUrl | default "http://none:0/") }}
 {{- $config = replace "<<alertmanager_scheme>>" $alertmanager.scheme $config }}
@@ -47,7 +47,7 @@ metadata:
     {{- include "narwhal.labels" (dict "root" $root "component" "prometheus") | nindent 4 }}
 spec:
   replicas: 1
-  # One Prometheus owns its data volume at a time.
+  # Prevent two Prometheus pods from using the data volume at the same time.
   strategy:
     type: Recreate
   selector:
@@ -58,7 +58,7 @@ spec:
       labels:
         {{- include "narwhal.selector" (dict "root" $root "component" "prometheus") | nindent 8 }}
       annotations:
-        # Prometheus reads its configuration and rules only at start.
+        # Restart Prometheus when its configuration or alert rules change.
         {{ include "narwhal.group" $root }}/config-sha256: {{ toJson $prometheus | sha256sum }}
     spec:
       enableServiceLinks: false
@@ -82,7 +82,8 @@ spec:
         {{- if .prometheus.affinity }}
         {{- toYaml .prometheus.affinity | nindent 8 }}
         {{- else }}
-        # Prefer a node that runs no router. The alerts about a lost router node must outlive it.
+        # Prefer a node without a router pod, so that monitoring stays available when a router node
+        # fails.
         podAntiAffinity:
           preferredDuringSchedulingIgnoredDuringExecution:
             - weight: 100
@@ -136,6 +137,13 @@ spec:
                   items:
                     - key: {{ include "narwhal.fleet.sidecarTargetsKey" $root }}
                       path: targets/sidecars.json
+              {{- /* The fleet's Secret, which exists once the controller or the operator creates it. */}}
+              - secret:
+                  name: {{ .controlTokenSecret.name }}
+                  optional: true
+                  items:
+                    - key: {{ .controlTokenSecret.key }}
+                      path: router-token
         - name: data
           {{- if .prometheus.storage }}
           persistentVolumeClaim:

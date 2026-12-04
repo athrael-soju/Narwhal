@@ -74,6 +74,8 @@ def join_refusal(router: NarwhalRouter, spec: EngineSpec) -> str:
         return "an engine in a shared-device group cannot join"
     if not spec.attestation_url:
         return "attestation_url is not configured"
+    if any(member.attestation_url == spec.attestation_url for member in router.membership):
+        return f"another member already attests at {spec.attestation_url}"
     if router.role_switch.model is RoleModel.FIXED and not spec.pin:
         return "engines with fixed roles must set pin"
     held = sorted(iid for iid, rec in router.lifecycle.records.items() if rec.state != "active")
@@ -97,7 +99,7 @@ async def _attestation_problem(
     router: NarwhalRouter, spec: EngineSpec, transport: httpx.AsyncBaseTransport | None
 ) -> str:
     try:
-        await read_generation(router.cfg, spec, transport=transport)
+        await read_generation(router.cfg, spec, transport=transport, signed=True)
     except AttestationMismatch as exc:
         return f"attestation does not match the engine contract: {exc}"
     except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError) as exc:

@@ -17,6 +17,7 @@ from ...config import FleetConfig
 from ...contracts import manifest
 from ...observability.tools import ToolActivity, serve_tool_metrics
 from ...profiling.probe.calibrate import calibrate
+from ...profiling.probe.drain import router_headers
 from .evidence import verify_directed_kv_evidence
 from .preflight import run
 
@@ -46,7 +47,7 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument(
         "--ring",
         action="store_true",
-        help="probe a rotation of pairs that covers every engine as producer and as consumer. "
+        help="probe a ring of directed pairs that covers every engine as producer and as consumer. "
         "Without it, the check probes every directed pair",
     )
     ap.add_argument(
@@ -58,13 +59,14 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument(
         "--input-tokens",
         help="comma-separated input token counts of the calibration probes. Each count plus two "
-        "output tokens fits the live context limit of every measured engine",
+        "output tokens must fit within the live context limit of every measured engine",
     )
     ap.add_argument(
         "--samples",
         type=int,
         default=100,
-        help="handoffs per pair and input token count. A complete calibration has at least 100 "
+        help="KV handoffs measured per pair and input token count. A complete calibration "
+        "requires at least 100 "
         "(default: %(default)s)",
     )
     ap.add_argument(
@@ -81,19 +83,20 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument(
         "--calibration-base",
         type=Path,
-        help="calibration file of an earlier run. The calibration measures its missing and "
-        "incomplete groups and reuses the rest",
+        help="calibration file of an earlier run. The calibration reuses its complete groups "
+        "and measures the missing and incomplete ones",
     )
     ap.add_argument(
         "--pairs-with",
         metavar="IID",
         help="engine ID. The calibration measures only the groups that include this engine and "
-        "lists the other groups as unmeasured. A later run takes the file as --calibration-base",
+        "lists the other groups as unmeasured. Pass the file to a later run as --calibration-base",
     )
     ap.add_argument(
         "--router-url",
         help="URL of the active router. The calibration fails unless the router reports every "
-        "engine that it measures as drained or outside the fleet",
+        "measured engine as drained or outside the fleet. The requests send the control token "
+        "in NARWHAL_ROUTER_TOKEN",
     )
     ap.add_argument(
         "--repeats",
@@ -203,6 +206,8 @@ def _main(argv: list[str]) -> int:
             if calibration_out is None or input_tokens is None or observation_timeout_s is None:
                 raise ValueError("calibration options are incomplete")
             results.set_operation("calibrate-first-token")
+            if args.router_url is not None:
+                router_headers()
             results.add_artifact("first_token_calibration", calibration_out)
             lengths = tuple(int(part) for part in input_tokens.split(","))
             activity = ToolActivity("calibration")

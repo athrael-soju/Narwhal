@@ -65,6 +65,8 @@ def test_a_stage_time_limit_changes_no_input_digest(env):
         ({"NARWHAL_ROUTER_TOKEN": None}, "NARWHAL_ROUTER_TOKEN"),
         ({"NARWHAL_ROUTER_TOKEN": "b" * 64}, "NARWHAL_ROUTER_TOKEN equals"),
         ({"NARWHAL_ENGINE_KEY": "short"}, "NARWHAL_ENGINE_KEY must hold"),
+        ({"NARWHAL_ATTESTATION_KEY": "short"}, "NARWHAL_ATTESTATION_KEY must hold"),
+        ({"NARWHAL_ATTESTATION_KEY": "b" * 64}, "NARWHAL_ATTESTATION_KEY equals"),
         ({"NARWHAL_SSH_KNOWN_HOSTS": "/nonexistent/known_hosts"}, "NARWHAL_SSH_KNOWN_HOSTS"),
         ({"NARWHAL_NODE_1_SSH": "-oProxyCommand=x"}, "NARWHAL_NODE_1_SSH"),
         ({"NARWHAL_ENGINE_IMAGE": "ghcr.io/example/engine:latest"}, "engine-1: pin"),
@@ -247,3 +249,49 @@ def test_the_model_input_holds_each_engines_tree_and_directory(env):
 
     assert found["NARWHAL_MODEL_SOURCE"] == "/srv/source"
     assert found["engines"]["engine-2"] == {"tree": "c" * 64, "dir": "/srv/models/served-model"}
+
+
+TLS = {
+    "NARWHAL_LOAD_BALANCER_TLS_URL": "https://192.0.2.10:8443/",
+    "NARWHAL_LOAD_BALANCER_TLS_CERTIFICATE": "/etc/narwhal/tls.pem",
+}
+
+
+def test_a_router_pair_reads_the_tls_listener_of_its_load_balancer(paired_env):
+    found = pair({**paired_env, **TLS})
+
+    assert found.balancer_tls_url == "https://192.0.2.10:8443"
+    assert found.balancer_tls_bind == "192.0.2.10:8443"
+    assert found.balancer_tls_certificate == "/etc/narwhal/tls.pem"
+    assert pair(paired_env).balancer_tls_bind == ""
+
+
+@pytest.mark.parametrize(
+    ("settings", "named"),
+    [
+        ({"NARWHAL_LOAD_BALANCER_TLS_URL": "http://192.0.2.10:8443"}, "https://HOST:PORT"),
+        ({"NARWHAL_LOAD_BALANCER_TLS_URL": None}, "NARWHAL_LOAD_BALANCER_TLS_URL"),
+        ({"NARWHAL_LOAD_BALANCER_TLS_CERTIFICATE": None}, "TLS_CERTIFICATE"),
+        ({"NARWHAL_LOAD_BALANCER_TLS_CERTIFICATE": "tls.pem"}, "absolute path"),
+        ({"NARWHAL_LOAD_BALANCER_TLS_URL": "https://192.0.2.10:8080"}, "another port"),
+        ({"NARWHAL_LOAD_BALANCER_TLS_URL": "https://0.0.0.0:8443"}, "not the wildcard"),
+        ({"NARWHAL_LOAD_BALANCER_TLS_CERTIFICATE": "/etc/a:b.pem"}, "without a colon"),
+    ],
+    ids=[
+        "plain-scheme",
+        "no-url",
+        "no-certificate",
+        "relative-certificate",
+        "same-port",
+        "wildcard",
+        "colon-path",
+    ],
+)
+def test_pair_refuses_a_tls_listener_setting_by_name(paired_env, settings, named):
+    env = {**paired_env, **TLS, **{k: v for k, v in settings.items() if v is not None}}
+    for name, value in settings.items():
+        if value is None:
+            env.pop(name)
+
+    with pytest.raises(InputError, match=named):
+        pair(env)

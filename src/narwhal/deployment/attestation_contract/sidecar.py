@@ -67,6 +67,7 @@ from .pod_engine import (
 
 POD_POLL_S = 5.0
 POD_LAUNCH = "launch"
+FENCE_STATE = "lease-fence.json"
 
 
 def residency_arguments(plan: dict, checked: dict) -> list[str]:
@@ -328,8 +329,8 @@ def hold(run: Path, engine: PodEngine) -> None:
             return
 
 
-def serve(run: Path, pod_evidence: Path | None = None) -> int:
-    """Serve the attestation document of an engine once it matches the current evidence."""
+def serve(run: Path, key_file: Path, pod_evidence: Path | None = None) -> int:
+    """Serve the signed attestation of an engine once its document matches the current evidence."""
     plan = read_json(run / "launch.json")
     backend = engine_backend(plan.get("engine"))
     evidence: Callable[[], dict] | None = None
@@ -370,12 +371,18 @@ def serve(run: Path, pod_evidence: Path | None = None) -> int:
         str(destination),
         "--engine-base",
         plan["endpoint"],
+        "--key-file",
+        str(key_file),
+        "--attestation-url",
+        attestation_url(plan)[0].geturl(),
         "--host",
         host,
         "--port",
         str(port),
         "--backend",
         backend.name,
+        "--fence-state",
+        str((pod_evidence or run) / FENCE_STATE),
     ]
     if not backend.identity.reports_process_start or plan.get("backend") == "kubernetes":
         arguments += process

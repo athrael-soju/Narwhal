@@ -14,7 +14,7 @@ Deploy a fleet to your SSH hosts, send a request through its router and stop the
 
 ## Deploy the fleet
 
-On the management workstation, run the command from a directory with no `narwhal-fleet.yaml` and no `narwhal-fleet-secrets.yaml`. `--hosts` takes the SSH destination of each engine host, `--known-hosts` the known-hosts file, and `--model` the Hugging Face Hub repository of the model:
+On the management workstation, run the command from a directory with no `narwhal-fleet.yaml` and no `narwhal-fleet-secrets.yaml`. `--hosts` accepts the SSH destination of each engine host, `--known-hosts` the known-hosts file, and `--model` the Hugging Face Hub repository of the model:
 
 ```bash
 narwhal deploy run \

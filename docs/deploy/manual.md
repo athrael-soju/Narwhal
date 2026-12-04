@@ -1,16 +1,16 @@
 ---
-description: Write a router fleet file for engines that already run, attest and profile them, run preflight and start narwhal-serve by hand.
+description: Write a router fleet file for engines that already run, attest and profile them, run preflight and start narwhal-serve manually.
 ---
 
-# Running a router over existing engines
+# Running a router with existing engines
 
-In this setup you start the engines and their attestation sidecars, and you supply the router fleet file. Narwhal then profiles the engines, runs preflight and starts the router with `narwhal-serve`, each from a command that you run. `narwhal deploy` takes no part.
+This procedure starts a Narwhal router using existing engines without running `narwhal deploy`. It covers the router fleet file, engine attestation, profiling, preflight checks and router startup.
 
-`narwhal deploy` runs these same commands as stages. To let it run them, see [Deploying to SSH hosts](ssh.md) or [Deploying to Kubernetes](kubernetes.md). For every key of the fleet file, see [Router fleet file](../reference/configuration/router-fleet-file.md).
+`narwhal deploy` runs these same commands as stages. To let it run them, see [Deploying to SSH hosts](ssh.md) or [Deploying to Kubernetes](kubernetes.md). For the complete key reference of the fleet file, see [Router fleet file](../reference/configuration/router-fleet-file.md).
 
 ## Prerequisites
 
-- **Engines**: Start every engine with the same model and the same engine build, so that every sidecar reports the same engine contract. For what each backend supports, see [Engine backends](../reference/backends.md). Keep client traffic away from the engines until the router serves. Profiling and preflight need idle engines.
+- **Engines**: Start all engines using the same model and engine build, so that every sidecar reports the same engine contract. For what each backend supports, see [Engine backends](../reference/backends.md). Keep client traffic away from the engines until the router is ready. The engines must remain idle during profiling and preflight.
 - **Attestation sidecars**: Complete [Get started](../get-started/index.md) on each engine host, which installs `narwhal-attest`. You start one sidecar beside each engine in [Attest the engines](#attest-the-engines).
 - **Router fleet file**: Complete [Get started](../get-started/index.md) on the router host. You write the file there in [Write the router fleet file](#write-the-router-fleet-file).
 - **Network**: Make the HTTP port of every engine, and the port of its attestation sidecar, reachable from the router host.
@@ -25,7 +25,7 @@ In this setup you start the engines and their attestation sidecars, and you supp
 narwhal-check --print-example-config > fleet.json
 ```
 
-The router ignores every key that starts with `_`, so the notes of the example can stay in the file.
+The router ignores configuration keys beginning with `_`, so the example's notes can remain in the file.
 
 ### List the engines
 
@@ -36,7 +36,7 @@ Set `model` to the served model name and `hardware` to the accelerator shape of 
 | `iid` | Engine ID, unique in the file |
 | `url` | Base URL of the engine's HTTP API |
 | `attestation_url` | URL of the engine's sidecar, ending in `/v1/attestation` |
-| `role` | Role that the engine opens in: `prefill` or `decode` |
+| `role` | Initial engine role: `prefill` or `decode` |
 
 Set `profiles.path` to the path where `narwhal-profile` writes the profile store. For `slo`, `controller` and the other sections, see [SLO and role control](../reference/configuration/role-control.md) and [Serving](../reference/configuration/serving.md).
 
@@ -50,6 +50,12 @@ export NARWHAL_ROUTER_TOKEN="$(python -c 'import secrets; print(secrets.token_he
 
 When the engines require an API key, set `engine.engine_api_key_env` in the fleet file to the name of an environment variable, and export the key under that name in every shell that runs a command of this page. For how Narwhal uses both credentials, see [Security model](../concepts/security.md).
 
+The sidecars sign each attestation with an attestation key, and the router refuses an attestation that it cannot verify. Generate the key, store it in a file with restricted permissions, copy the file to every engine host and the router host, and set `engine.attestation_key_path` in the fleet file to its path on the router host:
+
+```bash
+(umask 077 && python -c 'import secrets; print(secrets.token_hex(32))' > attestation.key)
+```
+
 ### Validate the file
 
 ```bash
@@ -60,7 +66,7 @@ narwhal config validate --fleet fleet.json
 
 ## Attest the engines
 
-An attestation sidecar serves the engine contract of one engine and the start of its process. For how the router uses them, see [Engine attestation](../concepts/attestation.md).
+Each attestation sidecar exposes the engine contract and process start time of its engine. For how the router uses them, see [Engine attestation](../concepts/attestation.md).
 
 ### Write the attestation document
 
@@ -72,12 +78,16 @@ Start `narwhal-attest` on the host of the engine. `--host` and `--port` set the 
 
 ```bash
 narwhal-attest --document engine-attestation.json --engine-base http://127.0.0.1:8000 \
+  --engine-url http://<engine-host-address>:8000 \
+  --key-file attestation.key --attestation-url http://<engine-host-address>:8010/v1/attestation \
   --backend vllm --host <engine-host-address> --port 8010 --engine-pid <pid>
 ```
 
+`--attestation-url` is the engine's `attestation_url` in the fleet file, character for character: each signature covers it, and the router refuses a signature for another URL. Each signature also covers the engine's URL, which the sidecar reads from `--engine-base`. When the fleet file lists the engine under another URL, pass that URL as `--engine-url`.
+
 For an engine in a container, pass `--engine-container` with the container in place of `--engine-pid`. When the engines require an API key, add `--engine-key-env` with the name of the variable that contains it.
 
-`narwhal-attest` reads the version of the live engine at its start. It exits with an error when that version differs from `contract.engine_version` of the document. For every option, see [`narwhal-attest`](../reference/cli/narwhal-attest.md).
+`narwhal-attest` reads the version of the live engine at its start. It exits with an error when that version differs from `contract.engine_version` of the document. For the complete option reference, see [`narwhal-attest`](../reference/cli/narwhal-attest.md).
 
 ### Write the engine contract to the fleet file
 
@@ -127,11 +137,11 @@ narwhal-serve --fleet fleet.json --host <router-address> --port 8000
 
 The router appends the request journal to `journal.jsonl` beside the profile store, unless `--journal` sets another file. When a startup check fails, `narwhal-serve` prints `narwhal-serve: start router: a startup check failed; the log above names it` and exits.
 
-For a standby router and its lease, see [Router lease and failover](../concepts/router-failover.md). For every option, see [`narwhal-serve`](../reference/cli/narwhal-serve.md).
+For a standby router and its lease, see [Router lease and failover](../concepts/router-failover.md). For the complete option reference, see [`narwhal-serve`](../reference/cli/narwhal-serve.md).
 
 ### Check the router
 
-`/ready` returns HTTP 200 with `status` set to `ready` once the router serves:
+`/ready` returns HTTP 200 with `status` set to `ready` once the router accepts requests:
 
 ```bash
 curl -fsS http://<router-address>:8000/ready
@@ -155,7 +165,7 @@ Run the commands in this order on the engine host:
 
 `start` applies to container plans. For a native plan, `narwhal-engine start-native` starts the engine process. For every subcommand, see [`narwhal-engine`](../reference/cli/narwhal-engine.md).
 
-For an engine that has a launch directory, these two commands replace the hand-written attestation document and the `narwhal-attest` command:
+For an engine that has a launch directory, these two commands replace the manually written attestation document and the `narwhal-attest` command:
 
 ```bash
 python -m narwhal.deployment.attestation_contract.cli capture --run <launch>

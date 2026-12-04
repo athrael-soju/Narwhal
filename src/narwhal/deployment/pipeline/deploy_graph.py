@@ -36,7 +36,7 @@ _HOST_COMMAND = "troubleshooting/deploy.md#a-command-on-a-host-fails"
 PAGES = {
     "access": _HOST_COMMAND,
     "images": "troubleshooting/deploy.md#images-refuses-a-host",
-    "model": "deploy/ssh.md#name-the-checkpoint-source",
+    "model": "deploy/ssh.md#configure-the-checkpoint-source",
     "discover": _HOST_COMMAND,
     "roles": _HOST_COMMAND,
     "engine-inspect": _HOST_COMMAND,

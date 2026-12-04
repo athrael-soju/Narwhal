@@ -15,7 +15,7 @@ description: "Every option of narwhal-check, with types and defaults, and every 
 
 `--print-example-config` and `--print-contract-versions` print a document and exit without a fleet.
 
-The exit status separates a failed gate from a missing input. A failed gate, an evidence problem or an incomplete calibration exits with status 1, and so does a skipped gate with `--evidence-out`. A missing or conflicting option exits with status 2 and a usage message, before any engine is contacted. A fleet file that does not load or an option value the fleet rejects also exits with status 2. An I/O or HTTP error during the checks exits with status 1. For the procedure, see [Running preflight and calibration](../../measure/preflight.md).
+The exit status distinguishes a failed gate from invalid or missing input. A failed gate, an evidence problem or an incomplete calibration exits with status 1, and so does a skipped gate with `--evidence-out`. A missing or conflicting option exits with status 2 and a usage message, before any engine is contacted. A fleet file that does not load or an option value the fleet rejects also exits with status 2. An I/O or HTTP error during the checks exits with status 1. For the procedure, see [Running preflight and calibration](../../measure/preflight.md).
 
 ## Options
 
@@ -34,15 +34,15 @@ narwhal-check [-h] [--version] [--format {text,json}] [--fleet FLEET] [--ring]
 | `--version` | flag | | Print the version of the installed narwhal-inference distribution and exit. |
 | `--format` | `text` or `json` | `text` | Output format. json prints one command result document on stdout and all other output on stderr. |
 | `--fleet` | string | | Fleet config JSON file. Required unless `--print-example-config` or `--print-contract-versions` is given. |
-| `--ring` | flag | | Probe a rotation of pairs that covers every engine as producer and as consumer. Without it, the check probes every directed pair. |
+| `--ring` | flag | | Probe a ring of directed pairs that covers every engine as producer and as consumer. Without it, the check probes every directed pair. |
 | `--calibrate-first-token` | flag | | Measure the first-token time of every directed engine pair and write it to `--calibration-out`. |
-| `--input-tokens` | string | | Comma-separated input token counts of the calibration probes. Each count plus two output tokens fits the live context limit of every measured engine. |
-| `--samples` | integer | `100` | Handoffs per pair and input token count. A complete calibration has at least 100. |
+| `--input-tokens` | string | | Comma-separated input token counts of the calibration probes. Each count plus two output tokens must fit within the live context limit of every measured engine. |
+| `--samples` | integer | `100` | KV handoffs measured per pair and input token count. A complete calibration requires at least 100. |
 | `--observation-timeout-s` | float | | First-token time limit of a calibration probe in seconds, above engine.first_token_timeout_s and at most serving.request_timeout_s. |
 | `--calibration-out` | path | | JSON path of the first-token calibration file to write. The path must not exist. |
-| `--calibration-base` | path | | Calibration file of an earlier run. The calibration measures its missing and incomplete groups and reuses the rest. |
-| `--pairs-with` | string | | Engine ID. The calibration measures only the groups that include this engine and lists the other groups as unmeasured. A later run takes the file as `--calibration-base`. |
-| `--router-url` | string | | URL of the active router. The calibration fails unless the router reports every engine that it measures as drained or outside the fleet. |
+| `--calibration-base` | path | | Calibration file of an earlier run. The calibration reuses its complete groups and measures the missing and incomplete ones. |
+| `--pairs-with` | string | | Engine ID. The calibration measures only the groups that include this engine and lists the other groups as unmeasured. Pass the file to a later run as `--calibration-base`. |
+| `--router-url` | string | | URL of the active router. The calibration fails unless the router reports every measured engine as drained or outside the fleet. The requests send the control token in NARWHAL_ROUTER_TOKEN. |
 | `--repeats` | integer | `1` | KV transfer probes per pair. A value below 1 counts as 1. With `--calibrate-first-token`, any value other than 1 is an error. |
 | `--no-kv` | flag | | Skip the hca, produce and consume gates. |
 | `--evidence-out` | path | no evidence file | JSON path of the directed KV evidence file to write from a full-mesh preflight. The path must not exist. Requires engine_contract in the fleet config. |
@@ -64,7 +64,7 @@ narwhal-check [-h] [--version] [--format {text,json}] [--fleet FLEET] [--ring]
 
 ## Gates
 
-`narwhal-check` takes no gate name as an argument. It runs the gates in this order and restores the engine roles afterwards:
+`narwhal-check` accepts no gate name as an argument. It runs the gates in this order and restores the engine roles afterwards:
 
 | Gate | Checks |
 | --- | --- |

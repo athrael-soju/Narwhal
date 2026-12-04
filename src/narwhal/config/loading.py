@@ -83,6 +83,11 @@ def load(path: str | Path) -> FleetConfig:
         "engine.first_token_calibration_path",
         sections["engine"].get("first_token_calibration_path", ""),
     )
+    key_path = _read_str(
+        problems,
+        "engine.attestation_key_path",
+        sections["engine"].get("attestation_key_path", ""),
+    )
     model = _read_str(problems, "model", raw["model"])
     cfg = FleetConfig(
         model=model,
@@ -91,6 +96,7 @@ def load(path: str | Path) -> FleetConfig:
         thresholds=thresholds,
         serving=serving,
         first_token_calibration_path=Path(calibration_path) if calibration_path else None,
+        attestation_key_path=Path(key_path) if key_path else None,
         engine_contract=engine_contract,
         hardware=hardware,
         profile_validation=profile_validation,
@@ -378,6 +384,7 @@ _ENGINE_KEYS = {
     "decode_read_timeout_s",
     "first_token_timeout_s",
     "first_token_calibration_path",
+    "attestation_key_path",
 }
 _RECOVERY_KEYS = {
     "eject_after",

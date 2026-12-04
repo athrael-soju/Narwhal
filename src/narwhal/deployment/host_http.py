@@ -7,6 +7,7 @@ import asyncio
 import base64
 import json
 import os
+import ssl
 import statistics
 import sys
 import time
@@ -19,11 +20,9 @@ from prometheus_client.samples import Sample
 
 from narwhal.observability.metrics import families
 from narwhal.runtime.control_token import (
-    ROUTER_TOKEN_ENV,
     headers,
     read_token,
     signature_matches,
-    token_problem,
 )
 from narwhal.runtime.witness import NONCE_HEADER, SIGNATURE_HEADER, answer_signature, signed_headers
 
@@ -37,8 +36,10 @@ DESCRIPTIONS = {
     "responses": "Return the health, readiness, state, metrics and lifecycle responses of a "
     "router. Fail when a route answers a status other than HTTP 200.",
     "status": "Print the HTTP status of a URL, or 0 when it does not respond.",
-    "control": "Wait until exactly one router returns HTTP 200 for /narwhal/targets, and print "
-    "its base URL. Fail when more than one router answers.",
+    "controls": "Print true when the router at a base URL reports controls_fleet in /ready, and "
+    "false otherwise.",
+    "control": "Wait until exactly one router reports controls_fleet in /ready, and print its "
+    "base URL. Fail when more than one router reports it.",
     "overhead": "Measure the time that the router adds before the first token and return "
     "overhead.json. The result is the median of the rounds, and overhead.json names the problem "
     "when the median exceeds --limit.",
@@ -57,7 +58,7 @@ ROUTES = (
     ("lifecycle.json", "/narwhal/lifecycle"),
 )
 SERVING = ("/health", "/ready")
-RESTART_WAVE = "https://athrael-soju.github.io/Narwhal/operate/restart-engines/#restart-every-engine-as-one-wave"
+RESTART_WAVE = "https://athrael-soju.github.io/Narwhal/operate/restart-engines/#restart-the-entire-fleet-under-whole_wave"
 
 READMIT_SECONDS = 30.0
 
@@ -71,29 +72,43 @@ def _emit(name: str, content: bytes) -> None:
     print(f"narwhal-file {name} {base64.b64encode(content).decode()}")
 
 
+def trusting(ca: str) -> ssl.SSLContext:
+    """TLS context that trusts the system's authorities and the certificates of a PEM file."""
+    context = ssl.create_default_context()
+    context.load_verify_locations(cafile=ca)
+    context.verify_flags |= ssl.VERIFY_X509_PARTIAL_CHAIN
+    return context
+
+
 def _request(
-    url: str, data: bytes | None = None, timeout: float = 30, token: str | None = None
+    url: str,
+    data: bytes | None = None,
+    timeout: float = 30,
+    token: str | None = None,
+    context: ssl.SSLContext | None = None,
 ) -> tuple[int, bytes]:
     sent = {"content-type": "application/json", **(headers(token) if token else {})}
     request = urllib.request.Request(url, data=data, headers=sent)
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
+        with urllib.request.urlopen(request, timeout=timeout, context=context) as response:
             return response.status, response.read()
     except urllib.error.HTTPError as error:
         return error.code, error.read()
 
 
-def wait(url: str, seconds: float) -> int:
-    """Wait for a route to answer HTTP 200."""
+def wait(url: str, seconds: float, ca: str | None = None) -> int:
+    """Wait for a route to return HTTP 200, over TLS verified with a PEM file when one is given."""
+    context = trusting(ca) if ca else None
     deadline = time.monotonic() + seconds
+    problem = ""
     while time.monotonic() < deadline:
         try:
-            if _request(url, timeout=2)[0] == 200:
+            if _request(url, timeout=2, context=context)[0] == 200:
                 return 0
-        except OSError:
-            pass
+        except OSError as error:
+            problem = f": {error}"
         time.sleep(0.5)
-    return _fail(f"{url} did not answer HTTP 200 within {seconds:g} seconds")
+    return _fail(f"{url} did not answer HTTP 200 within {seconds:g} seconds{problem}")
 
 
 def status(url: str) -> int:
@@ -102,7 +117,7 @@ def status(url: str) -> int:
     return 0
 
 
-CONTROLLED = "/narwhal/targets"
+READY = "/ready"
 
 
 def witness(base: str) -> int:
@@ -147,25 +162,41 @@ def _answer(url: str) -> int:
         return 0
 
 
+def _controls(base: str) -> tuple[bool, str]:
+    """Whether a router reports controls_fleet in /ready, with the status it returned."""
+    try:
+        code, content = _request(base + READY, timeout=5)
+    except OSError:
+        return False, "nothing"
+    try:
+        controls = json.loads(content).get("controls_fleet") is True
+    except (ValueError, AttributeError):
+        controls = False
+    return controls, f"HTTP {code}"
+
+
+def controls(base: str) -> int:
+    """Print whether the router at a base URL controls the fleet."""
+    print("true" if _controls(base)[0] else "false")
+    return 0
+
+
 def control(seconds: float, bases: list[str]) -> int:
     """Wait until exactly one router controls the fleet, and print its base URL."""
     deadline = time.monotonic() + seconds
     while True:
-        answers = {base: _answer(base + CONTROLLED) for base in bases}
-        serving = [base for base, code in answers.items() if code == 200]
+        answers = {base: _controls(base) for base in bases}
+        serving = [base for base, (controlling, _) in answers.items() if controlling]
         if len(serving) == 1:
             print(serving[0])
             return 0
         if len(serving) > 1:
             return _fail(
-                f"{' and '.join(serving)} all answer {CONTROLLED} as the router that controls "
-                "the fleet; read each router's lease epoch and holder in /narwhal/state"
+                f"{' and '.join(serving)} all report controls_fleet in {READY}; read each "
+                f"router's lease epoch and holder in {READY}"
             )
         if time.monotonic() >= deadline:
-            detail = ", ".join(
-                f"{base} answered {f'HTTP {code}' if code else 'nothing'}"
-                for base, code in answers.items()
-            )
+            detail = ", ".join(f"{base} answered {answer}" for base, (_, answer) in answers.items())
             return _fail(
                 f"no router controls the fleet at {', '.join(bases)} after {seconds:g} seconds: "
                 f"{detail}; read each router's /ready reason"
@@ -173,8 +204,8 @@ def control(seconds: float, bases: list[str]) -> int:
         time.sleep(1)
 
 
-def _metrics(base: str) -> list[Sample]:
-    code, content = _request(base + "/metrics")
+def _metrics(base: str, token: str) -> list[Sample]:
+    code, content = _request(base + "/metrics", token=token)
     if code != 200:
         raise OSError(f"GET /metrics answered HTTP {code}")
     return families.samples(content.decode())
@@ -229,6 +260,7 @@ def overhead(
 ) -> int:
     """Measure the time added by the router before the first token and emit overhead.json."""
     body = completion.encode()
+    token = read_token()
 
     def send(_: int) -> int:
         try:
@@ -258,9 +290,9 @@ def overhead(
     resets: list[str] = result["resets"]
     problem = None
     while len(measured) < rounds and len(resets) < OVERHEAD_RESETS:
-        before = _metrics(base)
+        before = _metrics(base, token)
         counts = batch(requests)
-        after = _metrics(base)
+        after = _metrics(base, token)
         try:
             terms = overhead_terms(before, after)
         except CounterReset as reset:
@@ -314,9 +346,10 @@ def responses(base: str, completion: str | None, *, serving: bool = False) -> in
     ]
     if completion:
         routes.append(("completion.json", "/v1/completions", completion.encode()))
+    token = None if serving else read_token()
     failed = []
     for name, path, data in routes:
-        status, content = _request(base + path, data, timeout=120)
+        status, content = _request(base + path, data, timeout=120, token=token)
         _emit(name, content)
         if status != 200:
             failed.append(f"{path} answered HTTP {status}")
@@ -422,15 +455,11 @@ def fleet(request: dict[str, Any], bases: list[str]) -> int:
     from narwhal.fleet.routers import RouterClient
 
     verb = str(request["verb"])
-    token = os.environ.get(ROUTER_TOKEN_ENV, "")
-    if verb != "status" or not token_problem(token):
-        token = read_token()
+    token = read_token()
     timeout = float(request["timeout_s"])
 
     async def run() -> dict[str, Any]:
-        async with RouterClient(
-            bases, timeout_s=timeout, headers=headers(token) if token else None
-        ) as client:
+        async with RouterClient(bases, timeout_s=timeout, headers=headers(token)) as client:
             return await actions.perform(
                 verb,
                 client,
@@ -456,6 +485,9 @@ def build_parser() -> argparse.ArgumentParser:
     waiting = add("wait")
     waiting.add_argument("url", help="URL to request")
     waiting.add_argument("seconds", type=float, help="seconds to wait")
+    waiting.add_argument(
+        "--ca", help="PEM file of certificates to trust for an https URL, beside the system's"
+    )
     kept = add("responses")
     kept.add_argument("base", help="base URL of the router")
     kept.add_argument(
@@ -467,6 +499,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
     answered = add("status")
     answered.add_argument("url", help="URL to request")
+    controlled = add("controls")
+    controlled.add_argument("base", help="base URL of the router")
     controlling = add("control")
     controlling.add_argument("seconds", type=float, help="seconds to wait")
     controlling.add_argument("bases", nargs="+", metavar="BASE", help="base URL of each router")
@@ -510,9 +544,11 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         if args.command == "wait":
-            return wait(args.url, args.seconds)
+            return wait(args.url, args.seconds, args.ca)
         if args.command == "status":
             return status(args.url)
+        if args.command == "controls":
+            return controls(args.base.rstrip("/"))
         if args.command == "control":
             return control(args.seconds, [base.rstrip("/") for base in args.bases])
         if args.command == "overhead":

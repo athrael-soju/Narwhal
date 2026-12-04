@@ -63,6 +63,9 @@ def complete(body: dict) -> bytes:
     return sse(*tokens, token([7], "length"), usage(len(body["prompt"]), count), "[DONE]")
 
 
+AUTH = "Bearer " + "ab" * 32
+
+
 def router(state: dict = IDLE, failing: frozenset[str] = frozenset()) -> httpx.MockTransport:
     """Fake router transport that serves state, models and completions."""
 
@@ -245,6 +248,27 @@ async def test_drain_fails_without_an_idle_router(transport, timeout, named):
 async def test_drain_returns_the_idle_state():
     async with httpx.AsyncClient(transport=router()) as client:
         assert await load_trial.drain(client, BASE, 1) == IDLE
+
+
+def guarded(transport: httpx.MockTransport) -> httpx.MockTransport:
+    """Fake router that requires the control token for /narwhal/state."""
+
+    async def handle(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/narwhal/state" and request.headers.get("authorization") != AUTH:
+            return httpx.Response(401)
+        return await transport.handle_async_request(request)
+
+    return httpx.MockTransport(handle)
+
+
+@pytest.mark.anyio
+async def test_run_trial_sends_the_router_token_with_the_state_reads(tmp_path, capsys):
+    async with httpx.AsyncClient(transport=guarded(router())) as client:
+        status = await load_trial.run_trial(
+            client, BASE, settings(tmp_path), router={"authorization": AUTH}
+        )
+
+    assert status == 0
 
 
 def settings(tmp_path, **changes) -> argparse.Namespace:
@@ -448,6 +472,7 @@ async def test_prepare_refuses_a_router_it_cannot_seed_from(tmp_path, choice, mo
         ["prepare", "--base", BASE, "--state-base", "ftp://x", "--out", "o"],
         ["prepare", "--base", BASE, "--state-base", BASE, "--state-socket", "s", "--out", "o"],
         ["prepare", "--base", BASE, "--out", "o", "--api-key-env", "NARWHAL_TEST_UNSET_KEY"],
+        ["prepare", "--base", BASE, "--out", "o", "--router-token-env", "NARWHAL_TEST_UNSET_KEY"],
     ],
     ids=[
         "no-workload",
@@ -460,6 +485,7 @@ async def test_prepare_refuses_a_router_it_cannot_seed_from(tmp_path, choice, mo
         "state-base",
         "two-state-sources",
         "unset-key",
+        "unset-router-token",
     ],
 )
 def test_main_rejects_settings_with_a_usage_error(tmp_path, monkeypatch, capsys, argv):

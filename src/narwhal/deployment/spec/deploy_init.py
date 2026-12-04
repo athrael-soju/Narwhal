@@ -1040,16 +1040,17 @@ def _check_out(*paths: Path) -> None:
 
 
 ROUTER_TOKEN_KEY, ENGINE_KEY_KEY, MODEL_TOKEN_KEY = "routerToken", "engineKey", "modelToken"
+ATTESTATION_KEY_KEY = "attestationKey"
 
 
 def ssh_secrets_text(secrets: Mapping[str, str]) -> str:
     """Text of the secrets file."""
     lines = [
         "# The secrets of the fleet narwhal deploy init wrote. Keep this file at mode 0600.",
-        "# routerToken is the routers' control token; engineKey, when present, the engine API",
-        "# key, and modelToken the private model source's token. Add sshPasswords, a map from",
-        "# a host's name to its SSH password, for a host that logs in with neither a key nor",
-        "# the SSH agent.",
+        "# routerToken is the routers' control token; attestationKey the key the attestation",
+        "# sidecars sign with; engineKey, when present, the engine API key, and modelToken the",
+        "# private model source's token. Add sshPasswords, a map from a host's name to its SSH",
+        "# password, for a host that logs in with neither a key nor the SSH agent.",
         *yaml_lines(dict(secrets), {}),
     ]
     return "\n".join(lines) + "\n"
@@ -1117,7 +1118,11 @@ def ssh_init(
     derived.router_pair = router_pair
     tree = fleet_spec(derived)
     ssh_section(tree, derived, known_hosts=known_hosts, jump=jump, secrets_file=secrets_file)
-    generated = {ROUTER_TOKEN_KEY: token_hex(32), **derived.secrets}
+    generated = {
+        ROUTER_TOKEN_KEY: token_hex(32),
+        ATTESTATION_KEY_KEY: token_hex(32),
+        **derived.secrets,
+    }
     if engine_key:
         generated[ENGINE_KEY_KEY] = token_hex(32)
     else:

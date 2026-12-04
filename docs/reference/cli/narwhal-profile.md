@@ -5,7 +5,7 @@ description: "Every option of narwhal-profile, with types, defaults and exclusio
 
 # `narwhal-profile`
 
-`narwhal-profile` measures the prefill and decode curves of running engines, and builds a profile store from saved profiles in three other ways. The options select the operation:
+`narwhal-profile` measures the prefill and decode curves of running engines. It can also refit, merge or copy saved profiles into a new profile store. The options select the operation:
 
 | Operation | Select with | Input | Output |
 | --- | --- | --- | --- |
@@ -41,13 +41,13 @@ narwhal-profile [-h] [--version] [--metrics-url METRICS_URL] [--format {text,jso
 | `--metrics-url` | string | $NARWHAL_TOOL_METRICS_URL, or no listener when it is unset | http://host:port address of a metrics listener. Its /metrics route reports the operation, its engines and its progress while the operation runs. |
 | `--format` | `text` or `json` | `text` | Output format. json prints one command result document on stdout and all other output on stderr. |
 | `--fleet` | string | | Fleet config JSON file. Required. |
-| `--only` | string, repeatable | every engine of the fleet | ID of an engine to profile. Repeat the option for more engines. |
+| `--only` | string, repeatable | every engine of the fleet | ID of an engine to profile. Repeat the option to select more engines. |
 | `--refit-samples` | path | | Sample sidecar that covers every engine of the fleet. The command refits the prefill curves from it, keeps the decode fits and writes the profiles to `--out`. Cannot be combined with `--only`, `--merge` or `--copy-from`. |
-| `--merge` | path, repeatable | | Measured profile store that has a sample sidecar. Repeat the option for more stores. A later store replaces the profiles of an earlier one for the same engine variant. The command drops the rows of engines outside the fleet and writes the result to `--out`. The stores together cover every engine of the fleet. Cannot be combined with `--refit-samples`, `--copy-from`, `--only` or `--overwrite`. |
+| `--merge` | path, repeatable | | Measured profile store that has a sample sidecar. Repeat the option to combine more stores. A later store takes precedence over an earlier one for the same engine variant. The command drops the rows of engines outside the fleet and writes the result to `--out`. The stores together cover every engine of the fleet. Cannot be combined with `--refit-samples`, `--copy-from`, `--only` or `--overwrite`. |
 | `--copy-from` | string | | ID of an engine with a measured profile at profiles.path. The command copies that profile to the one engine that `--only` selects and writes the copy to `--out`. The two engines attest the same generation and report the same KV capacity. Cannot be combined with `--merge`, `--refit-samples` or `--overwrite`. |
 | `--out` | path | profiles.path of the fleet config | Profile store path to write. The path must not exist. Required with `--refit-samples`, `--merge` and `--copy-from`. The command writes the sample sidecar to the same path with the suffix .samples.json. |
 | `--limits` | path | no limit | Profiling limits file with the max_num_seqs of every engine of the fleet. A live sweep drops the decode concurrency points above the limit of an engine and adds that limit as a point. |
-| `--router-url` | string | | URL of the active router. The sweep fails unless /narwhal/engines and /narwhal/lifecycle of the router show every engine that the sweep uses as drained or outside the fleet. A sweep with `--only` that switches engine roles requires this option or `--no-router`. |
+| `--router-url` | string | | URL of the active router. The sweep fails unless /narwhal/engines and /narwhal/lifecycle of the router show every engine that the sweep uses as drained or outside the fleet. The reads send the control token in NARWHAL_ROUTER_TOKEN. A sweep with `--only` that switches engine roles requires this option or `--no-router`. |
 | `--no-router` | flag | | Declare that no router serves the engines of the fleet. Applies to a sweep with `--only` that switches engine roles. |
 | `--observation-timeout-s` | float | the built-in limit of each request | HTTP timeout in seconds of the health, tokenization, prefill, decode, metrics and generation requests of a live sweep. |
 | `--overwrite` | flag | | Replace the profile store and the sample sidecar of a live sweep. With `--only`, the new store has the profiles of the selected engines only. |
@@ -57,9 +57,9 @@ narwhal-profile [-h] [--version] [--metrics-url METRICS_URL] [--format {text,jso
 | `--cached-prefix-lens` | string | `2048,4096,8192` | Comma-separated cached prefix token counts of the warm prefill sweep. The sweep needs at least two distinct counts, and at least five prefix and suffix cases with `--cached-suffix-lens`. |
 | `--cached-suffix-lens` | string | `700,1300,2600` | Comma-separated uncached suffix token counts of the warm prefill sweep. The sweep needs at least two distinct counts. |
 | `--decode-tokens` | integer | `64` | Output tokens of each decode stream, at least 3. |
-| `--decode-repeats` | integer | `3` | Repetitions of each decode input length and concurrency point, at least 1. The fit takes their median. |
+| `--decode-repeats` | integer | `3` | Repetitions of each decode input length and concurrency point, at least 1. The fit uses their median. |
 | `--warmup-requests` | integer | `0` | Discarded requests that each engine serves in each role before its sweep, at least 0. |
-| `--prefill-repeats` | integer | `3` | Repetitions of each prefill length, at least 3. The fit takes their median. |
+| `--prefill-repeats` | integer | `3` | Repetitions of each prefill length, at least 3. The fit uses their median. |
 | `--colocated` | flag | | Send load to the other engines of the shared_device group of each profiled engine during the live sweep. Requires the five `--neighbour-`* options. |
 | `--neighbour-prefill-rps` | float | | Requests per second to each prefill neighbour. Required with `--colocated`. |
 | `--neighbour-decode-rps` | float | | Requests per second to each decode neighbour. Required with `--colocated`. |

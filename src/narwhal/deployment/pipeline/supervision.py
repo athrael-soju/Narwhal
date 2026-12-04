@@ -28,6 +28,7 @@ _CREATE_PRIVATE = (
     "trap 'rm -f \"$draft\"' EXIT; trap 'exit 1' HUP INT TERM; "
     'cat > "$draft" && ln -T "$draft" "$1"'
 )
+_EMPTY_DIRECTORY = 'rm -rf -- "$1" && mkdir -p -m 700 -- "$1"'
 State = Literal["running", "restarted", "pending", "stopped", "mismatch"]
 
 
@@ -60,7 +61,7 @@ class NotRestarted(SupervisionError):
 
 @dataclass(frozen=True)
 class ProcessSpec:
-    """Name, command, working directory, log and environment of a process to supervise."""
+    """Name, command, working directory, log, environment and credentials of a process."""
 
     name: str
     argv: tuple[str, ...]
@@ -68,6 +69,7 @@ class ProcessSpec:
     log: Path
     environment: Mapping[str, str] = field(default_factory=dict)
     stop_timeout_s: int = STOP_GRACE_SECONDS
+    credentials: Mapping[str, str] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         if not NAME.fullmatch(self.name):
@@ -76,7 +78,7 @@ class ProcessSpec:
             raise ValueError(f"{self.name}: the command is empty")
         if not self.cwd.is_absolute() or not self.log.is_absolute():
             raise ValueError(f"{self.name}: the working directory and log need absolute paths")
-        for key, value in self.environment.items():
+        for key, value in {**self.environment, **self.credentials}.items():
             if not ENVIRONMENT_NAME.fullmatch(key):
                 raise ValueError(f"{self.name}: invalid environment variable name {key!r}")
             if any(c in value for c in "\n\r\0"):
@@ -230,7 +232,7 @@ class ProcessGroups(Supervisor[ProcessGroup]):
                 stdin=subprocess.DEVNULL,
                 start_new_session=True,
                 cwd=spec.cwd,
-                env={**os.environ, **spec.environment},
+                env={**os.environ, **spec.environment, **spec.credentials},
             )
         try:
             leader = native_engine.process_identity(child.pid)
@@ -352,9 +354,26 @@ class Containers(Supervisor[DockerContainer]):
             raise ValueError(f"process name {name!r} must match {NAME.pattern}")
         return f"narwhal-{self.run_id}-{name}"
 
-    def start(self, spec: ProcessSpec, *, environment_file: str = "") -> DockerContainer:
-        """Start a container and return its identity."""
+    def start(
+        self, spec: ProcessSpec, *, environment_file: str = "", credential_directory: str = ""
+    ) -> DockerContainer:
+        """Start a container and return its identity.
+
+        The environment file contains the environment and is removed after the start. The
+        credential directory contains one private file for each credential and stays for the
+        container's restarts.
+        """
         name = self.name(spec.name)
+        if credential_directory:
+            self._run(
+                ["sh", "-c", _EMPTY_DIRECTORY, "sh", credential_directory],
+                f"create {credential_directory}",
+            )
+            for key, value in sorted(spec.credentials.items()):
+                path = f"{credential_directory}/{key}"
+                self._run(["sh", "-c", _CREATE_PRIVATE, "sh", path], f"create {path}", input=value)
+        elif spec.credentials:
+            raise SupervisionError(f"{name}: name the directory of its credentials")
         if environment_file:
             self._run(
                 ["sh", "-c", _CREATE_PRIVATE, "sh", environment_file],

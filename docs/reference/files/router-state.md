@@ -1,16 +1,17 @@
 ---
-description: Fields of the state handoff, the lease file, the witness state file and the lifecycle and membership documents.
+description: Fields of the state handoff, the lease file, the witness state file, the lease fence file and the lifecycle and membership documents.
 ---
 
 # Router state files
 
-The files on this page cover two separate things. The state handoff saves the work of a router: the membership, roles, ejections, lifecycle state and counters that a restarted or standby router restores. The lease says which router of a pair controls the fleet. It is in a lease file on shared storage or in the state file of the lease witness, and it contains no router state.
+The files on this page serve two purposes. The state handoff persists router state for recovery and failover: the membership, roles, ejections, lifecycle state and counters that a restarted or standby router restores. The lease identifies the router of a pair that controls the fleet. It is in a lease file on shared storage or in the state file of the lease witness, and it contains no router state.
 
-| File | Holds | Written by | Read by |
+| File | Contents | Written by | Read by |
 | --- | --- | --- | --- |
 | [State handoff](#state-handoff) | Saved router state | The router. A standby writes the handoff that it receives from the primary. | A router that starts with `--resume` or `recovery.resume`, and a standby when it starts |
 | [Lease file](#lease-file) | Lease epoch, holder and expiry | The router that claims, renews or releases the lease | Both routers of the pair |
 | [Witness state file](#witness-state-file) | Latest grant of the witness | The lease witness | The lease witness, when it starts |
+| [Lease fence file](#lease-fence-file) | Highest router lease epoch that the attestation sidecar accepted | The attestation sidecar of an engine | The same sidecar, when it starts |
 
 The page also lists the fields of the lifecycle and membership documents that the control routes return. For how the lease and the handoff work together, see [Router lease and failover](../../concepts/router-failover.md).
 
@@ -20,17 +21,18 @@ Every document on this page starts with `schema` and `schema_version`. For the v
 
 | | |
 | --- | --- |
-| Schema | `narwhal.handoff`, version 2 |
+| Schema | `narwhal.handoff`, version 3. This build also reads version 2. |
 | Path | `recovery.state_path` of the [router fleet file](../configuration/router-fleet-file.md), `runs/state.json` by default |
 | Written by | The router |
 
-The router writes the handoff at the end of every monitoring pass, after a role change between passes, after each drain, readmission, join and leave request, and when it shuts down while its lease is valid. It writes a temporary file beside the target and renames it over the target. A standby router writes the handoff that it receives from the primary to the same path.
+The router writes the handoff at the end of every monitoring pass, after a role change between passes, after each drain, readmission, join and leave request, and when it shuts down while its lease is valid. It writes a temporary file in the directory of the state path and atomically renames it to that path. A standby router writes the handoff that it receives from the primary to the same path.
 
 `narwhal-serve --resume`, or `recovery.resume` in the router fleet file, restores the membership, roles, ejections, lifecycle state and counters from the file.
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `at` | float | Wall-clock time of the snapshot, in seconds since the epoch. |
+| `at` | float | Time of the snapshot as a Unix timestamp, in seconds. |
+| `nonce` | string or null | Nonce that the standby sent in its handoff request: 32 lowercase hexadecimal digits. Null in a handoff that the router persists locally and in the response to a request without a nonce. |
 | `run` | string | Journal run ID of the router that wrote the handoff. See [Request journal](journal.md). |
 | `model` | string | Served model name. |
 | `epoch` | integer | Lease epoch of the writer. `0` without a lease. |
@@ -74,7 +76,19 @@ The router writes the handoff at the end of every monitoring pass, after a role 
 
 ### Signature
 
-The standby reads the handoff from `GET /narwhal/handoff` of the primary, which responds with the header `X-Narwhal-Handoff-Signature: sha256=<hex>`. The value is the HMAC-SHA256, under the control token, of a JSON list of the handoff contract name, `epoch`, `holder` and `at`, a newline and the body. The standby refuses a handoff whose signature does not match, and one whose `schema_version` it cannot read. The file on disk carries no signature.
+The standby reads the handoff from `GET /narwhal/handoff` of the primary. With each request it sends a new random nonce of 16 bytes in the header `X-Narwhal-Handoff-Nonce`, as 32 lowercase hexadecimal digits. The primary responds with a version 3 handoff whose `nonce` is that value, and with the header `X-Narwhal-Handoff-Signature: sha256=<hex>`. The value is the HMAC-SHA256, under the control token, of a JSON list of the handoff contract name, `epoch`, `holder`, `at` and `nonce`, a newline and the body.
+
+To a request without a nonce, which a standby of an earlier release sends, the primary responds with version 2. Its `nonce` is null, and the signed list omits `nonce`.
+
+The standby refuses a handoff in these cases:
+
+- The signature does not match, or the standby cannot read the `schema_version`.
+- A version 3 handoff carries another `nonce` than the one the standby sent with the request. A recorded handoff therefore cannot be replayed to the standby.
+- A version 2 handoff has a `nonce` field. Only a primary of this release writes the field, and it responds to a standby of this release with version 3. Such a handoff is a replay, or the nonce header did not reach the primary.
+
+The standby accepts a version 2 handoff without a `nonce` field, which a primary of an earlier release serves, and logs a warning that identifies the primary. It checks such a handoff only by its age, its order and the lease record, as in [Standby](../../concepts/router-failover.md#standby). The next major release drops version 2.
+
+The file on disk carries no signature.
 
 ## Lease file
 
@@ -84,7 +98,7 @@ The standby reads the handoff from `GET /narwhal/handoff` of the primary, which 
 | Path | `narwhal-serve --lease-path` |
 | Written by | The router that claims, renews or releases the lease |
 
-The lease file is on storage that both routers mount. A router takes an exclusive `flock` on `<path>.lock`, reads the file, writes a temporary file and renames it over the lease file. With `--lease-witness`, the router reads and writes the lease only while that marker file exists.
+The lease file is on storage that both routers mount. A router acquires an exclusive `flock` on `<path>.lock`, reads the file, writes a temporary file and renames it over the lease file. With `--lease-witness`, the router reads and writes the lease only while that marker file exists.
 
 | Field | Type | Meaning |
 | --- | --- | --- |
@@ -118,6 +132,22 @@ The file has no expiry time. A witness that starts with an unreleased lease in t
 
 For the witness routes, see [Witness routes](../http-api/witness.md).
 
+## Lease fence file
+
+| | |
+| --- | --- |
+| Schema | `narwhal.lease-fence`, version 1 |
+| Path | `narwhal-attest --fence-state`. `narwhal deploy` sets it to `lease-fence.json` in the engine's launch directory on SSH hosts, and in the pod's `/narwhal-state` volume on Kubernetes. |
+| Written by | The attestation sidecar of the engine |
+
+The sidecar writes and syncs the file before it responds to a router request whose lease epoch is higher than the one in the file. It refuses to start when the file cannot be read or has another schema.
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `epoch` | integer | Highest router lease epoch the sidecar has admitted. |
+
+For how the routers use it, see [Engine-side fence](../../concepts/router-failover.md#engine-side-fence).
+
 ## Lifecycle document
 
 | | |
@@ -134,7 +164,7 @@ The router builds the document on each request and does not write it to disk. Di
 | `router.fleet_sha256` | string | SHA-256 of the fleet file that the router loaded. |
 | `wave.id` | string | ID of the open wave. |
 | `wave.active` | boolean | Whether a wave is open. |
-| `wave.ready_to_stop` | boolean | Whether every engine of the wave is drained. |
+| `wave.ready_to_stop` | boolean | Whether a wave is open and every engine of it is drained. |
 | `engines` | object | State of each engine, by engine ID. See the next table. |
 | `events` | list | Last 200 lifecycle events. |
 | `engine_restart_policy` | string | `individual` or `whole_wave`. |

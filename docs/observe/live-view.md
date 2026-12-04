@@ -4,14 +4,14 @@ description: Each part of the terminal view that narwhal fleet watch and narwhal
 
 # Reading the live view
 
-The live view shows what a fleet does now: the role, the load and the state of each engine, the latency of the last 30 seconds and each role change as it happens. `narwhal dev watch` draws it for a local fleet and `narwhal fleet watch` for a fleet on SSH hosts, both from the `/narwhal/state` and `/metrics` routes of the router.
+The live view displays engine roles, load, lifecycle states, recent latency measurements and role changes. `narwhal dev watch` draws it for a local fleet and `narwhal fleet watch` for a fleet on SSH hosts, both from the `/narwhal/state` and `/metrics` routes of the router.
 
 For the options, see [`narwhal dev`](../reference/cli/dev.md) and [`narwhal fleet`](../reference/cli/fleet.md). For the fields behind the view, see [State route](../reference/http-api/state.md) and [Traffic metrics](../reference/telemetry/traffic-metrics.md).
 
 ## Prerequisites
 
-- A fleet that runs. `narwhal dev watch` needs a launched local fleet, as in [Running a local fleet](../deploy/local.md).
-- For `narwhal fleet watch`, SSH access from the workstation to the router hosts, or a router URL that the workstation reaches.
+- A running fleet. `narwhal dev watch` needs a launched local fleet, as in [Running a local fleet](../deploy/local.md).
+- For `narwhal fleet watch`, SSH access from the workstation to the router hosts, or a router URL reachable from the workstation, and the control token: the secrets file of the fleet file, or `NARWHAL_ROUTER_TOKEN`. `narwhal dev watch` reads the token of the local fleet itself.
 
 ## Open the view
 
@@ -29,24 +29,24 @@ The command reads the fleet in `runs/dev`. Pass `--run` for another run director
 narwhal fleet watch
 ```
 
-The command reads the routers in the fleet file, over SSH. After a takeover it reads the router that holds the lease. To read a router that the workstation reaches directly, such as the local end of a tunnel, pass `--router` with its base URL, once for each router of a pair.
+The command reads the routers in the fleet file, over SSH. After a takeover it reads the router that holds the lease. To read a router that is directly reachable from the workstation, such as the local end of a tunnel, pass `--router` with its base URL, once for each router of a pair.
 
-`narwhal fleet watch` does not support `--target kubernetes`, because the workstation does not reach the routers of a cluster. Watch a Kubernetes fleet in Grafana, as in [Reading the dashboard](dashboard.md).
+`narwhal fleet watch` does not support `--target kubernetes`, because the workstation has no network access to the routers of a cluster. Watch a Kubernetes fleet in Grafana, as in [Reading the dashboard](dashboard.md).
 
-### Change the redraw
+### Configure the refresh interval
 
 Both commands redraw every second until you press Ctrl+C. `--interval` sets the seconds between redraws. `--once` takes two readings one interval apart, prints one frame and exits. `narwhal dev watch --once` prints the frame as JSON, and `narwhal fleet watch --once` prints it as text.
 
-When the output is not a terminal, the commands print each frame as plain text with the same figures and without the history and trend columns.
+When standard output is not a terminal, the commands print plain-text snapshots without the history or trend columns.
 
-## Follow one role change
+## Observe an engine role change
 
 A role change shows in three places of the view. To see one on a local fleet, run `narwhal dev demo`, which draws the same view and changes its load halfway through.
 
 1. Find an engine in the engine table and note its `role`.
 2. Watch the row. In the frame in which the controller moves the engine, `role` shows the new role, highlighted.
 3. In the frames that follow, read the `role, last <seconds> s` column of the same row. A vertical mark separates the colour of the old role from the colour of the new one.
-4. Read the `role switches` line. Its count went up, and the list, newest first, shows the engine with its new role.
+4. Read the `role switches` line. The counter increments, and the most recent entry identifies the engine and its new role.
 
 The `controller` line shows the decision behind the change while it is the last decision, as `moved to` and the new split.
 
@@ -54,7 +54,7 @@ The sections below describe each part of the view for lookup.
 
 ## Read the heading
 
-The first line shows the served model, the URL of the router that responded and the run directory or the fleet file. The second line shows the number of prefill and decode engines. `narwhal dev watch` adds the slots of each engine. After the second reading, the line ends with `figures cover the last <seconds> s`: the latency and throughput figures compare the newest reading with the oldest one in the view, which is at most 30 seconds older.
+The first line shows the served model, the URL of the router that responded and the run directory or the fleet file. The second line shows the number of prefill and decode engines. `narwhal dev watch` adds the slots of each engine. After the second reading, the line ends with `figures cover the last <seconds> s`: latency and throughput are calculated from the difference between the latest and oldest samples within the displayed window, up to 30 seconds.
 
 ## Read the engine table
 
@@ -74,7 +74,7 @@ For `ejected` and `quarantined`, see [Engine health](../concepts/engine-health.m
 
 The second table shows the time to first token and the time per output token at the median and the 95th percentile, and the served requests and the output tokens per second. The view computes each figure from the change of the router's histograms and counters over the window in the heading. The `trend` column draws the value of each earlier frame, scaled between the lowest and the highest value shown.
 
-A latency shows `-` while no request completed in the window.
+The view displays `-` when no request completed during the measurement window.
 
 ## Read the totals
 

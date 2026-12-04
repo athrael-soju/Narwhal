@@ -44,6 +44,8 @@ from ..spec.hosts import SSH, Host
 from ..spec.topology import default_ports
 
 OPERATION = "check Docker, the fleet's ports and what its stages need"
+TLS_URL = "NARWHAL_LOAD_BALANCER_TLS_URL"
+
 _ENGINE_PORTS = (
     ("ENGINE_PORT", "{role}'s HTTP server", "{role}"),
     ("KV_SIDE_CHANNEL_PORT", "{role}'s KV side channel", "{role}"),
@@ -172,6 +174,11 @@ def wanted(env: Mapping[str, str], hosts: Sequence[Host]) -> dict[str, list[Port
                         address,
                         binds=None if role == "witness" else url,
                     )
+                )
+            tls = _origin(env.get(TLS_URL, "")) if role == "load-balancer" else None
+            if tls is not None:
+                ports.append(
+                    Port(tls[1], "the load balancer's TLS listener", role, tls[0], binds=TLS_URL)
                 )
             if role == "router":
                 ports.extend(_monitoring(env))

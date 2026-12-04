@@ -44,32 +44,56 @@ def _s(path: str, kind: str, default: Any, description: str, *choices: str) -> S
 
 SETTINGS: tuple[Setting, ...] = (
     _s("controller.advisory", "bool", False, "Advise role changes without applying them"),
-    _s("controller.min_prefill", "int", 1, "Engines the prefill role keeps at least"),
-    _s("controller.min_decode", "int", 1, "Engines the decode role keeps at least"),
+    _s("controller.min_prefill", "int", 1, "Minimum number of prefill engines"),
+    _s("controller.min_decode", "int", 1, "Minimum number of decode engines"),
     _s("controller.monitor_interval_s", "decimal", "1.0", "Seconds between controller ticks"),
     _s(
         "controller.monitor_failure_limit",
         "int",
         5,
-        "Failed ticks in a row before the controller reports itself unhealthy",
+        "Consecutive failed ticks before the controller reports itself unhealthy",
     ),
-    _s("controller.flip_history", "int", 1000, "Role changes the controller keeps in history"),
-    _s("controller.thresholds.expand", "decimal", "1.0", "Pressure that grows a role"),
-    _s("controller.thresholds.shrink", "decimal", "0.5", "Pressure that shrinks a role"),
+    _s("controller.flip_history", "int", 1000, "Maximum number of role changes kept in history"),
+    _s(
+        "controller.thresholds.expand",
+        "decimal",
+        "1.0",
+        "Pressure threshold for expanding a role pool",
+    ),
+    _s(
+        "controller.thresholds.shrink",
+        "decimal",
+        "0.5",
+        "Pressure threshold for shrinking a role pool",
+    ),
     _s(
         "controller.thresholds.cooldown_s",
         "decimal",
         "10.0",
-        "Seconds after a move to decode before the next move to decode",
+        "Seconds after the router starts and after each move to decode during which a reactive "
+        "move to decode is blocked",
     ),
     _s(
         "controller.thresholds.sustained_intervals",
         "int",
         3,
-        "Evaluations in a row a pressure must last before a role changes",
+        "Minimum number of consecutive evaluations that a regular role change needs, and of "
+        "consecutive controller calls that a panic must last",
     ),
-    _s("controller.thresholds.dwell_s", "decimal", "0.0", "Seconds an engine stays in a role"),
-    _s("controller.thresholds.panic_ratio", "decimal", "0.0", "Pressure that skips the cooldown"),
+    _s(
+        "controller.thresholds.dwell_s",
+        "decimal",
+        "0.0",
+        "Seconds an engine keeps its role after a change or a join; a move that restores "
+        "min_prefill skips it",
+    ),
+    _s(
+        "controller.thresholds.panic_ratio",
+        "decimal",
+        "0.0",
+        "Multiple of expand that decode load must reach, with prefill load at most shrink, for a "
+        "move to decode to skip the cooldown",
+    ),
     _s(
         "controller.thresholds.flip_resident_guard",
         "int",
@@ -101,7 +125,7 @@ SETTINGS: tuple[Setting, ...] = (
         "0.25",
         "Rise in demand a decision tolerates",
     ),
-    _s("controller.reactive.confirmations", "int", 2, "Decisions in a row before acting"),
+    _s("controller.reactive.confirmations", "int", 2, "Consecutive decisions before acting"),
     _s("controller.reactive.utilization", "decimal", "0.8", "Target utilization of each role"),
     _s("controller.reactive.min_arrivals", "int", 10, "Arrivals a window needs"),
     _s(

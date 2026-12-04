@@ -13,6 +13,8 @@ from ...engines.attestation import (
     fetch_spec_identity,
     model_disagreement,
     model_identity,
+    new_nonce,
+    read_attestation,
 )
 from ...engines.client import EngineError
 from ...engines.stream import sse_token_count
@@ -201,10 +203,11 @@ class _Readmission:
             router.trust.revoke(spec.url)
             outcome.fail(spec.iid, "attestation_url is not configured")
             return
+        nonce = new_nonce()
         try:
-            response = await client.get(spec.attestation_url)
-            response.raise_for_status()
-            payload = response.json()
+            payload = await read_attestation(
+                spec, timeout_s=self.cfg.health_timeout_s, client=client, nonce=nonce
+            )
         except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
             router.trust.revoke(spec.url)
             outcome.fail(spec.iid, f"attestation unreadable: {type(exc).__name__}")
@@ -215,6 +218,7 @@ class _Readmission:
                 spec,
                 transport=self.transport,
                 payload=payload,
+                nonce=nonce,
                 identify=fetch_spec_identity,
             )
         except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
@@ -343,17 +347,16 @@ class _Readmission:
         identity_failed = False
         for spec in self.participants:
             try:
-                async with httpx.AsyncClient(
-                    timeout=cfg.health_timeout_s, transport=self.transport
-                ) as client:
-                    response = await client.get(spec.attestation_url)
-                    response.raise_for_status()
-                payload = response.json()
+                nonce = new_nonce()
+                payload = await read_attestation(
+                    spec, timeout_s=cfg.health_timeout_s, transport=self.transport, nonce=nonce
+                )
                 attested = await attest_member(
                     router,
                     spec,
                     transport=self.transport,
                     payload=payload,
+                    nonce=nonce,
                     identify=fetch_spec_identity,
                 )
                 if attested.identity != self.identities[spec.iid]:

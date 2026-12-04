@@ -14,6 +14,7 @@ from typing import Any
 import pytest
 
 from narwhal import provenance
+from narwhal.deployment import credential_files as credential_files_module
 from narwhal.deployment.kubernetes import cli, export, objects
 from narwhal.deployment.pipeline import run_record
 
@@ -59,10 +60,31 @@ def fleet(owner: objects.Owner) -> objects.Fleet:
     )
 
 
+def credential_files(spec: Document) -> dict[str, dict[str, str]]:
+    """Secret name and key behind each credential file of a pod spec, by its variable."""
+    return {
+        item["path"]: {"name": source["secret"]["name"], "key": item["key"]}
+        for volume in spec["volumes"]
+        for source in (volume.get("projected") or {}).get("sources", [])
+        if "secret" in source
+        for item in source["secret"]["items"]
+    }
+
+
+def secret_variables(spec: Document) -> list[str]:
+    """Variables that any container of a pod spec reads from a Secret."""
+    return [
+        item["name"]
+        for container in [*spec.get("initContainers", []), *spec["containers"]]
+        for item in container.get("env", [])
+        if "secretKeyRef" in (item.get("valueFrom") or {})
+    ]
+
+
 @pytest.fixture
 def engine_values() -> Document:
-    """StatefulSet values of two prepared engines."""
-    key = {"secretKeyRef": {"name": "narwhal-engine-key", "key": "key"}}
+    """StatefulSet values of two prepared engines whose API key Secret is mounted as a file."""
+    key = [("NARWHAL_ENGINE_KEY", "narwhal-engine-key", "key")]
     return {
         "count": 2,
         "image": ENGINE_IMAGE,
@@ -84,11 +106,16 @@ def engine_values() -> Document:
                     "name": "engine",
                     "image": None,
                     "resources": None,
-                    "env": [{"name": "NARWHAL_ENGINE_KEY", "valueFrom": key}],
+                    "env": [],
+                    "volumeMounts": [credential_files_module.mount("engine-credentials")],
                 },
                 {"name": "attestation", "image": NARWHAL_IMAGE, "env": []},
             ],
-            "volumes": [{"name": "model"}, {"name": "narwhal-spec", "projected": None}],
+            "volumes": [
+                {"name": "model"},
+                {"name": "narwhal-spec", "projected": None},
+                credential_files_module.secret_volume("engine-credentials", key),
+            ],
         },
     }
 

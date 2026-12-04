@@ -14,6 +14,7 @@ from ...engines.attestation import (
     IdentityRead,
     attest_identity,
     fetch_spec_identity,
+    new_nonce,
     process_start_over,
     read_attestation,
     read_process_start_of,
@@ -40,15 +41,23 @@ async def attest_member(
     *,
     transport: httpx.AsyncBaseTransport | None = None,
     payload: Any = None,
+    nonce: str | None = None,
     identify: IdentityRead | None = None,
 ) -> AttestedIdentity:
-    """Attested identity of an engine, with its trust revoked when attestation fails."""
+    """Attested identity of an engine, with its trust revoked when attestation fails.
+
+    A given payload comes with the nonce it was read with; without one, the router reads the
+    attestation over a new nonce.
+    """
     transport = router.lifecycle_transport if transport is None else transport
     router.attested_specs[endpoint(spec.url)] = spec
     if payload is None:
+        nonce = new_nonce()
         payload = await read_attestation(
-            spec, timeout_s=router.cfg.health_timeout_s, transport=transport
+            spec, timeout_s=router.cfg.health_timeout_s, transport=transport, nonce=nonce
         )
+    if nonce is None:
+        raise ValueError(f"{spec.iid}: the router verifies only an attestation read over a nonce")
     attested = await attest_identity(
         router.cfg,
         spec,
@@ -56,6 +65,7 @@ async def attest_member(
         transport=transport,
         trusted_start=router.trust.start(spec.url),
         identify=fetch_spec_identity if identify is None else identify,
+        nonce=nonce,
     )
     start = attested.identity.process_start_time_seconds
     if attested.failures or not router.trust.observe(spec.url, start):

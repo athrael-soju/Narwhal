@@ -6,14 +6,14 @@ description: Collect a redacted diagnostic bundle with narwhal diagnostics colle
 
 Two tasks use these commands:
 
-- **Save evidence**: `narwhal diagnostics collect` writes the state of a router and the files of a run to a redacted bundle. See [Collect a bundle](#collect-a-bundle). For a Kubernetes fleet, also [copy its evidence](#copy-the-evidence-of-a-kubernetes-fleet) from the cluster.
-- **Reach a host of an SSH fleet**: `narwhal deploy shell` opens a shell, and `narwhal deploy tunnel` forwards a router port. See [Reach a host of an SSH fleet](#reach-a-host-of-an-ssh-fleet).
+- **Save evidence**: Collect a redacted diagnostic bundle containing router state and deployment artifacts with `narwhal diagnostics collect`. See [Collect a bundle](#collect-a-bundle). For a Kubernetes fleet, also [copy its evidence](#copy-the-evidence-of-a-kubernetes-fleet) from the cluster.
+- **Access an SSH deployment host**: `narwhal deploy shell` opens a shell, and `narwhal deploy tunnel` forwards a router port. See [Access an SSH deployment host](#access-an-ssh-deployment-host).
 
 For the options, see [`narwhal`](../reference/cli/narwhal.md) and [`narwhal deploy`](../reference/cli/deploy.md). For the files of a bundle and what redaction removes, see [Diagnostic bundle](../reference/files/diagnostic-bundle.md).
 
 ## Collect a bundle
 
-`collect` reads a router over HTTP, so the workstation must reach the router. For a fleet on SSH hosts, [forward the router port](#forward-a-router-port) first.
+The workstation must have HTTP access to the router before running `collect`. For a fleet on SSH hosts, [forward the router port](#forward-a-router-port) first. `collect` sends the control token from `NARWHAL_ROUTER_TOKEN`, and exits with status 2 without it.
 
 ### Run the collection
 
@@ -24,7 +24,7 @@ narwhal diagnostics collect --router http://127.0.0.1:18000 --out bundle \
   --fleet narwhal-fleet.yaml --artifact .narwhal/runs/<name>/run.json
 ```
 
-`collect` creates the `--out` directory and writes the redacted bundle to it. The parent directory must exist, and the directory itself must not. `manifest.json` in the bundle lists every source with its outcome, so read it to see what was collected.
+`collect` creates the `--out` directory and writes the redacted bundle to it. The parent directory must exist, but the output directory must not. `manifest.json` records the collection result for each source.
 
 The bundle contains these sources:
 
@@ -36,7 +36,7 @@ The bundle contains these sources:
 | The instance, lifecycle and fleet files of a local fleet, and the files of its current run | `--instance`, in place of `--run` |
 | Any other regular file | `--artifact`, once for each file |
 
-From the run directory of an SSH or Kubernetes fleet, `--run` takes `run.json`, `deployment-status.json` and the `.json`, `.log`, `.stdout` and `.stderr` files under `stages/`. Name any other file of the run with `--artifact`.
+From the run directory of an SSH or Kubernetes fleet, `--run` collects `run.json`, `deployment-status.json` and the `.json`, `.log`, `.stdout` and `.stderr` files under `stages/`. Name any other file of the run with `--artifact`.
 
 `collect` sends its requests as diagnostic requests, so a standby router returns its own document for `/narwhal/state` and `/narwhal/lifecycle`. To compare both routers of a pair, collect one bundle from each.
 
@@ -47,15 +47,15 @@ From the run directory of an SSH or Kubernetes fleet, `--run` takes `run.json`, 
 | `status` | Exit status | Meaning |
 | --- | :---: | --- |
 | `success` | 0 | Every source was collected in full. |
-| `partial` | 3 | A source failed, timed out, was excluded or was cut at the byte limit. `manifest.json` lists it. |
+| `partial` | 3 | At least one source failed, timed out, was excluded or exceeded the configured byte limit. `manifest.json` lists it. |
 
 A router that is not ready returns HTTP 503 for `/ready`, so its bundle is `partial`.
 
-`collect` allows 5 seconds for each source and 30 seconds for the whole collection, and it keeps the first 8 MiB of each source. `--source-timeout`, `--timeout` and `--max-source-bytes` change these limits.
+The default timeout is 5 seconds per source and 30 seconds for the complete collection. Each source is limited to 8 MiB, and `collect` keeps the first 8 MiB of a larger source. `--source-timeout`, `--timeout` and `--max-source-bytes` change these limits.
 
 ### Check the bundle before you share it
 
-`collect` redacts each source before it writes it. It replaces the values of credential fields, bearer and basic credentials, credentials in URLs and the values of credential variables of its environment with `[REDACTED]`. In a file that is not JSON, it cuts the first line with a credential at the credential and drops the rest of the file. It leaves out credential files such as a secrets file, an `.env` file or a private key. It also removes prompts, messages and completions, and leaves out `journal.jsonl` and `completion.json`.
+`collect` redacts each source before it writes it. It replaces the values of credential fields, bearer and basic credentials, credentials in URLs and the values of credential variables of its environment with `[REDACTED]`. For non-JSON files, the command truncates the file at the first detected credential. It omits credential files such as a secrets file, an `.env` file or a private key. It also removes prompts, messages and completions, and omits `journal.jsonl` and `completion.json`.
 
 !!! warning
 
@@ -75,7 +75,7 @@ The fleet controller runs an export Job for each copy. An export replaces the ru
 
 For the layout of the directory, see [Run directory](../reference/files/run-directory.md).
 
-## Reach a host of an SSH fleet
+## Access an SSH deployment host
 
 ### Open a shell on a host
 
@@ -89,7 +89,7 @@ When the fleet's run directory has a run record, the shell opens in the host ima
 
 ### Forward a router port
 
-`tunnel` forwards ports on `127.0.0.1` of the workstation to the host of a role until it is interrupted. Each `--forward` takes a workstation port and a host port. The role is `router` by default, and `--role standby-router` selects the other router of a pair.
+`tunnel` forwards ports on `127.0.0.1` of the workstation to the host of a role until it is interrupted. Each `--forward` accepts a workstation port and a host port. The role is `router` by default, and `--role standby-router` selects the other router of a pair.
 
 A router listens on the address of its URL. Take the address and the port from the router line of `narwhal fleet status`, and pass the address as `--remote-address`. `--remote-address` takes an IP address, not a host name:
 
@@ -99,4 +99,4 @@ narwhal deploy tunnel --forward 18000:<router port> --remote-address <router add
 
 `tunnel` prints `Keep this terminal open; Ctrl-C closes its forwards. SSH errors appear here.` and keeps the forward open. The router is then reachable at `http://127.0.0.1:18000` on the workstation.
 
-The `POST` and `DELETE` control routes of the router need the control token as a bearer token. For the routes, see [Control routes](../reference/http-api/control.md).
+Every route of the router except the completion routes, `/v1/models`, `/health` and `/ready` needs the control token as a bearer token. For the routes, see [Authentication](../reference/http-api/control.md#authentication).

@@ -6,6 +6,7 @@ import json
 
 import pytest
 
+from narwhal.deployment import credential_files
 from narwhal.deployment.launch_engine import kubernetes
 from narwhal.deployment.launch_engine.kubernetes import MANIFESTS, POD_RECORDS
 from narwhal.deployment.launch_engine.plan import launch_headers, load
@@ -76,16 +77,74 @@ def test_the_pod_escapes_dollar_signs_of_launch_values(prepared_kubernetes):
     assert values["VLLM_TAG"] == "a$$b"
 
 
-def test_the_engine_and_the_sidecar_read_the_api_key_from_its_secret(prepared_kubernetes):
+def credential_volumes(run):
+    """Secret items of each credential volume of the rendered pod spec, by volume name."""
+    return {
+        volume["name"]: [
+            {"secret": source["secret"]["name"], **item}
+            for source in volume["projected"]["sources"]
+            for item in source["secret"]["items"]
+        ]
+        for volume in manifests(run)["podSpec"]["volumes"]
+        if any("secret" in source for source in volume.get("projected", {}).get("sources", []))
+    }
+
+
+def test_the_engine_and_the_sidecar_read_the_api_key_from_a_file_of_its_secret(
+    prepared_kubernetes,
+):
     run = prepared_kubernetes(
         env_settings={"NARWHAL_KUBERNETES_API_KEY_SECRET": "engine-key/token"}
     )
 
-    reference = {"secretKeyRef": {"name": "engine-key", "key": "token"}}
     pods = containers(run)
-    assert {"name": "VLLM_API_KEY", "valueFrom": reference} in pods["engine"]["env"]
-    assert {"name": "NARWHAL_ENGINE_KEY", "valueFrom": reference} in pods["attestation"]["env"]
+    assert credential_volumes(run) == {
+        "engine-credentials": [{"secret": "engine-key", "key": "token", "path": "VLLM_API_KEY"}],
+        "sidecar-credentials": [
+            {"secret": "engine-key", "key": "token", "path": "NARWHAL_ENGINE_KEY"}
+        ],
+    }
+    prefix = [part.replace("$", "$$") for part in credential_files.PREFIX]
+    for name, volume in (("engine", "engine-credentials"), ("attestation", "sidecar-credentials")):
+        assert pods[name]["command"][: len(prefix)] == prefix
+        assert credential_files.mount(volume) in pods[name]["volumeMounts"]
     assert pods["attestation"]["securityContext"]["runAsUser"] == 10002
+
+
+def test_only_the_sidecar_mounts_the_attestation_key_and_signs_with_it(prepared_kubernetes):
+    run = prepared_kubernetes()
+
+    spec = manifests(run)["podSpec"]
+    [volume] = [v for v in spec["volumes"] if "secret" in v]
+    assert volume["secret"]["secretName"] == "narwhal-attestation-key"
+    assert volume["secret"]["items"] == [{"key": "key", "path": "key"}]
+    mounted = {
+        name
+        for name, container in containers(run).items()
+        if any(mount["name"] == volume["name"] for mount in container["volumeMounts"])
+    }
+    assert mounted == {"attestation"}
+    command = containers(run)["attestation"]["command"]
+    assert command[command.index("--key-file") + 1] == "/narwhal-attestation/key"
+
+
+def test_no_container_of_the_engine_pod_reads_a_secret_into_its_environment(prepared_kubernetes):
+    run = prepared_kubernetes(
+        env_settings={"NARWHAL_KUBERNETES_API_KEY_SECRET": "engine-key/token"}
+    )
+
+    for container in containers(run).values():
+        assert all(
+            "valueFrom" not in item or "fieldRef" in item["valueFrom"] for item in container["env"]
+        )
+    assert "engine-key" not in (run / "container.env").read_text()
+
+
+def test_a_pod_without_an_api_key_mounts_no_credentials(prepared_kubernetes):
+    run = prepared_kubernetes()
+
+    assert credential_volumes(run) == {}
+    assert containers(run)["engine"]["command"][0] == "python3"
 
 
 def test_a_kubernetes_plan_takes_the_api_key_from_the_process_environment(

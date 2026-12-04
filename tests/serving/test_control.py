@@ -7,6 +7,7 @@ import json
 
 import pytest
 
+from narwhal.config import EngineContract
 from narwhal.serving.app import create_app
 from narwhal.serving.startup import check_startup
 
@@ -26,10 +27,10 @@ JOIN = {"iid": "d1", "url": "http://d1:8000", "attestation_url": "http://d1:8010
 
 @pytest.mark.parametrize(("method", "path"), CONTROL_ROUTES)
 @pytest.mark.parametrize("token", [None, "cd" * 32], ids=["no-token", "wrong-token"])
-async def test_a_control_request_without_the_token_answers_401(client, method, path, token):
+async def test_a_control_request_without_the_token_answers_401(anonymous, method, path, token):
     headers = {} if token is None else {"Authorization": f"Bearer {token}"}
 
-    response = await client.request(method, path, headers=headers, json={})
+    response = await anonymous.request(method, path, headers=headers, json={})
 
     assert response.status_code == 401
     assert response.headers["www-authenticate"] == "Bearer"
@@ -61,6 +62,19 @@ def test_create_app_refuses_a_token_equal_to_the_engine_key(make_config, monkeyp
 
     with pytest.raises(ValueError, match="TEST_ENGINE_KEY"):
         create_app(make_config(engine_api_key_env="TEST_ENGINE_KEY"), control_token=TOKEN)
+
+
+def test_create_app_refuses_an_engine_contract_without_an_attestation_key(make_config, tmp_path):
+    contract = EngineContract(engine_version="1", connector="nixl")
+    weak = tmp_path / "weak.key"
+    weak.write_text("ab" * 16)
+
+    with pytest.raises(ValueError, match="attestation_key_path"):
+        create_app(make_config(engine_contract=contract), control_token=TOKEN)
+    with pytest.raises(ValueError, match=str(weak)):
+        create_app(
+            make_config(engine_contract=contract, attestation_key_path=weak), control_token=TOKEN
+        )
 
 
 def test_create_app_refuses_more_admissions_than_dispatch_connections(make_config):

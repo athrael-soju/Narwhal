@@ -183,7 +183,7 @@ def default_ports(engine: int) -> dict[str, Any]:
 
 
 _PORT_DEFAULTS = (
-    "Engine n, the first being 1, takes by default engine port 8000+n, attestation port "
+    "Engine n, the first being 1, uses by default engine port 8000+n, attestation port "
     "9000+n, side channel port 5600+n and the UCX TCP ports from 20000+100(n-1) for 100 ports, "
     "so engines that share a host never share a port"
 )
@@ -223,7 +223,7 @@ _SECRET_KEY = r"^[-._A-Za-z0-9]+$"
 _FETCH = object_field(
     "Where the model stage fetches the checkpoint from, before discovery. The stage writes the "
     "tree into the model volume, and runs again when a field here or treeSha256 changes. "
-    "Leave it out to stage the checkpoint by hand.",
+    "Omit it to stage the checkpoint manually.",
     {
         "source": string_field(
             "hf://<owner>/<name> for a Hugging Face Hub model repository, or "
@@ -424,7 +424,7 @@ ENGINES = object_field(
             {
                 "gpu": string_field(
                     "The GPU device plugin's extended resource name, <domain>/<name>. Without "
-                    "it, access takes the one <domain>/gpu resource the engine nodes offer",
+                    "it, access uses the one <domain>/gpu resource the engine nodes offer",
                     316,
                     pattern=RESOURCE,
                     rules=[UNRESERVED],
@@ -478,7 +478,7 @@ ENGINES = object_field(
             min_items=2,
         ),
         "gpusPerEngine": integer_field(
-            "How many GPUs each engine takes, which sets each engine pod's GPU request on "
+            "Number of GPUs each engine uses, which sets each engine pod's GPU request on "
             "Kubernetes. Without it, each engine takes an equal share of its host's or node's "
             "GPUs. On Kubernetes without nodes, it must divide each node's GPUs, and each node "
             "runs as many engines as its GPUs allow. On SSH hosts it needs nodes, and each host "

@@ -22,7 +22,7 @@ Every response to a completion request carries the request ID that the router as
 grep -F '"rid": "<request ID>"' journal.jsonl
 ```
 
-The row of a completed request has `"terminal": "completed"` and `"status": 200`. `prefill_iid` and `decode_iid` name the engines that served it, and `ttft_s`, `tpot_s` and `duration_s` give its times. To search by an ID that the client chose, send it as `x-request-id` on the request and search for `"client_rid": "<client ID>"`.
+The row of a completed request has `"terminal": "completed"` and `"status": 200`. `prefill_iid` and `decode_iid` identify the engines that served it, and `ttft_s`, `tpot_s` and `duration_s` give its times. To search by an ID that the client chose, send it as `x-request-id` on the request and search for `"client_rid": "<client ID>"`.
 
 ## Path
 
@@ -71,7 +71,7 @@ The router writes one request row when a client request ends, whatever its outco
 | `input_len` | integer | Prompt length in tokens. `0` until the router sizes the prompt. |
 | `input_sized` | boolean | Whether the router sized the prompt. |
 | `wanted_len` | integer | Output length that the request asked for, in tokens. |
-| `output_len` | integer or null | Output tokens. The router counts token IDs when the engine streams them and takes the engine's reported count otherwise. |
+| `output_len` | integer or null | Output tokens. The router counts token IDs when the engine streams them and uses the engine's reported count otherwise. |
 | `ttft_s` | float or null | Time from arrival to the end of prefill. The router compares it with `slo.ttft_s`. |
 | `tpot_s` | float or null | Time from the end of prefill to the last token, divided by `output_len - 1`. Null for fewer than two output tokens. |
 | `first_byte_s` | float or null | Time from arrival to the first output token. |

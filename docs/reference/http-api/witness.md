@@ -1,12 +1,12 @@
 ---
-description: The lease, health and metrics routes of narwhal-witness, with the signed headers, request fields, answer fields and status codes.
+description: The lease, health and metrics routes of narwhal-witness, with the signed headers, request fields, response fields and status codes.
 ---
 
 # Witness routes
 
 `narwhal-witness` serves six routes: `GET /lease`, `POST /lease/acquire`, `POST /lease/renew`, `POST /lease/release`, `GET /health` and `GET /metrics`. The routers of a pair call the four lease routes to elect the primary. For how the routers use the lease, see [Router lease and failover](../../concepts/router-failover.md). For the options of the command, see [`narwhal-witness`](../cli/narwhal-witness.md).
 
-The witness listens on `127.0.0.1` and port `8470` unless `--host` and `--port` say otherwise. It serves plain HTTP/1.1 and closes a connection that stays idle for 5 seconds. Every answer to a `GET` or `POST` request carries `Cache-Control: no-store`. A `GET` or `POST` request for any other path returns HTTP 404 with `{"error": "no such route"}`. The witness answers any other method with HTTP 501.
+The witness listens on `127.0.0.1` and port `8470` unless `--host` and `--port` say otherwise. It serves plain HTTP/1.1 and closes a connection that stays idle for 5 seconds. Every response to a `GET` or `POST` request carries `Cache-Control: no-store`. A `GET` or `POST` request for any other path returns HTTP 404 with `{"error": "no such route"}`. The witness returns HTTP 501 for any other method.
 
 ## Request signature
 
@@ -48,22 +48,22 @@ The refusal of a request signed before the witness started also carries `started
 
 The witness keeps each nonce for 30 seconds after the time of its request.
 
-## Answer signature
+## Response signature
 
-Every answer of a lease route carries `X-Narwhal-Witness-Signature`, including a refusal with HTTP 401. The value is `sha256=` followed by the hexadecimal HMAC-SHA256, under the control token, of these four values joined by newline characters. The first value is the literal `narwhal.witness-answer`:
+Every response of a lease route carries `X-Narwhal-Witness-Signature`, including a refusal with HTTP 401. The value is `sha256=` followed by the hexadecimal HMAC-SHA256, under the control token, of these four values joined by newline characters. The first value is the literal `narwhal.witness-answer`:
 
 ```text
 narwhal.witness-answer
 <status code>
-<SHA-256 of the answer body, hexadecimal>
+<SHA-256 of the response body, hexadecimal>
 <X-Narwhal-Witness-Nonce of the request>
 ```
 
-A router rejects an answer whose signature does not match its request.
+A router rejects a response whose signature does not match its request.
 
 ## Lease fields
 
-The lease routes answer HTTP 200 and HTTP 409 with these fields. An HTTP 409 answer adds `error`, the reason for the refusal.
+The lease routes return these fields with HTTP 200 and HTTP 409. An HTTP 409 response adds `error`, the reason for the refusal.
 
 | Field | Type | Meaning |
 | --- | --- | --- |
@@ -80,17 +80,17 @@ A witness that starts without its state file grants no lease for `--max-ttl` sec
 
 Each lease route below lists its own outcomes: HTTP 200 with the lease fields, HTTP 409 with the lease fields and `error`, and HTTP 400 or HTTP 503 with only `error`. Every lease route also refuses a request in these cases, before it runs the operation:
 
-| Case | Status | Answer |
+| Case | Status | Response |
 | --- | :---: | --- |
 | The request failed authentication | 401 | `error`, as in [Request signature](#request-signature). |
-| The `Content-Length` is not a number from 0 to 4096 | 413 | `{"error": "body too long"}`. The answer carries no signature, and the witness closes the connection. |
+| The `Content-Length` is not a number from 0 to 4096 | 413 | `{"error": "body too long"}`. The response carries no signature, and the witness closes the connection. |
 | The body of a `POST` request is not a JSON object | 400 | `{"error": "send a JSON object"}` |
 
 ## `GET /lease`
 
 Returns the current lease. The request is signed and has no body.
 
-| Outcome | Status | Answer |
+| Outcome | Status | Response |
 | --- | :---: | --- |
 | Read | 200 | The lease fields |
 
@@ -123,7 +123,7 @@ Grants the lease to a holder when the lease is free, released or expired, or whe
 }
 ```
 
-A new grant takes the epoch that is one above the larger of the stored epoch and `after_epoch`. A holder whose lease is unexpired keeps its epoch, and the lease expires `ttl_s` seconds after the request. The witness writes the grant to its state file before it answers, except when the holder of an unexpired lease acquires it again with the same `ttl_s`.
+The epoch of a new grant is one above the larger of the stored epoch and `after_epoch`. A holder whose lease is unexpired keeps its epoch, and the lease expires `ttl_s` seconds after the request. The witness writes the grant to its state file before it responds, except when the holder of an unexpired lease acquires it again with the same `ttl_s`.
 
 | Outcome | Status | `error` |
 | --- | :---: | --- |
@@ -178,7 +178,7 @@ Extends the unexpired lease of its holder to `ttl_s` seconds after the request. 
 
 ## `POST /lease/release`
 
-Frees the lease of its holder, so that another router can acquire it at once. The witness writes the release to its state file before it answers.
+Frees the lease of its holder, so that another router can acquire it at once. The witness writes the release to its state file before it responds.
 
 | Field | Type | Required | Meaning |
 | --- | --- | --- | --- |
@@ -199,7 +199,7 @@ Frees the lease of its holder, so that another router can acquire it at once. Th
 | `holder` or `epoch` is missing or has the wrong type | 400 | `give the holder and its epoch` |
 | The witness could not write its state file | 503 | `cannot write witness state <path>: <reason>` |
 
-The answer to a release keeps the epoch and the holder, with `remaining_s` at `0.0`:
+The response to a release keeps the epoch and the holder, with `remaining_s` at `0.0`:
 
 ```json
 {

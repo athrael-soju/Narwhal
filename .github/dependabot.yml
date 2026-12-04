@@ -1,0 +1,29 @@
+# .github/workflows/digests.yml updates image digests, and sets every reference to an image to
+# the same digest.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: ci
+      include: scope
+    groups:
+      actions:
+        patterns: ['*']
+  # Updates the pins and their hashes in constraints-dev.txt, and the exact pins in pyproject.toml.
+  - package-ecosystem: pip
+    directory: /
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: build
+      include: scope
+    groups:
+      python:
+        patterns: ['*']
+    # This dependency has a separate pin for each Python version range. Update them manually with
+    # tools/maintenance/hash_constraints.py.
+    ignore:
+      - dependency-name: pymdown-extensions

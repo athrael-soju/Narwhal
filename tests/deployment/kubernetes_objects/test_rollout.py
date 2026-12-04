@@ -81,6 +81,7 @@ def test_settings_env_takes_the_charts_images_and_generated_secrets(fleet_docume
     assert rollout.generated_secrets(env) == [
         {"name": "narwhal-router-token", "key": "token"},
         {"name": "narwhal-engine-key", "key": "key"},
+        {"name": "narwhal-attestation-key", "key": "key"},
     ]
 
 
@@ -96,10 +97,13 @@ def test_settings_env_takes_the_pinned_releases_images(fleet_document):
     assert env["NARWHAL_ENGINE_IMAGE"] == image_entry("vllm")["reference"]
 
 
-def test_a_named_secret_is_no_generated_secret(env):
+def test_a_named_secret_is_no_generated_secret_and_the_attestation_key_always_is(env):
     named = {**env, "NARWHAL_KUBERNETES_API_KEY_SECRET": "engine-key-v2/key"}
 
-    assert rollout.generated_secrets(named) == [{"name": "narwhal-router-token", "key": "token"}]
+    assert rollout.generated_secrets(named) == [
+        {"name": "narwhal-router-token", "key": "token"},
+        {"name": "narwhal-attestation-key", "key": "key"},
+    ]
 
 
 @pytest.mark.parametrize(

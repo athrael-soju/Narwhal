@@ -11,7 +11,10 @@ import sys
 
 import pytest
 
+from narwhal.deployment import credential_files as credential_files_module
 from narwhal.deployment.kubernetes import objects
+
+from .conftest import credential_files, secret_variables
 
 FLEET_FILE = "deploy/r/fleet/fleet.json"
 FILES = {"fleet.json": b'{"serving": {"graceful_timeout_s": 30}}', "profiles.json": b"{}"}
@@ -110,15 +113,41 @@ def test_router_command_names_the_fleet_file_lease_and_status_and_escapes_fleet_
     assert command[-2:] == ["--log-level", "$$(HOME)"]
 
 
-def test_router_pods_read_both_credentials_from_their_secrets(fleet):
-    env = router(objects.routers(fleet, settings()))["env"]
+def test_router_pods_read_both_credentials_from_files_of_their_secrets(fleet):
+    spec = statefulset(objects.routers(fleet, settings()))["spec"]["template"]["spec"]
+    container = router(objects.routers(fleet, settings()))
 
-    names = {item["name"]: item for item in env}
-    assert names["NARWHAL_ROUTER_TOKEN"]["valueFrom"]["secretKeyRef"]["name"] == (
-        "narwhal-router-token"
-    )
-    assert "NARWHAL_ENGINE_KEY" in names
+    assert credential_files(spec) == {
+        "NARWHAL_ROUTER_TOKEN": {"name": "narwhal-router-token", "key": "token"},
+        "NARWHAL_ENGINE_KEY": {"name": "narwhal-engine-key", "key": "key"},
+    }
+    assert secret_variables(spec) == []
+    assert credential_files_module.mount() in container["volumeMounts"]
+    names = {item["name"]: item for item in container["env"]}
     assert names["NARWHAL_ROUTERS_DOMAIN"]["value"] == "routers.narwhal.svc.cluster.local"
+
+
+def test_router_pods_mount_the_attestation_key_from_its_secret(fleet):
+    documents = objects.routers(fleet, settings())
+
+    volumes = statefulset(documents)["spec"]["template"]["spec"]["volumes"]
+    [volume] = [v for v in volumes if "secret" in v]
+    mounts = {m["name"]: m for m in router(documents)["volumeMounts"]}
+    assert volume["secret"]["secretName"] == "narwhal-attestation-key"
+    assert mounts[volume["name"]] == {
+        "name": volume["name"],
+        "mountPath": "/narwhal-attestation",
+        "readOnly": True,
+    }
+
+
+def test_router_command_loads_the_credential_files_before_the_router_starts(fleet):
+    command = router(objects.routers(fleet, settings()))["command"]
+
+    prefix = [part.replace("$", "$$") for part in credential_files_module.PREFIX]
+    assert command[: len(prefix)] == prefix
+    assert command[len(prefix) : len(prefix) + 3] == ["python3", "-I", "-c"]
+    assert "$(NARWHAL_POD_IP)" in command
 
 
 def test_routers_need_the_control_token(fleet):

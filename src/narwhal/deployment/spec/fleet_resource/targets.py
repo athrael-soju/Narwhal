@@ -8,7 +8,16 @@ from ....observability.stack.make_targets import DEFAULT_FLEET
 from ... import model_fetch
 from .. import router_settings
 from .identity import MAX_ENGINES
-from .patterns import DESTINATION, FABRIC_INTERFACE, HOST_NAME, ORIGIN, PATH, PRINTABLE, SHA256
+from .patterns import (
+    DESTINATION,
+    FABRIC_INTERFACE,
+    HOST_NAME,
+    ORIGIN,
+    PATH,
+    PRINTABLE,
+    SHA256,
+    TLS_ORIGIN,
+)
 from .rules import (
     array_field,
     boolean_field,
@@ -29,15 +38,39 @@ def _origin(description: str) -> dict:
     return string_field(description, 256, pattern=ORIGIN)
 
 
-def _role_host(description: str, *, url: str, required: Sequence[str] = ("url",)) -> dict:
+def _role_host(
+    description: str,
+    *,
+    url: str,
+    required: Sequence[str] = ("url",),
+    more: dict | None = None,
+) -> dict:
     return object_field(
         description,
         {
             "host": string_field("The name of the host in spec.ssh.hosts", 63, pattern=HOST_NAME),
             "url": _origin(url),
+            **(more or {}),
         },
         required=required,
     )
+
+
+_BALANCER_TLS = object_field(
+    "A TLS listener of HAProxy, beside the HTTP one",
+    {
+        "url": string_field(
+            "https://HOST:PORT HAProxy binds with TLS, the origin clients use",
+            256,
+            pattern=TLS_ORIGIN,
+        ),
+        "certificate": _path(
+            "The PEM file on the load balancer's host with the certificate, its chain and the "
+            "private key. The SSH user must be able to read it"
+        ),
+    },
+    required=["url", "certificate"],
+)
 
 
 _SSH_ENGINE = object_field(
@@ -66,16 +99,17 @@ _SSH_ENGINE = object_field(
 
 
 SSH = object_field(
-    "SSH hosts only: the hosts, how the workstation reaches them, the router pair, the "
+    "SSH hosts only: the hosts, how the workstation connects to them, the router pair, the "
     "release they install and the monitoring stack. The fleet controller ignores it. Relative "
-    "paths are relative to the directory narwhal deploy runs in",
+    "paths resolve against the working directory of narwhal deploy",
     {
         "knownHosts": _path(
-            "The known-hosts file with the verified key of every host and of the jump host. "
+            "The known-hosts file that contains the verified key of every host and of the jump "
+            "host. "
             "narwhal deploy checks each key against it and never writes to it"
         ),
         "jump": string_field(
-            "The one jump host every connection goes through, an alias or user@host. It "
+            "Optional jump host for every connection, an alias or user@host. It "
             "authenticates with a key or the SSH agent",
             253,
             pattern=DESTINATION,
@@ -127,6 +161,7 @@ SSH = object_field(
             "The HAProxy load balancer of a router pair. Its host is the primary router's by "
             "default",
             url="http://HOST:PORT HAProxy binds, the origin clients use",
+            more={"tls": _BALANCER_TLS},
         ),
         "lease": object_field(
             "How the router pair elects its primary: through narwhal-witness, which grants the "
@@ -150,13 +185,12 @@ SSH = object_field(
             "own in spec.ssh.engines"
         ),
         "modelCache": _path(
-            "The workstation directory the model stage fetches spec.engines.model.fetch into "
-            f"before it streams the tree to each engine host. Defaults to "
+            "The workstation directory where the model stage caches the "
+            "spec.engines.model.fetch checkpoint before it streams the tree to each engine "
+            f"host. Defaults to "
             f"{model_fetch.DEFAULT_CACHE}"
         ),
-        "engines": array_field(
-            "Settings of single engines on their hosts", _SSH_ENGINE, 64, map_keys=["engine"]
-        ),
+        "engines": array_field("Per-engine settings", _SSH_ENGINE, 64, map_keys=["engine"]),
         "monitoring": object_field(
             "The monitoring stack on the primary router's host",
             {

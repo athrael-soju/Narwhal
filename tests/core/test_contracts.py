@@ -24,9 +24,10 @@ DOCUMENTED = [
     ("fleet", "narwhal.fleet", 2),
     ("effective_config", "narwhal.effective-config", 2),
     ("profiles", "narwhal.profiles", 1),
-    ("attestation", "narwhal.attestation", 1),
-    ("handoff", "narwhal.handoff", 2),
+    ("attestation", "narwhal.attestation", 2),
+    ("handoff", "narwhal.handoff", 3),
     ("lease", "narwhal.router-lease", 1),
+    ("lease_fence", "narwhal.lease-fence", 1),
     ("witness", "narwhal.witness-lease", 1),
     ("lifecycle", "narwhal.lifecycle", 1),
     ("membership", "narwhal.membership", 1),
@@ -41,6 +42,8 @@ DOCUMENTED = [
     ("trial", "narwhal.capacity-trial", 1),
     ("release_manifest", "narwhal.release-manifest", 1),
 ]
+# Earlier versions that a contract reads beside the one it writes.
+OLDER = {"attestation": [1], "handoff": [2]}
 
 
 @pytest.fixture
@@ -56,7 +59,9 @@ def test_the_manifest_lists_every_documented_interface_at_its_documented_version
     assert validate_document(document, contracts.CLI) == 1
     rows = document["contracts"]
     assert {(key, row["schema"], row["write"]) for key, row in rows.items()} == set(DOCUMENTED)
-    assert all(row["read"] == [row["write"]] for row in rows.values())
+    assert {key: row["read"] for key, row in rows.items()} == {
+        key: [*OLDER.get(key, []), write] for key, _, write in DOCUMENTED
+    }
 
 
 def test_versioned_prefixes_the_body_with_its_schema_and_current_version():

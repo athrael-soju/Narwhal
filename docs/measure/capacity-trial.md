@@ -4,21 +4,21 @@ description: Offer a synthetic workload to a fleet at fixed rates with deploy ru
 
 # Running a capacity trial
 
-A capacity trial offers a synthetic workload to a serving fleet at fixed request rates and passes a rate when enough of the offered requests meet both latency limits. `narwhal deploy run --trial` runs the trial as the last stage of an SSH deployment and checks the routers and the monitoring stack with it. `python -m narwhal.deployment.load_trial` runs the load client alone against any router.
+A capacity trial submits a synthetic workload to a running fleet at predefined request rates and evaluates whether each rate satisfies the configured latency and attainment thresholds. `narwhal deploy run --trial` runs the trial as the last stage of an SSH deployment and checks the routers and the monitoring stack with it. Use `python -m narwhal.deployment.load_trial` to run the load client independently against a router.
 
-For the trial file, the workload file and every result file, see [Capacity trial files](../reference/files/capacity-trial.md). For the options, see [`narwhal deploy`](../reference/cli/deploy.md) and [Module commands](../reference/cli/modules.md).
+For the trial file, the workload file and the result files, see [Capacity trial files](../reference/files/capacity-trial.md). For the options, see [`narwhal deploy`](../reference/cli/deploy.md) and [Module commands](../reference/cli/modules.md).
 
 ## Prerequisites
 
-- A fleet that serves, with no other client traffic. The trial waits for an idle router before it offers load, and on SSH hosts it fails a rate when the routers served requests that the trial did not send.
+- A running fleet. Ensure no other client traffic reaches the fleet during the trial. The trial waits for an idle router before it offers load, and on SSH hosts it fails a rate when the routers served requests that the trial did not send.
 - For `--trial`, a fleet on SSH hosts that `narwhal deploy run` deployed with its monitoring stack. See [Deploying to SSH hosts](../deploy/ssh.md).
 - For `--trial`, engines that run with prefix caching off. Set the launch input `NARWHAL_PREFIX_CACHING` to `false` in `spec.engines.launch`, as in [Engine launch settings](../reference/configuration/engine-launch.md). `narwhal deploy run --trial` refuses to start while an engine has another value, and the stage fails when the runtime check of an engine shows prefix caching on.
 
-## What passes
+## Pass criteria
 
-A request passes when it completes with a TTFT of at most `ttft_s` and a TPOT of at most `tpot_s`. A request with one output token has no TPOT and needs only the TTFT limit. A request that fails, or that the client does not send, does not pass.
+A request passes if it completes successfully and satisfies both the TTFT limit `ttft_s` and the TPOT limit `tpot_s`. A request with one output token has no TPOT and needs only the TTFT limit. A request that fails, or that the client does not send, does not pass.
 
-A rate passes when the share of offered requests that pass is at least `attainment` and the client sent every request on schedule. With 200 requests and an attainment of 0.95, at least 190 requests must pass.
+A request rate passes if the proportion of offered requests that pass is at least `attainment` and all requests were submitted on schedule. With 200 requests and an attainment of 0.95, at least 190 requests must pass.
 
 ## Run the trial stage
 
@@ -41,7 +41,7 @@ The trial file is a `narwhal.capacity-trial` JSON document. It sets the prompt a
 }
 ```
 
-Choose `input_tokens` and `output_tokens` inside the range that the profiles cover. The stage fails before it offers load when a length is outside an engine's profiled range, or when one request has more tokens than the profiled resident KV tokens.
+Select input and output token counts within the measured ranges of the engine profiles. The stage fails before it offers load when a length is outside an engine's profiled range, or when one request has more tokens than the profiled resident KV tokens.
 
 ### Run the stage
 
@@ -55,13 +55,13 @@ With `--trial`, the run continues past `monitoring` to the `trial` stage. The st
 2. Compares the client's records with the request journals and the counters of the routers.
 3. Checks that one router controlled the fleet before and after the rate.
 
-Each rate is judged as in [What passes](#what-passes). The stage also fails a rate when control of the fleet moved or the records do not reconcile. The stage prints `trial: rate-<rate>: <count> of <offered> offers within the limits` for each rate and stops at the first rate that fails.
+Each rate is judged by the [pass criteria](#pass-criteria). The rate also fails if fleet control changes or the client and router records cannot be reconciled. The stage prints `trial: rate-<rate>: <count> of <offered> offers within the limits` for each rate and stops at the first rate that fails.
 
 After the last rate, the stage queries Prometheus for the series that the trial must show: every engine target up at every scrape, requests served and decode tokens observed by the routers, prompt and output tokens computed by the engines, and the role and pool load series of the controlling router at every scrape. It then runs `narwhal-check --ring` on the primary router host. When all of this passes, the stage prints `trial: every rate, the reconciliation, the series and the KV ring passed`.
 
 ### Read the result
 
-The run's stage directory contains `trial-result.json` with one row for each rate, and one `rate-<rate>` directory for each rate with the request records and the summary. The summary of a rate keeps three figures apart:
+The run's stage directory contains `trial-result.json` with one row for each rate, and one `rate-<rate>` directory for each rate with the request records and the summary. The summary of a rate distinguishes between the offered request rate, achieved throughput and attainment:
 
 | Figure | Field | Meaning |
 | --- | --- | --- |
@@ -75,7 +75,7 @@ When the stage fails, `narwhal deploy run` reports the cause and the file to rea
 
 To run the trial again with other rates or thresholds, change the trial file and repeat the command. A changed file reruns only the `trial` stage.
 
-## Run the load client alone
+## Run the load client independently
 
 The module `narwhal.deployment.load_trial` is the load client of the stage. It offers one rate for each run and checks only the client side.
 
@@ -109,4 +109,4 @@ The client does not send a request that is due more than `--max-lag` seconds lat
 | 2 | The attainment is below `--attainment`, or the client missed its schedule. |
 | 1 | The run could not start or finish, for example because the warmup request failed or the router did not become idle. |
 
-When `--base` is a load balancer that forwards only the serving routes, pass `--state-base` with the origin of the router, where the client reads `/narwhal/state`. When the router needs a bearer token, pass the environment variable that contains it with `--api-key-env`.
+When `--base` is a load balancer that forwards only the serving routes, pass `--state-base` with the origin of the router, where the client reads `/narwhal/state`. `/narwhal/state` needs the router control token: pass the environment variable that contains it with `--router-token-env`. When the serving endpoint needs a bearer token of its own, pass the environment variable that contains it with `--api-key-env`.

@@ -24,6 +24,7 @@ from ...spec.inputs import (
     RELEASE,
     node_number,
 )
+from ...spec.role_env import ATTESTATION_KEY_PATH
 from . import deployment as ssh_target
 
 if TYPE_CHECKING:
@@ -339,6 +340,8 @@ cat {launch}/container-start.json 2> /dev/null || echo '{{}}'
                 "serve",
                 "--run",
                 "{root}/" + launch,
+                "--key-file",
+                "{root}/" + ATTESTATION_KEY_PATH,
             ),
             environment,
             [(url, ssh_target.HEALTH_SECONDS)],

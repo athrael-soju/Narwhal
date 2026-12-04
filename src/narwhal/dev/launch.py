@@ -57,6 +57,7 @@ from narwhal.files import digest, write_private
 from narwhal.profiling.model import nominal_profile
 from narwhal.profiling.store import ProfileStore
 from narwhal.runtime.control_token import ROUTER_TOKEN_ENV, token_problem
+from narwhal.runtime.control_token import headers as token_headers
 
 from . import direct, lifecycle
 from .graph import DIRECT_GRAPH, ENGINE, LAUNCHED_GRAPH
@@ -132,6 +133,17 @@ def router_token(root: Path) -> str:
     if problem := token_problem(token, str(path)):
         raise ValueError(problem)
     return token
+
+
+ATTESTATION_KEY_FILE = "attestation-key"
+
+
+def attestation_key_file(root: Path) -> Path:
+    """File of the local fleet's attestation key, created in the run directory when missing."""
+    path = root / ATTESTATION_KEY_FILE
+    if not path.is_file():
+        write_private(path, secrets.token_hex(32) + "\n")
+    return path
 
 
 def _key_variable(fleet: dict) -> str | None:
@@ -453,6 +465,9 @@ class _Launch:
             fleet.setdefault("engine", {})["engine_api_key_env"] = variable
         if not self.direct:
             fleet.pop("engine_contract", None)
+            fleet.setdefault("engine", {})["attestation_key_path"] = str(
+                attestation_key_file(self.root)
+            )
             allocation = lifecycle.read(self.root / "engine-launch.json")
             for engine in self.engines:
                 lifecycle.write(
@@ -531,11 +546,11 @@ class _Launch:
                 engine_metrics = load_backend(
                     fleet.get("engine", {}).get("backend", DEFAULT_BACKEND)
                 ).metrics.path
-                for name, url in [
-                    ("router", router + "/metrics"),
-                    *[(e["iid"], e["url"] + engine_metrics) for e in fleet["engines"]],
+                for name, url, sent in [
+                    ("router", router + "/metrics", token_headers(router_token(self.root))),
+                    *[(e["iid"], e["url"] + engine_metrics, None) for e in fleet["engines"]],
                 ]:
-                    metrics = client.get(url)
+                    metrics = client.get(url, headers=sent)
                     metrics.raise_for_status()
                     (evidence / f"{name}-metrics.txt").write_text(metrics.text)
                 client.get(router + "/ready").raise_for_status()
@@ -719,6 +734,8 @@ class _Launch:
                 "serve",
                 "--run",
                 str(self._engine_run(context, context.instance)),
+                "--key-file",
+                str(attestation_key_file(self.root)),
             ],
             {f"NARWHAL_NODE_{number}_ATTESTATION_URL": url},
             url,

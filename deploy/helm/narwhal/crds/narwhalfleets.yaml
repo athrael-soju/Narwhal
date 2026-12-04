@@ -7,7 +7,7 @@ metadata:
     "app.kubernetes.io/name": "narwhal"
     "app.kubernetes.io/part-of": "narwhal"
   annotations:
-    "narwhal-inference.com/schema-sha256": "76faa43589459043baf8d443377f0ee9eb5e64ec114d5857e0078de31ea40ce8"
+    "narwhal-inference.com/schema-sha256": "8fc8c0cf753c0e20bea66f5da570c5d7e9f25115b42822fb632807c0258d1745"
 spec:
   group: "narwhal-inference.com"
   names:
@@ -112,7 +112,7 @@ spec:
                           pattern: "^[0-9a-f]{64}$"
                         fetch:
                           type: "object"
-                          description: "Where the model stage fetches the checkpoint from, before discovery. The stage writes the tree into the model volume, and runs again when a field here or treeSha256 changes. Leave it out to stage the checkpoint by hand."
+                          description: "Where the model stage fetches the checkpoint from, before discovery. The stage writes the tree into the model volume, and runs again when a field here or treeSha256 changes. Omit it to stage the checkpoint manually."
                           properties:
                             source:
                               type: "string"
@@ -276,7 +276,7 @@ spec:
                       properties:
                         gpu:
                           type: "string"
-                          description: "The GPU device plugin's extended resource name, <domain>/<name>. Without it, access takes the one <domain>/gpu resource the engine nodes offer"
+                          description: "The GPU device plugin's extended resource name, <domain>/<name>. Without it, access uses the one <domain>/gpu resource the engine nodes offer"
                           maxLength: 316
                           pattern: "^[a-z0-9]([-a-z0-9.]*[a-z0-9])?/[A-Za-z0-9]([-A-Za-z0-9_.]*[A-Za-z0-9])?$"
                           x-kubernetes-validations:
@@ -323,7 +323,7 @@ spec:
                             - "infiniband"
                     ports:
                       type: "object"
-                      description: "The ports every engine serves on, unless its entry of nodes sets its own. Engine n, the first being 1, takes by default engine port 8000+n, attestation port 9000+n, side channel port 5600+n and the UCX TCP ports from 20000+100(n-1) for 100 ports, so engines that share a host never share a port"
+                      description: "The ports every engine serves on, unless its entry of nodes sets its own. Engine n, the first being 1, uses by default engine port 8000+n, attestation port 9000+n, side channel port 5600+n and the UCX TCP ports from 20000+100(n-1) for 100 ports, so engines that share a host never share a port"
                       properties:
                         engine:
                           type: "integer"
@@ -420,7 +420,7 @@ spec:
                       x-kubernetes-list-type: "atomic"
                     gpusPerEngine:
                       type: "integer"
-                      description: "How many GPUs each engine takes, which sets each engine pod's GPU request on Kubernetes. Without it, each engine takes an equal share of its host's or node's GPUs. On Kubernetes without nodes, it must divide each node's GPUs, and each node runs as many engines as its GPUs allow. On SSH hosts it needs nodes, and each host needs that many GPUs for each engine nodes places there"
+                      description: "Number of GPUs each engine uses, which sets each engine pod's GPU request on Kubernetes. Without it, each engine takes an equal share of its host's or node's GPUs. On Kubernetes without nodes, it must divide each node's GPUs, and each node runs as many engines as its GPUs allow. On SSH hosts it needs nodes, and each host needs that many GPUs for each engine nodes places there"
                       minimum: 1
                       maximum: 64
                     nodeCount:
@@ -575,19 +575,19 @@ spec:
                       message: "must be greater than 0"
                 controller:
                   type: "object"
-                  description: "The role controller of the routers. A field left out keeps the router's default"
+                  description: "The role controller of the routers. An omitted field keeps the router's default"
                   properties:
                     advisory:
                       type: "boolean"
                       description: "Advise role changes without applying them. Default false"
                     minPrefill:
                       type: "integer"
-                      description: "Engines the prefill role keeps at least. Default 1"
+                      description: "Minimum number of prefill engines. Default 1"
                       minimum: 0
                       maximum: 2147483647
                     minDecode:
                       type: "integer"
-                      description: "Engines the decode role keeps at least. Default 1"
+                      description: "Minimum number of decode engines. Default 1"
                       minimum: 0
                       maximum: 2147483647
                     monitorIntervalS:
@@ -597,12 +597,12 @@ spec:
                       pattern: "^(0|[1-9][0-9]{0,6})(\\.[0-9]{1,6})?$"
                     monitorFailureLimit:
                       type: "integer"
-                      description: "Failed ticks in a row before the controller reports itself unhealthy. Default 5"
+                      description: "Consecutive failed ticks before the controller reports itself unhealthy. Default 5"
                       minimum: 0
                       maximum: 2147483647
                     flipHistory:
                       type: "integer"
-                      description: "Role changes the controller keeps in history. Default 1000"
+                      description: "Maximum number of role changes kept in history. Default 1000"
                       minimum: 0
                       maximum: 2147483647
                     thresholds:
@@ -611,32 +611,32 @@ spec:
                       properties:
                         expand:
                           type: "string"
-                          description: "Pressure that grows a role. Default \"1.0\""
+                          description: "Pressure threshold for expanding a role pool. Default \"1.0\""
                           maxLength: 16
                           pattern: "^(0|[1-9][0-9]{0,6})(\\.[0-9]{1,6})?$"
                         shrink:
                           type: "string"
-                          description: "Pressure that shrinks a role. Default \"0.5\""
+                          description: "Pressure threshold for shrinking a role pool. Default \"0.5\""
                           maxLength: 16
                           pattern: "^(0|[1-9][0-9]{0,6})(\\.[0-9]{1,6})?$"
                         cooldownS:
                           type: "string"
-                          description: "Seconds after a move to decode before the next move to decode. Default \"10.0\""
+                          description: "Seconds after the router starts and after each move to decode during which a reactive move to decode is blocked. Default \"10.0\""
                           maxLength: 16
                           pattern: "^(0|[1-9][0-9]{0,6})(\\.[0-9]{1,6})?$"
                         sustainedIntervals:
                           type: "integer"
-                          description: "Evaluations in a row a pressure must last before a role changes. Default 3"
+                          description: "Minimum number of consecutive evaluations that a regular role change needs, and of consecutive controller calls that a panic must last. Default 3"
                           minimum: 0
                           maximum: 2147483647
                         dwellS:
                           type: "string"
-                          description: "Seconds an engine stays in a role. Default \"0.0\""
+                          description: "Seconds an engine keeps its role after a change or a join; a move that restores min_prefill skips it. Default \"0.0\""
                           maxLength: 16
                           pattern: "^(0|[1-9][0-9]{0,6})(\\.[0-9]{1,6})?$"
                         panicRatio:
                           type: "string"
-                          description: "Pressure that skips the cooldown. Default \"0.0\""
+                          description: "Multiple of expand that decode load must reach, with prefill load at most shrink, for a move to decode to skip the cooldown. Default \"0.0\""
                           maxLength: 16
                           pattern: "^(0|[1-9][0-9]{0,6})(\\.[0-9]{1,6})?$"
                         flipResidentGuard:
@@ -675,7 +675,7 @@ spec:
                           pattern: "^(0|[1-9][0-9]{0,6})(\\.[0-9]{1,6})?$"
                         confirmations:
                           type: "integer"
-                          description: "Decisions in a row before acting. Default 2"
+                          description: "Consecutive decisions before acting. Default 2"
                           minimum: 0
                           maximum: 2147483647
                         utilization:
@@ -728,7 +728,7 @@ spec:
                           description: "Move engines back to decode when decode recovers. Default false"
                 serving:
                   type: "object"
-                  description: "Admission, the queue, retries and request limits of the routers. A field left out keeps the router's default"
+                  description: "Admission, the queue, retries and request limits of the routers. An omitted field keeps the router's default"
                   properties:
                     admission:
                       type: "string"
@@ -812,7 +812,7 @@ spec:
                       pattern: "^(0|[1-9][0-9]{0,6})(\\.[0-9]{1,6})?$"
                 recovery:
                   type: "object"
-                  description: "How the routers take a failing engine out of placement and back. A field left out keeps the router's default"
+                  description: "How the routers take a failing engine out of placement and back. An omitted field keeps the router's default"
                   properties:
                     ejectAfter:
                       type: "integer"
@@ -1274,17 +1274,17 @@ spec:
                           maximum: 604800
                 ssh:
                   type: "object"
-                  description: "SSH hosts only: the hosts, how the workstation reaches them, the router pair, the release they install and the monitoring stack. The fleet controller ignores it. Relative paths are relative to the directory narwhal deploy runs in"
+                  description: "SSH hosts only: the hosts, how the workstation connects to them, the router pair, the release they install and the monitoring stack. The fleet controller ignores it. Relative paths resolve against the working directory of narwhal deploy"
                   properties:
                     knownHosts:
                       type: "string"
-                      description: "The known-hosts file with the verified key of every host and of the jump host. narwhal deploy checks each key against it and never writes to it"
+                      description: "The known-hosts file that contains the verified key of every host and of the jump host. narwhal deploy checks each key against it and never writes to it"
                       maxLength: 4096
                       minLength: 1
                       pattern: "^[^\\x00-\\x1f\\x7f-\\x9f]+$"
                     jump:
                       type: "string"
-                      description: "The one jump host every connection goes through, an alias or user@host. It authenticates with a key or the SSH agent"
+                      description: "Optional jump host for every connection, an alias or user@host. It authenticates with a key or the SSH agent"
                       maxLength: 253
                       pattern: "^[^-\\s\\x00-\\x1f\\x7f-\\x9f][^\\s\\x00-\\x1f\\x7f-\\x9f]*$"
                     secretsFile:
@@ -1369,6 +1369,24 @@ spec:
                           description: "http://HOST:PORT HAProxy binds, the origin clients use"
                           maxLength: 256
                           pattern: "^http://[^\\s/\\x00-\\x1f\\x7f-\\x9f]+/?$"
+                        tls:
+                          type: "object"
+                          description: "A TLS listener of HAProxy, beside the HTTP one"
+                          properties:
+                            url:
+                              type: "string"
+                              description: "https://HOST:PORT HAProxy binds with TLS, the origin clients use"
+                              maxLength: 256
+                              pattern: "^https://[^\\s/\\x00-\\x1f\\x7f-\\x9f]+/?$"
+                            certificate:
+                              type: "string"
+                              description: "The PEM file on the load balancer's host with the certificate, its chain and the private key. The SSH user must be able to read it"
+                              maxLength: 4096
+                              minLength: 1
+                              pattern: "^[^\\x00-\\x1f\\x7f-\\x9f]+$"
+                          required:
+                            - "url"
+                            - "certificate"
                       required:
                         - "url"
                     lease:
@@ -1394,13 +1412,13 @@ spec:
                       pattern: "^[^\\x00-\\x1f\\x7f-\\x9f]+$"
                     modelCache:
                       type: "string"
-                      description: "The workstation directory the model stage fetches spec.engines.model.fetch into before it streams the tree to each engine host. Defaults to runs/models"
+                      description: "The workstation directory where the model stage caches the spec.engines.model.fetch checkpoint before it streams the tree to each engine host. Defaults to runs/models"
                       maxLength: 4096
                       minLength: 1
                       pattern: "^[^\\x00-\\x1f\\x7f-\\x9f]+$"
                     engines:
                       type: "array"
-                      description: "Settings of single engines on their hosts"
+                      description: "Per-engine settings"
                       items:
                         type: "object"
                         description: "One engine's own settings on its host, by engine number"
@@ -1536,7 +1554,7 @@ spec:
                   message: "controlTokenSecret names the Secret and key of engines.apiKeySecret; keep the control token in its own Secret"
             status:
               type: "object"
-              description: "What the controller observed. Per-instance detail stays in the run record."
+              description: "State the controller observed. Per-instance detail stays in the run record."
               properties:
                 observedGeneration:
                   type: "integer"
@@ -1581,7 +1599,7 @@ spec:
                         pattern: "^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$"
                       message:
                         type: "string"
-                        description: "What the reason means for this fleet"
+                        description: "Meaning of the reason for this fleet"
                         maxLength: 32768
                     required:
                       - "type"
@@ -2064,7 +2082,7 @@ spec:
                         maximum: 2147483647
                       error:
                         type: "string"
-                        description: "Why the export failed"
+                        description: "Reason the export failed"
                         maxLength: 1024
                     required:
                       - "nonce"
@@ -2112,7 +2130,7 @@ spec:
                         maxLength: 32768
                       error:
                         type: "string"
-                        description: "Why the request failed"
+                        description: "Reason the request failed"
                         maxLength: 1024
                     required:
                       - "nonce"

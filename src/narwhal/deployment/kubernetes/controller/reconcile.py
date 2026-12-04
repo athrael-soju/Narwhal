@@ -293,11 +293,11 @@ class Reconciler:
             metadata = {"metadata": dict(found.get("metadata") or {})}
             usable = found.get("type") == "Opaque" and key in (found.get("data") or {})
             del found
-            field = (
-                "controlTokenSecret"
-                if secret is fleet_resource.ROUTER_TOKEN_SECRET
-                else ("engines.apiKeySecret")
-            )
+            field = {
+                fleet_resource.ROUTER_TOKEN_SECRET["name"]: "controlTokenSecret",
+                fleet_resource.ENGINE_KEY_SECRET["name"]: "engines.apiKeySecret",
+            }.get(name)
+            named = f", or name a Secret in spec.{field}" if field else ""
             if controlled(owner, metadata):
                 if not usable:
                     return passes.Outcome(
@@ -322,8 +322,8 @@ class Reconciler:
                 stalled=(
                     SECRET_NOT_OWNED,
                     f"the Secret {name} exists and the fleet does not own it, so the "
-                    f"controller does not use it: delete it, and the controller generates it, "
-                    f"or name a Secret in spec.{field}",
+                    f"controller does not use it: delete it, and the controller generates it"
+                    f"{named}",
                 )
             )
         return None

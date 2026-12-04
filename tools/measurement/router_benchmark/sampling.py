@@ -13,7 +13,7 @@ from narwhal.observability.metrics import families
 from tools.measurement.simulated_engine import LATE_TICKS_METRIC
 
 from .cpus import Allocation, cpu_times, proc_seconds
-from .processes import Children
+from .processes import ROUTER_HEADERS, Children
 
 
 def late_ticks(text: str) -> int:
@@ -30,7 +30,7 @@ async def edge_sample(http: httpx.AsyncClient, base: str, children: Children) ->
     if children.router is None:
         raise RuntimeError("the router is not running")
     router_cpu = proc_seconds(children.router.pid)
-    response = await http.get(base + "/narwhal/state")
+    response = await http.get(base + "/narwhal/state", headers=ROUTER_HEADERS)
     response.raise_for_status()
     return {"mono": mono, "router_cpu_s": router_cpu, "state": response.json()}
 
@@ -54,7 +54,7 @@ async def steady_sample(
         str(cpu): cpu_times(stat, cpu) for cpu in (allocation.router, *allocation.router_siblings)
     }
     responses = await asyncio.gather(
-        http.get(base + "/metrics"),
+        http.get(base + "/metrics", headers=ROUTER_HEADERS),
         *(http.get(line["url"] + "/metrics") for line in engines),
     )
     for response in responses:

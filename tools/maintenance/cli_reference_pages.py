@@ -67,7 +67,7 @@ def _links(command: str, *names: str) -> str:
 
 
 ROOT_PARSER = "narwhal.command:build_parser"
-MANUAL = "[Running a router over existing engines](../../deploy/manual.md)"
+MANUAL = "[Running a router with existing engines](../../deploy/manual.md)"
 MONITORING = "[Setting up monitoring](../../observe/monitoring.md)"
 BACKENDS = "[Engine backends](../backends.md)"
 SSH_ONLY = "`{name}` applies to SSH hosts only."
@@ -166,7 +166,7 @@ GATE_ROWS = (
 )
 GATES = "\n\n".join(
     (
-        "`narwhal-check` takes no gate name as an argument. It runs the gates in this order and "
+        "`narwhal-check` accepts no gate name as an argument. It runs the gates in this order and "
         "restores the engine roles afterwards:",
         "\n".join(
             ["| Gate | Checks |", "| --- | --- |"]
@@ -264,7 +264,7 @@ PAGES: tuple[Page, ...] = (
                     )
                     + "\n\nWith `--target local`:\n\n"
                     + _list(
-                        "`init` takes `--run`, `--template`, `--engine-count`, `--port-base`, "
+                        "`init` accepts `--run`, `--template`, `--engine-count`, `--port-base`, "
                         "`--accelerator` and `--model`, and rejects every other "
                         "option except `--format`.",
                         "`--engine-count` is from 2 to 8, and `--port-base` is from 1 to 65535.",
@@ -343,7 +343,7 @@ PAGES: tuple[Page, ...] = (
                 (
                     "cache-groups",
                     SSH_ONLY.format(name="cache-groups")
-                    + " `ROLE` is `engine-<n>`. Each role takes at most one `--cache-layout` and "
+                    + " `ROLE` is `engine-<n>`. Each role accepts at most one `--cache-layout` and "
                     "one `--transfer-record`.",
                 ),
                 (
@@ -362,7 +362,7 @@ PAGES: tuple[Page, ...] = (
                     "tunnel",
                     SSH_ONLY.format(name="tunnel")
                     + " `--role` is a role of the host inventory. Each port of `--forward` is "
-                    "from 1 to 65535, and each `--forward` takes a distinct local port. "
+                    "from 1 to 65535, and each `--forward` uses a distinct local port. "
                     "`tunnel` rejects `--format json`.",
                 ),
             ),
@@ -448,7 +448,7 @@ PAGES: tuple[Page, ...] = (
                     "The target rules of `status` apply. `--deadline` is positive and at most "
                     "86400. `--wait` is rejected with `--target kubernetes`. `--timeout` is "
                     "positive.\n\n"
-                    "`drain` takes one engine, because the router refuses a drain while "
+                    "`drain` accepts one engine, because the router refuses a drain while "
                     "another engine is out of `active`. It prints one line, as "
                     "`drain <engine> at <router>: <outcome>`, with the reason of the router "
                     "after an outcome other than `ok`. The line omits ` at <router>` after a "
@@ -488,7 +488,7 @@ PAGES: tuple[Page, ...] = (
                 + ". For the tasks, see [Checking fleet state](../../operate/state.md) and "
                 "[Draining and readmitting engines](../../operate/drain.md).",
                 "Every command acts at the router that holds the lease. On SSH hosts, the "
-                "command reaches each router in the fleet file through an SSH forward to its "
+                "command connects to each router in the fleet file through an SSH forward to its "
                 "host, or calls each `--router` URL directly. It requests `/narwhal/state` from "
                 "the routers in turn and uses the first that does not return HTTP 503, which a "
                 "router returns when it does not control the fleet. With more than one router, "
@@ -677,7 +677,7 @@ PAGES: tuple[Page, ...] = (
                         ),
                     ),
                 ),
-                f"To bring up engines by hand, see {MANUAL}.",
+                f"To start engines manually, see {MANUAL}.",
             )
         ),
     ),
@@ -745,13 +745,14 @@ PAGES: tuple[Page, ...] = (
                 ),
                 "`--print-example-config` and `--print-contract-versions` print a document and "
                 "exit without a fleet.",
-                "The exit status separates a failed gate from a missing input. A failed gate, an "
-                "evidence problem or an incomplete calibration exits with status 1, and so does "
-                "a skipped gate with `--evidence-out`. A missing or conflicting option exits "
-                "with status 2 and a usage message, before any engine is contacted. A fleet file "
-                "that does not load or an option value the fleet rejects also exits with status "
-                "2. An I/O or HTTP error during the checks exits with status 1. For the "
-                "procedure, see [Running preflight and calibration](../../measure/preflight.md).",
+                "The exit status distinguishes a failed gate from invalid or missing input. A "
+                "failed gate, an evidence problem or an incomplete calibration exits with status "
+                "1, and so does a skipped gate with `--evidence-out`. A missing or conflicting "
+                "option exits with status 2 and a usage message, before any engine is contacted. A "
+                "fleet file that does not load or an option value the fleet rejects also exits "
+                "with status 2. An I/O or HTTP error during the checks exits with status 1. For "
+                "the procedure, see [Running preflight and "
+                "calibration](../../measure/preflight.md).",
             )
         ),
         sections=(("Gates", GATES),),
@@ -802,8 +803,8 @@ PAGES: tuple[Page, ...] = (
         description="Every option of narwhal-profile, with types, defaults and exclusions.",
         intro="\n\n".join(
             (
-                "`narwhal-profile` measures the prefill and decode curves of running engines, "
-                "and builds a profile store from saved profiles in three other ways. The "
+                "`narwhal-profile` measures the prefill and decode curves of running engines. "
+                "It can also refit, merge or copy saved profiles into a new profile store. The "
                 "options select the operation:",
                 _table(
                     ("Operation", "Select with", "Input", "Output"),
@@ -922,7 +923,7 @@ PAGES: tuple[Page, ...] = (
         ),
         intro="\n\n".join(
             (
-                "Eleven commands run as `python -m <module>` and have no installed name. An "
+                "Eleven commands run as `python -m <module>` without an installed executable. An "
                 "operator runs four of them:",
                 _list(
                     "`narwhal.deployment.load_trial` prepares and runs the capacity trial.",

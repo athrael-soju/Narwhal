@@ -4,7 +4,7 @@ description: Measure the prefill and decode curves of running engines with narwh
 
 # Profiling engines
 
-`narwhal-profile` has one mode that sends load to running engines and three that work from saved profiles and samples:
+`narwhal-profile` can measure running engines, merge existing profile stores, refit saved samples or copy a profile to a compatible engine. Only measuring sends load to the engines:
 
 | Task | Mode | Sends load | Reads | Writes |
 | --- | --- | :---: | --- | --- |
@@ -13,14 +13,14 @@ description: Measure the prefill and decode curves of running engines with narwh
 | [Refit the prefill curves](#refit-the-prefill-curves) | `--refit-samples` | No | A sample sidecar | A new store |
 | [Copy a profile to a new engine](#copy-a-profile-to-a-new-engine) | `--copy-from` | No | The store at `profiles.path` with its sidecar, and the attestation and the KV capacity of the new engine | A store with the profile of the new engine |
 
-The `profile` stage of `narwhal deploy run` runs the same command, so use this guide to profile again after an engine changes or to profile a fleet that you run by hand.
+The `profile` stage of `narwhal deploy run` runs the same command. Use this guide to reprofile after an engine changes or to profile a manually deployed fleet.
 
-For how the router uses a profile, see [Profiles and cost models](../concepts/profiles.md). For every option and its default, see [`narwhal-profile`](../reference/cli/narwhal-profile.md).
+For how the router uses a profile, see [Profiles and cost models](../concepts/profiles.md). For the complete option reference, see [`narwhal-profile`](../reference/cli/narwhal-profile.md).
 
 ## Prerequisites
 
-- A [router fleet file](../reference/configuration/router-fleet-file.md) that lists the engines. [Running a router over existing engines](../deploy/manual.md) shows how to write one.
-- For a sweep, every engine of the fleet file runs and responds on its health route, and the engines the sweep uses are idle. The sweep sends its own load to them.
+- A [router fleet file](../reference/configuration/router-fleet-file.md) that lists the engines. [Running a router with existing engines](../deploy/manual.md) shows how to write one.
+- For a sweep, all engines listed in the fleet file must be running and responding on their health routes, and the engines the sweep uses are idle. The sweep sends its own load to them.
 - For a merge or a refit, the saved stores and sample sidecars. Neither contacts an engine.
 - For a copy, the store at `profiles.path` with its sample sidecar, and the new engine running with its attestation sidecar. The command does not contact the source engine.
 
@@ -28,17 +28,17 @@ For how the router uses a profile, see [Profiles and cost models](../concepts/pr
 
 ### Profile every engine
 
-This command sweeps every engine of the fleet file:
+This command profiles all engines listed in the fleet file:
 
 ```bash
 narwhal-profile --fleet fleet.json
 ```
 
-For each engine, the command checks the health route, reads the live context limit and drops the sweep points that do not fit it. It then measures the prefill time at each input length, the token interval at each decode input length and concurrency, and the prefill time of each cached prefix and uncached suffix length, and fits one profile.
+For each engine, the command checks the health route, reads the engine's context limit and excludes measurement points that exceed it. It then measures the prefill time at each input length, the token interval at each decode input length and concurrency, and the prefill time of each cached prefix and uncached suffix length, and fits one profile.
 
-The command writes the profiles to `profiles.path` of the fleet file, `runs/profiles.json` when the file sets none, and the raw samples to a sidecar at the same path with the suffix `.samples.json`. It stops with an error when either file exists. Pass `--out` with a new path to write elsewhere, or `--overwrite` to replace both files.
+By default, profiles are written to the configured `profiles.path`, or to `runs/profiles.json` if no path is configured. The command writes the raw samples to a sidecar at the same path with the suffix `.samples.json`. It stops with an error when either file exists. Pass `--out` with a new path to write elsewhere, or `--overwrite` to replace both files.
 
-The command prints the fitted TTFT and TPOT coefficients and the decode fit error of each engine, and `wrote <count> profile(s) to <path>` at the end. It exits with status 1 when an engine fails its health check or when a fit is rejected. A decode fit is rejected when its error exceeds `profiles.max_decode_fit_mape` or `profiles.max_decode_cv_mape` of the fleet file. The sidecar then records the error of the failed engine beside its samples.
+The command prints the fitted TTFT and TPOT coefficients and the decode fit error of each engine, and `wrote <count> profile(s) to <path>` at the end. It exits with status 1 when an engine fails its health check or when a fit is rejected. A decode fit is rejected when its error exceeds `profiles.max_decode_fit_mape` or `profiles.max_decode_cv_mape` of the fleet file. The command retries profiling up to twice when both decode fit errors are no greater than twice their respective limits and the sweep covers multiple request counts and KV token counts. The first measurement that satisfies both error limits is used. The sample sidecar records previous rejected measurements in `rejected_measurements`. Any other rejection fails immediately. The sidecar records the error of the failed engine beside its samples. After a rejected fit in a deployment, run `narwhal deploy run` again, which resumes at the `profile` stage; with `narwhal-profile`, pass `--overwrite`. A NarwhalFleet file sets neither limit.
 
 ### Change the sweep
 
@@ -58,7 +58,7 @@ narwhal-profile --fleet fleet.json --prefill-lens 256,512,1024,2048 --decode-inp
 
 `--limits` is a profiling limits file with the `max_num_seqs` of every engine. The sweep then drops the decode concurrency points above the limit of an engine and adds the limit itself as a point. For the file, see [Profile and calibration files](../reference/files/profiles.md).
 
-### Profile one engine again
+### Reprofile selected engines
 
 `--only` selects the engines to sweep. Repeat it for more engines. The store at `profiles.path` already exists, so write the new profile to a path of its own:
 
@@ -70,10 +70,10 @@ With `--only` and `--overwrite`, the new store has the profiles of the selected 
 
 With a connector that runs the prefill and decode legs at the same time, as the SGLang backend does, the sweep pairs each engine with a peer engine and switches the roles of both. It restores the roles when it ends. A sweep with `--only` on such a fleet needs one of these options:
 
-- **`--router-url URL`**: The command reads `/narwhal/engines` and `/narwhal/lifecycle` from the active router and fails unless the router shows the selected engines and their peers as drained or outside the fleet. Drain them first, as in [Draining and readmitting engines](../operate/drain.md).
+- **`--router-url URL`**: The command reads `/narwhal/engines` and `/narwhal/lifecycle` from the active router, with the control token from `NARWHAL_ROUTER_TOKEN`, and fails unless the router shows the selected engines and their peers as drained or outside the fleet. Drain them first, as in [Draining and readmitting engines](../operate/drain.md).
 - **`--no-router`**: Declares that no router serves the engines of the fleet.
 
-This command sweeps one drained engine of a serving fleet:
+This command profiles one drained engine of a running fleet:
 
 ```bash
 narwhal-profile --fleet fleet.json --only n3 --out profiles-n3.json --router-url http://127.0.0.1:8000
@@ -125,4 +125,4 @@ Merge the copy into the full store as above.
 
 ## Check the profiles
 
-Run preflight on the fleet file. Its `profile` gate checks that each engine has a valid profile that was measured on the engine process that runs now. See [Running preflight and calibration](preflight.md).
+Run preflight on the fleet file. Its `profile` gate checks that each engine has a valid profile that was measured on the currently running engine process. See [Running preflight and calibration](preflight.md).

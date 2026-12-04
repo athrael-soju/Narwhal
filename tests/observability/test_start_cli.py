@@ -22,6 +22,7 @@ R = "http://10.0.0.1:8000"
 VARIABLES = (ROUTER_URL_ENV, TARGETS_URL_ENV, SIDECAR_URLS_ENV, WITNESS_URL_ENV, FLEET_ENV)
 VARIABLES += (ALERTMANAGER_ENV, METRICS_URL_ENV, "NARWHAL_PROMETHEUS_LISTEN_ADDRESS")
 VARIABLES += ("NARWHAL_GRAFANA_BIND_ADDRESS",)
+TOKEN = "ab" * 32
 
 
 def test_start_stages_the_targets_launches_the_stack_and_reports_each_service(
@@ -30,15 +31,15 @@ def test_start_stages_the_targets_launches_the_stack_and_reports_each_service(
     staged = []
 
     launched = start(
-        {METRICS_URL_ENV: "http://127.0.0.1:18030"},
+        {METRICS_URL_ENV: "http://127.0.0.1:18030", "NARWHAL_ROUTER_TOKEN": TOKEN},
         stack,
         single_router,
         get=fake_get(healthy_services | collection),
-        target_writer=lambda contract, tools: staged.append((contract, tools)),
+        target_writer=lambda contract, tools, token: staged.append((contract, tools, token)),
     )
 
     assert stack.calls == ["retire_others", "up"]
-    assert staged == [(single_router, "127.0.0.1:18030")]
+    assert staged == [(single_router, "127.0.0.1:18030", TOKEN)]
     assert set(launched) == {"prometheus", "grafana"}
     out = capsys.readouterr().out
     assert "Prometheus ready at http://127.0.0.1:9090" in out
@@ -47,9 +48,10 @@ def test_start_stages_the_targets_launches_the_stack_and_reports_each_service(
 
 @pytest.fixture
 def environment(monkeypatch, tmp_path):
-    """Test directory as the working directory, with the stack variables unset."""
+    """Test directory as the working directory, with the control token and no stack variable."""
     for name in VARIABLES:
         monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("NARWHAL_ROUTER_TOKEN", TOKEN)
     monkeypatch.chdir(tmp_path)
 
 
@@ -88,6 +90,16 @@ def test_the_router_url_variable_supplies_the_router(environment, monkeypatch, f
 
     assert main([]) == 1
     assert TARGETS_URL_ENV in capsys.readouterr().err
+
+
+def test_a_stack_without_the_control_token_fails_with_status_1(
+    environment, monkeypatch, fp, capsys
+):
+    monkeypatch.delenv("NARWHAL_ROUTER_TOKEN")
+    fp.register(COMPOSE_VERSION)
+
+    assert main(["--router-url", R]) == 1
+    assert "NARWHAL_ROUTER_TOKEN" in capsys.readouterr().err
 
 
 def test_a_host_without_docker_compose_fails_with_status_1(environment, fp, capsys):

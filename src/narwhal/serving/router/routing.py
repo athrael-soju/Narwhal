@@ -19,6 +19,7 @@ from ...config import EngineSpec, FleetConfig
 from ...contracts import STATE, versioned
 from ...engines.attestation import attested_launch
 from ...engines.client import EngineClient, client_options
+from ...engines.fence import StaleLeaseEpoch
 from ...engines.role_switch import ROLE_SWITCH_TIMEOUT_S
 from ...engines.trust import EngineTrust
 from ...engines.wire import Dial, dial_tcp
@@ -27,12 +28,13 @@ from ...observability.metrics.families import slo_histogram, slo_label
 from ...observability.metrics.traffic import AdoptedCounts
 from ...profiling.calibration import CalibrationCheck
 from ...profiling.store import ProfileStore
+from ...runtime.fencing import write_transport
 from ...runtime.lifecycle.identity import exclude_refused, live_process_start
 from ...runtime.lifecycle.manager import LifecycleManager
 from ...runtime.monitoring import MonitoringLedger
 from ...runtime.release import PeerRelease
 from ...runtime.residency import ResidencySubscriptions
-from ...runtime.standby import lease_role
+from ...runtime.standby import lease_refused, lease_role
 from ...runtime.standby import ready as router_ready
 from ...runtime.transfer_refresh import TransferRefresh
 from ...scheduling.controller import ReactiveController
@@ -104,6 +106,8 @@ class NarwhalRouter:
         self.lease_epoch = 0
         self.lease_holder = ""
         self.lease_lost = False
+        self.on_lease_lost: Callable[[], None] | None = None
+        self.unfenced: set[str] = set()
         self.exit_status = 0
         self.handoff_writer: HandoffWriter | None = None
         self._failover_blocked = ""
@@ -190,6 +194,7 @@ class NarwhalRouter:
         )
         self.attested_specs: dict[str, EngineSpec] = {}
         self.process_client: httpx.AsyncClient | None = None
+        self.engine_key = cfg.resolve_engine_key()
         self.engines = EngineClient(
             **client_options(cfg),
             transport=transport,
@@ -460,7 +465,8 @@ class NarwhalRouter:
         error = await self.switch_role(iid, role)
         if error is not None:
             log.warning("role switch of %s to %s failed: %s", iid, role.value, error)
-            self.scheduler.eject(iid, "role_switch")
+            if not self.lease_lost:
+                self.scheduler.eject(iid, "role_switch")
 
     async def switch_role(self, iid: str, role: Role) -> str | None:
         """Switch an engine to a role and return the error, or None on success."""
@@ -468,7 +474,9 @@ class NarwhalRouter:
 
     async def switch_spec_role(self, spec: EngineSpec, role: Role) -> str | None:
         """Switch the engine of a joining spec to a role and return the error, if any."""
-        return await self._engine_side(spec.iid, role, refresh=False, url=spec.url)
+        return await self._engine_side(
+            spec.iid, role, refresh=False, url=spec.url, attestation_url=spec.attestation_url
+        )
 
     async def resume_role(self, iid: str) -> str | None:
         """Set an engine to the role held for it by the router and return the error, if any."""
@@ -485,7 +493,13 @@ class NarwhalRouter:
         return await self._engine_side(iid, instance.role, refresh=True)
 
     async def _engine_side(
-        self, iid: str, role: Role, *, refresh: bool, url: str | None = None
+        self,
+        iid: str,
+        role: Role,
+        *,
+        refresh: bool,
+        url: str | None = None,
+        attestation_url: str | None = None,
     ) -> str | None:
         switcher = self.role_switch
         if not switcher.engine_held:
@@ -495,16 +509,21 @@ class NarwhalRouter:
             if instance is None:
                 return "engine left the fleet"
             url = instance.url
+            if iid in self.membership:
+                attestation_url = self.membership.spec(iid).attestation_url
         self.scheduler.availability.switching.add(iid)
         try:
             async with httpx.AsyncClient(
                 timeout=ROLE_SWITCH_TIMEOUT_S,
                 headers=self.engines._auth(None, url),
-                transport=self.lifecycle_transport,
+                transport=write_transport(self, url, attestation_url) or self.lifecycle_transport,
                 event_hooks={"request": [self.engines.request_hook(url)]},
             ) as client:
                 change = switcher.refresh if refresh else switcher.switch
                 await change(client, url, role, self.launches.get(iid))
+        except StaleLeaseEpoch as exc:
+            lease_refused(self, exc)
+            return str(exc)
         except (httpx.HTTPError, ValueError) as exc:
             return f"{type(exc).__name__}: {exc}"
         finally:

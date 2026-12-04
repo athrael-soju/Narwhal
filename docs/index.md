@@ -27,9 +27,9 @@ A fixed split of prefill and decode engines fits one traffic mix. When prompts g
 
 [Architecture](concepts/architecture.md) compares this with aggregated serving, a fixed split and a split that changes by restarting engines. [Role control](concepts/role-control.md) explains how the controller decides.
 
-## One command to a serving fleet
+## One command to a running fleet
 
-`narwhal deploy run` takes SSH hosts from nothing to a serving fleet from a management workstation. It inspects the hosts, starts the engines, measures them, starts the router and reports the addresses of the router, Prometheus and Grafana. The recording ends with `narwhal fleet watch` showing engines change roles under load.
+`narwhal deploy run` takes SSH hosts from nothing to a running fleet from a management workstation. It inspects the hosts, starts the engines, measures them, starts the router and reports the addresses of the router, Prometheus and Grafana. The recording ends with `narwhal fleet watch` showing engines change roles under load.
 
 <div class="narwhal-figure">
   <img src="assets/demo/narwhal-deploy.gif" alt="A terminal session in fast forward. pip installs Narwhal, then narwhal deploy run takes a fleet of eight engines on one SSH host through every stage from Discover to Serve and measure, and its summary shows the router, Prometheus and Grafana addresses. narwhal fleet watch then shows the controller switching three engines from prefill to decode under load.">
@@ -61,7 +61,7 @@ It runs on an NVIDIA GPU or on the CPU alone. The [local quick start](get-starte
 
     ---
 
-    Take each target from nothing to a serving fleet, rerun a deployment and verify a release.
+    Take each target from nothing to a running fleet, rerun a deployment and verify a release.
 
 -   [Measure](measure/index.md)
 

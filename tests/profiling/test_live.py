@@ -8,6 +8,7 @@ import httpx
 import pytest
 
 from narwhal.contracts import LIFECYCLE, MEMBERSHIP, versioned
+from narwhal.profiling.probe import fleet as fleet_probe
 from narwhal.profiling.probe.cli import main
 from narwhal.profiling.store import ProfileStore
 
@@ -124,7 +125,42 @@ def test_a_decode_fit_outside_the_fleet_limits_rejects_the_profile(sweep, timed_
     timed_engines["e0"].interval = lambda streams, resident: 0.01 * streams**3
 
     assert sweep() == 1
-    assert "profile rejected" in evidence(tmp_path)["e0"]["error"]
+    found = evidence(tmp_path)["e0"]
+    assert "profile rejected" in found["error"]
+    assert "rejected_measurements" not in found
+
+
+def test_a_fit_just_over_the_limit_is_measured_three_times_before_it_fails(
+    sweep, tmp_path, monkeypatch
+):
+    monkeypatch.setattr(fleet_probe, "_noise", lambda *args: True)
+    monkeypatch.setattr(
+        fleet_probe,
+        "decode_evidence_problems",
+        lambda *args, **kwargs: ["e0 decode_fit_mape 0.0600 exceeds the limit"],
+    )
+
+    assert sweep() == 1
+
+    found = evidence(tmp_path)["e0"]
+    assert len(found["rejected_measurements"]) == fleet_probe.REJECTED_REMEASUREMENTS
+
+
+def test_an_engine_whose_decode_fit_is_rejected_is_measured_again(
+    sweep, tmp_path, monkeypatch, capsys
+):
+    answers = iter([["e0 decode_fit_mape 0.0600 exceeds the profile-validation limit 0.05"]])
+    monkeypatch.setattr(
+        fleet_probe, "decode_evidence_problems", lambda *args, **kwargs: next(answers, [])
+    )
+    monkeypatch.setattr(fleet_probe, "_noise", lambda *args: True)
+
+    assert sweep() == 0
+
+    assert ProfileStore(tmp_path / "profiles.json").get("e0") is not None
+    [rejected] = evidence(tmp_path)["e0"]["rejected_measurements"]
+    assert "decode_fit_mape 0.0600" in rejected
+    assert "measuring again (1 of 2)" in capsys.readouterr().out
 
 
 def test_a_context_limit_below_the_sweep_exits_with_status_2(sweep, timed_engines, capsys):
@@ -180,13 +216,18 @@ def test_a_sweep_records_the_sequence_limit_it_applied(sweep, tmp_path):
     assert evidence(tmp_path)["e0"]["max_num_seqs"] == 2
 
 
-def test_an_sglang_sweep_refuses_an_engine_the_router_still_serves(fleet_file, routed, capsys):
+def test_an_sglang_sweep_refuses_an_engine_the_router_still_serves(
+    fleet_file, routed, monkeypatch, capsys
+):
+    monkeypatch.setenv("NARWHAL_ROUTER_TOKEN", "ab" * 32)
     membership = versioned(MEMBERSHIP, {"engines": [{"iid": "e1", "url": "http://127.0.0.1:2"}]})
     lifecycle = versioned(
         LIFECYCLE, {"router": {"controls_fleet": True}, "engines": {"e1": {"state": "active"}}}
     )
 
     def handle(request):
+        if request.headers.get("authorization") != "Bearer " + "ab" * 32:
+            return httpx.Response(401)
         document = membership if request.url.path == "/narwhal/engines" else lifecycle
         return httpx.Response(200, json=document)
 
@@ -200,6 +241,14 @@ def test_an_sglang_sweep_refuses_an_engine_the_router_still_serves(fleet_file, r
 
     assert main(["--fleet", str(fleet), *arguments]) == 1
     assert "peer e1 is active" in capsys.readouterr().err
+
+
+def test_a_sweep_with_a_router_url_needs_the_control_token(fleet_file, monkeypatch, capsys):
+    monkeypatch.delenv("NARWHAL_ROUTER_TOKEN", raising=False)
+    fleet = fleet_file(engine={"backend": "sglang"})
+
+    assert main(["--fleet", str(fleet), "--only", "e0", "--router-url", "http://router:9000"]) == 2
+    assert "NARWHAL_ROUTER_TOKEN" in capsys.readouterr().err
 
 
 def test_an_sglang_sweep_needs_attestation_urls_for_its_pairs(fleet_file, capsys):

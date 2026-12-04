@@ -21,7 +21,7 @@ What the engines run and serve, and on Kubernetes the volume with the checkpoint
 | `engines.model.treeSha256` | | 64 lower-case hex digits | The checkpoint's `model_tree_sha256`, required on SSH hosts and with fetch. Without it on Kubernetes, the first discover that passes pins the tree on every engine node, reports it in `status.model.treeSha256`, and every later discover of the fleet refuses another tree. |
 | `engines.model.file` | | Relative path, at most 1024 characters | For an engine that serves one model file, its path below `spec.ssh.modelDir` on SSH hosts, or in the model volume on Kubernetes. Must not hold a . or .. segment. |
 | `engines.model.fileSha256` | | 64 lower-case hex digits | The model file's SHA-256. |
-| `engines.model.fetch` | | Object | Where the model stage fetches the checkpoint from, before discovery. The stage writes the tree into the model volume, and runs again when a field here or `treeSha256` changes. Leave it out to stage the checkpoint by hand. |
+| `engines.model.fetch` | | Object | Where the model stage fetches the checkpoint from, before discovery. The stage writes the tree into the model volume, and runs again when a field here or `treeSha256` changes. Omit it to stage the checkpoint manually. |
 | `engines.model.fetch.source` | | `hf://`, `s3://`, `host:` or absolute path, 1 to 1024 characters | hf://&lt;owner&gt;/&lt;name&gt; for a Hugging Face Hub model repository, or s3://&lt;bucket&gt;/&lt;prefix&gt; for the objects under a prefix of an S3-compatible bucket. On SSH hosts, an absolute workstation path or host:&lt;path&gt; on every engine host too. Required. |
 | `engines.model.fetch.revision` | | 40 lower-case hex digits | For an hf:// source, the full 40-character commit hash to fetch. A branch or tag can move, so neither is accepted. |
 | `engines.model.fetch.endpoint` | | `https://` URL, at most 512 characters | The service's https URL, for a Hub mirror or an S3-compatible store other than AWS. Defaults to https://huggingface.co, or the AWS endpoint of region. |
@@ -57,19 +57,19 @@ What the engines run and serve, and on Kubernetes the volume with the checkpoint
 
 ### Placement and connection
 
-What discover reads to place the engines on nodes and GPUs, and the interface, ports and API key through which the engines and routers connect. Leave out `engines.nodes` for discover to derive the engines.
+What discover reads to place the engines on nodes and GPUs, and the interface, ports and API key through which the engines and routers connect. Omit `engines.nodes` for discover to derive the engines.
 
 | Field | Default | Values | Meaning |
 | --- | --- | --- | --- |
 | `engines.resources` | | Object | The device plugins' extended resources, and the engine pods' RuntimeClass. Kubernetes only. |
-| `engines.resources.gpu` | | Extended resource name, `<domain>/<name>`, at most 316 characters | The GPU device plugin's extended resource name, &lt;domain&gt;/&lt;name&gt;. Without it, access takes the one &lt;domain&gt;/gpu resource the engine nodes offer. |
+| `engines.resources.gpu` | | Extended resource name, `<domain>/<name>`, at most 316 characters | The GPU device plugin's extended resource name, &lt;domain&gt;/&lt;name&gt;. Without it, access uses the one &lt;domain&gt;/gpu resource the engine nodes offer. |
 | `engines.resources.rdma` | | Extended resource name, `<domain>/<name>`, at most 316 characters | The RDMA device plugin's extended resource name, which `ucx_rdma` engines need. On each engine node it exposes only the HCA in the engine's `NARWHAL_TRANSFER_NET_DEVICES`, shared by the engine pods and the fabric Jobs. |
 | `engines.resources.runtimeClassName` | | DNS subdomain name, at most 253 characters | The RuntimeClass of nodes whose default container runtime exposes no GPUs. |
 | `engines.fabricInterface` | | Network interface name, 1 to 15 characters | The network interface that carries every engine's KV transfers, unless its entry of nodes sets its own. Without either, discover derives each engine's: the chosen HCA's interface for `ucx_rdma`, else the default route's. |
 | `engines.rdma` | | Object | The RDMA port settings of every `ucx_rdma` engine, unless its entry of nodes sets its own. Without either, discover derives each engine's from its HCA port. |
 | `engines.rdma.gidIndex` | | 0 to 255 | The GID index of the HCA port. |
 | `engines.rdma.roceMode` | | `v2`, `v1` or `infiniband` | `v2` or `v1` for RoCE, or `infiniband` for a native InfiniBand port. |
-| `engines.ports` | | Object | The ports every engine serves on, unless its entry of nodes sets its own. Engine n, the first being 1, takes by default engine port 8000+n, attestation port 9000+n, side channel port 5600+n and the UCX TCP ports from 20000+100(n-1) for 100 ports, so engines that share a host never share a port. |
+| `engines.ports` | | Object | The ports every engine serves on, unless its entry of nodes sets its own. Engine n, the first being 1, uses by default engine port 8000+n, attestation port 9000+n, side channel port 5600+n and the UCX TCP ports from 20000+100(n-1) for 100 ports, so engines that share a host never share a port. |
 | `engines.ports.engine` | | 1 to 65535 | The engine's HTTP port. |
 | `engines.ports.attestation` | | 1 to 65535 | The attestation sidecar's HTTP port. |
 | `engines.ports.sideChannel` | | 1 to 65535 | The port the engine's KV connector listens on for its peers' handshakes. |
@@ -85,7 +85,7 @@ What discover reads to place the engines on nodes and GPUs, and the interface, p
 | `engines.nodes[].ports.attestation` | | 1 to 65535 | The attestation sidecar's HTTP port. |
 | `engines.nodes[].ports.sideChannel` | | 1 to 65535 | The port the engine's KV connector listens on for its peers' handshakes. |
 | `engines.nodes[].ports.ucxTcpPortRange` | | `LOW-HIGH` port range | LOW-HIGH, the ports UCX TCP listeners take. |
-| `engines.gpusPerEngine` | | 1 to 64 | How many GPUs each engine takes, which sets each engine pod's GPU request on Kubernetes. Without it, each engine takes an equal share of its host's or node's GPUs. On Kubernetes without nodes, it must divide each node's GPUs, and each node runs as many engines as its GPUs allow. On SSH hosts it needs nodes, and each host needs that many GPUs for each engine nodes places there. |
+| `engines.gpusPerEngine` | | 1 to 64 | Number of GPUs each engine uses, which sets each engine pod's GPU request on Kubernetes. Without it, each engine takes an equal share of its host's or node's GPUs. On Kubernetes without nodes, it must divide each node's GPUs, and each node runs as many engines as its GPUs allow. On SSH hosts it needs nodes, and each host needs that many GPUs for each engine nodes places there. |
 | `engines.nodeCount` | | 1 to 64 | How many nodes the engines run on: the first, by name, of the Ready, schedulable nodes that offer the GPU resource and match `nodeSelector`. Every such node by default. Kubernetes only. |
 | `engines.nodeSelector` | | Map of up to 16; each label value | The labels a node must carry for the engines to run on it. Kubernetes only. |
 | `engines.tolerations` | | List of up to 16 | The tolerations of the engine pods and of the gate Jobs that run on an engine node, so the engines run on nodes with these taints. Kubernetes only. |

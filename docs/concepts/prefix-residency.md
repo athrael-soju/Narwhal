@@ -58,7 +58,7 @@ When a refresh fails, the router marks the view of that engine as unknown until 
 
 ## Use in placement
 
-When the router sizes a request, it asks an engine to tokenize the prompt. With the token IDs, it computes the block identities of the prompt for each block size that the engines use. The last token of the prompt is left out. For each engine, it counts the leading blocks in the view. The count times the block size is the number of cached tokens of the request on that engine.
+When the router sizes a request, it asks an engine to tokenize the prompt. With the token IDs, it computes the block identities of the prompt for each block size that the engines use. The last token of the prompt is excluded. For each engine, it counts the leading blocks in the view. The count times the block size is the number of cached tokens of the request on that engine.
 
 The router skips the lookup and treats the request as cold in these cases:
 

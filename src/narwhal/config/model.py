@@ -198,6 +198,7 @@ class FleetConfig:
     decode_read_timeout_s: float = 10.0
     first_token_timeout_s: float = 2.5
     first_token_calibration_path: Path | None = None
+    attestation_key_path: Path | None = None
     failure_quarantine_s: float = 0.0
     admission: str = "predictive"
     admission_margin: float = 0.0

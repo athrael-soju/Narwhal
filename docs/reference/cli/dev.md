@@ -17,7 +17,7 @@ In a run directory with no fleet, `ask` and `watch` stop with `no fleet here; st
 
 ## Shared options
 
-Every `narwhal dev` subcommand takes these options:
+Every `narwhal dev` subcommand accepts these options:
 
 | Option | Type | Default | Description |
 | --- | --- | --- | --- |

@@ -100,15 +100,19 @@ def sidecar_app() -> FastAPI:
     from narwhal.config import EngineContract
     from narwhal.engines.attestation import AttestationDocument, EngineIdentity
     from narwhal.engines.attestation_server import build_app
+    from narwhal.engines.fence import FenceGate, FenceMark
 
-    with _environment():
+    with _environment(), tempfile.TemporaryDirectory() as directory:
         return build_app(
             AttestationDocument(EngineContract(), {}),
             "http://e0:8000",
             EngineIdentity("1", 1.0),
+            signing_key=TOKEN.encode(),
+            attestation_url="http://e0:8010/v1/attestation",
             process=lambda: 1.0,
             evidence=dict,
             metrics_path="/metrics",
+            fence=FenceGate(TOKEN, FenceMark(Path(directory) / "lease-fence.json")),
         )
 
 

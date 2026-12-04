@@ -1,12 +1,12 @@
 ---
-description: Write the fleet file and secrets file for SSH hosts, name the checkpoint source, add a router pair, then plan, run, check and stop the fleet.
+description: Write the fleet file and secrets file for SSH hosts, configure the checkpoint source, add a router pair, then plan, run, check and stop the fleet.
 ---
 
 # Deploying to SSH hosts
 
-Deploy engines, a router or a router pair, and the monitoring stack to hosts that the workstation reaches over SSH, with `narwhal deploy`. Then check the fleet and stop it.
+Use `narwhal deploy` to deploy engines, a router or a router pair, and the monitoring stack to remote hosts over SSH. Then check the fleet and stop it.
 
-For every option and its default, see [`narwhal deploy`](../reference/cli/deploy.md). For every field of the fleet file, see [NarwhalFleet](../reference/configuration/narwhalfleet.md).
+For the complete option reference, with defaults, see [`narwhal deploy`](../reference/cli/deploy.md). For every field of the fleet file, see [NarwhalFleet](../reference/configuration/narwhalfleet.md).
 
 ## Prerequisites
 
@@ -16,36 +16,36 @@ For every option and its default, see [`narwhal deploy`](../reference/cli/deploy
 
 ## Write the fleet file
 
-### Choose the options
+### Configure the fleet
 
-`init` logs in to each host, pulls the release's host image there and inspects the GPUs, the network interfaces and the checkpoint from it. It writes the fleet file to `narwhal-fleet.yaml` and the secrets file to `narwhal-fleet-secrets.yaml`, and refuses to overwrite either.
+`init` connects to each host over SSH, pulls the release's host image and uses it to inspect the GPUs, network interfaces and model checkpoint. It writes the fleet file to `narwhal-fleet.yaml` and the secrets file to `narwhal-fleet-secrets.yaml`, and refuses to overwrite either.
 
-`init` needs these three options:
+`init` requires the following options:
 
 | Option | Value |
 | --- | --- |
 | `--hosts` | The SSH destination of each host, such as `deploy@host-a`. Repeat the option or separate the hosts with commas. |
 | `--known-hosts` | The known-hosts file with the key of each host. |
-| `--model` | The checkpoint directory on the engine hosts, or the source to fetch. See [Name the checkpoint source](#name-the-checkpoint-source). |
+| `--model` | The checkpoint directory on the engine hosts, or the source to fetch. See [Configure the checkpoint source](#configure-the-checkpoint-source). |
 
 Add any of these options to change the fleet:
 
 | Option | Effect |
 | --- | --- |
 | `--name NAME` | Names the fleet and its run directory. The default is `first-fleet`. |
-| `--jump DESTINATION` | Reaches the hosts through a jump host. |
+| `--jump DESTINATION` | Connects to the deployment hosts through an SSH jump host. |
 | `--router-pair` | Adds a standby router, HAProxy and the lease witness. Optional. See [Add a router pair](#add-a-router-pair). |
 | `--engine-key` | Generates an engine API key in the secrets file. Without it, the engines run without an API key. |
 | `--gpus-per-engine N` | Assigns each engine `N` GPUs and places as many engines on a host as its GPUs allow. |
-| `--interface NAME` | Names the network interface that every host serves on. The default is the interface of the default route. |
+| `--interface NAME` | Specifies the network interface used on each host. The default is the interface of the default route. |
 | `--backend NAME` | Chooses the engine backend. See [Engine backends](../reference/backends.md). |
 | `--transport` | Fixes the transport of the KV handoff to `ucx_tcp` or `ucx_rdma`. Without it, `discover` derives the transport from the hosts. |
 
 `init` reads the manifest of the installed Narwhal release and checks its signature. For a manifest file of your own and for the checks, see [Verifying a release](release.md).
 
-### Name the checkpoint source
+### Configure the checkpoint source
 
-`--model` takes one of these values:
+`--model` accepts one of these values:
 
 | Value | Checkpoint |
 | --- | --- |
@@ -53,9 +53,9 @@ Add any of these options to change the fleet:
 | `hf://<owner>/<name>` | A Hugging Face Hub model repository. `init` records the commit at the head of `main` as `spec.engines.model.fetch.revision`. |
 | `s3://<bucket>/<prefix>` | Every object under the prefix of an S3-compatible bucket. |
 
-`init` fetches an `hf://` or `s3://` source once into `runs/models` on the workstation to learn its digest. During `run`, the `model` stage reads that copy and stages it on each engine host below the home directory of the SSH user, in `narwhal/models/<name>`. The stage leaves a host that already has the checkpoint as it is.
+`init` downloads an `hf://` or `s3://` source once to `runs/models` on the workstation and calculates its digest. During `run`, the `model` stage reads that copy and stages it on each engine host below the home directory of the SSH user, in `narwhal/models/<name>`. The stage skips hosts where the required checkpoint is already present.
 
-For a private source, export the token in a variable on the workstation and name the variable with `--model-token-env`. A Hugging Face token is the token itself. An S3 token is `<access key ID>:<secret access key>`, with `:<session token>` after them for temporary credentials. `init` writes the token to the secrets file as `modelToken`.
+For a private source, export the access token as an environment variable on the workstation and specify its name using `--model-token-env`. A Hugging Face token is the token itself. An S3 token is `<access key ID>:<secret access key>`, with `:<session token>` after them for temporary credentials. `init` writes the token to the secrets file as `modelToken`.
 
 With either kind of source, `init` writes the digest of the checkpoint as `spec.engines.model.treeSha256`, and the engines refuse a checkpoint with another digest. For the endpoint, region and cache fields of a source, see [Engines and model](../reference/configuration/engines.md).
 
@@ -72,7 +72,7 @@ narwhal deploy init \
 
 The fleet file has one router, on the host of the first engine. For a standby router, use the command in [Add a router pair](#add-a-router-pair) instead.
 
-`init` prints the hosts with their GPUs, the engine layout and transport, the model and its context length, the engine image, the router URL, the release and the secrets it wrote. Its last lines name the `narwhal deploy plan` command to run next.
+`init` prints the hosts with their GPUs, the engine layout and transport, the model and its context length, the engine image, the router URL, the release and the secrets it wrote. Its last lines show the `narwhal deploy plan` command to run next.
 
 Each field of the fleet file has a comment above it with the source of its value. `init` leaves `slo.ttftS` and `slo.tpotS` unset, and the `fleet-limits` stage derives both from the measured fleet. Edit the file to change a value, and see [NarwhalFleet](../reference/configuration/narwhalfleet.md) for the fields.
 
@@ -82,9 +82,9 @@ Each field of the fleet file has a comment above it with the source of its value
 
 ### Keep the secrets file private
 
-The secrets file has the routers' control token as `routerToken`, and `engineKey` and `modelToken` when the options asked for them. `init` writes it at mode `0600`. Every later command refuses a secrets file that belongs to another user or whose mode grants its group or other users any access.
+The secrets file has the routers' control token as `routerToken`, the attestation key as `attestationKey`, and `engineKey` and `modelToken` when the options asked for them. `init` writes it at mode `0600`. Every later command refuses a secrets file that belongs to another user or whose mode grants its group or other users any access. On the hosts, the containers receive the control token and the engine key as read-only files, so `docker inspect` shows neither. See [Credentials in containers](../concepts/security.md#credentials-in-containers).
 
-For a host that logs in with a password, add the password to the file by hand. For its keys, see [SSH target](../reference/configuration/ssh.md).
+For a host that logs in with a password, add the password to the file manually. For its keys, see [SSH target](../reference/configuration/ssh.md).
 
 ## Add a router pair
 
@@ -108,9 +108,28 @@ narwhal deploy init \
   --router-pair
 ```
 
-`init` assigns the routers port 8000 and HAProxy port 8080, and the witness listens on port 8470. HAProxy forwards the completion routes, `/v1/models`, `/health`, `/ready` and `/narwhal/targets` to a router that passes its health checks, and returns HTTP 404 for every other request.
+`init` assigns the routers port 8000 and HAProxy port 8080, and the witness listens on port 8470. HAProxy forwards the completion routes, `/v1/models`, `/health`, `/ready` and `/narwhal/targets` to a router that passes its health checks, and returns HTTP 404 for every other request. `/narwhal/targets` needs the control token, which the monitoring stack's Prometheus sends.
 
 A comment above `spec.ssh.standby` lists the host losses the fleet keeps serving through. To move a role, set the `host` of its section to another name from `spec.ssh.hosts`. `plan` prints the same survival note for the layout as edited. For how the pair elects its primary, see [Router lease and failover](../concepts/router-failover.md).
+
+### Serve over TLS
+
+HAProxy serves plain HTTP at `spec.ssh.loadBalancer.url`. To add a TLS listener, put a PEM file with the certificate, its chain and the private key on the load balancer host, readable by the SSH user, and specify it in the fleet file:
+
+```yaml
+spec:
+  ssh:
+    loadBalancer:
+      host: host-c
+      url: http://192.0.2.30:8080
+      tls:
+        url: https://inference.example.com:8443
+        certificate: /etc/narwhal/tls.pem
+```
+
+HAProxy binds the host and port of `tls.url` with the certificate and accepts TLS 1.2 and later. The listener forwards the same routes as the HTTP one, except `/narwhal/targets`, for which it returns HTTP 404. HAProxy reads the certificate when its container starts: after a renewal, restart the load balancer container, `narwhal-<run id>-load-balancer`, with `docker restart`. The `load-balancer` stage requests `/ready` at `tls.url` and verifies the certificate against the host name in the URL, so the certificate must name that host.
+
+The monitoring stack and the stages keep using the HTTP listener. Open only the TLS port to clients, as in [Open the firewall](ssh-hosts.md#open-the-firewall).
 
 ## Deploy the fleet
 
@@ -145,7 +164,7 @@ The stages run in these groups:
 
 The `model` stage runs only with a checkpoint source, and `witness-start` and `load-balancer` only with a router pair. For every stage, see [Deployment stages](../reference/stages.md).
 
-When the last stage passes, `run` prints a panel titled `<name> is serving` with the URL of the router or the load balancer, the SLO targets and the run directory, followed by the commands for the status and for a tunnel to the fleet.
+When the last stage passes on a terminal, `run` prints a panel titled `<name> is serving` with the URL of the router or the load balancer, the SLO targets and the run directory, followed by the commands for the status and for a tunnel to the fleet. Piped, it prints `Run <id> reached <stage>; <count> stage instances ran.`
 
 When a stage fails, `run` stops and prints the stage, the cause, the evidence directory and a recovery link. Repair the cause and run the command again, and `run` resumes at that stage. For the causes, see [Deployment stages](../troubleshooting/deploy.md). For running again after a change, see [Rerunning a deployment](rerun.md).
 

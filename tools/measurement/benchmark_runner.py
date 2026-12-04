@@ -214,14 +214,20 @@ def probe(client: httpx.Client, base: str, model: str) -> dict:
     return result
 
 
-def wait_for_drain(client: httpx.Client, base: str, timeout: float, poll_s: float = 0.25) -> dict:
+def wait_for_drain(
+    client: httpx.Client,
+    base: str,
+    timeout: float,
+    poll_s: float = 0.25,
+    headers: dict[str, str] | None = None,
+) -> dict:
     """Wait until the router is idle and return the drain record with its timing."""
     start = time.monotonic()
     started_at = now()
 
     async def observe() -> dict:
         async with httpx.AsyncClient(
-            headers=client.headers, timeout=10, trust_env=False
+            headers=headers or client.headers, timeout=10, trust_env=False
         ) as observer:
             return await poll_drain(observer, base, timeout, poll_s)
 
@@ -317,10 +323,12 @@ def run(
     client: httpx.Client,
     rates: dict[str, dict] | None = None,
     state_base: str | None = None,
+    router: dict[str, str] | None = None,
 ) -> int:
     """Run each point in order and stop at the first that does not complete."""
     rates = trace_rates(plan) if rates is None else rates
     state_base = state_base or base
+    state_headers = {**dict(client.headers), **(router or {})}
     scored: list[dict] = []
     status = 0
     for point in plan["points"]:
@@ -331,7 +339,9 @@ def run(
         if record["readiness"]["condition"] != "ready":
             record["condition"] = record["readiness"]["condition"]
         else:
-            record["initial_drain"] = wait_for_drain(client, state_base, point["drain_timeout_s"])
+            record["initial_drain"] = wait_for_drain(
+                client, state_base, point["drain_timeout_s"], headers=state_headers
+            )
             if record["initial_drain"]["condition"] != "idle":
                 record["condition"] = "initial_drain_" + record["initial_drain"]["condition"]
             else:
@@ -340,11 +350,13 @@ def run(
                 try:
                     if plan.get("evidence"):
                         collector = EvidenceCollector(
-                            plan["evidence"], state_base, point, directory, dict(client.headers)
+                            plan["evidence"], state_base, point, directory, state_headers
                         )
                         collector.start()
                     record["client"] = run_client(command, directory, point["client_timeout_s"])
-                    record["drain"] = wait_for_drain(client, state_base, point["drain_timeout_s"])
+                    record["drain"] = wait_for_drain(
+                        client, state_base, point["drain_timeout_s"], headers=state_headers
+                    )
                     if collector:
                         evidence = collector.finish()
                         record["evidence"] = {
@@ -409,7 +421,13 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--out", required=True, type=Path, help="run directory. Must not exist")
     parser.add_argument(
-        "--api-key-env", help="name of the environment variable that holds the bearer token"
+        "--api-key-env", help="name of the environment variable that contains the bearer token"
+    )
+    parser.add_argument(
+        "--router-token-env",
+        help="name of the environment variable that contains the router control token, which the "
+        "drain waits and the evidence reads send. A client_argv that runs load_trial passes it "
+        "with its own --router-token-env",
     )
     args = parser.parse_args(argv)
     for option, value in (("--base", args.base), ("--state-base", args.state_base)):
@@ -440,6 +458,11 @@ def main(argv: list[str] | None = None) -> int:
             if not os.environ.get(args.api_key_env):
                 parser.error("named API key environment variable is empty")
             headers["authorization"] = "Bearer " + os.environ[args.api_key_env]
+        router = {}
+        if args.router_token_env:
+            if not os.environ.get(args.router_token_env):
+                parser.error("named router token environment variable is empty")
+            router["authorization"] = "Bearer " + os.environ[args.router_token_env]
         out.mkdir(mode=0o700, parents=True, exist_ok=False)
         write_json(
             out / "manifest.json",
@@ -450,6 +473,7 @@ def main(argv: list[str] | None = None) -> int:
                 "state_base": state_base,
                 "expected_model": args.model,
                 "api_key_env": args.api_key_env,
+                "router_token_env": args.router_token_env,
                 "plan_sha256": file_digest(args.plan),
                 "runner_sha256": file_digest(Path(__file__)),
                 "command": sys.argv if argv is None else [sys.argv[0], *argv],
@@ -457,7 +481,7 @@ def main(argv: list[str] | None = None) -> int:
             },
         )
         with httpx.Client(headers=headers, timeout=10, trust_env=False) as client:
-            return run(plan, base, args.model, out, client, rates, state_base)
+            return run(plan, base, args.model, out, client, rates, state_base, router)
     except (OSError, ValueError, KeyError, TypeError, json.JSONDecodeError) as error:
         print(f"Benchmark blocked: {error}", file=sys.stderr)
         return 1

@@ -19,6 +19,7 @@ from ...cli_support import (
 from ...config import FleetConfig
 from ...observability.tools import ToolActivity, serve_tool_metrics
 from ..fitting import cached_fit_possible
+from .drain import router_headers
 from .fleet import run
 from .neighbours import ColocatedWorkload
 from .offline import copy_profile, merge_profiles, refit_saved_prefill
@@ -83,6 +84,8 @@ def _main(argv: list[str]) -> int:
     sweep = _sweep(ap, args)
     colocated_workload = _colocated_workload(ap, args)
     try:
+        if args.router_url is not None:
+            router_headers()
         if args.copy_from is not None:
             if args.merge or args.refit_samples is not None or args.overwrite:
                 ap.error("--copy-from cannot combine with --merge, --refit-samples or --overwrite")
@@ -142,7 +145,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--only",
         action="append",
         default=[],
-        help="ID of an engine to profile. Repeat the option for more engines (default: every "
+        help="ID of an engine to profile. Repeat the option to select more engines (default: every "
         "engine of the fleet)",
     )
     ap.add_argument(
@@ -157,8 +160,8 @@ def build_parser() -> argparse.ArgumentParser:
         type=Path,
         action="append",
         default=[],
-        help="measured profile store that has a sample sidecar. Repeat the option for more "
-        "stores. A later store replaces the profiles of an earlier one for the same engine "
+        help="measured profile store that has a sample sidecar. Repeat the option to combine "
+        "more stores. A later store takes precedence over an earlier one for the same engine "
         "variant. The command drops the rows of engines outside the fleet and writes the result "
         "to --out. The stores together cover every engine of the fleet. Cannot be combined with "
         "--refit-samples, --copy-from, --only or --overwrite",
@@ -190,8 +193,8 @@ def build_parser() -> argparse.ArgumentParser:
         "--router-url",
         help="URL of the active router. The sweep fails unless /narwhal/engines and "
         "/narwhal/lifecycle of the router show every engine that the sweep uses as drained or "
-        "outside the fleet. A sweep with --only that switches engine roles requires this option "
-        "or --no-router",
+        "outside the fleet. The reads send the control token in NARWHAL_ROUTER_TOKEN. A sweep "
+        "with --only that switches engine roles requires this option or --no-router",
     )
     router.add_argument(
         "--no-router",
@@ -255,7 +258,7 @@ def build_parser() -> argparse.ArgumentParser:
         type=int,
         default=DECODE_REPEATS,
         help="repetitions of each decode input length and concurrency point, at least 1. The "
-        "fit takes their median (default: %(default)s)",
+        "fit uses their median (default: %(default)s)",
     )
     ap.add_argument(
         "--warmup-requests",
@@ -268,7 +271,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--prefill-repeats",
         type=int,
         default=PREFILL_REPEATS,
-        help="repetitions of each prefill length, at least 3. The fit takes their median "
+        help="repetitions of each prefill length, at least 3. The fit uses their median "
         "(default: %(default)s)",
     )
     ap.add_argument(

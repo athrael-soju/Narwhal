@@ -5,29 +5,26 @@ VENV_PYTHON ?= .venv/bin/python
 # A VENV_PYTHON override disables automatic `.venv` creation.
 BOOTSTRAP := $(filter .venv/bin/python,$(VENV_PYTHON))
 
-venv_install = if $(VENV_PYTHON) -m pip --version >/dev/null 2>&1; then \
-	  $(VENV_PYTHON) -m pip install $(1); \
-	else \
-	  uv pip install --python $(VENV_PYTHON) $(1); \
-	fi
+# Installs the checkout editable with extra $(1), only from the hashed pins of constraints-dev.txt.
+venv_install = $(VENV_PYTHON) tools/maintenance/install_pinned.py --project . --extras $(1) --editable
 
 TEST_ARGS ?=
 UNIT_JOBS ?= 4
 DOCS_PORT ?= 8000
 
 .PHONY: setup sync test unit lint format types links publication versions boundary check docs-build observe generate
-.PHONY: chart-tools chart-check chart-e2e-tools chart-e2e release-tools release-dry-run
+.PHONY: chart-tools chart-check chart-e2e-tools chart-e2e local-e2e release-tools release-dry-run
 .PHONY: docs-setup docs-serve
 .PHONY: help fix
 
 .venv/bin/python:
 	$(PYTHON) -m venv .venv
-	.venv/bin/pip install -e '.[dev]' -c constraints-dev.txt
+	.venv/bin/python tools/maintenance/install_pinned.py --project . --extras dev --editable
 
 setup: .venv/bin/python
 
 sync: $(BOOTSTRAP)
-	$(call venv_install,-e '.[dev]' -c constraints-dev.txt)
+	$(call venv_install,dev)
 
 help:
 	@printf '%s\n' \
@@ -53,6 +50,7 @@ help:
 	  '  chart-tools  Install the pinned helm and kubeconform into local/bin' \
 	  '  chart-check  Lint, render and validate the Helm chart' \
 	  '  chart-e2e    Run the chart and the fleet controller on kind, and fail over its routers' \
+	  '  local-e2e    Run a fleet with narwhal deploy --target local on CPUs and send it a request' \
 	  '  release-tools    Install the pinned helm, cosign and syft into local/bin' \
 	  '  release-dry-run  Publish both images, the chart and the manifest to a throwaway local registry and verify them' \
 	  '  observe      Start provisioned Prometheus and Grafana services' \
@@ -118,7 +116,7 @@ check: REQUIRE_TOOLS = helm
 check: publication versions boundary lint format types chart-check unit links docs-build
 
 docs-setup: $(BOOTSTRAP)
-	$(call venv_install,-e '.[docs]' -c constraints-dev.txt)
+	$(call venv_install,docs)
 
 docs-serve: $(BOOTSTRAP)
 	$(VENV_PYTHON) -m zensical serve --dev-addr 127.0.0.1:$(DOCS_PORT)
@@ -153,6 +151,10 @@ chart-e2e-tools:
 # Needs Docker and about 3 GB of memory.
 chart-e2e: $(BOOTSTRAP) chart-e2e-tools
 	$(VENV_PYTHON) tools/maintenance/chart_e2e.py --tools $(CHART_TOOLS)
+
+# Downloads the llama.cpp CPU build and a small model.
+local-e2e: $(BOOTSTRAP)
+	$(VENV_PYTHON) tools/maintenance/local_e2e.py
 
 # Needs Docker with buildx.
 RELEASE_TOOLS ?= $(CHART_TOOLS)

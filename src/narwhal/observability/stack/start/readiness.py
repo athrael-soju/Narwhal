@@ -11,6 +11,7 @@ from collections.abc import Callable, Mapping, Sequence
 from typing import Protocol
 
 from narwhal.observability.stack.make_targets import TargetContract
+from narwhal.runtime.control_token import headers as token_headers
 
 from .services import Container, Listener, Service, StartupError
 from .stack import RENDERER_PORT, Stack
@@ -146,6 +147,7 @@ def _verify_targets(
     prometheus: Service,
     contract: TargetContract,
     get: HttpGet,
+    token: str,
 ) -> list[str]:
     """Check the Prometheus targets against the contract and return the down router warnings."""
     base = prometheus.listener.url
@@ -182,7 +184,7 @@ def _verify_targets(
         raise StartupError(f"every router target is down: {'; '.join(warnings)}")
 
     try:
-        status, body = get(contract.engine_targets_url, 2.0)
+        status, body = get(contract.engine_targets_url, 2.0, headers=token_headers(token))
     except urllib.error.HTTPError as exc:
         status, body = exc.code, exc.read().decode("utf-8", errors="replace")
     if status != 200:
@@ -260,6 +262,7 @@ def _scrape_authority(value: object) -> str:
 def wait_collection(
     prometheus: Service,
     contract: TargetContract,
+    token: str,
     *,
     get: HttpGet = http_get,
     timeout_s: float = DEFAULT_READY_TIMEOUT_S,
@@ -272,7 +275,7 @@ def wait_collection(
     last_error = "target collection is starting"
     while clock() < deadline:
         try:
-            return _verify_targets(prometheus, contract, get)
+            return _verify_targets(prometheus, contract, get, token)
         except (
             StartupError,
             ValueError,

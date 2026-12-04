@@ -28,10 +28,12 @@ from .fleet_resource.crd import with_defaults
 from .fleet_resource.engines import PORT_FIELDS
 from .fleet_resource.identity import API_VERSION, KIND, LAUNCH_REFUSED, NAME
 from .inputs import CALIBRATION, MARGIN, PROFILE, SLO, InputError, claimed_by
+from .role_env import ATTESTATION_KEY_ENV
 
 SECRET_KEYS = {
     "routerToken": ROUTER_TOKEN_ENV,
     "engineKey": API_KEY_ENV,
+    "attestationKey": ATTESTATION_KEY_ENV,
 }
 PASSWORDS = "sshPasswords"
 MODEL_TOKEN = "modelToken"
@@ -92,6 +94,8 @@ FIELDS: tuple[tuple[str, str], ...] = (
     ("NARWHAL_ROUTER_URL", "spec.ssh.router.url"),
     ("NARWHAL_STANDBY_ROUTER_URL", "spec.ssh.standby.url"),
     ("NARWHAL_LOAD_BALANCER_URL", "spec.ssh.loadBalancer.url"),
+    ("NARWHAL_LOAD_BALANCER_TLS_URL", "spec.ssh.loadBalancer.tls.url"),
+    ("NARWHAL_LOAD_BALANCER_TLS_CERTIFICATE", "spec.ssh.loadBalancer.tls.certificate"),
     ("NARWHAL_WITNESS_SSH", "spec.ssh.lease.witnessHost"),
     ("NARWHAL_SSH_HOST_NAMES", "spec.ssh.hosts[].name"),
     (
@@ -115,6 +119,7 @@ FIELDS: tuple[tuple[str, str], ...] = (
     ("NARWHAL_TARGETS_URL", "spec.ssh.monitoring.targetsUrl"),
     (ROUTER_TOKEN_ENV, "routerToken in the secrets file. On Kubernetes, spec.controlTokenSecret"),
     (API_KEY_ENV, "engineKey in the secrets file. On Kubernetes, spec.engines.apiKeySecret"),
+    (ATTESTATION_KEY_ENV, "attestationKey in the secrets file"),
     ("NARWHAL_ENGINE_IMAGE", "spec.engines.image"),
     ("NARWHAL_ENGINE_MODEL_NAME", "spec.engines.model.name"),
     ("NARWHAL_MODEL_TREE_SHA256", "spec.engines.model.treeSha256"),
@@ -500,6 +505,9 @@ def ssh_env(
         if block.get("host"):
             hosts.role(env, host_name, str(block["host"]), f"spec.ssh.{key}.host")
         _put(env, url_name, block, "url")
+    tls = _block(_block(ssh, "loadBalancer"), "tls")
+    _put(env, "NARWHAL_LOAD_BALANCER_TLS_URL", tls, "url")
+    _put(env, "NARWHAL_LOAD_BALANCER_TLS_CERTIFICATE", tls, "certificate")
     lease = _block(ssh, "lease")
     named = str(lease.get("witnessHost") or "")
     if "standby" in ssh:

@@ -1,4 +1,4 @@
-"""ASGI middleware that admits completion requests and authenticates control requests."""
+"""ASGI middleware that admits completion requests and authenticates every other request."""
 
 from __future__ import annotations
 
@@ -24,6 +24,16 @@ if TYPE_CHECKING:
 LIFECYCLE = "narwhal.lifecycle"
 COMPLETION_PATHS = frozenset(("/v1/completions", "/v1/chat/completions"))
 READ_METHODS = frozenset(("GET", "HEAD", "OPTIONS"))
+OPEN_READS = {
+    "/health": "The kubelet's readiness probe of each router pod and the start checks of "
+    "`narwhal deploy` and the local fleet read it without a credential. It returns the router's "
+    "status and engine counts.",
+    "/ready": "HAProxy's health checks and external load balancers read it without a credential "
+    "to find the router that controls the fleet. It returns the router's readiness, the lease "
+    "epoch and holder, and the reason the router is not accepting traffic.",
+    "/v1/models": "Clients of the serving endpoint call it with the completion routes, as part of "
+    "the OpenAI API, without the control token. It returns only the served model.",
+}
 CONTROL_BODY_LIMIT = 64 * 1024
 
 
@@ -31,6 +41,12 @@ class BodyTooLarge(Exception):
     """Request body over the byte limit."""
 
     pass
+
+
+async def _unauthenticated(scope: Scope, receive: Receive, send: Send) -> None:
+    await JSONResponse(
+        UNAUTHENTICATED_ERROR, status_code=401, headers={"WWW-Authenticate": "Bearer"}
+    )(scope, receive, send)
 
 
 async def _overloaded(
@@ -48,18 +64,24 @@ async def _overloaded(
 
 
 class ServingIngress:
-    """Middleware that bounds completions in flight and requires the token on control routes."""
+    """Middleware that bounds completions in flight and requires the token off the open routes."""
 
     def __init__(self, app: ASGIApp, router: NarwhalRouter, control_token: str = "") -> None:
         self.app, self.router, self.control_token = app, router, control_token
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         """Handle a request under the in-flight limit and the control token check."""
+        if scope["type"] == "websocket":
+            # The router serves no WebSocket route, and one would bypass the token check below.
+            await send({"type": "websocket.close", "code": 1008})
+            return
         if scope["type"] == "http" and scope["path"] not in COMPLETION_PATHS:
-            if scope["method"] in READ_METHODS:
+            if scope["method"] not in READ_METHODS:
+                await self._control(scope, receive, send)
+            elif scope["path"] in OPEN_READS or self._authorized(scope):
                 await self.app(scope, receive, send)
             else:
-                await self._control(scope, receive, send)
+                await _unauthenticated(scope, receive, send)
             return
         if scope["type"] != "http" or scope["method"] != "POST":
             await self.app(scope, receive, send)
@@ -117,12 +139,13 @@ class ServingIngress:
             state.finish("cancelled")
             router.ingress_inflight -= 1
 
-    async def _control(self, scope: Scope, receive: Receive, send: Send) -> None:
+    def _authorized(self, scope: Scope) -> bool:
         header = Headers(scope=scope).get("authorization")
-        if not self.control_token or not authorized(header, self.control_token):
-            await JSONResponse(
-                UNAUTHENTICATED_ERROR, status_code=401, headers={"WWW-Authenticate": "Bearer"}
-            )(scope, receive, send)
+        return bool(self.control_token) and authorized(header, self.control_token)
+
+    async def _control(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if not self._authorized(scope):
+            await _unauthenticated(scope, receive, send)
             return
         try:
             body = await bounded_body(Request(scope, receive), CONTROL_BODY_LIMIT)

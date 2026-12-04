@@ -15,7 +15,7 @@ import sys
 import time
 import uuid
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -27,11 +27,11 @@ from narwhal.engines.stream import event_choices, event_object, token_ids
 from narwhal.files import digest as file_digest
 
 DESCRIPTION = (
-    "Prepare a synthetic token-length workload from the model that a router serves, or offer one "
-    "at a fixed rate and report its attainment. prepare writes workload.json and "
-    "seed-response.json to --out. run sends the requests of the workload through the router at "
-    "--rate and writes one record for each request and a summary to --out. run exits with status "
-    "2 when the attainment is below --attainment or the client missed its schedule."
+    "Generate a synthetic token-length workload from the model that a router serves, or send an "
+    "existing workload at a fixed request rate and report its attainment. prepare writes "
+    "workload.json and seed-response.json to --out. run sends the requests of the workload through "
+    "the router at --rate and writes one record for each request and a summary to --out. run exits "
+    "with status 2 when the attainment is below --attainment or the client missed its schedule."
 )
 
 SEED_PROMPT = (
@@ -271,7 +271,12 @@ def idle(state: dict) -> bool:
 
 
 async def poll_drain(
-    client: httpx.AsyncClient, base: str, timeout: float, poll_s: float = 1
+    client: httpx.AsyncClient,
+    base: str,
+    timeout: float,
+    poll_s: float = 1,
+    *,
+    headers: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
     """Poll the router state until it is idle, the deadline passes or a read fails."""
     deadline = time.monotonic() + timeout
@@ -280,6 +285,7 @@ async def poll_drain(
         try:
             response = await client.get(
                 base + "/narwhal/state",
+                headers=headers,
                 timeout=min(10.0, max(0.1, deadline - time.monotonic())),
             )
             response.raise_for_status()
@@ -299,9 +305,14 @@ async def poll_drain(
     return result
 
 
-async def drain(client: httpx.AsyncClient, base: str, timeout: float) -> dict:
+async def drain(
+    client: httpx.AsyncClient,
+    base: str,
+    timeout: float,
+    headers: Mapping[str, str] | None = None,
+) -> dict:
     """Wait for the router to drain and return its idle state."""
-    result = await poll_drain(client, base, timeout)
+    result = await poll_drain(client, base, timeout, headers=headers)
     if result["condition"] == "idle":
         return result["last_state"]
     if result["condition"] == "state_error":
@@ -429,6 +440,7 @@ async def run_trial(
     args: argparse.Namespace,
     state: httpx.AsyncClient | None = None,
     state_base: str | None = None,
+    router: Mapping[str, str] | None = None,
 ) -> int:
     """Offer the workload at its rate, record every request and write the summary."""
     state = state or client
@@ -440,7 +452,9 @@ async def run_trial(
     if getattr(args, "expected_model", None) and workload["model"] != args.expected_model:
         raise ValueError("Workload model differs from --expected-model")
     private_json(args.out / "workload.json", workload)
-    private_json(args.out / "state-before.json", await drain(state, state_base, args.timeout))
+    private_json(
+        args.out / "state-before.json", await drain(state, state_base, args.timeout, router)
+    )
     warmup = await request_one(
         client,
         base,
@@ -452,7 +466,9 @@ async def run_trial(
     private_json(args.out / "warmup.json", warmup)
     if warmup["outcome"] != "completed":
         raise ValueError("Warmup failed; inspect warmup.json before offering trial traffic")
-    private_json(args.out / "state-after-warmup.json", await drain(state, state_base, args.timeout))
+    private_json(
+        args.out / "state-after-warmup.json", await drain(state, state_base, args.timeout, router)
+    )
     private_json(
         args.out / "network-before.json", {"proc_net_dev": Path("/proc/net/dev").read_text()}
     )
@@ -508,7 +524,9 @@ async def run_trial(
             task.add_done_callback(pending.discard)
         await asyncio.gather(*tasks)
         await asyncio.sleep(max(0.0, start + args.requests / args.rate - time.monotonic()))
-    private_json(args.out / "state-after.json", await drain(state, state_base, args.timeout))
+    private_json(
+        args.out / "state-after.json", await drain(state, state_base, args.timeout, router)
+    )
     private_json(
         args.out / "network-after.json", {"proc_net_dev": Path("/proc/net/dev").read_text()}
     )
@@ -534,19 +552,19 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--unix-socket",
         type=Path,
-        help="Unix socket that carries every request, such as the socket of an SSH forward. "
+        help="Unix socket used for every request, such as an SSH forwarding socket. "
         "--base then sets the scheme, the Host header and the path",
     )
     parser.add_argument(
         "--state-socket",
         type=Path,
-        help="Unix socket that carries the reads of the router's /narwhal/state. Applies when "
+        help="Unix socket used to read the router's /narwhal/state. Applies when "
         "--unix-socket reaches a load balancer that forwards only the serving routes (default: "
-        "the connection that carries the requests)",
+        "the connection used for the requests)",
     )
     parser.add_argument(
         "--state-base",
-        help="HTTP origin that serves the router's /narwhal/state. Applies when --base is a load "
+        help="HTTP origin used to read the router's /narwhal/state. Applies when --base is a load "
         "balancer that forwards only the serving routes (default: --base)",
     )
     parser.add_argument(
@@ -558,6 +576,11 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--api-key-env",
         help="name of the environment variable that contains the bearer token of the requests",
+    )
+    parser.add_argument(
+        "--router-token-env",
+        help="name of the environment variable that contains the control token for the "
+        "requests to /narwhal/state. Applies to run",
     )
     parser.add_argument("--workload", type=Path, help="workload file from prepare. run requires it")
     parser.add_argument(
@@ -704,6 +727,11 @@ def main(argv: list[str] | None = None) -> int:
         if not os.environ.get(args.api_key_env):
             parser.error("The named API-key environment variable must be populated")
         headers["authorization"] = "Bearer " + os.environ[args.api_key_env]
+    router = None
+    if args.router_token_env:
+        if not os.environ.get(args.router_token_env):
+            parser.error("The named router token environment variable must be populated")
+        router = {"authorization": "Bearer " + os.environ[args.router_token_env]}
     args.out = args.out.resolve()
     args.run_id = uuid.uuid4().hex
 
@@ -740,7 +768,7 @@ def main(argv: list[str] | None = None) -> int:
                     )
                 )
             state_base = args.state_base.rstrip("/") if args.state_base else None
-            return await run_trial(client, args.base.rstrip("/"), args, state, state_base)
+            return await run_trial(client, args.base.rstrip("/"), args, state, state_base, router)
 
     try:
         args.out.mkdir(mode=0o700, parents=True, exist_ok=False)
