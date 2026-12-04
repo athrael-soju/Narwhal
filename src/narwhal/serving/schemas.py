@@ -11,8 +11,9 @@ class HealthOut(BaseModel):
     """Router state and engine counts."""
 
     status: str = Field(
-        description="Router state: `ok`, `fenced`, `maintenance`, `standby` or `degraded`, the "
-        "first that applies"
+        description="Router state, the first that applies: `ok` when the router is ready, "
+        "`fenced` when its lease role is `fenced`, `maintenance` while a whole wave holds the "
+        "fleet, `standby` for a standby, else `degraded`"
     )
     instances: int = Field(description="Engines in the membership")
     available_instances: int = Field(description="Engines eligible for placement")
@@ -73,7 +74,9 @@ class AdmissionOut(BaseModel):
     )
     rejected: int = Field(
         description="Requests rejected with HTTP 429 at the in-flight limit or on saturation, "
-        "or with HTTP 503 while the router was not ready"
+        "or with HTTP 503 while the router was not ready. A response of 400 or above that ends a "
+        "request before dispatch without an outcome, other than 400, 404, 413 and 422, counts "
+        "under the reason `unclassified`. `standby_refusals` are not counted"
     )
     refused: int = Field(
         description="Requests that predictive admission refused for a projected SLO miss"
@@ -118,8 +121,8 @@ class EngineSeatsOut(BaseModel):
     )
     decode: int = Field(
         default=0,
-        description="Decode seat limit: the lower of the attested sequence limit and the decode"
-        " request limit of the profile. 0 without either",
+        description="Decode seat limit: the lower of the attested sequence limit and "
+        "`decode_max_requests` of the profile. 0 without either",
     )
     sequence_limit: int | None = Field(
         default=None,
@@ -247,8 +250,11 @@ class LoadOut(BaseModel):
         "fraction of `slo.ttft_s`"
     )
     decode: float = Field(
-        description="Mean decode load of the available engines that do decode work, as a "
-        "fraction of `slo.tpot_s`"
+        description="Mean decode load of the available engines that do decode work. An "
+        "engine's load is its observed token interval minus its idle interval, over "
+        "`slo.tpot_s` minus the idle interval. The idle interval is that of the profile at no "
+        "load times the engine's decode correction. Without a profile, or when the idle "
+        "interval reaches `slo.tpot_s`, the load is the observed interval over `slo.tpot_s`"
     )
 
 
@@ -260,20 +266,26 @@ class ThresholdsOut(BaseModel):
         description="Pressure that shrinks a role, `controller.thresholds.shrink`"
     )
     cooldown_s: float = Field(
-        description="Seconds after a move to decode before the next move to decode, "
-        "`controller.thresholds.cooldown_s`"
+        description="Seconds after the router starts and after each move to decode during which"
+        " a reactive move to decode is blocked, `controller.thresholds.cooldown_s`. A move that "
+        "restores `min_decode` skips it, and `panic_ratio` can lift it"
     )
     sustained_intervals: int = Field(
-        description="Evaluations in a row a pressure must last before a role changes, "
-        "`controller.thresholds.sustained_intervals`"
+        description="Evaluations in a row that a regular move needs, unless "
+        "`controller.reactive.confirmations` is larger, "
+        "`controller.thresholds.sustained_intervals`. Urgent recoveries, `settled_departure` "
+        "and a `source_shrink` move with complete demand from a role at most `shrink` to a "
+        "role at `expand` or above need one. It is also the length of the panic streak, in "
+        "controller calls"
     )
     dwell_s: float = Field(
         description="Seconds an engine keeps its role after a change or a join, "
-        "`controller.thresholds.dwell_s`"
+        "`controller.thresholds.dwell_s`. A move that restores `min_prefill` skips it"
     )
     panic_ratio: float = Field(
-        description="Multiple of `expand` at which decode load skips the cooldown, 0 when off, "
-        "`controller.thresholds.panic_ratio`"
+        description="Multiple of `expand` that decode load must reach, with prefill load at "
+        "most `shrink`, for `sustained_intervals` controller calls in a row before a move to "
+        "decode skips the cooldown, `controller.thresholds.panic_ratio`. 0 turns the bypass off"
     )
 
 
@@ -343,7 +355,9 @@ class AttainmentOut(BaseModel):
         "or `invalid`, each with whether it met each target",
     )
     pruned_buckets: int = Field(
-        default=0, description="Buckets dropped once older than `retained_s`"
+        default=0,
+        description="Buckets dropped once more than `retained_s` older than the newest bucket. "
+        "The router prunes only when an outcome opens a new bucket",
     )
     pruned_outcomes: int = Field(default=0, description="Outcomes in the dropped buckets")
 
@@ -399,7 +413,7 @@ class DemandEvidenceOut(BaseModel):
     trend_ratio: float | None = Field(
         default=None,
         description="`short_decode_engines` divided by `long_decode_engines`. Null while the "
-        "long estimate is 0",
+        "long estimate is 0 or when the ratio is not finite",
     )
     envelope_decode_engines: float | None = Field(
         default=None,
@@ -490,12 +504,14 @@ class ControllerDecisionOut(BaseModel):
 
     at: float = Field(description="Router monotonic clock reading at the decision, in seconds")
     prefill: int = Field(
-        description="Prefill engines of the split that the decision proposes. The current count"
-        " when it proposes no move"
+        description="Prefill engines of the split that the decision proposes. A hold reports "
+        "the best-scoring adjacent split, or the current count when it scored none. An urgent "
+        "evaluation held before scoring reports the current count plus or minus 1"
     )
     decode: int = Field(
-        description="Decode engines of the split that the decision proposes. The current count "
-        "when it proposes no move"
+        description="Decode engines of the split that the decision proposes. A hold reports "
+        "the best-scoring adjacent split, or the current count when it scored none. An urgent "
+        "evaluation held before scoring reports the current count plus or minus 1"
     )
     by: str = Field(
         description="Caller: `reactive` for an evaluation, `decode_floor` or `floor_recovery` "
@@ -554,30 +570,34 @@ class ControllerDecisionOut(BaseModel):
     )
     decode_tokens_per_engine: float | None = Field(
         default=None,
-        description="Resident decode tokens per decode engine of the proposed split. Null when "
-        "the decision scored no split",
+        description="Resident decode tokens divided by the larger of the decode engines of the "
+        "proposed split and the engines with resident decode legs, or the current decode "
+        "engines when no engine has any. Null when the decision scored no split",
     )
     decode_slo_capacity_tokens: float | None = Field(
         default=None,
-        description="Decode tokens per engine that the profiles of the split keep within "
-        "`slo.tpot_s`, averaged over the profiles. Null without a scored split or a"
-        " profile",
+        description="Decode tokens per engine that the profiles of the available engines keep "
+        "within `slo.tpot_s` at the split, averaged over the profiles. Null without a scored "
+        "split, or when an available engine has no profile",
     )
     decode_kv_capacity_tokens: float | None = Field(
         default=None,
-        description="Smallest KV capacity among the profiles of the split, in tokens. Null "
-        "without a scored split, or when a profile has no KV capacity",
+        description="Smallest KV capacity among the profiles of the available engines at the "
+        "split, in tokens. Null without a scored split, when an available engine has no "
+        "profile, or when a profile has no KV capacity",
     )
     decode_request_limit: int | None = Field(
         default=None,
-        description="Fewest concurrent decode requests that a profile of the split covers at "
-        "the resident tokens per request. Null without a scored split, a profile or"
-        " resident decode requests",
+        description="Smallest, over the profiles of the available engines at the split, of the"
+        " most concurrent decode requests that each profile covers at the mean resident tokens "
+        "per decode request. Null without a scored split or resident decode requests, or when "
+        "an available engine has no profile",
     )
     decode_requests_per_engine: float | None = Field(
         default=None,
-        description="Resident decode requests per decode engine of the proposed split. Null "
-        "when the decision scored no split",
+        description="Resident decode requests divided by the larger of the decode engines of "
+        "the proposed split and the engines with resident decode legs, or the current decode "
+        "engines when no engine has any. Null when the decision scored no split",
     )
     pending_decode_requests: int | None = Field(
         default=None,
@@ -596,8 +616,8 @@ class ControllerDecisionOut(BaseModel):
     )
     decode_correction: float | None = Field(
         default=None,
-        description="Median decode correction of the decode engines, 1.0 without one. Null when"
-        " the decision scored no split",
+        description="Median decode correction of the decode engines. 1.0 without a decode "
+        "engine. Null when the decision scored no split",
     )
     arrivals: int | None = Field(
         default=None,
@@ -641,14 +661,14 @@ class ControllerDecisionOut(BaseModel):
     )
     recovery_prefill_ratio: float | None = Field(
         default=None,
-        description="Observed prefill load, raised to the resident and queued prefill seconds "
-        "over prefill engines times `slo.ttft_s`. Null in a role floor restoration "
-        "and while fleet health is changing",
+        description="Observed prefill load, raised while requests wait for prefill to the "
+        "resident and queued prefill seconds over prefill engines times `slo.ttft_s`. Null in a"
+        " role floor restoration and while fleet health is changing",
     )
     observed_decode_ratio: float | None = Field(
         default=None,
-        description="Observed decode load, as a fraction of `slo.tpot_s`. Null in a role floor "
-        "restoration and while fleet health is changing",
+        description="Observed decode load, computed as `load.decode` of the state document. "
+        "Null in a role floor restoration and while fleet health is changing",
     )
     recovery_decode_ratio: float | None = Field(
         default=None,
@@ -685,17 +705,19 @@ class ControllerDecisionOut(BaseModel):
     steady_demand_s: float | None = Field(
         default=None,
         description="Seconds that demand over the confirmation period has matched the window "
-        "demand. Null when they differ, in an urgent evaluation, or without a "
-        "scored split",
+        "demand. Null when they differ, with incomplete demand, in an urgent evaluation, or "
+        "without a scored split",
     )
     departure_age_s: float | None = Field(
         default=None,
-        description="Seconds since the departure started. Null without a departure in progress",
+        description="Seconds since the departure started. Null without a departure in progress"
+        " or a scored split",
     )
     departure_reverses: bool | None = Field(
         default=None,
-        description="Whether the departure reverses every reactive move of the last `window_s +"
-        " evidence_span_s`. Null without a departure in progress",
+        description="Whether, when the departure started, it opposed every reactive move of the"
+        " last `window_s + evidence_span_s` and the latest of them was at least "
+        "`evidence_span_s` old. Null without a departure in progress or a scored split",
     )
     confirmations: int | None = Field(
         default=None,
@@ -790,8 +812,9 @@ class ControllerDecisionOut(BaseModel):
     )
     decode_capacity_safe: bool | None = Field(
         default=None,
-        description="Whether the decode tokens per engine fit the KV capacity of the profiles; "
-        "true for a move to decode. Null when no split was scored",
+        description="Whether the decode tokens per engine fit the KV capacity of the profiles. "
+        "True for a move to decode and when no KV capacity is known. Null when no split was "
+        "scored",
     )
     role_floors_safe: bool | None = Field(
         default=None,
@@ -907,7 +930,10 @@ class ControlOut(BaseModel):
 class BelowFloorOut(BaseModel):
     """Breaches of the prefill engine minimum and the time spent below it."""
 
-    active: bool = Field(description="Whether a breach of `controller.min_prefill` is in progress")
+    active: bool = Field(
+        description="Whether a breach of `controller.min_prefill` is in progress. A breach "
+        "starts only after the available prefill engines have met the minimum"
+    )
     live_prefill: int = Field(description="Prefill engines available for placement")
     since: float | None = Field(
         default=None,
@@ -921,8 +947,8 @@ class BelowFloorOut(BaseModel):
     )
     cumulative_s: float = Field(
         default=0.0,
-        description="Seconds spent below `controller.min_prefill`, including the breach in "
-        "progress",
+        description="Seconds spent below `controller.min_prefill` after first meeting it, "
+        "including the breach in progress",
     )
 
 
@@ -930,14 +956,19 @@ class MembershipStateOut(BaseModel):
     """Membership generation and counts of join and leave outcomes."""
 
     generation: int = Field(
-        default=0, description="Membership generation. It starts at 0 and each join or leave adds 1"
+        default=0,
+        description="Membership generation. It starts at 0, each join or leave adds 1, and the "
+        "state handoff carries it to the next router",
     )
     joins: dict[str, int] = Field(
-        default_factory=dict, description="Join requests counted by outcome: `joined` or `refused`"
+        default_factory=dict,
+        description="Join requests that this router process handled, counted by outcome: "
+        "`joined` or `refused`",
     )
     leaves: dict[str, int] = Field(
         default_factory=dict,
-        description="Leave requests counted by outcome: `left`, `refused` or `cancelled`",
+        description="Leave requests that this router process handled, counted by outcome: "
+        "`left`, `refused` or `cancelled`",
     )
 
 
@@ -946,16 +977,17 @@ class HAOut(BaseModel):
 
     ready: bool = Field(
         description="Whether the router controls the fleet with healthy monitoring, has "
-        "verified the engine processes, is not held by a whole wave and has an "
-        "engine available for placement"
+        "verified the engine processes against `engine_contract` when the fleet file sets one, "
+        "is not held by a whole wave and has an engine available for placement"
     )
     role: Literal["active", "standby", "fenced"] = Field(
-        description="Lease role: `active`, `standby`, or `fenced` after a lost lease or a "
-        "takeover problem"
+        description="Lease role: `fenced` while `blocked` is set or the lease has lapsed, else "
+        "`standby` or `active`"
     )
     standby: bool = Field(
-        description="Whether the router runs as a standby. A router that lost its lease is a "
-        "standby too"
+        description="Whether the router runs as a standby. Also true after a failed lease claim"
+        " at start, a failed lease renewal and during shutdown. A lease that lapses before a "
+        "renewal fails leaves it false, with `role` `fenced`"
     )
     epoch: int = Field(
         description="Epoch of the lease that the router last held. 0 when it has held none"
@@ -965,7 +997,8 @@ class HAOut(BaseModel):
         " none"
     )
     blocked: str = Field(
-        description="Lease or takeover problem of the router, such as `lease renewal failed`. "
+        description="Why the router cannot take or keep control, such as `lease renewal "
+        "failed`, `lease held by another router`, `lease unavailable: <error>` or `shutting down`. "
         "Empty without one"
     )
 
@@ -983,7 +1016,8 @@ class DrainIn(BaseModel):
     )
     deadline_s: float = Field(
         default=300.0,
-        description="Seconds the drain may take before the engine is past its deadline; positive",
+        description="Seconds the drain may take before the engine is past its deadline. It "
+        "must be above 0",
     )
     restart: bool = Field(
         default=True,
@@ -1018,11 +1052,13 @@ class EngineSpecIn(BaseModel):
     )
     pin: bool = Field(default=False, description="Whether the engine keeps its starting role")
     attestation_url: str = Field(
-        default="", description="Attestation endpoint of the engine's sidecar"
+        default="",
+        description="Attestation endpoint of the engine's sidecar. A join requires it",
     )
     shared_device: SharedDeviceIn | None = Field(
         default=None,
-        description="Share of one GPU that the engine uses in a group of engines on that GPU",
+        description="Share of one GPU that the engine uses in a group of engines on that GPU. "
+        "The router refuses a join that sets it",
     )
 
 
@@ -1053,7 +1089,10 @@ class JoinOut(BaseModel):
     iid: str = Field(description="Engine ID of the candidate")
     joined: bool = Field(description="Whether the candidate joined the membership")
     checks: list[str] = Field(description="Checks that the candidate passed")
-    failures: list[str] = Field(description="Checks that the candidate failed")
+    failures: list[str] = Field(
+        description="Checks that the candidate failed. Empty when the router refused the entry "
+        "before validation, with the reason in `error`"
+    )
 
 
 class MembershipOut(BaseModel):
@@ -1072,7 +1111,10 @@ class MembershipOut(BaseModel):
     leaving: list[str] = Field(description="Engines that leave the membership once drained, sorted")
     error: str = Field(default="", description="Why the request failed. Empty when it succeeded")
     join: JoinOut | None = Field(
-        default=None, description="Result of a join request. Null on the other requests"
+        default=None,
+        description="Result of a join request. Null on the other requests, and on a join "
+        "rejected with HTTP 422 for its body or with HTTP 503 before the router checked the "
+        "entry",
     )
 
 
@@ -1106,12 +1148,13 @@ class LifecycleRouterOut(BaseModel):
     """Whether the router controls the fleet and is ready."""
 
     controls_fleet: bool = Field(
-        description="Whether the router is the primary and holds a valid lease"
+        description="Whether the router is not a standby and holds a valid lease, or runs "
+        "without a lease store"
     )
     ready: bool = Field(
         description="Whether the router controls the fleet with healthy monitoring, has "
-        "verified the engine processes, is not held by a whole wave and has an "
-        "engine available for placement"
+        "verified the engine processes against `engine_contract` when the fleet file sets one, "
+        "is not held by a whole wave and has an engine available for placement"
     )
     fleet_sha256: str = Field(
         default="",
@@ -1160,7 +1203,7 @@ class LifecycleEngineOut(BaseModel):
     )
     new_process_start: float | None = Field(
         description="Start time of the engine process recorded at readmission, as Unix time. "
-        "Null before a readmission"
+        "Null until the readmission that follows the latest drain or recovery"
     )
     checks: list[str] = Field(description="Checks that the engine passed in its latest validation")
     error: str = Field(
@@ -1169,8 +1212,8 @@ class LifecycleEngineOut(BaseModel):
     )
     relaunch: bool = Field(
         default=False,
-        description="Whether the engine is `blocked` after a recovery validation that failed "
-        "only on fabric handoffs, so that a relaunch can clear it",
+        description="Whether the engine is `blocked` after a validation that failed only on "
+        "fabric handoffs while `restart_required` is false, so that a relaunch can clear it",
     )
 
 
@@ -1224,13 +1267,19 @@ class EngineStreaksOut(BaseModel):
 
     connection: int = Field(
         default=0,
-        description="Legs in a row whose connection was refused or timed out while connecting",
+        description="Legs in a row that could not connect: the connection was refused or timed "
+        "out, or the host did not resolve or was unreachable",
     )
-    timeout: int = Field(default=0, description="Calls in a row that timed out")
+    timeout: int = Field(
+        default=0,
+        description="Legs that timed out or failed with an error of no other class, such as a "
+        "read or protocol error, since the latest health response. A successful leg does not "
+        "reset it",
+    )
     overload: int = Field(
         default=0,
-        description="Legs in a row that got HTTP 408 or 429, or decode legs with no first token"
-        " in time",
+        description="Legs that got HTTP 408 or 429, and decode legs with no first token in "
+        "time, since the latest health response. A successful leg does not reset it",
     )
     inference_status: int = Field(
         default=0, description="Legs in a row that got HTTP 401 or a 5xx status"
@@ -1343,7 +1392,7 @@ class TimedHoldOut(BaseModel):
     iid: str = Field(description="Engine ID")
     held_s: float | None = Field(
         default=None,
-        description="Seconds since the hold started. Null when the router has no start time for it",
+        description="Seconds since the hold started",
     )
     remaining_s: float = Field(description="Seconds until the hold ends")
 
@@ -1354,7 +1403,7 @@ class InferenceHoldOut(BaseModel):
     iid: str = Field(description="Engine ID")
     held_s: float | None = Field(
         default=None,
-        description="Seconds since the hold started. Null when the router has no start time for it",
+        description="Seconds since the hold started",
     )
     recorded_producers: list[str] = Field(
         default_factory=list,
@@ -1390,16 +1439,19 @@ class ResidencyOut(BaseModel):
     epoch: str | None = Field(
         default=None,
         description="Epoch of the sidecar's residency index, which changes when the sidecar "
-        "restarts. Null while the view is unknown to the router",
+        "restarts. Null before the first snapshot, and after the router drops the view on a "
+        "failed refresh, a missing attestation sidecar or an engine with no cache events",
     )
     sequence: int | None = Field(
         default=None,
-        description="Sequence number of the latest cache event batch in the view. Null while "
-        "the view is unknown to the router",
+        description="Sequence number of the latest cache event batch in the view. Null before "
+        "the first snapshot, after the router drops the view, and while the sidecar has "
+        "applied no batch",
     )
     block_size: int | None = Field(
         default=None,
-        description="Tokens in one cache block of the engine. Null before the first snapshot",
+        description="Tokens in one cache block of the engine. Null until the router reads it "
+        "from a sidecar that has seen a stored block",
     )
     resident_blocks: dict[str, int] = Field(
         default_factory=dict, description="Resident block identities, counted by cache group"
@@ -1413,7 +1465,8 @@ class PeerReleaseOut(BaseModel):
     """Peer release rounds run for one engine and seconds to the next."""
 
     rounds: int = Field(
-        description="Peer release rounds started for the engine since it left service"
+        description="Peer release rounds started for the engine since it went out of service "
+        "for its current reason. A change of reason restarts the count"
     )
     next_round_s: float | None = Field(
         description="Seconds until the next round. Null when the backend's schedule has no "
@@ -1558,8 +1611,9 @@ class StateOut(BaseModel):
     )
     peer_release: dict[str, PeerReleaseOut] = Field(
         default_factory=dict,
-        description="Peer release rounds of each engine out of service, by engine ID. Empty "
-        "under the `whole_wave` restart policy",
+        description="Peer release rounds of each engine that is ejected or `drained`, "
+        "`deadline_exceeded`, `validating` or `blocked`, by engine ID. Empty under the "
+        "`whole_wave` restart policy",
     )
     draining: list[str] = Field(
         default=[], description="Engines that a lifecycle action keeps out of new placement, sorted"
@@ -1572,7 +1626,7 @@ class StateOut(BaseModel):
     health: dict[str, HealthEngineOut] = Field(
         default={},
         description="Decode drift window counts of each engine that the drift tracker has seen,"
-        " by engine ID",
+        " by engine ID. A drift ejection or a leave drops the engine's entry",
     )
     unserved: int = Field(
         description="Leg placements for which no engine met the budget, so the scheduler chose "
@@ -1580,7 +1634,8 @@ class StateOut(BaseModel):
     )
     panic_bypasses: int = Field(
         description="Attempts to move an engine to decode that skipped the cooldown under "
-        "sustained decode load, `controller.thresholds.panic_ratio`"
+        "sustained decode load with prefill load at most `shrink`, "
+        "`controller.thresholds.panic_ratio`. A later guard can still block the move"
     )
     attainment: AttainmentOut = Field(
         default_factory=lambda: AttainmentOut(),
@@ -1599,7 +1654,8 @@ class StateOut(BaseModel):
         description="Latest 20 moves that a guard blocked or advisory mode withheld, oldest first"
     )
     flips: list[FlipOut] = Field(
-        description="Latest role changes, at most `controller.flip_history`, oldest first"
+        description="Latest role changes, at most `controller.flip_history`, oldest first. The "
+        "router drops the entries of engines that left"
     )
     quarantined: list[str] = Field(
         default=[], description="Engines on a timed or inference hold, sorted"

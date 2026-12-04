@@ -59,7 +59,7 @@ Engines to drain, as one engine or a whole wave.
 | --- | --- | --- | --- |
 | `engines` | list of strings | | Engines to drain, by engine ID. |
 | `wave` | boolean | `false` | Whether to drain every engine of the membership as one whole wave. |
-| `deadline_s` | number | `300.0` | Seconds the drain may take before the engine is past its deadline; positive. |
+| `deadline_s` | number | `300.0` | Seconds the drain may take before the engine is past its deadline. It must be above 0. |
 | `restart` | boolean | `true` | Whether readmission requires an engine process that started after the drain. |
 
 A drain of one engine lists exactly one engine. A whole-wave drain sets `wave` and lists every engine of the membership, or none. `engine_restart_policy: whole_wave` allows only whole-wave drains, and a whole-wave drain needs `restart: true`. `deadline_s` is positive. A drain of the last schedulable engine must be a whole-wave drain, and only one lifecycle action runs at a time.
@@ -111,7 +111,7 @@ Membership document: generation, engines and the result of the request.
 | `engines` | list of objects | Fleet file engine entry of each member. |
 | `leaving` | list of strings | Engines that leave the membership once drained, sorted. |
 | `error` | string | Why the request failed. Empty when it succeeded. |
-| `join` | object or null | Result of a join request. Null on the other requests. |
+| `join` | object or null | Result of a join request. Null on the other requests, and on a join rejected with HTTP 422 for its body or with HTTP 503 before the router checked the entry. |
 
 #### `engines[]`
 
@@ -146,7 +146,7 @@ Result of a join request, with the checks passed and failed.
 | `iid` | string | Engine ID of the candidate. |
 | `joined` | boolean | Whether the candidate joined the membership. |
 | `checks` | list of strings | Checks that the candidate passed. |
-| `failures` | list of strings | Checks that the candidate failed. |
+| `failures` | list of strings | Checks that the candidate failed. Empty when the router refused the entry before validation, with the reason in `error`. |
 
 | Outcome | Status | Error type |
 | --- | :---: | --- |
@@ -167,8 +167,8 @@ Engine entry to add to the fleet.
 | `url` | string | | Base URL of the engine's OpenAI-compatible server. Required. |
 | `role` | `prefill` or `decode` | `"decode"` | Role that the engine starts in. |
 | `pin` | boolean | `false` | Whether the engine keeps its starting role. |
-| `attestation_url` | string | `""` | Attestation endpoint of the engine's sidecar. |
-| `shared_device` | object or null | | Share of one GPU that the engine uses in a group of engines on that GPU. |
+| `attestation_url` | string | `""` | Attestation endpoint of the engine's sidecar. A join requires it. |
+| `shared_device` | object or null | | Share of one GPU that the engine uses in a group of engines on that GPU. The router refuses a join that sets it. |
 
 #### `shared_device`
 

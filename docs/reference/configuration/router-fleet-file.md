@@ -92,7 +92,7 @@ A group has 2 to 8 engines with the same `gpu_uuid` and `device_allowance`, whos
 | `engine.chars_per_token` | `3.8` | Greater than 0 | Characters per token of the estimate without tokenizing. |
 | `engine.tokenize_timeout_s` | `2.0` | Greater than 0 | Seconds a tokenize request may take. |
 | `engine.engine_api_key_env` | `""` | Variable name | Environment variable with the engines' API key. Empty when the engines take no key. |
-| `engine.control_connections` | `0` | 0 or greater | Connections to each engine for control requests. 0 takes twice the engine count, at least 4. |
+| `engine.control_connections` | `0` | 0 or greater | Connections for control requests, shared by every engine. 0 takes twice the engine count, at least 4. |
 | `engine.pool_timeout_s` | `5.0` | Greater than 0 | Seconds a request waits for a free connection to an engine. |
 | `engine.connect_timeout_s` | `10.0` | Greater than 0 | Seconds a connection to an engine may take to open. |
 | `engine.health_timeout_s` | `5.0` | Greater than 0 | Seconds a health or attestation request to an engine may take. |
@@ -158,7 +158,7 @@ A field that the backend does not attest must stay unset.
 | `derived.engine_count` | Number of engines. |
 | `derived.control_connections` | `engine.control_connections`, or twice the engine count, at least 4, when it is 0. |
 | `derived.data_keepalive_connections` | Idle data connections kept to each engine: half of `serving.max_connections`, at least 1. |
-| `derived.control_keepalive_connections` | Idle control connections kept to each engine: half of `derived.control_connections`, at least 1. |
+| `derived.control_keepalive_connections` | Idle control connections kept across every engine: half of `derived.control_connections`, at least 1. |
 | `derived.max_concurrent` | Requests in flight at once: `serving.max_connections`. |
 | `derived.http_retained_limit` | Requests in the router at once: `serving.max_connections` plus `serving.queue_capacity`. |
 | `derived.uvicorn_graceful_timeout_s` | `serving.graceful_timeout_s` in whole seconds. |
