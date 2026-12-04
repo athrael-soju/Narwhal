@@ -225,7 +225,11 @@ class FileLease:
                     self._owned = False
                     return False
                 self._write_unlocked(LeaseRecord(self.epoch, self.holder, now + self.ttl_s, now))
-        except (OSError, ContractVersionError, LeaseError, ValueError):
+        except (OSError, LeaseError) as exc:
+            # No router can claim the lease before the expiry that the last renewal wrote.
+            log.warning("lease renewal at %s failed: %s", self.path, exc)
+            return self.valid()
+        except (ContractVersionError, ValueError):
             return False
         self._valid_until = valid_until
         return True
