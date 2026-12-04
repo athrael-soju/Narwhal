@@ -11,8 +11,9 @@ A fleet has three kinds of caller, and each is handled differently. Clients send
 | None | A client | No part of Narwhal. An ingress in front of the routers must authenticate clients. | `POST /v1/completions`, `POST /v1/chat/completions` and every `GET` route of the router. |
 | Control token | An operator's tool such as `narwhal fleet`, and each router of a pair | The router, for its control routes. The witness, for lease requests. The standby, for the signature of the handoff. | Draining, readmitting, adding and removing engines. Claiming, renewing and releasing the router lease on a witness. |
 | Engine key | The router, `narwhal-check` and `narwhal-profile` | Each engine | Requests to the engine's own HTTP API. |
+| Attestation key | Each attestation sidecar, as the key of the signature on its attestation | The router | Receiving the engine key and joining placement. |
 
-The control token and the engine key are the two credentials of a fleet. The two values must differ, because every engine has the engine key: the router refuses to start when they are equal, `narwhal deploy` rejects equal values in the secrets file, and the NarwhalFleet schema rejects a `spec.controlTokenSecret` that points to the Secret and key of `spec.engines.apiKeySecret`.
+The control token and the engine key are the two credentials that callers present. The two values must differ, because every engine has the engine key: the router refuses to start when they are equal, `narwhal deploy` rejects equal values in the secrets file, and the NarwhalFleet schema rejects a `spec.controlTokenSecret` that points to the Secret and key of `spec.engines.apiKeySecret`.
 
 To report a vulnerability, open a [GitHub security advisory](https://github.com/athrael-soju/Narwhal/security/advisories/new).
 
@@ -58,6 +59,25 @@ The fleet's `engine_contract` decides how the router trusts an engine:
 In an attested fleet, the router checks each new TCP connection that carries the key. It reads the engine's process start time, from the engine or from its attestation sidecar, and compares it with the trusted value. When the value differs or cannot be read, the router closes the connection before any request leaves, withdraws its trust in the engine and excludes the engine from placement. A failed connection to an engine has the same effect. The engine receives the key again after it passes attestation. To an engine that it does not trust, the router sends requests without the key.
 
 `narwhal-check` and `narwhal-profile` also use the engine key. They trust the first process start time that they read from each configured engine, and they refuse a later connection to an engine whose process changed.
+
+## Attestation key
+
+The router sends an engine the key and places requests on it only after the engine's attestation passes, so the attestation decides who receives the engine key. Each attestation sidecar signs its reply with the attestation key over a nonce that the router sends with the read and over the sidecar's own attestation URL. The router refuses an unsigned reply, a reply signed with another key, and a reply signed over another nonce or URL. It sends that engine no key and keeps it out of placement. See [Signed attestations](attestation.md#signed-attestations).
+
+These parties cannot forge an attestation that a router accepts:
+
+- A party that observes or records attestations on the network. It can replay a recorded reply, but the reply covers an old nonce.
+- A process that takes over an engine's or a sidecar's port. It can relay a live reply from another sidecar, but that reply names the other sidecar's URL.
+- The engine process. On SSH hosts the engine container does not mount the run directory that holds the key. In a Kubernetes pod only the sidecar container mounts the key's Secret, and the engine container runs as another user without `CAP_SYS_PTRACE`, so it cannot read the sidecar's files through the shared process namespace.
+
+These parties hold the key or can read it, and can sign any attestation for any engine of the fleet:
+
+- On an SSH host that runs an engine or a router, the user that runs the deployment and root. Both can already read the engine key in the role environment files of that host.
+- On Kubernetes, anyone who can read Secrets or create pods in the fleet's namespace, and root on a node that runs an engine pod or a router pod.
+- Anyone who holds the control token of an SSH fleet, since its attestation key derives from `routerToken`.
+- On the local target, every process of the workstation user, which also runs the engines.
+
+The key is one per fleet, so a party that reads it on one engine host can sign for every engine. To rotate it on SSH hosts, rotate `routerToken` and run the deployment again. On Kubernetes, delete the Secret `narwhal-attestation-key` and restart the routers and the engine pods once the controller has generated it again.
 
 ## Secrets file
 

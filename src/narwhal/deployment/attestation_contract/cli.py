@@ -19,7 +19,7 @@ DESCRIPTIONS = {
     "capture": "Run every attestation capture of a started engine and publish its attestation "
     "document.",
     "serve": "Start the attestation sidecar of an engine once its attestation document matches "
-    "the current evidence.",
+    "the current evidence, signing with the fleet's attestation key.",
     "verify": "Check the running sidecar against the live engine and its contract, and keep the "
     "responses.",
     "fetch": "Copy the evidence of a Kubernetes engine pod from its attestation sidecar once the "
@@ -50,6 +50,12 @@ def build_parser() -> argparse.ArgumentParser:
         "another layout",
     )
     served.add_argument("--run", required=True, type=Path, help="launch directory of the engine")
+    served.add_argument(
+        "--key-file",
+        required=True,
+        type=Path,
+        help="file that holds the fleet's attestation key, which the sidecar signs with",
+    )
     verified.add_argument("--run", required=True, type=Path, help="launch directory of the engine")
     verified.add_argument(
         "--into",
@@ -98,7 +104,7 @@ def main(argv: list[str] | None = None) -> int:
             result = capture(args.run, args.representative_layout, pod_evidence=args.pod_evidence)
             print(f"Generated private engine attestation in {result}")
         elif args.command == "serve":
-            return serve(args.run, args.pod_evidence)
+            return serve(args.run, args.key_file, args.pod_evidence)
         elif args.command == "verify":
             result = verify(args.run, args.pod_evidence, args.into)
             print(f"Sidecar attestation matches the live engine and contract; captures in {result}")

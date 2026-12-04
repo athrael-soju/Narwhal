@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import re
 import shlex
 from collections.abc import Mapping
@@ -37,6 +39,8 @@ ROUTER_OPTIONAL = (
     "PROMETHEUS_LISTEN_ADDRESS",
 )
 HELPER_DIRECTORY = "runs/deployment-tools"
+ATTESTATION_KEY = "attestation.key"
+ATTESTATION_KEY_PATH = f"runs/deployment/{ATTESTATION_KEY}"
 
 
 @dataclass(frozen=True)
@@ -71,6 +75,12 @@ def helpers(engine: EngineLauncher) -> list[Helper]:
             )
         )
     return selected
+
+
+def attestation_key(router_token: str) -> str:
+    """Attestation key of an SSH fleet, derived from its control token."""
+    derived = hmac.new(router_token.encode(), b"narwhal.attestation-key", hashlib.sha256)
+    return derived.hexdigest()
 
 
 def select_values(

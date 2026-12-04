@@ -121,6 +121,20 @@ def test_router_pods_read_both_credentials_from_their_secrets(fleet):
     assert names["NARWHAL_ROUTERS_DOMAIN"]["value"] == "routers.narwhal.svc.cluster.local"
 
 
+def test_router_pods_mount_the_attestation_key_from_its_secret(fleet):
+    documents = objects.routers(fleet, settings())
+
+    volumes = statefulset(documents)["spec"]["template"]["spec"]["volumes"]
+    [volume] = [v for v in volumes if "secret" in v]
+    mounts = {m["name"]: m for m in router(documents)["volumeMounts"]}
+    assert volume["secret"]["secretName"] == "narwhal-attestation-key"
+    assert mounts[volume["name"]] == {
+        "name": volume["name"],
+        "mountPath": "/narwhal-attestation",
+        "readOnly": True,
+    }
+
+
 def test_routers_need_the_control_token(fleet):
     with pytest.raises(ValueError, match="controlTokenSecret"):
         objects.routers(dataclasses.replace(fleet, control_token=None), settings())

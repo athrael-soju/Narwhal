@@ -106,6 +106,8 @@ def sidecar_app() -> FastAPI:
             AttestationDocument(EngineContract(), {}),
             "http://e0:8000",
             EngineIdentity("1", 1.0),
+            signing_key=TOKEN.encode(),
+            attestation_url="http://e0:8010/v1/attestation",
             process=lambda: 1.0,
             evidence=dict,
             metrics_path="/metrics",

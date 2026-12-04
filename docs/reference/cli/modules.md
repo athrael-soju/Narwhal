@@ -155,16 +155,17 @@ A Kubernetes plan requires `--pod-evidence`, and every other plan rejects it. `c
 
 ### `python -m narwhal.deployment.attestation_contract.cli serve`
 
-Start the attestation sidecar of an engine once its attestation document matches the current evidence.
+Start the attestation sidecar of an engine once its attestation document matches the current evidence, signing with the fleet's attestation key.
 
 ```text
-python -m narwhal.deployment.attestation_contract.cli serve [-h] --run RUN
+python -m narwhal.deployment.attestation_contract.cli serve [-h] --run RUN --key-file KEY_FILE
                                                             [--pod-evidence POD_EVIDENCE]
 ```
 
 | Option | Type | Default | Description |
 | --- | --- | --- | --- |
 | `--run` | path | | Launch directory of the engine. Required. |
+| `--key-file` | path | | File that holds the fleet's attestation key, which the sidecar signs with. Required. |
 | `--pod-evidence` | path | | Directory of the engine pod with its records and attestation, or a copy from fetch. A Kubernetes plan requires it, and other plans reject it. |
 
 A Kubernetes plan requires `--pod-evidence`, and every other plan rejects it.

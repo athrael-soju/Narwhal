@@ -123,7 +123,7 @@ kubectl create secret generic model-token --namespace narwhal \
 
 ## Supply your own secrets
 
-Skip this step to let the controller generate both secrets. It then creates the Secrets `narwhal-router-token`, key `token`, and `narwhal-engine-key`, key `key`, which the fleet owns.
+Skip this step to let the controller generate both secrets. It then creates the Secrets `narwhal-router-token`, key `token`, and `narwhal-engine-key`, key `key`, which the fleet owns. The controller always generates the attestation key in the Secret `narwhal-attestation-key`, key `key`. See [Signed attestations](../concepts/attestation.md#signed-attestations).
 
 Each value is at least 32 random bytes. The control token is at least 64 hex digits or 43 base64url characters. Generate a value with Python:
 

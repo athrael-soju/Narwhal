@@ -328,8 +328,8 @@ def hold(run: Path, engine: PodEngine) -> None:
             return
 
 
-def serve(run: Path, pod_evidence: Path | None = None) -> int:
-    """Serve the attestation document of an engine once it matches the current evidence."""
+def serve(run: Path, key_file: Path, pod_evidence: Path | None = None) -> int:
+    """Serve the signed attestation of an engine once its document matches the current evidence."""
     plan = read_json(run / "launch.json")
     backend = engine_backend(plan.get("engine"))
     evidence: Callable[[], dict] | None = None
@@ -370,6 +370,10 @@ def serve(run: Path, pod_evidence: Path | None = None) -> int:
         str(destination),
         "--engine-base",
         plan["endpoint"],
+        "--key-file",
+        str(key_file),
+        "--attestation-url",
+        attestation_url(plan)[0].geturl(),
         "--host",
         host,
         "--port",

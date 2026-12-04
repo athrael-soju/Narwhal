@@ -300,6 +300,11 @@ FILE_KEYS: dict[str, Key] = {
     "engine.first_token_calibration_path": Key(
         "Path", "First-token calibration file. Empty for a fleet without calibration."
     ),
+    "engine.attestation_key_path": Key(
+        "Path",
+        "File with the fleet's attestation key, which the router verifies each attestation's "
+        "signature with. Required with `engine_contract`.",
+    ),
     "profiles.path": Key("Path", "Profile store of the fleet."),
     "profiles.max_decode_fit_mape": Key(
         "Greater than 0, at most `controller.reactive.movement_margin`",
@@ -377,7 +382,8 @@ SECRETS: tuple[tuple[str, str, str], ...] = (
         "routerToken",
         "At least 32 random bytes: 64 hex digits or 43 base64url characters",
         "Control token of the routers, which the routes that change membership, trust or "
-        "lifecycle require. Required. It must differ from `engineKey`.",
+        "lifecycle require. Required. It must differ from `engineKey`. The fleet's attestation "
+        "key derives from it, so a new token also replaces that key.",
     ),
     (
         "engineKey",

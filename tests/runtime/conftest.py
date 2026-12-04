@@ -99,7 +99,9 @@ def make_config(tmp_path) -> Callable[..., FleetConfig]:
     """Make a fleet configuration of one prefill and two decode engines."""
 
     def make(**overrides) -> FleetConfig:
-        engines = [EngineSpec(iid, f"http://{iid}:8000", role=role) for iid, role in ENGINES]
+        engines = overrides.pop("engines", None) or [
+            EngineSpec(iid, f"http://{iid}:8000", role=role) for iid, role in ENGINES
+        ]
         settings = {
             "profiles_path": tmp_path / "profiles.json",
             "state_path": tmp_path / "state" / "handoff.json",

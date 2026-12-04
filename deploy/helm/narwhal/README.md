@@ -56,12 +56,12 @@ Its Role in the namespace grants:
 | `leases` named `controller.narwhal-inference.com` only | get, update |
 | `leases` named `narwhal-router` only, the routers' | get |
 | `secrets` | create |
-| `secrets` named `narwhal-router-token` and `narwhal-engine-key` only | get |
+| `secrets` named `narwhal-router-token`, `narwhal-engine-key` and `narwhal-attestation-key` only | get |
 
 The other Roles are in [What the chart installs](https://athrael-soju.github.io/Narwhal/deploy/helm-chart/#what-the-chart-installs).
 The controller has no verb on RBAC objects or `pods/exec`. It copies the fleet's `apiKeySecret` and `controlTokenSecret` references into the pods that need them and never reads a Secret the fleet names.
 
-The controller generates two kinds of Secret. For a fleet that names neither reference, it creates `narwhal-router-token` and `narwhal-engine-key`, owned by the fleet. Without `monitoring.grafana.admin`, it creates `grafana-admin` when it takes the controller Lease, and again within a minute whenever the Secret is missing, while a pass runs too. That Secret holds the user `admin` under the key `user` and a random password under `password`, and the Deployment `grafana` owns it. A Secret of that name that exists stays as it is.
+The controller generates two kinds of Secret. For a fleet that names neither reference, it creates `narwhal-router-token` and `narwhal-engine-key`, owned by the fleet. For every fleet, it creates `narwhal-attestation-key`, owned by the fleet: the attestation sidecars sign with it, and the routers verify with it. Without `monitoring.grafana.admin`, it creates `grafana-admin` when it takes the controller Lease, and again within a minute whenever the Secret is missing, while a pass runs too. That Secret holds the user `admin` under the key `user` and a random password under `password`, and the Deployment `grafana` owns it. A Secret of that name that exists stays as it is.
 
 The admission policy `<namespace>-narwhal-secrets` lets the controller create only these Secrets, each Opaque and immutable, so it cannot create a ServiceAccount token Secret. It generates no fleet Secret while that policy or its binding is missing.
 

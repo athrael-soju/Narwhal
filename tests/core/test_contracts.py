@@ -24,7 +24,7 @@ DOCUMENTED = [
     ("fleet", "narwhal.fleet", 2),
     ("effective_config", "narwhal.effective-config", 2),
     ("profiles", "narwhal.profiles", 1),
-    ("attestation", "narwhal.attestation", 1),
+    ("attestation", "narwhal.attestation", 2),
     ("handoff", "narwhal.handoff", 2),
     ("lease", "narwhal.router-lease", 1),
     ("witness", "narwhal.witness-lease", 1),
@@ -56,6 +56,7 @@ def test_the_manifest_lists_every_documented_interface_at_its_documented_version
     assert validate_document(document, contracts.CLI) == 1
     rows = document["contracts"]
     assert {(key, row["schema"], row["write"]) for key, row in rows.items()} == set(DOCUMENTED)
+    assert rows.pop("attestation")["read"] == [1, 2]
     assert all(row["read"] == [row["write"]] for row in rows.values())
 
 

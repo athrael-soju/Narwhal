@@ -1,4 +1,4 @@
-"""Slow test timeout, asyncio backend and recorded metric series shared by every test package."""
+"""Slow test timeout, asyncio backend, metric series and attestation key shared by test packages."""
 
 from __future__ import annotations
 
@@ -12,6 +12,8 @@ from prometheus_client.parser import text_string_to_metric_families
 
 SLOW_TIMEOUT_S = 30
 SERIES = Path(__file__).parent / "data" / "metric_series.json"
+# 64 hex digits, the shortest hex attestation key.
+ATTESTATION_KEY = "5a" * 32
 
 
 def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
@@ -50,3 +52,11 @@ def metric_series() -> Callable[[str, str], tuple[dict[str, Any], dict[str, Any]
         return families(text), json.loads(SERIES.read_text())[process]
 
     return read
+
+
+@pytest.fixture
+def attestation_key(tmp_path) -> Path:
+    """File that holds the test fleet's attestation key."""
+    path = tmp_path / "attestation.key"
+    path.write_text(ATTESTATION_KEY + "\n")
+    return path

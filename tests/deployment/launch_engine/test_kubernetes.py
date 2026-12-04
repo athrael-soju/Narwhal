@@ -88,6 +88,23 @@ def test_the_engine_and_the_sidecar_read_the_api_key_from_its_secret(prepared_ku
     assert pods["attestation"]["securityContext"]["runAsUser"] == 10002
 
 
+def test_only_the_sidecar_mounts_the_attestation_key_and_signs_with_it(prepared_kubernetes):
+    run = prepared_kubernetes()
+
+    spec = manifests(run)["podSpec"]
+    [volume] = [v for v in spec["volumes"] if "secret" in v]
+    assert volume["secret"]["secretName"] == "narwhal-attestation-key"
+    assert volume["secret"]["items"] == [{"key": "key", "path": "key"}]
+    mounted = {
+        name
+        for name, container in containers(run).items()
+        if any(mount["name"] == volume["name"] for mount in container["volumeMounts"])
+    }
+    assert mounted == {"attestation"}
+    command = containers(run)["attestation"]["command"]
+    assert command[command.index("--key-file") + 1] == "/narwhal-attestation/key"
+
+
 def test_a_kubernetes_plan_takes_the_api_key_from_the_process_environment(
     prepared_kubernetes, monkeypatch
 ):

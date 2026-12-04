@@ -26,7 +26,7 @@ from ..pipeline.commands import Shell
 from ..spec import topology
 from ..spec.hosts import SSH, Host, load_hosts, parallel
 from ..spec.inputs import node_number
-from ..spec.role_env import select_values, write_environment
+from ..spec.role_env import ATTESTATION_KEY_PATH, select_values, write_environment
 from ..spec.topology import PROBE as TOPOLOGY_PROBE
 from .engine_launch import load_launches
 from .inspection_probe import SHARED
@@ -714,6 +714,7 @@ def discover(env: Mapping[str, str], out: Path, shell: Callable[[SSH], Any] | No
     for line in check_hca_counters(hosts, env, observations):
         print(line, flush=True)
     fleet, launches, sources, derived = build_records(hosts, env, observations, out)
+    fleet.setdefault("engine", {})["attestation_key_path"] = ATTESTATION_KEY_PATH
     derived.update(found.values)
     derived.update({name: str(path) for name, path in paths.items()})
     role_env = {
