@@ -20,7 +20,7 @@ Every document on this page starts with `schema` and `schema_version`. For the v
 
 | | |
 | --- | --- |
-| Schema | `narwhal.handoff`, version 2 |
+| Schema | `narwhal.handoff`, version 3. This build also reads version 2. |
 | Path | `recovery.state_path` of the [router fleet file](../configuration/router-fleet-file.md), `runs/state.json` by default |
 | Written by | The router |
 
@@ -31,6 +31,7 @@ The router writes the handoff at the end of every monitoring pass, after a role 
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `at` | float | Wall-clock time of the snapshot, in seconds since the epoch. |
+| `nonce` | string or null | Nonce of the standby request that the handoff answers: 32 lowercase hexadecimal digits. Null in a handoff that the router writes for itself and in the answer to a request without a nonce. |
 | `run` | string | Journal run ID of the router that wrote the handoff. See [Request journal](journal.md). |
 | `model` | string | Served model name. |
 | `epoch` | integer | Lease epoch of the writer. `0` without a lease. |
@@ -74,7 +75,19 @@ The router writes the handoff at the end of every monitoring pass, after a role 
 
 ### Signature
 
-The standby reads the handoff from `GET /narwhal/handoff` of the primary, which responds with the header `X-Narwhal-Handoff-Signature: sha256=<hex>`. The value is the HMAC-SHA256, under the control token, of a JSON list of the handoff contract name, `epoch`, `holder` and `at`, a newline and the body. The standby refuses a handoff whose signature does not match, and one whose `schema_version` it cannot read. The file on disk carries no signature.
+The standby reads the handoff from `GET /narwhal/handoff` of the primary. With each request it sends a new random nonce of 16 bytes in the header `X-Narwhal-Handoff-Nonce`, as 32 lowercase hexadecimal digits. The primary answers with a version 3 handoff whose `nonce` is that value, and with the header `X-Narwhal-Handoff-Signature: sha256=<hex>`. The value is the HMAC-SHA256, under the control token, of a JSON list of the handoff contract name, `epoch`, `holder`, `at` and `nonce`, a newline and the body.
+
+To a request without a nonce, which a standby of an earlier release sends, the primary answers with version 2. Its `nonce` is null, and the signature leaves `nonce` out of the list.
+
+The standby refuses a handoff in these cases:
+
+- The signature does not match, or the standby cannot read the `schema_version`.
+- A version 3 handoff carries another `nonce` than the one the standby sent with the request. A recorded handoff therefore cannot be replayed to the standby.
+- A version 2 handoff has a `nonce` field. Only a primary of this release writes the field, and it answers a standby of this release with version 3. Such a handoff is a replay, or the nonce header did not reach the primary.
+
+The standby accepts a version 2 handoff without a `nonce` field, which a primary of an earlier release serves, and logs a warning that names the primary. It checks such a handoff only by its age, its order and the lease record, as in [Standby](../../concepts/router-failover.md#standby). The next major release drops version 2.
+
+The file on disk carries no signature.
 
 ## Lease file
 
