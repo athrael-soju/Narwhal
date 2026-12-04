@@ -24,7 +24,6 @@ def make_run(state, uid, mtime, record=None):
     directory.mkdir(parents=True)
     if record is not None:
         run_id = uid[-1] * 32
-        (state / runs.WORK_TREES / run_id).mkdir(parents=True)
         (directory / "run.json").write_text(json.dumps({**record, "run_id": run_id}))
     os.utime(directory, (mtime, mtime))
     return directory
@@ -35,11 +34,12 @@ def test_prune_runs_keeps_the_newest_and_deletes_the_rest(state, accessed):
     for n, uid in enumerate(OLD):
         make_run(state, uid, 1000 + n, record)
 
-    kept = runs.prune_runs(state, "ns", keep="current", retain=3)
+    pruned: list[str] = []
+    kept = runs.prune_runs(state, "ns", keep="current", retain=3, pruned=pruned)
 
     assert kept == [OLD[3], OLD[2]]
     assert sorted(p.name for p in (state / "runs" / "ns").iterdir()) == [OLD[2], OLD[3]]
-    assert sorted(p.name for p in (state / runs.WORK_TREES).iterdir()) == ["2" * 32, "3" * 32]
+    assert sorted(pruned) == ["0" * 32, "1" * 32]
 
 
 def test_prune_runs_keeps_the_current_run_and_the_reuse_source(state):

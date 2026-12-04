@@ -521,19 +521,14 @@ def _export(
     change: Callable[[list[dict]], object] = lambda mounts: None,
     claim: str = "narwhal-state",
 ) -> dict:
-    """Export Job of the controller, with its volume mounts changed by the callback."""
+    """Export Job of the controller, with the state claim added and its mounts changed."""
     request = kubernetes_export.Request("0" * 32, {}, "")
-    export = kubernetes_export.job(
-        OWNER,
-        request,
-        ["stages/access/attempt-1"],
-        image=NARWHAL,
-        user=10001,
-        group=10001,
-        claim=claim,
-        runs=f"runs/{namespace}/{OWNER.uid}",
-    )
-    change(export["spec"]["template"]["spec"]["containers"][0]["volumeMounts"])
+    export = kubernetes_export.job(OWNER, request, 1, image=NARWHAL, user=10001, group=10001)
+    spec = export["spec"]["template"]["spec"]
+    before = len(spec["containers"][0]["volumeMounts"])
+    change(spec["containers"][0]["volumeMounts"])
+    if len(spec["containers"][0]["volumeMounts"]) != before:
+        spec["volumes"].append({"name": "state", "persistentVolumeClaim": {"claimName": claim}})
     return export
 
 
@@ -734,7 +729,9 @@ def refused(release: str, namespace: str = "example") -> dict[str, Case]:
         sender,
     )
     cases["an export Job that writes the run record"] = Case(
-        _export(namespace, lambda mounts: mounts[0].pop("readOnly")), SUBPATH, sender
+        _export(namespace, lambda mounts: mounts.append(_state_mount(f"{runs}/run.json"))),
+        SUBPATH,
+        sender,
     )
     state = [{"name": "state", "persistentVolumeClaim": {"claimName": "narwhal-state"}}]
     on_state = _plain(

@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import math
 import random
+import subprocess
+import sys
 
 import pytest
 
@@ -134,31 +137,55 @@ def test_export_program_defers_what_does_not_fit_and_names_what_never_fits(tmp_p
     assert set(jobs.gate_files(resumed)) == {"stages/profile/attempt-1/b.json"}
 
 
-def test_export_job_mounts_the_record_and_each_attempt_read_only(owner):
-    attempts = [f"stages/s/attempt-{n}" for n in range(1, 67)]
-
+def test_export_job_prints_its_parts_and_mounts_no_claim(owner):
     document = export.job(
-        owner,
-        export.Request(NONCE),
-        attempts,
-        image=NARWHAL_IMAGE,
-        user=10001,
-        group=10001,
-        claim="narwhal-state",
-        runs="runs/narwhal/uid",
+        owner, export.Request(NONCE), 3, image=NARWHAL_IMAGE, user=10001, group=10001
     )
 
     spec = document["spec"]["template"]["spec"]
-    mounts = spec["containers"][0]["volumeMounts"]
-    env = {item["name"]: item["value"] for item in spec["containers"][0]["env"]}
-    assert document["metadata"]["name"] == export.job_name(owner.uid, NONCE)
+    name = export.job_name(owner.uid, NONCE)
+    assert document["metadata"]["name"] == name
     assert document["metadata"]["ownerReferences"][0]["controller"] is False
-    assert mounts[0]["subPath"] == "runs/narwhal/uid/run.json"
-    assert len(mounts) == 1 + 64
-    assert all(mount["readOnly"] for mount in mounts)
-    assert env["NARWHAL_EXPORT_CAPPED"] == "1"
-    assert spec["volumes"][0]["persistentVolumeClaim"]["readOnly"] is True
+    assert [volume["configMap"]["name"] for volume in spec["volumes"]] == [
+        f"{name}-0",
+        f"{name}-1",
+        f"{name}-2",
+    ]
+    assert all(mount["readOnly"] for mount in spec["containers"][0]["volumeMounts"])
+    assert not any("persistentVolumeClaim" in volume for volume in spec["volumes"])
     assert spec["automountServiceAccountToken"] is False
+
+
+def test_the_parts_of_an_export_print_what_the_script_wrote(owner, tmp_path, monkeypatch):
+    attempt = tmp_path / "stages/profile/attempt-1"
+    attempt.mkdir(parents=True)
+    (tmp_path / "run.json").write_text("{}")
+    (attempt / "a.json").write_text("a" * 4096)
+    monkeypatch.setattr(export, "PART_BYTES", 256)
+
+    output = export.render(tmp_path, export.Request(NONCE), ["stages/profile/attempt-1"])
+    job = {"metadata": {"name": "export-1", "uid": "job-uid"}}
+    documents = export.parts(owner, job, output)
+
+    assert set(jobs.gate_files(output.decode())) == {"run.json", "stages/profile/attempt-1/a.json"}
+    assert len(documents) == export.part_count(len(output)) > 1
+    assert [document["metadata"]["name"] for document in documents[:2]] == [
+        "export-1-0",
+        "export-1-1",
+    ]
+    assert documents[0]["metadata"]["ownerReferences"] == [
+        {"apiVersion": "batch/v1", "kind": "Job", "name": "export-1", "uid": "job-uid"}
+    ]
+    folder = tmp_path / "parts"
+    for index, document in enumerate(documents):
+        (folder / str(index)).mkdir(parents=True)
+        (folder / str(index) / "part").write_bytes(base64.b64decode(document["binaryData"]["part"]))
+    printed = subprocess.run(
+        [sys.executable, "-I", "-c", export.PRINT, str(folder), str(len(documents))],
+        capture_output=True,
+        check=True,
+    )
+    assert printed.stdout == output
 
 
 @pytest.mark.parametrize(

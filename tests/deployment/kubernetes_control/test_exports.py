@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import base64
 import hashlib
 
 import pytest
 
 from narwhal.deployment.kubernetes import export as kubernetes_export
-from narwhal.deployment.kubernetes.target.deployment import FLEET, JOB
+from narwhal.deployment.kubernetes.target.deployment import CONFIG_MAP, FLEET, JOB
 from narwhal.runtime.kubernetes_api import POD, KubernetesError, LogTooLarge, WatchEvent
 
 from .conftest import FLEET_UID, job_pod, status
@@ -49,6 +50,19 @@ def test_an_export_request_ends_with_the_digest_of_its_pod_log(ran, api):
     assert answer["sha256"] == hashlib.sha256(b"narwhal-export {}\n").hexdigest()
     assert answer["size"] == len(b"narwhal-export {}\n")
     assert answer["pod"] == f"{answer['job']}-pod"
+
+
+def test_an_export_job_reads_its_parts_from_config_maps_it_owns(ran, api):
+    request_export(api, ran, kubernetes_export.Request(NONCE).value())
+
+    ran.exports.export_once()
+
+    job = api.get(JOB, kubernetes_export.job_name(FLEET_UID, NONCE))
+    part = api.get(CONFIG_MAP, kubernetes_export.part_name(job["metadata"]["name"], 0))
+    volumes = job["spec"]["template"]["spec"]["volumes"]
+    assert [volume["configMap"]["name"] for volume in volumes] == [part["metadata"]["name"]]
+    assert part["metadata"]["ownerReferences"][0]["uid"] == job["metadata"]["uid"]
+    assert kubernetes_export.SUMMARY.encode() in base64.b64decode(part["binaryData"]["part"])
 
 
 def test_an_export_job_runs_until_its_pod_ends(ran, api):

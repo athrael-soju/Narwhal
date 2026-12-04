@@ -340,12 +340,14 @@ class Reconciler:
             return passes.Outcome(stalled=blocked)
         runs.private_dirs(directory.parent)
         source = spec.get("reuseFrom")
+        pruned: list[str] = []
         self.controller.previous[uid] = prune_runs(
             self.controller.state,
             self.controller.namespace,
             uid,
             int(spec.get("retainRuns") or 3),
             source,
+            pruned,
         )
         if (
             source
@@ -356,6 +358,9 @@ class Reconciler:
         ):
             self.controller.previous[uid] = [source, *self.controller.previous[uid]]
         env = self.controller.env(fleet)
+        if pruned:
+            deployment = self.deployment(directory, env)
+            deployment.prune_work_trees(deployment.cluster(None), pruned)
         if (held := self._generate_secrets(fleet, env)) is not None:
             return held
         refused = self._key_refused.get(uid)
@@ -387,9 +392,7 @@ class Reconciler:
 
     def deployment(self, directory: Path, env: Mapping[str, str]) -> KubernetesDeployment:
         """Deployment of a fleet on the state volume, with the cluster access of the controller."""
-        deployment = KubernetesDeployment(
-            directory, env, cluster=self._cluster, max_age=MAX_AGE, state_root=self.controller.state
-        )
+        deployment = KubernetesDeployment(directory, env, cluster=self._cluster, max_age=MAX_AGE)
         deployment.announce = log.log.info
         return deployment
 

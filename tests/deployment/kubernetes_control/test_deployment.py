@@ -3,12 +3,16 @@
 from __future__ import annotations
 
 import json
+import os
+import subprocess
+import sys
 from types import SimpleNamespace
 
 import pytest
 
 from narwhal.deployment.kubernetes import jobs
 from narwhal.deployment.kubernetes.cluster import ApiCluster
+from narwhal.deployment.kubernetes.target import deployment as kubernetes_target
 from narwhal.deployment.kubernetes.target.deployment import (
     JOB,
     Topology,
@@ -18,6 +22,7 @@ from narwhal.deployment.kubernetes.target.deployment import (
 from narwhal.deployment.pipeline import run_record
 from narwhal.deployment.pipeline.deploy_graph import ENGINE
 from narwhal.deployment.pipeline.stages import StageTimeout
+from narwhal.deployment.provision import reuse
 from narwhal.runtime.kubernetes_api import (
     CONFIG_MAP,
     DEPLOYMENT,
@@ -245,12 +250,64 @@ def test_plan_keys_the_recorded_credentials_without_a_key_check(accessed, api, s
     assert api.writes == []
 
 
-def test_place_reused_needs_the_state_volume(make_deployment):
-    deployment = make_deployment(state_root=None)
-    context = type("Context", (), {"stage": "profile"})()
+def test_place_reused_copies_the_host_files_through_chunked_jobs(deployment, monkeypatch, tmp_path):
+    monkeypatch.setattr(kubernetes_target, "REUSED_CHUNK", 64)
+    runs: list[tuple[str, bytes, dict]] = []
+    monkeypatch.setattr(
+        deployment.gates,
+        "narwhal_gate",
+        lambda context, kind, script, returns, files, **options: runs.append(
+            (script, files["chunk"], options)
+        ),
+    )
+    monkeypatch.setattr(deployment, "state_dir", lambda context: "/narwhal-state/deploy/r/s")
+    files = [
+        reuse.Evidence("host/profiles.json", os.urandom(300), 0o600),
+        reuse.Evidence("logs/skipped.log", b"x", 0o600),
+    ]
 
-    with pytest.raises(ValueError, match="profile"):
-        deployment.place_reused(context, [])
+    deployment.place_reused(object(), files)
+
+    archive = tmp_path / "reused.tar.gz"
+    archive.write_bytes(b"".join(chunk for _, chunk, _ in runs))
+    subprocess.run(
+        [
+            sys.executable,
+            "-I",
+            "-c",
+            kubernetes_target._UNPACK,
+            str(archive),
+            str(tmp_path / "out"),
+        ],
+        check=True,
+    )
+    assert len(runs) > 1
+    assert "rm -f -- /narwhal-state/deploy/r/s/.reused.tar.gz" in runs[0][0]
+    assert "tarfile" in runs[-1][0]
+    assert "tarfile" not in runs[0][0]
+    assert all(options["state"] == {"deploy/r/s": True} for _, _, options in runs)
+    assert (tmp_path / "out/profiles.json").read_bytes() == files[0].data
+    assert [path.name for path in (tmp_path / "out").iterdir()] == ["profiles.json"]
+
+
+def test_place_reused_runs_no_job_without_host_files(deployment, monkeypatch):
+    monkeypatch.setattr(deployment.gates, "narwhal_gate", lambda *args, **options: 1 / 0)
+
+    deployment.place_reused(object(), [reuse.Evidence("logs/a.log", b"x", 0o600)])
+
+
+def test_prune_work_trees_starts_a_job_that_deletes_each_tree(deployment, api):
+    started = deployment.prune_work_trees(deployment.cluster(None), ["ab" * 16, "../etc"])
+
+    [name] = started
+    job = api.get(JOB, name)
+    container = job["spec"]["template"]["spec"]["containers"][0]
+    tree = "deploy/" + "ab" * 16
+    assert f"find /narwhal-state/{tree} -mindepth 1 -delete" in container["command"][-1]
+    assert job["spec"]["ttlSecondsAfterFinished"] == kubernetes_target.PRUNE_TTL_SECONDS
+    mounts = {mount["mountPath"]: mount for mount in container["volumeMounts"]}
+    assert mounts[f"/narwhal-state/{tree}"]["subPath"] == tree
+    assert "subPath" not in mounts["/narwhal-keep"]
 
 
 def test_redacted_keeps_configmap_content_by_digest():

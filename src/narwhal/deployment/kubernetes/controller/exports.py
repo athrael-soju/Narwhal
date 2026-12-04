@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import json
+import subprocess
 import threading
 import time
 from collections.abc import Mapping, Sequence
@@ -180,17 +181,16 @@ class Exports:
             check_directory(directory)
             record = run_record.read(directory)
             attempts = kubernetes_export.wanted(record, request, directory)
+            output = kubernetes_export.render(directory, request, attempts)
             document = kubernetes_export.job(
                 Owner.of(fleet),
                 request,
-                attempts,
+                kubernetes_export.part_count(len(output)),
                 image=self.controller.settings.image,
                 user=self.controller.settings.user,
                 group=self.controller.settings.group,
-                claim=str(self.controller.settings.values["stateClaim"]),
-                runs=f"{runs.RUNS}/{self.controller.namespace}/{uid}",
             )
-        except ValueError as exc:
+        except (ValueError, OSError, subprocess.SubprocessError) as exc:
             self.controller.answer(
                 fleet,
                 {"nonce": request.nonce, "error": passes.message(str(exc))[:1024]},
@@ -214,6 +214,17 @@ class Exports:
         except KubernetesError as exc:
             message = f"export Job {name} was not created: {exc}"
             log.log.warning("export request %s refused: %s", request.nonce, message)
+            self.controller.answer(
+                fleet, {"nonce": request.nonce, "error": passes.message(message)[:1024]}
+            )
+            return True
+        try:
+            for part in kubernetes_export.parts(Owner.of(fleet), created, output):
+                self.controller.writer.create(kubernetes_target.CONFIG_MAP, part)
+        except KubernetesError as exc:
+            message = f"the parts of export Job {name} were not created: {exc}"
+            log.log.warning("export request %s refused: %s", request.nonce, message)
+            self.delete_export_job(created["metadata"])
             self.controller.answer(
                 fleet, {"nonce": request.nonce, "error": passes.message(message)[:1024]}
             )

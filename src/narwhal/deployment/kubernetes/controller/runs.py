@@ -54,16 +54,22 @@ def read_private(path: Path) -> dict[str, Any] | None:
     return found if isinstance(found, dict) else None
 
 
-WORK_TREES = "deploy"
-
-
 _UID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 
 
 def prune_runs(
-    state: Path, namespace: str, keep: str, retain: int, source: str | None = None
+    state: Path,
+    namespace: str,
+    keep: str,
+    retain: int,
+    source: str | None = None,
+    pruned: list[str] | None = None,
 ) -> list[str]:
-    """Delete the oldest run directories of earlier fleets and return the UIDs kept."""
+    """Delete the oldest run directories of earlier fleets and return the UIDs kept.
+
+    The run ID of each deleted directory is added to pruned: its work tree is on the fleet's
+    state volume, which a Job deletes.
+    """
     parent = state / RUNS / namespace
     found = []
     for path in parent.iterdir() if parent.is_dir() else ():
@@ -78,18 +84,9 @@ def prune_runs(
         log.info("pruning the run directory of fleet %s", name)
         record = read_record(path)
         shutil.rmtree(path, ignore_errors=True)
-        if record is not None:
-            _prune_work_tree(state / WORK_TREES / record["run_id"])
+        if record is not None and pruned is not None:
+            pruned.append(str(record["run_id"]))
     return [name for _, name, _ in kept]
-
-
-def _prune_work_tree(tree: Path) -> None:
-    if tree.is_symlink() or not tree.is_dir():
-        return
-    log.info("pruning the work tree %s", tree)
-    shutil.rmtree(tree, ignore_errors=True)
-    if tree.exists():
-        log.warning("the work tree %s is not fully deleted", tree)
 
 
 def write_private(directory: Path, name: str, document: Mapping[str, Any]) -> None:

@@ -4,8 +4,11 @@ from __future__ import annotations
 
 import copy
 import hashlib
+import io
 import json
 import re
+import shlex
+import tarfile
 import threading
 import time
 from collections.abc import Callable, Mapping, Sequence
@@ -86,6 +89,18 @@ FLEET = Kind(
 GATE_CONTAINER = kubernetes_objects.GATE
 
 WRITE_TRIES = 3
+
+REUSED_ARCHIVE = ".reused.tar.gz"
+# A gate's inputs ConfigMap holds at most 1 MiB of base64.
+REUSED_CHUNK = 512 * 1024
+_UNPACK = (
+    "import sys, tarfile\n"
+    "with tarfile.open(sys.argv[1]) as archive:\n"
+    "    archive.extractall(sys.argv[2], filter='data')\n"
+)
+PRUNE = "prune"
+PRUNE_TTL_SECONDS = 600
+RUN_ID = re.compile(r"[0-9a-f]{12,64}")
 
 
 HEX64 = re.compile(r"[0-9a-f]{64}")
@@ -230,7 +245,6 @@ class KubernetesDeployment:
         dry: bool = False,
         cluster: Callable[[Mapping[str, str], Path], Cluster] | None = None,
         max_age: Mapping[str, float] | None = None,
-        state_root: Path | None = None,
     ) -> None:
         self.directory = directory
         self.env = target_env(env)
@@ -242,7 +256,6 @@ class KubernetesDeployment:
         self.announce: Callable[[str], None] = lambda line: print(line, flush=True)
         self.notes: list[str] = []
         self._fleet: kubernetes_objects.Fleet | None = None
-        self.state_root = state_root
         self.key_check = True
         self.derived_topology: dict[str, str] | None = None
         self.limits = threading.local()
@@ -300,17 +313,55 @@ class KubernetesDeployment:
         )
 
     def place_reused(self, context: StageContext, files: Sequence[reuse.Evidence]) -> None:
-        """Copy the host files of reused evidence to the state volume."""
-        if self.state_root is None:
-            raise ValueError(
-                f"{context.stage}: only the fleet controller, which mounts the state volume, "
-                "copies reused evidence"
-            )
+        """Copy the host files of reused evidence to the state volume, through Jobs."""
         host = [item for item in files if item.path.startswith("host/")]
-        moved = [
-            reuse.Evidence(item.path.removeprefix("host/"), item.data, item.mode) for item in host
-        ]
-        reuse.write(self.state_root / jobs.on_state(self.state_dir(context)), moved)
+        if not host:
+            return
+        packed = io.BytesIO()
+        with tarfile.open(fileobj=packed, mode="w:gz") as archive:
+            for item in host:
+                member = tarfile.TarInfo(item.path.removeprefix("host/"))
+                member.size, member.mode = len(item.data), item.mode
+                archive.addfile(member, io.BytesIO(item.data))
+        data = packed.getvalue()
+        work = self.state_dir(context)
+        part = shlex.quote(f"{work}/{REUSED_ARCHIVE}")
+        chunks = [data[at : at + REUSED_CHUNK] for at in range(0, len(data), REUSED_CHUNK)]
+        for index, chunk in enumerate(chunks):
+            script = f"mkdir -p {shlex.quote(work)}\n"
+            if index == 0:
+                script += f"rm -f -- {part}\n"
+            script += f"cat /tmp/narwhal-in/chunk >> {part}\n"
+            if index == len(chunks) - 1:
+                script += (
+                    f"python3 -I -c {shlex.quote(_UNPACK)} {part} {shlex.quote(work)}\n"
+                    f"rm -f -- {part}\n"
+                )
+            self.gates.narwhal_gate(
+                context, "state", script, {}, {"chunk": chunk}, state={jobs.on_state(work): True}
+            )
+
+    def prune_work_trees(self, cluster: Cluster, run_ids: Sequence[str]) -> list[str]:
+        """Start a Job that empties the work tree of each pruned run on the state volume."""
+        started = []
+        for run_id in run_ids:
+            if not RUN_ID.fullmatch(run_id):
+                continue
+            name = f"{PRUNE}-{hashlib.sha256(run_id.encode()).hexdigest()[:12]}"
+            tree = f"deploy/{run_id}"
+            command = jobs.shell(f"find {STATE}/{tree} -mindepth 1 -delete\n")
+            gate = jobs.Gate("state", PRUNE, command, state={tree: True})
+            document = kubernetes_objects.job(
+                self.fleet(), self.gates.gate_job_at(gate, name, "", None)
+            )
+            document["spec"]["ttlSecondsAfterFinished"] = PRUNE_TTL_SECONDS
+            try:
+                self.apply(cluster, document)
+            except KubernetesError as error:
+                self.announce(f"the work tree of run {run_id} is not pruned: {error}")
+                continue
+            started.append(name)
+        return started
 
     def host_fingerprints(self, read: Read) -> dict[str, Any]:
         """Host fingerprint of each engine from the inspection written by discover."""
