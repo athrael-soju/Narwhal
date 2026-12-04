@@ -39,25 +39,25 @@ With `--target ssh`, `status` needs `--fleet` or `--router`, `--run` needs `--fl
 
 ## `narwhal fleet drain`
 
-Take each named engine out of placement with one drain request per engine to the router that controls the fleet.
+Take one engine out of placement with a drain request to the router that controls the fleet.
 
 ```text
 narwhal fleet drain [-h] [--format {text,json}] [--target {ssh,kubernetes}] [--fleet FILE]
                     [--run RUN] [--router URL] [--namespace NAME] [--deadline SECONDS] [--wait]
-                    [--timeout SECONDS] ENGINE [ENGINE ...]
+                    [--timeout SECONDS] ENGINE
 ```
 
 | Option | Type | Default | Description |
 | --- | --- | --- | --- |
 | `ENGINE` | list of strings | | Engine ID. |
 | `--namespace` | string | the namespace of the fleet file or of the run directory | Kubernetes namespace of the fleet. Applies with `--target kubernetes`. |
-| `--deadline` | float | 300 | Seconds that the router allows each engine to drain, at most 86400. |
-| `--wait` | flag | | Wait until each engine is drained or past its deadline. Applies on SSH hosts. |
+| `--deadline` | float | 300 | Seconds that the router allows the engine to drain, at most 86400. |
+| `--wait` | flag | | Wait until the engine is drained or past its deadline. Applies on SSH hosts. |
 | `--timeout` | float | 600 | Seconds allowed for each router request, for the wait of `--wait` and for the response of the fleet controller. |
 
 The target rules of `status` apply. `--deadline` is positive and at most 86400. `--wait` is rejected with `--target kubernetes`. `--timeout` is positive.
 
-`drain` sends the requests in the order of the engines and prints one line for each, as `drain <engine> at <router>: <outcome>`, with the reason of the router after an outcome other than `ok`. The line omits ` at <router>` when no router received the request: for `not_sent`, and for a failure before a controlling router was found. After a request that the router does not accept, `drain` sends no more and prints `not_sent` for each engine that remains.
+`drain` takes one engine, because the router refuses a drain while another engine is out of `active`. It prints one line, as `drain <engine> at <router>: <outcome>`, with the reason of the router after an outcome other than `ok`. The line omits ` at <router>` after a failure before a controlling router was found.
 
 | Outcome | Exit status | Cause |
 | --- | --- | --- |

@@ -448,13 +448,11 @@ PAGES: tuple[Page, ...] = (
                     "The target rules of `status` apply. `--deadline` is positive and at most "
                     "86400. `--wait` is rejected with `--target kubernetes`. `--timeout` is "
                     "positive.\n\n"
-                    "`drain` sends the requests in the order of the engines and prints one line "
-                    "for each, as `drain <engine> at <router>: <outcome>`, with the reason of "
-                    "the router after an outcome other than `ok`. The line omits "
-                    "` at <router>` when no router received the request: for `not_sent`, and "
-                    "for a failure before a controlling router was found. After a request that "
-                    "the router does not accept, `drain` sends no more and prints `not_sent` "
-                    "for each engine that remains.\n\n" + DRAIN_OUTCOMES,
+                    "`drain` takes one engine, because the router refuses a drain while "
+                    "another engine is out of `active`. It prints one line, as "
+                    "`drain <engine> at <router>: <outcome>`, with the reason of the router "
+                    "after an outcome other than `ok`. The line omits ` at <router>` after a "
+                    "failure before a controlling router was found.\n\n" + DRAIN_OUTCOMES,
                 ),
                 (
                     "readmit",
