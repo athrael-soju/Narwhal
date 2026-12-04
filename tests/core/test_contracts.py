@@ -27,6 +27,7 @@ DOCUMENTED = [
     ("attestation", "narwhal.attestation", 2),
     ("handoff", "narwhal.handoff", 3),
     ("lease", "narwhal.router-lease", 1),
+    ("lease_fence", "narwhal.lease-fence", 1),
     ("witness", "narwhal.witness-lease", 1),
     ("lifecycle", "narwhal.lifecycle", 1),
     ("membership", "narwhal.membership", 1),

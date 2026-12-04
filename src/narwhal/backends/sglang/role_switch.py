@@ -44,6 +44,7 @@ class SglangRoleSwitch(EngineHeldRoles):
 
     requires_idle = True
     connectors = frozenset(ROLE_SWITCH_CONNECTORS)
+    write_paths = (SWITCH_PATH,)
 
     async def role(self, client: httpx.AsyncClient, base: str) -> Role | None:
         """Role reported by an engine."""

@@ -109,6 +109,7 @@ Each `narwhal fleet` action other than `status` and `watch` that is run with `--
 | `handoff` | `narwhal.handoff` | 3 | 2, 3 | [Router state files](router-state.md) |
 | `journal` | `narwhal.journal` | 1 | 1 | [Request journal](journal.md) |
 | `lease` | `narwhal.router-lease` | 1 | 1 | [Router state files](router-state.md) |
+| `lease_fence` | `narwhal.lease-fence` | 1 | 1 | [Router state files](router-state.md) |
 | `lifecycle` | `narwhal.lifecycle` | 1 | 1 | [Router state files](router-state.md) |
 | `membership` | `narwhal.membership` | 1 | 1 | [Router state files](router-state.md) |
 | `metrics` | `narwhal.metrics` | 4 | 4 | [Traffic metrics](../telemetry/traffic-metrics.md) |
