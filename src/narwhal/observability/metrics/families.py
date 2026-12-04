@@ -19,6 +19,10 @@ from prometheus_client.registry import Collector
 from prometheus_client.samples import Sample
 
 CONTENT_TYPE = CONTENT_TYPE_PLAIN_0_0_4
+# FastAPI 0.142 and later trace, measure and log every request through OpenTelemetry unless told
+# not to. Narwhal serves its metrics through prometheus-client and exports no OpenTelemetry data.
+# FastAPI releases without native telemetry keep the setting in FastAPI.extra.
+FASTAPI_TELEMETRY_OFF = {"tracing": False, "metrics": False, "logs": False}
 Samples = Iterable[tuple[Mapping[str, str], float]]
 
 _SLO_FRACTIONS = (0.025, 0.05, 0.1, 0.2, 0.35, 0.5, 0.7, 1.0, 1.5, 3.0, 10.0)
