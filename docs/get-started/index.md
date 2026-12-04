@@ -10,7 +10,7 @@ Install Narwhal in a Python virtual environment on Linux or WSL2. Then choose th
 
 | Requirement | Supported |
 | --- | --- |
-| OS | Linux, or Windows with WSL2 |
+| OS | Linux, Windows with WSL2, or macOS on Apple silicon for the local target |
 | Python | 3.11 or newer |
 
 ## Install the package
@@ -39,6 +39,6 @@ Choose the quick start by the compute you already have:
 
 | You have | Quick start | It runs |
 | --- | --- | --- |
-| One Linux or WSL2 machine, with an NVIDIA GPU or only a CPU | [Local quick start](local-quick-start.md) | Four llama.cpp engines and a router as processes on that machine |
+| One Linux or WSL2 machine with an NVIDIA GPU or only a CPU, or an Apple silicon Mac | [Local quick start](local-quick-start.md) | Four llama.cpp engines and a router as processes on that machine |
 | GPU hosts that a management workstation reaches over SSH | [SSH quick start](ssh-quick-start.md) | A fleet on the hosts, deployed with one command from the workstation |
 | A Kubernetes cluster with GPU nodes | [Kubernetes quick start](kubernetes-quick-start.md) | The `narwhal` chart and a fleet from one NarwhalFleet resource |

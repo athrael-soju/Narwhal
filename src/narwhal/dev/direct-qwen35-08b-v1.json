@@ -49,6 +49,17 @@
             "sha256": "2a432b1c164ea552d8cc9ac27c6ad35025ea72b3121931a7b273e0e24f2345cb"
           }
         ]
+      },
+      "metal": {
+        "detect": [
+          "/System/Library/Frameworks/Metal.framework"
+        ],
+        "arm64": [
+          {
+            "name": "llama-b12365-bin-macos-arm64.tar.gz",
+            "sha256": "229f85f3df18301340c9c5f89bbc69c4119d4d31363403a0c153a99fa5c969a0"
+          }
+        ]
       }
     }
   },

@@ -162,3 +162,18 @@ def test_usable_cpus_caps_the_affinity_by_the_cgroup_quota(tmp_path, files, memb
     found = direct.usable_cpus(tmp_path / "cgroup", tmp_path / "membership")
 
     assert found == (cpus if quota is None else min(cpus, quota))
+
+
+def test_available_memory_on_macos_counts_free_inactive_and_speculative_pages():
+    report = (
+        "Mach Virtual Memory Statistics: (page size of 16384 bytes)\n"
+        "Pages free:                               64.\n"
+        "Pages active:                           9999.\n"
+        "Pages inactive:                          128.\n"
+        "Pages speculative:                        64.\n"
+    )
+
+    assert direct._darwin_available_mib(report) == 4
+
+    with pytest.raises(ValueError, match="page size"):
+        direct._darwin_available_mib("Pages free: 1.\n")

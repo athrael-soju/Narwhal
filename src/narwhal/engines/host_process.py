@@ -48,6 +48,8 @@ def started_at_seconds(started: str) -> float:
 
 
 def _reported_boot_time() -> int:
+    if processes.DARWIN:
+        return processes.darwin_boot_seconds()
     return next(
         int(line.split()[1])
         for line in Path("/proc/stat").read_text().splitlines()

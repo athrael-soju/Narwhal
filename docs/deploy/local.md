@@ -4,7 +4,7 @@ description: Start a fleet on one machine with narwhal deploy --target local, se
 
 # Running a local fleet
 
-Start two to eight engines and a router on one Linux or WSL2 machine with `narwhal deploy --target local`, send load through the router, then stop the fleet and delete its files.
+Start two to eight engines and a router on one Linux, WSL2 or Apple silicon macOS machine with `narwhal deploy --target local`, send load through the router, then stop the fleet and delete its files.
 
 For the complete option reference with defaults, see [`narwhal deploy`](../reference/cli/deploy.md) and [`narwhal dev`](../reference/cli/dev.md).
 
@@ -15,7 +15,7 @@ For the complete option reference with defaults, see [`narwhal deploy`](../refer
 
 | Requirement | Value |
 | --- | --- |
-| OS | Ubuntu or a comparable Linux, or Windows with WSL2 and an Ubuntu distribution |
+| OS | Ubuntu or a comparable Linux, Windows with WSL2 and an Ubuntu distribution, or macOS on Apple silicon (Metal) |
 | CPU architecture | x86-64 |
 | Python | 3.11.4 or later |
 | Network | HTTPS access to `github.com` and `huggingface.co` for the downloads |

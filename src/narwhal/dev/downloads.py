@@ -138,7 +138,7 @@ def _engine(engine: dict, name: str, assets: Path, get: Fetch) -> tuple[Path, li
             f"the {name} engine build holds {len(binaries)} files named {engine['binary']}"
         )
     binary = binaries[0]
-    for library in sorted(target.rglob("*.so*")):
+    for library in sorted([*target.rglob("*.so*"), *target.rglob("*.dylib")]):
         beside = binary.parent / library.name
         if (
             library.is_file()
@@ -178,8 +178,8 @@ def direct_engine(
     spec: dict, accelerator: str | None, assets: Path, get: Fetch = fetch
 ) -> tuple[str, Path, list[str]]:
     """Engine build name, binary path and downloaded archives of a direct-start template."""
-    if not sys.platform.startswith("linux"):
-        raise ValueError("the local target runs on Linux, and on Windows under WSL2")
+    if not sys.platform.startswith(("linux", "darwin")):
+        raise ValueError("the local target runs on Linux, macOS, and Windows under WSL2")
     if not hasattr(tarfile, "data_filter"):
         raise ValueError("the local target requires Python 3.11.4 or later")
     build = _build(spec["engine"], accelerator or AUTO)
