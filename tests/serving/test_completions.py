@@ -2,10 +2,15 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
+import time
+from types import SimpleNamespace
 
 import pytest
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from narwhal.serving import response as response_module
 from narwhal.serving.policy import ServingPolicy
 from narwhal.types import Role
 
@@ -394,18 +399,10 @@ def router_two_prefills(make_config):
     )
 
 
-@pytest.mark.parametrize(
-    ("settings", "code", "detail"),
-    [
-        ({"request_timeout_s": 0.1}, "expired", "original request deadline expired"),
-        ({"decode_read_timeout_s": 0.05}, "failed", "engine went silent between tokens"),
-    ],
-    ids=["deadline", "silence"],
-)
 async def test_a_stream_that_stalls_after_output_ends_with_an_error_event(
-    build, connect, make_config, engines, journal, settings, code, detail
+    build, connect, make_config, engines, journal
 ):
-    cfg = make_config(serving=_serving(max_attempts=1), **settings)
+    cfg = make_config(serving=_serving(max_attempts=1), decode_read_timeout_s=0.05)
     client = await connect(build(cfg))
     engines.queue("d0", (200, [sse(chunk("a", 1), done=False), "hang"]))
 
@@ -414,6 +411,55 @@ async def test_a_stream_that_stalls_after_output_ends_with_an_error_event(
     assert response.status_code == 200
     first, last = events(response.text)
     assert first["choices"][0]["text"] == "a"
-    assert (last["error"]["type"], last["error"]["code"]) == ("decode", code)
+    assert (last["error"]["type"], last["error"]["code"]) == ("decode", "failed")
     [row] = journal()
-    assert detail in row["error"]
+    assert "engine went silent between tokens" in row["error"]
+
+
+async def test_a_stream_past_its_deadline_after_output_ends_with_an_expired_event(
+    build, connect, make_config, engines, journal, monkeypatch
+):
+    timers: list[asyncio.Timeout] = []
+
+    def recorded(delay: float | None) -> asyncio.Timeout:
+        timers.append(asyncio.timeout(delay))
+        return timers[-1]
+
+    monkeypatch.setattr(
+        response_module, "asyncio", SimpleNamespace(**{**vars(asyncio), "timeout": recorded})
+    )
+
+    cfg = make_config(serving=_serving(max_attempts=1))
+    app = build(cfg)
+    router = app.state.router
+    elapsed = 0.0
+    router._clock = lambda: time.monotonic() + elapsed
+
+    class PassDeadlineAfterFirstChunk:
+        """Moves the router past the request deadline once the first chunk reaches the client."""
+
+        def __init__(self, app: ASGIApp) -> None:
+            self.app = app
+
+        async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+            async def forward(message: Message) -> None:
+                nonlocal elapsed
+                await send(message)
+                if message["type"] == "http.response.body" and message.get("body") and timers:
+                    elapsed = cfg.request_timeout_s
+                    timers[0].reschedule(asyncio.get_running_loop().time())
+
+            await self.app(scope, receive, forward)
+
+    app.add_middleware(PassDeadlineAfterFirstChunk)
+    client = await connect(app)
+    engines.queue("d0", (200, [sse(chunk("a", 1), done=False), "hang"]))
+
+    response = await client.post("/v1/completions", json={**PROMPT, "stream": True})
+
+    assert response.status_code == 200
+    first, last = events(response.text)
+    assert first["choices"][0]["text"] == "a"
+    assert (last["error"]["type"], last["error"]["code"]) == ("decode", "expired")
+    [row] = journal()
+    assert "original request deadline expired" in row["error"]
