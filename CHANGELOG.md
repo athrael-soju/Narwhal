@@ -1,5 +1,39 @@
 # Changelog
 
+## [0.52.0](https://github.com/athrael-soju/Narwhal/compare/v0.50.0...v0.52.0) (2026-12-04)
+
+Security hardening, improved deployment reliability and router failover.
+
+### Breaking changes
+
+- Existing fleets require redeployment.
+- Router inspection and monitoring endpoints require authentication.
+- Engine credentials are now file-based.
+- Legacy deployment commands and configurations have been removed.
+
+### Security
+
+- Cryptographically signed engine attestations.
+- Protection against stale router commands.
+- TLS support for SSH deployments.
+
+### Added
+
+- NVLink support for SGLang KV transfers.
+- Resumable engine calibration.
+
+### Fixed
+
+- Router failover and lease renewal handling.
+- Deployment recovery and profiling reliability.
+- Engine placement under first-token deadline violations.
+
+### Known issues
+
+- Request failures during router failover under heavy decode workloads ([#912](https://github.com/athrael-soju/Narwhal/issues/912)).
+
+See the [upgrade guide](https://athrael-soju.github.io/Narwhal/operate/upgrade/) before upgrading.
+
 ## [0.50.0](https://github.com/athrael-soju/Narwhal/compare/v0.13.0...v0.50.0) (2026-12-01)
 
 Adds `narwhal deploy`, which takes SSH hosts, a Kubernetes cluster or a workstation from a fleet file to a serving fleet, and `narwhal fleet` to operate it. Replaces `tools/deployment/`, the `.env` deployment variables, the fleet control service and the `narwhal dev` lifecycle subcommands. See [Upgrading from 0.13.0](#upgrading-from-0130).
