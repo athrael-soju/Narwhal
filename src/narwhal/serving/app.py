@@ -24,7 +24,7 @@ from ..engines.attestation import read_attestation_key
 from ..observability import restarts
 from ..observability.journal import RunJournal
 from ..observability.metrics.deployment import read_status, render_deployment
-from ..observability.metrics.families import FASTAPI_TELEMETRY_OFF, add_metrics_route
+from ..observability.metrics.families import add_metrics_route
 from ..observability.metrics.render import render
 from ..observability.targets import scrape_targets
 from ..runtime import state as handoff_state
@@ -227,8 +227,12 @@ def create_app(
     def begin_shutdown() -> None:
         router.stopping = True
 
+    # FastAPI's telemetry is off for the reason in engines/attestation_server.py.
     app = FastAPI(
-        title="narwhal", version=__version__, lifespan=lifespan, telemetry=FASTAPI_TELEMETRY_OFF
+        title="narwhal",
+        version=__version__,
+        lifespan=lifespan,
+        telemetry={"tracing": False, "metrics": False, "logs": False},
     )
     app.state.router = router
     app.state.yield_control = yield_control
