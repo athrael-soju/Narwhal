@@ -151,7 +151,7 @@ One role controller decision with the measurements behind it.
 | `steady_demand_s` | number or null | Seconds that demand over the confirmation period has matched the window demand. Null when they differ, in an urgent evaluation, or without a scored split. |
 | `departure_age_s` | number or null | Seconds since the departure started. Null without a departure in progress. |
 | `departure_reverses` | boolean or null | Whether the departure reverses every reactive move of the last `window_s + evidence_span_s`. Null without a departure in progress. |
-| `confirmations` | integer or null | Evaluations in a row that proposed this move. Null unless the decision admitted a move. |
+| `confirmations` | integer or null | Evaluations in a row that proposed this move. A decode slot wait recovery, and an approved move to decode that waited for its engine to drain, report `required_confirmations`. Null unless the decision admitted a move. |
 | `required_confirmations` | integer or null | Evaluations in a row that the move needs before it is made. Null unless the decision admitted a move. |
 | `trigger_rid` | string or null | Request ID of the waiting request with the highest projected TTFT. Null outside an urgent evaluation on projected TTFT. |
 | `projected_ttft_s` | number or null | Projected TTFT of that request in seconds, including its wait so far. Null outside an urgent evaluation on projected TTFT. |

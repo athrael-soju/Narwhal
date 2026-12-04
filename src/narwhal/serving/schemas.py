@@ -699,8 +699,9 @@ class ControllerDecisionOut(BaseModel):
     )
     confirmations: int | None = Field(
         default=None,
-        description="Evaluations in a row that proposed this move. Null unless the decision "
-        "admitted a move",
+        description="Evaluations in a row that proposed this move. A decode slot wait recovery, "
+        "and an approved move to decode that waited for its engine to drain, report "
+        "`required_confirmations`. Null unless the decision admitted a move",
     )
     required_confirmations: int | None = Field(
         default=None,
