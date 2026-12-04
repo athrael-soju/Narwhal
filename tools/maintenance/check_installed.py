@@ -163,6 +163,7 @@ def check_diagnostics() -> None:
         try:
             with tempfile.TemporaryDirectory() as folder:
                 root = Path(folder)
+                environment = {**os.environ, "NARWHAL_ROUTER_TOKEN": "ab" * 32}
                 for case, exit_code, status in (
                     ("healthy", 0, "success"),
                     ("partial", 3, "degraded"),
@@ -184,6 +185,7 @@ def check_diagnostics() -> None:
                         text=True,
                         timeout=30,
                         cwd=root,
+                        env=environment,
                     )
                     document = json.loads(result.stdout)
                     assert result.returncode == document["exit_code"] == exit_code, result
@@ -215,6 +217,7 @@ def check_diagnostics() -> None:
                     text=True,
                     timeout=30,
                     cwd=root,
+                    env=environment,
                 )
                 assert existing.returncode == 2, existing
                 assert json.loads(existing.stdout)["errors"][0]["code"] == "output_exists"
