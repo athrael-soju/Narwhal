@@ -33,11 +33,7 @@ from ..backends import load as load_backend
 from ..backends import names as backend_names
 from ..cli_support import add_version_argument
 from ..observability import restarts
-from ..observability.metrics.families import (
-    CONTENT_TYPE,
-    FASTAPI_TELEMETRY_OFF,
-    add_metrics_route,
-)
+from ..observability.metrics.families import CONTENT_TYPE, add_metrics_route
 from ..observability.restarts import render_restarts
 from .attestation import (
     ATTESTATION_PATH,
@@ -150,7 +146,13 @@ def build_app(
     write_paths: Collection[str] = (),
 ) -> FastAPI:
     """Build the sidecar app bound to one engine process, signing for its attestation URL."""
-    app = FastAPI(title="narwhal-engine-attestation", telemetry=FASTAPI_TELEMETRY_OFF)
+    # FastAPI 0.142 and later mistake OpenTelemetry API 1.46's placeholder logger provider for a
+    # configured one and then call get_logger with arguments that 1.46 refuses. Narwhal exports no
+    # OpenTelemetry data. FastAPI releases before 0.142 keep the setting in FastAPI.extra.
+    app = FastAPI(
+        title="narwhal-engine-attestation",
+        telemetry={"tracing": False, "metrics": False, "logs": False},
+    )
     epoch = uuid4().hex
     identity_reader = reader or load_backend(DEFAULT_BACKEND).identity
     guarded = identity_reader.identity_needs_key and bool(headers)
