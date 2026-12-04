@@ -134,7 +134,7 @@ def summary(outcome: Refresh) -> str:
 
 
 def main(argv: Sequence[str] | None = None) -> None:
-    """Refresh the pinned digests, print what moved and write the summary."""
+    """Move each pinned image to the current digest of its tag."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--summary", type=Path, help="write the pull request description here")
     arguments = parser.parse_args(argv)

@@ -6,7 +6,6 @@ VENV_PYTHON ?= .venv/bin/python
 BOOTSTRAP := $(filter .venv/bin/python,$(VENV_PYTHON))
 
 # Installs the checkout editable with extra $(1), only from the hashed pins of constraints-dev.txt.
-# install_pinned.py uses `uv pip` for an interpreter without pip.
 venv_install = $(VENV_PYTHON) tools/maintenance/install_pinned.py --project . --extras $(1) --editable
 
 TEST_ARGS ?=

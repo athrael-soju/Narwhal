@@ -218,7 +218,7 @@ def resolve(
 
 
 def install(arguments: argparse.Namespace) -> None:
-    """Install the resolved pins with their hashes, then the local files, then run pip check."""
+    """Install a project, wheel or pin from the hashed constraints."""
     constraints = arguments.constraints
     pins = parse(constraints.read_text())
     wheels = list(arguments.requirements)

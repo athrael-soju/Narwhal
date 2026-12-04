@@ -37,6 +37,7 @@ To add or change a pin, write it as a bare `name==version` line, with an optiona
 
 ```bash
 make sync
+make docs-setup
 ```
 
 To use an existing virtual environment, set `VENV_PYTHON`. It applies to `make sync`, tests, linting, formatting, and documentation:

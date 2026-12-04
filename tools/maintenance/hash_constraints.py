@@ -46,7 +46,7 @@ def rehash(
 
 
 def main(argv: Sequence[str] | None = None) -> None:
-    """Parse the command line, then rewrite the hashes or check them."""
+    """Write or check the hashes of the constraints file."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--constraints", type=Path, default=install_pinned.CONSTRAINTS)
     parser.add_argument("--check", action="store_true", help="fail on a stale hash; write nothing")
