@@ -693,7 +693,9 @@ The PR description covers the problem, the resulting behaviour, and how you chec
 
 Use a Conventional Commit prefix in the PR title, such as `fix: preserve queued requests` or `feat: add an engine dialect`. The required PR title check tests the prefix before squash merge. The prefix sets the release impact. Use `docs:` only for documentation changes.
 
-Release Please includes each `docs:` squash commit in the Documentation changelog section and proposes a patch release when a release contains only documentation changes.
+Release Please proposes a patch release when a release contains only documentation changes.
+
+Add each change that users of Narwhal can notice to `## [Unreleased]` in `CHANGELOG.md`, in the [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) format. Use the subsections Added, Changed, Deprecated, Removed, Fixed and Security, in that order, and leave out empty ones. Write one line per change for the people who run Narwhal, and start a breaking change with **Breaking:**. Tests, CI and refactoring need no entry.
 
 Before merge:
 
@@ -723,6 +725,14 @@ python3 tools/maintenance/release.py check --release
 ```
 
 The check fails unless the package, citation, manifest and changelog versions agree.
+
+Release Please bumps the versions in the release PR but leaves `CHANGELOG.md` alone, so the release PR's `checks` job fails until the changelog has a section for the new version. On the release branch, run:
+
+```bash
+python3 tools/maintenance/release.py changelog
+```
+
+It moves the Unreleased changes into `## [X.Y.Z] - YYYY-MM-DD`, dated today, and updates the compare links at the end of the file. Push the commit to the release branch and copy the section into the release PR's description. The release workflow publishes the section as the GitHub release notes. Release Please rebuilds the release branch when `main` changes, which drops the commit, so run the command again after that.
 
 After the release PR merges, the release workflow builds, signs and checks the images, the chart and the release manifest. Then it publishes the reviewed wheel and source archive to GitHub and PyPI, so a failed image build leaves no published version. It publishes only from a public repository whose `NARWHAL_RELEASES_ENABLED` variable is `true`. The `pypi` job runs last, after `attach`, and the `pypi` environment requires a maintainer's approval. Approve it once the images, chart and manifest are public, since the CLI that PyPI ships pulls them. `pypi` uploads the files that `sign` attested, and trusted publishing adds PyPI's own attestation for each.
 

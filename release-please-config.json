@@ -8,6 +8,7 @@
   "packages": {
     ".": {
       "release-type": "python",
+      "skip-changelog": true,
       "initial-version": "0.1.0",
       "extra-files": [
         {"type": "yaml", "path": "CITATION.cff", "jsonpath": "$.version"},

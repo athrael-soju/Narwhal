@@ -76,12 +76,68 @@ def test_validate_returns_the_version_the_metadata_agrees_on(root):
 
 
 @pytest.mark.parametrize(
-    "heading", ["## 1.2.3", "## v1.2.3 (2026-11-30)", "## [v1.2.3](https://example.com/c)"]
+    "heading",
+    [
+        "## 1.2.3",
+        "## v1.2.3 (2026-11-30)",
+        "## [v1.2.3](https://example.com/c)",
+        "## [1.2.3] - 2026-11-30",
+    ],
 )
 def test_notes_returns_the_body_of_the_first_section(tree, heading):
     root = tree({"CHANGELOG.md": f"# Changelog\n\n{heading}\n\n{NOTES}\n\n## 1.2.2\n\nold\n"})
 
     assert release.notes(root, "1.2.3") == NOTES
+
+
+def test_notes_skips_the_unreleased_section(tree):
+    root = tree(
+        {"CHANGELOG.md": f"# Changelog\n\n## [Unreleased]\n\n## [1.2.3] - 2026-11-30\n\n{NOTES}\n"}
+    )
+
+    assert release.notes(root, "1.2.3") == NOTES
+
+
+UNRELEASED = (
+    "# Changelog\n\n## [Unreleased]\n\n### Fixed\n\n- Keep queued requests.\n\n"
+    "## [1.2.2] - 2026-11-01\n\n### Added\n\n- Older.\n\n"
+    f"[Unreleased]: {release.COMPARE}/v1.2.2...HEAD\n"
+    f"[1.2.2]: {release.COMPARE}/v1.2.1...v1.2.2\n"
+)
+
+
+def test_release_changelog_moves_the_unreleased_changes_to_the_version():
+    text = release.release_changelog(UNRELEASED, "1.2.3", "2026-12-10")
+
+    assert text == (
+        "# Changelog\n\n## [Unreleased]\n\n"
+        "## [1.2.3] - 2026-12-10\n\n### Fixed\n\n- Keep queued requests.\n\n"
+        "## [1.2.2] - 2026-11-01\n\n### Added\n\n- Older.\n\n"
+        f"[Unreleased]: {release.COMPARE}/v1.2.3...HEAD\n"
+        f"[1.2.3]: {release.COMPARE}/v1.2.2...v1.2.3\n"
+        f"[1.2.2]: {release.COMPARE}/v1.2.1...v1.2.2\n"
+    )
+
+
+def test_release_changelog_output_gives_the_release_notes(tree):
+    root = tree({"CHANGELOG.md": release.release_changelog(UNRELEASED, "1.2.3", "2026-12-10")})
+
+    assert release.notes(root, "1.2.3") == "### Fixed\n\n- Keep queued requests."
+
+
+@pytest.mark.parametrize(
+    ("text", "match"),
+    [
+        (UNRELEASED.replace("## [Unreleased]\n", ""), "one ## \\[Unreleased\\] section"),
+        (UNRELEASED.replace("### Fixed\n\n- Keep queued requests.\n\n", ""), "lists no changes"),
+        (UNRELEASED.replace("[Unreleased]: ", "[Later]: "), "compare link"),
+        (UNRELEASED.replace("1.2.2] - 2026-11-01", "1.2.3] - 2026-11-01"), "already has a section"),
+    ],
+    ids=["no-unreleased", "empty", "no-link", "released"],
+)
+def test_release_changelog_refuses_a_changelog_it_cannot_release(text, match):
+    with pytest.raises(ValueError, match=match):
+        release.release_changelog(text, "1.2.3", "2026-12-10")
 
 
 @pytest.mark.parametrize(
@@ -420,6 +476,20 @@ def test_main_check_release_exits_with_the_disagreement(root, argv, monkeypatch)
 
     with pytest.raises(SystemExit, match="manifest and package"):
         release.main()
+
+
+def test_main_changelog_releases_the_unreleased_changes_of_the_version(
+    root, argv, monkeypatch, capsys
+):
+    (root / "CHANGELOG.md").write_text(UNRELEASED)
+    monkeypatch.chdir(root)
+    argv("changelog", "--date", "2026-12-10")
+
+    release.main()
+
+    assert release.validate(root) == "1.2.3"
+    assert "## [1.2.3] - 2026-12-10" in (root / "CHANGELOG.md").read_text()
+    assert "1.2.3" in capsys.readouterr().out
 
 
 def test_main_title_checks_the_pr_title_variable(argv, monkeypatch):

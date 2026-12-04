@@ -12,6 +12,7 @@ import tempfile
 import tomllib
 import urllib.error
 import urllib.request
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -19,7 +20,8 @@ DESCRIPTION = (
     "Check the release identity of the checkout and publish its GitHub release and distributions. "
     "check compares the version metadata. candidate reports whether a commit is a release commit. "
     "pypi-status reports the state of the version on PyPI. check-distributions refuses "
-    "distributions that PyPI or the GitHub release holds with other bytes. publish creates the tag "
+    "distributions that PyPI or the GitHub release holds with other bytes. changelog moves the "
+    "Unreleased changes of the changelog into a section for the version. publish creates the tag "
     "and the GitHub release of HEAD and uploads the missing distributions. title checks the PR "
     "title for a conventional commit prefix."
 )
@@ -29,8 +31,13 @@ RELEASE_BRANCH = "release-please--branches--main"
 INITIAL_RELEASE_BRANCH = "release/v0.1.0"
 VERSION = r"(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)"
 HEADING = re.compile(
-    rf"^## (?:v?({VERSION})|\[v?({VERSION})\]\([^\n]+\))(?: \(\d{{4}}-\d{{2}}-\d{{2}}\))?$", re.M
+    rf"^## (?:v?({VERSION})|\[v?({VERSION})\](?:\([^\n]+\))?)"
+    rf"(?: \(\d{{4}}-\d{{2}}-\d{{2}}\)| - \d{{4}}-\d{{2}}-\d{{2}})?$",
+    re.M,
 )
+UNRELEASED = "## [Unreleased]"
+UNRELEASED_LINK = re.compile(rf"^\[Unreleased\]: \S+/compare/v({VERSION})\.\.\.HEAD$", re.M)
+COMPARE = f"https://github.com/{REPOSITORY}/compare"
 
 
 def command(*args: str) -> str:
@@ -75,15 +82,49 @@ def notes(root: Path, expected: str) -> str:
     text = (root / "CHANGELOG.md").read_text()
     matches = [m for m in HEADING.finditer(text) if (m[1] or m[2]) == expected]
     if len(matches) != 1:
-        raise ValueError(f"Expected one finalized changelog section for {expected}")
+        raise ValueError(
+            f"Expected one finalized changelog section for {expected}. Run "
+            "python tools/maintenance/release.py changelog to move the Unreleased changes into it"
+        )
     match = matches[0]
-    first = re.search(r"^## .+$", text, flags=re.M)
+    first = re.search(r"^## (?!\[Unreleased\]$).+$", text, flags=re.M)
     if first is None or first.start() != match.start():
         raise ValueError("Release must be the first changelog section")
     body = re.split(r"^## ", text[match.end() :], maxsplit=1, flags=re.M)[0].strip()
     if not body:
         raise ValueError("Release notes are empty")
     return body
+
+
+def release_changelog(text: str, value: str, date: str) -> str:
+    """Changelog with its Unreleased changes moved into a section for a version.
+
+    The Unreleased section stays first and empty, and its compare link moves to the version.
+    """
+    lines = text.split("\n")
+    if lines.count(UNRELEASED) != 1:
+        raise ValueError("The changelog needs one ## [Unreleased] section")
+    start = lines.index(UNRELEASED) + 1
+    end = next(
+        (i for i in range(start, len(lines)) if lines[i].startswith("## ")),
+        len(lines),
+    )
+    body = "\n".join(lines[start:end]).strip()
+    if not body:
+        raise ValueError("The Unreleased section lists no changes")
+    if any((m[1] or m[2]) == value for m in HEADING.finditer(text)):
+        raise ValueError(f"The changelog already has a section for {value}")
+    link = UNRELEASED_LINK.search(text)
+    if link is None:
+        raise ValueError("The changelog needs an [Unreleased] compare link ending in ...HEAD")
+    previous = link[1]
+    section = [UNRELEASED, "", f"## [{value}] - {date}", "", body, ""]
+    text = "\n".join([*lines[: start - 1], *section, *lines[end:]])
+    return UNRELEASED_LINK.sub(
+        f"[Unreleased]: {COMPARE}/v{value}...HEAD\n[{value}]: {COMPARE}/v{previous}...v{value}",
+        text,
+        count=1,
+    )
 
 
 def validate(root: Path, tag: str | None = None) -> str:
@@ -325,7 +366,15 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=DESCRIPTION)
     parser.add_argument(
         "action",
-        choices=["check", "candidate", "publish", "pypi-status", "check-distributions", "title"],
+        choices=[
+            "check",
+            "candidate",
+            "changelog",
+            "publish",
+            "pypi-status",
+            "check-distributions",
+            "title",
+        ],
         help="release action to run",
     )
     parser.add_argument(
@@ -338,6 +387,11 @@ def main() -> None:
         "--tag",
         help="release tag that must equal v<version>. Applies to check, which then "
         "also checks the release manifest and the changelog",
+    )
+    parser.add_argument(
+        "--date",
+        default=datetime.now(UTC).date().isoformat(),
+        help="release date of the changelog section. Applies to changelog (default: today, UTC)",
     )
     parser.add_argument(
         "--sha",
@@ -358,6 +412,11 @@ def main() -> None:
         elif args.action == "check":
             value = validate(root, args.tag) if args.release or args.tag else version(root)
             print(f"Version metadata agrees at {value}")
+        elif args.action == "changelog":
+            value = version(root)
+            path = root / "CHANGELOG.md"
+            path.write_text(release_changelog(path.read_text(), value, args.date))
+            print(f"Moved the Unreleased changes to {value}")
         elif args.action == "candidate":
             selected = candidate_ref(args.sha) if args.sha else candidate(root)
             with Path(os.environ["GITHUB_OUTPUT"]).open("a") as output:

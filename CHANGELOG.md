@@ -1,5 +1,9 @@
 # Changelog
 
+All notable changes to Narwhal are documented in this file. Releases after 0.52.0 use the [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) format. Narwhal follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
 ## [0.52.0](https://github.com/athrael-soju/Narwhal/compare/v0.50.0...v0.52.0) (2026-12-04)
 
 Security hardening, improved deployment reliability and router failover.
@@ -443,3 +447,5 @@ Narwhal's initial public release routes LLM inference across prefill and decode 
 - Validate prefix caching and speculative decoding against the selected model, engine build and KV layout before enabling them. Prefix caching requires exact-replay and continuation checks. Use whole-wave restart policy when the engine build shares peer registrations across the fleet.
 
 See the configuration reference for defaults and the measurement guide for deployment requirements.
+
+[Unreleased]: https://github.com/athrael-soju/Narwhal/compare/v0.52.0...HEAD
