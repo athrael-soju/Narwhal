@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import os
 import re
@@ -101,17 +102,8 @@ def group_members(identity: dict) -> dict[int, int]:
 
 def _signal_members(members: dict[int, int], sig: signal.Signals) -> None:
     for pid, started in members.items():
-        try:
-            descriptor = os.pidfd_open(pid)
-        except ProcessLookupError:
-            continue
-        try:
-            if processes.stat(pid).start_ticks == started:
-                signal.pidfd_send_signal(descriptor, sig)
-        except (FileNotFoundError, ProcessLookupError):
-            pass
-        finally:
-            os.close(descriptor)
+        with contextlib.suppress(FileNotFoundError, ProcessLookupError):
+            processes.signal_started(pid, started, sig)
 
 
 def _checked_plan(run: Path, plan: dict) -> dict:

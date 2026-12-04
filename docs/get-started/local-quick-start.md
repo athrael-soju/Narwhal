@@ -4,7 +4,7 @@ description: Start four engines and a router on one machine with narwhal dev dem
 
 # Local quick start
 
-Start four llama.cpp engines and a router on one Linux or WSL2 machine. The demo changes the workload halfway through so you can watch engines switch between processing prompts (prefill) and generating replies (decode).
+Start four llama.cpp engines and a router on one Linux, WSL2 or Apple silicon macOS machine. The demo changes the workload halfway through so you can watch engines switch between processing prompts (prefill) and generating replies (decode).
 
 Before you begin, [install Narwhal](index.md) and check the [local fleet requirements](../deploy/local.md). Run the commands below in the Python environment where you installed Narwhal.
 

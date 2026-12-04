@@ -6,6 +6,8 @@ import copy
 import json
 import math
 import os
+import re
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -93,7 +95,8 @@ def usable_cpus(
     cgroups: Path = Path("/sys/fs/cgroup"), membership: Path = Path("/proc/self/cgroup")
 ) -> int:
     """CPUs available to this process under its affinity and its cgroup quota."""
-    cpus = len(os.sched_getaffinity(0))
+    affinity = getattr(os, "sched_getaffinity", None)
+    cpus = len(affinity(0)) if affinity else os.cpu_count() or 1
     quota = _cgroup_quota(cgroups, membership)
     return cpus if quota is None else max(1, min(cpus, math.ceil(quota)))
 
@@ -104,8 +107,30 @@ def _threads(count: int, cpus: int | None = None) -> int:
     return max(1, min(MAX_THREADS, usable // count))
 
 
+def _darwin_available_mib(report: str) -> int:
+    """Available memory in MiB from `vm_stat`: free, inactive and speculative pages."""
+    lines = report.splitlines()
+    size = re.search(r"page size of (\d+) bytes", lines[0] if lines else "")
+    if size is None:
+        raise ValueError("vm_stat reports no page size")
+    pages = {}
+    for line in lines[1:]:
+        name, _, value = line.partition(":")
+        if value.strip().rstrip(".").isdigit():
+            pages[name.strip()] = int(value.strip().rstrip("."))
+    kinds = ("Pages free", "Pages inactive", "Pages speculative")
+    if not all(kind in pages for kind in kinds):
+        raise ValueError("vm_stat reports no free, inactive or speculative pages")
+    return sum(pages[kind] for kind in kinds) * int(size.group(1)) // (1024 * 1024)
+
+
 def _available_mib() -> int:
     """Available memory of the host in MiB."""
+    if sys.platform == "darwin":
+        report = subprocess.run(
+            ["/usr/bin/vm_stat"], capture_output=True, text=True, check=True
+        ).stdout
+        return _darwin_available_mib(report)
     for line in Path("/proc/meminfo").read_text().splitlines():
         if line.startswith("MemAvailable:"):
             return int(line.split()[1]) // 1024

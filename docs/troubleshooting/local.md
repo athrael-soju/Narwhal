@@ -13,7 +13,7 @@ Each stage writes its logs to `launch/stages/<stage>/attempt-<n>/` under the run
 | Message contains | Section |
 | --- | --- |
 | `download of <file> failed`, `SHA-256 <found> differs from the pinned <pinned>`, `cannot be unpacked` | [A download fails](#a-download-fails) |
-| `pins no <build> engine build`, `the local target runs on Linux`, `the local target requires Python 3.11.4 or later` | [The template pins no engine build for the host](#the-template-pins-no-engine-build-for-the-host) |
+| `pins no <build> engine build`, `the local target runs on Linux, macOS`, `the local target requires Python 3.11.4 or later` | [The template pins no engine build for the host](#the-template-pins-no-engine-build-for-the-host) |
 | `already holds a fleet whose spec.local differs in`, `the fleet file's settings differ from the` | [The run directory already has a different fleet](#the-run-directory-already-has-a-different-fleet) |
 | `a fleet is already up in` | [Another fleet is up](#another-fleet-is-up) |
 | `port <port> is unavailable on 127.0.0.1` | [A port is unavailable](#a-port-is-unavailable) |
@@ -48,7 +48,7 @@ Each stage writes its logs to `launch/stages/<stage>/attempt-<n>/` under the run
 - `the template pins no <build> engine build; it pins <builds>`
 - `the template pins no <build> engine build for <machine>`
 - `spec.local.accelerator: the template <template> pins no <accelerator> engine build; set auto or one of <builds>`
-- `the local target runs on Linux, and on Windows under WSL2`
+- `the local target runs on Linux, macOS, and Windows under WSL2`
 - `the local target requires Python 3.11.4 or later`
 
 1. Check the host against the prerequisites of [Running a local fleet](../deploy/local.md).

@@ -122,3 +122,42 @@ def test_pinned_tree_takes_the_hugging_face_cache_when_it_holds_every_file(tmp_p
 
     assert found == (cached, [])
     assert get.urls == []
+
+
+def test_the_installed_templates_pin_a_metal_build_for_apple_silicon():
+    for document in downloads.templates().values():
+        metal = document["engine"]["builds"]["metal"]
+
+        assert metal["detect"] == ["/System/Library/Frameworks/Metal.framework"]
+        assert [archive["name"] for archive in metal["arm64"]] == [
+            "llama-b12365-bin-macos-arm64.tar.gz"
+        ]
+
+
+@pytest.mark.parametrize("host", ["linux", "darwin"])
+def test_direct_engine_runs_on_linux_and_macos(monkeypatch, tmp_path, direct_template, get, host):
+    monkeypatch.setattr(downloads.sys, "platform", host)
+
+    assert downloads.direct_engine(direct_template, "none", tmp_path, get)[0] == "none"
+
+
+def test_direct_engine_refuses_another_platform(monkeypatch, tmp_path, direct_template, get):
+    monkeypatch.setattr(downloads.sys, "platform", "freebsd14")
+
+    with pytest.raises(ValueError, match="runs on Linux, macOS"):
+        downloads.direct_engine(direct_template, "none", tmp_path, get)
+
+
+def test_direct_engine_links_macos_libraries_beside_the_binary(tmp_path, direct_template, get):
+    archive = engine_archive(
+        {"build/bin/llama-server": b"#!/bin/sh\n", "build/lib/libggml.dylib": b""}
+    )
+    direct_template["engine"]["builds"]["none"][platform.machine()][0]["sha256"] = sha256(archive)
+
+    def fetch(url, path):
+        path.write_bytes(archive)
+
+    binary = downloads.direct_engine(direct_template, "none", tmp_path, fetch)[1]
+
+    library = binary.parent / "libggml.dylib"
+    assert library.resolve() == tmp_path / "engine-none" / "build" / "lib" / "libggml.dylib"
