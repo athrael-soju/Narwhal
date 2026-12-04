@@ -857,8 +857,9 @@ PAGES: tuple[Page, ...] = (
             Section(
                 "Recovery",
                 "settings:recovery",
-                before="These settings act on an engine that fails: failed request legs and "
-                "missed liveness sweeps eject it, and readmission checks bring it back. See "
+                before="These settings act on an engine that fails. Depending on their failure "
+                "class, failed request legs eject the engine or start a verification. Missed "
+                "liveness sweeps eject it, and readmission checks bring it back. See "
                 "[Failure classes](../../concepts/engine-health.md#failure-classes), "
                 "[Liveness sweep](../../concepts/engine-health.md#liveness-sweep) and "
                 "[Readmission](../../concepts/engine-health.md#readmission).",

@@ -4,7 +4,7 @@ description: The variables, markers, rows and panels of the Narwhal Orchestrator
 
 # Reading the dashboard
 
-When latency rises, select the affected fleet and time range in Narwhal Orchestrator, compare the latency panels with the traffic, then inspect the engines that served it. [Investigate a latency rise](#investigate-a-latency-rise) walks through those steps, and the sections after it describe each row for lookup.
+When latency rises, select the affected fleet and time range in Narwhal Orchestrator, compare the latency panels with the traffic, then inspect the engines that served it. [Investigate a latency rise](#investigate-a-latency-rise) walks through those steps, and the sections after it describe each row.
 
 For the metrics behind the panels, see [Traffic metrics](../reference/telemetry/traffic-metrics.md), [Role control metrics](../reference/telemetry/control-metrics.md), [Engine and runtime metrics](../reference/telemetry/engine-metrics.md) and [Deployment and process metrics](../reference/telemetry/process-metrics.md).
 
@@ -18,7 +18,7 @@ For the metrics behind the panels, see [Traffic metrics](../reference/telemetry/
 
 | Variable | Selects |
 | --- | --- |
-| **Data source** | The Prometheus that the panels query. |
+| **Data source** | The Prometheus data source that the panels query. |
 | **Fleet** | One value of the `fleet` label. Every query matches it. |
 | **Router** | The routers whose series the panels read, all by default. |
 | **Engine detail** | The engines in the **Engines** row, all by default. |
@@ -29,9 +29,9 @@ The dashboard opens on the last 15 minutes and refreshes every 5 seconds. The ta
 
 ### Know which router a panel reads
 
-A router pair exports two sets of series. The panels that show router state, such as the pools, admission, the queues and the retry credits, read the active router: the selected router whose last scrape succeeded and that reports ready. When there is none, they read the scraped router with the highest lease epoch.
+A router pair exports two sets of series. The panels that show router state, such as the pools, admission, the queues and the retry credits, read the active router: the selected router whose last scrape succeeded and that reports ready. When no router qualifies, they read the scraped router with the highest lease epoch.
 
-A router restart starts new histograms, so the latency quantiles restart with it.
+A router restart resets its latency histograms, so the quantiles start again from the restart.
 
 ### Read the markers
 

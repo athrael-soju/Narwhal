@@ -67,7 +67,7 @@ The sidecar signs each reply to `/v1/attestation` with the fleet's attestation k
 | `engine_url` | The URL of the sidecar's engine, from `--engine-url` or else `--engine-base`, without a trailing slash. |
 | `hmac_sha256` | HMAC-SHA256 under the attestation key, in hex, of the canonical JSON of `{"purpose": "narwhal.attestation", "attestation_digest", "nonce", "attestation_url", "engine_url"}`. |
 
-The router sends a new random nonce of 32 bytes with each read. It verifies the HMAC with its own copy of the key, over the nonce it sent and the `attestation_url` of the engine in its fleet file. It accepts each signed URL as the fleet file configures it or in its normalized form, with a lower-case scheme and no empty query string. Deployment-managed sidecars sign the normalized form.
+The router sends a new random nonce of 32 bytes with each read. It verifies the HMAC with its own copy of the key, over the nonce it sent and the `attestation_url` of the engine in its fleet file. It accepts each signed URL as the fleet file configures it or in its normalized form, with a lower-case scheme and no empty query string or fragment. Deployment-managed sidecars sign the normalized form.
 
 The router reads the key from the file in `engine.attestation_key_path` of its fleet file, which must contain at least 32 random bytes as 64 hex digits or 43 base64url characters. A router whose fleet file has `engine_contract` does not start without a valid key. Each target supplies the key:
 

@@ -1,4 +1,4 @@
-"""Credentials that reach a container as files, which its command loads into the environment."""
+"""Container credential files and the loader that exports them to the command's environment."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ from typing import Any
 MOUNT = "/narwhal-credentials"
 VOLUME = "narwhal-credentials"
 VARIABLE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
-# The x after the file keeps the trailing newlines that a command substitution strips.
+# Appending x keeps the trailing newlines that command substitution strips.
 LOADER = """required=$1
 shift
 loaded=:

@@ -12,7 +12,7 @@ For every field of the resource, see [NarwhalFleet](../reference/configuration/n
 
 - Complete [Helm chart installation](helm-chart.md) in the namespace of the fleet.
 - Complete [Get started](../get-started/index.md) on the workstation.
-- Install `kubectl` on the workstation. `narwhal deploy` runs `kubectl` in the current context of the kubeconfig, or in the `NARWHAL_KUBERNETES_CONTEXT` context.
+- Install `kubectl` on the workstation. `narwhal deploy` runs `kubectl` in the current kubeconfig context, or in the context that `NARWHAL_KUBERNETES_CONTEXT` names.
 - Bind the Role `<release>-fleet-editor` to the workstation's identity, as in [Grant write access to the fleet](helm-chart.md#grant-write-access-to-the-fleet). The identity also needs `get` on `pods` and `pods/log` in the namespace, because `narwhal deploy` reads the evidence of a run from the log of an export Job's pod.
 - Create a volume that every engine node can mount for the checkpoint, such as a PersistentVolumeClaim in the namespace.
 
@@ -58,7 +58,7 @@ Configure the following fields in `spec.engines` to control engine placement:
 | --- | --- |
 | `nodeSelector` | Restricts engine placement to nodes with matching labels. |
 | `nodeCount` | Selects the specified number of eligible nodes, in name order. |
-| `tolerations` | Lets the engine pods and the gate Jobs run on nodes with the taints. |
+| `tolerations` | Lets the engine pods and the gate Jobs run on nodes with matching taints. |
 | `gpusPerEngine` | Sets the GPU request of each engine pod. Each node runs as many engines as its GPUs allow. |
 | `nodes` | Specifies the node of each engine, in place of the engines that `discover` derives. |
 | `resources.gpu` | Specifies the extended resource of the GPU device plugin when the nodes offer more than one `<domain>/gpu` resource. |
@@ -166,7 +166,7 @@ For how the pair elects the serving router, see [Router lease and failover](../c
 
 ### Preview the run
 
-`plan` checks the fleet file, sends the resource to the API server as a dry run, and prints each stage with whether `run` would run it and why. It changes nothing in the cluster.
+`plan` checks the fleet file, sends the resource to the API server as a dry run, and prints each stage, whether `run` would run it, and why. It changes nothing in the cluster.
 
 ```bash
 narwhal deploy plan --target kubernetes

@@ -1,4 +1,4 @@
-{{- /* The bundled Prometheus and Grafana. cluster-monitoring.yaml renders what a cluster's own stack reads instead. */ -}}
+{{- /* The bundled Prometheus and Grafana. cluster-monitoring.yaml renders the objects that a cluster's own Prometheus Operator and Grafana read instead. */ -}}
 {{- with .Values.monitoring }}
 {{- if .enabled }}
 {{- $root := $ }}
@@ -6,7 +6,7 @@
 {{- $dashboard := include "narwhal.dashboard" $ }}
 {{- if not (.serviceMonitors).enabled }}
 {{- $routers := list (printf "router-0.routers.%s:8000" $suffix) (printf "router-1.routers.%s:8000" $suffix) }}
-{{- /* Engine targets come through HAProxy, so Prometheus scrapes each engine of a router pair once. */}}
+{{- /* Prometheus discovers the engine targets through HAProxy, so it scrapes each engine of a router pair once. */}}
 {{- $config := $.Files.Get "files/observability/prometheus.yml" }}
 {{- if not (contains "<<targets>>" $config) }}
 {{- fail "src/narwhal/observability/stack/prometheus.yml has no <<targets>> placeholder" }}
@@ -18,7 +18,7 @@
 {{- $config = replace "<<alertmanager_scheme>>" $alertmanager.scheme $config }}
 {{- $config = replace "<<alertmanager_path>>" ($alertmanager.path | trimSuffix "/" | default "/" | toJson) $config }}
 {{- $config = replace "<<alertmanagers>>" (ternary (quote $alertmanager.host) "" (ne .alertmanagerUrl "")) $config }}
-{{- /* Must match what src/narwhal/observability/stack/artifacts.py stages. */}}
+{{- /* Keep in step with the target files that src/narwhal/observability/stack/artifacts.py stages. */}}
 {{- $routerTargets := printf "[\n  {\n    \"targets\": [\n      \"%s\",\n      \"%s\"\n    ]\n  }\n]\n" (index $routers 0) (index $routers 1) }}
 {{- $prometheus := dict
   "prometheus.yml" $config

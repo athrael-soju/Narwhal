@@ -1,8 +1,9 @@
 name: ci
 on:
   workflow_dispatch: {}
-  # CI runs for a pull request while "Run CI" is checked in its description. For a Dependabot pull
-  # request, CI runs when it is opened, reopened or pushed to.
+  # CI runs for a pull request with "Run CI" checked in its description when it is opened, reopened
+  # or pushed to, and when an edit checks the box. For a Dependabot pull request, CI runs when it is
+  # opened, reopened or pushed to.
   pull_request:
     types: [opened, edited, synchronize, reopened]
 concurrency:

@@ -19,7 +19,7 @@ Narwhal serves LLM requests with separate prefill and decode engines. The router
 
 ## Role changes without a reload
 
-A fixed split of prefill and decode engines fits one traffic mix. When prompts get longer or replies get longer, the controller reads the load and relabels an engine for the other role. The engine keeps its weights in memory, so the change takes effect without a restart. In the diagram, one decode engine becomes a prefill engine and the split moves from 2:2 to 3:1.
+A fixed split of prefill and decode engines fits one traffic mix. When prompts get longer or replies get longer, the controller measures the workload and moves an engine to the other role. The engine keeps its weights in memory, so the change takes effect without a restart. In the diagram, one decode engine becomes a prefill engine and the split moves from 2:2 to 3:1.
 
 <div class="narwhal-figure">
   <img src="assets/architectures/hotswap.svg" alt="A controller reads load telemetry and relabels one engine from decode to prefill while its weights stay loaded, which changes the split from 2:2 to 3:1.">
@@ -29,7 +29,7 @@ A fixed split of prefill and decode engines fits one traffic mix. When prompts g
 
 ## One command to a running fleet
 
-`narwhal deploy run` takes SSH hosts from nothing to a running fleet from a management workstation. It inspects the hosts, starts the engines, measures them, starts the router and reports the addresses of the router, Prometheus and Grafana. The recording ends with `narwhal fleet watch` showing engines change roles under load.
+`narwhal deploy run` deploys a fleet to SSH hosts from a management workstation. It inspects the hosts, starts the engines, measures them, starts the router and reports the addresses of the router, Prometheus and Grafana. The recording ends with `narwhal fleet watch` showing engines change roles under load.
 
 <div class="narwhal-figure">
   <img src="assets/demo/narwhal-deploy.gif" alt="A terminal session in fast forward. pip installs Narwhal, then narwhal deploy run takes a fleet of eight engines on one SSH host through every stage from Discover to Serve and measure, and its summary shows the router, Prometheus and Grafana addresses. narwhal fleet watch then shows the controller switching three engines from prefill to decode under load.">

@@ -10,14 +10,14 @@ Install the `narwhal` chart, stage a checkpoint, deploy a fleet from one Narwhal
 
 | Input | Used for |
 | --- | --- |
-| A checkpoint directory with `config.json` at its top | The model that every engine loads |
+| A checkpoint directory with `config.json` at its root | The model that every engine loads |
 | Storage for a PersistentVolumeClaim that every engine node can mount | The model volume. The fleet file references the claim, and the engines read `config.json` at the root of its volume. |
 | A served model name | `spec.engines.model.name` in the fleet file, and the `model` field of each request |
 
 ## Prerequisites
 
 - Complete [Get started](index.md) on the workstation.
-- Install `kubectl` and `helm` on the workstation, and select the context of the cluster. The `narwhal deploy` commands call `kubectl`.
+- Install `kubectl` and `helm` on the workstation, and select the cluster's kubectl context. The `narwhal deploy` commands call `kubectl`.
 - Check the cluster against the requirements in [Helm chart installation](../deploy/helm-chart.md).
 
 ## Install the chart
@@ -54,7 +54,7 @@ spec:
         claimName: models
 ```
 
-The controller derives every other input. It places the engines on every Ready, schedulable node that offers the GPU resource, pins the tree digest of the checkpoint, derives the SLO targets and generates the Secrets of the router token and the engine key. For every field, see [NarwhalFleet](../reference/configuration/narwhalfleet.md).
+The controller derives every other input. It places the engines on every Ready, schedulable node that offers the GPU resource, pins the tree digest of the checkpoint, derives the SLO targets and generates Secrets for the router token and the engine key. For every field, see [NarwhalFleet](../reference/configuration/narwhalfleet.md).
 
 ## Deploy the fleet
 
@@ -62,7 +62,7 @@ The controller derives every other input. It places the engines on every Ready, 
 narwhal deploy run --target kubernetes
 ```
 
-`run` applies `narwhal-fleet.yaml` with a server-side apply and follows the controller until the fleet is ready. It keeps a copy of the run record in `.narwhal/runs/narwhal`. For a ready fleet, the last line is `The fleet is ready: every stage up to <stage> passed, engines <count>.`
+`run` applies `narwhal-fleet.yaml` with server-side apply and follows the controller until the fleet is ready. It keeps a copy of the run record in `.narwhal/runs/narwhal`. For a ready fleet, the last line is `The fleet is ready: every stage up to <stage> passed, engines <count>.`
 
 When you interrupt `run`, the controller keeps running the fleet. Run the command again to follow it. When a stage fails, `run` prints the stage, a recovery link and the directory of its evidence. For the causes, see [Kubernetes fleets](../troubleshooting/kubernetes.md).
 

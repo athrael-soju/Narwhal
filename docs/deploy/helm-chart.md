@@ -13,10 +13,10 @@ To deploy a fleet after the installation, see [Deploying to Kubernetes](kubernet
 | Requirement | Supported |
 | --- | --- |
 | Kubernetes | 1.35 or later |
-| Workstation tools | `helm` and `kubectl`, with access that can create a CustomResourceDefinition, a ClusterRole and a ValidatingAdmissionPolicy |
+| Workstation tools | `helm` and `kubectl`, with permission to create a CustomResourceDefinition, a ClusterRole and a ValidatingAdmissionPolicy |
 | Namespace | One namespace for each release. The namespace runs nothing else. |
 | Storage | A StorageClass that offers ReadWriteMany for the state claim. The claim requests 200Gi by default. |
-| Shared storage ownership | The storage keeps the numeric user and group each client sets on a file. |
+| Shared storage ownership | The storage preserves the numeric user and group IDs that each client sets on a file. |
 | GPU device plugin | On every engine node |
 | RDMA device plugin | On every engine node, for a fleet whose engines use `ucx_rdma` |
 | Network plugin | One that enforces NetworkPolicy |
@@ -49,7 +49,7 @@ The controller keeps every run directory on the state claim. With no `state.stor
 
 Skip this step when the engines read the checkpoint from a PersistentVolumeClaim, which is the only source that `modelVolumeSources` allows by default.
 
-Each other source of `spec.engines.modelVolume` needs its name in `modelVolumeSources` and an entry in its allow-list. An empty allow-list keeps the source off.
+Each other source of `spec.engines.modelVolume` needs its name in `modelVolumeSources` and an entry in its allow-list. An empty allow-list disables the source.
 
 | Source | Values to set |
 | --- | --- |
@@ -65,7 +65,7 @@ Each other source of `spec.engines.modelVolume` needs its name in `modelVolumeSo
 
 Skip this step when the default container runtime of the engine nodes exposes the GPUs.
 
-A pod in the namespace may name only a RuntimeClass that `runtimeClassNames` lists. Add `--set-json 'runtimeClassNames=["<class>"]'` to the install command, with the class the fleet sets in `spec.engines.resources.runtimeClassName`.
+A pod in the namespace may use only a RuntimeClass that `runtimeClassNames` lists. Add `--set-json 'runtimeClassNames=["<class>"]'` to the install command, with the class the fleet sets in `spec.engines.resources.runtimeClassName`.
 
 ### Run the installation
 

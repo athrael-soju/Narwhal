@@ -17,7 +17,7 @@ For how a stage decides to run again, see [Deployment stages and reuse](../conce
 
 ## Rerun after a change
 
-The steps below follow one edit to the fleet file of an SSH fleet: a new time-to-first-token target. `spec.slo.ttftS` belongs to the `slo` input, which reruns `fleet-limits`, `preflight`, `router-start` and, with `--trial`, `trial`. The `profile` and `calibrate` stages do not depend on it, so their recorded results hold and the engines are not measured again.
+The steps below follow one edit to the fleet file of an SSH fleet: a new time-to-first-token target. `spec.slo.ttftS` belongs to the `slo` input, which reruns `fleet-limits`, `preflight`, `router-start` and, with `--trial`, `trial`. The `profile` and `calibrate` stages do not depend on it, so the runner keeps their recorded results and does not measure the engines again.
 
 ### Change the input
 
@@ -34,13 +34,13 @@ To keep the run record, leave the name of the fleet and `--run` as they are: the
 
 ### Preview the stages
 
-`plan` compares the run record with the current inputs and prints each stage with whether `run` would run it and why. It starts nothing.
+`plan` compares the run record with the current inputs and prints each stage, whether `run` would run it, and why. It starts nothing.
 
 ```bash
 narwhal deploy plan
 ```
 
-On SSH hosts, each stage runs, holds its recorded result or reuses the evidence of an earlier run. A stage that runs carries one or more of these reasons:
+On SSH hosts, each stage runs, keeps its recorded result or reuses the evidence of an earlier run. A stage that runs carries one or more of these reasons:
 
 | Reason | Cause |
 | --- | --- |
@@ -54,7 +54,7 @@ On SSH hosts, each stage runs, holds its recorded result or reuses the evidence 
 
 For the `ttftS` edit, `plan` in a terminal shows `profile` and `calibrate` as `holds` and `fleet-limits` as `runs: slo changed`.
 
-With `--target kubernetes`, `plan` compares the fleet file with the NarwhalFleet in the cluster and with the run record that `narwhal deploy status` last copied to the workstation. Run `narwhal deploy status --target kubernetes --fleet narwhal-fleet.yaml` first so that the copy is current.
+With `--target kubernetes`, `plan` compares the fleet file with the NarwhalFleet in the cluster and with the run record that `narwhal deploy status` last copied to the workstation. Run `narwhal deploy status --target kubernetes --fleet narwhal-fleet.yaml` first to refresh that copy.
 
 ### Run again
 

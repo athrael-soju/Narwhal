@@ -175,7 +175,8 @@ SETTINGS: tuple[Setting, ...] = (
         "serving.admission",
         "enum",
         "predictive",
-        "predictive refuses a request that would miss the TTFT target; open admits every one",
+        "predictive refuses a request that fails the projected TTFT or decode checks; open "
+        "admits every one",
         "predictive",
         "open",
     ),
@@ -191,8 +192,8 @@ SETTINGS: tuple[Setting, ...] = (
         "serving.queue_timeout_s",
         "decimal",
         "0.0",
-        "Seconds a request waits in the admission queue and for a prefill seat; positive with a "
-        "queue",
+        "Seconds a request may wait in total in the admission queue and for a prefill seat; "
+        "positive with a queue",
     ),
     _s(
         "serving.max_attempts", "int", 2, "Complete prefill and decode attempts per request, 1 to 3"
@@ -222,7 +223,13 @@ SETTINGS: tuple[Setting, ...] = (
         "30.0",
         "Seconds a stopping router lets requests finish",
     ),
-    _s("recovery.eject_after", "int", 3, "Failed checks before an engine leaves placement"),
+    _s(
+        "recovery.eject_after",
+        "int",
+        3,
+        "Consecutive failed request legs of one failure class that trigger its action: "
+        "ejection, or a health or inference verification",
+    ),
     _s("recovery.readmit_every", "int", 10, "Ticks between readmission checks"),
     _s(
         "recovery.liveness_every",
@@ -232,7 +239,12 @@ SETTINGS: tuple[Setting, ...] = (
         "engine, and a fleet with an engine contract still checks process identities every 10 "
         "monitor intervals",
     ),
-    _s("recovery.liveness_misses", "int", 2, "Missed liveness checks before an engine leaves"),
+    _s(
+        "recovery.liveness_misses",
+        "int",
+        2,
+        "Consecutive missed liveness checks that eject an engine",
+    ),
     _s(
         "recovery.engine_restart_policy",
         "enum",

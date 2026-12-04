@@ -25,7 +25,7 @@ For the complete option reference, with defaults, see [`narwhal deploy`](../refe
 | Option | Value |
 | --- | --- |
 | `--hosts` | The SSH destination of each host, such as `deploy@host-a`. Repeat the option or separate the hosts with commas. |
-| `--known-hosts` | The known-hosts file with the key of each host. |
+| `--known-hosts` | The known-hosts file with the SSH host key of each host. |
 | `--model` | The checkpoint directory on the engine hosts, or the source to fetch. See [Configure the checkpoint source](#configure-the-checkpoint-source). |
 
 Add any of these options to change the fleet:
@@ -39,9 +39,9 @@ Add any of these options to change the fleet:
 | `--gpus-per-engine N` | Assigns each engine `N` GPUs and places as many engines on a host as its GPUs allow. |
 | `--interface NAME` | Specifies the network interface used on each host. The default is the interface of the default route. |
 | `--backend NAME` | Chooses the engine backend. See [Engine backends](../reference/backends.md). |
-| `--transport` | Fixes the transport of the KV handoff to `ucx_tcp` or `ucx_rdma`. Without it, `discover` derives the transport from the hosts. |
+| `--transport` | Sets the KV handoff transport to `ucx_tcp` or `ucx_rdma`. Without it, `discover` derives the transport from the hosts. |
 
-`init` reads the manifest of the installed Narwhal release and checks its signature. For a manifest file of your own and for the checks, see [Verifying a release](release.md).
+`init` reads the manifest of the installed Narwhal release and checks its signature. To use a local manifest file, and for the checks, see [Verifying a release](release.md).
 
 ### Configure the checkpoint source
 
@@ -141,7 +141,7 @@ The monitoring stack and the stages keep using the HTTP listener. Open only the 
 narwhal deploy plan
 ```
 
-`plan` prints a note for each finding that does not stop a deployment, then each stage with whether `run` would run or skip it and why. It exits with status 1 and reports the host when a check fails. Repair the host and run `plan` again.
+`plan` prints a note for each finding that does not stop a deployment, then each stage, whether `run` would run or skip it, and why. It exits with status 1 and reports the host when a check fails. Repair the host and run `plan` again.
 
 ### Run the stages
 

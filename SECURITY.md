@@ -2,7 +2,7 @@
 
 ## Reporting a vulnerability
 
-Report suspected vulnerabilities privately through [GitHub security advisories](https://github.com/athrael-soju/Narwhal/security/advisories/new), or by email to athrael.soju@gmail.com. Include the affected version or commit, reproduction steps, and the impact you observe. Maintainers review each report, develop a fix, and publish an advisory with the release that carries it.
+Report suspected vulnerabilities privately through [GitHub security advisories](https://github.com/athrael-soju/Narwhal/security/advisories/new), or by email to athrael.soju@gmail.com. Include the affected version or commit, reproduction steps, and the impact you observe. Maintainers review each report, develop a fix, and publish an advisory with the release that contains the fix.
 
 ## Scope
 
@@ -12,4 +12,4 @@ Store infrastructure credentials in the site's secret backend. `.gitignore` rule
 
 ## Supported versions
 
-Fixes land on `main` and ship in the next release. Run the latest release to carry every published fix.
+Fixes land on `main` and ship in the next release. Run the latest release to get every published fix.

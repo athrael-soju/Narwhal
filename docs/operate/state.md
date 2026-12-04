@@ -9,7 +9,7 @@ Use the following commands and HTTP endpoints to inspect deployment status, flee
 | Question | View |
 | --- | --- |
 | Which router holds the lease, and which engines are in placement? | [`narwhal fleet status`](#check-the-routers-and-the-engines) |
-| Where did the deployment stop, and do its recorded processes still run? | [`narwhal deploy status`](#check-the-deployment) |
+| Where did the deployment stop, and are its recorded processes still running? | [`narwhal deploy status`](#check-the-deployment) |
 | What does this router report about itself? | [`/health` and `/ready`](#read-the-state-of-a-router) of that router |
 
 For the options of each command, see [`narwhal fleet`](../reference/cli/fleet.md) and [`narwhal deploy`](../reference/cli/deploy.md). For the response fields of the routes, see [Inspection routes](../reference/http-api/inspection.md).
@@ -47,7 +47,7 @@ An engine differs from the fleet file in one of these ways:
 | `not a member` | The engine is configured in the fleet file but is not a member of the running fleet. |
 | `not in fleet file` | The engine is a member of the running fleet but is not configured in the fleet file. |
 | `draining`, `drained`, `deadline exceeded`, `validating`, `blocked` | The lifecycle state of an engine that is out of service. See [Draining and readmitting engines](drain.md). |
-| `ejected` | The router took the engine out of placement after a failed check. |
+| `ejected` | The router removed the engine from placement after a failed check. |
 | `quarantined` | The router keeps the engine out of placement after a failed request. |
 
 For why a router ejects or quarantines an engine, see [Engine health](../concepts/engine-health.md).

@@ -4,7 +4,7 @@ description: Path of the router's request journal and every field of its metadat
 
 # Request journal
 
-The router appends one JSON object per line to its request journal. A line is one of three rows, and one field tells them apart:
+The router appends one JSON object per line to its request journal. Each line is one of three row types, identified by one field:
 
 | Row | Identifying field | Written |
 | --- | --- | --- |
@@ -34,7 +34,7 @@ The row of a completed request has `"terminal": "completed"` and `"status": 200`
 | Kubernetes | `/narwhal-router/journal.jsonl` in each router pod, on the `router-state` volume. |
 | Local | `journal.jsonl` in the `run-<id>` directory of the [run directory](run-directory.md). |
 
-The router creates the parent directory, opens the file for appending and writes each row as it happens. It never rotates or truncates the file.
+The router creates the parent directory, opens the file for appending and writes each row when its event occurs. It never rotates or truncates the file.
 
 ## Metadata row
 

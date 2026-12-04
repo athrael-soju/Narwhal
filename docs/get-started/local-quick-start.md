@@ -18,7 +18,7 @@ narwhal dev demo
 
 The demo writes `runs/dev/fleet.yaml`, downloads the engine build and model pinned by the default template, and starts the fleet. It keeps eight requests in flight. For the first 30 seconds it asks for long replies. For the next 30 seconds it sends long prompts.
 
-In the terminal, watch the role column as the workload changes. When the demo finishes, the JSON summary reports the request and failure counts for each phase, the role switches and the final number of engines in each role. If a request fails, the command exits with status 1. For each part of the view, see [Reading the live view](../observe/live-view.md).
+In the terminal, watch the role column as the workload changes. When the demo finishes, the JSON summary reports the request and failure counts for each phase, the role switches and the final number of engines in each role. If a request fails, the command exits with status 1. For the fields of the view, see [Reading the live view](../observe/live-view.md).
 
 <a id="send-a-request"></a>
 
@@ -28,7 +28,7 @@ In the terminal, watch the role column as the workload changes. When the demo fi
 narwhal dev ask "What is the capital of France?"
 ```
 
-Look for the reply and the IDs of the engines that handled prefill and decode. The same JSON response reports time to first token and output tokens per second.
+The JSON response contains the reply, the IDs of the engines that handled prefill and decode, the time to first token and the output tokens per second.
 
 ## Remove the fleet
 

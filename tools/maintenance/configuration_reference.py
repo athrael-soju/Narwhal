@@ -53,7 +53,7 @@ from tools.maintenance.configuration_reference_pages import (
 
 __all__ = ["PAGES", "Page", "Section", "Table", "covered", "main", "render", "table"]
 
-DESCRIPTION = "Write the configuration reference pages under docs/ from the code that reads them."
+DESCRIPTION = "Write the configuration reference pages under docs/ from the schemas and readers."
 
 DOCS = ROOT / "docs"
 CHART = ROOT / "deploy/helm/narwhal"
