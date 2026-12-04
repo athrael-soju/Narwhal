@@ -67,7 +67,7 @@ These writes pass without a check of the epoch:
 - Completion legs, tokenization, the slot saves and restores of the llama.cpp connector and the router's probes. They go to the engine with the engine API key.
 - Role changes of a router without a lease store, and of a fleet without an engine API key. They go to the engine.
 - Role changes on an engine whose sidecar runs without `--fence-state`. The sidecar answers HTTP 404, and the router sends the change to the engine and logs `the sidecar <url> has no lease fence` once for each sidecar.
-- A role change that the sidecar admitted before a new holder raised the fence. It reaches the engine.
+- A role change that the sidecar admitted before a new holder raised the fence. It reaches the engine, and the sidecar answers the new holder only after it has.
 
 The fence compares epochs of one lease store. A lease store that counts epochs from 1 again, such as a removed lease file, a recreated Kubernetes Lease or a witness that started without its state file, is below every fence, and the routers cannot claim the fleet until the fences are cleared. See [The standby does not take over](../troubleshooting/routers.md#the-standby-does-not-take-over).
 

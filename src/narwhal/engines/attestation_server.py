@@ -323,6 +323,9 @@ def build_app(
     return app
 
 
+FENCE_BODY_BYTES = 64 * 1024
+
+
 def add_fence_routes(
     app: FastAPI,
     fence: FenceGate,
@@ -337,11 +340,18 @@ def add_fence_routes(
 ) -> None:
     """Add the routes that raise the lease-epoch fence and relay the router's fenced writes."""
     allowed = frozenset(write_paths)
+    # One router request at a time: a write admitted under an older epoch reaches the engine
+    # before the fence answers a newer one.
+    ordered = asyncio.Lock()
 
     def answer(status: int, content: dict[str, Any]) -> JSONResponse:
         return JSONResponse(content, status, headers={FENCE_HEADER: str(fence.mark.epoch)})
 
     async def refused(request: Request, target: str) -> JSONResponse | None:
+        length = request.headers.get("content-length", "")
+        if not length.isdecimal() or int(length) > FENCE_BODY_BYTES:
+            detail = f"a fenced request carries a body of at most {FENCE_BODY_BYTES} bytes"
+            return answer(413, {"detail": detail})
         try:
             fence.check(target, request.headers, await request.body())
         except StaleLeaseEpoch as exc:
@@ -354,7 +364,8 @@ def add_fence_routes(
 
     @app.post(FENCE_PATH, summary="Raise the lease-epoch fence to the epoch of a router write")
     async def raise_fence(request: Request) -> JSONResponse:
-        return await refused(request, FENCE_PATH) or answer(200, {"epoch": fence.mark.epoch})
+        async with ordered:
+            return await refused(request, FENCE_PATH) or answer(200, {"epoch": fence.mark.epoch})
 
     @app.post(
         WRITE_PATH + "/{path:path}",
@@ -366,6 +377,10 @@ def add_fence_routes(
         signed = target + (f"?{query}" if query else "")
         if target not in allowed:
             return answer(403, {"detail": f"the sidecar sends no write to {target}"})
+        async with ordered:
+            return await relay(request, signed)
+
+    async def relay(request: Request, signed: str) -> Response:
         if (refusal := await refused(request, signed)) is not None:
             return refusal
         try:

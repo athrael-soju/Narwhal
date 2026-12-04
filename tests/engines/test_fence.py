@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 
 import httpx
@@ -315,3 +316,57 @@ def test_main_refuses_an_unreadable_fence_with_status_2(
 
     assert status == 2
     assert str(fence_file) in capsys.readouterr().err
+
+
+async def test_a_newer_epoch_is_answered_only_after_an_admitted_write_reached_the_engine(
+    document, identity, fence_file
+):
+    arrived, release = asyncio.Event(), asyncio.Event()
+    order: list[str] = []
+
+    async def engine(request: httpx.Request) -> httpx.Response:
+        if request.url.path == SWITCH:
+            arrived.set()
+            await release.wait()
+            order.append("write")
+            return httpx.Response(200, json={"success": True})
+        return httpx.Response(200, json={"version": VERSION})
+
+    app = build_app(
+        document,
+        ENGINE,
+        identity,
+        transport=httpx.MockTransport(engine),
+        reader=SglangIdentity(),
+        process=lambda: STARTED,
+        headers={"authorization": f"Bearer {KEY}"},
+        signing_key=ATTESTATION_KEY.encode(),
+        attestation_url="http://e0:8010/v1/attestation",
+        fence=FenceGate(KEY, FenceMark(fence_file)),
+        write_paths=(SWITCH,),
+    )
+    client = httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url=SIDECAR)
+
+    async def announce() -> None:
+        assert (await raise_fence(client, 6)).status_code == 200
+        order.append("fence")
+
+    earlier = asyncio.create_task(write(client, 5))
+    await arrived.wait()
+    newer = asyncio.create_task(announce())
+    release.set()
+    await asyncio.gather(earlier, newer)
+
+    assert order == ["write", "fence"]
+
+
+async def test_a_fenced_request_with_a_large_or_unsized_body_is_refused(fenced_sidecar):
+    client = fenced_sidecar()
+    body = b"x" * (64 * 1024 + 1)
+
+    large = await client.post(
+        FENCE_PATH, content=body, headers=signed_headers(KEY, FENCE_PATH, 3, body)
+    )
+
+    assert large.status_code == 413
+    assert (await raise_fence(client, 3)).status_code == 200
