@@ -108,3 +108,42 @@ def test_releases_cover_each_monitoring_and_gateway_mode_and_direct_engines():
     assert built["direct-values"]["directEngines"]["count"] == 2
     assert built["route-values"]["gateway"]["mode"] == "httpRoute"
     assert built["pool-values"]["gateway"]["mode"] == "inferencePool"
+
+
+def pod(env: list[dict]) -> str:
+    """Rendered Deployment whose one container has the given environment."""
+    container = {"name": "app", "image": "i", "env": env}
+    document = {"kind": "Deployment", "spec": {"template": {"spec": {"containers": [container]}}}}
+    return "---\n" + json.dumps(document) + "\n"
+
+
+@pytest.mark.parametrize(
+    ("env", "found"),
+    [
+        ([{"name": "NARWHAL_ROUTER_TOKEN", "value": "t"}], ["app: NARWHAL_ROUTER_TOKEN"]),
+        (
+            [{"name": "KEY", "valueFrom": {"secretKeyRef": {"name": "narwhal-engine-key"}}}],
+            ["app: KEY"],
+        ),
+        (
+            [{"name": "GF_SECURITY_ADMIN_PASSWORD", "valueFrom": {"secretKeyRef": {"name": "g"}}}],
+            [],
+        ),
+    ],
+    ids=["token-value", "engine-key-secret", "other-secret"],
+)
+def test_credential_variables_name_each_container_that_reads_a_fleet_credential(env, found):
+    assert chart_check.credential_variables(pod(env)) == found
+
+
+def test_main_exits_1_when_a_rendered_container_reads_a_fleet_credential(
+    check, tools, monkeypatch, capsys
+):
+    rendered = pod([{"name": "NARWHAL_ENGINE_KEY", "value": "k"}])
+    monkeypatch.setattr(chart_check, "run", lambda command: rendered)
+
+    with pytest.raises(SystemExit) as raised:
+        check()
+
+    assert raised.value.code == 1
+    assert "app: NARWHAL_ENGINE_KEY" in capsys.readouterr().err

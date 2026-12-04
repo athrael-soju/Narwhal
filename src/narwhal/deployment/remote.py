@@ -18,6 +18,7 @@ from typing import IO, Any
 from narwhal.files import digest as file_digest
 from narwhal.files import write_private
 
+from . import credential_files
 from .spec.hosts import HOST_CAUSE, SSH, Host
 
 FILE = "narwhal-file "
@@ -170,10 +171,16 @@ def supervised_argv(
     home: str,
     environment_file: str,
     stop_timeout_s: int,
+    credential_directory: str,
 ) -> tuple[str, ...]:
-    """Command that starts a restarting container labelled with the run."""
+    """Command that starts a restarting container labelled with the run.
+
+    The container reads its environment from the environment file and loads the files of the
+    credential directory, mounted read-only, into the environment of its command.
+    """
     from .pipeline.supervision import RUN_LABEL
 
+    credentials = f"{credential_directory}:{credential_files.MOUNT}:ro"
     script = (
         f"fail() {{ printf '{HOST_CAUSE}%s\\n' \"$1\" >&2; exit 4; }}\n"
         + options(container, home=home)
@@ -182,7 +189,8 @@ def supervised_argv(
         + "exec docker run --detach --init --pull never --restart on-failure "
         + f"--stop-timeout {int(stop_timeout_s)} --name {name} "
         + f"--label {RUN_LABEL}={run_id} --env-file {shlex.quote(environment_file)} "
-        + f'-w "$root" "$@" {container.image} {shlex.join(argv)}'
+        + f"-v {shlex.quote(credentials)} "
+        + f'-w "$root" "$@" {container.image} {shlex.join(credential_files.command(argv))}'
     )
     return ("/bin/sh", "-c", script, "sh")
 

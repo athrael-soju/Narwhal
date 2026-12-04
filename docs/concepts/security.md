@@ -59,6 +59,22 @@ In an attested fleet, the router checks each new TCP connection that carries the
 
 `narwhal-check` and `narwhal-profile` also use the engine key. They trust the first process start time that they read from each configured engine, and they refuse a later connection to an engine whose process changed.
 
+## Credentials in containers
+
+No container that Narwhal starts holds the control token or the engine key in its configuration, so neither value appears in `docker inspect`, in a pod spec or in the node's container runtime records. A container receives each credential that it uses as a read-only file in `/narwhal-credentials`, named after the variable that its process reads. The container's command, a `/bin/sh` script that every image must be able to run, loads each file into that variable and then starts the process, so the value is only in the environment of the running process.
+
+| Target | Container | Credential files |
+| --- | --- | --- |
+| SSH | Router | Control token and engine key, from `runs/deployment/credentials/router/` in the run's directory on the host |
+| SSH | Witness | Control token, from `runs/deployment/credentials/witness/` |
+| SSH | Attestation sidecar | Engine key, from `runs/deployment/credentials/sidecar-<n>/` |
+| SSH | Engine | Engine key in the backend's variable, from `credentials/` in the engine's launch directory |
+| Kubernetes | Router | Control token and engine key, from their Secrets |
+| Kubernetes | Engine and attestation sidecar | Engine key, from the Secret in `spec.engines.apiKeySecret`: in the backend's variable for the engine and in `NARWHAL_ENGINE_KEY` for the sidecar |
+| Kubernetes | Gate Job | The credentials of its gate kind, from their Secrets |
+
+On an SSH host, the directories and files are private to the SSH user. On Kubernetes, the files come from a projected volume of the Secret keys, which every container of the pod that mounts it can read.
+
 ## Secrets file
 
 An SSH fleet keeps its credentials in the `spec.ssh.secretsFile` file, outside the fleet file. `narwhal deploy init` writes it with mode 0600. `narwhal deploy` refuses a secrets file that is not a regular file, that belongs to another user, or that has any group or other permission. For its keys, see [SSH target](../reference/configuration/ssh.md).

@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import json
+import subprocess
+import sys
 
 import pytest
 
+from narwhal.deployment import credential_files
 from narwhal.deployment.launch_engine.engine_set import (
     LAUNCHER_DEFINITIONS,
     SCHEMA,
@@ -92,6 +95,53 @@ def test_the_launcher_starts_the_role_command_from_its_pinned_spec_file(engine_r
     assert argv[:7] == ["python3", "-I", "-B", "-c", argv[4], argv[5], "serve"]
     assert environ["NIXL_HOST_IP"] == "10.1.0.5"
     assert "NARWHAL_ROLE" not in environ
+
+
+def test_a_keyed_engine_loads_its_key_file_into_the_engine_environment(engine_run, tmp_path):
+    run = engine_run(1, env_settings={"NARWHAL_KUBERNETES_API_KEY_SECRET": "engine-key/token"})
+    values = statefulset_values([run])
+    engine = next(c for c in values["podTemplate"]["containers"] if c["name"] == "engine")
+    spec_map = next(
+        m for m in values["configMaps"] if m["metadata"]["name"].startswith("narwhal-spec")
+    )
+    (tmp_path / "engine.json").write_text(spec_map["data"]["engine.json"])
+    namespace: dict = {}
+    exec(LAUNCHER_DEFINITIONS, namespace)
+    started = []
+    namespace["launch"](
+        str(tmp_path),
+        json.loads(engine["command"][-2].replace("$$", "$")),
+        "engine",
+        {"NARWHAL_ROLE": "engine-1"},
+        lambda program, argv, environ: started.append(argv),
+    )
+    [argv] = started
+    keys = tmp_path / "keys"
+    keys.mkdir()
+    (keys / "VLLM_API_KEY").write_text("engine-key-value")
+
+    assert argv[: len(credential_files.PREFIX)] == list(credential_files.PREFIX)
+    assert argv[len(credential_files.PREFIX) : len(credential_files.PREFIX) + 4] == [
+        "python3",
+        "-I",
+        "-B",
+        "-c",
+    ]
+    loaded = subprocess.run(
+        [
+            *argv[:3],
+            str(keys),
+            sys.executable,
+            "-c",
+            "import os; print(os.environ['VLLM_API_KEY'])",
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert loaded.stdout == "engine-key-value\n"
+    assert credential_files.mount("engine-credentials") in engine["volumeMounts"]
+    assert all("valueFrom" not in item or "fieldRef" in item["valueFrom"] for item in engine["env"])
 
 
 def test_the_launcher_refuses_a_spec_file_that_differs_from_its_pin(engine_run, tmp_path):
