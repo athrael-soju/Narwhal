@@ -355,11 +355,18 @@ def add_fence_routes(
         try:
             fence.check(target, request.headers, await request.body())
         except StaleLeaseEpoch as exc:
-            return answer(409, {"detail": str(exc), "code": STALE_EPOCH, "epoch": exc.fence})
+            return answer(
+                409,
+                {
+                    "detail": "stale lease epoch",
+                    "code": STALE_EPOCH,
+                    "epoch": exc.fence,
+                },
+            )
         except FenceRefused as exc:
             return answer(exc.status, {"detail": exc.detail})
-        except OSError as exc:
-            return answer(503, {"detail": f"lease fence {fence.mark.path} unwritable: {exc}"})
+        except OSError:
+            return answer(503, {"detail": "lease fence is temporarily unavailable"})
         return None
 
     @app.post(FENCE_PATH, summary="Raise the lease-epoch fence to the epoch of a router write")
@@ -397,8 +404,8 @@ def add_fence_routes(
                     content=await request.body(),
                     headers={"content-type": request.headers.get("content-type", "")},
                 )
-        except (httpx.HTTPError, OSError, ValueError, subprocess.SubprocessError) as exc:
-            return answer(503, {"detail": f"engine write failed: {exc}"})
+        except (httpx.HTTPError, OSError, ValueError, subprocess.SubprocessError):
+            return answer(503, {"detail": "engine write failed"})
         except HTTPException as exc:
             return answer(exc.status_code, {"detail": exc.detail})
         return Response(
