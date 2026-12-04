@@ -10,6 +10,7 @@ All notable changes to Narwhal are documented in this file. Releases after 0.52.
 
 ### Fixed
 
+- `narwhal deploy run --trial` runs on a TensorRT-LLM fleet. The load client takes the fleet's backend with `--backend`, leaves out the request fields that TensorRT-LLM refuses, draws prompts from a fixed token ID pool and counts one output token for each streamed choice.
 - Attestation verification accepts engine and attestation URLs that the fleet file configures with an upper-case scheme or an empty query string. The router refuses a join when a member has the same normalized URL.
 - On the local target, `run` reports the shared library that the engine binary cannot load, such as `libgomp.so.1` on a minimal container image. The local fleet prerequisites list the system dependencies of the CPU build.
 

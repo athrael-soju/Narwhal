@@ -28,8 +28,9 @@ For the task, see [Running a capacity trial](../../measure/capacity-trial.md). F
 python -m narwhal.deployment.load_trial [-h] --base BASE [--unix-socket UNIX_SOCKET]
                                         [--state-socket STATE_SOCKET] [--state-base STATE_BASE]
                                         --out OUT [--api-key-env API_KEY_ENV]
-                                        [--router-token-env ROUTER_TOKEN_ENV] [--workload WORKLOAD]
-                                        [--expected-model EXPECTED_MODEL]
+                                        [--router-token-env ROUTER_TOKEN_ENV]
+                                        [--backend {llamacpp,sglang,trtllm,vllm}]
+                                        [--workload WORKLOAD] [--expected-model EXPECTED_MODEL]
                                         [--input-tokens INPUT_TOKENS]
                                         [--output-tokens OUTPUT_TOKENS] [--seed SEED]
                                         [--prefix-tokens PREFIX_TOKENS] [--families FAMILIES]
@@ -49,6 +50,7 @@ python -m narwhal.deployment.load_trial [-h] --base BASE [--unix-socket UNIX_SOC
 | `--out` | path | | Directory to create for the output files. It must not exist. Required. |
 | `--api-key-env` | string | | Name of the environment variable that contains the bearer token of the requests. |
 | `--router-token-env` | string | | Name of the environment variable that contains the control token for the requests to /narwhal/state. Applies to run. |
+| `--backend` | `llamacpp`, `sglang`, `trtllm` or `vllm` | `vllm` | Engine backend of the fleet. On a backend whose streams carry no token IDs, prepare draws prompts from a fixed token ID pool, and run counts each streamed choice as one output token. |
 | `--workload` | path | | Workload file from prepare. run requires it. |
 | `--expected-model` | string | | Served model name the workload must contain. Applies to run. |
 | `--input-tokens` | integer | `8192` | Prompt tokens of each request. Applies to prepare. |

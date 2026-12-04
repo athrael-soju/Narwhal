@@ -161,6 +161,61 @@ def test_body_for_asks_for_exactly_the_output_length_as_a_stream():
     assert body["stream"] is True
 
 
+def test_body_for_a_backend_without_token_ids_leaves_out_the_token_id_fields():
+    body = load_trial.body_for(WORKLOAD, 0, token_ids=False)
+
+    assert "return_token_ids" not in body
+    assert "stream_interval" not in body
+    assert (body["min_tokens"], body["stream_options"]) == (2, {"include_usage": True})
+
+
+def test_body_for_has_no_field_the_simulated_tensorrt_llm_server_refuses():
+    from tools.measurement.simulated_engine import TrtllmWire
+
+    body = load_trial.body_for(WORKLOAD, 0, token_ids=False)
+
+    assert not set(TrtllmWire.REFUSED) & set(body)
+
+
+@pytest.mark.parametrize(
+    ("backend", "exact"), [("vllm", True), ("sglang", True), ("trtllm", False)]
+)
+def test_exact_token_ids_follows_the_backend_dialect(backend, exact):
+    assert load_trial.exact_token_ids(backend) is exact
+
+
+def test_exact_token_ids_refuses_a_backend_whose_output_it_cannot_count():
+    with pytest.raises(ValueError, match="cannot count output tokens"):
+        load_trial.exact_token_ids("llamacpp")
+
+
+def chunk(finish: str | None = None) -> dict:
+    """Stream event of one token without token IDs."""
+    return {"choices": [{"index": 0, "text": "t", "finish_reason": finish}]}
+
+
+@pytest.mark.parametrize(
+    ("events", "outcome", "tokens"),
+    [
+        ((chunk(), chunk("length"), usage(4, 2), "[DONE]"), "completed", 2),
+        ((chunk(), chunk(), chunk("length"), usage(4, 3), "[DONE]"), "invalid_stream", 3),
+        ((chunk(), chunk("length"), usage(4, 3), "[DONE]"), "invalid_stream", 2),
+    ],
+    ids=["counted", "too-long", "usage-mismatch"],
+)
+@pytest.mark.anyio
+async def test_request_one_counts_each_choice_as_a_token_without_token_ids(events, outcome, tokens):
+    body = load_trial.body_for(WORKLOAD, 0, token_ids=False)
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda request: httpx.Response(200, content=sse(*events)))
+    ) as client:
+        row = await load_trial.request_one(
+            client, BASE, body, "r-0", 0.0, 5, ticking(), token_ids=False
+        )
+
+    assert (row["outcome"], row["output_tokens"]) == (outcome, tokens)
+
+
 @pytest.mark.anyio
 async def test_request_one_times_a_completed_stream():
     row = await offer(
@@ -441,6 +496,41 @@ async def test_prepare_writes_a_workload_from_the_seed_tokens(
     workload = json.loads((args.out / "workload.json").read_text())
     assert (workload["model"], workload["kind"], workload["token_pool"]) == ("m0", kind, pool)
     assert (args.out / "seed-response.json").is_file()
+
+
+@pytest.mark.parametrize(
+    ("completion_tokens", "error"), [(32, None), (31, "32 output tokens")], ids=["ok", "short"]
+)
+@pytest.mark.anyio
+async def test_prepare_on_a_backend_without_token_ids_uses_the_fixed_pool(
+    tmp_path, completion_tokens, error
+):
+    seen = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/v1/models":
+            return httpx.Response(200, json={"data": [{"id": "m"}]})
+        seen.append(json.loads(request.content))
+        return httpx.Response(
+            200,
+            json={
+                "choices": [{"index": 0, "text": "words"}],
+                "usage": {"prompt_tokens": 20, "completion_tokens": completion_tokens},
+            },
+        )
+
+    args = settings(tmp_path, backend="trtllm")
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as client:
+        if error:
+            with pytest.raises(ValueError, match=error):
+                await load_trial.prepare(client, BASE, args)
+            return
+        await load_trial.prepare(client, BASE, args)
+
+    workload = json.loads((args.out / "workload.json").read_text())
+    assert "return_token_ids" not in seen[0]
+    assert workload["token_pool"] == list(load_trial.FIXED_POOL)
+    assert workload["token_pool_source"] == "fixed"
 
 
 @pytest.mark.parametrize(

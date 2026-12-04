@@ -15,6 +15,7 @@ from urllib.parse import urlsplit
 
 from narwhal.files import write_private
 
+from ....backends import DEFAULT_BACKEND
 from ....observability.stack.start.services import (
     DEFAULT_PROMETHEUS_LISTEN_ADDRESS,
     parse_prometheus_listener,
@@ -206,6 +207,8 @@ class TrialRun:
             str(client),
             "--timeout",
             f"{definition.timeout_s:g}",
+            "--backend",
+            str((fleet.get("engine") or {}).get("backend", DEFAULT_BACKEND)),
         ]
         prepared = _load_client(
             [
