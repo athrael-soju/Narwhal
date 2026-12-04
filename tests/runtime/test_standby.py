@@ -153,6 +153,19 @@ def handoff(primary, token) -> Callable[[httpx.Request], httpx.Response]:
 
 
 @pytest.fixture
+def earlier(token, earlier_signature) -> Callable[[dict], httpx.Response]:
+    """Handoff response of a primary of the earlier release: version 2 with no nonce field."""
+
+    def answer(doc: dict) -> httpx.Response:
+        doc = {key: value for key, value in doc.items() if key != "nonce"}
+        body = json.dumps(doc).encode()
+        signature = earlier_signature(doc, body, token)
+        return httpx.Response(200, content=body, headers={state.SIGNATURE_HEADER: signature})
+
+    return answer
+
+
+@pytest.fixture
 def lease(lease_path, wall) -> FileLease:
     """File lease of the standby, on a wall clock past the expiry of the primary's lease."""
     wall.now = time.time() + 10.0
@@ -220,19 +233,37 @@ async def test_a_standby_refuses_a_recorded_handoff_inside_the_age_window(
 
 @pytest.mark.anyio
 async def test_a_standby_takes_over_from_a_primary_of_the_earlier_release_and_warns(
-    standby, primary, lease, token, caplog, earlier_signature
+    standby, primary, lease, token, caplog, earlier
 ):
-    doc = state.answer(primary, None)
-    del doc["nonce"]
-    body = json.dumps(doc).encode()
-    answer = httpx.Response(
-        200, content=body, headers={state.SIGNATURE_HEADER: earlier_signature(doc, body, token)}
-    )
-
-    await shadow(standby, lease, Primary(READY, answer), token)
+    await shadow(standby, lease, Primary(READY, earlier(state.answer(primary, None))), token)
 
     assert (standby.standby, standby.served) == (False, 12)
     assert "the primary router-a:1 runs an earlier release" in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("change", "lease_age_s"),
+    [
+        pytest.param({"holder": "router-c:1"}, 0.0, id="another-holder"),
+        pytest.param({"epoch": 0}, 0.0, id="another-epoch"),
+        pytest.param({}, 10.0, id="expired-lease"),
+    ],
+)
+@pytest.mark.anyio
+async def test_a_standby_refuses_an_earlier_release_handoff_that_the_lease_record_does_not_match(
+    standby, primary, lease_path, lease, token, caplog, earlier, change, lease_age_s
+):
+    state.save(standby, state.snapshot(primary))
+    if lease_age_s:
+        past = time.time() - lease_age_s
+        FileLease(lease_path, "router-a:1", 5.0, wall_clock=lambda: past).claim()
+    primary.served = 5
+    recorded = earlier({**state.answer(primary, None), **change})
+
+    await shadow(standby, lease, Primary(READY, recorded), token)
+
+    assert (standby.standby, standby.failover_blocked, standby.served) == (False, "", 12)
+    assert "runs an earlier release" not in caplog.text
 
 
 @pytest.mark.anyio
