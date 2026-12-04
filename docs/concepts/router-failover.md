@@ -14,7 +14,7 @@ A lease record has three values:
 
 - **Holder**: The router ID followed by a random suffix that changes at every start of the router. `--router-id` sets the router ID.
 - **Epoch**: A counter incremented whenever a router claims an absent, expired or released lease. A renewal keeps the epoch, and so does a claim of an unexpired lease by its holder.
-- **Expiry**: The time at which the lease expires. Each successful claim or renewal extends the expiry by `--lease-ttl` seconds.
+- **Expiry**: The time at which the lease expires. Each successful claim or renewal sets the expiry `--lease-ttl` seconds ahead.
 
 A claim succeeds when the lease is absent, expired, released or already held by the claiming router. The primary renews the lease every `--lease-renew-interval` seconds and releases it on a graceful shutdown, so the standby can claim it without waiting for the expiry.
 
