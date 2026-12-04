@@ -623,8 +623,8 @@ def make_attestation(
     return payload
 
 
-def written_url(url: str) -> str:
-    """URL as urlsplit writes it, the form in which a launch plan stores a fleet file's URL."""
+def normalise_url(url: str) -> str:
+    """Normalised URL that a launch plan stores, or the original URL when it does not parse."""
     try:
         return urlsplit(url).geturl()
     except ValueError:
@@ -680,18 +680,18 @@ def signature_failures(cfg: FleetConfig, spec: EngineSpec, payload: Any, nonce: 
     failures = []
     if signature["nonce"] != nonce:
         failures.append("attestation is signed over another nonce than the router sent")
-    # A sidecar that a deployment starts signs the launch plan's form of each URL. A sidecar
-    # started by hand signs the fleet file's text.
+    # Deployment-managed sidecars sign normalised URLs. Manually started sidecars may sign the
+    # original URLs of the fleet file.
     if signature["attestation_url"] not in (
         spec.attestation_url,
-        written_url(spec.attestation_url),
+        normalise_url(spec.attestation_url),
     ):
         failures.append(
             f"attestation is signed for {signature['attestation_url']}, not for "
             f"{spec.attestation_url}"
         )
     engine_url = spec.url.rstrip("/")
-    if signature["engine_url"] not in (engine_url, written_url(spec.url).rstrip("/")):
+    if signature["engine_url"] not in (engine_url, normalise_url(spec.url).rstrip("/")):
         failures.append(
             f"attestation is signed for the engine at {signature['engine_url']}, not for "
             f"{engine_url}"
