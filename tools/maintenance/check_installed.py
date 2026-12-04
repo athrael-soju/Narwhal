@@ -265,6 +265,8 @@ def check_cli_failures() -> None:
         malformed.write_text("{")
         array = root / "array.json"
         array.write_text("[]")
+        key = root / "attestation.key"
+        key.write_text("ab" * 32 + "\n")
         cases: list[tuple[list[str], int, str, list[str]]] = []
         for name in ("narwhal-serve", "narwhal-check", "narwhal-profile"):
             extra = ["--port", "0"] if name == "narwhal-serve" else []
@@ -290,6 +292,10 @@ def check_cli_failures() -> None:
                         str(missing),
                         "--engine-base",
                         "http://127.0.0.1:1",
+                        "--key-file",
+                        str(key),
+                        "--attestation-url",
+                        "http://127.0.0.1:2/v1/attestation",
                     ],
                     2,
                     "",
