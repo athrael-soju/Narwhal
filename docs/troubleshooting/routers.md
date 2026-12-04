@@ -138,7 +138,7 @@ The standby attempts a takeover after `--standby-takeover-after` consecutive fai
     | --- | --- | --- |
     | `shadowing` | The standby still receives a valid handoff from the primary. | Check that the primary process stopped. |
     | `no fresh handoff` | The newest handoff that the standby accepted is older than `--standby-max-handoff-age`. With a witness or a Kubernetes Lease, the lease also expired less than that time ago. | Restart the standby with `--resume` as in [Recovering a router](../operate/routers.md). |
-    | `no fresh handoff: <problem>` | The standby refused every handoff of the primary because its contract version is incompatible. | Run both routers from the same release. |
+    | `no fresh handoff: <problem>` | The standby refused every handoff of the primary because it cannot read the handoff version. | Run both routers from the same release. |
     | `lease unavailable: <error>` | The lease store did not respond to the claim. | Repair the lease store as in [The lease store refuses or fails](#the-lease-store-refuses-or-fails). |
     | `no handoff after lease claim` | The standby claimed a lease file and has no handoff. | Restart the standby with `--resume`. |
     | `handoff epoch <epoch> cannot precede claimed epoch <epoch>` | Another router held the lease between the handoff and the claim. | Run `narwhal fleet status` and find the lease holder. |
@@ -149,7 +149,14 @@ The standby attempts a takeover after `--standby-takeover-after` consecutive fai
     | `lease expired while applying handoff` or `lease expired during identity validation` | The takeover took longer than the lease lifetime. | The standby releases the lease. Restart it as the standby, and read its log for the slow step. |
     | `standby polling stopped: <error>` | The standby loop stopped on an error. The log has the traceback after `standby polling stopped on an error`. | Restart the standby. |
 
-3. Search the log of the standby for `refused the primary's handoff`. The line `refused the primary's handoff: handoff signature does not match the control token` means that the two routers have different control tokens. Give both the same token and restart the standby.
+3. Search the log of the standby for `refused the primary's handoff` and `handoff request failed`, and find the rest of the line in this table.
+
+    | Line ends with | Cause | Action |
+    | --- | --- | --- |
+    | `handoff signature does not match the control token` | The two routers have different control tokens. | Give both the same token and restart the standby. |
+    | `handoff is not signed over the nonce of this request: a replay` | The handoff answers another request than the one the standby sent. Something between the routers replays recorded answers. | Find the process that answers in place of the primary at the URL of `--standby-of`. |
+    | `handoff version 2 from a primary that signs over a nonce: a replay, or X-Narwhal-Handoff-Nonce did not reach the primary` | A proxy between the routers drops the nonce header, or recorded answers are replayed. | Let the proxy pass `X-Narwhal-Handoff-Nonce`, or point `--standby-of` at the primary directly. |
+    | `HTTP 422` | A proxy between the routers changes `X-Narwhal-Handoff-Nonce`, so the primary refuses the request. | Let the proxy pass `X-Narwhal-Handoff-Nonce` unchanged, or point `--standby-of` at the primary directly. |
 
 A completed takeover logs `TAKEOVER: claimed epoch <epoch> after <count> failed probes; applied run <run> with <count> roles; <seconds>s since last good answer`. A takeover with no handoff, which a witness or a Kubernetes Lease allows, logs a line that starts with `COLD START`.
 

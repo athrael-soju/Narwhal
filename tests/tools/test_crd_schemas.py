@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 
 import pytest
 
@@ -177,3 +178,12 @@ def test_gateway_main_names_both_pinned_versions(gateway, argv, tmp_path, capsys
     out = capsys.readouterr().out
     assert gateway_crds.GATEWAY_API_VERSION in out
     assert gateway_crds.INFERENCE_EXTENSION_VERSION in out
+
+
+def test_every_downloaded_crd_bundle_has_a_sha256_pin():
+    pins = [(operator_schemas.URL, operator_schemas.SHA256), *gateway_crds.BUNDLES.values()]
+
+    assert len(pins) == 3
+    for url, digest in pins:
+        assert url.startswith("https://"), url
+        assert re.fullmatch(r"[0-9a-f]{64}", digest), url

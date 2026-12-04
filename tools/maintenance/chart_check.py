@@ -3,9 +3,10 @@
 `python tools/maintenance/chart_check.py --chart <chart> --schemas <directory> --out <directory>`
 writes the values of each release in `RELEASES` to `<out>/<release>.json`. For each one it runs
 `helm lint --strict`, renders the chart to `<out>/<release>.manifests.yaml`, and validates the
-manifests with kubeconform against the Kubernetes API schemas and the CRD schemas that
-`operator_schemas.py` and `gateway_crds.py` write. It exits 1 at the first command that fails,
-and when a rendered container reads the control token or the engine key into its environment.
+manifests with kubeconform against the Kubernetes API schemas of one pinned commit and the CRD
+schemas that `operator_schemas.py` and `gateway_crds.py` write. It exits 1 at the first command
+that fails, and when a rendered container reads the control token or the engine key into its
+environment.
 """
 
 from __future__ import annotations
@@ -36,6 +37,12 @@ NARWHAL_IMAGE = "registry.example/narwhal@sha256:" + "a" * 64
 PROMETHEUS_IMAGE = "registry.example/prometheus@sha256:" + "e" * 64
 GRAFANA_IMAGE = "registry.example/grafana@sha256:" + "f" * 64
 LLAMACPP_IMAGE = "registry.example/llama.cpp@sha256:" + "d" * 64
+# kubeconform's `default` location reads the master branch of yannh/kubernetes-json-schema.
+KUBERNETES_SCHEMAS = (
+    "https://raw.githubusercontent.com/yannh/kubernetes-json-schema/"
+    "e62c03bd5a52fd34ff6ac28d083e2a300e0ae7c1/"
+    "{{.NormalizedKubernetesVersion}}-standalone{{.StrictSuffix}}/{{.ResourceKind}}{{.KindSuffix}}.json"
+)
 GATEWAY = {"name": "inference", "namespace": "gateway"}
 GATEWAY_PEERS = [
     {
@@ -203,7 +210,7 @@ def check(
                 "-kubernetes-version",
                 kube_version,
                 "-schema-location",
-                "default",
+                KUBERNETES_SCHEMAS,
                 "-schema-location",
                 f"{schemas}/{{{{.Group}}}}/{{{{.ResourceKind}}}}_{{{{.ResourceAPIVersion}}}}.json",
                 str(manifests),
