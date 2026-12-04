@@ -30,7 +30,7 @@ A request to the router needs the router control token, the value of `NARWHAL_RO
 | --- | --- |
 | `GET /health` | The kubelet's readiness probe of each router pod and the start checks of `narwhal deploy` and the local fleet read it without a credential. It returns the router's status and engine counts. |
 | `GET /ready` | HAProxy's health checks and external load balancers read it without a credential to find the router that controls the fleet. It returns the router's readiness, the lease epoch and holder, and the reason the router is not accepting traffic. |
-| `GET /v1/models` | Clients of the serving endpoint call it with the completion routes, as part of the OpenAI API, without the control token. It returns only the served model. |
+| `GET /v1/models` | OpenAI API clients call it alongside the completion routes, without the control token. It returns only the served model. |
 
 This request drains the engine `e0`:
 

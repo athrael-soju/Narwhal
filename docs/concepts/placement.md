@@ -16,7 +16,7 @@ The prefill price of a request on an engine is the predicted time until that eng
 prefill price = resident prefill seconds + prefill seconds of the request + probation penalty
 ```
 
-The profile of the engine predicts the prefill seconds from the prompt length. When the engine caches a prefix of the prompt, the profile predicts the shorter time of a prefill that reuses the prefix. See [Prefix residency](prefix-residency.md) and [Profiles and cost models](profiles.md).
+The profile of the engine predicts the prefill time in seconds from the prompt length. When the engine caches a prefix of the prompt, the profile predicts the shorter time of a prefill that reuses the prefix. See [Prefix residency](prefix-residency.md) and [Profiles and cost models](profiles.md).
 
 A price meets the budget when it is at most `slo.ttft_s`. Among the engines that meet the budget, the scheduler picks the one with the fewest resident decode tokens, then the lowest price.
 

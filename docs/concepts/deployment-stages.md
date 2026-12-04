@@ -16,7 +16,7 @@ A fact is a named value whose change reruns stages. The `profile` stage of an SS
 | `binding` | Product | The attested binding digest of each engine, which an earlier stage returns. |
 | `engine_contract` | Product | The contract fields of each engine's attestation. |
 
-When `profile` passes, its entry in `run.json` has one digest for each of these facts, for each engine where the fact belongs to an engine. This excerpt shows a fleet with the engines `n1` and `n2`, with the digests cut short:
+When `profile` passes, its entry in `run.json` has one digest for each of these facts, for each engine where the fact belongs to an engine. This excerpt shows a fleet with the engines `n1` and `n2`, with the digests truncated:
 
 ```json
 "profile": {

@@ -8,7 +8,7 @@ Match the message printed by the local deployment command to the sections below.
 
 `run` reports a failure in one of two forms. A failure before the first stage prints `narwhal: deploy run: <message>`. A failure inside a stage prints `narwhal: deploy run: <stage> failed: <message>`, followed by `Recovery: repair the cause and run again; run resumes at that stage`. For the stages, see [Deployment stages](../reference/stages.md).
 
-Each stage writes its logs to `launch/stages/<stage>/attempt-<n>/` under the run of the fleet, such as `runs/dev/run-<id>`. `narwhal deploy status --target local` prints the attempt directory of each stage.
+Each stage writes its logs to `launch/stages/<stage>/attempt-<n>/` in the run directory of the fleet, such as `runs/dev/run-<id>`. `narwhal deploy status --target local` prints the attempt directory of each stage.
 
 | Message contains | Section |
 | --- | --- |

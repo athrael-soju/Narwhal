@@ -20,7 +20,7 @@ For how the router uses a profile, see [Profiles and cost models](../concepts/pr
 ## Prerequisites
 
 - A [router fleet file](../reference/configuration/router-fleet-file.md) that lists the engines. [Running a router with existing engines](../deploy/manual.md) shows how to write one.
-- For a sweep, all engines listed in the fleet file must be running and responding on their health routes, and the engines the sweep uses are idle. The sweep sends its own load to them.
+- For a sweep, all engines listed in the fleet file must be running and responding on their health routes, and the engines the sweep uses must be idle. The sweep sends its own load to them.
 - For a merge or a refit, the saved stores and sample sidecars. Neither contacts an engine.
 - For a copy, the store at `profiles.path` with its sample sidecar, and the new engine running with its attestation sidecar. The command does not contact the source engine.
 
@@ -36,7 +36,7 @@ narwhal-profile --fleet fleet.json
 
 For each engine, the command checks the health route, reads the engine's context limit and excludes measurement points that exceed it. It then measures the prefill time at each input length, the token interval at each decode input length and concurrency, and the prefill time of each cached prefix and uncached suffix length, and fits one profile.
 
-By default, profiles are written to the configured `profiles.path`, or to `runs/profiles.json` if no path is configured. The command writes the raw samples to a sidecar at the same path with the suffix `.samples.json`. It stops with an error when either file exists. Pass `--out` with a new path to write elsewhere, or `--overwrite` to replace both files.
+By default, profiles are written to the configured `profiles.path`, or to `runs/profiles.json` if no path is configured. The command writes the raw samples to a sample sidecar at the same path with the suffix `.samples.json`. It stops with an error when either file exists. Pass `--out` with a new path to write elsewhere, or `--overwrite` to replace both files.
 
 The command prints the fitted TTFT and TPOT coefficients and the decode fit error of each engine, and `wrote <count> profile(s) to <path>` at the end. It exits with status 1 when an engine fails its health check or when a fit is rejected. A decode fit is rejected when its error exceeds `profiles.max_decode_fit_mape` or `profiles.max_decode_cv_mape` of the fleet file. The command retries profiling up to twice when both decode fit errors are no greater than twice their respective limits and the sweep covers multiple request counts and KV token counts. The first measurement that satisfies both error limits is used. The sample sidecar records previous rejected measurements in `rejected_measurements`. Any other rejection fails immediately. The sidecar records the error of the failed engine beside its samples. After a rejected fit in a deployment, run `narwhal deploy run` again, which resumes at the `profile` stage; with `narwhal-profile`, pass `--overwrite`. A NarwhalFleet file sets both limits in [`spec.profiles`](../reference/configuration/measurement.md#specprofiles).
 

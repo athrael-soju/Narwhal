@@ -137,7 +137,7 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument(
         "--journal",
         default="",
-        help="request journal file. The router appends its rows "
+        help="request journal file. The router only appends to it "
         "(default: journal.jsonl beside the profiles file)",
     )
     ap.add_argument(
@@ -150,7 +150,8 @@ def build_parser() -> argparse.ArgumentParser:
         "--graceful-timeout",
         type=int,
         default=None,
-        help="whole seconds that in-flight requests get to finish at shutdown. Zero or greater "
+        help="whole seconds that the router waits at shutdown for in-flight requests to finish. "
+        "Zero or greater "
         "(default: the fleet file's graceful_timeout_s)",
     )
     ap.add_argument(

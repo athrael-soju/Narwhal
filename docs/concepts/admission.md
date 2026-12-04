@@ -23,14 +23,14 @@ A request passes these checks in order. Each one can end the request with the re
 
 Waiting and retrying are separate, and each has its own limit:
 
-- **Waiting** happens before an attempt runs. A request waits for an admission seat in the [admission queue](#admission-queue) and then for a prefill seat, both within `serving.queue_timeout_s`. A request that waits is not a failed attempt, and the wait spends no retry credit.
+- **Waiting** happens before an attempt runs. When `serving.queue_capacity` is above zero, a request waits for an admission seat in the [admission queue](#admission-queue) and then for a prefill seat. The two waits share one budget of `serving.queue_timeout_s`. A request that waits is not a failed attempt, and the wait spends no retry credit.
 - **Retrying** happens after an attempt that the router sent to an engine has failed. The [retry conditions](#retries) and the shared [retry budget](#retry-budget) decide whether another attempt runs.
 
 A rejection or a refusal from the checks above is final for the router. No attempt was dispatched, so the router does not retry, and the client decides whether to send the request again.
 
 ## In-flight limit
 
-The router admits at most a fixed number of requests at once. The limit is the `--max-concurrent` option of `narwhal-serve`, and `serving.max_connections` when the option is absent. Each admitted request holds one admission seat until it ends.
+The router admits at most a fixed number of requests at once. The limit is the `--max-concurrent` option of `narwhal-serve`, and `serving.max_connections` when the option is absent. Each admitted request holds one admission seat until the request ends.
 
 The ingress counts every completion request in the router, admitted or queued. It rejects a new request when that count has reached the limit plus `serving.queue_capacity`.
 

@@ -4,7 +4,7 @@ description: Control token, engine key and process check, secrets file, redactio
 
 # Security model
 
-Narwhal distinguishes between inference clients, operators and internal components when authenticating requests. Clients send completions and present no credential to the router. Operators and the routers of a pair present the control token. The router presents the engine key to the engines. For where each credential is set, see [Environment variables](../reference/configuration/environment.md), [SSH target](../reference/configuration/ssh.md) and [NarwhalFleet](../reference/configuration/narwhalfleet.md).
+The router does not authenticate inference clients. Operators and the routers of a pair present the control token. The router presents the engine key to the engines. For where each credential is set, see [Environment variables](../reference/configuration/environment.md), [SSH target](../reference/configuration/ssh.md) and [NarwhalFleet](../reference/configuration/narwhalfleet.md).
 
 | Credential | Presented by | Checked by | Authorizes |
 | --- | --- | --- | --- |
@@ -13,7 +13,7 @@ Narwhal distinguishes between inference clients, operators and internal componen
 | Engine key | The router, `narwhal-check` and `narwhal-profile` | Each engine | Requests to the engine's own HTTP API. |
 | Attestation key | Each attestation sidecar, to sign its attestations | The router, to verify them | Receiving the engine key and joining placement. |
 
-The control token and the engine key are the two credentials that callers present. The two values must differ, because every engine has the engine key: the router refuses to start when they are equal, `narwhal deploy` rejects equal values in the secrets file, and the NarwhalFleet schema rejects a `spec.controlTokenSecret` that points to the Secret and key of `spec.engines.apiKeySecret`.
+The control token and the engine key are the two credentials that callers present. The two values must differ, because every engine has the engine key: the router refuses to start when they are equal, `narwhal deploy` rejects equal values in the secrets file, and the NarwhalFleet schema rejects a `spec.controlTokenSecret` that names the same Secret and key as `spec.engines.apiKeySecret`.
 
 To report a vulnerability, open a [GitHub security advisory](https://github.com/athrael-soju/Narwhal/security/advisories/new).
 

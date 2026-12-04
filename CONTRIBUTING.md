@@ -126,7 +126,7 @@ Write a comment only for what the code cannot say: a constraint from outside Nar
 # coreutils timeout exits 124 when the limit expires and 137 after its KILL.
 ```
 
-`make docs-generate` builds the CLI reference pages from the `--help` text, so the help text is documentation:
+`make generate` builds the CLI reference pages from the `--help` text, so the help text is documentation:
 
 - A command description starts with a verb, and its first sentence has at most 25 words.
 - An option's help is a noun phrase that names the value, in lower case with no final period. A flag's help starts with a verb.

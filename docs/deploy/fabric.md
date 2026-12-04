@@ -4,7 +4,7 @@ description: Run transfer-measure, cache-groups and fabric alone against the run
 
 # Qualifying the transfer fabric
 
-After a network change, qualify the KV transfers between the engine hosts of an SSH fleet again, without a new deployment. Each direction counts on its own: a passing transfer from host A to host B establishes only that direction, and the transfer from B to A needs its own sample. One direction between two hosts is a directed edge.
+After a network change, qualify the KV transfers between the engine hosts of an SSH fleet again, without a new deployment. Each direction is qualified separately: a passing transfer from host A to host B establishes only that direction, and the transfer from B to A needs its own sample. One direction between two hosts is a directed edge.
 
 `narwhal deploy run` runs the same checks as its `transfer-measure`, `cache-groups`, `fabric-budget` and `fabric-edge` stages. For how the groups and budgets are derived, see [Fabric qualification](../concepts/fabric-qualification.md). For the complete option reference, see [`narwhal deploy`](../reference/cli/deploy.md).
 
@@ -36,7 +36,7 @@ Read the directory on the `discover` line, which has the form `<run directory>/s
 
 ### Choose the source of the cache geometry
 
-Each engine backend reports the size of a KV handoff in one of two ways. For the way of each backend, see [Engine backends](../reference/backends.md).
+Each engine backend reports the size of a KV handoff in one of two ways. For the method of each backend, see [Engine backends](../reference/backends.md).
 
 - **Captured cache layout**: The `cache-capture` stage writes `cache-layout.json` for each engine. The file of `engine-1` is `stages/cache-capture/engine-1/attempt-<n>/cache-layout.json` in the run directory. Skip the next step.
 - **Measured handoff**: `transfer-measure` writes `transfer.json` for each engine. Run the next step.
@@ -51,7 +51,7 @@ Each engine backend reports the size of a KV handoff in one of two ways. For the
 narwhal deploy transfer-measure --config <config directory> --out runs/handoffs
 ```
 
-For each engine, `transfer-measure` prints `transfer-measure <role>: <bytes> bytes per handoff to <peer>` and writes `<role>/transfer.json` with the two metric snapshots that it was computed from. It writes the summary to `transfer-measure.json`.
+For each engine, `transfer-measure` prints `transfer-measure <role>: <bytes> bytes per handoff to <peer>` and writes `<role>/transfer.json` with the two metric snapshots used to compute it. It writes the summary to `transfer-measure.json`.
 
 When no engine of the fleet measures its handoffs, the command stops with an error that points to `narwhal-engine capture-cache`. Use the captured cache layouts.
 

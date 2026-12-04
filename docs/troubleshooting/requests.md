@@ -4,7 +4,7 @@ description: Causes and recovery for completion requests that return HTTP 429, 5
 
 # Requests and latency
 
-Start with the HTTP status and `error.type` of the response, and keep its `x-request-id` header to find the request in the journal. For failures across the fleet, read the outcome counters and their reason labels.
+Start with the HTTP status and `error.type` of the response, and record its `x-request-id` header to find the request in the journal. For failures across the fleet, read the outcome counters and their reason labels.
 
 | Status | `error.type` | Section |
 | :---: | --- | --- |
@@ -20,7 +20,7 @@ For how the router admits, queues and retries a request, see [Admission and retr
 
 The router reports each outcome in three places:
 
-- **The response**: The HTTP status, with `error.type` and `error.message` in the body. Every response carries the request ID in the `x-request-id` header.
+- **The response**: The HTTP status, with `error.type` and `error.message` in the body. Every response carries the request ID in the `x-request-id` header, except the HTTP 500 of an unhandled error.
 - **The metrics**: One counter for each outcome, with the reason as a label. See [Traffic metrics](../reference/telemetry/traffic-metrics.md).
 - **The journal**: One row for each request, with the reason, the `admission_price` and the `attempt_failures` of the request. See [Request journal](../reference/files/journal.md).
 
@@ -32,7 +32,7 @@ The response is HTTP 429 with the error type `server_overloaded_error`, and `nar
 
 | `cause` | Message | Action |
 | --- | --- | --- |
-| `queue` | `cheapest placement prices TTFT at <seconds>s against the <seconds>s budget; retry as the priced queue drains` | Retry after the seconds in the `retry-after` header. |
+| `queue` | `cheapest placement prices TTFT at <seconds>s against the <seconds>s budget; retry as the priced queue drains` | Retry after the number of seconds in the `retry-after` header. |
 | `prompt` | `this prompt's own prefill prices TTFT at <seconds>s against the <seconds>s budget; no queue drains that, so shorten the prompt or raise the TTFT budget` | Shorten the prompt, or raise `slo.ttft_s`. A retry of the same prompt receives the same refusal. |
 | `slot_wait`, `kv_capacity` or `tpot` | `every live decode engine is at its measured decode concurrency or TPOT budget; retry as decode work drains` | Retry after one second. |
 | `aggregate_unpriced` | `every live engine is serving decode work; aggregate prefill pricing requires an engine with zero resident decode work; retry after decode work drains` | Retry after one second, and find why no prefill engine is live. |

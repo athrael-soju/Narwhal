@@ -12,7 +12,7 @@ A router pair shares one lease. The router that holds the lease is the primary a
 
 A lease record has three values:
 
-- **Holder**: The router ID followed by a random suffix that changes at every start of the router. `--router-id` sets the router ID.
+- **Holder**: The router ID followed by a random suffix generated at each start of the router. `--router-id` sets the router ID.
 - **Epoch**: A counter incremented whenever a router claims an absent, expired or released lease. A renewal keeps the epoch, and so does a claim of an unexpired lease by its holder.
 - **Expiry**: The time at which the lease expires. Each successful claim or renewal sets the expiry `--lease-ttl` seconds ahead.
 

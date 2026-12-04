@@ -15,7 +15,7 @@ Four stages check it in order:
 3. `fabric-budget` computes the bitrate that each group needs.
 4. `fabric-edge` measures each directed edge and compares the rate with the budgets.
 
-## One decision
+## Example verdict for one edge
 
 The verdict for one direction follows from three values: the size of one handoff, the bitrate that the workload needs and the bitrate that the sample measured. This example uses a handoff of 1 GB from the engines on `h1` and the starting workload from `narwhal deploy init`, with `handoffsPerS` 1, `burst` 1, `transferBudgetS` 1 and `headroom` 1.25:
 
@@ -24,13 +24,13 @@ rate          = max(1, 1 / 1) = 1 handoff per second
 required_gbps = 8 * 1e9 * 1 * 1.25 / 1e9 = 10 Gbit/s
 ```
 
-The edge `h1-to-h2` passes when its sample measures at least 10 Gbit/s. A sample of 9 Gbit/s fails `fabric-edge` for that edge, whatever the sample of `h2-to-h1` measured. The edge `h2-to-h1` has its own sample and is compared with the budget of the engines on `h2`, which differs when those engines belong to another cache-equivalence group.
+The edge `h1-to-h2` passes when its sample measures at least 10 Gbit/s. A sample of 9 Gbit/s fails `fabric-edge` for that edge, regardless of the sample of `h2-to-h1`. The edge `h2-to-h1` has its own sample and is compared with the budget of the engines on `h2`, which differs when those engines belong to another cache-equivalence group.
 
 The sections below explain each value: [Handoff size](#handoff-size), [KV budget](#kv-budget), [Directed edges and samples](#directed-edges-and-samples) and [Verdict](#verdict).
 
 ## Handoff size
 
-The budget starts from the bytes that one handoff moves. A backend supplies them in one of two ways. A backend that supplies neither, such as `llamacpp`, fails fabric qualification. For the way that each backend uses, see [Engine backends](../reference/backends.md).
+The budget starts from the payload of one handoff, in bytes. A backend supplies it in one of two ways. A backend that supplies neither, such as `llamacpp`, fails fabric qualification. For the way that each backend uses, see [Engine backends](../reference/backends.md).
 
 - **Cache layout**: `cache-capture` records the KV cache layout of the running engine: for each tensor-parallel rank and each layer, the page size in bytes, the tokens in a block and the extra blocks. The payload is an upper bound that counts every padded page of every rank.
 - **Transfer record**: `transfer-measure` sends handoffs of `spec.fabric.workload.promptTokens` tokens from the engine to an idle peer and reads the payload of one handoff from the engine's metrics. The peer is another engine with the same image, model configuration, accelerator, tensor-parallel size, GPU visibility, runtime and transport. The stage fails for an engine that has no such peer.

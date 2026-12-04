@@ -7,7 +7,7 @@ metadata:
     "app.kubernetes.io/name": "narwhal"
     "app.kubernetes.io/part-of": "narwhal"
   annotations:
-    "narwhal-inference.com/schema-sha256": "f0f5a9f31e355f2f739449b0d098393c21d0fca71743065258392477ff84d600"
+    "narwhal-inference.com/schema-sha256": "d9c0993c3556a66ef5a220bb4e8047115c44dbcf3a18b3859327fe5613aff402"
 spec:
   group: "narwhal-inference.com"
   names:
@@ -732,7 +732,7 @@ spec:
                   properties:
                     admission:
                       type: "string"
-                      description: "predictive refuses a request that would miss the TTFT target; open admits every one. Default \"predictive\""
+                      description: "predictive refuses a request that fails the projected TTFT or decode checks; open admits every one. Default \"predictive\""
                       maxLength: 32
                       enum:
                         - "predictive"
@@ -754,7 +754,7 @@ spec:
                       maximum: 2147483647
                     queueTimeoutS:
                       type: "string"
-                      description: "Seconds a request waits in the admission queue and for a prefill seat; positive with a queue. Default \"0.0\""
+                      description: "Seconds a request may wait in total in the admission queue and for a prefill seat; positive with a queue. Default \"0.0\""
                       maxLength: 16
                       pattern: "^(0|[1-9][0-9]{0,6})(\\.[0-9]{1,6})?$"
                     maxAttempts:
@@ -816,7 +816,7 @@ spec:
                   properties:
                     ejectAfter:
                       type: "integer"
-                      description: "Failed checks before an engine leaves placement. Default 3"
+                      description: "Consecutive failed request legs of one failure class that trigger its action: ejection, or a health or inference verification. Default 3"
                       minimum: 0
                       maximum: 2147483647
                     readmitEvery:
@@ -831,7 +831,7 @@ spec:
                       maximum: 2147483647
                     livenessMisses:
                       type: "integer"
-                      description: "Missed liveness checks before an engine leaves. Default 2"
+                      description: "Consecutive missed liveness checks that eject an engine. Default 2"
                       minimum: 0
                       maximum: 2147483647
                     engineRestartPolicy:

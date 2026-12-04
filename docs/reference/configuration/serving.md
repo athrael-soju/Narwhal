@@ -11,7 +11,7 @@ description: "Fields of spec.serving: admission, limits, queue, retries and time
 
 | NarwhalFleet field | Router fleet file key | Default | Values | Meaning |
 | --- | --- | --- | --- | --- |
-| `serving.admission` | `serving.admission` | `"predictive"` | `predictive` or `open` | `predictive` refuses a request that would miss the TTFT target; `open` admits every one. |
+| `serving.admission` | `serving.admission` | `"predictive"` | `predictive` or `open` | `predictive` refuses a request that fails the projected TTFT or decode checks; `open` admits every one. |
 | `serving.admissionMargin` | `serving.admission_margin` | `0.0` | 0 or greater | Fraction of the TTFT target added to the admission budget. |
 | `serving.maxConnections` | `serving.max_connections` | `768` | 1 or greater | Requests in flight at once, the in-flight limit. |
 | `serving.prefillOnDecode` | `serving.prefill_on_decode` | `false` | `true` or `false` | Let a prefill leg run on a decode engine inside its profiled envelope. |
@@ -23,7 +23,7 @@ description: "Fields of spec.serving: admission, limits, queue, retries and time
 | NarwhalFleet field | Router fleet file key | Default | Values | Meaning |
 | --- | --- | :---: | --- | --- |
 | `serving.queueCapacity` | `serving.queue_capacity` | `0` | 0 or greater | Requests that wait for a seat; 0 returns 429 at once. |
-| `serving.queueTimeoutS` | `serving.queue_timeout_s` | `0.0` | 0 or greater; greater than 0 with a queue | Seconds a request waits in the admission queue and for a prefill seat; positive with a queue. |
+| `serving.queueTimeoutS` | `serving.queue_timeout_s` | `0.0` | 0 or greater; greater than 0 with a queue | Seconds a request may wait in total in the admission queue and for a prefill seat; positive with a queue. |
 
 A positive `queue_capacity` requires a positive `queue_timeout_s`.
 

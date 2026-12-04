@@ -9,14 +9,14 @@ description: "Fields of spec.recovery and spec.recovery.health, with their route
 
 ## Recovery
 
-These settings act on an engine that fails: failed request legs and missed liveness sweeps eject it, and readmission checks bring it back. See [Failure classes](../../concepts/engine-health.md#failure-classes), [Liveness sweep](../../concepts/engine-health.md#liveness-sweep) and [Readmission](../../concepts/engine-health.md#readmission).
+These settings act on an engine that fails. Depending on their failure class, failed request legs eject the engine or start a verification. Missed liveness sweeps eject it, and readmission checks bring it back. See [Failure classes](../../concepts/engine-health.md#failure-classes), [Liveness sweep](../../concepts/engine-health.md#liveness-sweep) and [Readmission](../../concepts/engine-health.md#readmission).
 
 | NarwhalFleet field | Router fleet file key | Default | Values | Meaning |
 | --- | --- | --- | --- | --- |
-| `recovery.ejectAfter` | `recovery.eject_after` | `3` | 1 or greater | Failed checks before an engine leaves placement. |
+| `recovery.ejectAfter` | `recovery.eject_after` | `3` | 1 or greater | Consecutive failed request legs of one failure class that trigger its action: ejection, or a health or inference verification. |
 | `recovery.readmitEvery` | `recovery.readmit_every` | `10` | 1 or greater | Ticks between readmission checks. |
 | `recovery.livenessEvery` | `recovery.liveness_every` | `10` | 0 or greater | Monitor intervals between liveness checks. 0 stops the health probes that eject an engine, and a fleet with an engine contract still checks process identities every 10 monitor intervals. |
-| `recovery.livenessMisses` | `recovery.liveness_misses` | `2` | 1 or greater | Missed liveness checks before an engine leaves. |
+| `recovery.livenessMisses` | `recovery.liveness_misses` | `2` | 1 or greater | Consecutive missed liveness checks that eject an engine. |
 | `recovery.engineRestartPolicy` | `recovery.engine_restart_policy` | `"individual"` | `individual` or `whole_wave` | Restart engines one at a time, or as a whole wave. |
 | `recovery.failureQuarantineS` | `recovery.failure_quarantine_s` | `0.0` | 0 or greater | Seconds an engine that failed a request leg stays out of placement; 0 turns it off. |
 | `recovery.resume` | `recovery.resume` | `false` | `true` or `false` | Resume from the router's saved state on start. |

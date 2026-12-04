@@ -4,7 +4,7 @@ description: Install the narwhal-inference wheel from PyPI, check its commands a
 
 # Get started
 
-Install Narwhal in a Python virtual environment on Linux or WSL2. Then choose the quick start that matches where your compute is: one machine, hosts you reach over SSH or a Kubernetes cluster.
+Install Narwhal in a Python virtual environment. Then choose the quick start that matches where your compute is: one machine, hosts you reach over SSH or a Kubernetes cluster.
 
 ## Requirements
 

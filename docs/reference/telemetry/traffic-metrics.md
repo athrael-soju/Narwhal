@@ -9,7 +9,7 @@ These metrics count completion requests: each request that the router receives, 
 
 ## Request outcomes
 
-`narwhal_offered_total` counts every original request. The other counters tell the endings apart: completed, refused before dispatch, failed, expired or cancelled by the client.
+`narwhal_offered_total` counts every original request. The other counters split them by outcome: completed, refused before dispatch, failed, expired or cancelled by the client.
 
 | Metric | Type | Labels | Description |
 | --- | --- | --- | --- |
@@ -19,9 +19,9 @@ These metrics count completion requests: each request that the router receives, 
 | `narwhal_unsized_offered_total` | counter | | Original requests terminated before input sizing. |
 | `narwhal_expired_total` | counter | `reason` | Original requests terminated by their admission or total deadline, by reason. |
 | `narwhal_served_after_retry_total` | counter | | Requests completed by an attempt after the first. |
-| `narwhal_refused_total` | counter | `cause` | Requests predictive admission refused for a projected TTFT or decode SLO miss, by cause. |
+| `narwhal_refused_total` | counter | `cause` | Requests refused by a projected TTFT or decode check of predictive admission, by cause. |
 | `narwhal_rejected_total` | counter | `reason` | Requests refused with HTTP 429 for capacity or HTTP 503 for router readiness, by reason. |
-| `narwhal_standby_refusals_total` | counter | `reason` | Requests a standby refused while its primary controlled the fleet, for retry there. |
+| `narwhal_standby_refusals_total` | counter | `reason` | Requests a standby refused while its primary controlled the fleet, for retry on the primary, by reason. |
 | `narwhal_invalid_requests_total` | counter | | Client requests rejected as malformed or unsupported before dispatch. |
 | `narwhal_failed_total` | counter | `reason` | Requests that ended in an error, by reason. |
 | `narwhal_cancelled_total` | counter | | Requests abandoned by their client before completion. |
@@ -35,7 +35,7 @@ One request can take more than one prefill attempt. These metrics count the HTTP
 | `narwhal_prefill_attempts_total` | counter | | Prefill HTTP attempts including retries. |
 | `narwhal_decode_attempts_total` | counter | | Decode HTTP attempts including retries. |
 | `narwhal_retry_attempts_total` | counter | | Additional prefill attempts after an original attempt failed. |
-| `narwhal_retry_credits_spent_total` | counter | | Retry credits spent by retries that dispatched. |
+| `narwhal_retry_credits_spent_total` | counter | | Retry credits spent by dispatched retries. |
 | `narwhal_retry_denied_total` | counter | | Retries denied by the shared retry quota. |
 | `narwhal_decode_tokens_observed_total` | counter | | Exact decode tokens read across all attempts when supported. |
 | `narwhal_output_tokens_total` | counter | | Measured output tokens of completed requests. |

@@ -6,9 +6,9 @@ description: Run the preflight gates with narwhal-check, save and verify directe
 
 `narwhal-check` supports preflight checks, directed KV transfer evidence collection and first-token calibration. All three operations require a router fleet file and running engines:
 
-| Operation | Adds to `--fleet` | Result | Run it again when |
+| Operation | Options besides `--fleet` | Result | Run it again when |
 | --- | --- | --- | --- |
-| [Preflight](#run-preflight) | Nothing. Reads the profile store at `profiles.path` | One line for each check and the exit status | A router is about to start, or the fleet file, the profiles or an engine changed |
+| [Preflight](#run-preflight) | None. Reads the profile store at `profiles.path` | One line for each check and the exit status | A router is about to start, or the fleet file, the profiles or an engine changed |
 | [Directed KV evidence](#save-directed-kv-evidence) | `--evidence-out` with a new path. Needs `engine_contract` and the attestation sidecars | The evidence file | `--verify-evidence` reports a problem: the fleet file, the profile store, the engine contract, the eligible pairs, an engine process or its attestation changed |
 | [First-token calibration](#calibrate-the-first-token-deadline) | `--calibrate-first-token`, `--input-tokens`, `--observation-timeout-s` and `--calibration-out` with a new path | The calibration file with `candidate_deadline_s` | An engine process restarts or an engine joins. `--calibration-base` measures only the groups of those engines |
 
@@ -22,7 +22,7 @@ For the complete option and gate reference, see [`narwhal-check`](../reference/c
 - All engines listed in the fleet file must be running.
 - A profile store at `profiles.path`, from [Profiling engines](profiling.md).
 - For directed KV evidence, an `engine_contract` in the fleet file and an attestation sidecar for each engine.
-- Stop client traffic before running preflight or calibration. The gates and the calibration send their own requests and, where each engine stores its own role, switch engine roles. The command restores the roles when it ends.
+- Stop client traffic before running preflight or calibration. The gates and the calibration send their own requests and, on backends whose engines store their own role, switch engine roles. The command restores the roles when it ends.
 
 ## Run preflight
 
@@ -35,7 +35,7 @@ The command prints the fleet size, the model and the SLO targets, then one headi
 | Gate | Checks |
 | --- | --- |
 | `reach` | The health route of each engine returns HTTP 200. |
-| `calibration` | The first-token calibration file in `engine.first_token_calibration_path` applies to the configured fleet and the currently running engine processes. The gate warns when the fleet file sets no file. |
+| `calibration` | The first-token calibration file in `engine.first_token_calibration_path` applies to the configured fleet and the currently running engine processes. The gate warns when the fleet file sets no calibration file. |
 | `contract` | The version and the attestation of each engine match `engine_contract`. Without an `engine_contract`, the gate compares the engine versions only. |
 | `profile` | Each engine has a valid profile, measured on the currently running engine process. |
 | `model` | Each engine serves the model of the fleet file. |

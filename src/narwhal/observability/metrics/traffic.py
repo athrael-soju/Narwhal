@@ -119,7 +119,7 @@ def render_admission(state: dict) -> Iterator[Metric]:
         ("prefill_attempts", "Prefill HTTP attempts including retries"),
         ("decode_attempts", "Decode HTTP attempts including retries"),
         ("retry_attempts", "Additional prefill attempts after an original attempt failed"),
-        ("retry_credits_spent", "Retry credits spent by retries that dispatched"),
+        ("retry_credits_spent", "Retry credits spent by dispatched retries"),
         ("retry_denied", "Retries denied by the shared retry quota"),
         ("served_after_retry", "Requests completed by an attempt after the first"),
         ("decode_tokens_observed", "Exact decode tokens read across all attempts when supported"),
@@ -226,7 +226,7 @@ def render_refusals(state: dict) -> Iterator[Metric]:
     """Metric families for refused, rejected and invalid requests."""
     yield counter(
         "narwhal_refused_total",
-        "Requests predictive admission refused for a projected TTFT or decode SLO miss, by cause",
+        "Requests refused by a projected TTFT or decode check of predictive admission, by cause",
         _by_reason(state, "refused", "cause"),
     )
     yield counter(
@@ -236,7 +236,8 @@ def render_refusals(state: dict) -> Iterator[Metric]:
     )
     yield counter(
         "narwhal_standby_refusals_total",
-        "Requests a standby refused while its primary controlled the fleet, for retry there",
+        "Requests a standby refused while its primary controlled the fleet, for retry on the "
+        "primary, by reason",
         [
             ({"reason": reason}, count)
             for reason, count in (state.get("admission") or {}).get("standby_refusals", {}).items()

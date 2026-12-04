@@ -33,7 +33,7 @@ Router state and engine counts.
 
 | Field | Type | Description |
 | --- | --- | --- |
-| `status` | string | Router state, the first that applies: `ok` when the router is ready, `fenced` when its lease role is `fenced`, `maintenance` during a whole-wave drain, recovery or restart, `standby` for a standby, else `degraded`. |
+| `status` | string | Router state, in order of precedence: `ok` when the router is ready, `fenced` when its lease role is `fenced`, `maintenance` during a whole-wave drain, recovery or restart, `standby` for a standby, else `degraded`. |
 | `instances` | integer | Number of engines in the membership. |
 | `available_instances` | integer | Number of engines eligible for placement. |
 
@@ -71,7 +71,7 @@ The model served by the router.
 
 | Field | Type | Description |
 | --- | --- | --- |
-| `id` | string | Served model name, from `model` of the router fleet file. |
+| `id` | string | Served model name, from the `model` key of the router fleet file. |
 | `object` | string | Always `model`. |
 | `owned_by` | string | Always `narwhal`. |
 
