@@ -551,6 +551,13 @@ def _used_engines(
     return used
 
 
+class ProfileRejected(RuntimeError):
+    """A measured profile whose decode fit exceeds the validation limits."""
+
+
+REJECTED_REMEASUREMENTS = 2
+
+
 @dataclass
 class _Profiler:
     """State of one sweep and the steps that profile one engine."""
@@ -580,23 +587,40 @@ class _Profiler:
 
     async def profile_engine(self, spec: EngineSpec, lane: list[EngineSpec]) -> None:
         """Measure one engine and record its profile or its failure."""
-        max_model_len, engine_sweep, engine_evidence = await self._engine_sweep(spec)
-        colocation = self._colocation(spec)
-        try:
-            profile = await self._measure(
-                spec, lane, colocation, max_model_len, engine_sweep, engine_evidence
-            )
-        except (ValueError, RuntimeError, httpx.HTTPError) as exc:
-            await self._record_failure(spec, engine_evidence, colocation.load, exc)
-            if isinstance(exc, ValueError):
-                detail = str(exc)
-                if not detail.startswith(f"{spec.iid}:"):
-                    detail = f"{spec.iid}: {detail}"
-                raise RuntimeError(detail) from exc
-            raise
-        finally:
-            if self.pairing is not None:
-                self.pairing.unpair(spec.url)
+        rejected: list[str] = []
+        while True:
+            max_model_len, engine_sweep, engine_evidence = await self._engine_sweep(spec)
+            if rejected:
+                engine_evidence["rejected_measurements"] = list(rejected)
+            colocation = self._colocation(spec)
+            try:
+                profile = await self._measure(
+                    spec, lane, colocation, max_model_len, engine_sweep, engine_evidence
+                )
+            except ProfileRejected as exc:
+                if len(rejected) == REJECTED_REMEASUREMENTS:
+                    await self._record_failure(spec, engine_evidence, colocation.load, exc)
+                    raise
+                if colocation.load is not None and colocation.load.tasks:
+                    await cancel_tasks(colocation.load.tasks)
+                rejected.append(str(exc))
+                print(
+                    f"  {spec.iid}: {exc}; measuring again "
+                    f"({len(rejected)} of {REJECTED_REMEASUREMENTS})"
+                )
+                continue
+            except (ValueError, RuntimeError, httpx.HTTPError) as exc:
+                await self._record_failure(spec, engine_evidence, colocation.load, exc)
+                if isinstance(exc, ValueError):
+                    detail = str(exc)
+                    if not detail.startswith(f"{spec.iid}:"):
+                        detail = f"{spec.iid}: {detail}"
+                    raise RuntimeError(detail) from exc
+                raise
+            finally:
+                if self.pairing is not None:
+                    self.pairing.unpair(spec.url)
+            break
         self._record_profile(spec, profile, engine_evidence)
 
     async def _engine_sweep(self, spec: EngineSpec) -> tuple[int, Sweep, dict[str, object]]:
@@ -740,7 +764,7 @@ class _Profiler:
             max_cv_mape=cfg.profile_validation.max_decode_cv_mape,
         )
         if problems:
-            raise RuntimeError("profile rejected: " + "; ".join(problems))
+            raise ProfileRejected("profile rejected: " + "; ".join(problems))
         return profile
 
     async def _record_failure(

@@ -8,6 +8,7 @@ import httpx
 import pytest
 
 from narwhal.contracts import LIFECYCLE, MEMBERSHIP, versioned
+from narwhal.profiling.probe import fleet as fleet_probe
 from narwhal.profiling.probe.cli import main
 from narwhal.profiling.store import ProfileStore
 
@@ -124,7 +125,25 @@ def test_a_decode_fit_outside_the_fleet_limits_rejects_the_profile(sweep, timed_
     timed_engines["e0"].interval = lambda streams, resident: 0.01 * streams**3
 
     assert sweep() == 1
-    assert "profile rejected" in evidence(tmp_path)["e0"]["error"]
+    found = evidence(tmp_path)["e0"]
+    assert "profile rejected" in found["error"]
+    assert len(found["rejected_measurements"]) == fleet_probe.REJECTED_REMEASUREMENTS
+
+
+def test_an_engine_whose_decode_fit_is_rejected_is_measured_again(
+    sweep, tmp_path, monkeypatch, capsys
+):
+    answers = iter([["e0 decode_fit_mape 0.0600 exceeds the profile-validation limit 0.05"]])
+    monkeypatch.setattr(
+        fleet_probe, "decode_evidence_problems", lambda *args, **kwargs: next(answers, [])
+    )
+
+    assert sweep() == 0
+
+    assert ProfileStore(tmp_path / "profiles.json").get("e0") is not None
+    [rejected] = evidence(tmp_path)["e0"]["rejected_measurements"]
+    assert "decode_fit_mape 0.0600" in rejected
+    assert "measuring again (1 of 2)" in capsys.readouterr().out
 
 
 def test_a_context_limit_below_the_sweep_exits_with_status_2(sweep, timed_engines, capsys):
