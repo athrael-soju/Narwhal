@@ -726,13 +726,7 @@ python3 tools/maintenance/release.py check --release
 
 The check fails unless the package, citation, manifest and changelog versions agree.
 
-Release Please bumps the versions in the release PR but leaves `CHANGELOG.md` alone, so the release PR's `checks` job fails until the changelog has a section for the new version. On the release branch, run:
-
-```bash
-python3 tools/maintenance/release.py changelog
-```
-
-It moves the Unreleased changes into `## [X.Y.Z] - YYYY-MM-DD`, dated today, and updates the compare links at the end of the file. Push the commit to the release branch and copy the section into the release PR's description. The release workflow publishes the section as the GitHub release notes. Release Please rebuilds the release branch when `main` changes, which drops the commit, so run the command again after that.
+Release Please bumps the versions in the release PR but leaves `CHANGELOG.md` alone. After each update of the release PR, the release workflow's `release-pr` job runs `python3 tools/maintenance/release.py changelog` on the release branch and commits the result. The command moves the Unreleased changes into `## [X.Y.Z] - YYYY-MM-DD`, dated today, and updates the compare links at the end of the file. The release workflow publishes that section as the GitHub release notes. Before you merge the release PR, check that its `ci` run, which `release-pr-ci` dispatches and which does not report on the PR, passed `Validate the release PR metadata`. A release commit without the section publishes nothing: the `inspect` job refuses it.
 
 After the release PR merges, the release workflow builds, signs and checks the images, the chart and the release manifest. Then it publishes the reviewed wheel and source archive to GitHub and PyPI, so a failed image build leaves no published version. It publishes only from a public repository whose `NARWHAL_RELEASES_ENABLED` variable is `true`. The `pypi` job runs last, after `attach`, and the `pypi` environment requires a maintainer's approval. Approve it once the images, chart and manifest are public, since the CLI that PyPI ships pulls them. `pypi` uploads the files that `sign` attested, and trusted publishing adds PyPI's own attestation for each.
 
