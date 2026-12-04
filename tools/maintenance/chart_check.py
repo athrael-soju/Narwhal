@@ -3,8 +3,10 @@
 `python tools/maintenance/chart_check.py --chart <chart> --schemas <directory> --out <directory>`
 writes the values of each release in `RELEASES` to `<out>/<release>.json`. For each one it runs
 `helm lint --strict`, renders the chart to `<out>/<release>.manifests.yaml`, and validates the
-manifests with kubeconform against the Kubernetes API schemas and the CRD schemas that
-`operator_schemas.py` and `gateway_crds.py` write. It exits 1 at the first command that fails.
+manifests with kubeconform against the Kubernetes API schemas of one pinned commit and the CRD
+schemas that `operator_schemas.py` and `gateway_crds.py` write. It exits 1 at the first command
+that fails, and when a rendered container reads the control token or the engine key into its
+environment.
 """
 
 from __future__ import annotations
@@ -20,7 +22,13 @@ from pathlib import Path
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
+import yaml
+
+from narwhal.deployment.launch_engine.plan import API_KEY_ENV
 from narwhal.deployment.provision import direct_engine_set
+from narwhal.deployment.spec.fleet_resource.identity import GENERATED_SECRETS
+from narwhal.deployment.spec.role_env import ENGINE_KEY_COPY
+from narwhal.runtime.control_token import ROUTER_TOKEN_ENV
 from tools.maintenance.fake_cluster import FABRIC_IMAGE
 
 NAMESPACE = "example"
@@ -29,6 +37,12 @@ NARWHAL_IMAGE = "registry.example/narwhal@sha256:" + "a" * 64
 PROMETHEUS_IMAGE = "registry.example/prometheus@sha256:" + "e" * 64
 GRAFANA_IMAGE = "registry.example/grafana@sha256:" + "f" * 64
 LLAMACPP_IMAGE = "registry.example/llama.cpp@sha256:" + "d" * 64
+# kubeconform's `default` location reads the master branch of yannh/kubernetes-json-schema.
+KUBERNETES_SCHEMAS = (
+    "https://raw.githubusercontent.com/yannh/kubernetes-json-schema/"
+    "e62c03bd5a52fd34ff6ac28d083e2a300e0ae7c1/"
+    "{{.NormalizedKubernetesVersion}}-standalone{{.StrictSuffix}}/{{.ResourceKind}}{{.KindSuffix}}.json"
+)
 GATEWAY = {"name": "inference", "namespace": "gateway"}
 GATEWAY_PEERS = [
     {
@@ -128,6 +142,38 @@ RELEASES: dict[str, Callable[[], dict]] = {
 }
 
 
+CREDENTIAL_VARIABLES = (ROUTER_TOKEN_ENV, API_KEY_ENV, ENGINE_KEY_COPY)
+
+
+def _containers(document: object) -> list[dict]:
+    """Containers of every pod spec in a rendered document."""
+    found: list[dict] = []
+    if isinstance(document, dict):
+        for key, value in document.items():
+            if key in ("containers", "initContainers") and isinstance(value, list):
+                found += [item for item in value if isinstance(item, dict)]
+            else:
+                found += _containers(value)
+    elif isinstance(document, list):
+        for value in document:
+            found += _containers(value)
+    return found
+
+
+def credential_variables(manifests: str) -> list[str]:
+    """Container variables of rendered manifests that hold the control token or the engine key."""
+    found = []
+    for document in yaml.safe_load_all(manifests):
+        for container in _containers(document):
+            for item in container.get("env") or []:
+                reference = (item.get("valueFrom") or {}).get("secretKeyRef") or {}
+                if item.get("name") in CREDENTIAL_VARIABLES or reference.get("name") in {
+                    secret["name"] for secret in GENERATED_SECRETS
+                }:
+                    found.append(f"{container.get('name')}: {item.get('name')}")
+    return found
+
+
 def run(command: list[str]) -> str:
     """Return the output of `command`, or exit 1 with what it printed."""
     result = subprocess.run(command, capture_output=True, text=True, check=False)
@@ -151,6 +197,12 @@ def check(
         manifests.write_text(
             run([helm, "template", RELEASE, str(chart), "--kube-version", kube_version, *chosen])
         )
+        if held := credential_variables(manifests.read_text()):
+            sys.stderr.write(
+                f"{name}: these containers read a fleet credential into their environment, "
+                f"which the container runtime records: {', '.join(held)}\n"
+            )
+            raise SystemExit(1)
         run(
             [
                 kubeconform,
@@ -158,7 +210,7 @@ def check(
                 "-kubernetes-version",
                 kube_version,
                 "-schema-location",
-                "default",
+                KUBERNETES_SCHEMAS,
                 "-schema-location",
                 f"{schemas}/{{{{.Group}}}}/{{{{.ResourceKind}}}}_{{{{.ResourceAPIVersion}}}}.json",
                 str(manifests),

@@ -144,7 +144,7 @@ spec:
       key: <key>
 ```
 
-To rotate a value, name a new Secret. For what each credential protects, see [Security model](../concepts/security.md).
+To rotate a value, name a new Secret. The pods read each value from a file of its Secret, not from an environment variable. For what each credential protects and which pods receive it, see [Security model](../concepts/security.md#credentials-in-containers).
 
 ## Set the routers and HAProxy
 

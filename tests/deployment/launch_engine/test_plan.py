@@ -9,6 +9,7 @@ import stat
 
 import pytest
 
+from narwhal.deployment import credential_files
 from narwhal.deployment.launch_engine import plan as plan_module
 from narwhal.deployment.launch_engine.plan import (
     build,
@@ -19,6 +20,7 @@ from narwhal.deployment.launch_engine.plan import (
     load,
     model_file_changed,
     read_env,
+    serving_command,
 )
 from narwhal.files import digest
 
@@ -55,9 +57,47 @@ def test_prepare_writes_the_engine_environment_with_transfer_and_side_channel_va
     assert values["UCX_TCP_PORT_RANGE"] == "20000-20010"
     assert values["NIXL_HOST_IP"] == values["VLLM_NIXL_SIDE_CHANNEL_HOST"] == "10.0.0.11"
     assert values["VLLM_NIXL_SIDE_CHANNEL_PORT"] == "5600"
-    assert values["VLLM_API_KEY"] == "engine-key"
     assert values["PYTHONPATH"] == (hook_path or str(run / "hook"))
     assert "UCX_SHM_DEVICES" not in values
+
+
+def test_a_container_plan_keeps_the_api_key_in_a_private_file_outside_its_environment(prepared):
+    run = prepared(env_settings={"NARWHAL_ENGINE_API_KEY": "engine-key"})
+
+    assert "engine-key" not in (run / "container.env").read_text()
+    assert "engine-key" not in (run / "launch.json").read_text()
+    assert (run / "credentials/VLLM_API_KEY").read_text() == "engine-key"
+    assert stat.S_IMODE((run / "credentials").stat().st_mode) == 0o700
+    assert stat.S_IMODE((run / "credentials/VLLM_API_KEY").stat().st_mode) == 0o600
+
+
+def test_a_native_plan_keeps_the_api_key_in_its_process_environment(prepared):
+    run = prepared(backend="native", env_settings={"NARWHAL_ENGINE_API_KEY": "engine-key"})
+
+    assert read_env(run / "engine.env")["VLLM_API_KEY"] == "engine-key"
+    assert not (run / "credentials").exists()
+
+
+def test_the_serving_container_mounts_the_key_file_and_loads_it_before_the_engine(prepared):
+    run = prepared(env_settings={"NARWHAL_ENGINE_API_KEY": "engine-key"})
+    plan = load(run)
+
+    options, command = serving_command(run, plan)
+
+    assert options == [
+        "--mount",
+        f"type=bind,src={run / 'credentials'},dst=/narwhal-credentials,readonly",
+    ]
+    assert command == [*credential_files.PREFIX, "python3", *plan["args"]]
+    assert all("engine-key" not in part for part in [*options, *command, *plan["common"]])
+
+
+def test_the_serving_command_needs_the_credential_directory_of_a_fresh_plan(prepared):
+    run = prepared()
+    (run / "credentials").rmdir()
+
+    with pytest.raises(ValueError, match="prepare a fresh launch plan"):
+        serving_command(run, load(run))
 
 
 def test_a_native_plan_binds_the_engine_address_and_records_its_interpreter(prepared):
@@ -440,10 +480,17 @@ def test_cache_events_refuse_a_socket_path_beyond_the_socket_limit(prepared, kv_
         prepared(record_settings={"runtime.kv_events": None})
 
 
-def test_launch_headers_carry_the_engine_key_of_the_environment_file(prepared):
-    run = prepared(env_settings={"NARWHAL_ENGINE_API_KEY": "engine-key"})
+@pytest.mark.parametrize("backend", ["container", "native"])
+def test_launch_headers_carry_the_engine_key_of_the_launch(prepared, backend):
+    run = prepared(backend=backend, env_settings={"NARWHAL_ENGINE_API_KEY": "engine-key"})
 
     assert launch_headers(run, load(run)) == {"Authorization": "Bearer engine-key"}
+
+
+def test_launch_headers_of_a_container_without_a_key_file_are_none(prepared):
+    run = prepared()
+
+    assert launch_headers(run, load(run)) is None
 
 
 def test_credentials_hold_the_engine_key_and_the_router_token(prepared, monkeypatch):

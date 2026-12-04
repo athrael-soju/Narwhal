@@ -278,16 +278,6 @@ INSPECTION = Page(
             "GET",
             "/health",
             "Returns HTTP 200, or HTTP 503 from a router that lost its lease and is about to exit.",
-            "`instances` counts the engines in the membership and `available_instances` the "
-            "engines eligible for placement. `status` takes the first value that applies:\n\n"
-            + table(
-                ("`status`", "Router"),
-                ("`ok`", "Ready to serve."),
-                ("`fenced`", "Its lease is fenced."),
-                ("`maintenance`", "A whole-wave drain, recovery or restart blocks placement."),
-                ("`standby`", "Shadows the primary router."),
-                ("`degraded`", "Not ready for another reason."),
-            ),
         ),
         Route(
             "GET",
@@ -588,11 +578,15 @@ CONTROL = Page(
             "/narwhal/handoff",
             "Returns the live [state handoff](../files/router-state.md#state-handoff) of the "
             "router, signed in the `X-Narwhal-Handoff-Signature` header. A standby router reads "
-            "it to shadow the primary.",
+            "it to shadow the primary and sends a new nonce with each request, so that a recorded "
+            "answer cannot pass as a later one. The answer carries `Cache-Control: no-store`, "
+            "so that a cache between the routers does not serve an earlier answer. See "
+            "[Signature](../files/router-state.md#signature).",
             table(
                 CONTROL_STATUS,
                 ("The router controls the fleet", "200", ""),
                 UNAUTHENTICATED,
+                ("`X-Narwhal-Handoff-Nonce` is not 32 lowercase hexadecimal digits", "422", ""),
                 NOT_CONTROLLING,
             ),
             group="Router pair",

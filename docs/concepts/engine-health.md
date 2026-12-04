@@ -28,8 +28,8 @@ Each failed leg of a request counts against its engine in one failure class. The
 
 | Class | Failures | Action | New placements on the engine |
 | --- | --- | --- | --- |
-| `connection` | The connection was refused or timed out while connecting. | Eject | Stop until a readmission check passes. |
-| `timeout` | A call timed out. | [Health verification](#health-verification) | Continue when the engine responds on its health route. Stop when it does not, because the router ejects it. |
+| `connection` | The leg could not connect: the connection was refused or timed out, or the host did not resolve or was unreachable. | Eject | Stop until a readmission check passes. |
+| `timeout` | A leg timed out, or failed with an error of no other class, such as a read or protocol error. | [Health verification](#health-verification) | Continue when the engine responds on its health route. Stop when it does not, because the router ejects it. |
 | `overload` | The engine returned 408 or 429, or a decode leg returned no first token in time. | [Health verification](#health-verification) | The same as `timeout`. |
 | `inference_status` | The engine returned 401 or a 5xx status. | [Inference verification](#inference-verification) | Stop at once, on a hold, until the inference probe passes. A failed probe ejects the engine. |
 | `kv_handoff` | A prefill response held no handoff parameters. | [Inference verification](#inference-verification) | The same as `inference_status`. |

@@ -4,7 +4,13 @@ from __future__ import annotations
 
 import pytest
 
-from narwhal.runtime.state import SIGNATURE_HEADER, HandoffRefused, verified
+from narwhal.runtime.state import (
+    NONCE_HEADER,
+    SIGNATURE_HEADER,
+    HandoffRefused,
+    new_nonce,
+    verified,
+)
 
 from .conftest import MODEL, TOKEN, FakeLease, hold
 
@@ -128,15 +134,42 @@ async def test_state_reports_the_pools_and_the_request_counters(client):
     assert state["ha"]["role"] == "active"
 
 
-async def test_the_handoff_carries_a_signature_the_standby_verifies(client, router):
-    response = await client.get("/narwhal/handoff")
+async def test_the_handoff_is_signed_over_the_nonce_the_standby_sent(client, router):
+    nonce = new_nonce()
+    response = await client.get("/narwhal/handoff", headers={NONCE_HEADER: nonce})
 
     signature = response.headers[SIGNATURE_HEADER]
-    doc = verified(response.content, signature, TOKEN)
+    doc = verified(response.content, signature, TOKEN, nonce)
+    assert (doc["schema_version"], doc["nonce"]) == (3, nonce)
     assert doc["engines"] == ["d0", "p0"]
     assert doc["run"] == router.journal.run
-    with pytest.raises(HandoffRefused):
-        verified(response.content, signature, "cd" * 32)
+    with pytest.raises(HandoffRefused, match="signature"):
+        verified(response.content, signature, "cd" * 32, nonce)
+    with pytest.raises(HandoffRefused, match="replay"):
+        verified(response.content, signature, TOKEN, new_nonce())
+
+
+async def test_a_request_without_a_nonce_gets_the_version_a_standby_of_the_earlier_release_reads(
+    client, earlier_signature
+):
+    response = await client.get("/narwhal/handoff")
+
+    doc = response.json()
+    assert (doc["schema_version"], doc["nonce"]) == (2, None)
+    assert response.headers[SIGNATURE_HEADER] == earlier_signature(doc, response.content, TOKEN)
+
+
+@pytest.mark.parametrize("headers", [{NONCE_HEADER: "0f" * 16}, {}], ids=["nonce", "no-nonce"])
+async def test_the_handoff_answer_forbids_a_cache_to_store_it(client, headers):
+    response = await client.get("/narwhal/handoff", headers=headers)
+
+    assert response.headers["cache-control"] == "no-store"
+
+
+async def test_the_handoff_refuses_a_malformed_nonce(client):
+    response = await client.get("/narwhal/handoff", headers={NONCE_HEADER: "0F" * 16})
+
+    assert response.status_code == 422
 
 
 @pytest.mark.parametrize("path", FLEET_READS)

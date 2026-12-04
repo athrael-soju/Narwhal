@@ -117,10 +117,19 @@ def mount_claim(values: dict) -> None:
         (mount_claim, "scratch"),
         (lambda v: v["podTemplate"].update(serviceAccountName="default"), "ServiceAccount default"),
         (
-            lambda v: v["podTemplate"]["containers"][0]["env"][0]["valueFrom"][
-                "secretKeyRef"
-            ].update(name="other-key"),
+            lambda v: v["podTemplate"]["volumes"][-1]["projected"]["sources"][0]["secret"].update(
+                name="other-key"
+            ),
             "other-key",
+        ),
+        (
+            lambda v: v["podTemplate"]["containers"][0]["env"].append(
+                {
+                    "name": "VLLM_API_KEY",
+                    "valueFrom": {"secretKeyRef": {"name": "narwhal-engine-key", "key": "key"}},
+                }
+            ),
+            "reads VLLM_API_KEY from a Secret into its environment",
         ),
     ],
     ids=[
@@ -132,6 +141,7 @@ def mount_claim(values: dict) -> None:
         "other-claim",
         "account",
         "api-key",
+        "api-key-variable",
     ],
 )
 def test_engines_refuses_values_prepared_for_another_fleet(fleet, engine_values, change, cause):

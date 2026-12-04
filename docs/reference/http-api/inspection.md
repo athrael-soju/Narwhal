@@ -31,21 +31,11 @@ Returns HTTP 200, or HTTP 503 from a router that lost its lease and is about to 
 
 Router state and engine counts.
 
-| Field | Type |
-| --- | --- |
-| `status` | string |
-| `instances` | integer |
-| `available_instances` | integer |
-
-`instances` counts the engines in the membership and `available_instances` the engines eligible for placement. `status` takes the first value that applies:
-
-| `status` | Router |
-| --- | --- |
-| `ok` | Ready to serve. |
-| `fenced` | Its lease is fenced. |
-| `maintenance` | A whole-wave drain, recovery or restart blocks placement. |
-| `standby` | Shadows the primary router. |
-| `degraded` | Not ready for another reason. |
+| Field | Type | Description |
+| --- | --- | --- |
+| `status` | string | Router state, the first that applies: `ok` when the router is ready, `fenced` when its lease role is `fenced`, `maintenance` while a whole wave holds the fleet, `standby` for a standby, else `degraded`. |
+| `instances` | integer | Engines in the membership. |
+| `available_instances` | integer | Engines eligible for placement. |
 
 ## `GET /ready`
 
@@ -72,18 +62,18 @@ List of the models served by the router.
 
 | Field | Type | Description |
 | --- | --- | --- |
-| `object` | string | |
-| `data` | list of objects | The model served by the router. |
+| `object` | string | Always `list`. |
+| `data` | list of objects | The one model that the router serves. |
 
 #### `data[]`
 
 The model served by the router.
 
-| Field | Type |
-| --- | --- |
-| `id` | string |
-| `object` | string |
-| `owned_by` | string |
+| Field | Type | Description |
+| --- | --- | --- |
+| `id` | string | Served model name, `model` of the router fleet file. |
+| `object` | string | Always `model`. |
+| `owned_by` | string | Always `narwhal`. |
 
 ## `GET /metrics`
 

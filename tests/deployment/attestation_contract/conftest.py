@@ -20,7 +20,7 @@ IMAGE_ID = "sha256:" + "d" * 64
 STARTED = "2026-01-02T03:04:05.500000Z"
 # STARTED in seconds since the epoch.
 STARTED_S = 1767323045.5
-ENV = "VLLM_API_KEY=engine-key\nUCX_TLS=tcp\n"
+ENV = "UCX_TLS=tcp\n"
 POD_UID = "0f0e0d0c-0b0a-0908-0706-050403020100"
 CONFIG = {
     "architectures": ["TestForCausalLM"],
@@ -42,7 +42,7 @@ def one_trusted_certificate(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> 
 
 @pytest.fixture
 def launch(tmp_path: Path) -> Callable[..., Path]:
-    """Function that writes a checked launch directory of a container engine."""
+    """Function that writes a checked launch directory of a container engine with an API key."""
 
     def write(
         name: str = "run", checked: dict | None = None, env: str = ENV, **plan: object
@@ -53,6 +53,8 @@ def launch(tmp_path: Path) -> Callable[..., Path]:
         (model / "config.json").write_text(json.dumps(CONFIG))
         run.mkdir()
         (run / "container.env").write_text(env)
+        (run / "credentials").mkdir()
+        (run / "credentials/VLLM_API_KEY").write_text("engine-key")
         document = {
             "role": "engine-1",
             "image": "engine:1",

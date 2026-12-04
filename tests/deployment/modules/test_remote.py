@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import base64
 import gzip
+import shlex
 
 import pytest
 
-from narwhal.deployment import remote
+from narwhal.deployment import credential_files, remote
 from narwhal.deployment.remote import Container, Step
 from narwhal.deployment.spec.hosts import Host
 
@@ -64,14 +65,36 @@ def test_detached_refuses_a_name_outside_narwhal():
         remote.detached(Container(IMAGE, "narwhal"), "other", ["true"])
 
 
-def test_supervised_argv_labels_the_container_with_the_run():
-    argv = remote.supervised_argv(
-        Container(IMAGE, "narwhal"), "narwhal-engine-1", "run-7", ["serve"], "/home/u", "/e.env", 30
+def supervised(argv: list[str]) -> tuple[str, ...]:
+    """Supervised start of a router container whose credentials are in /home/u/creds."""
+    return remote.supervised_argv(
+        Container(IMAGE, "narwhal"),
+        "narwhal-router",
+        "run-7",
+        argv,
+        "/home/u",
+        "/e.env",
+        30,
+        "/home/u/creds",
     )
+
+
+def test_supervised_argv_labels_the_container_with_the_run():
+    argv = supervised(["serve"])
 
     assert argv[:2] == ("/bin/sh", "-c")
     assert "=run-7 --env-file /e.env" in argv[2]
-    assert "--stop-timeout 30 --name narwhal-engine-1" in argv[2]
+    assert "--stop-timeout 30 --name narwhal-router" in argv[2]
+
+
+def test_supervised_argv_mounts_the_credentials_read_only_and_loads_them_before_the_command():
+    script = supervised(["narwhal-serve", "--port", "8000"])[2]
+
+    run = shlex.split(script.rsplit("exec docker run ", 1)[1])
+    assert run[run.index("-v") + 1] == "/home/u/creds:/narwhal-credentials:ro"
+    assert run[run.index(IMAGE) + 1 :] == credential_files.command(
+        ["narwhal-serve", "--port", "8000"]
+    )
 
 
 def test_shell_script_loads_the_role_environment_in_the_image():

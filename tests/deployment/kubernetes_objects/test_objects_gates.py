@@ -7,9 +7,10 @@ import dataclasses
 
 import pytest
 
+from narwhal.deployment import credential_files as credential_files_module
 from narwhal.deployment.kubernetes import objects
 
-from .conftest import ENGINE_IMAGE, MODEL_VOLUME, UID
+from .conftest import ENGINE_IMAGE, MODEL_VOLUME, UID, credential_files, secret_variables
 
 
 def gate(kind: str = "preflight", **settings) -> objects.GateJob:
@@ -141,7 +142,7 @@ def test_job_mounts_its_keep_directory_and_each_state_path_as_it_writes_it(fleet
         "mountPath": "/narwhal-keep",
         "subPath": "deploy/r/keep",
     }
-    by_path = {mount["subPath"]: mount for mount in mounts[1:]}
+    by_path = {mount["subPath"]: mount for mount in mounts[1:] if "subPath" in mount}
     assert by_path["engines/e1"]["readOnly"] is True
     assert by_path["engines/e1"]["mountPath"] == "/narwhal-state/engines/e1"
     assert "readOnly" not in by_path["deploy/r/out"]
@@ -158,12 +159,31 @@ def test_job_mounts_its_keep_directory_and_each_state_path_as_it_writes_it(fleet
         ("model-fetch", {"NARWHAL_MODEL_TOKEN"}),
     ],
 )
-def test_job_gets_each_credential_its_gate_kind_reads(fleet, kind, names):
+def test_job_gets_each_credential_its_gate_kind_reads_as_a_file(fleet, kind, names):
     token = objects.ApiKey("NARWHAL_MODEL_TOKEN", "hub-token", "token")
 
     document = objects.job(dataclasses.replace(fleet, model_token=token), gate(kind))
 
-    assert set(variables(document)) - {"NARWHAL_GATE_KEEP"} == names
+    assert set(credential_files(pod(document))) == names
+    assert variables(document) == ["NARWHAL_GATE_KEEP"]
+    loaded = container(document)["command"][: len(credential_files_module.PREFIX)]
+    prefix = [part.replace("$", "$$") for part in credential_files_module.PREFIX]
+    assert (loaded == prefix) is bool(names)
+    assert (credential_files_module.mount() in container(document)["volumeMounts"]) is bool(names)
+
+
+@pytest.mark.parametrize("kind", objects.GATE_KINDS)
+def test_no_job_reads_a_credential_from_a_secret_into_its_environment(fleet, kind):
+    token = objects.ApiKey("NARWHAL_MODEL_TOKEN", "hub-token", "token")
+    node = "gpu-a" if kind in objects.NODE_KINDS else None
+    model = {"model_volume": MODEL_VOLUME, "model_writes": True}
+    settings = model if kind in objects.MODEL_WRITE_KINDS else {}
+
+    document = objects.job(
+        dataclasses.replace(fleet, model_token=token), gate(kind, node=node, **settings)
+    )
+
+    assert secret_variables(pod(document)) == []
 
 
 def test_job_escapes_kubelet_expansion_in_its_command_and_variables(fleet):

@@ -6,6 +6,7 @@ import json
 
 import pytest
 
+from narwhal.deployment.launch_engine import start as start_module
 from narwhal.deployment.launch_engine.plan import load
 from narwhal.deployment.launch_engine.start import (
     distinct_roles_and_ports,
@@ -61,6 +62,27 @@ def test_start_refuses_a_launch_directory_that_changed_or_started(checked_run, c
 
     with pytest.raises((ValueError, OSError), match=cause):
         start(run, load(run))
+
+
+def test_start_creates_a_container_whose_configuration_holds_no_api_key(prepared, monkeypatch):
+    run = prepared(env_settings={"NARWHAL_ENGINE_API_KEY": "engine-key"})
+    write_checked(run)
+    commands = []
+
+    def docker(command, run, log):
+        commands.append(command)
+        return {"create": CID, "inspect": "2026-01-02T03:04:05Z"}.get(command[0], "")
+
+    monkeypatch.setattr(start_module, "docker", docker)
+    start(run, load(run))
+
+    create = commands[0]
+    options = create[: create.index("--entrypoint")]
+    assert options[options.index("--env-file") + 1] == str(run / "container.env")
+    assert f"type=bind,src={run / 'credentials'},dst=/narwhal-credentials,readonly" in options
+    assert create[create.index("--entrypoint") + 1] == "/bin/sh"
+    assert not any("engine-key" in part for command in commands for part in command)
+    assert "engine-key" not in (run / "container.env").read_text()
 
 
 @pytest.mark.parametrize(
