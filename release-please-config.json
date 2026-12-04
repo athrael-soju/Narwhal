@@ -8,6 +8,7 @@
   "packages": {
     ".": {
       "release-type": "python",
+      "skip-changelog": true,
       "initial-version": "0.1.0",
       "extra-files": [
         {"type": "yaml", "path": "CITATION.cff", "jsonpath": "$.version"},
@@ -15,9 +16,9 @@
         {"type": "yaml", "path": "deploy/helm/narwhal/Chart.yaml", "jsonpath": "$.appVersion"}
       ],
       "changelog-sections": [
-        {"type": "feat", "section": "Added"},
-        {"type": "perf", "section": "Changed"},
-        {"type": "fix", "section": "Fixed"},
+        {"type": "feat", "section": "Features"},
+        {"type": "fix", "section": "Fixes"},
+        {"type": "perf", "section": "Performance"},
         {"type": "docs", "section": "Documentation"},
         {"type": "chore", "hidden": true},
         {"type": "ci", "hidden": true},

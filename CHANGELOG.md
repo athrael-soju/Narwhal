@@ -1,8 +1,10 @@
 # Changelog
 
-All notable changes to Narwhal are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and Narwhal follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+All notable changes to Narwhal are documented in this file. Releases after 0.52.0 use the [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) format. Narwhal follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.52.0] - 2026-12-04
+## [Unreleased]
+
+## [0.52.0](https://github.com/athrael-soju/Narwhal/compare/v0.50.0...v0.52.0) (2026-12-04)
 
 Security hardening, improved deployment reliability and router failover.
 
@@ -446,4 +448,4 @@ Narwhal's initial public release routes LLM inference across prefill and decode 
 
 See the configuration reference for defaults and the measurement guide for deployment requirements.
 
-[0.52.0]: https://github.com/athrael-soju/Narwhal/compare/v0.50.0...v0.52.0
+[Unreleased]: https://github.com/athrael-soju/Narwhal/compare/v0.52.0...HEAD
