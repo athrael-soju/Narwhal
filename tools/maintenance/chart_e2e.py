@@ -43,6 +43,7 @@ sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(1, str(ROOT))
 
 from narwhal.config.loading import load as load_fleet
+from narwhal.deployment import credential_files
 from narwhal.deployment.kubernetes import cli as kubernetes_cli
 from narwhal.deployment.kubernetes import objects
 from narwhal.deployment.kubernetes import placement as kubernetes_placement
@@ -2582,8 +2583,12 @@ def fleet_status(cluster: Cluster, fleet: Fleet, inside: str) -> dict:
         "-c",
         "router",
         "--",
-        *("python3", "-I", "-m", "narwhal.deployment.host_http", "fleet"),
-        *("--request", json.dumps(request), *urls),
+        *credential_files.command(
+            [
+                *("python3", "-I", "-m", "narwhal.deployment.host_http", "fleet"),
+                *("--request", json.dumps(request), *urls),
+            ]
+        ),
         check=False,
     )
     for line in output.splitlines():
