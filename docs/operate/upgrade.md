@@ -117,7 +117,7 @@ narwhal deploy status --target kubernetes
 
 ## Upgrade routers that run by hand
 
-A router of this release writes handoff version 3 and also reads version 2, the handoff version of the previous release, so it exchanges handoffs with a router of the previous release. The steps below upgrade the two routers of a pair one at a time, with one takeover in place of a stop of the fleet. A takeover from a router of the previous release is not yet qualified on a live fleet. Upgrade the standby first:
+A router of this release writes handoff version 3 and also reads version 2, the handoff version of the previous release, so it exchanges handoffs with a router of the previous release. To upgrade the two routers of a pair one at a time, upgrade the standby first:
 
 1. Stop the standby through its supervisor, install the new release on its host and start it again as the standby. Its `/ready` reports `shadowing`. While the primary writes version 2, the standby's log warns that the primary runs an earlier release.
 2. Stop the primary through its supervisor. The upgraded standby takes over as in [Follow a takeover](routers.md#follow-a-takeover).
