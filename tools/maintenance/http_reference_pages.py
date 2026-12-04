@@ -273,8 +273,7 @@ INSPECTION = Page(
             "GET",
             "/health",
             "Returns HTTP 200, or HTTP 503 from a router that lost its lease and is about to exit.",
-            "`instances` counts the engines in the membership and `available_instances` the "
-            "engines eligible for placement. `status` takes the first value that applies:\n\n"
+            "`status` takes the first value that applies:\n\n"
             + table(
                 ("`status`", "Router"),
                 ("`ok`", "Ready to serve."),
