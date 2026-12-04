@@ -117,13 +117,13 @@ narwhal deploy status --target kubernetes
 
 ## Upgrade routers that run by hand
 
-A router of this release writes handoff version 3 and also reads version 2, the handoff version of the previous release. The two routers of a pair can therefore be upgraded one at a time, with one takeover in place of a stop of the fleet. Upgrade the standby first:
+A router of this release writes handoff version 3 and also reads version 2, the handoff version of the previous release, so it exchanges handoffs with a router of the previous release. To upgrade the two routers of a pair one at a time, upgrade the standby first:
 
 1. Stop the standby through its supervisor, install the new release on its host and start it again as the standby. Its `/ready` reports `shadowing`. While the primary writes version 2, the standby's log warns that the primary runs an earlier release.
 2. Stop the primary through its supervisor. The upgraded standby takes over as in [Follow a takeover](routers.md#follow-a-takeover).
 3. Install the new release on the host of the former primary and start it as the standby of the new lease holder. Its `/ready` reports `shadowing`.
 
-Until step 3, the routers exchange handoff version 2, which carries no nonce. For the replay protection of each combination, see [Routers of two releases](../concepts/router-failover.md#routers-of-two-releases).
+Between steps 1 and 2, the routers exchange handoff version 2, which carries no nonce. For the replay protection of each combination, see [Routers of two releases](../concepts/router-failover.md#routers-of-two-releases).
 
 A standby that cannot read the handoff version of the lease holder refuses the handoff and reports `no fresh handoff: incompatible handoff version` on `/ready`, so it cannot take over. This happens when the two releases share no handoff version. Upgrade such a pair together:
 

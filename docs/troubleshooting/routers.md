@@ -149,13 +149,14 @@ The standby attempts a takeover after `--standby-takeover-after` consecutive fai
     | `lease expired while applying handoff` or `lease expired during identity validation` | The takeover took longer than the lease lifetime. | The standby releases the lease. Restart it as the standby, and read its log for the slow step. |
     | `standby polling stopped: <error>` | The standby loop stopped on an error. The log has the traceback after `standby polling stopped on an error`. | Restart the standby. |
 
-3. Search the log of the standby for `refused the primary's handoff` and find the rest of the line in this table.
+3. Search the log of the standby for `refused the primary's handoff` and `handoff request failed`, and find the rest of the line in this table.
 
     | Line ends with | Cause | Action |
     | --- | --- | --- |
     | `handoff signature does not match the control token` | The two routers have different control tokens. | Give both the same token and restart the standby. |
     | `handoff is not signed over the nonce of this request: a replay` | The handoff answers another request than the one the standby sent. Something between the routers replays recorded answers. | Find the process that answers in place of the primary at the URL of `--standby-of`. |
     | `handoff version 2 from a primary that signs over a nonce: a replay, or X-Narwhal-Handoff-Nonce did not reach the primary` | A proxy between the routers drops the nonce header, or recorded answers are replayed. | Let the proxy pass `X-Narwhal-Handoff-Nonce`, or point `--standby-of` at the primary directly. |
+    | `HTTP 422` | A proxy between the routers changes `X-Narwhal-Handoff-Nonce`, so the primary refuses the request. | Let the proxy pass `X-Narwhal-Handoff-Nonce` unchanged, or point `--standby-of` at the primary directly. |
 
 A completed takeover logs `TAKEOVER: claimed epoch <epoch> after <count> failed probes; applied run <run> with <count> roles; <seconds>s since last good answer`. A takeover with no handoff, which a witness or a Kubernetes Lease allows, logs a line that starts with `COLD START`.
 

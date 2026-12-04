@@ -157,6 +157,13 @@ async def test_a_request_without_a_nonce_gets_the_version_a_standby_of_the_earli
     assert response.headers[SIGNATURE_HEADER] == earlier_signature(doc, response.content, TOKEN)
 
 
+@pytest.mark.parametrize("headers", [{NONCE_HEADER: "0f" * 16}, {}], ids=["nonce", "no-nonce"])
+async def test_the_handoff_answer_forbids_a_cache_to_store_it(client, headers):
+    response = await client.get("/narwhal/handoff", headers=headers)
+
+    assert response.headers["cache-control"] == "no-store"
+
+
 async def test_the_handoff_refuses_a_malformed_nonce(client):
     response = await client.get("/narwhal/handoff", headers={NONCE_HEADER: "0F" * 16})
 
