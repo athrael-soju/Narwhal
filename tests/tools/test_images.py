@@ -1,0 +1,72 @@
+"""Tests for the build inputs that the image Dockerfiles pin and the context they exclude."""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[2]
+DOCKERFILES = ("Dockerfile", "deploy/vllm-gguf/Dockerfile")
+DIGEST = r"@sha256:[0-9a-f]{64}"
+
+
+def text(name: str) -> str:
+    """Text of a repository file that a source distribution does not hold."""
+    path = ROOT / name
+    if not path.exists():
+        pytest.skip(f"{name} is in the repository, not the source distribution")
+    return path.read_text()
+
+
+def instructions(dockerfile: str, name: str) -> list[str]:
+    """Arguments of each instruction of a name, with continuation lines joined."""
+    joined = dockerfile.replace("\\\n", " ")
+    return re.findall(rf"(?m)^{name}\s+(.+)$", joined)
+
+
+@pytest.mark.parametrize("name", DOCKERFILES)
+def test_every_base_image_is_pinned_by_digest(name):
+    bases = [line.split()[0] for line in instructions(text(name), "FROM")]
+
+    assert bases
+    for base in bases:
+        assert re.search(DIGEST + "$", base), base
+
+
+def test_every_stage_of_the_images_builds_from_one_base():
+    bases = {line.split()[0] for line in instructions(text("Dockerfile"), "FROM")}
+
+    assert len(bases) == 1
+
+
+@pytest.mark.parametrize("name", DOCKERFILES)
+def test_every_download_is_checked_against_a_sha256(name):
+    dockerfile = text(name)
+
+    for added in instructions(dockerfile, "ADD"):
+        if "https://" in added:
+            assert re.match(r"--checksum=sha256:[0-9a-f]{64}\s", added), added
+    for run in instructions(dockerfile, "RUN"):
+        if re.search(r"\b(curl|wget)\b", run):
+            assert "sha256sum" in run, run
+
+
+def test_the_build_context_excludes_private_and_local_files():
+    ignored = set(text(".dockerignore").split())
+
+    assert {
+        ".git",
+        ".venv",
+        ".env",
+        ".env.*",
+        "runs",
+        "local",
+        "AGENTS.md",
+        "**/engine.env",
+        "config/fleet.json",
+        "config/*.secrets",
+        "config/*-secrets.*",
+        "config/deployment.env",
+    } <= ignored
