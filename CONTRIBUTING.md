@@ -65,6 +65,7 @@ These targets run the checks:
 | `make generate`            | Regenerates the chart files, doc tables and reference layouts from their sources                                                              |
 | `make chart-check`         | Installs the pinned helm and kubeconform into `local/bin`, then lints, renders and validates the chart against pinned schemas for each release in `tools/maintenance/chart_check.py`, and fails when a rendered container reads the control token or the engine key into its environment |
 | `make chart-e2e`           | Installs the pinned kind and kubectl too, then runs the chart and the fleet controller on kind and fails over its router pair                   |
+| `make local-e2e`           | Runs a fleet with `narwhal deploy --target local` on CPUs, sends it a request and removes it                                                    |
 
 Stage new files with `git add` before running `make publication`.
 
@@ -158,6 +159,8 @@ Run `make chart-e2e` by hand after a change to any of these:
 - the router lease
 
 `make chart-e2e` needs Docker and about 3 GB of memory, so CI does not run it.
+
+`make local-e2e` runs `narwhal deploy --target local` on CPUs: `init` with the default llama.cpp template, `plan`, `run` and `status`, one request through the router, and `down --delete`. It downloads the llama.cpp build and a small model, and fails when a command fails, a live check does not hold or the request returns no token. CI runs it on a pull request that changes `src/narwhal/` outside `gateway/` and the vLLM, SGLang and TensorRT-LLM backends, `pyproject.toml`, `constraints-dev.txt`, the `Makefile` or the check itself.
 
 To measure the router's per-request bookkeeping cost, run `python tools/measurement/bookkeeping_bench.py`. It prints one JSON line per measurement with the median microseconds per call. `--calls` sets the calls per round (default 20000) and `--rounds` the rounds (default 7).
 

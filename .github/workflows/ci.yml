@@ -109,16 +109,54 @@ jobs:
             docker build --target "$target" --tag "narwhal-ci-$target" .
           done
 
+  local-e2e:
+    if: ${{ (github.event_name != 'pull_request' || (github.event.pull_request.user.login == 'dependabot[bot]' && github.event.action != 'edited') || (contains(github.event.pull_request.body, '- [x] Run CI') && (github.event.action != 'edited' || (github.event.changes.body != null && !contains(github.event.changes.body.from, '- [x] Run CI'))))) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Find whether the change reaches the local fleet
+        id: changes
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          if [ -z "$BASE" ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          reached=$(git diff --name-only "$BASE"...HEAD \
+            | grep -E '^(src/narwhal/|pyproject\.toml$|constraints-dev\.txt$|Makefile$|tools/maintenance/local_e2e\.py$)' \
+            | grep -v -E '^src/narwhal/(gateway|backends/(sglang|trtllm|vllm))/' || true)
+          if [ -n "$reached" ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        if: steps.changes.outputs.run == 'true'
+        with:
+          python-version: '3.12'
+          cache: pip
+      - if: steps.changes.outputs.run == 'true'
+        run: python tools/maintenance/install_pinned.py --project . --extras dev --editable
+      - if: steps.changes.outputs.run == 'true'
+        run: make local-e2e VENV_PYTHON=python
+
   gates:
     if: ${{ always() && (github.event_name != 'pull_request' || (github.event.pull_request.user.login == 'dependabot[bot]' && github.event.action != 'edited') || (contains(github.event.pull_request.body, '- [x] Run CI') && (github.event.action != 'edited' || (github.event.changes.body != null && !contains(github.event.changes.body.from, '- [x] Run CI'))))) }}
-    needs: [checks, unit, package, image]
+    needs: [checks, unit, package, image, local-e2e]
     runs-on: ubuntu-latest
     timeout-minutes: 1
     steps:
-      - name: Require source, version-matrix, package and image checks
+      - name: Require source, version-matrix, package, image and local end-to-end checks
         env:
           CHECKS_RESULT: ${{ needs.checks.result }}
           UNIT_RESULT: ${{ needs.unit.result }}
           PACKAGE_RESULT: ${{ needs.package.result }}
           IMAGE_RESULT: ${{ needs.image.result }}
-        run: test "$CHECKS_RESULT" = success && test "$UNIT_RESULT" = success && test "$PACKAGE_RESULT" = success && test "$IMAGE_RESULT" = success
+          LOCAL_E2E_RESULT: ${{ needs.local-e2e.result }}
+        run: test "$CHECKS_RESULT" = success && test "$UNIT_RESULT" = success && test "$PACKAGE_RESULT" = success && test "$IMAGE_RESULT" = success && test "$LOCAL_E2E_RESULT" = success
