@@ -178,7 +178,7 @@ def supervised_argv(
 
     The container reads its environment from the environment file and loads the files of the
     credential directory, mounted read-only, into the environment of its command. The command
-    exits 1 when the directory lacks the file of one of the named credentials.
+    exits 1 unless each named credential has a non-empty file in the directory.
     """
     from .pipeline.supervision import RUN_LABEL
 

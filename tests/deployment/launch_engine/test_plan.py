@@ -92,6 +92,14 @@ def test_the_serving_container_mounts_the_key_file_and_loads_it_before_the_engin
     assert all("engine-key" not in part for part in [*options, *command, *plan["common"]])
 
 
+def test_the_serving_command_of_a_keyed_engine_needs_its_key_file(prepared):
+    run = prepared(env_settings={"NARWHAL_ENGINE_API_KEY": "engine-key"})
+    (run / "credentials/VLLM_API_KEY").unlink()
+
+    with pytest.raises(ValueError, match="VLLM_API_KEY is missing; prepare a fresh launch plan"):
+        serving_command(run, load(run))
+
+
 def test_the_serving_command_of_an_engine_without_a_key_requires_no_credential_file(prepared):
     run = prepared()
     plan = load(run)

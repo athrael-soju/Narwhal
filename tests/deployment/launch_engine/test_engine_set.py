@@ -142,6 +142,14 @@ def test_a_keyed_engine_loads_its_key_file_into_the_engine_environment(engine_ru
         check=True,
     )
     assert loaded.stdout == "engine-key-value\n"
+    (keys / "VLLM_API_KEY").write_text("")
+    empty = subprocess.run(
+        [*argv[:3], str(keys), argv[4], sys.executable, "-c", "print('started')"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert (empty.returncode, empty.stdout) == (1, "")
     assert credential_files.mount("engine-credentials") in engine["volumeMounts"]
     assert all("valueFrom" not in item or "fieldRef" in item["valueFrom"] for item in engine["env"])
 

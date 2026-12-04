@@ -6,7 +6,7 @@ All notable changes to Narwhal are documented in this file. Releases after 0.52.
 
 ### Security
 
-- A container exits with status 1 when the file of a credential it needs is missing or empty. Before, it started without the credential.
+- A container exits with status 1 when the file of a credential it needs is missing or empty. Before, a container on an SSH host started without the credential, and a pod started with a Secret value that was empty.
 
 ## [0.53.0] - 2026-12-04
 
