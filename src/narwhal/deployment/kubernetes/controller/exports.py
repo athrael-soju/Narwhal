@@ -190,7 +190,20 @@ class Exports:
                 user=self.controller.settings.user,
                 group=self.controller.settings.group,
             )
-        except (ValueError, OSError, subprocess.SubprocessError) as exc:
+        except subprocess.SubprocessError as exc:
+            error = getattr(exc, "stderr", None) or b""
+            detail = error.decode(errors="replace").strip().splitlines()[-1:] or [
+                type(exc).__name__
+            ]
+            self.controller.answer(
+                fleet,
+                {
+                    "nonce": request.nonce,
+                    "error": f"the export was not rendered: {detail[0]}"[:1024],
+                },
+            )
+            return True
+        except (ValueError, OSError) as exc:
             self.controller.answer(
                 fleet,
                 {"nonce": request.nonce, "error": passes.message(str(exc))[:1024]},

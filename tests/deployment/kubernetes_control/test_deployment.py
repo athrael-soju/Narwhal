@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import io
 import json
 import os
 import subprocess
 import sys
+import tarfile
 from types import SimpleNamespace
 
 import pytest
@@ -21,6 +23,7 @@ from narwhal.deployment.kubernetes.target.deployment import (
 )
 from narwhal.deployment.pipeline import run_record
 from narwhal.deployment.pipeline.deploy_graph import ENGINE
+from narwhal.deployment.pipeline.runner.contract import Interrupted
 from narwhal.deployment.pipeline.stages import StageTimeout
 from narwhal.deployment.provision import reuse
 from narwhal.runtime.kubernetes_api import (
@@ -29,10 +32,11 @@ from narwhal.runtime.kubernetes_api import (
     POD,
     STATEFUL_SET,
     Conflict,
+    KubernetesError,
     OutcomeUnknown,
 )
 
-from .conftest import FLEET_UID, OWNER, add_stage
+from .conftest import FLEET_UID, OWNER, add_stage, gate_log
 
 COMPONENT = "app.kubernetes.io/component"
 UNKNOWN = OutcomeUnknown(0, "Timeout", "no answer")
@@ -250,56 +254,92 @@ def test_plan_keys_the_recorded_credentials_without_a_key_check(accessed, api, s
     assert api.writes == []
 
 
-def test_place_reused_copies_the_host_files_through_chunked_jobs(deployment, monkeypatch, tmp_path):
-    monkeypatch.setattr(kubernetes_target, "REUSED_CHUNK", 64)
-    runs: list[tuple[str, bytes, dict]] = []
-    monkeypatch.setattr(
-        deployment.gates,
-        "narwhal_gate",
-        lambda context, kind, script, returns, files, **options: runs.append(
-            (script, files["chunk"], options)
-        ),
+def reused_context(tmp_path):
+    """Context of a reused attempt."""
+    directory = tmp_path / "run/stages/profile/attempt-2"
+    directory.mkdir(parents=True)
+    return SimpleNamespace(
+        run_id="r" * 32,
+        stage="profile",
+        instance="",
+        attempt=2,
+        directory=directory,
+        run_directory=tmp_path / "run",
     )
-    monkeypatch.setattr(deployment, "state_dir", lambda context: "/narwhal-state/deploy/r/s")
+
+
+def test_place_reused_copies_the_host_files_through_jobs_it_removes(
+    deployment, api, monkeypatch, tmp_path
+):
+    monkeypatch.setattr(kubernetes_target, "REUSED_CHUNK", 64)
+    ran: list[dict] = []
+    api.run_job = lambda job: (ran.append(job), ("Complete", gate_log({})))[1]
+    context = reused_context(tmp_path)
     files = [
         reuse.Evidence("host/profiles.json", os.urandom(300), 0o600),
         reuse.Evidence("logs/skipped.log", b"x", 0o600),
     ]
 
-    deployment.place_reused(object(), files)
+    deployment.place_reused(context, files)
 
-    archive = tmp_path / "reused.tar.gz"
-    archive.write_bytes(b"".join(chunk for _, chunk, _ in runs))
+    work = "/narwhal-state/deploy/" + "r" * 32 + "/stages/profile/attempt-2"
+    scripts = [job["spec"]["template"]["spec"]["containers"][0]["command"][-1] for job in ran]
+    assert len(ran) > 1
+    assert len({job["metadata"]["name"] for job in ran}) == len(ran)
+    assert f"cp /tmp/narwhal-in/chunk {work}/.reused/000000" in scripts[0]
+    assert "tarfile" in scripts[-1]
+    assert "tarfile" not in scripts[0]
+    assert all(
+        job["spec"]["template"]["spec"]["volumes"][0]["persistentVolumeClaim"] for job in ran
+    )
+    assert [item["metadata"]["name"] for item in api.list(JOB).items] == []
+    assert list(context.directory.iterdir()) == []
+
+
+def test_the_reused_archive_unpacks_to_the_files_it_was_packed_from(tmp_path):
+    packed = tmp_path / "reused.tar.gz"
+    with tarfile.open(packed, "w:gz") as archive:
+        member = tarfile.TarInfo("profiles.json")
+        member.size, member.mode = 3, 0o600
+        archive.addfile(member, io.BytesIO(b"abc"))
+
     subprocess.run(
-        [
-            sys.executable,
-            "-I",
-            "-c",
-            kubernetes_target._UNPACK,
-            str(archive),
-            str(tmp_path / "out"),
-        ],
+        [sys.executable, "-I", "-c", kubernetes_target._UNPACK, str(packed), str(tmp_path / "out")],
         check=True,
     )
-    assert len(runs) > 1
-    assert "rm -f -- /narwhal-state/deploy/r/s/.reused.tar.gz" in runs[0][0]
-    assert "tarfile" in runs[-1][0]
-    assert "tarfile" not in runs[0][0]
-    assert all(options["state"] == {"deploy/r/s": True} for _, _, options in runs)
-    assert (tmp_path / "out/profiles.json").read_bytes() == files[0].data
-    assert [path.name for path in (tmp_path / "out").iterdir()] == ["profiles.json"]
+
+    assert (tmp_path / "out/profiles.json").read_bytes() == b"abc"
 
 
-def test_place_reused_runs_no_job_without_host_files(deployment, monkeypatch):
-    monkeypatch.setattr(deployment.gates, "narwhal_gate", lambda *args, **options: 1 / 0)
+def test_place_reused_runs_a_job_again_after_an_interruption(
+    deployment, api, monkeypatch, tmp_path
+):
+    answers = iter([Interrupted("the pod was evicted"), None])
 
+    def finish(context, gate, name):
+        answer = next(answers)
+        if answer is not None:
+            raise answer
+
+    monkeypatch.setattr(deployment.gates, "finish_gate", finish)
+    api.run_job = lambda job: ("Complete", gate_log({}))
+
+    deployment.place_reused(reused_context(tmp_path), [reuse.Evidence("host/a.json", b"{}", 0o600)])
+
+    assert next(answers, "used") == "used"
+    assert [item["metadata"]["name"] for item in api.list(JOB).items] == []
+
+
+def test_place_reused_runs_no_job_without_host_files(deployment, api):
     deployment.place_reused(object(), [reuse.Evidence("logs/a.log", b"x", 0o600)])
 
+    assert [item["metadata"]["name"] for item in api.list(JOB).items] == []
 
-def test_prune_work_trees_starts_a_job_that_deletes_each_tree(deployment, api):
-    started = deployment.prune_work_trees(deployment.cluster(None), ["ab" * 16, "../etc"])
 
-    [name] = started
+def test_prune_work_tree_starts_a_job_that_empties_the_tree(deployment, api):
+    assert deployment.prune_work_tree(deployment.cluster(None), "ab" * 16) is True
+
+    [name] = [item["metadata"]["name"] for item in api.list(JOB).items]
     job = api.get(JOB, name)
     container = job["spec"]["template"]["spec"]["containers"][0]
     tree = "deploy/" + "ab" * 16
@@ -308,6 +348,13 @@ def test_prune_work_trees_starts_a_job_that_deletes_each_tree(deployment, api):
     mounts = {mount["mountPath"]: mount for mount in container["volumeMounts"]}
     assert mounts[f"/narwhal-state/{tree}"]["subPath"] == tree
     assert "subPath" not in mounts["/narwhal-keep"]
+
+
+def test_prune_work_tree_reports_a_job_it_could_not_start(deployment, api):
+    api.fail("apply", "Job", KubernetesError(500, "InternalError", "down"))
+
+    assert deployment.prune_work_tree(deployment.cluster(None), "ab" * 16) is False
+    assert deployment.prune_work_tree(deployment.cluster(None), "../etc") is True
 
 
 def test_redacted_keeps_configmap_content_by_digest():

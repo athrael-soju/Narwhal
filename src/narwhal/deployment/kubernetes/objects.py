@@ -685,10 +685,10 @@ def job(fleet: Fleet, gate: GateJob) -> dict[str, Any]:
     elif model:
         mounts.append({"name": MODEL_VOLUME, "mountPath": MODEL_MOUNT, "readOnly": True})
     container["volumeMounts"] = mounts
-    volumes: list[dict[str, Any]] = [
-        {"name": STATE_VOLUME, "persistentVolumeClaim": {"claimName": fleet.state_claim}},
-        *with_credentials(container, keys),
-    ]
+    volumes: list[dict[str, Any]] = list(with_credentials(container, keys))
+    if gate.keep or gate.state:
+        claim = {"claimName": fleet.state_claim}
+        volumes.insert(0, {"name": STATE_VOLUME, "persistentVolumeClaim": claim})
     if not gate.keep:
         volumes.append({"name": KEEP_VOLUME, "emptyDir": {"sizeLimit": TMP_LIMIT}})
     if gate.inputs:

@@ -712,24 +712,11 @@ def refused(release: str, namespace: str = "example") -> dict[str, Case]:
     runs = f"runs/{namespace}/{OWNER.uid}"
     sender = controller(namespace, release)
     cases["a gate Job that mounts the state claim's root"] = Case(root, SUBPATH, sender)
-    cases["an export Job that mounts a run's salt"] = Case(
+    cases["an export Job that mounts a run's record"] = Case(
         _export(
             namespace,
-            lambda mounts: mounts.append(_state_mount(f"{runs}/run.salt", read_only=True)),
+            lambda mounts: mounts.append(_state_mount(f"{runs}/run.json", read_only=True)),
         ),
-        SUBPATH,
-        sender,
-    )
-    cases["an export Job that mounts a run's credential HMACs"] = Case(
-        _export(
-            namespace,
-            lambda mounts: mounts.append(_state_mount(f"{runs}/credential.json", read_only=True)),
-        ),
-        SUBPATH,
-        sender,
-    )
-    cases["an export Job that writes the run record"] = Case(
-        _export(namespace, lambda mounts: mounts.append(_state_mount(f"{runs}/run.json"))),
         SUBPATH,
         sender,
     )

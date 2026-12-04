@@ -149,6 +149,29 @@ def test_job_mounts_its_keep_directory_and_each_state_path_as_it_writes_it(fleet
     assert pod(document)["volumes"][0]["persistentVolumeClaim"] == {"claimName": "narwhal-state"}
 
 
+def test_a_job_without_a_keep_directory_keeps_its_output_in_the_pod(fleet):
+    kept = objects.GateJob("key-check-0", "key-check", ["true"], 600, "")
+
+    document = objects.job(fleet, kept)
+
+    assert container(document)["volumeMounts"][0] == {
+        "name": "narwhal-keep",
+        "mountPath": "/narwhal-keep",
+    }
+    volumes = {volume["name"]: volume for volume in pod(document)["volumes"]}
+    assert volumes["narwhal-keep"] == {"emptyDir": {"sizeLimit": "64Mi"}, "name": "narwhal-keep"}
+    assert "narwhal-state" not in volumes
+
+
+def test_a_job_that_only_mounts_state_paths_still_mounts_the_claim(fleet):
+    document = objects.job(
+        fleet, objects.GateJob("state-0", "state", ["true"], 600, "", state={"deploy/r": True})
+    )
+
+    volumes = {volume["name"]: volume for volume in pod(document)["volumes"]}
+    assert volumes["narwhal-state"]["persistentVolumeClaim"] == {"claimName": "narwhal-state"}
+
+
 @pytest.mark.parametrize(
     ("kind", "names"),
     [

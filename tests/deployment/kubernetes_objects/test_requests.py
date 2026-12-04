@@ -156,6 +156,17 @@ def test_export_job_prints_its_parts_and_mounts_no_claim(owner):
     assert spec["automountServiceAccountToken"] is False
 
 
+def test_an_export_of_more_attempts_than_one_job_takes_says_more_follow(tmp_path):
+    (tmp_path / "run.json").write_text("{}")
+    attempts = [f"stages/s/attempt-{n}" for n in range(1, export.MAX_ATTEMPTS + 3)]
+
+    output = export.render(tmp_path, export.Request(NONCE), attempts).decode()
+
+    summary = json.loads(output.split(export.SUMMARY)[1].splitlines()[0])
+    assert summary["more"] is True
+    assert summary["deferred"] is False
+
+
 def test_the_parts_of_an_export_print_what_the_script_wrote(owner, tmp_path, monkeypatch):
     attempt = tmp_path / "stages/profile/attempt-1"
     attempt.mkdir(parents=True)

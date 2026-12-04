@@ -35,11 +35,23 @@ def test_prune_runs_keeps_the_newest_and_deletes_the_rest(state, accessed):
         make_run(state, uid, 1000 + n, record)
 
     pruned: list[str] = []
-    kept = runs.prune_runs(state, "ns", keep="current", retain=3, pruned=pruned)
+    kept = runs.prune_runs(
+        state, "ns", keep="current", retain=3, prune_tree=lambda run: not pruned.append(run)
+    )
 
     assert kept == [OLD[3], OLD[2]]
     assert sorted(p.name for p in (state / "runs" / "ns").iterdir()) == [OLD[2], OLD[3]]
     assert sorted(pruned) == ["0" * 32, "1" * 32]
+
+
+def test_prune_runs_keeps_a_run_whose_work_tree_is_not_pruned_yet(state, accessed):
+    record = json.loads((accessed.directory / "run.json").read_text())
+    for n, uid in enumerate(OLD):
+        make_run(state, uid, 1000 + n, record)
+
+    runs.prune_runs(state, "ns", keep="current", retain=3, prune_tree=lambda run: run != "0" * 32)
+
+    assert sorted(p.name for p in (state / "runs" / "ns").iterdir()) == [OLD[0], OLD[2], OLD[3]]
 
 
 def test_prune_runs_keeps_the_current_run_and_the_reuse_source(state):

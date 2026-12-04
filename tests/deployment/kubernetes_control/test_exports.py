@@ -65,6 +65,16 @@ def test_an_export_job_reads_its_parts_from_config_maps_it_owns(ran, api):
     assert kubernetes_export.SUMMARY.encode() in base64.b64decode(part["binaryData"]["part"])
 
 
+def test_an_export_whose_parts_are_refused_deletes_its_job_and_answers_the_error(ran, api):
+    api.fail("create", "ConfigMap", KubernetesError(500, "InternalError", "etcd is down"))
+    request_export(api, ran, kubernetes_export.Request(NONCE).value())
+
+    ran.exports.export_once()
+
+    assert "were not created" in exports(api)[NONCE]["error"]
+    assert api.get(JOB, kubernetes_export.job_name(FLEET_UID, NONCE)) is None
+
+
 def test_an_export_job_runs_until_its_pod_ends(ran, api):
     request_export(api, ran, kubernetes_export.Request(NONCE).value())
     ran.exports.export_once()

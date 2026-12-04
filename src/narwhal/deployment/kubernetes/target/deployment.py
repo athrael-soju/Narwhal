@@ -9,11 +9,12 @@ import json
 import re
 import shlex
 import tarfile
+import tempfile
 import threading
 import time
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from narwhal import provenance
 from narwhal.runtime.kubernetes_api import (
@@ -31,7 +32,7 @@ from narwhal.runtime.kubernetes_api import (
 )
 
 from ....runtime.control_token import ROUTER_TOKEN_ENV
-from ... import model_fetch
+from ... import kubernetes_gate, model_fetch
 from ...capacity import cache_groups
 from ...launch_engine.kubernetes import (
     SIDECAR_IMAGE_ENV,
@@ -43,7 +44,14 @@ from ...pipeline import run_record, target_stages
 from ...pipeline.deploy_graph import EDGE, ENGINE, GROUP
 from ...pipeline.run_record import PASSED, key
 from ...pipeline.runner.context import StageContext
-from ...pipeline.runner.contract import Input, Outcome, RunResult, Stop, check_directory
+from ...pipeline.runner.contract import (
+    Input,
+    Interrupted,
+    Outcome,
+    RunResult,
+    Stop,
+    check_directory,
+)
 from ...pipeline.runner.runner import Runner
 from ...pipeline.stages import StageTimeout
 from ...provision import discovery, reuse
@@ -76,7 +84,7 @@ from ..inputs import (
 )
 from ..inputs import inputs as inputs
 from ..objects import Owner, controlled
-from . import access, credentials, engines, gate_runs, measurement, nodes, routers
+from . import access, contexts, credentials, engines, gate_runs, measurement, nodes, routers
 
 TARGET = "kubernetes"
 LAST_STAGE = "router-start"
@@ -90,7 +98,8 @@ GATE_CONTAINER = kubernetes_objects.GATE
 
 WRITE_TRIES = 3
 
-REUSED_ARCHIVE = ".reused.tar.gz"
+REUSED = "reuse"
+REUSED_PARTS = ".reused"
 # A gate's inputs ConfigMap holds at most 1 MiB of base64.
 REUSED_CHUNK = 512 * 1024
 _UNPACK = (
@@ -313,7 +322,11 @@ class KubernetesDeployment:
         )
 
     def place_reused(self, context: StageContext, files: Sequence[reuse.Evidence]) -> None:
-        """Copy the host files of reused evidence to the state volume, through Jobs."""
+        """Copy the host files of reused evidence to the state volume, through Jobs.
+
+        Each Job writes one part file, so a Job that runs twice changes nothing, and the last
+        one unpacks the parts. Their logs stay out of the attempt directory.
+        """
         host = [item for item in files if item.path.startswith("host/")]
         if not host:
             return
@@ -325,43 +338,67 @@ class KubernetesDeployment:
                 archive.addfile(member, io.BytesIO(item.data))
         data = packed.getvalue()
         work = self.state_dir(context)
-        part = shlex.quote(f"{work}/{REUSED_ARCHIVE}")
+        parts = shlex.quote(f"{work}/{REUSED_PARTS}")
         chunks = [data[at : at + REUSED_CHUNK] for at in range(0, len(data), REUSED_CHUNK)]
         for index, chunk in enumerate(chunks):
-            script = f"mkdir -p {shlex.quote(work)}\n"
-            if index == 0:
-                script += f"rm -f -- {part}\n"
-            script += f"cat /tmp/narwhal-in/chunk >> {part}\n"
+            script = f"mkdir -p {parts}\ncp /tmp/narwhal-in/chunk {parts}/{index:06d}\n"
             if index == len(chunks) - 1:
                 script += (
-                    f"python3 -I -c {shlex.quote(_UNPACK)} {part} {shlex.quote(work)}\n"
-                    f"rm -f -- {part}\n"
+                    f"cat {parts}/* > {parts}.tar.gz\n"
+                    f"python3 -I -c {shlex.quote(_UNPACK)} {parts}.tar.gz {shlex.quote(work)}\n"
+                    f"rm -rf -- {parts} {parts}.tar.gz\n"
                 )
-            self.gates.narwhal_gate(
-                context, "state", script, {}, {"chunk": chunk}, state={jobs.on_state(work): True}
-            )
+            key = f"{context.run_id}:{context.stage}:{context.instance}:{context.attempt}:{index}"
+            name = f"{REUSED}-{hashlib.sha256(key.encode()).hexdigest()[:12]}"
+            self._state_job(name, script, {"chunk": chunk}, {jobs.on_state(work): True})
 
-    def prune_work_trees(self, cluster: Cluster, run_ids: Sequence[str]) -> list[str]:
-        """Start a Job that empties the work tree of each pruned run on the state volume."""
-        started = []
-        for run_id in run_ids:
-            if not RUN_ID.fullmatch(run_id):
-                continue
-            name = f"{PRUNE}-{hashlib.sha256(run_id.encode()).hexdigest()[:12]}"
-            tree = f"deploy/{run_id}"
-            command = jobs.shell(f"find {STATE}/{tree} -mindepth 1 -delete\n")
-            gate = jobs.Gate("state", PRUNE, command, state={tree: True})
-            document = kubernetes_objects.job(
-                self.fleet(), self.gates.gate_job_at(gate, name, "", None)
-            )
-            document["spec"]["ttlSecondsAfterFinished"] = PRUNE_TTL_SECONDS
-            try:
-                self.apply(cluster, document)
-            except KubernetesError as error:
-                self.announce(f"the work tree of run {run_id} is not pruned: {error}")
-                continue
-            started.append(name)
-        return started
+    def _state_job(
+        self, name: str, script: str, files: Mapping[str, bytes], state: Mapping[str, bool]
+    ) -> None:
+        """Run a script on the state volume in a Job of its own and remove the Job."""
+        cluster = self.cluster()
+        command = jobs.gate_command(inputs=True, returns={}, command=jobs.shell(script))
+        archive = {kubernetes_gate.INPUTS: kubernetes_gate.pack(dict(files))}
+        gate = jobs.Gate("state", REUSED, command, files=archive, state=dict(state))
+        job = self.gates.gate_job_at(gate, name, "", None)
+        fleet = self.fleet()
+        inputs = kubernetes_objects.inputs(fleet, job, gate.files)
+        document = jobs.stamp(kubernetes_objects.job(fleet, job), inputs)
+        with tempfile.TemporaryDirectory() as folder:
+            context = cast(StageContext, contexts.KeyContext(Path(folder), REUSED))
+            for tries in range(WRITE_TRIES):
+                try:
+                    self.remove(cluster, JOB, name)
+                    self.gates.gone(cluster, name)
+                    self.apply(cluster, inputs)
+                    self.gates.create_job(cluster, document)
+                    self.gates.finish_gate(context, gate, name)
+                    return
+                except Interrupted:
+                    if tries == WRITE_TRIES - 1:
+                        raise
+                finally:
+                    self.remove(cluster, JOB, name)
+                    self.remove(cluster, CONFIG_MAP, name)
+
+    def prune_work_tree(self, cluster: Cluster, run_id: str) -> bool:
+        """Start a Job that empties the work tree of a run on the state volume."""
+        if not RUN_ID.fullmatch(run_id):
+            return True
+        name = f"{PRUNE}-{hashlib.sha256(run_id.encode()).hexdigest()[:12]}"
+        tree = f"deploy/{run_id}"
+        command = jobs.shell(f"find {STATE}/{tree} -mindepth 1 -delete\n")
+        gate = jobs.Gate("state", PRUNE, command, state={tree: True})
+        document = kubernetes_objects.job(
+            self.fleet(), self.gates.gate_job_at(gate, name, "", None)
+        )
+        document["spec"]["ttlSecondsAfterFinished"] = PRUNE_TTL_SECONDS
+        try:
+            self.apply(cluster, document)
+        except KubernetesError as error:
+            self.announce(f"the work tree of run {run_id} is not pruned yet: {error}")
+            return False
+        return True
 
     def host_fingerprints(self, read: Read) -> dict[str, Any]:
         """Host fingerprint of each engine from the inspection written by discover."""
