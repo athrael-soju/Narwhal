@@ -8,6 +8,7 @@ import os
 import socket
 from collections.abc import Callable
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -198,14 +199,18 @@ def identity() -> EngineIdentity:
 
 
 @pytest.fixture
-def fleet(contract: EngineContract) -> FleetConfig:
-    """Fleet of two engines with attestation sidecars and the test contract."""
+def fleet(contract: EngineContract, attestation_key: Path) -> FleetConfig:
+    """Fleet of two engines with attestation sidecars, the test contract and attestation key."""
     engines = [
         EngineSpec("e0", "http://e0:8000", attestation_url="http://e0:8010/v1/attestation"),
         EngineSpec("e1", "http://e1:8000", attestation_url="http://e1:8010/v1/attestation"),
     ]
     return FleetConfig(
-        model="m", engines=engines, slo=SLO(ttft_s=2.0, tpot_s=0.1), engine_contract=contract
+        model="m",
+        engines=engines,
+        slo=SLO(ttft_s=2.0, tpot_s=0.1),
+        engine_contract=contract,
+        attestation_key_path=attestation_key,
     )
 
 

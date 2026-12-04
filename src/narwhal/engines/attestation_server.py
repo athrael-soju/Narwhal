@@ -17,11 +17,12 @@ from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 from uuid import uuid4
 
 import httpx
 import uvicorn
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import Response
 from prometheus_client.core import Metric
 
@@ -39,6 +40,7 @@ from .attestation import (
     ENGINE_METRICS_PATH,
     EVIDENCE_PATH,
     HCA_PATH,
+    NONCE,
     PROCESS_PATH,
     RESIDENCY_PATH,
     AttestationDocument,
@@ -46,6 +48,8 @@ from .attestation import (
     EngineIdentityReader,
     fetch_engine_identity,
     make_attestation,
+    read_attestation_key,
+    sign_attestation,
 )
 from .host_process import process_clock
 from .pod_identity import pod_clock, read_pod
@@ -113,6 +117,8 @@ def build_app(
     engine_base: str,
     bound_identity: EngineIdentity,
     *,
+    signing_key: bytes,
+    attestation_url: str,
     timeout_s: float = 5.0,
     transport: httpx.AsyncBaseTransport | None = None,
     residency: ResidencyIndex | None = None,
@@ -125,7 +131,7 @@ def build_app(
     evidence: Callable[[], dict[str, Any]] | None = None,
     metrics_path: str | None = None,
 ) -> FastAPI:
-    """Build the sidecar app bound to one engine process."""
+    """Build the sidecar app bound to one engine process, signing for its attestation URL."""
     app = FastAPI(title="narwhal-engine-attestation")
     epoch = uuid4().hex
     identity_reader = reader or load_backend(DEFAULT_BACKEND).identity
@@ -216,10 +222,21 @@ def build_app(
             media = response.headers.get("content-type", CONTENT_TYPE)
             return Response(content=response.content, media_type=media)
 
-    @app.get(ATTESTATION_PATH, summary="The attestation document of the current engine identity")
-    async def attestation() -> dict[str, Any]:
+    @app.get(
+        ATTESTATION_PATH,
+        summary="The attestation document of the current engine identity, signed over a nonce",
+    )
+    async def attestation(
+        nonce: str | None = Query(
+            None,
+            pattern=f"^{NONCE.pattern}$",
+            description="Nonce of the reader, 32 to 128 lowercase hex digits. The signature "
+            "covers it.",
+        ),
+    ) -> dict[str, Any]:
         identity = await current_identity()
-        return make_attestation(document, identity)
+        payload = make_attestation(document, identity)
+        return sign_attestation(payload, signing_key, nonce, attestation_url)
 
     if evidence is not None:
         key = next((v for k, v in (headers or {}).items() if k.lower() == "authorization"), "")
@@ -313,6 +330,19 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--document", required=True, help="attestation document file")
     parser.add_argument("--engine-base", required=True, help="base URL of the engine's HTTP API")
     parser.add_argument(
+        "--key-file",
+        type=Path,
+        required=True,
+        help="file that holds the fleet's attestation key, which the sidecar signs each "
+        "attestation with",
+    )
+    parser.add_argument(
+        "--attestation-url",
+        required=True,
+        help="URL of this sidecar's /v1/attestation route as the routers' fleet file names it. "
+        "Each signature covers it",
+    )
+    parser.add_argument(
         "--backend",
         default=DEFAULT_BACKEND,
         choices=backend_names(),
@@ -392,6 +422,8 @@ def main(
         parser.error(f"--port must be between 0 and 65535, got {args.port}")
     if args.kv_events is not None and not args.model:
         parser.error("--kv-events requires --model")
+    if urlsplit(args.attestation_url).path != ATTESTATION_PATH:
+        parser.error(f"--attestation-url must name the {ATTESTATION_PATH} route")
     headers = dict(engine_headers or {})
     if engine_headers is None and args.engine_key_env is not None:
         key = os.environ.get(args.engine_key_env)
@@ -424,6 +456,10 @@ def main(
         document = AttestationDocument.load(args.document)
     except (OSError, ValueError) as exc:
         return failure("narwhal-attest", f"load document {args.document}", exc, 2)
+    try:
+        signing_key = read_attestation_key(args.key_file)
+    except (OSError, ValueError) as exc:
+        return failure("narwhal-attest", f"read the attestation key {args.key_file}", exc, 2)
     try:
         if args.engine_pod_container is not None:
             process = pod_clock(args.engine_pod_container)
@@ -465,6 +501,8 @@ def main(
                 document,
                 args.engine_base,
                 identity,
+                signing_key=signing_key,
+                attestation_url=args.attestation_url,
                 timeout_s=args.timeout_s,
                 residency=residency,
                 reader=backend.identity,

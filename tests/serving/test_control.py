@@ -7,6 +7,7 @@ import json
 
 import pytest
 
+from narwhal.config import EngineContract
 from narwhal.serving.app import create_app
 from narwhal.serving.startup import check_startup
 
@@ -61,6 +62,19 @@ def test_create_app_refuses_a_token_equal_to_the_engine_key(make_config, monkeyp
 
     with pytest.raises(ValueError, match="TEST_ENGINE_KEY"):
         create_app(make_config(engine_api_key_env="TEST_ENGINE_KEY"), control_token=TOKEN)
+
+
+def test_create_app_refuses_an_engine_contract_without_an_attestation_key(make_config, tmp_path):
+    contract = EngineContract(engine_version="1", connector="nixl")
+    weak = tmp_path / "weak.key"
+    weak.write_text("ab" * 16)
+
+    with pytest.raises(ValueError, match="attestation_key_path"):
+        create_app(make_config(engine_contract=contract), control_token=TOKEN)
+    with pytest.raises(ValueError, match=str(weak)):
+        create_app(
+            make_config(engine_contract=contract, attestation_key_path=weak), control_token=TOKEN
+        )
 
 
 def test_create_app_refuses_more_admissions_than_dispatch_connections(make_config):

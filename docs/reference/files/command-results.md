@@ -98,7 +98,7 @@ Each `narwhal fleet` action other than `status` and `watch` that is run with `--
 
 | Contract | Schema | Writes | Reads | Reference |
 | --- | --- | :---: | :---: | --- |
-| `attestation` | `narwhal.attestation` | 1 | 1 | [Attestation and fabric evidence](evidence.md) |
+| `attestation` | `narwhal.attestation` | 2 | 1, 2 | [Attestation and fabric evidence](evidence.md) |
 | `cli` | `narwhal.contract-manifest` | 1 | 1 | [Contract versions](#contract-versions) |
 | `command_result` | `narwhal.command-result` | 1 | 1 | [Result document](#result-document) |
 | `deployment_run` | `narwhal.deployment-run` | 7 | 7 | [Run record and deployment status](run-record.md) |

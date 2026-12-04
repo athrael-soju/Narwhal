@@ -9,7 +9,12 @@ from narwhal.deployment.attestation_contract import cli
 
 @pytest.mark.parametrize(
     "command",
-    [["capture"], ["serve"], ["verify"], ["fetch", "--into", "copy"]],
+    [
+        ["capture"],
+        ["serve", "--key-file", "attestation.key"],
+        ["verify"],
+        ["fetch", "--into", "copy"],
+    ],
     ids=["capture", "serve", "verify", "fetch"],
 )
 def test_a_command_fails_with_status_1_without_a_launch_plan(tmp_path, capsys, command):

@@ -4,9 +4,12 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import hashlib
+import hmac
 import json
 import math
 import re
+import secrets
 from abc import ABC, abstractmethod
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
@@ -23,9 +26,11 @@ from ..contracts import (
     ATTESTATION,
     ContractVersionError,
     canonical_digest,
+    current,
     validate_document,
     versioned,
 )
+from ..runtime.control_token import token_problem
 
 ATTESTATION_PATH = "/v1/attestation"
 PROCESS_PATH = "/v1/process"
@@ -33,6 +38,8 @@ RESIDENCY_PATH = "/v1/residency"
 HCA_PATH = "/v1/hca"
 EVIDENCE_PATH = "/v1/pod-evidence"
 ENGINE_METRICS_PATH = "/v1/engine-metrics"
+NONCE = re.compile(r"[0-9a-f]{32,128}")
+SIGNATURE_FIELDS = ("nonce", "attestation_url", "hmac_sha256")
 
 
 @dataclass(frozen=True)
@@ -302,18 +309,44 @@ class AttestedIdentity:
 IdentityRead = Callable[..., Awaitable[EngineIdentity]]
 
 
+def read_attestation_key(path: Path | None) -> bytes:
+    """Attestation key of a fleet, read from its file and checked for strength."""
+    if path is None:
+        raise ValueError(
+            "engine.attestation_key_path is not set; the router verifies each attestation "
+            "with the fleet's attestation key"
+        )
+    key = path.read_text().strip()
+    if not key:
+        raise ValueError(f"attestation key file {path} is empty")
+    if problem := token_problem(key, f"attestation key file {path}"):
+        raise ValueError(problem)
+    return key.encode()
+
+
+def new_nonce() -> str:
+    """Fresh nonce that a router sends with one attestation read."""
+    return secrets.token_hex(32)
+
+
 async def read_attestation(
     spec: EngineSpec,
     *,
     timeout_s: float,
     transport: httpx.AsyncBaseTransport | None = None,
+    client: httpx.AsyncClient | None = None,
+    nonce: str | None = None,
 ) -> Any:
-    """Attestation payload served by the sidecar of an engine."""
+    """Attestation payload served by the sidecar of an engine, signed over a nonce when given."""
     if not spec.attestation_url:
         raise ValueError(f"{spec.iid}: attestation_url is not configured")
-    async with httpx.AsyncClient(timeout=timeout_s, transport=transport) as client:
-        response = await client.get(spec.attestation_url)
-        response.raise_for_status()
+    params = {"nonce": nonce} if nonce is not None else None
+    if client is None:
+        async with httpx.AsyncClient(timeout=timeout_s, transport=transport) as owned:
+            response = await owned.get(spec.attestation_url, params=params)
+    else:
+        response = await client.get(spec.attestation_url, params=params)
+    response.raise_for_status()
     return response.json()
 
 
@@ -327,11 +360,18 @@ async def attest_identity(
     headers: Mapping[str, str] | None = None,
     trusted_start: float | None = None,
     identify: IdentityRead | None = None,
+    nonce: str | None = None,
 ) -> AttestedIdentity:
-    """Verify an attestation payload against the fleet contract and the live engine."""
+    """Verify an attestation payload against the fleet contract and the live engine.
+
+    With a nonce, the payload must also carry a signature over that nonce and the engine's
+    attestation URL under the fleet's attestation key. An engine that guards its version
+    receives the engine key only after every check of the payload passes.
+    """
     contract = cfg.engine_contract
     if contract is None:
         raise ValueError("attestation requires an engine contract")
+    signed = [] if nonce is None else signature_failures(cfg, spec, payload, nonce)
     timeout = cfg.health_timeout_s if timeout_s is None else timeout_s
     read = fetch_spec_identity if identify is None else identify
     reader = load_backend(cfg.backend).identity
@@ -339,7 +379,7 @@ async def attest_identity(
     if not (reader.identity_needs_key and keyed):
         identity = await read(cfg, spec, timeout_s=timeout, transport=transport, headers={})
         return AttestedIdentity(
-            identity, payload, tuple(verify_attestation(payload, contract, identity))
+            identity, payload, tuple(signed + verify_attestation(payload, contract, identity))
         )
     if reader.reports_process_start or not spec.attestation_url:
         raise ValueError("an engine that guards its version must have a sidecar process start")
@@ -347,7 +387,7 @@ async def attest_identity(
     engine = payload.get("engine") if isinstance(payload, dict) else None
     attested = engine.get("version") if isinstance(engine, dict) else None
     claimed = EngineIdentity(attested if isinstance(attested, str) else "", start)
-    failures = verify_attestation(payload, contract, claimed)
+    failures = signed + verify_attestation(payload, contract, claimed)
     if trusted_start is not None and start != trusted_start:
         failures.append(
             f"engine process started at {start}, not at the {trusted_start} it was trusted for"
@@ -370,9 +410,15 @@ async def attest_spec(
     trusted_start: float | None = None,
     identify: IdentityRead | None = None,
 ) -> AttestedIdentity:
-    """Read and verify the attestation of a configured engine."""
+    """Read and verify the attestation of a configured engine.
+
+    A reader whose fleet names an attestation key that is present reads over a fresh nonce
+    and verifies the signature. Without the key, the signature is not checked.
+    """
     timeout = cfg.health_timeout_s if timeout_s is None else timeout_s
-    payload = await read_attestation(spec, timeout_s=timeout, transport=transport)
+    path = cfg.attestation_key_path
+    nonce = new_nonce() if path is not None and path.exists() else None
+    payload = await read_attestation(spec, timeout_s=timeout, transport=transport, nonce=nonce)
     return await attest_identity(
         cfg,
         spec,
@@ -382,6 +428,7 @@ async def attest_spec(
         headers=headers,
         trusted_start=trusted_start,
         identify=identify,
+        nonce=nonce,
     )
 
 
@@ -567,6 +614,66 @@ def make_attestation(
     return payload
 
 
+def _signed_message(digest: str, nonce: str | None, attestation_url: str) -> bytes:
+    body = {
+        "purpose": "narwhal.attestation",
+        "attestation_digest": digest,
+        "nonce": nonce,
+        "attestation_url": attestation_url,
+    }
+    return json.dumps(body, sort_keys=True, separators=(",", ":")).encode()
+
+
+def sign_attestation(
+    payload: dict[str, Any], key: bytes, nonce: str | None, attestation_url: str
+) -> dict[str, Any]:
+    """Attestation payload with its signature over the nonce and the sidecar's URL."""
+    message = _signed_message(payload["attestation_digest"], nonce, attestation_url)
+    mac = hmac.new(key, message, hashlib.sha256).hexdigest()
+    signature = {"nonce": nonce, "attestation_url": attestation_url, "hmac_sha256": mac}
+    return {**payload, "signature": signature}
+
+
+def signature_failures(cfg: FleetConfig, spec: EngineSpec, payload: Any, nonce: str) -> list[str]:
+    """Failures of an attestation's signature against the fleet key, a nonce and the engine."""
+    signature = payload.get("signature") if isinstance(payload, dict) else None
+    if signature is None:
+        version = payload.get("schema_version") if isinstance(payload, dict) else None
+        return [
+            f"attestation is unsigned (schema_version {version}); the router accepts only "
+            f"version {current(ATTESTATION)} attestations that the sidecar signs with the "
+            "fleet's attestation key"
+        ]
+    if (
+        not isinstance(signature, dict)
+        or set(signature) != set(SIGNATURE_FIELDS)
+        or not isinstance(signature["nonce"], str | None)
+        or not isinstance(signature["attestation_url"], str)
+        or not isinstance(signature["hmac_sha256"], str)
+    ):
+        return [f"attestation signature must hold {', '.join(SIGNATURE_FIELDS)}"]
+    failures = []
+    if signature["nonce"] != nonce:
+        failures.append("attestation is signed over another nonce than the router sent")
+    if signature["attestation_url"] != spec.attestation_url:
+        failures.append(
+            f"attestation is signed for {signature['attestation_url']}, not for "
+            f"{spec.attestation_url}"
+        )
+    try:
+        key = read_attestation_key(cfg.attestation_key_path)
+    except (OSError, ValueError) as exc:
+        return [*failures, f"attestation key unreadable: {exc}"]
+    digest = payload.get("attestation_digest")
+    message = _signed_message(
+        digest if isinstance(digest, str) else "", nonce, spec.attestation_url
+    )
+    expected = hmac.new(key, message, hashlib.sha256).hexdigest()
+    if not hmac.compare_digest(signature["hmac_sha256"].encode(), expected.encode()):
+        failures.append("attestation signature does not verify with the fleet's attestation key")
+    return failures
+
+
 def launch_digest(contract: dict[str, Any], launch: dict[str, Any]) -> str:
     """Digest that binds a launch record to its contract."""
     return canonical_digest({"contract": contract, "launch": launch})
@@ -589,7 +696,7 @@ def verify_attestation(
         "engine",
         "attestation_digest",
     }
-    unknown = sorted(set(payload) - expected_keys - {"launch", "launch_digest"})
+    unknown = sorted(set(payload) - expected_keys - {"launch", "launch_digest", "signature"})
     missing = sorted(expected_keys - set(payload))
     if unknown:
         failures.append(f"unknown response field(s): {', '.join(unknown)}")
@@ -648,4 +755,6 @@ def _document_from_response(payload: dict[str, Any]) -> AttestationDocument:
 
 
 def _payload_digest(payload: dict[str, Any]) -> str:
-    return canonical_digest({k: v for k, v in payload.items() if k != "attestation_digest"})
+    return canonical_digest(
+        {k: v for k, v in payload.items() if k not in ("attestation_digest", "signature")}
+    )

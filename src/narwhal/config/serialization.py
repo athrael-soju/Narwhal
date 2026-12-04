@@ -101,6 +101,9 @@ def document(config: FleetConfig) -> dict[str, Any]:
                 if config.first_token_calibration_path is not None
                 else ""
             ),
+            "attestation_key_path": (
+                str(config.attestation_key_path) if config.attestation_key_path is not None else ""
+            ),
         },
         "recovery": {
             "eject_after": config.eject_after,

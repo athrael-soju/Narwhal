@@ -17,10 +17,10 @@ For the routes and their responses, see [Attestation sidecar routes](../http-api
 ## Options
 
 ```text
-narwhal-attest [-h] [--version] --document DOCUMENT --engine-base ENGINE_BASE
-               [--backend {llamacpp,sglang,trtllm,vllm}] [--host HOST] [--port PORT]
-               [--timeout-s TIMEOUT_S] [--engine-key-env NAME] [--kv-events KV_EVENTS]
-               [--model MODEL] [--hca DEVICE:PORT] [--hca-host HCA_HOST]
+narwhal-attest [-h] [--version] --document DOCUMENT --engine-base ENGINE_BASE --key-file KEY_FILE
+               --attestation-url ATTESTATION_URL [--backend {llamacpp,sglang,trtllm,vllm}]
+               [--host HOST] [--port PORT] [--timeout-s TIMEOUT_S] [--engine-key-env NAME]
+               [--kv-events KV_EVENTS] [--model MODEL] [--hca DEVICE:PORT] [--hca-host HCA_HOST]
                [--engine-container ENGINE_CONTAINER | --engine-pid ENGINE_PID | --engine-pod-container ENGINE_POD_CONTAINER]
                [--pod NAMESPACE/NAME]
 ```
@@ -30,6 +30,8 @@ narwhal-attest [-h] [--version] --document DOCUMENT --engine-base ENGINE_BASE
 | `--version` | flag | | Print the version of the installed narwhal-inference distribution and exit. |
 | `--document` | string | | Attestation document file. Required. |
 | `--engine-base` | string | | Base URL of the engine's HTTP API. Required. |
+| `--key-file` | path | | File that holds the fleet's attestation key, which the sidecar signs each attestation with. Required. |
+| `--attestation-url` | string | | URL of this sidecar's /v1/attestation route as the routers' fleet file names it. Each signature covers it. Required. |
 | `--backend` | `llamacpp`, `sglang`, `trtllm` or `vllm` | `vllm` | Engine backend. |
 | `--host` | string | `127.0.0.1` | Bind address. |
 | `--port` | integer | `8010` | TCP port. |

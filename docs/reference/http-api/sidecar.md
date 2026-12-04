@@ -10,7 +10,7 @@ description: "The attestation, process, residency, HCA, evidence, metrics and he
 | Group | Route | Summary |
 | --- | --- | --- |
 | Process identity | `GET /health` | Whether the engine is still the bound process. |
-| Process identity | `GET /v1/attestation` | The attestation document of the current engine identity. |
+| Process identity | `GET /v1/attestation` | The attestation document of the current engine identity, signed over a nonce. |
 | Process identity | `GET /v1/process` | The start time of the engine process. |
 | Process identity | `GET /v1/pod-evidence` | The pod evidence of a Kubernetes engine pod. |
 | Cache observations | `GET /v1/residency` | The prefix blocks resident in the engine cache. |
@@ -38,11 +38,16 @@ curl -s http://127.0.0.1:8010/health
 
 ## `GET /v1/attestation`
 
-Returns the [attestation document](../files/evidence.md#attestation-document) bound to the current engine identity.
+Returns the [attestation document](../files/evidence.md#attestation-document) bound to the current engine identity, signed with the fleet's attestation key over `nonce` and the sidecar's `--attestation-url`. A router sends a new nonce with each read and refuses a reply whose signature does not cover it.
+
+| Parameter | In | Type | Default | Description |
+| --- | --- | --- | --- | --- |
+| `nonce` | query | string or null | | Nonce of the reader, 32 to 128 lowercase hex digits. The signature covers it. |
 
 | Outcome | Status |
 | --- | :---: |
 | The engine is the bound process | 200 |
+| `nonce` is not 32 to 128 lowercase hex digits | 422 |
 | The engine process changed, or the sidecar cannot read the engine identity | 503 |
 
 ## `GET /v1/process`

@@ -16,6 +16,7 @@ from ...engines.pod_identity import SERVICE_ACCOUNT
 from ...runtime.control_token import ROUTER_TOKEN_ENV
 from .. import credential_files
 from ..pipeline import stages
+from ..spec.fleet_resource.identity import ATTESTATION_KEY_MOUNT, ATTESTATION_KEY_SECRET
 from . import checkpoint as checkpoint_module
 from . import pod
 from . import verdict as verdict_module
@@ -68,6 +69,7 @@ DOWNWARD_ENV = (
 )
 SIDECAR_ENV = (*DOWNWARD_ENV, ("NARWHAL_POD_NAME", "metadata.name"))
 SIDECAR = "attestation"
+ATTESTATION_KEY_VOLUME = "narwhal-attestation-key"
 ENGINE_CREDENTIALS = "engine-credentials"
 SIDECAR_CREDENTIALS = "sidecar-credentials"
 TOKEN_SECONDS = 3600
@@ -452,7 +454,21 @@ def pod_spec(run: Path, plan: dict, probe: list[str], maps: tuple[str, str, str]
                 },
                 ENGINE_CREDENTIALS,
             ),
-            sidecar(plan, [hooks, model, *events, engine_volume, state(False)]),
+            sidecar(
+                plan,
+                [
+                    hooks,
+                    model,
+                    *events,
+                    engine_volume,
+                    state(False),
+                    {
+                        "name": ATTESTATION_KEY_VOLUME,
+                        "mountPath": ATTESTATION_KEY_MOUNT,
+                        "readOnly": True,
+                    },
+                ],
+            ),
         ],
         "volumes": [
             {"name": "narwhal-hooks", "configMap": {"name": hooks_map, "defaultMode": 0o444}},
@@ -466,6 +482,14 @@ def pod_spec(run: Path, plan: dict, probe: list[str], maps: tuple[str, str, str]
             {"name": "narwhal-engine", "emptyDir": {"sizeLimit": ENGINE_VOLUME_LIMIT}},
             *credential_volume(plan, ENGINE_CREDENTIALS, plan_launcher(plan).api_key_env),
             *credential_volume(plan, SIDECAR_CREDENTIALS, API_KEY_ENV),
+            {
+                "name": ATTESTATION_KEY_VOLUME,
+                "secret": {
+                    "secretName": ATTESTATION_KEY_SECRET["name"],
+                    "items": [{"key": ATTESTATION_KEY_SECRET["key"], "path": "key"}],
+                    "defaultMode": 0o444,
+                },
+            },
             {
                 "name": "narwhal-api",
                 "projected": {
@@ -527,6 +551,8 @@ def sidecar(plan: dict, mounts: list[dict]) -> dict:
             str(LAUNCH_MOUNT),
             "--pod-evidence",
             str(pod.STATE),
+            "--key-file",
+            f"{ATTESTATION_KEY_MOUNT}/key",
         ],
         "env": sidecar_env(),
         "ports": [{"name": "attestation", "containerPort": plan["attestation_port"]}],

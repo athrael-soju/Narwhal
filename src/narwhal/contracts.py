@@ -59,7 +59,7 @@ CONTRACTS: dict[str, Contract] = {
     JOURNAL: Contract("narwhal.journal"),
     STATE: Contract("narwhal.state"),
     METRICS: Contract("narwhal.metrics", 4),
-    ATTESTATION: Contract("narwhal.attestation"),
+    ATTESTATION: Contract("narwhal.attestation", 2, (1,)),
     CLI: Contract("narwhal.contract-manifest"),
     COMMAND_RESULT: Contract("narwhal.command-result"),
     DIAGNOSTIC_BUNDLE: Contract("narwhal.diagnostic-bundle"),

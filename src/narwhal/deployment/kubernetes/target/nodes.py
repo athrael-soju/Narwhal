@@ -682,6 +682,9 @@ class Nodes:
         revision = env[SIDECAR_IMAGE_ENV].rpartition("@sha256:")[2]
         if env.get(API_KEY_SECRET_ENV):
             fleet.setdefault("engine", {})["engine_api_key_env"] = API_KEY_ENV
+        fleet.setdefault("engine", {})["attestation_key_path"] = (
+            f"{fleet_resource.ATTESTATION_KEY_MOUNT}/key"
+        )
         engine = launcher(fleet.get("engine", {}).get("backend"))
         selected = {}
         for role in launches["engines"]:

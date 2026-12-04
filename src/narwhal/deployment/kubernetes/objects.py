@@ -19,11 +19,13 @@ from ...contracts import API_GROUP as GROUP
 from .. import credential_files
 from ..balancer import route_rules
 from ..launch_engine import engine_set
-from ..launch_engine.kubernetes import MODEL_VOLUME_SOURCES
+from ..launch_engine.kubernetes import ATTESTATION_KEY_VOLUME, MODEL_VOLUME_SOURCES
 from ..pipeline import supervision
 from ..spec import router_settings
 from ..spec.fleet_resource.identity import (
     API_VERSION,
+    ATTESTATION_KEY_MOUNT,
+    ATTESTATION_KEY_SECRET,
     CONFIG_SHA256,
     ENGINE_SERVICE,
     HAPROXY_REPLICAS,
@@ -1257,6 +1259,7 @@ def routers(fleet: Fleet, settings: Routers) -> list[dict[str, Any]]:
             {"name": ROUTER_VOLUME, "mountPath": ROUTER_HOME},
             {"name": TMP_VOLUME, "mountPath": TMP_MOUNT},
             {"name": DEPLOYMENT_STATUS, "mountPath": DEPLOYMENT_STATUS_MOUNT, "readOnly": True},
+            {"name": ATTESTATION_KEY_VOLUME, "mountPath": ATTESTATION_KEY_MOUNT, "readOnly": True},
         ],
     }
     credentials = with_credentials(container, keys)
@@ -1325,6 +1328,14 @@ def routers(fleet: Fleet, settings: Routers) -> list[dict[str, Any]]:
                     "name": DEPLOYMENT_STATUS,
                     "optional": True,
                     "defaultMode": 0o444,
+                },
+            },
+            {
+                "name": ATTESTATION_KEY_VOLUME,
+                "secret": {
+                    "secretName": ATTESTATION_KEY_SECRET["name"],
+                    "items": [{"key": ATTESTATION_KEY_SECRET["key"], "path": "key"}],
+                    "defaultMode": 0o440,
                 },
             },
         ],

@@ -134,3 +134,14 @@ A standby that cannot read the handoff version of the lease holder refuses the h
 5. Restore the ingress.
 
 For the state of each router after the start, see [Checking fleet state](state.md#read-the-state-of-a-router).
+
+### Attestation sidecars
+
+A router refuses an attestation that is not signed with its attestation key, and a router of the previous release refuses a signed attestation. For a fleet with `engine_contract` whose sidecars run by hand:
+
+1. Stop the routers.
+2. Make sure an attestation key file exists and `engine.attestation_key_path` in the fleet file names it, as in [Set the credentials](../deploy/manual.md#set-the-credentials).
+3. Restart each sidecar on the new release with `--key-file` and `--attestation-url`. The sidecar loads attestation documents of schema version 1 and 2, so the engines keep running.
+4. Start the routers of the new release.
+
+`narwhal deploy` does both on SSH hosts and on Kubernetes.

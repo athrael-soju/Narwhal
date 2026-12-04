@@ -10,19 +10,33 @@ import pytest
 from narwhal.backends.sglang.identity import SglangIdentity
 from narwhal.config import EngineContract
 from narwhal.engines import attestation_server
-from narwhal.engines.attestation import AttestationDocument, EngineIdentity, verify_attestation
+from narwhal.engines.attestation import (
+    AttestationDocument,
+    EngineIdentity,
+    signature_failures,
+    verify_attestation,
+)
 from narwhal.engines.attestation_server import HcaPort, build_app, main
 from narwhal.engines.kv_events import StoredBlocks
 from narwhal.engines.residency import ResidencyIndex
 
+from ..conftest import ATTESTATION_KEY
 from .conftest import STARTED, VERSION, routes, vllm_routes
 
 pytestmark = pytest.mark.anyio
+SIDECAR_URL = "http://e0:8010/v1/attestation"
+NONCE = "0f" * 32
 
 
 @pytest.fixture(scope="module", autouse=True)
 def _warm_sidecar_app():
-    build_app(AttestationDocument(EngineContract(), {}), "http://e0", EngineIdentity("1", 1.0))
+    build_app(
+        AttestationDocument(EngineContract(), {}),
+        "http://e0",
+        EngineIdentity("1", 1.0),
+        signing_key=ATTESTATION_KEY.encode(),
+        attestation_url=SIDECAR_URL,
+    )
 
 
 @pytest.fixture
@@ -34,6 +48,8 @@ def sidecar(document, identity):
             document,
             "http://e0:8000",
             identity,
+            signing_key=ATTESTATION_KEY.encode(),
+            attestation_url=SIDECAR_URL,
             transport=routes(vllm_routes() if engine is None else engine),
             **options,
         )
@@ -50,6 +66,31 @@ async def test_the_sidecar_serves_health_and_a_verifiable_attestation(sidecar, c
 
     assert health.json() == {"status": "ok"}
     assert verify_attestation(attestation.json(), contract, identity) == []
+
+
+async def test_the_sidecar_signs_each_attestation_over_the_nonce_and_its_url(sidecar, fleet):
+    payload = (await sidecar().get("/v1/attestation", params={"nonce": NONCE})).json()
+
+    assert payload["schema_version"] == 2
+    assert payload["signature"]["nonce"] == NONCE
+    assert payload["signature"]["attestation_url"] == SIDECAR_URL
+    assert signature_failures(fleet, fleet.engines[0], payload, NONCE) == []
+    assert signature_failures(fleet, fleet.engines[0], payload, "1e" * 32) != []
+
+
+async def test_a_pod_sidecar_with_the_engine_key_signs_with_the_attestation_key(sidecar, fleet):
+    client = sidecar(headers={"Authorization": "Bearer k"}, evidence=dict)
+
+    payload = (await client.get("/v1/attestation", params={"nonce": NONCE})).json()
+
+    assert signature_failures(fleet, fleet.engines[0], payload, NONCE) == []
+
+
+@pytest.mark.parametrize("nonce", ["short", "AB" * 32, "0f" * 65])
+async def test_the_sidecar_refuses_a_malformed_nonce(sidecar, nonce):
+    response = await sidecar().get("/v1/attestation", params={"nonce": nonce})
+
+    assert response.status_code == 422
 
 
 @pytest.mark.parametrize(
@@ -252,30 +293,75 @@ async def test_a_guarded_engine_receives_the_key_only_from_its_bound_process(
 )
 def test_main_rejects_invalid_arguments_with_status_2(tmp_path, monkeypatch, argv):
     monkeypatch.delenv("NARWHAL_TEST_UNSET", raising=False)
-    base = ["--document", str(tmp_path / "doc.json"), "--engine-base", "http://e0:8000"]
 
     with pytest.raises(SystemExit) as raised:
-        main([*base, *argv])
+        main([*base_argv(tmp_path / "doc.json", tmp_path / "attestation.key"), *argv])
 
     assert raised.value.code == 2
 
 
-def test_main_fails_with_status_2_for_an_unreadable_document(tmp_path, capsys):
+def base_argv(document, key) -> list[str]:
+    """Required arguments of the sidecar command."""
+    return [
+        *("--document", str(document), "--engine-base", "http://e0:8000"),
+        *("--key-file", str(key), "--attestation-url", SIDECAR_URL),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("option", "value"),
+    [("--key-file", None), ("--attestation-url", None), ("--attestation-url", "http://e0/other")],
+    ids=["no-key-file", "no-attestation-url", "other-route"],
+)
+def test_main_requires_the_key_file_and_the_attestation_route(tmp_path, option, value):
+    argv = base_argv(tmp_path / "doc.json", tmp_path / "attestation.key")
+    index = argv.index(option)
+    argv[index : index + 2] = [] if value is None else [option, value]
+
+    with pytest.raises(SystemExit) as raised:
+        main(argv)
+
+    assert raised.value.code == 2
+
+
+def test_main_fails_with_status_2_for_an_unreadable_document(tmp_path, attestation_key, capsys):
     path = tmp_path / "doc.json"
 
-    status = main(["--document", str(path), "--engine-base", "http://e0:8000"])
+    status = main(base_argv(path, attestation_key))
 
     assert status == 2
     assert str(path) in capsys.readouterr().err
 
 
-def test_main_fails_with_status_1_when_the_engine_process_is_unreadable(document, tmp_path, capsys):
+def written_document(document, tmp_path):
+    """Path of the test attestation document, written as schema version 1."""
     path = tmp_path / "doc.json"
     raw = {"schema": "narwhal.attestation", "schema_version": 1}
     path.write_text(
         json.dumps(raw | {"contract": document.contract.fields(), "sources": document.sources})
     )
-    argv = ["--document", str(path), "--engine-base", "http://e0:8000", "--backend", "trtllm"]
+    return path
+
+
+@pytest.mark.parametrize("key", ["", "ab" * 16], ids=["empty", "short"])
+def test_main_fails_with_status_2_for_a_weak_attestation_key(document, tmp_path, capsys, key):
+    weak = tmp_path / "weak.key"
+    weak.write_text(key)
+
+    status = main(base_argv(written_document(document, tmp_path), weak))
+
+    assert status == 2
+    assert str(weak) in capsys.readouterr().err
+
+
+def test_main_fails_with_status_1_when_the_engine_process_is_unreadable(
+    document, tmp_path, attestation_key, capsys
+):
+    argv = [
+        *base_argv(written_document(document, tmp_path), attestation_key),
+        "--backend",
+        "trtllm",
+    ]
 
     status = main([*argv, "--engine-pid", "999999999"])
 

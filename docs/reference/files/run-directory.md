@@ -87,6 +87,7 @@ Each host keeps the files of the run under `Narwhal-deploy/<run id>/` in the hom
 | `runs/deployment/.env.<role>` | Environment of each role of the host. |
 | `runs/deployment/credentials/<process>/` | Credential files of the router, witness or attestation sidecar container, one for each variable. The container mounts the directory read-only. |
 | `runs/deployment/fleet.json` | Router fleet file that the `roles` stage copied, on a router host. |
+| `runs/deployment/attestation.key` | Attestation key of the fleet, derived from `routerToken`, on an engine or router host. |
 | `runs/deployment/profiling-limits.json` | Profiling limits, on a router host. See [Profile and calibration files](profiles.md). |
 | `runs/deployment/deployment-status.json` | Deployment status, on a router host. |
 | `runs/deployment-tools/` | Helper scripts of the engine backend, on an engine host. |
@@ -188,6 +189,7 @@ A stage that runs a gate Job keeps the Job's log in `logs/<job>.log`.
 | `instance.json`, `template.json`, `fleet.json`, `engine-launch.json` | `deploy run` | Resolved settings of the instance, the dev template, the router fleet file and the engine launch file. |
 | `lifecycle.json` | `deploy run`, `deploy down` | State of the fleet: `schema_version`, the current `run` directory, `phase` and the started `processes`. |
 | `router-token` | `deploy run` | Router control token, written when `NARWHAL_ROUTER_TOKEN` is unset. |
+| `attestation-key` | `deploy run` | Attestation key that the sidecars sign with and the router verifies with. |
 | `run-<id>/` | `deploy run` | Files of one start. |
 
 A `run-<id>` directory contains these entries:

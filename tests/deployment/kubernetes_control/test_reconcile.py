@@ -70,7 +70,7 @@ def test_a_pass_up_to_access_makes_the_fleet_ready(controller, api, live_fleet, 
 def test_a_pass_generates_the_fleet_secrets(controller, api, live_fleet):
     reconcile_once(controller)
 
-    for name in ("narwhal-router-token", "narwhal-engine-key"):
+    for name in ("narwhal-router-token", "narwhal-engine-key", "narwhal-attestation-key"):
         secret = api.get(SECRET, name)
         assert secret["type"] == "Opaque"
         assert secret["metadata"]["ownerReferences"][0]["uid"] == FLEET_UID
@@ -202,6 +202,19 @@ def test_a_router_token_secret_the_fleet_cannot_use_holds_the_pass(
 
     assert condition(api, "Ready")[1] == reason
     assert "narwhal-router-token" in condition(api, "Ready")[2]
+
+
+def test_an_attestation_key_secret_the_fleet_does_not_own_holds_the_pass(
+    controller, api, live_fleet
+):
+    metadata = {"name": "narwhal-attestation-key", "ownerReferences": []}
+    api.put(SECRET, {"metadata": metadata, "type": "Opaque", "data": {"key": "eA=="}})
+
+    reconcile_once(controller)
+
+    message = condition(api, "Ready")[2]
+    assert "narwhal-attestation-key" in message
+    assert "spec." not in message
 
 
 def test_a_secret_made_meanwhile_retries_the_pass(controller, api, live_fleet):

@@ -135,6 +135,17 @@ def router_token(root: Path) -> str:
     return token
 
 
+ATTESTATION_KEY_FILE = "attestation-key"
+
+
+def attestation_key_file(root: Path) -> Path:
+    """File of the local fleet's attestation key, created in the run directory when missing."""
+    path = root / ATTESTATION_KEY_FILE
+    if not path.is_file():
+        write_private(path, secrets.token_hex(32) + "\n")
+    return path
+
+
 def _key_variable(fleet: dict) -> str | None:
     """Name of the environment variable that holds the engine API key, or None without a key."""
     configured = fleet.get("engine", {}).get("engine_api_key_env")
@@ -454,6 +465,9 @@ class _Launch:
             fleet.setdefault("engine", {})["engine_api_key_env"] = variable
         if not self.direct:
             fleet.pop("engine_contract", None)
+            fleet.setdefault("engine", {})["attestation_key_path"] = str(
+                attestation_key_file(self.root)
+            )
             allocation = lifecycle.read(self.root / "engine-launch.json")
             for engine in self.engines:
                 lifecycle.write(
@@ -720,6 +734,8 @@ class _Launch:
                 "serve",
                 "--run",
                 str(self._engine_run(context, context.instance)),
+                "--key-file",
+                str(attestation_key_file(self.root)),
             ],
             {f"NARWHAL_NODE_{number}_ATTESTATION_URL": url},
             url,

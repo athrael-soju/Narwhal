@@ -50,6 +50,12 @@ export NARWHAL_ROUTER_TOKEN="$(python -c 'import secrets; print(secrets.token_he
 
 When the engines require an API key, set `engine.engine_api_key_env` in the fleet file to the name of an environment variable, and export the key under that name in every shell that runs a command of this page. For how Narwhal uses both credentials, see [Security model](../concepts/security.md).
 
+The sidecars sign each attestation with an attestation key, and the router refuses an attestation that it cannot verify. Generate the key into a file that only you can read, copy the file to every engine host and the router host, and set `engine.attestation_key_path` in the fleet file to its path on the router host:
+
+```bash
+(umask 077 && python -c 'import secrets; print(secrets.token_hex(32))' > attestation.key)
+```
+
 ### Validate the file
 
 ```bash
@@ -72,8 +78,11 @@ Start `narwhal-attest` on the host of the engine. `--host` and `--port` set the 
 
 ```bash
 narwhal-attest --document engine-attestation.json --engine-base http://127.0.0.1:8000 \
+  --key-file attestation.key --attestation-url http://<engine-host-address>:8010/v1/attestation \
   --backend vllm --host <engine-host-address> --port 8010 --engine-pid <pid>
 ```
+
+`--attestation-url` is the engine's `attestation_url` in the fleet file, character for character: each signature covers it, and the router refuses a signature for another URL.
 
 For an engine in a container, pass `--engine-container` with the container in place of `--engine-pid`. When the engines require an API key, add `--engine-key-env` with the name of the variable that contains it.
 

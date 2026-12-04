@@ -24,7 +24,7 @@ DOCUMENTED = [
     ("fleet", "narwhal.fleet", 2),
     ("effective_config", "narwhal.effective-config", 2),
     ("profiles", "narwhal.profiles", 1),
-    ("attestation", "narwhal.attestation", 1),
+    ("attestation", "narwhal.attestation", 2),
     ("handoff", "narwhal.handoff", 3),
     ("lease", "narwhal.router-lease", 1),
     ("witness", "narwhal.witness-lease", 1),
@@ -42,7 +42,7 @@ DOCUMENTED = [
     ("release_manifest", "narwhal.release-manifest", 1),
 ]
 # Earlier versions that a contract reads beside the one it writes.
-OLDER = {"handoff": [2]}
+OLDER = {"attestation": [1], "handoff": [2]}
 
 
 @pytest.fixture

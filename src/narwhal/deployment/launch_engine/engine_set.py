@@ -13,6 +13,7 @@ from urllib.parse import urlsplit
 
 from narwhal.files import digest as file_digest
 
+from ..spec.fleet_resource.identity import ATTESTATION_KEY_SECRET
 from .checkpoint import json_digest
 from .kubernetes import LAUNCH_VOLUME, MANIFESTS, SIDECAR
 
@@ -201,6 +202,11 @@ def check(
             if reference is None:
                 continue
             keys = {item["key"] for item in reference.get("items", [])}
+            if (reference["name"], keys) == (
+                ATTESTATION_KEY_SECRET["name"],
+                {ATTESTATION_KEY_SECRET["key"]},
+            ):
+                continue
             if api_key_secret is None or (reference["name"], keys) != (
                 api_key_secret["name"],
                 {api_key_secret["key"]},

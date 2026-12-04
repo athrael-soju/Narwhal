@@ -22,7 +22,7 @@ Only the attestation document has a registered contract. The other files carry t
 
 | | |
 | --- | --- |
-| Schema | `narwhal.attestation`, version 1 |
+| Schema | `narwhal.attestation`, version 2. The sidecar also loads version 1. |
 | File | `engine-attestation.json` |
 | Written by | The `attest-capture` stage, through `python -m narwhal.deployment.attestation_contract.cli capture` on the engine host |
 | Read by | The attestation sidecar, which serves it. See [Attestation sidecar routes](../http-api/sidecar.md). |
@@ -37,6 +37,8 @@ The capture derives the document from the launch plan `launch.json`, the runtime
 | `launch` | object | Launch record of the engine. Optional. |
 
 A reader rejects any other top-level field, an unknown contract field, a `sources` key that is no contract field and a populated contract field without a source.
+
+The file and the sidecar's reply share the schema. The reply adds the live engine identity, the digests and the `signature` that a router requires. See [Signed attestations](../../concepts/attestation.md#signed-attestations).
 
 ### Engine contract
 
