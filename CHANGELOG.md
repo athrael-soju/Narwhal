@@ -1,47 +1,5 @@
 # Changelog
 
-## [0.51.0](https://github.com/athrael-soju/Narwhal/compare/v0.50.0...v0.51.0) (2026-12-04)
-
-
-### ⚠ BREAKING CHANGES
-
-* drain one engine per command and keep a file lease through a store error ([#880](https://github.com/athrael-soju/Narwhal/issues/880))
-* **deploy:** a `--fleet` file of `NAME=value` lines is refused with exit code 2. Write a fleet file with `narwhal deploy init`.
-* **dev:** `narwhal dev setup|init|up|verify|status|down` and `--instance` are removed. Use `narwhal deploy ... --target local` and `--run`.
-* **deploy:** `plan` and `run` ignore a deployment variable in the environment. They refused it.
-* **observability:** the monitoring start command leaves the containers of the Compose project `observability` in place. Remove them before starting the stack on a host that ran 0.13.0.
-* **observability:** `/metrics` is absent from the OpenAPI document.
-* **deploy:** `narwhal deploy init --target local --name` exits 2. It was ignored.
-
-### Features
-
-* **deploy:** refuse a file that is not a NarwhalFleet document with one message ([#778](https://github.com/athrael-soju/Narwhal/issues/778)) ([faf9956](https://github.com/athrael-soju/Narwhal/commit/faf995626629b970b8af34bc3f98393ec697ce65))
-* **dev:** remove the subcommands that printed their replacements ([#778](https://github.com/athrael-soju/Narwhal/issues/778)) ([faf9956](https://github.com/athrael-soju/Narwhal/commit/faf995626629b970b8af34bc3f98393ec697ce65))
-* **observability:** serve OpenMetrics from /metrics and answer HEAD ([#794](https://github.com/athrael-soju/Narwhal/issues/794)) ([faf9956](https://github.com/athrael-soju/Narwhal/commit/faf995626629b970b8af34bc3f98393ec697ce65))
-
-
-### Fixes
-
-* **chart:** name the source repository so GHCR links the chart to it ([#709](https://github.com/athrael-soju/Narwhal/issues/709)) ([71e6ff7](https://github.com/athrael-soju/Narwhal/commit/71e6ff73c848db100ca3086e6aecc265894bbc8f))
-* **deploy:** end a Kubernetes controller pass with the reason Stopping on a stop edit ([#878](https://github.com/athrael-soju/Narwhal/issues/878)) ([faf9956](https://github.com/athrael-soju/Narwhal/commit/faf995626629b970b8af34bc3f98393ec697ce65))
-* **deploy:** fail validation for a launch entry without a runtime record ([#878](https://github.com/athrael-soju/Narwhal/issues/878)) ([faf9956](https://github.com/athrael-soju/Narwhal/commit/faf995626629b970b8af34bc3f98393ec697ce65))
-* **deploy:** ignore a deployment variable in the environment in plan and run ([#778](https://github.com/athrael-soju/Narwhal/issues/778)) ([faf9956](https://github.com/athrael-soju/Narwhal/commit/faf995626629b970b8af34bc3f98393ec697ce65))
-* **deploy:** keep the deploy view on a clean screen at a fixed height ([#707](https://github.com/athrael-soju/Narwhal/issues/707)) ([c2a3659](https://github.com/athrael-soju/Narwhal/commit/c2a365958ac620ceebaa93944aa388070ca25f9d))
-* **deploy:** name the fleet field in the engine placement error ([#878](https://github.com/athrael-soju/Narwhal/issues/878)) ([faf9956](https://github.com/athrael-soju/Narwhal/commit/faf995626629b970b8af34bc3f98393ec697ce65))
-* **deploy:** refuse --name on deploy init --target local ([#878](https://github.com/athrael-soju/Narwhal/issues/878)) ([faf9956](https://github.com/athrael-soju/Narwhal/commit/faf995626629b970b8af34bc3f98393ec697ce65))
-* **diagnostics:** collect run.json, deployment-status.json and stages from the root of a run directory ([#878](https://github.com/athrael-soju/Narwhal/issues/878)) ([faf9956](https://github.com/athrael-soju/Narwhal/commit/faf995626629b970b8af34bc3f98393ec697ce65))
-* drain one engine per command and keep a file lease through a store error ([#880](https://github.com/athrael-soju/Narwhal/issues/880)) ([207a669](https://github.com/athrael-soju/Narwhal/commit/207a6691cec5141751849e616768c3806454282f))
-* **observability:** give each queue and waiting gauge its own HELP text ([#878](https://github.com/athrael-soju/Narwhal/issues/878)) ([faf9956](https://github.com/athrael-soju/Narwhal/commit/faf995626629b970b8af34bc3f98393ec697ce65))
-* **observability:** leave the containers of the 0.13.0 Compose project in place when monitoring starts ([#778](https://github.com/athrael-soju/Narwhal/issues/778)) ([faf9956](https://github.com/athrael-soju/Narwhal/commit/faf995626629b970b8af34bc3f98393ec697ce65))
-* **serving:** report a refused connection on any engine call in the process_excluded reason ([#878](https://github.com/athrael-soju/Narwhal/issues/878)) ([faf9956](https://github.com/athrael-soju/Narwhal/commit/faf995626629b970b8af34bc3f98393ec697ce65))
-* **serving:** stop quarantining engines that miss a first-token deadline ([#749](https://github.com/athrael-soju/Narwhal/issues/749)) ([4d688a1](https://github.com/athrael-soju/Narwhal/commit/4d688a1139e8751ba08a60fd600b5b7f8cb45c8b))
-
-
-### Documentation
-
-* crop the README dev demo recording to the demo view's height ([#706](https://github.com/athrael-soju/Narwhal/issues/706)) ([c240f3b](https://github.com/athrael-soju/Narwhal/commit/c240f3b1aa4963295935a4ad9a0f67800766f678))
-* rewrite the documentation from the code and generate the reference pages ([#781](https://github.com/athrael-soju/Narwhal/issues/781)) ([faf9956](https://github.com/athrael-soju/Narwhal/commit/faf995626629b970b8af34bc3f98393ec697ce65))
-
 ## [0.50.0](https://github.com/athrael-soju/Narwhal/compare/v0.13.0...v0.50.0) (2026-12-01)
 
 Adds `narwhal deploy`, which takes SSH hosts, a Kubernetes cluster or a workstation from a fleet file to a serving fleet, and `narwhal fleet` to operate it. Replaces `tools/deployment/`, the `.env` deployment variables, the fleet control service and the `narwhal dev` lifecycle subcommands. See [Upgrading from 0.13.0](#upgrading-from-0130).
