@@ -28,6 +28,7 @@ from narwhal.engines.attestation import (
     read_process_start,
     read_process_start_of,
     sign_attestation,
+    signature_failures,
     verify_attestation,
 )
 
@@ -507,6 +508,32 @@ async def test_a_signed_attestation_over_the_router_nonce_verifies(fleet, docume
     )
 
     assert (attested.identity, attested.failures) == (identity, ())
+
+
+@pytest.mark.parametrize(
+    ("url", "attestation_url"),
+    [
+        pytest.param("HTTP://e0:8000", "http://e0:8010/v1/attestation", id="scheme-case"),
+        pytest.param("http://e0:8000/?", "http://e0:8010/v1/attestation", id="empty-query"),
+        pytest.param("http://e0:8000", "HTTP://e0:8010/v1/attestation?", id="sidecar-url"),
+    ],
+)
+def test_attestation_accepts_a_signature_over_the_normalised_fleet_urls(
+    fleet, document, identity, url, attestation_url
+):
+    engine = replace(fleet.engines[0], url=url, attestation_url=attestation_url)
+
+    failures = signature_failures(fleet, engine, signed(document, identity), NONCE)
+
+    assert failures == []
+
+
+def test_attestation_accepts_a_signature_over_the_original_fleet_urls(fleet, document, identity):
+    url, attestation_url = "HTTP://e0:8000", "HTTP://e0:8010/v1/attestation?"
+    engine = replace(fleet.engines[0], url=url, attestation_url=attestation_url)
+    payload = signed(document, identity, url=attestation_url, engine=url)
+
+    assert signature_failures(fleet, engine, payload, NONCE) == []
 
 
 @pytest.mark.anyio
