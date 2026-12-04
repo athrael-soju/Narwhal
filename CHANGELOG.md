@@ -4,6 +4,16 @@ All notable changes to Narwhal are documented in this file. Releases after 0.52.
 
 ## [Unreleased]
 
+## [0.53.0] - 2026-12-04
+
+### Added
+
+- The local target runs on Apple silicon macOS with Metal. Both dev templates pin a llama.cpp macOS arm64 build.
+
+### Changed
+
+- The release images ship updated Python dependencies, including FastAPI 0.165.0, Starlette 1.10.0 and uvicorn 0.55.0.
+
 ## [0.52.1] - 2026-12-04
 
 ### Fixed
@@ -454,5 +464,6 @@ Narwhal's initial public release routes LLM inference across prefill and decode 
 
 See the configuration reference for defaults and the measurement guide for deployment requirements.
 
-[Unreleased]: https://github.com/athrael-soju/Narwhal/compare/v0.52.1...HEAD
+[Unreleased]: https://github.com/athrael-soju/Narwhal/compare/v0.53.0...HEAD
+[0.53.0]: https://github.com/athrael-soju/Narwhal/compare/v0.52.1...v0.53.0
 [0.52.1]: https://github.com/athrael-soju/Narwhal/compare/v0.52.0...v0.52.1
