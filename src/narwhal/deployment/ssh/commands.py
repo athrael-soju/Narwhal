@@ -812,7 +812,7 @@ def _served(
     name = env.get("NARWHAL_FLEET_NAME") or "The fleet"
     until = _until(args)
     last = until in (stage_run.LAST_STAGE, TRIAL_STAGE)
-    balancer = env.get("NARWHAL_LOAD_BALANCER_URL", "")
+    balancer = env.get("NARWHAL_LOAD_BALANCER_TLS_URL") or env.get("NARWHAL_LOAD_BALANCER_URL", "")
     facts = [
         ("Load balancer" if balancer else "Router", balancer or env.get("NARWHAL_ROUTER_URL", ""))
     ]
@@ -865,7 +865,9 @@ def _heading(args: argparse.Namespace, env: Mapping[str, str]) -> progress.Headi
         lines=[
             " · ".join(part for part in (model, f"context {context}" if context else "") if part)
         ],
-        address=env.get("NARWHAL_LOAD_BALANCER_URL") or env.get("NARWHAL_ROUTER_URL", ""),
+        address=env.get("NARWHAL_LOAD_BALANCER_TLS_URL")
+        or env.get("NARWHAL_LOAD_BALANCER_URL")
+        or env.get("NARWHAL_ROUTER_URL", ""),
     )
 
 

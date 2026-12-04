@@ -7,7 +7,7 @@ metadata:
     "app.kubernetes.io/name": "narwhal"
     "app.kubernetes.io/part-of": "narwhal"
   annotations:
-    "narwhal-inference.com/schema-sha256": "4e21aa90e25a6d188b286576e936ddd7761dc7135f662ce6c06fab23b86b617a"
+    "narwhal-inference.com/schema-sha256": "82b35f89e0b84d68f87dd156f1b09d049e277f13de3a82bad2f0feab78705ef1"
 spec:
   group: "narwhal-inference.com"
   names:
@@ -1369,6 +1369,24 @@ spec:
                           description: "http://HOST:PORT HAProxy binds, the origin clients use"
                           maxLength: 256
                           pattern: "^http://[^\\s/\\x00-\\x1f\\x7f-\\x9f]+/?$"
+                        tls:
+                          type: "object"
+                          description: "A TLS listener of HAProxy, beside the HTTP one"
+                          properties:
+                            url:
+                              type: "string"
+                              description: "https://HOST:PORT HAProxy binds with TLS, the origin clients use"
+                              maxLength: 256
+                              pattern: "^https://[^\\s/\\x00-\\x1f\\x7f-\\x9f]+/?$"
+                            certificate:
+                              type: "string"
+                              description: "The PEM file on the load balancer's host with the certificate, its chain and the private key. The SSH user must be able to read it"
+                              maxLength: 4096
+                              minLength: 1
+                              pattern: "^[^\\x00-\\x1f\\x7f-\\x9f]+$"
+                          required:
+                            - "url"
+                            - "certificate"
                       required:
                         - "url"
                     lease:

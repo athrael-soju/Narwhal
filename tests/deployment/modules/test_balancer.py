@@ -38,3 +38,20 @@ def test_render_forwards_each_serving_route_and_denies_the_rest():
 def test_render_refuses_a_configuration_without_its_placeholders(change, named):
     with pytest.raises(ValueError, match=named):
         balancer.render(change(balancer.shipped()), ":8000", ("a:1", "b:2"))
+
+
+def test_render_adds_a_tls_listener_with_the_same_route_rules():
+    text = balancer.render(balancer.shipped(), "10.0.0.9:8080", ("a:1", "b:2"), "10.0.0.9:8443")
+
+    lines = text.splitlines()
+    plain = lines.index("    bind 10.0.0.9:8080")
+    assert lines[plain + 1] == (
+        f"    bind 10.0.0.9:8443 ssl crt {balancer.CONTAINER_CERTIFICATE} ssl-min-ver TLSv1.2"
+    )
+    assert text.count("http-request deny deny_status 404 unless") == 1
+
+
+def test_render_without_a_tls_address_binds_no_certificate():
+    text = balancer.render(balancer.shipped(), ":8000", ("a:1", "b:2"))
+
+    assert " ssl " not in text

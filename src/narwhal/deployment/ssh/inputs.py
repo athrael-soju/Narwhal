@@ -74,16 +74,21 @@ class Pair:
     balancer_bind: str
     haproxy_image: str
     witness_url: str
+    balancer_tls_url: str = ""
+    balancer_tls_bind: str = ""
+    balancer_tls_certificate: str = ""
 
 
-def _origin(env: Mapping[str, str], name: str, what: str, problems: list[str]) -> str:
+def _origin(
+    env: Mapping[str, str], name: str, what: str, problems: list[str], scheme: str = "http"
+) -> str:
     address = urlsplit(env.get(name, ""))
     try:
         port = address.port
     except ValueError:
         port = None
-    if address.scheme != "http" or not address.hostname or port is None or address.path.strip("/"):
-        problems.append(f"set {name} to {what}'s http://HOST:PORT")
+    if address.scheme != scheme or not address.hostname or port is None or address.path.strip("/"):
+        problems.append(f"set {name} to {what}'s {scheme}://HOST:PORT")
         return ""
     return address.netloc
 
@@ -146,6 +151,26 @@ def pair(env: Mapping[str, str]) -> Pair:
             "spec.ssh.lease.witnessHost a destination with a host name or address both router "
             "hosts reach"
         )
+    tls_url = env.get("NARWHAL_LOAD_BALANCER_TLS_URL", "").rstrip("/")
+    certificate = env.get("NARWHAL_LOAD_BALANCER_TLS_CERTIFICATE", "")
+    tls_bind = ""
+    if tls_url or certificate:
+        tls_bind = _origin(
+            env,
+            "NARWHAL_LOAD_BALANCER_TLS_URL",
+            "the load balancer's TLS listener",
+            problems,
+            "https",
+        )
+        if not certificate.startswith("/"):
+            problems.append(
+                "set NARWHAL_LOAD_BALANCER_TLS_CERTIFICATE to the absolute path of the PEM file "
+                "on the load balancer's host"
+            )
+        if tls_bind and tls_bind == bind:
+            problems.append(
+                "set NARWHAL_LOAD_BALANCER_TLS_URL to another port than NARWHAL_LOAD_BALANCER_URL"
+            )
     image = env.get("NARWHAL_HAPROXY_IMAGE", "")
     if not _IMAGE.fullmatch(image):
         problems.append("pin NARWHAL_HAPROXY_IMAGE to an image ID or registry digest")
@@ -157,6 +182,9 @@ def pair(env: Mapping[str, str]) -> Pair:
         bind,
         image,
         witness,
+        tls_url,
+        tls_bind,
+        certificate,
     )
 
 

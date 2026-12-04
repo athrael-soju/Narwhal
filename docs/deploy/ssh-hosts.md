@@ -125,7 +125,8 @@ The example covers engines 1 and 2 with the default ranges.
 | Engine hosts | Each other | The KV side-channel ports and the UCX TCP port ranges |
 | Engine hosts | Each other, on the fabric addresses | The fabric test port |
 | Router hosts and the load balancer host | Router hosts | The ports of both routers |
-| Clients | The load balancer host | The load balancer port |
+| Clients | The load balancer host | The load balancer port. With `spec.ssh.loadBalancer.tls`, the TLS port only |
+| The primary router host | The load balancer host | The load balancer port, which the monitoring stack reads |
 | Router hosts | The witness host | The witness port, open to both router hosts only |
 
 ## Check the network interface

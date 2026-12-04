@@ -8,7 +8,16 @@ from ....observability.stack.make_targets import DEFAULT_FLEET
 from ... import model_fetch
 from .. import router_settings
 from .identity import MAX_ENGINES
-from .patterns import DESTINATION, FABRIC_INTERFACE, HOST_NAME, ORIGIN, PATH, PRINTABLE, SHA256
+from .patterns import (
+    DESTINATION,
+    FABRIC_INTERFACE,
+    HOST_NAME,
+    ORIGIN,
+    PATH,
+    PRINTABLE,
+    SHA256,
+    TLS_ORIGIN,
+)
 from .rules import (
     array_field,
     boolean_field,
@@ -29,15 +38,39 @@ def _origin(description: str) -> dict:
     return string_field(description, 256, pattern=ORIGIN)
 
 
-def _role_host(description: str, *, url: str, required: Sequence[str] = ("url",)) -> dict:
+def _role_host(
+    description: str,
+    *,
+    url: str,
+    required: Sequence[str] = ("url",),
+    more: dict | None = None,
+) -> dict:
     return object_field(
         description,
         {
             "host": string_field("The name of the host in spec.ssh.hosts", 63, pattern=HOST_NAME),
             "url": _origin(url),
+            **(more or {}),
         },
         required=required,
     )
+
+
+_BALANCER_TLS = object_field(
+    "A TLS listener of HAProxy, beside the HTTP one",
+    {
+        "url": string_field(
+            "https://HOST:PORT HAProxy binds with TLS, the origin clients use",
+            256,
+            pattern=TLS_ORIGIN,
+        ),
+        "certificate": _path(
+            "The PEM file on the load balancer's host with the certificate, its chain and the "
+            "private key. The SSH user must be able to read it"
+        ),
+    },
+    required=["url", "certificate"],
+)
 
 
 _SSH_ENGINE = object_field(
@@ -127,6 +160,7 @@ SSH = object_field(
             "The HAProxy load balancer of a router pair. Its host is the primary router's by "
             "default",
             url="http://HOST:PORT HAProxy binds, the origin clients use",
+            more={"tls": _BALANCER_TLS},
         ),
         "lease": object_field(
             "How the router pair elects its primary: through narwhal-witness, which grants the "

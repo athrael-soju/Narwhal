@@ -70,6 +70,9 @@ The hosts in `spec.ssh.hosts` that run the shared services of the fleet.
 | `ssh.loadBalancer` | | Object | The HAProxy load balancer of a router pair. Its host is the primary router's by default. |
 | `ssh.loadBalancer.host` | | DNS label, at most 63 characters | The name of the host in `spec.ssh.hosts`. |
 | `ssh.loadBalancer.url` | | `http://HOST:PORT`, at most 256 characters | http://HOST:PORT HAProxy binds, the origin clients use. Required. |
+| `ssh.loadBalancer.tls` | | Object | A TLS listener of HAProxy, beside the HTTP one. |
+| `ssh.loadBalancer.tls.url` | | `https://HOST:PORT`, at most 256 characters | https://HOST:PORT HAProxy binds with TLS, the origin clients use. Required. |
+| `ssh.loadBalancer.tls.certificate` | | Path, 1 to 4096 characters | The PEM file on the load balancer's host with the certificate, its chain and the private key. The SSH user must be able to read it. Required. |
 | `ssh.lease` | | Object | How the router pair elects its primary: through narwhal-witness, which grants the lease. |
 | `ssh.lease.witnessHost` | | DNS label, at most 63 characters | The host, from `spec.ssh.hosts`, that runs the witness on port 8470. It defaults to the load balancer's host. Give a host other than both router hosts, so the pair survives the loss of either. |
 | `ssh.monitoring` | | Object | The monitoring stack on the primary router's host. |

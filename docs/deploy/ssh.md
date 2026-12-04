@@ -112,6 +112,25 @@ narwhal deploy init \
 
 A comment above `spec.ssh.standby` lists the host losses the fleet keeps serving through. To move a role, set the `host` of its section to another name from `spec.ssh.hosts`. `plan` prints the same survival note for the layout as edited. For how the pair elects its primary, see [Router lease and failover](../concepts/router-failover.md).
 
+### Serve over TLS
+
+HAProxy serves plain HTTP at `spec.ssh.loadBalancer.url`. To add a TLS listener, put a PEM file with the certificate, its chain and the private key on the load balancer host, readable by the SSH user, and name it in the fleet file:
+
+```yaml
+spec:
+  ssh:
+    loadBalancer:
+      host: host-c
+      url: http://192.0.2.30:8080
+      tls:
+        url: https://inference.example.com:8443
+        certificate: /etc/narwhal/tls.pem
+```
+
+HAProxy binds the host and port of `tls.url` with the certificate and accepts TLS 1.2 and later. The listener forwards the same routes as the HTTP one. The `load-balancer` stage requests `/ready` at `tls.url` and verifies the certificate against the host name in the URL, so the certificate must name that host.
+
+The monitoring stack and the stages keep using the HTTP listener. Open only the TLS port to clients, as in [Open the firewall](ssh-hosts.md#open-the-firewall).
+
 ## Deploy the fleet
 
 ### Preview the run
