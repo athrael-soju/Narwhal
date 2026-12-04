@@ -16,7 +16,7 @@ For the fields of the manifest, see [Release manifest](../reference/files/releas
 
 ## What a release publishes
 
-Each release attaches two files to its GitHub release: the manifest `narwhal-release-manifest.json` and its signature bundle `narwhal-release-manifest.json.sigstore.json`. The manifest lists every image of the release by digest:
+Each release attaches the wheel, the source archive, the manifest `narwhal-release-manifest.json` and the manifest's signature bundle `narwhal-release-manifest.json.sigstore.json` to its GitHub release. The manifest lists every image of the release by digest:
 
 | Entry | Image |
 | --- | --- |

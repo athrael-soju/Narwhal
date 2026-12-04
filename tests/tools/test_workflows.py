@@ -11,6 +11,8 @@ from pathlib import Path
 import pytest
 import yaml
 
+from narwhal.deployment.spec import release_manifest
+
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOWS = ROOT / ".github" / "workflows"
 RELEASE_PAGE = ROOT / "docs" / "deploy" / "release.md"
@@ -457,6 +459,8 @@ def test_scorecard_runs_on_main_and_publishes_its_results(scorecard):
 
     assert set(on) == {"branch_protection_rule", "push", "schedule"}
     assert on["push"] == {"branches": ["main"]}
+    # A schedule event's payload has no repository object.
+    assert "github.event.repository" not in scorecard["jobs"]["analysis"]["if"]
     assert action["with"]["publish_results"] is True
     assert uploads == [{"sarif_file": action["with"]["results_file"]}]
 
@@ -610,5 +614,150 @@ def test_the_digest_workflow_refreshes_weekly_and_dispatches_ci():
         'python tools/maintenance/refresh_digests.py --summary "$RUNNER_TEMP/summary.md"' in script
     )
     assert 'gh workflow run ci.yml --repo "$GITHUB_REPOSITORY" --ref "$BRANCH"' in script
+    assert 'gh workflow run pr-title.yml --repo "$GITHUB_REPOSITORY" --ref "$BRANCH"' in script
+    assert '-f pr_number="$number"' in script
     assert "--base main" in script
     assert job["env"]["TITLE"].startswith("build(deps): ")
+
+
+def upstream(jobs: dict, name: str) -> set[str]:
+    """Every job that a job waits for, directly or through another job."""
+    found: set[str] = set()
+    for need in needs(jobs[name]):
+        found |= {need} | upstream(jobs, need)
+    return found
+
+
+def script(job: dict) -> str:
+    """The joined shell of every step of a job."""
+    return joined("\n".join(step.get("run", "") for step in job["steps"]))
+
+
+def test_the_release_workflow_runs_on_main_and_retries_only(release, jobs):
+    inspect = str(jobs["inspect"]["if"])
+
+    assert set(triggers(release)) == {"push", "workflow_dispatch"}
+    assert triggers(release)["push"] == {"branches": ["main"]}
+    assert "github.ref == 'refs/heads/main'" in inspect
+    assert "github.repository == 'athrael-soju/Narwhal'" in inspect
+    assert "!github.event.repository.private" in inspect
+
+
+@pytest.mark.parametrize(
+    ("name", "waits_for"),
+    [
+        ("image", {"inspect", "build", "smoke"}),
+        ("manifest", {"inspect", "image", "charts"}),
+        ("sign", {"inspect", "image", "charts", "manifest"}),
+        ("attach", {"inspect", "publish", "manifest", "sign"}),
+    ],
+)
+def test_each_artifact_job_names_the_release_gate_and_its_inputs(jobs, name, waits_for):
+    assert jobs[name]["if"] == RELEASE_GATE
+    assert set(needs(jobs[name])) == waits_for
+
+
+def test_pypi_and_the_github_release_wait_for_the_signed_images_and_manifest(jobs):
+    artifacts = {"image", "charts", "manifest", "sign"}
+
+    assert all(artifacts <= upstream(jobs, name) for name in ("publish", "pypi", "attach"))
+    assert not any(upstream(jobs, name) & {"publish", "pypi", "attach"} for name in artifacts)
+
+
+@pytest.mark.parametrize("name", ["image", "charts", "manifest", "sign"])
+def test_each_artifact_job_checks_out_the_release_commit(jobs, name):
+    checkout = jobs[name]["steps"][0]
+
+    assert checkout["uses"].startswith("actions/checkout@")
+    assert checkout["with"]["ref"] == "${{ needs.inspect.outputs.sha }}"
+
+
+def test_the_charts_and_the_manifest_take_the_digests_the_image_job_pushed(jobs):
+    for name in ("charts", "manifest"):
+        env = jobs[name]["env"]
+        assert env["DIGEST"] == "${{ needs.image.outputs.digest }}"
+        assert env["HOST_DIGEST"] == "${{ needs.image.outputs.host-digest }}"
+        assert env["VERSION"] == "${{ needs.inspect.outputs.version }}"
+
+
+def test_a_retry_moves_no_tag_and_replaces_no_asset(jobs):
+    image, charts, attached = script(jobs["image"]), script(jobs["charts"]), script(jobs["attach"])
+    held, built = image.split(" else ", 1)
+    kept, pushed = charts.split("Kept ${CHARTS#oci://}", 1)
+
+    assert 'published "$image:$VERSION" --revision "$SHA")' in image
+    assert "docker push" not in held
+    assert 'docker push "$image:$VERSION"' in built
+    assert image.count("docker push") == 1
+    assert "push-chart" not in kept
+    assert "push-chart" in pushed.split(" else ", 1)[1]
+    assert 'cmp -s "attached/$file" "manifest/$file"' in attached
+    assert "--clobber" not in attached
+
+
+def test_the_sign_job_checks_each_pushed_artifact_before_it_signs(jobs, sign):
+    [checked] = [
+        index
+        for index, step in enumerate(sign)
+        if "release_artifacts.py check-pushed" in step.get("run", "")
+    ]
+    check = joined(sign[checked]["run"])
+
+    assert not any(publishes({"steps": [step]}) for step in sign[:checked])
+    assert any(publishes({"steps": [step]}) for step in sign[checked:])
+    assert '--image "narwhal=$IMAGE@$DIGEST"' in check
+    assert '--image "narwhal-host=$HOST_IMAGE@$HOST_DIGEST"' in check
+    assert '--chart "narwhal=$CHARTS/narwhal@$NARWHAL_CHART_DIGEST"' in check
+    assert jobs["sign"]["env"]["DIGEST"] == "${{ needs.image.outputs.digest }}"
+    assert jobs["sign"]["env"]["NARWHAL_CHART_DIGEST"] == "${{ needs.charts.outputs.narwhal }}"
+
+
+def test_ci_builds_every_image_target_the_release_pushes_and_pushes_none(jobs):
+    ci = load("ci.yml")["jobs"]
+    build = script(ci["image"])
+    loop = "for target in narwhal host; do"
+
+    assert loop in script(jobs["image"])
+    assert loop in build
+    assert 'docker build --target "$target"' in build
+    assert not re.search(r"docker (?:push|login)", build)
+    assert "image" in needs(ci["gates"])
+
+
+@pytest.fixture
+def identity(jobs: dict) -> str:
+    """The certificate identity that a keyless signature of the release workflow carries."""
+    inspect = str(jobs["inspect"]["if"])
+    repository = re.search(r"github\.repository == '([^']+)'", inspect)
+    ref = re.search(r"github\.ref == '([^']+)'", inspect)
+    assert repository is not None
+    assert ref is not None
+    return f"https://github.com/{repository[1]}/.github/workflows/release.yml@{ref[1]}"
+
+
+def test_narwhal_deploy_checks_the_manifest_with_the_identity_the_sign_job_checks(jobs, identity):
+    env = jobs["sign"]["env"]
+
+    assert env["CERTIFICATE_IDENTITY_REGEXP"] == release_manifest.CERTIFICATE_IDENTITY_REGEXP
+    assert env["CERTIFICATE_OIDC_ISSUER"] == release_manifest.CERTIFICATE_OIDC_ISSUER
+    assert re.fullmatch(release_manifest.CERTIFICATE_IDENTITY_REGEXP, identity)
+    assert f'--bundle "$RUNNER_TEMP/manifest/{release_manifest.BUNDLE_NAME}"' in script(
+        jobs["sign"]
+    )
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        lambda identity: identity.replace("release.yml", "ci.yml"),
+        lambda identity: identity.replace("refs/heads/main", "refs/heads/feature"),
+        lambda identity: identity.replace("refs/heads/main", "refs/tags/v1.0.0"),
+        lambda identity: identity.replace("athrael-soju", "someone"),
+        lambda identity: identity.replace("release.yml", "releasexyml"),
+        lambda identity: f"https://example.com/{identity}",
+        lambda identity: f"{identity}-extra",
+    ],
+    ids=["workflow", "branch", "tag", "repository", "dot", "prefix", "suffix"],
+)
+def test_the_release_identity_refuses_another_signer(identity, change):
+    assert not re.search(release_manifest.CERTIFICATE_IDENTITY_REGEXP, change(identity))

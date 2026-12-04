@@ -48,8 +48,10 @@ jobs:
           if [ -z "$number" ]; then
             gh pr create --repo "$GITHUB_REPOSITORY" --base main --head "$BRANCH" \
               --title "$TITLE" --body-file "$RUNNER_TEMP/summary.md"
+            number=$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$BRANCH" --base main --state open --json number --jq '.[0].number')
           else
             gh pr edit "$number" --repo "$GITHUB_REPOSITORY" --body-file "$RUNNER_TEMP/summary.md"
           fi
-          # A pull request that the workflow token opens starts no workflow, so dispatch CI.
+          # A pull request that the workflow token opens starts no workflow, so dispatch CI and the title check.
           gh workflow run ci.yml --repo "$GITHUB_REPOSITORY" --ref "$BRANCH"
+          gh workflow run pr-title.yml --repo "$GITHUB_REPOSITORY" --ref "$BRANCH" -f pr_number="$number"
