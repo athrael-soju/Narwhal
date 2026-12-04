@@ -45,7 +45,7 @@ def accessed(fleet_file, deploy, checked, answer):
     answer("host-a\n", destination=A)
     answer("host-b\n", destination=B)
     status, result = deploy("run", "--fleet", str(fleet_file), "--until", "access", *RELEASE)
-    assert status == 0
+    assert status == 0, result["errors"]
     return result
 
 
