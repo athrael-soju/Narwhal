@@ -147,7 +147,7 @@ The router builds the document on each request and does not write it to disk. Di
 | `router.fleet_sha256` | string | SHA-256 of the fleet file that the router loaded. |
 | `wave.id` | string | ID of the open wave. |
 | `wave.active` | boolean | Whether a wave is open. |
-| `wave.ready_to_stop` | boolean | Whether every engine of the wave is drained. |
+| `wave.ready_to_stop` | boolean | Whether a wave is open and every engine of it is drained. |
 | `engines` | object | State of each engine, by engine ID. See the next table. |
 | `events` | list | Last 200 lifecycle events. |
 | `engine_restart_policy` | string | `individual` or `whole_wave`. |

@@ -1097,7 +1097,9 @@ class LifecycleWaveOut(BaseModel):
         description="ID of the open whole-wave drain, recovery or restart. Empty when none is open"
     )
     active: bool = Field(description="Whether a whole wave is open")
-    ready_to_stop: bool = Field(description="Whether every engine of the open wave is `drained`")
+    ready_to_stop: bool = Field(
+        description="Whether every engine of the open wave is `drained`. False when no wave is open"
+    )
 
 
 class LifecycleRouterOut(BaseModel):

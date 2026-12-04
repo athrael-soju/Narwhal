@@ -256,7 +256,7 @@ Active restart wave and whether its engines can stop.
 | --- | --- | --- |
 | `id` | string | ID of the open whole-wave drain, recovery or restart. Empty when none is open. |
 | `active` | boolean | Whether a whole wave is open. |
-| `ready_to_stop` | boolean | Whether every engine of the open wave is `drained`. |
+| `ready_to_stop` | boolean | Whether every engine of the open wave is `drained`. False when no wave is open. |
 
 #### `lifecycle.engines.*`
 
