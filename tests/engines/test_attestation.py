@@ -528,6 +528,14 @@ def test_a_signature_verifies_for_fleet_urls_that_the_launch_plan_writes_differe
     assert failures == []
 
 
+def test_a_signature_over_the_text_of_the_fleet_urls_verifies(fleet, document, identity):
+    url, attestation_url = "HTTP://e0:8000", "HTTP://e0:8010/v1/attestation?"
+    engine = replace(fleet.engines[0], url=url, attestation_url=attestation_url)
+    payload = signed(document, identity, url=attestation_url, engine=url)
+
+    assert signature_failures(fleet, engine, payload, NONCE) == []
+
+
 @pytest.mark.anyio
 @pytest.mark.parametrize(("make", "failure"), REFUSED)
 async def test_an_attestation_whose_signature_fails_is_refused(

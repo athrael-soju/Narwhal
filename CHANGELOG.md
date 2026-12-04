@@ -6,7 +6,7 @@ All notable changes to Narwhal are documented in this file. Releases after 0.52.
 
 ### Fixed
 
-- The router accepts the attestation of an engine whose URL or attestation URL the fleet file writes with an upper-case scheme or an empty query. Before, the signature check refused it.
+- The router accepts the attestation of an engine whose URL or attestation URL the fleet file writes with an upper-case scheme or an empty query. Before, the signature check refused it. A join is refused when a member already has the same URL in that form.
 
 ## [0.53.0] - 2026-12-04
 
