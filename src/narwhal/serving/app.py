@@ -317,7 +317,10 @@ def create_app(
             "request has none",
         ),
     ) -> JSONResponse:
-        response = JSONResponse(content=handoff_state.answer(router, x_narwhal_handoff_nonce))
+        response = JSONResponse(
+            content=handoff_state.answer(router, x_narwhal_handoff_nonce),
+            headers={"cache-control": "no-store"},
+        )
         body = bytes(response.body)
         signature = handoff_state.sign(json.loads(body), body, control_token)
         response.headers[handoff_state.SIGNATURE_HEADER] = signature

@@ -229,7 +229,7 @@ Returns one Prometheus HTTP service discovery target group for each engine, with
 
 ## `GET /narwhal/handoff`
 
-Returns the live [state handoff](../files/router-state.md#state-handoff) of the router, signed in the `X-Narwhal-Handoff-Signature` header. A standby router reads it to shadow the primary and sends a new nonce with each request, so that a recorded answer cannot pass as a later one. See [Signature](../files/router-state.md#signature).
+Returns the live [state handoff](../files/router-state.md#state-handoff) of the router, signed in the `X-Narwhal-Handoff-Signature` header. A standby router reads it to shadow the primary and sends a new nonce with each request, so that a recorded answer cannot pass as a later one. The answer carries `Cache-Control: no-store`, so that a cache between the routers does not serve an earlier answer. See [Signature](../files/router-state.md#signature).
 
 | Parameter | In | Type | Default | Description |
 | --- | --- | --- | --- | --- |
