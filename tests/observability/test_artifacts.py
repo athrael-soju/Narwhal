@@ -73,7 +73,7 @@ def test_render_dashboard_rejects_a_placeholder_it_cannot_fill():
 def test_scope_to_fleet_adds_the_fleet_matcher_and_variable():
     document = source(
         bare="rate(narwhal_served_total{}[5m])",
-        labelled='narwhal_router_ready{instance=~"$router"}',
+        labeled='narwhal_router_ready{instance=~"$router"}',
         legend="up",
     )
     document["spec"]["elements"]["legend"]["legendFormat"] = "{{instance}} ${router}"
@@ -82,7 +82,7 @@ def test_scope_to_fleet_adds_the_fleet_matcher_and_variable():
 
     elements = scoped["spec"]["elements"]
     assert elements["bare"]["expr"] == f"rate(narwhal_served_total{{{FLEET_MATCHER}}}[5m])"
-    assert elements["labelled"]["expr"] == (
+    assert elements["labeled"]["expr"] == (
         f'narwhal_router_ready{{{FLEET_MATCHER},instance=~"$router"}}'
     )
     assert elements["legend"]["legendFormat"] == "{{instance}} ${router}"

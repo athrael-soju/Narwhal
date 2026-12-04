@@ -293,20 +293,20 @@ async def takeovers(
         active = await current_holder(http, routers)
         standby = "router-b" if active == "router-a" else "router-a"
         old = routers.processes[active]
-        signalled = time.time()
+        signaled = time.time()
         old.send_signal(signal.SIGKILL if args.signal == "KILL" else signal.SIGTERM)
-        record: dict = {"stopped": active, "signal": args.signal, "signalled_at": signalled}
+        record: dict = {"stopped": active, "signal": args.signal, "signaled_at": signaled}
         if args.both:
             shadow = routers.processes[standby]
             shadow.send_signal(signal.SIGTERM)
             await wait_exit(old, 60.0)
             await wait_exit(shadow, 60.0)
-            record["exited_s"] = round(time.time() - signalled, 3)
+            record["exited_s"] = round(time.time() - signaled, 3)
             routers.start(active, standby_of=standby)
             routers.start(standby, standby_of=active)
             holder = await wait_holder(http, routers, [active, standby])
             record["holder"] = holder
-            record["holder_ready_s"] = round(time.time() - signalled, 3)
+            record["holder_ready_s"] = round(time.time() - signaled, 3)
             other = standby if holder == active else active
             await wait_standby(http, routers.url(other), 30.0)
             records.append(record)
@@ -315,7 +315,7 @@ async def takeovers(
             continue
         if args.restart_after is None:
             await wait_exit(old, 60.0)
-            record["exited_s"] = round(time.time() - signalled, 3)
+            record["exited_s"] = round(time.time() - signaled, 3)
             routers.start(active, standby_of=standby)
         candidates = [standby]
         if args.restart_after is None or args.signal == "KILL":
@@ -324,10 +324,10 @@ async def takeovers(
         record["holder"] = holder
         if args.restart_after is not None and holder != standby:
             raise RuntimeError(f"{holder} took over, not the standby {standby}")
-        record["holder_ready_s"] = round(time.time() - signalled, 3)
+        record["holder_ready_s"] = round(time.time() - signaled, 3)
         if args.restart_after is not None:
             await wait_exit(old, 60.0)
-            record["exited_s"] = round(time.time() - signalled, 3)
+            record["exited_s"] = round(time.time() - signaled, 3)
             await asyncio.sleep(args.restart_after)
             routers.start(active, standby_of=standby)
         other = standby if holder == active else active
@@ -336,7 +336,7 @@ async def takeovers(
         active = holder
         await asyncio.sleep(args.interval)
     for record in records:
-        start = record["signalled_at"]
+        start = record["signaled_at"]
         name = record["stopped"]
         refused = timeline.first(name, start, lambda state: state != "200 ready")
         answering = timeline.first(name, start, lambda state: state.startswith("503"))
@@ -350,7 +350,7 @@ async def takeovers(
 def window_of(row: dict, records: list[dict], span: float) -> int | None:
     """Index of the takeover whose window holds the start of a request."""
     for index, record in enumerate(records):
-        if record["signalled_at"] - 1.0 <= row["started_at"] <= record["signalled_at"] + span:
+        if record["signaled_at"] - 1.0 <= row["started_at"] <= record["signaled_at"] + span:
             return index
     return None
 
@@ -454,7 +454,7 @@ async def run(args: argparse.Namespace) -> int:
         found = window_of(row, records, args.interval)
         if row["status"] in ACCEPTED and row["outcome"] in ("completed", "http_error"):
             continue
-        started = row["started_at"] - records[found]["signalled_at"] if found is not None else None
+        started = row["started_at"] - records[found]["signaled_at"] if found is not None else None
         errors.append(
             {
                 "takeover": found,
@@ -467,7 +467,7 @@ async def run(args: argparse.Namespace) -> int:
             }
         )
     for record in records:
-        record["signalled_at"] = round(record["signalled_at"], 3)
+        record["signaled_at"] = round(record["signaled_at"], 3)
     report = {
         "config": str(args.config),
         "image": args.image,
@@ -477,12 +477,12 @@ async def run(args: argparse.Namespace) -> int:
         "takeovers": records,
         "errors": errors,
         "both_ready": [
-            round(moment - records[0]["signalled_at"], 3) for moment in timeline.both_ready()
+            round(moment - records[0]["signaled_at"], 3) for moment in timeline.both_ready()
         ]
         if records
         else [],
         "timeline": [
-            [round(moment - records[0]["signalled_at"], 3), name, state]
+            [round(moment - records[0]["signaled_at"], 3), name, state]
             for moment, name, state in timeline.events
         ]
         if records

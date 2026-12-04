@@ -518,7 +518,7 @@ async def test_a_signed_attestation_over_the_router_nonce_verifies(fleet, docume
         pytest.param("http://e0:8000", "HTTP://e0:8010/v1/attestation?", id="sidecar-url"),
     ],
 )
-def test_attestation_accepts_a_signature_over_the_normalised_fleet_urls(
+def test_attestation_accepts_a_signature_over_the_normalized_fleet_urls(
     fleet, document, identity, url, attestation_url
 ):
     engine = replace(fleet.engines[0], url=url, attestation_url=attestation_url)

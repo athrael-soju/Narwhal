@@ -231,14 +231,14 @@ def test_published_refuses_an_unreadable_tag(registry, answer, match):
         release_artifacts.published("ghcr.io/x/n:1.0")
 
 
-def labelled(revision: str) -> dict:
+def labeled(revision: str) -> dict:
     """Image config with a revision label."""
     return {"config": {"Labels": {release_artifacts.REVISION: revision}}}
 
 
 @pytest.mark.parametrize(
     "image",
-    [labelled("abc"), {"linux/amd64": labelled("abc"), "linux/arm64": labelled("abc")}],
+    [labeled("abc"), {"linux/amd64": labeled("abc"), "linux/arm64": labeled("abc")}],
     ids=["single", "per-platform"],
 )
 def test_published_accepts_an_image_of_the_revision(registry, image):
@@ -249,8 +249,8 @@ def test_published_accepts_an_image_of_the_revision(registry, image):
 
 @pytest.mark.parametrize(
     "image",
-    [labelled("old"), {"linux/amd64": labelled("abc"), "linux/arm64": {"config": {}}}],
-    ids=["other-revision", "unlabelled-platform"],
+    [labeled("old"), {"linux/amd64": labeled("abc"), "linux/arm64": {"config": {}}}],
+    ids=["other-revision", "unlabeled-platform"],
 )
 def test_published_refuses_an_image_of_another_revision(registry, image):
     registry(json.dumps({"digest": digest(1)}), image)

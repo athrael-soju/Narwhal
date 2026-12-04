@@ -8,7 +8,7 @@ CONTROL = r"[\x00-\x1f\x7f-\x9f]"
 PRINTABLE = r"^[^\x00-\x1f\x7f-\x9f]*$"
 
 
-NORMALISED = r"^(/[^/\x00-\x1f\x7f-\x9f]+)+$"
+NORMALIZED = r"^(/[^/\x00-\x1f\x7f-\x9f]+)+$"
 
 
 HOST_PATH_REFUSED = (

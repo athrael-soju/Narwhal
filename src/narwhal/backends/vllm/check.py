@@ -54,7 +54,7 @@ tokenizer = AutoTokenizer.from_pretrained(
     trust_remote_code=trust_remote_code,
     local_files_only=True
 )
-assert tokenizer is not None, 'checkpoint tokenizer did not initialise'
+assert tokenizer is not None, 'checkpoint tokenizer did not initialize'
 print(json.dumps({'connector': connector.__module__ + '.' + connector.__name__}))
 print('NARWHAL_TOKENIZER_READY=1')
 from vllm.engine.arg_utils import EngineArgs

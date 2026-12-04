@@ -75,7 +75,7 @@ FIXED_LENGTH = frozenset(
 PATTERNS: dict[str, str] = {
     patterns.PRINTABLE: "Printable text",
     patterns.PATH: "Path",
-    patterns.NORMALISED: "Absolute path",
+    patterns.NORMALIZED: "Absolute path",
     patterns.DNS_SUBDOMAIN: "DNS subdomain name",
     patterns.HOST_NAME: "DNS label",
     patterns.SHA256: "64 lower-case hex digits",

@@ -389,7 +389,7 @@ def test_checking_finish_marks_each_check_by_what_it_found(screen):
         ),
     ],
 )
-def test_stopped_lines_summarise_what_down_stopped_on_each_host(processes, line):
+def test_stopped_lines_summarize_what_down_stopped_on_each_host(processes, line):
     assert progress.stopped_lines(processes) == [line]
 
 

@@ -564,7 +564,7 @@ def refused(release: str, namespace: str = "example") -> dict[str, Case]:
     )
     writer = made_by(_pod("gate", None, _model(CLAIM, False), **gate), "Job")
     cases: dict[str, Case] = {
-        "host network, unlabelled": pod(_plain(hostNetwork=True), HOST),
+        "host network, unlabeled": pod(_plain(hostNetwork=True), HOST),
         "host network, router": Case(_pod("router", "router", _plain(hostNetwork=True)), HOST),
         "host network, a preflight gate's pod": made_by(
             _pod("gate", None, _plain(hostNetwork=True), **gate), "Job"
@@ -1101,7 +1101,7 @@ def check_admission(
 
 
 def check_relabel(run: Run, namespace: str) -> list[str]:
-    """Problems with relabelling: a namespace editor who gives a plain pod the reserved labels."""
+    """Problems with relabeling: a namespace editor who gives a plain pod the reserved labels."""
     case = Case(_pod("chart-live-relabel", None, _plain()), user=FORGER)
     ok, error = _create(run, namespace, case, dry_run=False)
     if not ok:

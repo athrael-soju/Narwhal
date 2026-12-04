@@ -1444,7 +1444,7 @@ class ResidencyOut(BaseModel):
     )
     reason: str = Field(
         description="Reason that the sidecar or the router gives for the state of the view, "
-        "such as `not yet synchronised`"
+        "such as `not yet synchronized`"
     )
     epoch: str | None = Field(
         default=None,

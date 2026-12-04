@@ -124,7 +124,7 @@ def test_mooncake_rendezvous_keeps_the_producers_bootstrap_and_draws_a_room():
     assert first["bootstrap_room"] != second["bootstrap_room"]
 
 
-def test_mooncake_legs_carry_the_rendezvous_and_decode_honours_the_output_limit():
+def test_mooncake_legs_carry_the_rendezvous_and_decode_honors_the_output_limit():
     connector = load("sglang").connector("mooncake")
     rendezvous = {"bootstrap_room": 7}
     body = {"prompt": "hi", "max_completion_tokens": 9}

@@ -311,7 +311,7 @@ def test_spec_problem_names_the_invalid_join_field(spec, match):
     [
         pytest.param(EngineSpec("d0", "http://d9:8000"), "already a member", id="member"),
         pytest.param(EngineSpec("d9", "http://d0:8000/"), "already serves", id="same-url"),
-        pytest.param(EngineSpec("d9", "HTTP://d0:8000?"), "already serves", id="normalised-url"),
+        pytest.param(EngineSpec("d9", "HTTP://d0:8000?"), "already serves", id="normalized-url"),
         pytest.param(EngineSpec("d9", "http://d9:8000"), "attestation_url", id="no-attestation"),
     ],
 )

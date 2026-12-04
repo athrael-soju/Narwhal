@@ -22,7 +22,7 @@ REPLY_TOKENS = 200
 PROMPT_TOKENS = 2
 SETTLE_S = 4.0
 RETRY_PAUSE_S = 0.2
-LONG_PROMPT = "Summarise these notes in one word. " + " ".join(
+LONG_PROMPT = "Summarize these notes in one word. " + " ".join(
     [
         "The quarterly report covers revenue, costs, hiring, product launches and regional "
         "performance across every market."

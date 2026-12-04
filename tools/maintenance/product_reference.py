@@ -69,7 +69,7 @@ JSON_TYPES: dict[type, str] = {
 
 
 def _table(header: Sequence[str], rows: Sequence[Sequence[str]], numeric: set[int]) -> str:
-    """Markdown table, with the centred separator under the columns that hold only numbers."""
+    """Markdown table, with the centered separator under the columns that hold only numbers."""
     lines = [
         "|" + "".join(f" {name} |" for name in header),
         "|"

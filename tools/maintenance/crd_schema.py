@@ -109,7 +109,7 @@ def fleet_template() -> str:
     """Helm template that defines the fleet resource names and the admission rule values."""
     patterns = {
         "narwhal.fleet.hostPathRefused": fleet_resource_patterns.HOST_PATH_REFUSED,
-        "narwhal.fleet.normalisedPath": fleet_resource_patterns.NORMALISED,
+        "narwhal.fleet.normalizedPath": fleet_resource_patterns.NORMALIZED,
         "narwhal.fleet.dotSegment": fleet_resource_patterns.DOT_SEGMENT,
         "narwhal.fleet.digest": fleet_resource_patterns.DIGEST,
     }

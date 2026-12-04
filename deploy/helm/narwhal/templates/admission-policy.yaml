@@ -377,21 +377,21 @@ spec:
     - expression: |-
         variables.volumes.all(v, v.name != '{{ $model }}' || !has(v.hostPath) || (
           has(v.hostPath.type) && v.hostPath.type == 'Directory'
-          && v.hostPath.path.matches(r'{{ include "narwhal.fleet.normalisedPath" . }}')
+          && v.hostPath.path.matches(r'{{ include "narwhal.fleet.normalizedPath" . }}')
           && !v.hostPath.path.matches(r'{{ include "narwhal.fleet.dotSegment" . }}')
           && !v.hostPath.path.matches(r'{{ include "narwhal.fleet.hostPathRefused" . }}')
           && variables.hostPathPrefixes.exists(p,
                v.hostPath.path == p || v.hostPath.path.startsWith(p + '/'))))
-      message: a hostPath model volume is a normalised directory at or below one of modelHostPathPrefixes, outside every system, kubelet and container runtime directory
+      message: a hostPath model volume is a normalized directory at or below one of modelHostPathPrefixes, outside every system, kubelet and container runtime directory
       reason: Forbidden
     - expression: |-
         variables.volumes.all(v, v.name != '{{ $model }}' || !has(v.nfs)
           || (v.nfs.server in variables.nfsServers
-              && v.nfs.path.matches(r'{{ include "narwhal.fleet.normalisedPath" . }}')
+              && v.nfs.path.matches(r'{{ include "narwhal.fleet.normalizedPath" . }}')
               && !v.nfs.path.matches(r'{{ include "narwhal.fleet.dotSegment" . }}')
               && variables.nfsPathPrefixes.exists(p,
                    v.nfs.path == p || v.nfs.path.startsWith(p + '/'))))
-      message: an nfs model volume names a server in modelNfsServers and a normalised path at or below one of modelNfsPathPrefixes
+      message: an nfs model volume names a server in modelNfsServers and a normalized path at or below one of modelNfsPathPrefixes
       reason: Forbidden
     - expression: |-
         variables.volumes.all(v, v.name != '{{ $model }}' || !has(v.csi)

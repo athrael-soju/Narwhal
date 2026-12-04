@@ -70,7 +70,7 @@ make observe
 curl -fsS http://127.0.0.1:3000/api/health
 ```
 
-Give every series a fixed colour from the dashboard colour key.
+Give every series a fixed color from the dashboard color key.
 
 Validate changed queries against traffic, idle engines, failed scrapes, router restart and the **Engine detail** selector before deploying the dashboard. Keep live addresses and captured responses under `runs/`.
 

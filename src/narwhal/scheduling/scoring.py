@@ -219,12 +219,12 @@ class SplitSnapshot:
                     * correction
                 )
                 floor = sum(p.token_interval(0) for p in profiles) / len(profiles) * correction
-                modelled = (
+                modeled = (
                     interval / self.tpot_slo
                     if floor >= self.tpot_slo
                     else max(0.0, interval - floor) / (self.tpot_slo - floor)
                 )
-                tpot_ratio = max(tpot_ratio, modelled)
+                tpot_ratio = max(tpot_ratio, modeled)
         return SplitScore(
             prefill=prefill,
             decode=decode,

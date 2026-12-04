@@ -61,10 +61,10 @@ def _signal(processes: dict[int, int], sig: signal.Signals) -> None:
 def _stop(grace: float, kill: float) -> None:
     for sig, budget in ((signal.SIGTERM, grace), (signal.SIGKILL, kill)):
         deadline = time.monotonic() + budget
-        signalled: set[int] = set()
+        signaled: set[int] = set()
         while (live := _descendants()) and time.monotonic() < deadline:
-            _signal({pid: ticks for pid, ticks in live.items() if pid not in signalled}, sig)
-            signalled.update(live)
+            _signal({pid: ticks for pid, ticks in live.items() if pid not in signaled}, sig)
+            signaled.update(live)
             _reap()
             time.sleep(0.01)
         _reap()

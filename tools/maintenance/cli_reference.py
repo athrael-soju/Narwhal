@@ -257,7 +257,7 @@ def _environment(fixed: Mapping[str, str], cleared: typing.Callable[[str], bool]
 
 
 def _usage(parser: argparse.ArgumentParser) -> str:
-    # Each Python release wraps usage differently, and 3.14 colours it unless NO_COLOR is set.
+    # Each Python release wraps usage differently, and 3.14 colors it unless NO_COLOR is set.
     fixed = {"COLUMNS": str(UNWRAPPED_COLUMNS), "NO_COLOR": "1"}
     with _environment(fixed, lambda name: name in ("FORCE_COLOR", "PYTHON_COLORS")):
         usage = parser.format_usage()
@@ -307,7 +307,7 @@ def _code(text: str) -> str:
     return "`" + text.replace("|", "\\|") + "`"
 
 
-def _capitalised(text: str, literals: Sequence[str]) -> str:
+def _capitalized(text: str, literals: Sequence[str]) -> str:
     first = text.split(" ", 1)[0].rstrip(",.:;")
     commands = {command.name for page in PAGES for command in page.commands}
     if first.startswith("-") or IDENTIFIER.search(first) or first in {*literals, *commands}:
@@ -341,7 +341,7 @@ def _row(action: argparse.Action, prog: str, choices: Choices) -> Row:
         text = text[: stated.start()]
         default = default or _prose(stated[1], choices)
     if text:
-        text = _capitalised(text, listed)
+        text = _capitalized(text, listed)
         text += "" if text[-1] in ".!?" else "."
     if action.required and action.option_strings:
         text = f"{text} Required.".strip()

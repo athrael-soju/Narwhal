@@ -27,7 +27,7 @@ These checks belong to no stage. The run record gains no failed stage and no `Ev
 | `port <number>: <first> and <second> would both listen on it on this host` | Give one of the two another port. |
 | `the model directory <path>` | Stage the checkpoint in that directory, or name a checkpoint source in the fleet file. |
 | `the engine image <image>, which <roles> run, is not on this host` | Pull or load the image on the host, or set an image the host has. |
-| `this host's clock runs at least <seconds>s` | Synchronise the clocks of the router hosts and the witness host. |
+| `this host's clock runs at least <seconds>s` | Synchronize the clocks of the router hosts and the witness host. |
 | `<role>'s UCX TCP port range` | Set the range in the message to one that overlaps no other engine's range on the host and lies outside the host's `net.ipv4.ip_local_port_range`. |
 
 For what each host needs, see [SSH host preparation](../deploy/ssh-hosts.md).

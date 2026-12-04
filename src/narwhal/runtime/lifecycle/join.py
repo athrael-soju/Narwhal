@@ -12,7 +12,7 @@ from urllib.parse import urlsplit
 import httpx
 
 from ...config import EngineSpec
-from ...engines.attestation import normalise_url
+from ...engines.attestation import normalize_url
 from ...profiling.generation import AttestationMismatch, read_generation
 from ...profiling.membership import check_engine_set
 from ...types import RoleModel
@@ -59,8 +59,8 @@ def spec_problem(spec: EngineSpec) -> str:
 
 
 def _same(first: str, second: str) -> bool:
-    """Whether two URLs are equal after normalisation, apart from a trailing slash."""
-    return normalise_url(first).rstrip("/") == normalise_url(second).rstrip("/")
+    """Whether two URLs are equal after normalization, apart from a trailing slash."""
+    return normalize_url(first).rstrip("/") == normalize_url(second).rstrip("/")
 
 
 def join_refusal(router: NarwhalRouter, spec: EngineSpec) -> str:

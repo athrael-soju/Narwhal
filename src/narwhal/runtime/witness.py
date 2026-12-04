@@ -106,7 +106,7 @@ class Gate:
         if abs(now - float(at)) > SIGNATURE_WINDOW_S:
             return (
                 f"the request's time is {now - float(at):+.1f}s from the witness's clock, past "
-                f"{SIGNATURE_WINDOW_S:g}s; synchronise the hosts' clocks"
+                f"{SIGNATURE_WINDOW_S:g}s; synchronize the hosts' clocks"
             )
         if method == "POST" and float(at) < self.started_at:
             return STARTED_REFUSAL
