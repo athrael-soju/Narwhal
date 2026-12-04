@@ -14,7 +14,7 @@ SHOW = "import json, os; print(json.dumps({k: v for k, v in os.environ.items() i
 
 
 def start(directory, required=()) -> subprocess.CompletedProcess:
-    """Process started through the loader over a directory that stands in for the mount."""
+    """Process started through the loader, with a test directory as the credential mount."""
     loader = credential_files.prefix(required)
     argv = [*loader[:3], str(directory), loader[4], sys.executable, "-c", SHOW]
     return subprocess.run(argv, capture_output=True, text=True, check=False)
@@ -42,11 +42,11 @@ def test_the_loader_skips_names_that_are_no_variable_and_entries_that_are_no_fil
     assert loaded(tmp_path) == (0, {})
 
 
-def test_the_loader_runs_a_command_that_requires_no_credential_without_a_directory(tmp_path):
+def test_the_loader_allows_a_missing_directory_without_required_credentials(tmp_path):
     assert loaded(tmp_path / "absent") == (0, {})
 
 
-def test_the_loader_runs_the_command_when_each_required_file_has_a_value(tmp_path):
+def test_the_loader_accepts_non_empty_required_credential_files(tmp_path):
     (tmp_path / "ENGINE_KEY").write_text("k")
     (tmp_path / "OTHER_KEY").write_text("v")
 
@@ -57,9 +57,7 @@ def test_the_loader_runs_the_command_when_each_required_file_has_a_value(tmp_pat
 
 
 @pytest.mark.parametrize("state", ["no directory", "empty directory", "empty file", "other file"])
-def test_the_loader_exits_1_without_running_the_command_when_a_required_file_is_missing(
-    tmp_path, state
-):
+def test_the_loader_rejects_a_missing_or_empty_required_credential_file(tmp_path, state):
     directory = tmp_path / "mount"
     if state != "no directory":
         directory.mkdir()
@@ -74,7 +72,7 @@ def test_the_loader_exits_1_without_running_the_command_when_a_required_file_is_
     assert result.stderr == f"credential file {directory}/ENGINE_KEY is missing or empty\n"
 
 
-def test_the_prefix_refuses_a_required_name_that_is_no_variable():
+def test_the_prefix_refuses_an_invalid_credential_variable_name():
     with pytest.raises(ValueError, match="'A:B'"):
         credential_files.prefix(["A:B"])
 

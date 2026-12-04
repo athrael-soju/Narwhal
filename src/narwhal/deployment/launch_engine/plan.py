@@ -469,10 +469,10 @@ def serving_command(run: Path, plan: dict) -> tuple[list[str], list[str]]:
         raise ValueError(f"{directory} is missing; prepare a fresh launch plan")
     mount = f"type=bind,src={directory},dst={credential_files.MOUNT},readonly"
     key = directory / plan_launcher(plan).api_key_env
-    # A plan of an earlier release does not record whether the engine has a key.
+    # A launch plan from an earlier release does not record whether the engine has an API key.
     keyed = plan.get("api_key", key.exists())
     if keyed and not key.exists():
-        raise ValueError(f"{key} is missing; prepare a fresh launch plan")
+        raise ValueError(f"required credential file {key} is missing; prepare a fresh launch plan")
     required = [key.name] if keyed else []
     return ["--mount", mount], credential_files.command(["python3", *plan["args"]], required)
 

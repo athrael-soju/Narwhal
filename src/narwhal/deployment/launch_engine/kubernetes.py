@@ -333,7 +333,7 @@ def credential_volume(plan: dict, name: str, variable: str) -> list[dict]:
 
 
 def with_credentials(plan: dict, container: dict, volume: str, variable: str) -> dict:
-    """Container that mounts its credential volume and loads the variable before its command."""
+    """Container that mounts its credential volume and requires the variable's credential file."""
     if plan["kubernetes"].get("api_key_secret") is None:
         return container
     loader = credential_files.prefix([variable])

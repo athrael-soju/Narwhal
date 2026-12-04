@@ -34,16 +34,16 @@ exec "$@"
 
 
 def prefix(required: Iterable[str] = ()) -> tuple[str, ...]:
-    """Loader command, which exits 1 unless each required variable has a non-empty file."""
+    """Loader command that requires a non-empty file for each required credential."""
     names = sorted(set(required))
     for name in names:
         if not VARIABLE.fullmatch(name):
-            raise ValueError(f"credential variable {name!r} is not a variable name")
+            raise ValueError(f"invalid credential variable name {name!r}")
     return ("/bin/sh", "-c", LOADER, MOUNT, ":".join(names))
 
 
 def command(argv: Sequence[str], required: Iterable[str] = ()) -> list[str]:
-    """Command that loads each file in the credential mount as a variable and then runs argv."""
+    """Command that loads the credential files into the environment and then runs argv."""
     return [*prefix(required), *argv]
 
 
