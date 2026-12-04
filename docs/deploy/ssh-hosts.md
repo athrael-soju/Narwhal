@@ -13,14 +13,14 @@ To deploy the fleet once the hosts are ready, see [Deploying to SSH hosts](ssh.m
 | Requirement | Supported |
 | --- | --- |
 | Docker | Docker Engine that runs as root, with user namespace remapping off |
-| SSH user | One user on each host who reaches the Docker daemon without `sudo` |
-| GPUs | One GPU product on every engine host, and two engines or more in the fleet |
+| SSH user | One SSH user on each host with access to the Docker daemon without `sudo` |
+| GPUs | All engine hosts must use the same GPU product, and the fleet must contain at least two engines |
 | GPU access from containers | Docker passes the host's GPUs to a container |
-| Host key | The key of each host, and of the jump host, in one known-hosts file on the workstation |
+| Host keys | A known-hosts file on the workstation containing the host keys of all deployment hosts and any jump host |
 | Images | Access to the registry of the release images, or the images already loaded on the host |
 | Checkpoint | One directory at the same absolute path on every engine host, or a source that the deployment fetches |
-| Ports | The ports in [Free the ports](#free-the-ports) free on each host and open between the hosts |
-| Network interface | One interface on each host that has one address and reaches the other hosts |
+| Ports | The ports in [Required ports](#required-ports) free on each host and open between the hosts |
+| Network interface | A network interface on each host with one address and connectivity to the other hosts |
 | Clock | Synchronised clocks on the router hosts and the witness host of a router pair |
 
 ## Where each step runs
@@ -30,8 +30,8 @@ Every step runs on the hosts except the last, which writes the known-hosts file 
 | Step | Runs on | Needs root |
 | --- | --- | :---: |
 | [Install Docker Engine](#install-docker-engine) | Each host | Yes |
-| [Give the SSH user access to Docker](#give-the-ssh-user-access-to-docker) | Each host | Yes |
-| [Pass the GPUs to containers](#pass-the-gpus-to-containers) | Each engine host | Yes, to change Docker or a device node |
+| [Configure Docker access](#configure-docker-access) | Each host | Yes |
+| [Configure GPU access for containers](#configure-gpu-access-for-containers) | Each engine host | Yes, to change Docker or a device node |
 | [Provide the images](#provide-the-images) | Each host | No |
 | [Stage the checkpoint](#stage-the-checkpoint) | Each engine host, unless the deployment fetches a source | No, in a directory that the user can write |
 | [Keep the UCX ports out of the ephemeral range](#keep-the-ucx-ports-out-of-the-ephemeral-range) | Each engine host | Yes |
@@ -53,11 +53,11 @@ A router pair needs three hosts or more. The standby router runs on a second hos
 
 Every step of the deployment on a host runs in a container of the release's host image, through the Docker socket at `/var/run/docker.sock`. Install Docker Engine on each host as root and run its daemon as root. The deployment refuses rootless Docker and a daemon that remaps user namespaces.
 
-### Give the SSH user access to Docker
+### Configure Docker access
 
-As root, add the user that the deployment logs in as to the `docker` group on each host. The deployment runs `docker` as that user and never uses `sudo`.
+As root, add the SSH deployment user to the `docker` group on each host. The deployment runs `docker` as that user and never uses `sudo`.
 
-### Pass the GPUs to containers
+### Configure GPU access for containers
 
 The deployment inspects each engine host from a container that Docker starts with the host's GPUs. On a host with NVIDIA GPUs, the deployment starts the container with `docker run --gpus all`, so Docker on the host must accept that option.
 
@@ -78,9 +78,9 @@ For the images of a release and how to build them, see [Verifying a release](rel
 Choose one of two ways to provide the checkpoint:
 
 - **A directory on the hosts**: Every engine host has the checkpoint at the same absolute path, with `config.json` at its top. The path contains no `:` or `,`. `init` hashes the directory on every host and stops when two hosts differ.
-- **A source to fetch**: The workstation fetches an `hf://` or `s3://` source once, and the `model` stage copies it to each engine host. This path uses the link from the workstation to each host. Over a slow link, stage the checkpoint by hand or serve it from storage that the hosts share.
+- **A source to fetch**: The workstation fetches an `hf://` or `s3://` source once, and the `model` stage copies it to each engine host. This path uses the link from the workstation to each host. Over a slow link, stage the checkpoint manually or serve it from storage that the hosts share.
 
-To stage a Hugging Face checkpoint by hand, download one revision into the model directory on every engine host, at the same path:
+To stage a Hugging Face checkpoint manually, download one revision into the model directory on every engine host, at the same path:
 
 ```bash
 hf download "$MODEL_REPO_ID" --revision "$MODEL_REVISION" --local-dir "$MODEL_DIR"
@@ -88,7 +88,7 @@ hf download "$MODEL_REPO_ID" --revision "$MODEL_REVISION" --local-dir "$MODEL_DI
 
 `MODEL_REVISION` is the full commit SHA. A `snapshots/<revision>` directory of the Hugging Face cache is not usable as a model directory, because its files are symbolic links that resolve outside the directory.
 
-## Free the ports
+## Required ports
 
 `plan` checks that each of these ports is free on its host. Engine `n` is the `n`th engine of the fleet, counted from 1.
 
@@ -156,7 +156,7 @@ Print the platform of the Docker daemon as the SSH user of the host:
 docker version --format '{{.Server.Os}}/{{.Server.Arch}}'
 ```
 
-The command prints the operating system and architecture of the daemon when the user reaches it.
+The command prints the operating system and architecture of the daemon when the user has access to it.
 
 Print the security options of the daemon:
 
@@ -192,4 +192,4 @@ Print the fingerprint of each key and compare it with a trusted source, such as 
 ssh-keygen -lf ssh.known_hosts
 ```
 
-A host that logs in with a key needs the key in the SSH agent of the workstation when the key has a passphrase. A host that logs in with a password takes it from `sshPasswords` in the secrets file. See [SSH target](../reference/configuration/ssh.md).
+A host that logs in with a key needs the key in the SSH agent of the workstation when the key has a passphrase. A host that logs in with a password reads it from `sshPasswords` in the secrets file. See [SSH target](../reference/configuration/ssh.md).

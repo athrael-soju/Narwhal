@@ -4,7 +4,7 @@ description: Fields of the engine attestation document, the directed KV evidence
 
 # Attestation and fabric evidence
 
-The deployment stages record what they measured about each engine and each link in JSON files. Pick the file by the question you have:
+The deployment stages record engine and network measurements in JSON evidence files. Pick the file by the question you have:
 
 | Question | File | Section |
 | --- | --- | --- |
@@ -16,7 +16,7 @@ The deployment stages record what they measured about each engine and each link 
 
 For where each file is in a run, see [Run directory](run-directory.md). For the mechanisms, see [Engine attestation](../../concepts/attestation.md) and [Fabric qualification](../../concepts/fabric-qualification.md).
 
-Only the attestation document has a registered contract. The other files carry their own `schema` and `schema_version`, which the code that reads them checks.
+Only the attestation document has a registered contract. The other files carry their own `schema` and `schema_version`, which their readers validate.
 
 ## Attestation document
 
@@ -27,7 +27,7 @@ Only the attestation document has a registered contract. The other files carry t
 | Written by | The `attest-capture` stage, through `python -m narwhal.deployment.attestation_contract.cli capture` on the engine host |
 | Read by | The attestation sidecar, which serves it. See [Attestation sidecar routes](../http-api/sidecar.md). |
 
-The capture derives the document from the launch plan `launch.json`, the runtime check `checked.json` and the files it captures from the live engine. It writes the document into a new attempt directory under the launch directory of the engine and validates it before it publishes the attempt.
+The capture command generates the document from the launch plan `launch.json`, the runtime check `checked.json` and the files it captures from the running engine. It writes the document into a new attempt directory under the launch directory of the engine and validates it before it publishes the attempt.
 
 | Field | Type | Meaning |
 | --- | --- | --- |
@@ -36,9 +36,9 @@ The capture derives the document from the launch plan `launch.json`, the runtime
 | `sources` | object | For each populated contract field, the absolute path of the file that the value came from, a space and the `sha256:` digest of that file. |
 | `launch` | object | Launch record of the engine. Optional. |
 
-A reader rejects any other top-level field, an unknown contract field, a `sources` key that is no contract field and a populated contract field without a source.
+A reader rejects any other top-level field, an unknown contract field, a `sources` key without a corresponding contract field and a populated contract field without a source.
 
-The file and the sidecar's reply share the schema. The reply adds the live engine identity, the digests and the `signature` that a router requires. See [Signed attestations](../../concepts/attestation.md#signed-attestations).
+The file and the sidecar's response share the schema. The response adds the running engine's identity, the digests and the `signature` that a router requires. See [Signed attestations](../../concepts/attestation.md#signed-attestations).
 
 ### Engine contract
 
@@ -298,6 +298,6 @@ The link fingerprint is the SHA-256 of the link record in canonical JSON.
 | `measured_gbps` | float | Measured bitrate. |
 | `roles` | object | `required_gbps` and `passed` for each source role. |
 
-The [deployment status](run-record.md#deployment-status) takes its `fabric` rows from this file.
+The [deployment status](run-record.md#deployment-status) reads its `fabric` rows from this file.
 
 `narwhal deploy fabric` writes the same budget and edge files under `fabric-budget/<group>/` and `fabric-edge/<edge>/` of its output directory, and a summary `fabric.json` with schema `narwhal.fabric-qualification`, version 1: the digests of the workload and test inputs in `inputs`, the `roles` and `required_gbps` of each group in `budgets`, and the sample entries in `edges`. See [Qualifying the transfer fabric](../../deploy/fabric.md).

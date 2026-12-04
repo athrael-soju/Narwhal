@@ -76,7 +76,7 @@ narwhal deploy status --target kubernetes --run .narwhal/runs/narwhal
 
 ## Send a request
 
-The Service `haproxy` forwards the completion routes to the router that serves. Forward port 18000 of the workstation to it in a second terminal:
+The Service `haproxy` forwards the completion routes to the router that controls the fleet. Forward port 18000 of the workstation to it in a second terminal:
 
 ```bash
 kubectl port-forward --address 127.0.0.1 --namespace narwhal svc/haproxy 18000:8000

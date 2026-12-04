@@ -100,7 +100,7 @@ nav:
     - Qualifying the transfer fabric: deploy/fabric.md
     - Serving through a gateway: deploy/gateway.md
     - Verifying a release: deploy/release.md
-    - Running a router over existing engines: deploy/manual.md
+    - Running a router with existing engines: deploy/manual.md
   - Measure:
     - measure/index.md
     - Profiling engines: measure/profiling.md

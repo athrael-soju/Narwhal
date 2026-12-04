@@ -341,7 +341,7 @@ def add_fence_routes(
     """Add the routes that raise the lease-epoch fence and relay the router's fenced writes."""
     allowed = frozenset(write_paths)
     # One router request at a time: a write admitted under an older epoch reaches the engine
-    # before the fence answers a newer one.
+    # before the fence responds to a newer one.
     ordered = asyncio.Lock()
 
     def answer(status: int, content: dict[str, Any]) -> JSONResponse:
@@ -455,19 +455,19 @@ def build_parser() -> argparse.ArgumentParser:
         "--key-file",
         type=Path,
         required=True,
-        help="file that holds the fleet's attestation key, which the sidecar signs each "
-        "attestation with",
+        help="file that contains the fleet's attestation key. The sidecar signs each "
+        "attestation with it",
     )
     parser.add_argument(
         "--attestation-url",
         required=True,
-        help="URL of this sidecar's /v1/attestation route as the routers' fleet file names it. "
-        "Each signature covers it",
+        help="URL of this sidecar's /v1/attestation route, as configured in the routers' fleet "
+        "file. Included in each signature",
     )
     parser.add_argument(
         "--engine-url",
-        help="URL of the engine as the routers' fleet file names it, when it differs from "
-        "--engine-base. Each signature covers it",
+        help="URL of the engine as configured in the routers' fleet file, when it differs from "
+        "--engine-base. Included in each signature",
     )
     parser.add_argument(
         "--backend",
@@ -481,7 +481,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--timeout-s",
         type=float,
         default=5.0,
-        help="timeout in seconds of each HTTP read from the engine (default: %(default)s)",
+        help="timeout of each HTTP request to the engine, in seconds (default: %(default)s)",
     )
     parser.add_argument(
         "--engine-key-env",
@@ -503,8 +503,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--hca",
         metavar="DEVICE:PORT",
-        help="HCA port that the engine sends KV through, such as mlx5_0:1. The HCA counter route "
-        "responds only when it is set",
+        help="HCA port that the engine uses for KV transfers, such as mlx5_0:1. The HCA counter "
+        "route responds only when it is set",
     )
     parser.add_argument(
         "--hca-host",
@@ -519,7 +519,7 @@ def build_parser() -> argparse.ArgumentParser:
     process_owner.add_argument(
         "--engine-pid",
         type=int,
-        help="ID of the engine process whose start time identifies it",
+        help="ID of the engine process. Its start time identifies the process",
     )
     process_owner.add_argument(
         "--engine-pod-container",
@@ -529,13 +529,13 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--pod",
         metavar="NAMESPACE/NAME",
-        help="engine pod whose container restart counts /metrics exports",
+        help="engine pod whose container restart counts are exported through /metrics",
     )
     parser.add_argument(
         "--fence-state",
         type=Path,
         metavar="FILE",
-        help="file that keeps the highest router lease epoch the sidecar has admitted. The fence "
+        help="file that stores the highest router lease epoch the sidecar has accepted. The fence "
         "and engine write routes respond only when it is set and the engine has an API key",
     )
     return parser

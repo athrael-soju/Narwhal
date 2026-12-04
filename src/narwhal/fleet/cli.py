@@ -75,8 +75,8 @@ def add_commands(commands: Any) -> None:
         description="Report, drain, readmit, reset and watch a deployed fleet at the router that "
         "holds the lease. status compares the fleet with its fleet file. drain takes engines out "
         "of placement and readmit returns them. reset returns the fleet to its fleet file. watch "
-        "redraws the live view of a fleet on SSH hosts. On SSH hosts, the command reaches each "
-        "router that the fleet file names through an SSH forward to its host, and calls a "
+        "redraws the live view of a fleet on SSH hosts. On SSH hosts, the command connects to "
+        "each router that the fleet file lists through an SSH forward to its host, and calls a "
         "router from --router directly. On Kubernetes, the fleet controller runs each request.",
         epilog=documentation("reference/cli/fleet.md"),
     )

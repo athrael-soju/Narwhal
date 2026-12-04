@@ -27,7 +27,7 @@ The values below are illustrative. A `preflight` entry of `run.json` that passed
 }
 ```
 
-`deployment-status.json` takes one row of `stages` from the entry, with `status` renamed to `state`, and the time of the latest passed `preflight` as `qualified_at`:
+`deployment-status.json` copies one row of `stages` from the entry, with `status` renamed to `state`, and the time of the latest passed `preflight` as `qualified_at`:
 
 ```json
 {
@@ -48,7 +48,7 @@ The row drops the attempt number, the times and the failure. Read those in `run.
 | Path | `run.json` in the run directory, or `launch/run.json` for the local target |
 | Written by | The stage runner of `narwhal deploy run`, the Kubernetes controller for a cluster fleet, and `narwhal deploy status` on SSH hosts |
 
-The runner takes an exclusive `flock` on `run.lock` while it runs, and a second runner on the same directory stops. The runner rewrites `run.json` when it opens the run, when a stage attempt starts or ends, when an attempt records a Kubernetes Job, and when it releases the run. `narwhal deploy status` on SSH hosts takes the same lock and rewrites the file when it finds a restarted process. The file has mode `0600`.
+The runner acquires an exclusive `flock` on `run.lock` while it runs, and a second runner on the same directory stops. The runner rewrites `run.json` when it opens the run, when a stage attempt starts or ends, when an attempt records a Kubernetes Job, and when it releases the run. `narwhal deploy status` on SSH hosts takes the same lock and rewrites the file when it finds a restarted process. The file has mode `0600`.
 
 This build reads version 7 only. For a record of an earlier version, start a new run directory, which runs every stage again.
 
@@ -153,7 +153,7 @@ For the metrics that the router derives from it, see [Deployment and process met
 
 The covered stages are those up to the last stage of the run: `monitoring` on SSH hosts, or `trial` for a run with `--until trial`. On Kubernetes they are the stages up to `until` of the record, or up to `router-start` when `until` is null.
 
-For a reused stage, `qualified_at`, `profiled_at` and `calibrated_at` take `measured_at` of the source, so they give the time of the measurement.
+For a reused stage, `qualified_at`, `profiled_at` and `calibrated_at` are set to `measured_at` of the source, so they give the time of the measurement.
 
 | Field of `stages[]` | Type | Meaning |
 | --- | --- | --- |

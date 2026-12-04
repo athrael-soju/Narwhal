@@ -12,7 +12,7 @@ description: "Every option of the narwhal-attest sidecar, with types and default
 - `--engine-container`, `--engine-pid` or `--engine-pod-container` identifies the engine process. A backend whose engine does not report its process start requires one of them.
 - `--kv-events` with `--model` turns on the residency routes, and `--hca` turns on the HCA counter route.
 
-For the routes and their responses, see [Attestation sidecar routes](../http-api/sidecar.md). To start a sidecar by hand, see [Running a router over existing engines](../../deploy/manual.md).
+For the routes and their responses, see [Attestation sidecar routes](../http-api/sidecar.md). To start a sidecar by hand, see [Running a router with existing engines](../../deploy/manual.md).
 
 ## Options
 
@@ -31,23 +31,23 @@ narwhal-attest [-h] [--version] --document DOCUMENT --engine-base ENGINE_BASE --
 | `--version` | flag | | Print the version of the installed narwhal-inference distribution and exit. |
 | `--document` | string | | Attestation document file. Required. |
 | `--engine-base` | string | | Base URL of the engine's HTTP API. Required. |
-| `--key-file` | path | | File that holds the fleet's attestation key, which the sidecar signs each attestation with. Required. |
-| `--attestation-url` | string | | URL of this sidecar's /v1/attestation route as the routers' fleet file names it. Each signature covers it. Required. |
-| `--engine-url` | string | | URL of the engine as the routers' fleet file names it, when it differs from `--engine-base`. Each signature covers it. |
+| `--key-file` | path | | File that contains the fleet's attestation key. The sidecar signs each attestation with it. Required. |
+| `--attestation-url` | string | | URL of this sidecar's /v1/attestation route, as configured in the routers' fleet file. Included in each signature. Required. |
+| `--engine-url` | string | | URL of the engine as configured in the routers' fleet file, when it differs from `--engine-base`. Included in each signature. |
 | `--backend` | `llamacpp`, `sglang`, `trtllm` or `vllm` | `vllm` | Engine backend. |
 | `--host` | string | `127.0.0.1` | Bind address. |
 | `--port` | integer | `8010` | TCP port. |
-| `--timeout-s` | float | `5.0` | Timeout in seconds of each HTTP read from the engine. |
+| `--timeout-s` | float | `5.0` | Timeout of each HTTP request to the engine, in seconds. |
 | `--engine-key-env` | string | | Environment variable that contains the engine API key. The sidecar sends the key as a bearer token when it reads the identity and the metrics of an engine that requires it. |
 | `--kv-events` | path | | Directory of the engine's cache-event sockets, events.sock and replay.sock. The residency routes respond only when it is set. |
 | `--model` | string | | Served model name of the residency routes. Required with `--kv-events`. |
-| `--hca` | string | | HCA port that the engine sends KV through, such as mlx5_0:1. The HCA counter route responds only when it is set. |
+| `--hca` | string | | HCA port that the engine uses for KV transfers, such as mlx5_0:1. The HCA counter route responds only when it is set. |
 | `--hca-host` | string | | Name of the engine's host, such as its Kubernetes node. The HCA counter route reports it. |
 | `--engine-container` | string | | Engine container whose start time identifies the engine process. |
-| `--engine-pid` | integer | | ID of the engine process whose start time identifies it. |
+| `--engine-pid` | integer | | ID of the engine process. Its start time identifies the process. |
 | `--engine-pod-container` | string | | Runtime container ID of the engine container of this pod. The first process of the container identifies the engine, and the sidecar exits when that process ends. |
-| `--pod` | string | | Engine pod whose container restart counts /metrics exports. |
-| `--fence-state` | path | | File that keeps the highest router lease epoch the sidecar has admitted. The fence and engine write routes respond only when it is set and the engine has an API key. |
+| `--pod` | string | | Engine pod whose container restart counts are exported through /metrics. |
+| `--fence-state` | path | | File that stores the highest router lease epoch the sidecar has accepted. The fence and engine write routes respond only when it is set and the engine has an API key. |
 
 - `--port` is from 0 to 65535.
 - `--engine-container`, `--engine-pid` and `--engine-pod-container` exclude each other.

@@ -27,11 +27,11 @@ from narwhal.engines.stream import event_choices, event_object, token_ids
 from narwhal.files import digest as file_digest
 
 DESCRIPTION = (
-    "Prepare a synthetic token-length workload from the model that a router serves, or offer one "
-    "at a fixed rate and report its attainment. prepare writes workload.json and "
-    "seed-response.json to --out. run sends the requests of the workload through the router at "
-    "--rate and writes one record for each request and a summary to --out. run exits with status "
-    "2 when the attainment is below --attainment or the client missed its schedule."
+    "Generate a synthetic token-length workload from the model that a router serves, or send an "
+    "existing workload at a fixed request rate and report its attainment. prepare writes "
+    "workload.json and seed-response.json to --out. run sends the requests of the workload through "
+    "the router at --rate and writes one record for each request and a summary to --out. run exits "
+    "with status 2 when the attainment is below --attainment or the client missed its schedule."
 )
 
 SEED_PROMPT = (
@@ -552,19 +552,19 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--unix-socket",
         type=Path,
-        help="Unix socket that carries every request, such as the socket of an SSH forward. "
+        help="Unix socket used for every request, such as an SSH forwarding socket. "
         "--base then sets the scheme, the Host header and the path",
     )
     parser.add_argument(
         "--state-socket",
         type=Path,
-        help="Unix socket that carries the reads of the router's /narwhal/state. Applies when "
+        help="Unix socket used to read the router's /narwhal/state. Applies when "
         "--unix-socket reaches a load balancer that forwards only the serving routes (default: "
-        "the connection that carries the requests)",
+        "the connection used for the requests)",
     )
     parser.add_argument(
         "--state-base",
-        help="HTTP origin that serves the router's /narwhal/state. Applies when --base is a load "
+        help="HTTP origin used to read the router's /narwhal/state. Applies when --base is a load "
         "balancer that forwards only the serving routes (default: --base)",
     )
     parser.add_argument(
@@ -579,8 +579,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--router-token-env",
-        help="name of the environment variable that contains the router control token, which "
-        "the reads of /narwhal/state send. Applies to run",
+        help="name of the environment variable that contains the control token for the "
+        "requests to /narwhal/state. Applies to run",
     )
     parser.add_argument("--workload", type=Path, help="workload file from prepare. run requires it")
     parser.add_argument(

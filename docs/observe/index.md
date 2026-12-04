@@ -15,7 +15,7 @@ Choose by whether the question is about the fleet now or about a time range:
 | What does the fleet do right now? Which role does each engine have, how loaded is it, and did a role just change? | [Live view](live-view.md) | The workstation and a local fleet or a fleet on SSH hosts. No monitoring stack. The view keeps nothing after it exits |
 | How did latency move over a time range? Did the fleet stay within the SLO, which alerts fired, and what do the engines' own metrics show? | [Dashboard](dashboard.md) | The monitoring stack. It is also the view for a Kubernetes fleet, which the live view does not reach |
 
-To reach Grafana, send alerts to an Alertmanager, or run the stack for a local fleet or a fleet that you run by hand, see [Setting up monitoring](monitoring.md). To check the state of a fleet with a command, see [Checking fleet state](../operate/state.md). To collect logs and state for a report, see [Collecting diagnostics](../operate/diagnostics.md).
+To reach Grafana, send alerts to an Alertmanager, or run the stack for a local fleet or a manually started fleet, see [Setting up monitoring](monitoring.md). To check the state of a fleet with a command, see [Checking fleet state](../operate/state.md). To collect logs and state for a report, see [Collecting diagnostics](../operate/diagnostics.md).
 
 <div class="grid cards" markdown>
 
@@ -23,7 +23,7 @@ To reach Grafana, send alerts to an Alertmanager, or run the stack for a local f
 
     ---
 
-    Run Prometheus and Grafana for a fleet on SSH hosts, on Kubernetes or beside a fleet that you run by hand.
+    Run Prometheus and Grafana for a fleet on SSH hosts, on Kubernetes or beside a manually started fleet.
 
 -   [Reading the live view](live-view.md)
 
@@ -63,7 +63,7 @@ To reach Grafana, send alerts to an Alertmanager, or run the stack for a local f
 
 ## Monitoring stack
 
-The monitoring stack is Prometheus and Grafana with the scrape configuration, the 17 alert rules and the dashboard that Narwhal ships. Every 5 seconds, Prometheus scrapes the routers, the engines that the router lists at `/narwhal/targets` and the attestation sidecars. It also scrapes the lease witness of a router pair and the measurement tools when their addresses are set. It sends firing alerts to an Alertmanager when one is set. The `monitoring` stage of `narwhal deploy run` starts the stack on SSH hosts, and the Helm chart runs it on Kubernetes. A local fleet and a fleet that you run by hand need `make observe`.
+The monitoring stack is Prometheus and Grafana with the scrape configuration, the 17 alert rules and the dashboard that Narwhal ships. Every 5 seconds, Prometheus scrapes the routers, the engines that the router lists at `/narwhal/targets` and the attestation sidecars. It also scrapes the lease witness of a router pair and the measurement tools when their addresses are set. It sends firing alerts to an Alertmanager when one is set. The `monitoring` stage of `narwhal deploy run` starts the stack on SSH hosts, and the Helm chart runs it on Kubernetes. A local fleet and a manually started fleet need `make observe`.
 
 ## Dashboard
 

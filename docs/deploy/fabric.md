@@ -6,7 +6,7 @@ description: Run transfer-measure, cache-groups and fabric alone against the run
 
 After a network change, qualify the KV transfers between the engine hosts of an SSH fleet again, without a new deployment. Each direction counts on its own: a passing transfer from host A to host B establishes only that direction, and the transfer from B to A needs its own sample. One direction between two hosts is a directed edge.
 
-`narwhal deploy run` runs the same checks as its `transfer-measure`, `cache-groups`, `fabric-budget` and `fabric-edge` stages. For how the groups and budgets are derived, see [Fabric qualification](../concepts/fabric-qualification.md). For every option, see [`narwhal deploy`](../reference/cli/deploy.md).
+`narwhal deploy run` runs the same checks as its `transfer-measure`, `cache-groups`, `fabric-budget` and `fabric-edge` stages. For how the groups and budgets are derived, see [Fabric qualification](../concepts/fabric-qualification.md). For the complete option reference, see [`narwhal deploy`](../reference/cli/deploy.md).
 
 ## Prerequisites
 

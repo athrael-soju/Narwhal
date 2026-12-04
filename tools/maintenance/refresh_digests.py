@@ -1,10 +1,10 @@
-"""Move each pinned `<image>:<tag>@sha256:<digest>` to the digest its tag names today.
+"""Move each pinned `<image>:<tag>@sha256:<digest>` to the digest its tag points to today.
 
 `python tools/maintenance/refresh_digests.py` finds every image the tracked files pin by tag and
 digest, asks the registry for the tag's digest with `docker buildx imagetools inspect`, and
-replaces each old digest in every tracked file that holds it, so the copies of a pin stay equal.
+replaces each old digest in every tracked file that contains it, so the copies of a pin stay equal.
 It keeps each tag: a new upstream version is a reviewed change. An image pinned by digest alone
-has no tag to follow: it moves only when it holds the digest of a tag pin that moves, as a copy
+has no tag to follow: it moves only when it has the digest of a tag pin that moves, as a copy
 of that pin does. `--summary FILE` writes the changes as Markdown
 for the pull request that `.github/workflows/digests.yml` opens.
 """
@@ -35,7 +35,7 @@ SKIPPED = ("CHANGELOG.md", "uv.lock", "constraints-dev.txt", "tests/")
 
 @dataclass
 class Refresh:
-    """The tags whose digest moved, the tags the registry did not answer for, and unpinned tags."""
+    """The tags whose digest moved, the tags with no digest from the registry, and unpinned tags."""
 
     moved: dict[str, tuple[str, str]] = field(default_factory=dict)
     failed: dict[str, str] = field(default_factory=dict)
@@ -44,7 +44,7 @@ class Refresh:
 
 
 def tracked(root: Path) -> list[str]:
-    """Tracked files under `root` that may hold a pin, without recorded history and fixtures."""
+    """Tracked files under `root` that may contain a pin, without recorded history and fixtures."""
     listed = subprocess.run(
         ["git", "ls-files", "-z"], cwd=root, check=True, capture_output=True
     ).stdout
@@ -119,13 +119,13 @@ def refresh(root: Path, resolve: Callable[[str], str] = registry_digest) -> Refr
 def summary(outcome: Refresh) -> str:
     """Pull request description of a refresh."""
     lines = ["## Change", ""]
-    lines.append("Moves each pinned image to the digest its tag names today:")
+    lines.append("Moves each pinned image to the digest its tag points to today:")
     lines.append("")
     for reference, (old, new) in sorted(outcome.moved.items()):
         lines.append(f"- `{reference}`: `{old[:19]}` to `{new[:19]}`")
     lines += ["", "Files: " + ", ".join(f"`{name}`" for name in sorted(outcome.files)) + "."]
     if outcome.failed:
-        lines += ["", "The registry did not answer for:", ""]
+        lines += ["", "The registry returned no digest for:", ""]
         lines += [
             f"- `{reference}`: {error}" for reference, error in sorted(outcome.failed.items())
         ]
@@ -142,7 +142,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     for reference, (old, new) in sorted(outcome.moved.items()):
         print(f"{reference}: {old} -> {new}")
     for reference, error in sorted(outcome.failed.items()):
-        print(f"::warning::{reference}: the registry did not answer: {error}")
+        print(f"::warning::{reference}: the registry returned no digest: {error}")
     for image in sorted(outcome.digest_only):
         print(f"{image} is pinned by digest alone: it moves only with a tag pin's digest")
     if arguments.summary is not None:

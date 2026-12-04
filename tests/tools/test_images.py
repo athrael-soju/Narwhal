@@ -13,7 +13,7 @@ DIGEST = r"@sha256:[0-9a-f]{64}"
 
 
 def text(name: str) -> str:
-    """Text of a repository file that a source distribution does not hold."""
+    """Text of a repository file that a source distribution does not contain."""
     path = ROOT / name
     if not path.exists():
         pytest.skip(f"{name} is in the repository, not the source distribution")

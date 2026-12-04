@@ -161,7 +161,7 @@ def _containers(document: object) -> list[dict]:
 
 
 def credential_variables(manifests: str) -> list[str]:
-    """Container variables of rendered manifests that hold the control token or the engine key."""
+    """Container variables of rendered manifests with the control token or the engine key."""
     found = []
     for document in yaml.safe_load_all(manifests):
         for container in _containers(document):

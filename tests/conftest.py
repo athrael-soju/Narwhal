@@ -58,7 +58,7 @@ def metric_series() -> Callable[[str, str], tuple[dict[str, Any], dict[str, Any]
 
 @pytest.fixture
 def attestation_key(tmp_path) -> Path:
-    """File that holds the test fleet's attestation key."""
+    """File that contains the test fleet's attestation key."""
     path = tmp_path / "attestation.key"
     path.write_text(ATTESTATION_KEY + "\n")
     return path

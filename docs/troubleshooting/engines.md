@@ -28,7 +28,7 @@ The engine is out of placement and receives no new request:
 
 | State | Evidence | Recovery | Section |
 | --- | --- | --- | --- |
-| `out of placement, ejected` | The `cause` label of `narwhal_engine_ejections_total` | Under the `individual` policy, the router readmits the engine by itself once the cause is repaired. | [An engine is ejected](#an-engine-is-ejected) |
+| `out of placement, ejected` | The `cause` label of `narwhal_engine_ejections_total` | Under the `individual` policy, the router readmits the engine automatically once the cause is repaired. | [An engine is ejected](#an-engine-is-ejected) |
 | `blocked` under `Differs from the fleet file:` | `engines.<engine>.error` of `/narwhal/lifecycle` | Repair the failed check, then wait for the next validation or run `narwhal fleet readmit`. | [An ejected engine does not return](#an-ejected-engine-does-not-return) |
 | `out of placement, quarantined` | `holds` and `breaker.probes` of `/narwhal/state` | The hold ends when the router's probe passes or the timed hold expires. | [An engine is quarantined](#an-engine-is-quarantined) |
 
@@ -48,8 +48,8 @@ For a `narwhal fleet readmit` that the router refuses, see [A readmission reques
 | --- | --- |
 | `connection` | `recovery.eject_after` consecutive requests could not connect to it. |
 | `liveness` | Its `/health` did not respond on `recovery.liveness_misses` consecutive liveness sweeps. |
-| `health_probe` | Requests to it timed out or were refused as overloaded `recovery.eject_after` times in a row, and its `/health` then did not respond. |
-| `inference_probe` | Its requests failed `recovery.eject_after` times in a row, and the router's own probe request through it failed too. |
+| `health_probe` | Requests to it timed out or were refused as overloaded `recovery.eject_after` consecutive times, and its `/health` then did not respond. |
+| `inference_probe` | Its requests failed `recovery.eject_after` consecutive times, and the router's own probe request through it failed too. |
 | `drift` | Its decode token interval stayed above its profile while it was on probation. See [An engine is on probation](#an-engine-is-on-probation). |
 | `process_identity` | Its attested process changed, or the router could not read its attestation or found that it does not match the engine contract. |
 | `profile_generation` | Its stored profile does not match the engine that now runs. |
@@ -60,7 +60,7 @@ For the settings, see [Engine recovery](../reference/configuration/recovery.md).
 The router log records each ejection, for example `ejected <engine>: /health silent on <n> consecutive sweeps, no traffic needed` or `ejected <engine>: inference probe failed (<leg> leg failed <class>)`.
 
 1. Read the cause from the metric or from the `engine_ejected` event of the journal.
-2. For `connection`, `liveness` and `health_probe`, check that the engine process runs and that the router host reaches its URL. Save the engine log before you restart the engine.
+2. For `connection`, `liveness` and `health_probe`, check that the engine process runs and that the router host can connect to its URL. Save the engine log before you restart the engine.
 3. For `inference_probe` and `role_switch`, read the engine log for the failed request.
 4. For `process_identity`, check whether the engine restarted outside `narwhal deploy`. An engine that restarted needs the steps of [Restarting engines](../operate/restart-engines.md).
 5. For `profile_generation`, profile the engine again. See [Profiling engines](../measure/profiling.md).
@@ -127,7 +127,7 @@ For the drain and readmission procedure, see [Draining and readmitting engines](
 
 `narwhal fleet status` shows the engine as `out of placement, quarantined`, and `narwhal_engine_quarantined{iid="<engine>"}` is 1. `holds` of `/narwhal/state` lists the engine under one of two kinds, which `narwhal_engine_held` reports in its `kind` label:
 
-- **`inference`**: Requests through the engine failed `recovery.eject_after` times in a row with an engine error, a failed KV handoff or a broken stream. The router keeps the engine on hold until its own probe request through the engine passes. A failed probe ejects the engine with the cause `inference_probe`.
+- **`inference`**: Requests through the engine failed `recovery.eject_after` consecutive times with an engine error, a failed KV handoff or a broken stream. The router keeps the engine on hold until its own probe request through the engine passes. A failed probe ejects the engine with the cause `inference_probe`.
 - **`timed`**: A request leg on the engine failed, and the router puts the engine on hold for `recovery.failure_quarantine_s` seconds. `remaining_s` is the time left. The default of 0 disables this hold.
 
 The router does not put an engine on hold when it alone serves its role. The router log then has `<engine> stays live during inference verification: it alone serves its role`.

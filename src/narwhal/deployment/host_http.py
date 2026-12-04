@@ -58,7 +58,7 @@ ROUTES = (
     ("lifecycle.json", "/narwhal/lifecycle"),
 )
 SERVING = ("/health", "/ready")
-RESTART_WAVE = "https://athrael-soju.github.io/Narwhal/operate/restart-engines/#restart-every-engine-as-one-wave"
+RESTART_WAVE = "https://athrael-soju.github.io/Narwhal/operate/restart-engines/#restart-the-entire-fleet-under-whole_wave"
 
 READMIT_SECONDS = 30.0
 
@@ -97,7 +97,7 @@ def _request(
 
 
 def wait(url: str, seconds: float, ca: str | None = None) -> int:
-    """Wait for a route to answer HTTP 200, over TLS verified with a PEM file when one is given."""
+    """Wait for a route to return HTTP 200, over TLS verified with a PEM file when one is given."""
     context = trusting(ca) if ca else None
     deadline = time.monotonic() + seconds
     problem = ""
@@ -163,7 +163,7 @@ def _answer(url: str) -> int:
 
 
 def _controls(base: str) -> tuple[bool, str]:
-    """Whether a router reports controls_fleet in /ready, with the status it answered."""
+    """Whether a router reports controls_fleet in /ready, with the status it returned."""
     try:
         code, content = _request(base + READY, timeout=5)
     except OSError:

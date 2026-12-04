@@ -74,7 +74,7 @@ An operation that runs over SSH, such as `management access` or `pull the releas
 Two causes come from SSH itself:
 
 - **`the host key differs from the spec.ssh.knownHosts file or is missing from it`**: Add the host's current key to the known-hosts file after you compare its fingerprint with a trusted source.
-- **`the SSH connection failed before the command started`**: The workstation did not reach the host. Check the destination, the jump host and the credentials in the fleet file and its secrets file. See [SSH target](../reference/configuration/ssh.md).
+- **`the SSH connection failed before the command started`**: The workstation could not connect to the host. Check the destination, the jump host and the credentials in the fleet file and its secrets file. See [SSH target](../reference/configuration/ssh.md).
 
 ## A stage exceeds its time limit
 

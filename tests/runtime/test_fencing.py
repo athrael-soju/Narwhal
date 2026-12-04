@@ -54,7 +54,7 @@ class Fleet(httpx.AsyncBaseTransport):
         }
 
     def engine(self, request: httpx.Request) -> httpx.Response:
-        """Answer of an engine: the prefill role, and success for each role switch."""
+        """Response of an engine: the prefill role, and success for each role switch."""
         if request.url.path == SWITCH:
             self.writes.append(request.url.host)
             return httpx.Response(200, json={"success": True})
@@ -63,7 +63,7 @@ class Fleet(httpx.AsyncBaseTransport):
         )
 
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
-        """Answer from the sidecar on port 8010 or the engine of the request's host."""
+        """Response from the sidecar on port 8010 or the engine of the request's host."""
         self.sent.append(request)
         if request.url.port == 8010:
             return await self.sidecars[request.url.host].handle_async_request(request)

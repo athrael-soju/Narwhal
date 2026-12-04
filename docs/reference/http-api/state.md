@@ -5,11 +5,11 @@ description: "Every field of the narwhal.state document that GET /narwhal/state 
 
 # State route
 
-`GET /narwhal/state` returns the live state of the router and its scheduler as the `narwhal.state` document. For how to read the state during operation, see [Checking fleet state](../../operate/state.md).
+`GET /narwhal/state` returns the current state of the router and its scheduler as the `narwhal.state` document. For how to read the state during operation, see [Checking fleet state](../../operate/state.md).
 
 | Route | Summary |
 | --- | --- |
-| `GET /narwhal/state` | The live scheduler picture. |
+| `GET /narwhal/state` | Current router and scheduler state. |
 
 ## Common lookups
 
@@ -23,35 +23,35 @@ description: "Every field of the narwhal.state document that GET /narwhal/state 
 
 ## `GET /narwhal/state`
 
-Returns the state document of the router. The route needs the control token: see [Authentication](control.md#authentication).
+Returns the state document of the router. The route requires the control token: see [Authentication](control.md#authentication).
 
 | Parameter | In | Type | Default | Description |
 | --- | --- | --- | --- | --- |
-| `x-narwhal-diagnostic` | header | boolean | `false` | `true` returns this router's own document even when it does not control the fleet. Diagnostic bundles send it. |
+| `x-narwhal-diagnostic` | header | boolean | `false` | `true` returns the local router's document even when the router does not control the fleet. Diagnostic bundles send it. |
 
 ### Response
 
-Live router and scheduler state.
+Current router and scheduler state.
 
 | Field | Type | Description |
 | --- | --- | --- |
 | `schema` | `narwhal.state` | Contract name, `narwhal.state`. |
 | `schema_version` | `1` | Contract version of the document. |
-| `journal_run` | string | Journal run ID of this start of the router, the `run` of its journal rows. |
-| `served` | integer | Requests that completed without error. |
-| `slo_met` | integer | Completed requests within the TTFT and TPOT targets. |
+| `journal_run` | string | Journal run ID of the current router process, the `run` of its journal rows. |
+| `served` | integer | Number of requests that completed without error. |
+| `slo_met` | integer | Number of completed requests that met both the TTFT and TPOT targets. |
 | `offered` | integer | Completion requests received, including those rejected or refused before dispatch, apart from `admission.standby_refusals`. |
-| `unsized_offered` | integer | Requests that ended before the router sized their prompt. |
+| `unsized_offered` | integer | Number of requests that ended before prompt sizing completed. |
 | `expired` | integer | Requests that ended at `serving.queue_timeout_s`, at their request deadline or at the handoff bound. |
-| `failed` | integer | Requests that ended in an error. |
-| `cancelled` | integer | Requests that their client abandoned before completion. |
+| `failed` | integer | Number of requests that ended in an error. |
+| `cancelled` | integer | Number of requests that the client cancelled before completion. |
 | `invalid_requests` | integer | Requests rejected as malformed or unsupported before dispatch. |
 | `controller` | string | Role controller in use, always `reactive`. |
 | `token_accounting` | string | How the router counts output tokens: `token_ids` from the token IDs in the stream, `reported` from the usage the engine reports, `unavailable` when the backend supports neither. |
-| `control` | object | Decision and role change counts of the role controller, with its latest decision. |
+| `control` | object | Role controller statistics and its latest decision. |
 | `monitoring` | object | Health of the monitoring loop, event loop load and failures of each stage. |
 | `ha` | object | Lease role, epoch and holder of the router. |
-| `lifecycle` | object | Lifecycle state of the router, the whole wave and every engine. |
+| `lifecycle` | object | Lifecycle state of the router, the active wave and every engine. |
 | `membership` | object | Membership generation and counts of join and leave outcomes. |
 | `admission` | object | Admission seats, queue depths, saturation and refusal counts. |
 | `outcome_reasons` | map of maps of integers | Requests counted by outcome, `failed`, `rejected`, `expired` or `refused`, and reason. Every reason the router defines appears, with 0 when it has not occurred. |
@@ -112,7 +112,7 @@ One role controller decision with the measurements behind it.
 | `prefill` | integer | Prefill engines of the split that the decision proposes. A hold reports the best-scoring adjacent split, or the current count when it scored none. An urgent evaluation held before scoring reports the current count plus or minus 1. |
 | `decode` | integer | Decode engines of the split that the decision proposes. A hold reports the best-scoring adjacent split, or the current count when it scored none. An urgent evaluation held before scoring reports the current count plus or minus 1. |
 | `by` | string | Caller: `reactive` for an evaluation, `decode_floor` or `floor_recovery` for a role floor restoration. |
-| `reason` | string | Why the controller moved, held or blocked, such as `waiting for sustained demand`. |
+| `reason` | string | Reason the controller moved, held or blocked, such as `waiting for sustained demand`. |
 | `result` | string | `applied`, `held`, `blocked` or `advisory`. |
 | `applied` | boolean | Whether `result` is `applied`, so an engine changed role. |
 | `current_prefill` | integer or null | Prefill engines of the current split. Null in a role floor restoration, and in a regular evaluation held before scoring splits. |
@@ -151,8 +151,8 @@ One role controller decision with the measurements behind it.
 | `steady_demand_s` | number or null | Seconds that demand over the confirmation period has matched the window demand. Null when they differ, with incomplete demand, in an urgent evaluation, or without a scored split. |
 | `departure_age_s` | number or null | Seconds since the departure started. Null without a departure in progress or a scored split. |
 | `departure_reverses` | boolean or null | Whether, when the departure started, it opposed every reactive move of the last `window_s + evidence_span_s` and the latest of them was at least `evidence_span_s` old. Null without a departure in progress or a scored split. |
-| `confirmations` | integer or null | Evaluations in a row that proposed this move. A decode slot wait recovery, and an approved move to decode that waited for its engine to drain, report `required_confirmations`. Null unless the decision admitted a move. |
-| `required_confirmations` | integer or null | Evaluations in a row that the move needs before it is made. Null unless the decision admitted a move. |
+| `confirmations` | integer or null | Consecutive evaluations that proposed this move. A decode slot wait recovery, and an approved move to decode that waited for its engine to drain, report `required_confirmations`. Null unless the decision admitted a move. |
+| `required_confirmations` | integer or null | Consecutive evaluations that the move needs before it is made. Null unless the decision admitted a move. |
 | `trigger_rid` | string or null | Request ID of the waiting request with the highest projected TTFT. Null outside an urgent evaluation on projected TTFT. |
 | `projected_ttft_s` | number or null | Projected TTFT of that request in seconds, including its wait so far. Null outside an urgent evaluation on projected TTFT. |
 | `ttft_slo_s` | number or null | TTFT target in seconds, `slo.ttft_s`. Null outside an urgent evaluation on projected TTFT. |
@@ -192,9 +192,9 @@ Health of the monitoring loop, event loop load and failures of each stage.
 
 | Field | Type | Description |
 | --- | --- | --- |
-| `degraded` | boolean | Whether `controller.monitor_failure_limit` failed monitoring passes in a row have degraded monitoring. A degraded router is not ready. |
+| `degraded` | boolean | Whether `controller.monitor_failure_limit` consecutive failed monitoring passes have degraded monitoring. A degraded router is not ready. |
 | `reason` | string or null | First failure of the run of passes that degraded monitoring, as `<exception class>:<stage>`. Null while monitoring is healthy. |
-| `core_consecutive` | integer | Monitoring passes in a row with a failed stage. |
+| `core_consecutive` | integer | Consecutive monitoring passes with a failed stage. |
 | `core_failures` | integer | Monitoring passes with a failed stage. |
 | `event_loop_lag_s` | number | How late the latest monitoring pass started, in seconds. |
 | `event_loop_lag_high_water_s` | number | Largest `event_loop_lag_s` so far. |
@@ -208,7 +208,7 @@ Failure counts of one monitoring stage.
 | Field | Type | Description |
 | --- | --- | --- |
 | `failures` | integer | Failures of the stage. |
-| `consecutive` | integer | Failures of the stage in a row. A pass of the stage resets it. |
+| `consecutive` | integer | Consecutive failures of the stage. A pass of the stage resets it. |
 | `last_class` | string or null | Exception class of the latest failure. Null before the first. |
 | `last_at` | number or null | Router monotonic clock reading at the latest failure, in seconds. Null before the first. |
 
@@ -223,7 +223,7 @@ Lease role, epoch and holder of the router.
 | `standby` | boolean | Whether the router runs as a standby. Also true after a failed lease claim at start, a failed lease renewal and during shutdown. A lease that lapses before a renewal fails leaves it false, with `role` `fenced`. |
 | `epoch` | integer | Epoch of the lease that the router last held. 0 when it has held none. |
 | `holder` | string | Holder name of the lease that the router last held. Empty when it has held none. |
-| `blocked` | string | Why the router cannot take or keep control, such as `lease renewal failed`, `lease held by another router`, `lease unavailable: <error>` or `shutting down`. Empty without one. |
+| `blocked` | string | Reason the router cannot acquire or retain control of the fleet, such as `lease renewal failed`, `lease held by another router`, `lease unavailable: <error>` or `shutting down`. Empty when no such condition exists. |
 
 #### `lifecycle`
 
@@ -234,7 +234,7 @@ Lifecycle state of the router, the wave and every engine.
 | `engine_restart_policy` | `individual` or `whole_wave` | `recovery.engine_restart_policy`: `individual` or `whole_wave`. |
 | `process_starts` | map of numbers | Start time of the verified process of each engine, as Unix time, by engine ID. |
 | `router` | object | Lease control and readiness of the router. |
-| `wave` | object | Open whole wave. |
+| `wave` | object | Active whole-wave operation. |
 | `engines` | map of objects | Lifecycle state of each engine, by engine ID. |
 | `events` | list of objects | Latest `engine_lifecycle` events, at most 200, oldest first. |
 
@@ -254,9 +254,9 @@ Active restart wave and whether its engines can stop.
 
 | Field | Type | Description |
 | --- | --- | --- |
-| `id` | string | ID of the open whole-wave drain, recovery or restart. Empty when none is open. |
-| `active` | boolean | Whether a whole wave is open. |
-| `ready_to_stop` | boolean | Whether every engine of the open wave is `drained`. False when no wave is open. |
+| `id` | string | ID of the active whole-wave drain, recovery or restart. Empty when none is active. |
+| `active` | boolean | Whether a whole-wave operation is active. |
+| `ready_to_stop` | boolean | Whether a wave is active and every engine in it is `drained`. |
 
 #### `lifecycle.engines.*`
 
@@ -266,18 +266,18 @@ Drain and readmission state of one engine.
 | --- | --- | --- |
 | `state` | string | Lifecycle state: `active`, `draining`, `drained`, `deadline_exceeded`, `validating` or `blocked`. |
 | `draining` | boolean | Whether a lifecycle action keeps the engine out of new placement. |
-| `accepts_new` | boolean | Whether the engine is eligible for placement. |
-| `ready_to_stop` | boolean | Whether the engine process can be stopped: it is `drained`, its process start is recorded, its wave is ready and no KV handoff is pending. |
+| `accepts_new` | boolean | Whether the engine is eligible for new placements. |
+| `ready_to_stop` | boolean | Whether the engine process can be stopped. The engine must be `drained`, its process start time must be recorded and no KV handoff may be pending. If the engine belongs to a restart wave, the wave must also be ready to stop. |
 | `resident` | object | Requests resident on the engine in each phase. |
-| `pending_handoffs` | integer | Decode legs, placed or waiting, that have not yet taken their KV cache from the engine. |
+| `pending_handoffs` | integer | Number of decode legs, placed or waiting, that have not completed their KV transfer from the engine. |
 | `deadline_at` | number or null | Drain deadline as Unix time, or the time the record was made when no drain made it. Null without a lifecycle record. |
 | `restart_required` | boolean | Whether readmission requires an engine process that started after the drain. |
 | `leaving` | boolean | Whether the engine leaves the membership once drained. |
-| `wave_id` | string | ID of the whole wave that the engine belongs to. Empty outside a wave. |
+| `wave_id` | string | ID of the engine's restart wave. Empty when the engine is not part of a wave. |
 | `old_process_start` | number or null | Start time of the engine process recorded at the drain, as Unix time. Null until recorded. |
 | `new_process_start` | number or null | Start time of the engine process recorded at readmission, as Unix time. Null until the readmission that follows the latest drain or recovery. |
-| `checks` | list of strings | Checks that the engine passed in its latest validation. |
-| `error` | string | Latest error of the lifecycle record, such as a failed check or a missed drain deadline. Empty without one. |
+| `checks` | list of strings | Checks that the engine passed in its latest readmission validation. |
+| `error` | string | Latest error of the lifecycle record, such as a failed check or a missed drain deadline. Empty when no error is recorded. |
 | `relaunch` | boolean | Whether the engine is `blocked` after a validation that failed only on fabric handoffs while `restart_required` is false, so that a relaunch can clear it. |
 
 #### `lifecycle.engines.*.resident`
@@ -305,18 +305,18 @@ Admission seats, queue depths, saturation and refusal counts.
 
 | Field | Type | Description |
 | --- | --- | --- |
-| `inflight` | integer | Requests that hold an admission seat. |
-| `queued` | integer | Requests in the admission queue. |
-| `queue_capacity` | integer | Requests the admission queue holds at most, `serving.queue_capacity`. |
-| `queue_high_water` | integer | Most requests the admission queue has held at once. |
-| `waiting_prefill` | integer | Requests that wait for a prefill seat. |
-| `waiting_decode` | integer | Requests that wait for a decode seat. |
+| `inflight` | integer | Number of requests with an admission seat. |
+| `queued` | integer | Number of requests in the admission queue. |
+| `queue_capacity` | integer | Maximum size of the admission queue, from `serving.queue_capacity`. |
+| `queue_high_water` | integer | Highest recorded depth of the admission queue. |
+| `waiting_prefill` | integer | Number of requests waiting for a prefill seat. |
+| `waiting_decode` | integer | Number of requests waiting for a decode seat. |
 | `limit` | integer | In-flight limit: `--max-concurrent` of `narwhal-serve`, else `serving.max_connections`. |
-| `loop_lag_s` | number | How late the event loop woke from its latest 50 ms probe, in seconds. |
-| `sizing_delay_s` | number | Median seconds that requests took to size over the last 2 s. 0 below 8 samples. |
+| `loop_lag_s` | number | Event loop scheduling delay that the latest 50 ms probe measured, in seconds. |
+| `sizing_delay_s` | number | Median prompt sizing time over the last 2 seconds, in seconds. 0 with fewer than 8 samples. |
 | `saturation_threshold_s` | number | Loop lag or sizing delay in seconds at which ingress rejects new requests as saturated, a quarter of `slo.ttft_s`. |
 | `rejected` | integer | Requests rejected with HTTP 429 at the in-flight limit or on saturation, or with HTTP 503 while the router was not ready. A response of 400 or above that ends a request before dispatch without an outcome, other than 400, 404, 413 and 422, counts under the reason `unclassified`. `standby_refusals` are not counted. |
-| `refused` | integer | Requests that predictive admission refused for a projected SLO miss. |
+| `refused` | integer | Number of requests that predictive admission refused for a projected SLO miss. |
 | `standby_refusals` | map of integers | Requests this router rejected as a standby while its primary was live, by reason. The client retries them at the primary. |
 | `engine_auth` | string | How the router authenticates to the engines: `engine-credential` when `engine.engine_api_key_env` is set, else `boundary`. |
 | `mode` | string | Admission mode, `serving.admission`: `predictive` or `open`. |
@@ -359,7 +359,7 @@ Requests held by the HTTP layer, attempt and retry counts, and token totals.
 | --- | --- | --- |
 | `http_retained` | integer | Completion requests in the router, admitted or queued. |
 | `http_retained_limit` | integer | Completion requests the ingress accepts at most: the in-flight limit plus `serving.queue_capacity`. |
-| `http_retained_high_water` | integer | Most completion requests the router has held at once. |
+| `http_retained_high_water` | integer | Maximum completion requests the router has retained at once. |
 | `prefill_attempts` | integer | Attempts started, retries included. Each attempt starts with its prefill leg. |
 | `decode_attempts` | integer | Decode legs started, retries included. |
 | `retry_attempts` | integer | Attempts after the first attempt of a request. |
@@ -416,12 +416,12 @@ Role control thresholds from the configuration.
 
 | Field | Type | Description |
 | --- | --- | --- |
-| `expand` | number | Pressure that grows a role, `controller.thresholds.expand`. |
-| `shrink` | number | Pressure that shrinks a role, `controller.thresholds.shrink`. |
+| `expand` | number | Pressure threshold for expanding a role pool, `controller.thresholds.expand`. |
+| `shrink` | number | Pressure threshold for shrinking a role pool, `controller.thresholds.shrink`. |
 | `cooldown_s` | number | Seconds after the router starts and after each move to decode during which a reactive move to decode is blocked, `controller.thresholds.cooldown_s`. A move that restores `min_decode` skips it, and `panic_ratio` can lift it. |
-| `sustained_intervals` | integer | Evaluations in a row that a regular move needs, unless `controller.reactive.confirmations` is larger, `controller.thresholds.sustained_intervals`. Urgent recoveries, `settled_departure` and a `source_shrink` move with complete demand from a role at most `shrink` to a role at `expand` or above need one. It is also the length of the panic streak, in controller calls. |
+| `sustained_intervals` | integer | Consecutive evaluations that a regular move needs, unless `controller.reactive.confirmations` is larger, `controller.thresholds.sustained_intervals`. Urgent recoveries, `settled_departure` and a `source_shrink` move with complete demand from a role at most `shrink` to a role at `expand` or above need one. It is also the length of the panic streak, in controller calls. |
 | `dwell_s` | number | Seconds an engine keeps its role after a change or a join, `controller.thresholds.dwell_s`. A move that restores `min_prefill` skips it. |
-| `panic_ratio` | number | Multiple of `expand` that decode load must reach, with prefill load at most `shrink`, for `sustained_intervals` controller calls in a row before a move to decode skips the cooldown, `controller.thresholds.panic_ratio`. 0 turns the bypass off. |
+| `panic_ratio` | number | Multiple of `expand` that decode load must reach, with prefill load at most `shrink`, for `sustained_intervals` consecutive controller calls before a move to decode skips the cooldown, `controller.thresholds.panic_ratio`. 0 turns the bypass off. |
 
 #### `slo`
 
@@ -594,13 +594,13 @@ Consecutive failures of one engine by failure class.
 
 | Field | Type | Description |
 | --- | --- | --- |
-| `connection` | integer | Legs in a row that could not connect: the connection was refused or timed out, or the host did not resolve or was unreachable. |
+| `connection` | integer | Consecutive legs that could not connect: the connection was refused or timed out, or the host did not resolve or was unreachable. |
 | `timeout` | integer | Legs that timed out or failed with an error of no other class, such as a read or protocol error, since the latest health response. A successful leg does not reset it. |
 | `overload` | integer | Legs that got HTTP 408 or 429, and decode legs with no first token in time, since the latest health response. A successful leg does not reset it. |
-| `inference_status` | integer | Legs in a row that got HTTP 401 or a 5xx status. |
-| `kv_handoff` | integer | Prefill responses in a row with no handoff parameters. |
-| `stream` | integer | Decode streams in a row that went silent or ended without their terminator. |
-| `liveness` | integer | Liveness sweeps in a row that the engine missed. |
+| `inference_status` | integer | Consecutive legs that got HTTP 401 or a 5xx status. |
+| `kv_handoff` | integer | Consecutive prefill responses with no handoff parameters. |
+| `stream` | integer | Consecutive decode streams that went silent or ended without their terminator. |
+| `liveness` | integer | Consecutive liveness sweeps the engine missed. |
 
 #### `breaker.verifying[]`
 
@@ -639,7 +639,7 @@ Count of placement holds ended on one engine, by kind and cause.
 | --- | --- | --- |
 | `iid` | string | Engine ID. |
 | `kind` | `timed` or `inference` | `timed` or `inference`. |
-| `cause` | string | What ended the hold: `expired`, `superseded`, `ejected`, `unattested`, `drained` or `uncovered`, or the evidence `health`, `verification` or `lifecycle`. |
+| `cause` | string | Cause that ended the hold: `expired`, `superseded`, `ejected`, `unattested`, `drained` or `uncovered`, or the evidence `health`, `verification` or `lifecycle`. |
 | `count` | integer | Holds of this kind on the engine that ended for this cause. |
 
 #### `breaker.probes[]`
@@ -660,7 +660,7 @@ Count of readmissions of one engine, by evidence.
 | Field | Type | Description |
 | --- | --- | --- |
 | `iid` | string | Engine ID. |
-| `evidence` | string | What readmitted the engine: `health` for a health response, `verification` for a passed inference probe, `lifecycle` for a readmission validation. |
+| `evidence` | string | Evidence that readmitted the engine: `health` for a health response, `verification` for a passed inference probe, `lifecycle` for a readmission validation. |
 | `count` | integer | Readmissions of the engine on this evidence. |
 
 #### `residency.*`

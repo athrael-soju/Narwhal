@@ -42,7 +42,7 @@ DESCRIPTION = "Collect router snapshots and run files into a redacted diagnostic
 COLLECT_DESCRIPTION = (
     "Save the router's /health, /ready, /narwhal/state, /narwhal/lifecycle and /metrics responses "
     "and the selected files, redacted, in a new bundle directory with a manifest. The router "
-    "reads need the control token in NARWHAL_ROUTER_TOKEN. The bundle leaves out credential "
+    "reads need the control token in NARWHAL_ROUTER_TOKEN. The bundle omits credential "
     "files."
 )
 _REQUEST_FILES = {"journal.jsonl", "completion.json"}

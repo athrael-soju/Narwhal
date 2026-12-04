@@ -13,7 +13,7 @@ alerting:
         - targets: [<<alertmanagers>>]
 
 scrape_configs:
-  # The routers' /metrics and /narwhal/targets need their control token.
+  # /metrics and /narwhal/targets on the routers require the control token.
   - job_name: narwhal-router
     authorization:
       credentials_file: /etc/prometheus/router-token

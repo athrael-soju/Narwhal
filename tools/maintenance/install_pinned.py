@@ -5,7 +5,7 @@ project's build and runtime requirements and the extras against the pins, instal
 resolved packages in pip's hash-checking mode, then installs the project with `--no-deps
 --no-build-isolation` and runs `pip check`. A positional wheel, with optional `[extras]`, is
 installed the same way, and a positional name such as `build` installs that pin. The script
-fails when the resolution needs a package that the constraints do not pin, and takes only wheels
+fails when the resolution needs a package that the constraints do not pin, and accepts only wheels
 from the index, since building a source archive would fetch unhashed build dependencies. An
 interpreter without pip, such as one in a `uv venv`, gets the same steps through `uv pip`.
 
@@ -178,7 +178,7 @@ class Installer:
 
 
 def installer(python: str, choice: str, no_cache: bool) -> Installer:
-    """Installer of `python`: pip when it has pip, uv otherwise, or the one `choice` names."""
+    """Installer of `python`: pip when it has pip, uv otherwise, or the one `choice` specifies."""
     if choice == "auto":
         probe = subprocess.run([python, "-m", "pip", "--version"], check=False, capture_output=True)
         if probe.returncode == 0:

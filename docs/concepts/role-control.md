@@ -15,7 +15,7 @@ Narwhal splits its engines between two roles. Prefill engines process incoming p
 An evaluation ends in one of three ways:
 
 - It moves one engine to an adjacent split with a better [score](#split-score).
-- It keeps the current split. The demand is too thin to act on, no adjacent split passes the [rules that admit a move](#rules-that-admit-a-move), or the same move has not yet been proposed in enough evaluations in a row. The decision records `held` with the reason.
+- It keeps the current split. The demand is too thin to act on, no adjacent split passes the [rules that admit a move](#rules-that-admit-a-move), or the same move has not yet been proposed in enough consecutive evaluations. The decision records `held` with the reason.
 - It admits a move that a [guard](#guards-on-the-move) blocks, such as the cooldown, the dwell time or a pin. The decision records `blocked`.
 
 The backend decides how a role changes:
@@ -71,7 +71,7 @@ The work that is already on the engines sets a lower bound on each ratio. The TT
 
 When the decode profiles do not cover the work that a split would put on each decode engine, the TPOT ratio of that split is infinite.
 
-For example, take four engines at two prefill and two decode, `controller.reactive.utilization` at its default of 0.8, a prefill work of 0.3 engines and a decode work of 2.0 engines. The example leaves out the lower bounds and the decode wait ratio:
+For example, take four engines at two prefill and two decode, `controller.reactive.utilization` at its default of 0.8, a prefill work of 0.3 engines and a decode work of 2.0 engines. The example omits the lower bounds and the decode wait ratio:
 
 | Split (prefill:decode) | TTFT ratio | TPOT ratio | Objective |
 | --- | --- | --- | --- |
@@ -121,7 +121,7 @@ A split is settled while no adjacent split improves the objective by the movemen
 
 ### Confirmations
 
-A move needs the same proposal in several evaluations in a row:
+A move needs the same proposal in several consecutive evaluations:
 
 ```text
 confirmations = max(controller.reactive.confirmations, controller.thresholds.sustained_intervals)
@@ -158,7 +158,7 @@ Once a move is admitted, the controller picks the engine that changes role. It p
 | Guard | Effect |
 | --- | --- |
 | `controller.thresholds.cooldown_s` | Blocks a move to decode for this time after the previous move to decode and after the router starts. |
-| `controller.thresholds.panic_ratio` | When above zero, lets a move to decode skip the cooldown. Decode load must be at least `panic_ratio * expand` and prefill load at most `shrink` for `sustained_intervals` controller calls in a row. |
+| `controller.thresholds.panic_ratio` | When above zero, lets a move to decode skip the cooldown. Decode load must be at least `panic_ratio * expand` and prefill load at most `shrink` for `sustained_intervals` consecutive controller calls. |
 | `controller.thresholds.dwell_s` | Keeps an engine in its role for this time after its last change or its join. |
 | `controller.thresholds.flip_resident_guard` | When above zero, blocks a move to prefill when the chosen decode engine has more requests than this. |
 | Role minimums | Keep `controller.min_prefill` and `controller.min_decode` available engines, and never take the last available engine of a role. |

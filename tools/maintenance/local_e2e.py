@@ -133,7 +133,7 @@ def check(directory: Path, run: Runner = narwhal) -> int:
     except Failure as error:
         failure = str(error)
     finally:
-        # Runs on an interrupt too: the engines outlive this process and hold the fleet's ports.
+        # Runs on an interrupt too: the engines outlive this process and keep the fleet's ports.
         try:
             step(run, directory, "down", DOWN)
         except Failure as error:

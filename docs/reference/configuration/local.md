@@ -53,7 +53,7 @@ spec:
 
 ## Other sections
 
-A local fleet file takes these sections besides `spec.local`. `narwhal deploy` refuses every other section of `spec` with a message that points to its replacement, where one exists.
+A local fleet file accepts these sections besides `spec.local`. `narwhal deploy` refuses every other section of `spec` with a message that points to its replacement, where one exists.
 
 | Section | Page | Meaning |
 | --- | --- | --- |
@@ -117,7 +117,7 @@ A dev template is a JSON document. A template whose `start` is `direct` download
 | `gpu.minimum_total_mib` | Smallest total GPU memory in MiB that the template accepts. |
 | `gpu.reserve_mib` | GPU memory in MiB that must stay free beside the engines. |
 | `ports.router` | TCP port of the router. |
-| `ports.engine_first` | HTTP port of the first engine. Engine n takes this port plus n - 1. |
+| `ports.engine_first` | HTTP port of the first engine. Engine n uses this port plus n - 1. |
 | `ports.attestation_first` | Attestation sidecar port of the first engine. |
 | `ports.side_channel_first` | KV side-channel port of the first engine. |
 | `ports.ucx_range` | `LOW-HIGH` ports of the UCX TCP listeners. |

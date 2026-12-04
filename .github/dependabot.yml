@@ -1,4 +1,5 @@
-# Image digests move with .github/workflows/digests.yml, which keeps every copy of a pin equal.
+# .github/workflows/digests.yml updates image digests, and sets every reference to an image to
+# the same digest.
 version: 2
 updates:
   - package-ecosystem: github-actions
@@ -11,7 +12,7 @@ updates:
     groups:
       actions:
         patterns: ['*']
-  # constraints-dev.txt, with the hashes of each pin, and the exact pins in pyproject.toml.
+  # Updates the pins and their hashes in constraints-dev.txt, and the exact pins in pyproject.toml.
   - package-ecosystem: pip
     directory: /
     schedule:
@@ -22,7 +23,7 @@ updates:
     groups:
       python:
         patterns: ['*']
-    # Two pins with different markers, one per Python range. Updated by hand with
+    # This dependency has a separate pin for each Python version range. Update them manually with
     # tools/maintenance/hash_constraints.py.
     ignore:
       - dependency-name: pymdown-extensions

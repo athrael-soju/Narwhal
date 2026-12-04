@@ -18,7 +18,7 @@ groups:
         labels:
           severity: page
         annotations:
-          summary: "Engine {{ $labels.iid }} stopped answering its scrape"
+          summary: "Engine {{ $labels.iid }} stopped responding to its scrape"
           description: "Check the engine process and its metrics endpoint. Targets remain monitored while the router lists them in /narwhal/targets."
 
       - alert: NarwhalHostDown
@@ -55,7 +55,7 @@ groups:
         labels:
           severity: page
         annotations:
-          summary: "Router {{ $labels.instance }} stopped answering its scrape, and no router is active"
+          summary: "Router {{ $labels.instance }} stopped responding to its scrape, and no router is active"
           description: "No router controls the fleet. Check the router process, its metrics endpoint and the lease. For a router pair, read the standby's /ready reason to see why it did not take over."
 
       - alert: NarwhalStandbyRouterDown
@@ -64,7 +64,7 @@ groups:
         labels:
           severity: warn
         annotations:
-          summary: "Router {{ $labels.instance }} stopped answering its scrape while another router is active"
+          summary: "Router {{ $labels.instance }} stopped responding to its scrape while another router is active"
           description: "The active router serves, and the pair has no standby to take over. Restart the stopped router with --standby-of set to the active router."
 
       - alert: NarwhalNoRouterReady

@@ -59,7 +59,7 @@ narwhal deploy init [-h] [--format {text,json}] [--target {ssh,local}] [--out OU
 | `--router-pair` | flag | | Run a standby router on the second host, and HAProxy and the witness that grants the lease of the pair on the third. Needs three or more hosts. Applies with `--target ssh`. |
 | `--model-token-env` | string | | Environment variable on this workstation that contains the token of a private hf:// or s3:// source. init fetches with the token and writes it to the secrets file as modelToken. Applies with `--target ssh`. |
 | `--gpus-per-engine` | integer | discover derives two engines on one host, or one engine on each of several hosts | Number of GPUs of each engine. Each host runs as many engines as its GPUs allow, and N must divide the GPU count of each host. init lists each engine in spec.engines.nodes. Applies with `--target ssh`. |
-| `--interface` | string | the interface of the default route | Network interface that every host serves on, written as spec.engines.fabricInterface. The routers, HAProxy, the engines and their sidecars take its address on their host. Each host must have one address on it. Over ucx_tcp, init writes no fabricInterface for a bridge. Applies with `--target ssh`. |
+| `--interface` | string | the interface of the default route | Network interface that every host serves on, written as spec.engines.fabricInterface. The routers, HAProxy, the engines and their sidecars use its address on their host. Each host must have one address on it. Over ucx_tcp, init writes no fabricInterface for a bridge. Applies with `--target ssh`. |
 | `--run` | path | runs/dev | Run directory that receives fleet.yaml and the downloads. Applies with `--target local`. |
 | `--template` | string | direct-ernie45-03b-v1.json | File name of an installed dev template, or the path of a template file. Applies with `--target local`. |
 | `--engine-count` | integer | the template's count | Number of engines, from 2 to 8, written as spec.local.engineCount. Applies with `--target local`. |
@@ -86,7 +86,7 @@ With `--target ssh`:
 
 With `--target local`:
 
-- `init` takes `--run`, `--template`, `--engine-count`, `--port-base`, `--accelerator` and `--model`, and rejects every other option except `--format`.
+- `init` accepts `--run`, `--template`, `--engine-count`, `--port-base`, `--accelerator` and `--model`, and rejects every other option except `--format`.
 - `--engine-count` is from 2 to 8, and `--port-base` is from 1 to 65535.
 - When the run directory already has a fleet file, `init` keeps the file if its `spec.local` equals the options, and rejects the options otherwise.
 
@@ -159,7 +159,7 @@ narwhal deploy run [-h] [--format {text,json}] [--fleet FILE] [--run RUN]
 | `--router-pair` | flag | | Run a standby router on the second host, and HAProxy and the witness that grants the lease of the pair on the third. Needs three or more hosts. |
 | `--model-token-env` | string | | Environment variable on this workstation that contains the token of a private hf:// or s3:// source. |
 | `--gpus-per-engine` | integer | discover derives two engines on one host, or one engine on each of several hosts | Number of GPUs of each engine. Each host runs as many engines as its GPUs allow, and N must divide the GPU count of each host. |
-| `--interface` | string | the interface of the default route | Network interface that every host serves on. The routers, HAProxy, the engines and their sidecars take its address on their host. Each host must have one address on it. |
+| `--interface` | string | the interface of the default route | Network interface that every host serves on. The routers, HAProxy, the engines and their sidecars use its address on their host. Each host must have one address on it. |
 | `--timeout` | float | 86400 | Seconds that run follows the fleet until it is ready. Applies with `--target kubernetes`. |
 | `--release` | string | spec.release.version | Narwhal release whose manifest to read from its GitHub release over HTTPS. It must equal spec.release.version. |
 | `--release-manifest` | path | | Local copy of the release manifest, a narwhal-release-manifest.json. Its SHA-256 must equal spec.release.manifestSha256. On SSH hosts, cosign checks its signature with the bundle FILE.sigstore.json beside it. |
@@ -298,7 +298,7 @@ narwhal deploy cache-groups [-h] [--format {text,json}] [--config DIR] --out OUT
 | `--cache-layout` | `ROLE=PATH`, repeatable | | Captured cache-layout.json of an engine role. Repeat for every engine that captures its cache layout. |
 | `--transfer-record` | `ROLE=PATH`, repeatable | | Measured transfer.json of an engine role. Repeat for every engine whose KV handoffs are measured. |
 
-`cache-groups` applies to SSH hosts only. `ROLE` is `engine-<n>`. Each role takes at most one `--cache-layout` and one `--transfer-record`.
+`cache-groups` applies to SSH hosts only. `ROLE` is `engine-<n>`. Each role accepts at most one `--cache-layout` and one `--transfer-record`.
 
 ## `narwhal deploy fabric`
 
@@ -359,4 +359,4 @@ narwhal deploy tunnel [-h] [--fleet FILE] [--config DIR] [--hosts HOSTS] [--role
 | `--forward` | `LOCAL_PORT:REMOTE_PORT`, repeatable | | Workstation port on 127.0.0.1 and the host port that it forwards to. Repeat for each forward. Required. |
 | `--remote-address` | IP address | `127.0.0.1` | Address that the forwards connect to from the host. |
 
-`tunnel` applies to SSH hosts only. `--role` is a role of the host inventory. Each port of `--forward` is from 1 to 65535, and each `--forward` takes a distinct local port. `tunnel` rejects `--format json`.
+`tunnel` applies to SSH hosts only. `--role` is a role of the host inventory. Each port of `--forward` is from 1 to 65535, and each `--forward` uses a distinct local port. `tunnel` rejects `--format json`.

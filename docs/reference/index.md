@@ -30,7 +30,7 @@ The `narwhal-inference` package installs seven commands:
 
 Every command accepts `--version`, which prints `narwhal-inference` and the version of the installed distribution.
 
-`--format` takes `text` or `json`, and the default is `text`. With `json`, the command prints one command result document on stdout and all other output on stderr. For the document, see [Command results and contract versions](files/command-results.md).
+`--format` accepts `text` or `json`, and the default is `text`. With `json`, the command prints one command result document on stdout and all other output on stderr. For the document, see [Command results and contract versions](files/command-results.md).
 
 The `narwhal` command has five subcommands: `config`, `diagnostics`, [`deploy`](cli/deploy.md), [`fleet`](cli/fleet.md) and [`dev`](cli/dev.md). The commands that run as `python -m` are in [Module commands](cli/modules.md).
 
@@ -150,7 +150,7 @@ The `narwhal` command has five subcommands: `config`, `diagnostics`, [`deploy`](
 
     ---
 
-    `spec.slo` and `spec.controller`, in the NarwhalFleet and the router fleet file spelling.
+    `spec.slo` and `spec.controller`, with the NarwhalFleet field names and the router fleet file key names.
 
 -   [Serving](configuration/serving.md)
 

@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[2]
 OLD = "1" * 64
 STAY = "2" * 64
 NEW = "3" * 64
-# values.yaml, pins.py and e2e.py hold copies of one haproxy pin, e2e.py by digest alone.
+# values.yaml, pins.py and e2e.py contain copies of one haproxy pin, e2e.py by digest alone.
 FILES = {
     "values.yaml": f'haproxy: "haproxy:3.4-alpine@sha256:{OLD}"\n',
     "pins.py": f'IMAGE = (\n    "haproxy:3.4-alpine"\n    "@sha256:{OLD}"\n)\n',
@@ -102,6 +102,6 @@ def test_the_repository_pins_are_found():
         release_dry_run.REGISTRY_IMAGE,
     ):
         assert image.split("@")[0] in found
-    # A source distribution holds no Dockerfile.
+    # A source distribution contains no Dockerfile.
     if (ROOT / "Dockerfile").exists():
         assert "python:3.15-slim-trixie" in found

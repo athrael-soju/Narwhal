@@ -13,7 +13,7 @@ description: "The 12 subcommands of narwhal-engine and every option, with types 
 | Prepare a launch | [`prepare`](#narwhal-engine-prepare), [`check`](#narwhal-engine-check), [`measure-cache`](#narwhal-engine-measure-cache), [`model-dimensions`](#narwhal-engine-model-dimensions) |
 | Manage a running engine | [`start`](#narwhal-engine-start), [`start-shared`](#narwhal-engine-start-shared), [`start-native`](#narwhal-engine-start-native), [`logs`](#narwhal-engine-logs), [`probe`](#narwhal-engine-probe), [`capture-cache`](#narwhal-engine-capture-cache), [`stop-native`](#narwhal-engine-stop-native) |
 
-To bring up engines by hand, see [Running a router over existing engines](../../deploy/manual.md).
+To start engines manually, see [Running a router with existing engines](../../deploy/manual.md).
 
 ## Options
 

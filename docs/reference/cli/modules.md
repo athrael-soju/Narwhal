@@ -5,7 +5,7 @@ description: "Every command and option of the python -m entry points, with types
 
 # Module commands
 
-Eleven commands run as `python -m <module>` and have no installed name. An operator runs four of them:
+Eleven commands run as `python -m <module>` without an installed executable. An operator runs four of them:
 
 - `narwhal.deployment.load_trial` prepares and runs the capacity trial.
 - `narwhal.observability.stack.start.cli` starts the monitoring stack, and `narwhal.observability.stack.make_targets` writes its Prometheus target files.
@@ -20,7 +20,7 @@ Eleven commands run as `python -m <module>` and have no installed name. An opera
 
 ## `python -m narwhal.deployment.load_trial`
 
-Prepare a synthetic token-length workload from the model that a router serves, or offer one at a fixed rate and report its attainment.
+Generate a synthetic token-length workload from the model that a router serves, or send an existing workload at a fixed request rate and report its attainment.
 
 For the task, see [Running a capacity trial](../../measure/capacity-trial.md). For the files, see [Capacity trial files](../files/capacity-trial.md).
 
@@ -43,12 +43,12 @@ python -m narwhal.deployment.load_trial [-h] --base BASE [--unix-socket UNIX_SOC
 | --- | --- | --- | --- |
 | `command` | `prepare` or `run` | | Action to take: prepare writes a workload file, run offers a workload to the router. |
 | `--base` | string | | HTTP origin of the router, with an optional path prefix. Required. |
-| `--unix-socket` | path | | Unix socket that carries every request, such as the socket of an SSH forward. `--base` then sets the scheme, the Host header and the path. |
-| `--state-socket` | path | the connection that carries the requests | Unix socket that carries the reads of the router's /narwhal/state. Applies when `--unix-socket` reaches a load balancer that forwards only the serving routes. |
-| `--state-base` | string | `--base` | HTTP origin that serves the router's /narwhal/state. Applies when `--base` is a load balancer that forwards only the serving routes. |
+| `--unix-socket` | path | | Unix socket used for every request, such as an SSH forwarding socket. `--base` then sets the scheme, the Host header and the path. |
+| `--state-socket` | path | the connection used for the requests | Unix socket used to read the router's /narwhal/state. Applies when `--unix-socket` reaches a load balancer that forwards only the serving routes. |
+| `--state-base` | string | `--base` | HTTP origin used to read the router's /narwhal/state. Applies when `--base` is a load balancer that forwards only the serving routes. |
 | `--out` | path | | Directory to create for the output files. It must not exist. Required. |
 | `--api-key-env` | string | | Name of the environment variable that contains the bearer token of the requests. |
-| `--router-token-env` | string | | Name of the environment variable that contains the router control token, which the reads of /narwhal/state send. Applies to run. |
+| `--router-token-env` | string | | Name of the environment variable that contains the control token for the requests to /narwhal/state. Applies to run. |
 | `--workload` | path | | Workload file from prepare. run requires it. |
 | `--expected-model` | string | | Served model name the workload must contain. Applies to run. |
 | `--input-tokens` | integer | `8192` | Prompt tokens of each request. Applies to prepare. |
@@ -135,7 +135,7 @@ Router origins are distinct. A router pair requires `--targets-url`, and `--targ
 
 Capture the attestation of a started engine, serve and verify it, and write the engine contract of the fleet.
 
-For the task, see [Running a router over existing engines](../../deploy/manual.md). For the mechanism, see [Engine attestation](../../concepts/attestation.md).
+For the task, see [Running a router with existing engines](../../deploy/manual.md). For the mechanism, see [Engine attestation](../../concepts/attestation.md).
 
 ### `python -m narwhal.deployment.attestation_contract.cli capture`
 
@@ -167,7 +167,7 @@ python -m narwhal.deployment.attestation_contract.cli serve [-h] --run RUN --key
 | Option | Type | Default | Description |
 | --- | --- | --- | --- |
 | `--run` | path | | Launch directory of the engine. Required. |
-| `--key-file` | path | | File that holds the fleet's attestation key, which the sidecar signs with. Required. |
+| `--key-file` | path | | File that contains the fleet's attestation key, which the sidecar signs with. Required. |
 | `--pod-evidence` | path | | Directory of the engine pod with its records and attestation, or a copy from fetch. A Kubernetes plan requires it, and other plans reject it. |
 
 A Kubernetes plan requires `--pod-evidence`, and every other plan rejects it.
@@ -425,7 +425,7 @@ Record the KV cache layout or print the model dimensions that vLLM resolves for 
 
 Narwhal runs the file inside the vLLM engine image and invokes both subcommands there. For the backends, see [Engine backends](../backends.md).
 
-Every `python -m narwhal.backends.vllm.runtime` subcommand takes these options:
+Every `python -m narwhal.backends.vllm.runtime` subcommand accepts these options:
 
 | Option | Type | Default | Description |
 | --- | --- | --- | --- |

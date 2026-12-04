@@ -24,7 +24,7 @@ PYPI = "https://pypi.org/pypi/{name}/{version}/json"
 
 
 def pypi_hashes(name: str, version: str) -> tuple[str, ...]:
-    """Sorted SHA-256 of every file PyPI holds for `name==version`."""
+    """Sorted SHA-256 of every file PyPI publishes for `name==version`."""
     with urllib.request.urlopen(PYPI.format(name=name, version=version), timeout=30) as response:
         files = json.load(response)["urls"]
     if not files:

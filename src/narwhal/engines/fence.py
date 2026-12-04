@@ -71,7 +71,7 @@ class FenceRefused(Exception):
 
 
 def refusal(response: httpx.Response, epoch: int) -> StaleLeaseEpoch | None:
-    """Stale-epoch refusal in a read sidecar response, or None for any other answer."""
+    """Stale-epoch refusal in a read sidecar response, or None for any other response."""
     if response.status_code != 409:
         return None
     try:

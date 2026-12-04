@@ -35,13 +35,13 @@ Narwhal is a disaggregated inference framework. It hot-swaps prefill and decode 
 
 The button opens a codespace with Narwhal installed. Run the commands below in its terminal; the fleet runs on the CPU. On your own machine, [install Narwhal](#installing) first.
 
-A development fleet runs two to eight llama.cpp engines and a router on one Linux or WSL2 machine. It uses an NVIDIA GPU or the CPU alone. One command sets it up, starts it and puts it under load:
+A development fleet consists of two to eight llama.cpp engines and a router on a single Linux or WSL2 host. It uses an NVIDIA GPU or the CPU alone. This command sets up the fleet, starts it and sends it a demonstration workload:
 
 ```bash
 narwhal dev demo
 ```
 
-`demo` writes the fleet file `runs/dev/fleet.yaml` and downloads the engine and a model under one billion parameters (0.3 GB with the CPU build of the engine, 1.0 GB with the CUDA 12 build). It starts four engines, or the number that `--engine-count` sets, then sends long replies for 30 seconds and long prompts for 30 seconds. The live view shows the engines change roles.
+`demo` writes the fleet file `runs/dev/fleet.yaml` and downloads the engine and a model under one billion parameters (0.3 GB with the CPU build of the engine, 1.0 GB with the CUDA 12 build). It starts four engines, or the number that `--engine-count` sets, then sends long replies for 30 seconds and long prompts for 30 seconds. The live view shows engines changing roles as the workload moves from long replies to long prompts.
 
 Manage the fleet with the deployed-fleet commands and `--target local`:
 
@@ -147,7 +147,7 @@ The wheel installs `narwhal`, `narwhal-engine`, `narwhal-serve`, `narwhal-attest
 
 ## Bringing up a fleet
 
-On SSH hosts, `narwhal deploy init` writes a NarwhalFleet file from the hosts and the model. `narwhal deploy run` takes the hosts to a serving fleet from a management workstation. On Kubernetes, the narwhal chart's controller runs the stages that apply to a cluster from one NarwhalFleet resource. [Get started](https://athrael-soju.github.io/Narwhal/get-started/) walks through both, and the [documentation site](https://athrael-soju.github.io/Narwhal/) has the rest.
+On SSH hosts, `narwhal deploy init` writes a NarwhalFleet file from the hosts and the model. `narwhal deploy run` takes the hosts to a running fleet from a management workstation. On Kubernetes, the narwhal chart's controller runs the stages that apply to a cluster from one NarwhalFleet resource. [Get started](https://athrael-soju.github.io/Narwhal/get-started/) walks through both, and the [documentation site](https://athrael-soju.github.io/Narwhal/) has the rest.
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/athrael-soju/Narwhal/main/docs/assets/demo/narwhal-deploy.gif" alt="A terminal session in fast forward. python -m pip install narwhal-inference installs Narwhal 0.50.0. On a cleared screen, narwhal deploy run takes a fleet of eight engines on one SSH host, node-1, through every stage from Discover to Serve and measure. Its live view is replayed with the stage timings of a real run, which took 8 minutes 31 seconds. The view keeps one height and heads it with the host checks. The summary says first-fleet is serving and gives the router, Prometheus and Grafana addresses and the derived SLO targets, with the note that the fleet runs one router under it. The last part is a live recording of narwhal fleet watch on a fleet of eight engines from the start of a load run, with four prefill and four decode engines at first, played at about three times its speed. Within the first 40 seconds the controller switches three engines from prefill to decode, which the role column, the role history and the role switches line show. It ends with one prefill and seven decode engines, requests in flight on each decode engine and about 14 requests per second" width="100%">

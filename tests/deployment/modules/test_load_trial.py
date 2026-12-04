@@ -251,7 +251,7 @@ async def test_drain_returns_the_idle_state():
 
 
 def guarded(transport: httpx.MockTransport) -> httpx.MockTransport:
-    """Fake router that answers /narwhal/state only with the control token."""
+    """Fake router that requires the control token for /narwhal/state."""
 
     async def handle(request: httpx.Request) -> httpx.Response:
         if request.url.path == "/narwhal/state" and request.headers.get("authorization") != AUTH:

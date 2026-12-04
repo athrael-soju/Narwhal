@@ -43,7 +43,7 @@ class SglangEngine:
         self.writes: list[httpx.Request] = []
 
     def transport(self) -> httpx.MockTransport:
-        """Transport that answers the server information and role switch routes."""
+        """Transport that serves the server information and role switch routes."""
 
         def switch(request: httpx.Request) -> httpx.Response:
             self.writes.append(request)
@@ -98,12 +98,12 @@ def fenced_sidecar(sidecar_app):
 
 
 async def raise_fence(client: httpx.AsyncClient, epoch: int, key: str = KEY) -> httpx.Response:
-    """Answer of the sidecar to a signed raise of its fence."""
+    """Response of the sidecar to a signed raise of its fence."""
     return await client.post(FENCE_PATH, headers=signed_headers(key, FENCE_PATH, epoch, b""))
 
 
 async def write(client: httpx.AsyncClient, epoch: int, path: str = SWITCH) -> httpx.Response:
-    """Answer of the sidecar to a signed role write."""
+    """Response of the sidecar to a signed role write."""
     body = json.dumps({"new_role": "decode"}).encode()
     return await client.post(
         WRITE_PATH + path,
@@ -217,7 +217,7 @@ class Hosts(httpx.AsyncBaseTransport):
         self.sent: list[httpx.Request] = []
 
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
-        """Answer from the app that listens on the request's port."""
+        """Response from the app that listens on the request's port."""
         self.sent.append(request)
         target = self.sidecar if request.url.port == 8010 else self.engine
         return await target.handle_async_request(request)

@@ -123,7 +123,7 @@ A new run directory starts with no results, so every stage runs. `--reuse-from` 
 The runner reuses a stage instance when all of these are true:
 
 - The stage passed in the earlier run, with the same stage definition, the same products and no processes.
-- Every fact that reruns the stage has the same digest in both runs. A fact that identifies the run itself is left out of the comparison.
+- Every fact that reruns the stage has the same digest in both runs. A fact that identifies the run itself is excluded from the comparison.
 - The host fingerprints of both runs match: the hardware, driver and interface facts that the earlier outputs were measured on.
 - Every earlier output file still matches the size, mode and digest in the earlier record.
 

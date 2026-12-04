@@ -359,9 +359,9 @@ class Containers(Supervisor[DockerContainer]):
     ) -> DockerContainer:
         """Start a container and return its identity.
 
-        The environment file holds the environment and is removed after the start. The credential
-        directory holds one private file for each credential and stays for the container's
-        restarts.
+        The environment file contains the environment and is removed after the start. The
+        credential directory contains one private file for each credential and stays for the
+        container's restarts.
         """
         name = self.name(spec.name)
         if credential_directory:
