@@ -23,7 +23,7 @@ description: "Every field of the narwhal.state document that GET /narwhal/state 
 
 ## `GET /narwhal/state`
 
-Returns the state document of the router. The route needs no control token.
+Returns the state document of the router. The route needs the control token: see [Authentication](control.md#authentication).
 
 | Parameter | In | Type | Default | Description |
 | --- | --- | --- | --- | --- |
@@ -691,5 +691,6 @@ Decode engine minimum and the moves made to restore it.
 | Outcome | Status | Error type |
 | --- | :---: | --- |
 | The router controls the fleet, or the request is diagnostic | 200 | |
+| No control token | 401 | `unauthenticated` |
 | The router does not control the fleet, or it is stopping | 503 | `standby` |
 | `X-Narwhal-Diagnostic` is not a boolean | 422 | |

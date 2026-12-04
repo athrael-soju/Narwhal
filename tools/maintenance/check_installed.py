@@ -38,7 +38,9 @@ async def check_http() -> None:
             slo=SLO(1, 1),
             profiles_path=root / "profiles.json",
         )
-        app = create_app(cfg, journal_path=root / "journal.jsonl", control_token="5e" * 32)
+        token = "5e" * 32
+        app = create_app(cfg, journal_path=root / "journal.jsonl", control_token=token)
+        sent = {"Authorization": f"Bearer {token}"}
         try:
             async with httpx.AsyncClient(
                 transport=httpx.ASGITransport(app=app), base_url="http://installed"
@@ -46,12 +48,13 @@ async def check_http() -> None:
                 models = await client.get("/v1/models")
                 assert models.status_code == 200
                 assert models.json()["data"][0]["id"] == "package-smoke"
-                state = await client.get("/narwhal/state")
+                assert (await client.get("/narwhal/state")).status_code == 401
+                state = await client.get("/narwhal/state", headers=sent)
                 assert state.status_code == 200
                 assert state.json()["schema"] == "narwhal.state"
                 drain = await client.post("/narwhal/lifecycle/drain", json={"engines": ["e"]})
                 assert drain.status_code == 401
-                metrics = await client.get("/metrics")
+                metrics = await client.get("/metrics", headers=sent)
                 assert metrics.status_code == 200
                 assert "narwhal_" in metrics.text
         finally:

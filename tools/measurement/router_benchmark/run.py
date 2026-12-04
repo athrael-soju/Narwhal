@@ -25,6 +25,7 @@ from .files import publish_text, write_private
 from .fleet import Shape, engine_roles, write_fleet
 from .processes import (
     ROOT,
+    ROUTER_HEADERS,
     Children,
     child_env,
     clients_ready,
@@ -325,7 +326,10 @@ class Run:
         result["client_exit"] = await self.wait_clients(
             start_at + duration + self.ramp_s + args.timeout + 30.0
         )
-        result["drain"] = (await trial.poll_drain(http, self.base, args.drain_timeout))["condition"]
+        drained = await trial.poll_drain(
+            http, self.base, args.drain_timeout, headers=ROUTER_HEADERS
+        )
+        result["drain"] = drained["condition"]
         if sampled:
             result["after"] = await edge_sample(http, self.base, self.children)
         return result

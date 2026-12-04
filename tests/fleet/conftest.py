@@ -78,6 +78,8 @@ class Fleet:
             return httpx.Response(status, json=body)
         if origin != self.holder:
             return httpx.Response(503, json=REFUSAL)
+        if request.headers.get("authorization") != f"Bearer {TOKEN}":
+            return httpx.Response(401, json={"error": {"code": "router_token_required"}})
         if request.method == "GET":
             if path == "/metrics":
                 return httpx.Response(200, text="")
@@ -107,7 +109,11 @@ class Fleet:
     def client(self, *urls: str) -> RouterClient:
         """Router client over the fake routers."""
         return RouterClient(
-            urls or self.urls, timeout_s=1.0, transport=httpx.MockTransport(self.handle), retry_s=0
+            urls or self.urls,
+            timeout_s=1.0,
+            transport=httpx.MockTransport(self.handle),
+            headers={"Authorization": f"Bearer {TOKEN}"},
+            retry_s=0,
         )
 
 

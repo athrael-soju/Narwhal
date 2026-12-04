@@ -46,9 +46,13 @@ class Rule:
 
 RULES = (
     Rule(
-        "profiling/ and diagnostics/ do not import runtime/",
+        "profiling/ and diagnostics/ import runtime/ only for the control token",
         ("narwhal.profiling", "narwhal.diagnostics"),
         ("narwhal.runtime",),
+        allowed=(
+            ("narwhal.diagnostics.bundle", "narwhal.runtime.control_token"),
+            ("narwhal.profiling.probe.drain", "narwhal.runtime.control_token"),
+        ),
     ),
     Rule(
         "runtime/ imports serving/ at run time only for Membership in runtime/state.py",

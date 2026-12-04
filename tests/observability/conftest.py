@@ -91,12 +91,14 @@ class FakeGet:
     def __init__(self, routes: dict[str, Any]) -> None:
         self.routes = routes
         self.urls: list[str] = []
+        self.headers: dict[str, dict[str, str]] = {}
 
     def __call__(
         self, url: str, timeout_s: float, *, headers: dict[str, str] | None = None
     ) -> tuple[int, str]:
         """Answer a GET from the longest route prefix that matches."""
         self.urls.append(url)
+        self.headers[url] = dict(headers or {})
         for prefix in sorted(self.routes, key=len, reverse=True):
             if url.startswith(prefix):
                 answer = self.routes[prefix]

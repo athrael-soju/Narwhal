@@ -69,7 +69,7 @@ UNAUTHENTICATED: dict[int | str, dict[str, Any]] = {
 
 
 class Unauthenticated(Exception):
-    """Control request without the router control token."""
+    """Request without the router control token."""
 
     pass
 
@@ -239,12 +239,12 @@ def create_app(
         "responses": UNAUTHENTICATED,
     }
     controlled: dict[str, Any] = {
-        "dependencies": [Depends(require_control)],
-        "responses": CONTROLLED_READ,
+        "dependencies": [Depends(require_token), Depends(require_control)],
+        "responses": UNAUTHENTICATED | CONTROLLED_READ,
     }
     diagnosable: dict[str, Any] = {
-        "dependencies": [Depends(require_control_or_diagnostic)],
-        "responses": CONTROLLED_READ,
+        "dependencies": [Depends(require_token), Depends(require_control_or_diagnostic)],
+        "responses": UNAUTHENTICATED | CONTROLLED_READ,
     }
 
     @app.get("/v1/models", response_model=ModelsOut, summary="The one model this router fronts")
@@ -288,6 +288,7 @@ def create_app(
         content = {
             "status": "ready" if serving else "not_ready",
             "control_ready": control_ready(router) and not router.stopping,
+            "controls_fleet": controls_fleet(router) and not router.stopping,
             "epoch": router.lease_epoch,
             "holder": router.lease_holder,
             "reason": router.failover_blocked

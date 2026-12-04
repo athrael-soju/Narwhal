@@ -16,7 +16,7 @@ GENERATE = "python -c 'import secrets; print(secrets.token_hex(32))'"
 UNAUTHENTICATED_ERROR = {
     "error": {
         "message": (
-            "this control route needs the router control token: send it as "
+            "this route needs the router control token: send it as "
             f"'Authorization: Bearer <token>', the value of {ROUTER_TOKEN_ENV} on the router"
         ),
         "type": "unauthenticated",

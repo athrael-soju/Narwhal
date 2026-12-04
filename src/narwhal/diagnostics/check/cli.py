@@ -17,6 +17,7 @@ from ...config import FleetConfig
 from ...contracts import manifest
 from ...observability.tools import ToolActivity, serve_tool_metrics
 from ...profiling.probe.calibrate import calibrate
+from ...profiling.probe.drain import router_headers
 from .evidence import verify_directed_kv_evidence
 from .preflight import run
 
@@ -93,7 +94,8 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument(
         "--router-url",
         help="URL of the active router. The calibration fails unless the router reports every "
-        "engine that it measures as drained or outside the fleet",
+        "engine that it measures as drained or outside the fleet. The reads send the control "
+        "token in NARWHAL_ROUTER_TOKEN",
     )
     ap.add_argument(
         "--repeats",
@@ -203,6 +205,8 @@ def _main(argv: list[str]) -> int:
             if calibration_out is None or input_tokens is None or observation_timeout_s is None:
                 raise ValueError("calibration options are incomplete")
             results.set_operation("calibrate-first-token")
+            if args.router_url is not None:
+                router_headers()
             results.add_artifact("first_token_calibration", calibration_out)
             lengths = tuple(int(part) for part in input_tokens.split(","))
             activity = ToolActivity("calibration")

@@ -18,7 +18,7 @@ To report a vulnerability, open a [GitHub security advisory](https://github.com/
 
 ## Client requests
 
-The router does not authenticate clients. `POST /v1/completions` and `POST /v1/chat/completions` need no credential, and neither does any `GET` route, including `/narwhal/state` and `/metrics`. Put an ingress in front of the routers that does the following:
+The router does not authenticate the clients of the serving endpoint. `POST /v1/completions`, `POST /v1/chat/completions`, `GET /v1/models`, `GET /health` and `GET /ready` need no credential. Every other route needs the control token. Put an ingress in front of the routers that does the following:
 
 - Terminates TLS and authenticates the client.
 - Removes the credentials and the internal request IDs that the client sent, and sets the trusted values.
@@ -28,7 +28,7 @@ The router does not authenticate clients. `POST /v1/completions` and `POST /v1/c
 
 The control token is a shared secret of at least 32 random bytes, written as at least 64 hex digits or at least 43 base64url characters. The router reads it from `NARWHAL_ROUTER_TOKEN` and refuses to start without a valid value.
 
-The router requires the token as `Authorization: Bearer <token>` on every request that is not a `GET`, `HEAD` or `OPTIONS` and is not a completion. These are the routes that drain and readmit engines and that add and remove them. A request without the token receives HTTP 401 with the error code `router_token_required`. The router compares the token in constant time. For the routes, see [Control routes](../reference/http-api/control.md).
+The router requires the token as `Authorization: Bearer <token>` on every request except the completion routes, `/v1/models`, `/health` and `/ready`. The token guards the routes that change the fleet and the routes that expose its state, engine addresses and scrape targets: `/narwhal/*` and `/metrics`. A request without the token receives HTTP 401 with the error code `router_token_required`. The router compares the token in constant time. For each route that needs no token and the reason, see [Authentication](../reference/http-api/control.md#authentication).
 
 The witness of a router pair uses the same token. Each router signs its lease requests with the token, and the witness signs its responses, so both routers and the witness need the same value. See [Router lease and failover](router-failover.md).
 
@@ -36,7 +36,7 @@ Each target supplies the token in its own way:
 
 - **SSH**: `routerToken` in the secrets file.
 - **Kubernetes**: The Secret in `spec.controlTokenSecret`. Without that field, the controller generates a Secret that the fleet owns.
-- **Router run by hand**: `NARWHAL_ROUTER_TOKEN` in the environment of `narwhal-serve`, of `narwhal-witness` and of `narwhal fleet`.
+- **Router run by hand**: `NARWHAL_ROUTER_TOKEN` in the environment of `narwhal-serve`, of `narwhal-witness`, of `narwhal fleet`, of `narwhal diagnostics collect` and of `make observe`.
 
 ## Engine key
 
@@ -107,4 +107,4 @@ For the values that widen the model volume sources and the RuntimeClasses, see [
 
 ## Network policy
 
-With the chart value `networkPolicy.enabled`, which is on by default, the chart installs a NetworkPolicy for the router pods. The policy admits TCP port 8000 from the fleet's HAProxy pods, gate Job pods and router pods, from the chart's Prometheus when the chart runs one, from the peers that `networkPolicy.monitoring` adds, and from the peers in `gateway.peers` when `gateway.mode` is `inferencePool`. The control routes and `/narwhal/state` are therefore closed to every other pod in the cluster. The cluster's network plugin must enforce NetworkPolicy.
+With the chart value `networkPolicy.enabled`, which is on by default, the chart installs a NetworkPolicy for the router pods. The policy admits TCP port 8000 from the fleet's HAProxy pods, gate Job pods and router pods, from the chart's Prometheus when the chart runs one, from the peers that `networkPolicy.monitoring` adds, and from the peers in `gateway.peers` when `gateway.mode` is `inferencePool`. The routes that need the control token are therefore closed to every other pod in the cluster, with or without the token. The cluster's network plugin must enforce NetworkPolicy.

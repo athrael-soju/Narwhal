@@ -19,6 +19,7 @@ from ....observability.stack.start.services import (
     DEFAULT_PROMETHEUS_LISTEN_ADDRESS,
     parse_prometheus_listener,
 )
+from ....runtime.control_token import ROUTER_TOKEN_ENV
 from ...launch_engine.evidence import CheckFailed
 from ...pipeline import stages
 from ...pipeline.commands import stage_limit
@@ -232,7 +233,10 @@ class TrialRun:
             )
 
         def sample() -> tuple[list[dict[str, Any]], dict[str, Any] | None, str]:
-            taken = [capacity.sample_router(path, router) for router, path in routers.items()]
+            token = self.deployment.env[ROUTER_TOKEN_ENV]
+            taken = [
+                capacity.sample_router(path, router, token) for router, path in routers.items()
+            ]
             return taken, *capacity.control(taken)
 
         for rate in definition.rates_rps:
@@ -258,6 +262,8 @@ class TrialRun:
                     "run",
                     *common,
                     *state,
+                    "--router-token-env",
+                    ROUTER_TOKEN_ENV,
                     "--workload",
                     str(workload / "workload.json"),
                     "--expected-model",

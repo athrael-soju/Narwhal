@@ -73,10 +73,11 @@ The router refuses to remove the last engine that is eligible for placement, an 
 
 ### Check the membership
 
-Read the membership until the engine no longer appears in `engines`. The route needs no control token:
+Read the membership until the engine no longer appears in `engines`. The route needs the control token:
 
 ```bash
-curl -s http://127.0.0.1:18000/narwhal/engines
+curl -s http://127.0.0.1:18000/narwhal/engines \
+  -H "Authorization: Bearer $NARWHAL_ROUTER_TOKEN"
 ```
 
 Stop the engine process and its sidecar after the engine has left.

@@ -7,7 +7,7 @@ description: "The lifecycle, membership, scrape target and handoff routes of the
 
 The control routes drain and readmit engines, add and remove engines, and publish the scrape targets and the state handoff of the router. For the tasks, see [Draining and readmitting engines](../../operate/drain.md) and [Adding and removing engines](../../operate/membership.md).
 
-The `POST` and `DELETE` routes change the fleet and need the control token: see [Authentication](#authentication). The `GET` routes need no token. They return HTTP 503 with an `error` object of type and code `standby`, a `reason` and `Retry-After: 1` when the router does not control the fleet or is stopping.
+Every route on this page needs the control token: see [Authentication](#authentication). The `GET` routes return HTTP 503 with an `error` object of type and code `standby`, a `reason` and `Retry-After: 1` when the router does not control the fleet or is stopping.
 
 | Group | Route | Summary |
 | --- | --- | --- |
@@ -20,6 +20,27 @@ The `POST` and `DELETE` routes change the fleet and need the control token: see 
 | Monitoring | `GET /narwhal/targets` | Engine scrape targets for Prometheus HTTP discovery. |
 | Router pair | `GET /narwhal/handoff` | The live control-plane handoff document. |
 
+## Authentication
+
+A request to the router needs the router control token, the value of `NARWHAL_ROUTER_TOKEN` on the router, as `Authorization: Bearer <token>`. Without it the router returns HTTP 401 with `WWW-Authenticate: Bearer` and an `error` object of type `unauthenticated` and code `router_token_required`. The body of a request with a method other than `GET`, `HEAD` and `OPTIONS` is at most 64 KiB; a larger body gets HTTP 413. For the token, see [Security model](../../concepts/security.md).
+
+`POST /v1/completions` and `POST /v1/chat/completions` need no token: clients of the serving endpoint send them. These routes need no token for `GET`, `HEAD` and `OPTIONS`:
+
+| Route | Why it needs no token |
+| --- | --- |
+| `GET /health` | The kubelet's readiness probe of each router pod and the start checks of `narwhal deploy` and the local fleet read it without a credential. It returns the router's status and engine counts. |
+| `GET /ready` | HAProxy's health checks and external load balancers read it without a credential to find the router that controls the fleet and serves. It returns the router's readiness, the lease epoch and holder, and the reason it does not serve. |
+| `GET /v1/models` | Clients of the serving endpoint call it with the completion routes, as part of the OpenAI API, without the control token. It names only the served model. |
+
+This request drains the engine `e0`:
+
+```bash
+curl -s -X POST http://<router>/narwhal/lifecycle/drain \
+  -H "Authorization: Bearer $NARWHAL_ROUTER_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"engines": ["e0"]}'
+```
+
 ## `GET /narwhal/lifecycle`
 
 Returns the [lifecycle document](../files/router-state.md#lifecycle-document): the drain and readmission state of the router, the restart wave and every engine.
@@ -31,21 +52,9 @@ Returns the [lifecycle document](../files/router-state.md#lifecycle-document): t
 | Outcome | Status | Error type |
 | --- | :---: | --- |
 | The router controls the fleet, or the request is diagnostic | 200 | |
+| No control token | 401 | `unauthenticated` |
 | The router does not control the fleet, or it is stopping | 503 | `standby` |
 | `X-Narwhal-Diagnostic` is not a boolean | 422 | |
-
-## Authentication
-
-Every request with a method other than `GET`, `HEAD` and `OPTIONS` to a path other than the two completion routes needs the router control token, the value of `NARWHAL_ROUTER_TOKEN` on the router, as `Authorization: Bearer <token>`. Without it the router returns HTTP 401 with `WWW-Authenticate: Bearer` and an `error` object of type `unauthenticated` and code `router_token_required`. The body of such a request is at most 64 KiB; a larger body gets HTTP 413. For the token, see [Security model](../../concepts/security.md).
-
-This request drains the engine `e0`:
-
-```bash
-curl -s -X POST http://<router>/narwhal/lifecycle/drain \
-  -H "Authorization: Bearer $NARWHAL_ROUTER_TOKEN" \
-  -H "Content-Type: application/json" \
-  -d '{"engines": ["e0"]}'
-```
 
 ## `POST /narwhal/lifecycle/drain`
 
@@ -151,6 +160,7 @@ Result of a join request, with the checks passed and failed.
 | Outcome | Status | Error type |
 | --- | :---: | --- |
 | The router controls the fleet | 200 | |
+| No control token | 401 | `unauthenticated` |
 | The router does not control the fleet, or it is stopping | 503 | `standby` |
 
 ## `POST /narwhal/engines`
@@ -220,11 +230,12 @@ The response has the fields of `GET /narwhal/engines`.
 
 ## `GET /narwhal/targets`
 
-Returns one Prometheus HTTP service discovery target group for each engine, with the labels `iid`, `backend`, `__scheme__` and `__metrics_path__`. When the fleet sets an engine API key and the backend needs it to read the engine, the target is the `/v1/engine-metrics` route of the engine's attestation sidecar. For the scrape setup, see [Setting up monitoring](../../observe/monitoring.md).
+Returns one Prometheus HTTP service discovery target group for each engine, with the labels `iid`, `backend`, `__scheme__` and `__metrics_path__`. When the fleet sets an engine API key and the backend needs it to read the engine, the target is the `/v1/engine-metrics` route of the engine's attestation sidecar. Prometheus sends the control token with each discovery request. For the scrape setup, see [Setting up monitoring](../../observe/monitoring.md).
 
 | Outcome | Status | Error type |
 | --- | :---: | --- |
 | The router controls the fleet | 200 | |
+| No control token | 401 | `unauthenticated` |
 | The router does not control the fleet, or it is stopping | 503 | `standby` |
 
 ## `GET /narwhal/handoff`
@@ -238,5 +249,6 @@ Returns the live [state handoff](../files/router-state.md#state-handoff) of the 
 | Outcome | Status | Error type |
 | --- | :---: | --- |
 | The router controls the fleet | 200 | |
+| No control token | 401 | `unauthenticated` |
 | `X-Narwhal-Handoff-Nonce` is not 32 lowercase hexadecimal digits | 422 | |
 | The router does not control the fleet, or it is stopping | 503 | `standby` |

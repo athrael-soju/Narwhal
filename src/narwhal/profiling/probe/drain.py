@@ -11,6 +11,7 @@ import httpx
 
 from ...config import EngineSpec
 from ...contracts import LIFECYCLE, MEMBERSHIP, validate_document
+from ...runtime.control_token import headers, read_token
 
 DRAIN_PAGE = "https://athrael-soju.github.io/Narwhal/concepts/engine-lifecycle/#drain"
 
@@ -70,6 +71,11 @@ def _held(record: Mapping[str, Any]) -> bool:
     )
 
 
+def router_headers() -> dict[str, str]:
+    """Authorization header with the control token in NARWHAL_ROUTER_TOKEN."""
+    return headers(read_token())
+
+
 async def refuse_undrained(
     router_url: str,
     engines: list[EngineSpec],
@@ -81,7 +87,7 @@ async def refuse_undrained(
 ) -> None:
     """Raise RuntimeError when the router still serves an engine used by the sweep."""
     base = router_url.rstrip("/")
-    async with httpx.AsyncClient(timeout=timeout_s) as client:
+    async with httpx.AsyncClient(timeout=timeout_s, headers=router_headers()) as client:
         membership = await _document(client, f"{base}/narwhal/engines", MEMBERSHIP)
         lifecycle = await _document(client, f"{base}/narwhal/lifecycle", LIFECYCLE)
     router = lifecycle.get("router")

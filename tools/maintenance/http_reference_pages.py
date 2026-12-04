@@ -5,6 +5,8 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
+from narwhal.serving.ingress import OPEN_READS
+
 NUMBER = re.compile(r"`?-?\d+(\.\d+)?`?")
 
 
@@ -69,6 +71,8 @@ NOT_CONTROLLING = (
     "503",
     "`standby`",
 )
+UNAUTHENTICATED = ("No control token", "401", "`unauthenticated`")
+AUTHENTICATION = "[Authentication](control.md#authentication)"
 LIFECYCLE_DOCUMENT = "[lifecycle document](../files/router-state.md#lifecycle-document)"
 MEMBERSHIP_ERRORS = "Every response carries the membership document. A refusal sets `error`."
 
@@ -242,7 +246,8 @@ INSPECTION = Page(
     description="The model, health, readiness and metrics routes of the router.",
     intro=(
         "The router exposes four inspection routes: `/health`, `/ready`, `/v1/models` and "
-        "`/metrics`. They need no control token. For how to read them during operation, see "
+        "`/metrics`. `/metrics` needs the control token, and the other three need none: see "
+        f"{AUTHENTICATION}. For how to read them during operation, see "
         "[Checking fleet state](../../operate/state.md)."
     ),
     application="router",
@@ -286,7 +291,15 @@ INSPECTION = Page(
                 (
                     "`control_ready`",
                     "boolean",
-                    "Whether the router controls the fleet and is not stopping.",
+                    "Whether the router controls the fleet, its monitoring loop is healthy and "
+                    "it is not stopping.",
+                ),
+                (
+                    "`controls_fleet`",
+                    "boolean",
+                    "Whether the router controls the fleet and is not stopping, whatever its "
+                    "monitoring and engines. HAProxy puts a router in rotation only while it "
+                    "reports `true`.",
                 ),
                 ("`epoch`", "integer", "Lease epoch known to the router."),
                 ("`holder`", "string", "Holder name of that lease."),
@@ -310,6 +323,7 @@ INSPECTION = Page(
             "when the `Accept` header lists `application/openmetrics-text`. Both formats "
             "carry the same series. Sample values are floats, and the labels of a series are in "
             "name order. The route also answers `HEAD`, and the OpenAPI schema does not list it. "
+            f"It needs the control token, and answers HTTP 401 without it: see {AUTHENTICATION}. "
             "For the metrics, see "
             "[Traffic metrics](../telemetry/traffic-metrics.md), [Role control "
             "metrics](../telemetry/control-metrics.md), [Engine and runtime "
@@ -369,10 +383,12 @@ STATE = Page(
         Route(
             "GET",
             "/narwhal/state",
-            "Returns the state document of the router. The route needs no control token.",
+            f"Returns the state document of the router. The route needs the control token: see "
+            f"{AUTHENTICATION}.",
             table(
                 CONTROL_STATUS,
                 ("The router controls the fleet, or the request is diagnostic", "200", ""),
+                UNAUTHENTICATED,
                 NOT_CONTROLLING,
                 ("`X-Narwhal-Diagnostic` is not a boolean", "422", ""),
             ),
@@ -391,13 +407,37 @@ CONTROL = Page(
         "The control routes drain and readmit engines, add and remove engines, and publish the "
         "scrape targets and the state handoff of the router. For the tasks, see [Draining and "
         "readmitting engines](../../operate/drain.md) and [Adding and removing "
-        "engines](../../operate/membership.md).\n\nThe `POST` and `DELETE` routes change the fleet "
-        "and need the control token: see [Authentication](#authentication). The `GET` routes "
-        "need no token. They return HTTP 503 with an `error` object of type and code `standby`, "
-        "a `reason` and `Retry-After: 1` when the router does not control the fleet or is "
-        "stopping."
+        "engines](../../operate/membership.md).\n\nEvery route on this page needs the control "
+        "token: see [Authentication](#authentication). The `GET` routes return HTTP 503 with an "
+        "`error` object of type and code `standby`, a `reason` and `Retry-After: 1` when the "
+        "router does not control the fleet or is stopping."
     ),
     application="router",
+    lead=(
+        (
+            "Authentication",
+            "A request to the router needs the router control token, the value of "
+            "`NARWHAL_ROUTER_TOKEN` on the router, as `Authorization: Bearer <token>`. Without it "
+            "the router returns HTTP 401 with `WWW-Authenticate: Bearer` and an `error` object of "
+            "type `unauthenticated` and code `router_token_required`. The body of a request with "
+            "a method other than `GET`, `HEAD` and `OPTIONS` is at most 64 KiB; a larger body "
+            "gets HTTP 413. For the token, see [Security model](../../concepts/security.md).\n\n"
+            "`POST /v1/completions` and `POST /v1/chat/completions` need no token: clients of "
+            "the serving endpoint send them. These routes need no token for `GET`, `HEAD` and "
+            "`OPTIONS`:\n\n"
+            + table(
+                ("Route", "Why it needs no token"),
+                *((f"`GET {path}`", reason) for path, reason in OPEN_READS.items()),
+            )
+            + "\n\nThis request drains the engine `e0`:\n\n"
+            "```bash\n"
+            "curl -s -X POST http://<router>/narwhal/lifecycle/drain \\\n"
+            '  -H "Authorization: Bearer $NARWHAL_ROUTER_TOKEN" \\\n'
+            '  -H "Content-Type: application/json" \\\n'
+            """  -d '{"engines": ["e0"]}'\n"""
+            "```",
+        ),
+    ),
     routes=(
         Route(
             "GET",
@@ -407,6 +447,7 @@ CONTROL = Page(
             table(
                 CONTROL_STATUS,
                 ("The router controls the fleet, or the request is diagnostic", "200", ""),
+                UNAUTHENTICATED,
                 NOT_CONTROLLING,
                 ("`X-Narwhal-Diagnostic` is not a boolean", "422", ""),
             ),
@@ -439,26 +480,6 @@ CONTROL = Page(
                 ),
             ),
             group="Lifecycle",
-            before=(
-                (
-                    "Authentication",
-                    "Every request with a method other than `GET`, `HEAD` and `OPTIONS` to a "
-                    "path other than the two completion routes needs the router control token, "
-                    "the value of `NARWHAL_ROUTER_TOKEN` on the router, as `Authorization: "
-                    "Bearer <token>`. Without it the router returns HTTP 401 with "
-                    "`WWW-Authenticate: Bearer` and an `error` object of type `unauthenticated` "
-                    "and code `router_token_required`. The body of such a request is at most "
-                    "64 KiB; a larger body gets HTTP 413. For the token, see [Security "
-                    "model](../../concepts/security.md).\n\n"
-                    "This request drains the engine `e0`:\n\n"
-                    "```bash\n"
-                    "curl -s -X POST http://<router>/narwhal/lifecycle/drain \\\n"
-                    '  -H "Authorization: Bearer $NARWHAL_ROUTER_TOKEN" \\\n'
-                    '  -H "Content-Type: application/json" \\\n'
-                    """  -d '{"engines": ["e0"]}'\n"""
-                    "```",
-                ),
-            ),
         ),
         Route(
             "POST",
@@ -491,6 +512,7 @@ CONTROL = Page(
             table(
                 CONTROL_STATUS,
                 ("The router controls the fleet", "200", ""),
+                UNAUTHENTICATED,
                 NOT_CONTROLLING,
             ),
             group="Membership",
@@ -540,11 +562,13 @@ CONTROL = Page(
             "Returns one Prometheus HTTP service discovery target group for each engine, with "
             "the labels `iid`, `backend`, `__scheme__` and `__metrics_path__`. When the fleet "
             "sets an engine API key and the backend needs it to read the engine, the target is "
-            "the `/v1/engine-metrics` route of the engine's attestation sidecar. For the scrape "
-            "setup, see [Setting up monitoring](../../observe/monitoring.md).",
+            "the `/v1/engine-metrics` route of the engine's attestation sidecar. Prometheus sends "
+            "the control token with each discovery request. For the scrape setup, see [Setting up "
+            "monitoring](../../observe/monitoring.md).",
             table(
                 CONTROL_STATUS,
                 ("The router controls the fleet", "200", ""),
+                UNAUTHENTICATED,
                 NOT_CONTROLLING,
             ),
             group="Monitoring",
@@ -561,6 +585,7 @@ CONTROL = Page(
             table(
                 CONTROL_STATUS,
                 ("The router controls the fleet", "200", ""),
+                UNAUTHENTICATED,
                 ("`X-Narwhal-Handoff-Nonce` is not 32 lowercase hexadecimal digits", "422", ""),
                 NOT_CONTROLLING,
             ),

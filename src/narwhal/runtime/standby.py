@@ -14,6 +14,7 @@ import httpx
 from ..contracts import ContractVersionError
 from ..profiling.calibration import verify_calibration
 from ..profiling.membership import engine_set_problem
+from . import control_token
 from . import state as handoff_state
 from .lease import LeaseError, LeaseRecord, RouterLease
 
@@ -272,7 +273,9 @@ async def _shadow(
     misses = 0
     transient = ""
     last_good = time.monotonic()
-    async with httpx.AsyncClient(timeout=probe_interval_s * 0.8, transport=transport) as client:
+    async with httpx.AsyncClient(
+        timeout=probe_interval_s * 0.8, transport=transport, headers=control_token.headers(token)
+    ) as client:
         while True:
             try:
                 readiness = await client.get(f"{primary}/ready")

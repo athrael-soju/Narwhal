@@ -23,6 +23,7 @@ from narwhal.files import regular_file_digest
 from ...contracts import TRIAL, ContractVersionError, validate_document
 from ...diagnostics.bundle import DIAGNOSTIC_HEADERS
 from ...engines.host_process import started_at_seconds
+from ...runtime.control_token import headers
 
 DEFAULTS = {"max_inflight": 64, "max_lag_s": 0.05, "timeout_s": 120.0}
 _REQUIRED = (
@@ -197,8 +198,8 @@ def unix_client(socket: Path, timeout: float) -> httpx.Client:
     )
 
 
-def router_sample(client: httpx.Client, origin: str) -> dict[str, Any]:
-    """State, metrics and lease of a router read at one moment."""
+def router_sample(client: httpx.Client, origin: str, token: str) -> dict[str, Any]:
+    """State, metrics and lease of a router read at one moment with its control token."""
     item: dict[str, Any] = {
         "at": datetime.now(UTC).isoformat(),
         "monotonic": time.monotonic(),
@@ -211,7 +212,8 @@ def router_sample(client: httpx.Client, origin: str) -> dict[str, Any]:
         ("state_after", "/narwhal/state", True),
     ):
         try:
-            response = client.get(origin + path, headers=DIAGNOSTIC_HEADERS if decoded else None)
+            sent = {**headers(token), **(DIAGNOSTIC_HEADERS if decoded else {})}
+            response = client.get(origin + path, headers=sent)
             response.raise_for_status()
             item[name] = response.json() if decoded else response.text
         except (httpx.HTTPError, ValueError) as error:
@@ -225,10 +227,10 @@ def router_sample(client: httpx.Client, origin: str) -> dict[str, Any]:
     return item
 
 
-def sample_router(socket: Path, router: str) -> dict[str, Any]:
+def sample_router(socket: Path, router: str, token: str) -> dict[str, Any]:
     """Sample of a router read through a forwarded socket."""
     with unix_client(socket, 10) as client:
-        return {**router_sample(client, LOCAL_ORIGIN), "router": router}
+        return {**router_sample(client, LOCAL_ORIGIN, token), "router": router}
 
 
 def control(samples: Sequence[Mapping[str, Any]]) -> tuple[dict[str, Any] | None, str]:

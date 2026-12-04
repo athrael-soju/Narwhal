@@ -14,6 +14,13 @@ from narwhal.profiling.probe.drain import refuse_undrained
 ROUTER = "http://127.0.0.1:9000/"
 DRAINED = {"state": "drained", "ready_to_stop": True}
 ENGINES = [EngineSpec("e0", "http://127.0.0.1:8000"), EngineSpec("e1", "http://127.0.0.1:8001")]
+TOKEN = "ab" * 32
+
+
+@pytest.fixture(autouse=True)
+def token(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Control token of the router in the environment."""
+    monkeypatch.setenv("NARWHAL_ROUTER_TOKEN", TOKEN)
 
 
 def router(
@@ -29,6 +36,8 @@ def router(
     lifecycle = versioned(LIFECYCLE, {"router": {"controls_fleet": controls}, "engines": records})
 
     def handle(request: httpx.Request) -> httpx.Response:
+        if request.headers.get("authorization") != f"Bearer {TOKEN}":
+            return httpx.Response(401)
         if status != 200:
             return httpx.Response(status, json=body)
         document = membership if request.url.path == "/narwhal/engines" else lifecycle
@@ -126,4 +135,13 @@ def unreachable(request: httpx.Request) -> httpx.Response:
 async def test_an_unusable_router_fails_the_check(routed, transport, message):
     routed(transport)
     with pytest.raises(RuntimeError, match=message):
+        await refuse_undrained(ROUTER, ENGINES, {"e0"}, 1.0)
+
+
+@pytest.mark.anyio
+async def test_the_check_needs_the_control_token(routed, monkeypatch):
+    monkeypatch.delenv("NARWHAL_ROUTER_TOKEN")
+    routed(router({"e0": DRAINED}, [("e0", ENGINES[0].url)]))
+
+    with pytest.raises(ValueError, match="NARWHAL_ROUTER_TOKEN"):
         await refuse_undrained(ROUTER, ENGINES, {"e0"}, 1.0)

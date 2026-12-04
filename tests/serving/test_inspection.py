@@ -43,6 +43,7 @@ async def test_an_active_router_with_live_engines_is_healthy_and_ready(client):
     assert ready.json() == {
         "status": "ready",
         "control_ready": True,
+        "controls_fleet": True,
         "epoch": 0,
         "holder": "",
         "reason": "",
@@ -50,18 +51,18 @@ async def test_an_active_router_with_live_engines_is_healthy_and_ready(client):
 
 
 @pytest.mark.parametrize(
-    ("state", "health", "reason", "control_ready"),
+    ("state", "health", "reason", "control_ready", "controls_fleet"),
     [
-        ("standby", "standby", "shadowing", False),
-        ("fenced", "fenced", "lease renewal failed", False),
-        ("wave", "maintenance", "whole-wave drain w1", True),
-        ("degraded", "degraded", "monitoring degraded: health RuntimeError", False),
-        ("no-engines", "degraded", "no available engines", True),
-        ("stopping", "ok", "shutting down", False),
+        ("standby", "standby", "shadowing", False, False),
+        ("fenced", "fenced", "lease renewal failed", False, False),
+        ("wave", "maintenance", "whole-wave drain w1", True, True),
+        ("degraded", "degraded", "monitoring degraded: health RuntimeError", False, True),
+        ("no-engines", "degraded", "no available engines", True, True),
+        ("stopping", "ok", "shutting down", False, False),
     ],
 )
 async def test_readiness_names_the_first_cause_that_holds_the_router(
-    client, router, state, health, reason, control_ready
+    client, router, state, health, reason, control_ready, controls_fleet
 ):
     hold(router, state)
 
@@ -71,6 +72,7 @@ async def test_readiness_names_the_first_cause_that_holds_the_router(
     assert ready.headers["retry-after"] == "1"
     assert ready.json()["reason"] == reason
     assert ready.json()["control_ready"] is control_ready
+    assert ready.json()["controls_fleet"] is controls_fleet
     assert (await client.get("/health")).json()["status"] == health
 
 

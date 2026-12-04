@@ -18,6 +18,8 @@ For the panels, see [Reading the dashboard](dashboard.md). For the alerts, see [
 
 `narwhal deploy run` starts the stack. Its `monitoring` stage starts three containers with Docker Compose on the host of the primary router: Prometheus, Grafana and the Grafana image renderer. Prometheus scrapes both routers of a pair, the engines that the router lists at `/narwhal/targets`, each attestation sidecar and the lease witness of a router pair. It keeps 30 days of samples.
 
+The routers' `/metrics` and `/narwhal/targets` need the control token. The stage writes the token to `runs/observability/mounts/prometheus/router-token` in the run's directory on the host, where `mounts` has mode 0700. Prometheus sends it with each router scrape and each read of `/narwhal/targets`. Prometheus sends no token to the engines, the sidecars or the witness.
+
 ### Open Grafana
 
 By default, Prometheus listens on `127.0.0.1:9090` and Grafana on `127.0.0.1:3000` of the router host. This command forwards both ports to the workstation until you interrupt it:
@@ -88,6 +90,10 @@ curl -fsS http://127.0.0.1:19090/api/v1/targets
 
 Run `curl` in a second terminal. Each entry of `activeTargets` has its scrape job in `scrapePool` and reads `up` in `health` after a scrape succeeds.
 
+### Give Prometheus the control token
+
+The routers' `/metrics` and `/narwhal/targets` need the control token. The chart's Prometheus mounts it from the Secret in `monitoring.controlTokenSecret`, by default `narwhal-router-token`, key `token`, which the controller generates for a fleet without `spec.controlTokenSecret`. When the fleet names its own Secret in `spec.controlTokenSecret`, set `monitoring.controlTokenSecret` to the same name and key. Until the Secret exists, the router and engine targets report HTTP 401.
+
 ### Send alerts to an Alertmanager
 
 Set the chart value `monitoring.alertmanagerUrl`. The chart refuses the value together with `monitoring.serviceMonitors.enabled`, because the cluster's Prometheus then sends the alerts to the Alertmanager of its own configuration.
@@ -109,7 +115,7 @@ helm upgrade --install narwhal oci://ghcr.io/athrael-soju/charts/narwhal --versi
   --set-json 'networkPolicy.monitoring=[{"namespaceSelector":{"matchLabels":{"kubernetes.io/metadata.name":"monitoring"}}}]'
 ```
 
-`networkPolicy.monitoring` admits the cluster's Prometheus to the routers. In Grafana, choose the cluster's Prometheus in the **Data source** variable of the dashboard.
+`networkPolicy.monitoring` admits the cluster's Prometheus to the routers. The `ServiceMonitor` and the `ScrapeConfig` send the control token from the Secret in `monitoring.controlTokenSecret`, which the Prometheus Operator reads in the fleet's namespace. In Grafana, choose the cluster's Prometheus in the **Data source** variable of the dashboard.
 
 While no router serves, the cluster's Prometheus reports the warning `PrometheusSDRefreshFailure` with `no such host` for the engines' `ScrapeConfig`. The warning clears about 10 minutes after HAProxy responds.
 
@@ -132,19 +138,20 @@ For a router that you started yourself or for a local fleet, you start the stack
 
 ### Start the stack
 
-`make observe` reads the router from `NARWHAL_ROUTER_URL`. This command starts the stack for the router of a local fleet on its default port:
+`make observe` reads the router from `NARWHAL_ROUTER_URL` and the control token from `NARWHAL_ROUTER_TOKEN`. Prometheus sends the token to the routers' `/metrics` and `/narwhal/targets`, which need it. A local fleet started without `NARWHAL_ROUTER_TOKEN` keeps its token in `router-token` in its run directory. This command starts the stack for the router of a local fleet on its default port:
 
 ```bash
-NARWHAL_ROUTER_URL=http://127.0.0.1:18000 make observe
+NARWHAL_ROUTER_TOKEN=$(cat runs/dev/router-token) \
+  NARWHAL_ROUTER_URL=http://127.0.0.1:18000 make observe
 ```
 
-Without a checkout, run the module that `make observe` runs:
+Without a checkout, run the module that `make observe` runs, with `NARWHAL_ROUTER_TOKEN` set:
 
 ```bash
 python -m narwhal.observability.stack.start.cli --router-url http://127.0.0.1:18000
 ```
 
-The command writes the Prometheus and Grafana files to `runs/observability/mounts` under the current directory, starts the containers and waits up to 60 seconds for the services and then for Prometheus to scrape the targets. It prints `<service> ready at <URL>` with the container ID and the image for Prometheus and for Grafana. It fails with `observability startup failed:` and the cause when another process uses a listener port, when the router target is down or when an engine target is not up.
+The command writes the Prometheus and Grafana files and the token to `runs/observability/mounts` under the current directory, starts the containers and waits up to 60 seconds for the services and then for Prometheus to scrape the targets. It prints `<service> ready at <URL>` with the container ID and the image for Prometheus and for Grafana. It fails with `observability startup failed:` and the cause when `NARWHAL_ROUTER_TOKEN` is unset, when another process uses a listener port, when the router target is down or when an engine target is not up.
 
 ### Check the stack
 

@@ -34,6 +34,7 @@ FILES = {
 }
 NARWHAL_DASHBOARD = "grafana-dashboards/narwhal.json"
 TOOL_TARGETS = "prometheus/targets/tools.json"
+ROUTER_TOKEN = "prometheus/router-token"
 _PLACEHOLDER = re.compile(r"<<(\w+)(?:\{([^<>]*)\})?>>")
 BACKEND_BADGES = "<<backend_badges>>"
 
@@ -213,11 +214,12 @@ def render_prometheus(text: str, contract: TargetContract) -> str:
 
 def stage_artifacts(
     contract: TargetContract,
-    tools: str | None = None,
+    tools: str | None,
+    token: str,
     root: Path = MOUNTS,
     source: Path = BASE,
 ) -> None:
-    """Write the Prometheus and Grafana files, the dashboard and the target files to the mounts."""
+    """Write the Prometheus and Grafana files, the token, the dashboard and the target files."""
     _directory(root, 0o700)
     for relative in (
         "prometheus",
@@ -236,5 +238,7 @@ def stage_artifacts(
     shipped = json.loads((source / "grafana-narwhal.json").read_text(encoding="utf-8"))
     dashboard = narwhal_dashboard(shipped)
     _write(root / NARWHAL_DASHBOARD, (json.dumps(dashboard, indent=2) + "\n").encode())
+    # Prometheus runs as another user, and the mount root is private to the stack's owner.
+    _write(root / ROUTER_TOKEN, token.encode())
     _write_targets(root / TOOL_TARGETS, tools)
     write_contract(contract, root / "prometheus" / "targets")

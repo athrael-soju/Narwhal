@@ -163,7 +163,7 @@ def run(
     url = config["router_url"]
     model = lifecycle.read(Path(state["run"]) / "fleet.json")["model"]
     extra = lifecycle.read(root / "template.json").get("request", {})
-    fetch = fetch or watch.http_fetch
+    fetch = fetch or watch.local_fetch(root)
     out = out or sys.stdout
     load = Load(url, model, extra, seconds, concurrency, transport, clock)
     sender = threading.Thread(target=load.run, name="dev-demo-load", daemon=True)

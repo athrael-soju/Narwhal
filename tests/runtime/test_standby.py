@@ -111,11 +111,13 @@ class Primary:
     def __init__(self, *answers: Answer) -> None:
         self.answers = list(answers)
         self.paths: list[str] = []
+        self.authorizations: list[str | None] = []
         self.nonces: list[str | None] = []
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         """Serve the next scripted answer, or refuse the connection when none is left."""
         self.paths.append(request.url.path)
+        self.authorizations.append(request.headers.get("authorization"))
         if request.url.path == "/narwhal/handoff":
             self.nonces.append(request.headers.get(state.NONCE_HEADER))
         if not self.answers:
@@ -197,6 +199,7 @@ async def test_a_standby_takes_over_with_the_primary_handoff_once_the_primary_st
     await shadow(standby, lease, answers, token)
 
     assert answers.paths[:2] == ["/ready", "/narwhal/handoff"]
+    assert answers.authorizations[1] == f"Bearer {token}"
     assert (standby.standby, standby.failover_blocked) == (False, "")
     assert (standby.lease_epoch, standby.lease_holder) == (2, "router-b:1")
     assert standby.served == 12
