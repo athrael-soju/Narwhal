@@ -29,7 +29,7 @@ REGISTRY_DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 DIGEST_ONLY = re.compile(r"(?<![\w./:-])(?P<image>[a-z0-9][a-z0-9._/:-]*)@sha256:[0-9a-f]{64}")
 # A Python constant may split a reference into adjacent string literals across lines.
 ADJACENT_LITERALS = re.compile(r'"\s*\n\s*"')
-# Recorded history and test fixtures name digests that must not move.
+# Exclude historical records, dependency constraints and test fixtures from image digest updates.
 SKIPPED = ("CHANGELOG.md", "constraints-dev.txt", "tests/")
 
 
