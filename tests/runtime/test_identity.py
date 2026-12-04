@@ -24,9 +24,14 @@ def sidecar_url(iid: str) -> str:
     return f"http://{iid}:8010/v1/attestation"
 
 
-def signed(payload: dict, nonce: str | None, url: str) -> dict:
+def engine_url(url: str) -> str:
+    """URL of the engine whose sidecar has an attestation URL."""
+    return url.replace(":8010/v1/attestation", ":8000")
+
+
+def signed(payload: dict, nonce: str | None, url: str, engine: str | None = None) -> dict:
     """Payload signed with the fleet's key."""
-    return sign(payload, ATTESTATION_KEY.encode(), nonce, url)
+    return sign(payload, ATTESTATION_KEY.encode(), nonce, url, engine or engine_url(url))
 
 
 def bad_signature(payload: dict, nonce: str | None, url: str) -> dict:
@@ -39,9 +44,12 @@ def bad_signature(payload: dict, nonce: str | None, url: str) -> dict:
 SIGNERS = {
     "unsigned": lambda payload, nonce, url: payload,
     "bad-signature": bad_signature,
-    "another-key": lambda payload, nonce, url: sign(payload, b"6b" * 32, nonce, url),
+    "another-key": lambda payload, nonce, url: sign(
+        payload, b"6b" * 32, nonce, url, engine_url(url)
+    ),
     "replayed": lambda payload, nonce, url: signed(payload, RECORDED, url),
     "relayed": lambda payload, nonce, url: signed(payload, nonce, sidecar_url("d1")),
+    "another-engine": lambda payload, nonce, url: signed(payload, nonce, url, "http://d9:8000"),
 }
 
 

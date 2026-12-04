@@ -82,7 +82,7 @@ narwhal-attest --document engine-attestation.json --engine-base http://127.0.0.1
   --backend vllm --host <engine-host-address> --port 8010 --engine-pid <pid>
 ```
 
-`--attestation-url` is the engine's `attestation_url` in the fleet file, character for character: each signature covers it, and the router refuses a signature for another URL.
+`--attestation-url` is the engine's `attestation_url` in the fleet file, character for character: each signature covers it, and the router refuses a signature for another URL. Each signature also covers the engine's URL, which the sidecar takes from `--engine-base`. When the fleet file names the engine by another URL, pass that URL as `--engine-url`.
 
 For an engine in a container, pass `--engine-container` with the container in place of `--engine-pid`. When the engines require an API key, add `--engine-key-env` with the name of the variable that contains it.
 
