@@ -549,6 +549,7 @@ def test_each_smoke_install_says_it_installs_unpinned(name):
                 "--project . --extras dev --editable",
                 "build twine setuptools",
                 "--project . --extras dev,docs",
+                "--project . --extras dev --editable",
             ],
         ),
         ("docs.yml", ["--project . --extras docs"]),
@@ -591,7 +592,7 @@ def test_ci_runs_on_a_dependabot_pull_request_without_the_box():
         " && github.event.action != 'edited')"
     )
 
-    assert text.count(gate) == 6
+    assert text.count(gate) == 7
     assert text.count(gate) == text.count(
         "contains(github.event.pull_request.body, '- [x] Run CI')"
     )
@@ -761,3 +762,17 @@ def test_narwhal_deploy_checks_the_manifest_with_the_identity_the_sign_job_check
 )
 def test_the_release_identity_refuses_another_signer(identity, change):
     assert not re.search(release_manifest.CERTIFICATE_IDENTITY_REGEXP, change(identity))
+
+
+def test_ci_runs_the_local_end_to_end_check_only_for_a_change_that_reaches_it():
+    ci = load("ci.yml")["jobs"]
+    steps = ci["local-e2e"]["steps"]
+    changes = next(step for step in steps if step.get("id") == "changes")
+    gated = [step for step in steps if "run" in step and step.get("id") != "changes"]
+
+    assert 'git diff --name-only "$BASE"...HEAD' in changes["run"]
+    assert "src/narwhal/(gateway|backends/(sglang|trtllm|vllm))/" in changes["run"]
+    assert [step["run"] for step in gated][-1] == "make local-e2e VENV_PYTHON=python"
+    assert {step["if"] for step in gated} == {"steps.changes.outputs.run == 'true'"}
+    assert "local-e2e" in needs(ci["gates"])
+    assert 'test "$LOCAL_E2E_RESULT" = success' in script(ci["gates"])

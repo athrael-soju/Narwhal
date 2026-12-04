@@ -13,7 +13,7 @@ UNIT_JOBS ?= 4
 DOCS_PORT ?= 8000
 
 .PHONY: setup sync test unit lint format types links publication versions boundary check docs-build observe generate
-.PHONY: chart-tools chart-check chart-e2e-tools chart-e2e release-tools release-dry-run
+.PHONY: chart-tools chart-check chart-e2e-tools chart-e2e local-e2e release-tools release-dry-run
 .PHONY: docs-setup docs-serve
 .PHONY: help fix
 
@@ -50,6 +50,7 @@ help:
 	  '  chart-tools  Install the pinned helm and kubeconform into local/bin' \
 	  '  chart-check  Lint, render and validate the Helm chart' \
 	  '  chart-e2e    Run the chart and the fleet controller on kind, and fail over its routers' \
+	  '  local-e2e    Run a fleet with narwhal deploy --target local on CPUs and send it a request' \
 	  '  release-tools    Install the pinned helm, cosign and syft into local/bin' \
 	  '  release-dry-run  Publish both images, the chart and the manifest to a throwaway local registry and verify them' \
 	  '  observe      Start provisioned Prometheus and Grafana services' \
@@ -150,6 +151,10 @@ chart-e2e-tools:
 # Needs Docker and about 3 GB of memory.
 chart-e2e: $(BOOTSTRAP) chart-e2e-tools
 	$(VENV_PYTHON) tools/maintenance/chart_e2e.py --tools $(CHART_TOOLS)
+
+# Downloads the llama.cpp CPU build and a small model.
+local-e2e: $(BOOTSTRAP)
+	$(VENV_PYTHON) tools/maintenance/local_e2e.py
 
 # Needs Docker with buildx.
 RELEASE_TOOLS ?= $(CHART_TOOLS)

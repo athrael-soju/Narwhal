@@ -163,6 +163,7 @@ def check_diagnostics() -> None:
         try:
             with tempfile.TemporaryDirectory() as folder:
                 root = Path(folder)
+                environment = {**os.environ, "NARWHAL_ROUTER_TOKEN": "ab" * 32}
                 for case, exit_code, status in (
                     ("healthy", 0, "success"),
                     ("partial", 3, "degraded"),
@@ -184,6 +185,7 @@ def check_diagnostics() -> None:
                         text=True,
                         timeout=30,
                         cwd=root,
+                        env=environment,
                     )
                     document = json.loads(result.stdout)
                     assert result.returncode == document["exit_code"] == exit_code, result
@@ -215,6 +217,7 @@ def check_diagnostics() -> None:
                     text=True,
                     timeout=30,
                     cwd=root,
+                    env=environment,
                 )
                 assert existing.returncode == 2, existing
                 assert json.loads(existing.stdout)["errors"][0]["code"] == "output_exists"
@@ -262,6 +265,8 @@ def check_cli_failures() -> None:
         malformed.write_text("{")
         array = root / "array.json"
         array.write_text("[]")
+        key = root / "attestation.key"
+        key.write_text("ab" * 32 + "\n")
         cases: list[tuple[list[str], int, str, list[str]]] = []
         for name in ("narwhal-serve", "narwhal-check", "narwhal-profile"):
             extra = ["--port", "0"] if name == "narwhal-serve" else []
@@ -287,6 +292,10 @@ def check_cli_failures() -> None:
                         str(missing),
                         "--engine-base",
                         "http://127.0.0.1:1",
+                        "--key-file",
+                        str(key),
+                        "--attestation-url",
+                        "http://127.0.0.1:2/v1/attestation",
                     ],
                     2,
                     "",
