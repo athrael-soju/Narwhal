@@ -120,8 +120,9 @@ def test_a_keyed_engine_loads_its_key_file_into_the_engine_environment(engine_ru
     keys.mkdir()
     (keys / "VLLM_API_KEY").write_text("engine-key-value")
 
-    assert argv[: len(credential_files.PREFIX)] == list(credential_files.PREFIX)
-    assert argv[len(credential_files.PREFIX) : len(credential_files.PREFIX) + 4] == [
+    prefix = list(credential_files.prefix(["VLLM_API_KEY"]))
+    assert argv[: len(prefix)] == prefix
+    assert argv[len(prefix) : len(prefix) + 4] == [
         "python3",
         "-I",
         "-B",
@@ -131,6 +132,7 @@ def test_a_keyed_engine_loads_its_key_file_into_the_engine_environment(engine_ru
         [
             *argv[:3],
             str(keys),
+            argv[4],
             sys.executable,
             "-c",
             "import os; print(os.environ['VLLM_API_KEY'])",
@@ -140,6 +142,14 @@ def test_a_keyed_engine_loads_its_key_file_into_the_engine_environment(engine_ru
         check=True,
     )
     assert loaded.stdout == "engine-key-value\n"
+    (keys / "VLLM_API_KEY").write_text("")
+    empty = subprocess.run(
+        [*argv[:3], str(keys), argv[4], sys.executable, "-c", "print('started')"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert (empty.returncode, empty.stdout) == (1, "")
     assert credential_files.mount("engine-credentials") in engine["volumeMounts"]
     assert all("valueFrom" not in item or "fieldRef" in item["valueFrom"] for item in engine["env"])
 

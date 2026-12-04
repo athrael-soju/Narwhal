@@ -71,8 +71,8 @@ class Deployment:
 
 
 @pytest.fixture
-def started(tmp_path, monkeypatch):
-    """Commands that a supervised router start ran on its host."""
+def start(tmp_path, monkeypatch):
+    """Function that starts a supervised router and returns the commands it ran on its host."""
     fleet = tmp_path / "fleet.json"
     fleet.write_text(json.dumps({"engine": {"engine_api_key_env": "NARWHAL_ENGINE_KEY"}}))
     docker = Docker()
@@ -83,8 +83,20 @@ def started(tmp_path, monkeypatch):
     )
     context = SimpleNamespace(stage="router-start", run_id=RUN_ID)
     units = supervised.Supervised(Deployment(fleet))  # type: ignore[arg-type]
-    units.supervise(context, HOST, "router", ["narwhal-serve", "--port", "8000"], ROLE_ENV, [])
-    return docker.calls
+
+    def run(environment):
+        units.supervise(
+            context, HOST, "router", ["narwhal-serve", "--port", "8000"], environment, []
+        )
+        return docker.calls
+
+    return run
+
+
+@pytest.fixture
+def started(start):
+    """Commands that a supervised router start ran on its host."""
+    return start(ROLE_ENV)
 
 
 def test_a_supervised_container_gets_its_credentials_as_files_and_no_value_in_its_command(started):
@@ -98,11 +110,20 @@ def test_a_supervised_container_gets_its_credentials_as_files_and_no_value_in_it
     }
     run = shlex.split(script.rsplit("exec docker run ", 1)[1])
     assert f"{root}:{credential_files.MOUNT}:ro" in run
-    assert run[run.index(IMAGE) + 1 :][: len(credential_files.PREFIX)] == list(
-        credential_files.PREFIX
-    )
+    prefix = list(credential_files.prefix(["NARWHAL_ENGINE_KEY", "NARWHAL_ROUTER_TOKEN"]))
+    assert run[run.index(IMAGE) + 1 :][: len(prefix)] == prefix
     assert ROUTER_TOKEN not in script
     assert ENGINE_KEY not in script
+
+
+def test_a_supervised_container_requires_only_the_credentials_that_have_a_value(start):
+    [script] = [
+        argv[2] for argv, _ in start({**ROLE_ENV, "NARWHAL_ENGINE_KEY": ""}) if argv[0] == "/bin/sh"
+    ]
+
+    run = shlex.split(script.rsplit("exec docker run ", 1)[1])
+    prefix = list(credential_files.prefix(["NARWHAL_ROUTER_TOKEN"]))
+    assert run[run.index(IMAGE) + 1 :][: len(prefix)] == prefix
 
 
 def test_the_environment_file_of_a_supervised_container_holds_no_credential(started):

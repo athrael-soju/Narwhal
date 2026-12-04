@@ -2,27 +2,49 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+import re
+from collections.abc import Iterable, Sequence
 from typing import Any
 
 MOUNT = "/narwhal-credentials"
 VOLUME = "narwhal-credentials"
+VARIABLE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 # The x after the file keeps the trailing newlines that a command substitution strips.
-LOADER = """for path in "$0"/*; do
+LOADER = """required=$1
+shift
+loaded=:
+for path in "$0"/*; do
   name=${path##*/}
   case $name in [!A-Za-z_]* | *[!A-Za-z0-9_]*) continue ;; esac
   test -f "$path" || continue
   value=$(cat -- "$path" && printf x) || exit 1
   export "$name=${value%x}"
+  test -n "${value%x}" && loaded=$loaded$name:
+done
+while test -n "$required"; do
+  name=${required%%:*}
+  case $required in *:*) required=${required#*:} ;; *) required= ;; esac
+  case $loaded in *":$name:"*) ;; *)
+    echo "credential file $0/$name is missing or empty" >&2
+    exit 1 ;;
+  esac
 done
 exec "$@"
 """
-PREFIX = ("/bin/sh", "-c", LOADER, MOUNT)
 
 
-def command(argv: Sequence[str]) -> list[str]:
-    """Command that loads each file in the credential mount as a variable and then runs argv."""
-    return [*PREFIX, *argv]
+def prefix(required: Iterable[str] = ()) -> tuple[str, ...]:
+    """Loader command that requires a non-empty file for each required credential."""
+    names = sorted(set(required))
+    for name in names:
+        if not VARIABLE.fullmatch(name):
+            raise ValueError(f"invalid credential variable name {name!r}")
+    return ("/bin/sh", "-c", LOADER, MOUNT, ":".join(names))
+
+
+def command(argv: Sequence[str], required: Iterable[str] = ()) -> list[str]:
+    """Command that loads the credential files into the environment and then runs argv."""
+    return [*prefix(required), *argv]
 
 
 def secret_volume(name: str, files: Sequence[tuple[str, str, str]]) -> dict[str, Any]:
