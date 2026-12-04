@@ -58,9 +58,9 @@ Each stage writes its logs to `launch/stages/<stage>/attempt-<n>/` under the run
 
 ## The engine build cannot load a library
 
-`run` or `narwhal dev demo` prints `<binary> cannot load the shared library <library>`. The dynamic loader did not open a library that the engine build needs.
+`run` or `narwhal dev demo` prints `<binary> cannot load the shared library <library>: install the library or check the library search path`. The dynamic loader did not find a shared library that the engine binary requires, or could not read it.
 
-1. When the library is `libgomp.so.1`, `libssl.so.3` or `libcrypto.so.3`, install its package. On Debian and Ubuntu, `libgomp1` provides the first, and `libssl3` or `libssl3t64` provides the other two.
+1. When the library is `libgomp.so.1`, `libssl.so.3` or `libcrypto.so.3`, it is a system dependency. Install its package. On Debian and Ubuntu, `libgomp1` provides the first, and `libssl3` or `libssl3t64` provides the other two.
 2. When the library name starts with `libllama`, `libggml` or `libmtmd`, the file belongs to the engine build. Check that the binary in `spec.local.engineBinary` has the files of its archive beside it, or remove that field so that `run` uses the build in `runs/dev/assets`.
 3. Run `narwhal deploy run --target local` again. The message names one library for each run.
 

@@ -84,7 +84,7 @@ def test_llamacpp_check_names_a_shared_library_that_the_loader_cannot_open(fp):
     )
     fp.register([str(BINARY), "--version"], stderr=stderr, returncode=127)
 
-    with pytest.raises(ValueError, match=r"cannot load the shared library libgomp\.so\.1$"):
+    with pytest.raises(ValueError, match=r"cannot load the shared library libgomp\.so\.1: install"):
         direct().check(BINARY, RUNTIME)
 
 
