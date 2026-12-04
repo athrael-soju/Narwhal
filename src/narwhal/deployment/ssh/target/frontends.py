@@ -29,6 +29,14 @@ if TYPE_CHECKING:
 
 TRUSTED_CERTIFICATES = "tls-certificates.pem"
 
+# Prints each complete CERTIFICATE block of a PEM file and nothing else.
+CERTIFICATE_BLOCKS = (
+    "/-----BEGIN CERTIFICATE-----/ {block = $0 ORS; inside = 1; next} "
+    "inside {block = block $0 ORS} "
+    'inside && /-----END CERTIFICATE-----/ {printf "%s", block; inside = 0} '
+    "inside && /-----BEGIN / {inside = 0}"
+)
+
 TLS_SECONDS = 30
 
 
@@ -85,8 +93,8 @@ class Frontends:
                 f"cd {shlex.quote(root)} && "
                 f"{{ test -f {certificate} && test -r {certificate} || "
                 f"{{ echo {unreadable} >&2; exit 1; }}; }} && "
-                "sed -n '/-----BEGIN CERTIFICATE-----/,/-----END CERTIFICATE-----/p' "
-                f"{certificate} > {shlex.quote(trusted)}",
+                f"(umask 077 && awk {shlex.quote(CERTIFICATE_BLOCKS)} {certificate} "
+                f"> {shlex.quote(trusted)})",
             )
         label = f"--label {supervision.RUN_LABEL}={context.run_id}"
         output = self.deployment.step(

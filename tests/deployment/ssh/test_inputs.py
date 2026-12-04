@@ -274,8 +274,18 @@ def test_a_router_pair_reads_the_tls_listener_of_its_load_balancer(paired_env):
         ({"NARWHAL_LOAD_BALANCER_TLS_CERTIFICATE": None}, "TLS_CERTIFICATE"),
         ({"NARWHAL_LOAD_BALANCER_TLS_CERTIFICATE": "tls.pem"}, "absolute path"),
         ({"NARWHAL_LOAD_BALANCER_TLS_URL": "https://192.0.2.10:8080"}, "another port"),
+        ({"NARWHAL_LOAD_BALANCER_TLS_URL": "https://0.0.0.0:8443"}, "not the wildcard"),
+        ({"NARWHAL_LOAD_BALANCER_TLS_CERTIFICATE": "/etc/a:b.pem"}, "without a colon"),
     ],
-    ids=["plain-scheme", "no-url", "no-certificate", "relative-certificate", "same-port"],
+    ids=[
+        "plain-scheme",
+        "no-url",
+        "no-certificate",
+        "relative-certificate",
+        "same-port",
+        "wildcard",
+        "colon-path",
+    ],
 )
 def test_pair_refuses_a_tls_listener_setting_by_name(paired_env, settings, named):
     env = {**paired_env, **TLS, **{k: v for k, v in settings.items() if v is not None}}

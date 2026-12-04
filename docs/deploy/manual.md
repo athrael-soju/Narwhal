@@ -78,6 +78,7 @@ Start `narwhal-attest` on the host of the engine. `--host` and `--port` set the 
 
 ```bash
 narwhal-attest --document engine-attestation.json --engine-base http://127.0.0.1:8000 \
+  --engine-url http://<engine-host-address>:8000 \
   --key-file attestation.key --attestation-url http://<engine-host-address>:8010/v1/attestation \
   --backend vllm --host <engine-host-address> --port 8010 --engine-pid <pid>
 ```

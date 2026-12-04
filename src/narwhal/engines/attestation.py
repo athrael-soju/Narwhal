@@ -409,15 +409,23 @@ async def attest_spec(
     headers: Mapping[str, str] | None = None,
     trusted_start: float | None = None,
     identify: IdentityRead | None = None,
+    signed: bool = False,
 ) -> AttestedIdentity:
     """Read and verify the attestation of a configured engine.
 
     A reader whose fleet names an attestation key that is present reads over a fresh nonce
-    and verifies the signature. Without the key, the signature is not checked.
+    and verifies the signature. Without the key, the signature is not checked, unless the
+    caller requires a signed read, which then fails.
     """
     timeout = cfg.health_timeout_s if timeout_s is None else timeout_s
     path = cfg.attestation_key_path
-    nonce = new_nonce() if path is not None and path.exists() else None
+    keyed = path is not None and path.exists()
+    if signed and not keyed:
+        raise ValueError(
+            f"{spec.iid}: the attestation key file {path} is missing, so the attestation "
+            "cannot be verified"
+        )
+    nonce = new_nonce() if keyed else None
     payload = await read_attestation(spec, timeout_s=timeout, transport=transport, nonce=nonce)
     return await attest_identity(
         cfg,

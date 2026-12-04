@@ -127,6 +127,22 @@ def test_a_decode_fit_outside_the_fleet_limits_rejects_the_profile(sweep, timed_
     assert sweep() == 1
     found = evidence(tmp_path)["e0"]
     assert "profile rejected" in found["error"]
+    assert "rejected_measurements" not in found
+
+
+def test_a_fit_just_over_the_limit_is_measured_three_times_before_it_fails(
+    sweep, tmp_path, monkeypatch
+):
+    monkeypatch.setattr(fleet_probe, "_noise", lambda *args: True)
+    monkeypatch.setattr(
+        fleet_probe,
+        "decode_evidence_problems",
+        lambda *args, **kwargs: ["e0 decode_fit_mape 0.0600 exceeds the limit"],
+    )
+
+    assert sweep() == 1
+
+    found = evidence(tmp_path)["e0"]
     assert len(found["rejected_measurements"]) == fleet_probe.REJECTED_REMEASUREMENTS
 
 
@@ -137,6 +153,7 @@ def test_an_engine_whose_decode_fit_is_rejected_is_measured_again(
     monkeypatch.setattr(
         fleet_probe, "decode_evidence_problems", lambda *args, **kwargs: next(answers, [])
     )
+    monkeypatch.setattr(fleet_probe, "_noise", lambda *args: True)
 
     assert sweep() == 0
 

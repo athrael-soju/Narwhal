@@ -128,9 +128,10 @@ jobs:
             echo "run=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          reached=$(git diff --name-only "$BASE"...HEAD \
-            | grep -E '^(src/narwhal/|pyproject\.toml$|constraints-dev\.txt$|Makefile$|tools/maintenance/local_e2e\.py$)' \
-            | grep -v -E '^src/narwhal/(gateway|backends/(sglang|trtllm|vllm))/' || true)
+          changed=$(git diff --name-only --no-renames "$BASE"...HEAD)
+          reached=$(printf '%s\n' "$changed" \
+            | grep -E '^(src/narwhal/|pyproject\.toml$|constraints-dev\.txt$|Makefile$|\.github/workflows/ci\.yml$|tools/maintenance/(local_e2e|install_pinned)\.py$)' \
+            | grep -v -E '^src/narwhal/(gateway|backends/(sglang|trtllm))/' || true)
           if [ -n "$reached" ]; then
             echo "run=true" >> "$GITHUB_OUTPUT"
           else

@@ -115,6 +115,14 @@ narwhal deploy status --target kubernetes
 
 `status` prints the conditions of the NarwhalFleet. The fleet is upgraded when `Ready` is `True` and no `Stalled:` line follows.
 
+## Upgrade across the control token on read routes
+
+A router of this release answers `GET /narwhal/targets` only with the control token, and HAProxy of this release checks a router through `/ready`, which reports `controls_fleet`. HAProxy of the previous release checks `/narwhal/targets` without a token, and a router of the previous release reports no `controls_fleet`. While HAProxy and the router that controls the fleet run different releases, HAProxy takes that router out of rotation and requests wait. `narwhal deploy` upgrades both in one run; expect requests to wait until the run has replaced both.
+
+## Give an SSH fleet its own attestation key
+
+A secrets file written by an earlier release has no `attestationKey`, and the fleet's attestation key derives from `routerToken`. Add `attestationKey`, 64 hex digits from `python -c 'import secrets; print(secrets.token_hex(32))'`, and run `narwhal deploy run`. The run starts again from `discover` and restarts the engines.
+
 ## Upgrade routers that run by hand
 
 A router of this release writes handoff version 3 and also reads version 2, the handoff version of the previous release, so it exchanges handoffs with a router of the previous release. To upgrade the two routers of a pair one at a time, upgrade the standby first:

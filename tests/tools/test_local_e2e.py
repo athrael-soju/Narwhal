@@ -94,3 +94,33 @@ def test_a_result_with_a_problem_fails_the_check(tmp_path, capsys, answers, prob
 def test_a_failed_removal_fails_a_check_that_passed_until_then(tmp_path, capsys):
     assert local_e2e.check(tmp_path, Fleet(down=(2, ""))) == 1
     assert reports(capsys)[-1]["error"] == "down exited 2"
+
+
+def test_an_interrupted_check_still_removes_the_fleet(tmp_path):
+    calls: list[str] = []
+
+    def interrupted(arguments: Sequence[str], directory: Path) -> subprocess.CompletedProcess[str]:
+        calls.append(arguments[1])
+        if arguments[1] == "run":
+            raise KeyboardInterrupt
+        return subprocess.CompletedProcess(list(arguments), 0, "", "")
+
+    with pytest.raises(KeyboardInterrupt):
+        local_e2e.check(tmp_path, interrupted)
+
+    assert calls == ["init", "plan", "run", "down"]
+
+
+def test_a_reported_problem_or_a_result_that_is_no_object_fails_the_check(tmp_path, capsys):
+    reported = {"data": {"problems": ["engine-2 is gone"], "live": STATUS["data"]["live"]}}
+
+    assert local_e2e.check(tmp_path, Fleet(status=(0, json.dumps(reported)))) == 1
+    assert "engine-2 is gone" in reports(capsys)[-1]["error"]
+    assert local_e2e.check(tmp_path, Fleet(status=(0, "[]"))) == 1
+    assert "no JSON result" in reports(capsys)[-1]["error"]
+
+
+def test_a_restarted_and_checked_process_holds(tmp_path):
+    restarted = {"data": {"live": [{"key": "engine_identity", "state": "restarted and checked"}]}}
+
+    assert local_e2e.check(tmp_path, Fleet(status=(0, json.dumps(restarted)))) == 0
