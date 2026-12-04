@@ -55,3 +55,11 @@ def test_render_without_a_tls_address_binds_no_certificate():
     text = balancer.render(balancer.shipped(), ":8000", ("a:1", "b:2"))
 
     assert " ssl " not in text
+
+
+def test_the_tls_listener_denies_the_routes_a_gateway_does_not_forward():
+    text = balancer.render(balancer.shipped(), "10.0.0.9:8080", ("a:1", "b:2"), "10.0.0.9:8443")
+
+    assert balancer.PRIVATE_ROUTES == ("/narwhal/targets",)
+    assert "    http-request deny deny_status 404 if { ssl_fc } { path /narwhal/targets }\n" in text
+    assert "ssl_fc" not in balancer.render(balancer.shipped(), ":8000", ("a:1", "b:2"))

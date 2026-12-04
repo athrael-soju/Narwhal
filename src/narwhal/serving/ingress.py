@@ -71,6 +71,10 @@ class ServingIngress:
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         """Handle a request under the in-flight limit and the control token check."""
+        if scope["type"] == "websocket":
+            # The router serves no WebSocket route, and one would bypass the token check below.
+            await send({"type": "websocket.close", "code": 1008})
+            return
         if scope["type"] == "http" and scope["path"] not in COMPLETION_PATHS:
             if scope["method"] not in READ_METHODS:
                 await self._control(scope, receive, send)

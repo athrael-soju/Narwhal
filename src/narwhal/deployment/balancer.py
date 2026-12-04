@@ -12,12 +12,12 @@ CONTAINER_CERTIFICATE = "/usr/local/etc/haproxy/tls.pem"
 ROUTES = "serving-routes.json"
 
 
-def _serving_routes() -> tuple[tuple[str, str], ...]:
-    document = json.loads(resources.files(__package__).joinpath(ROUTES).read_text())
-    return tuple((route["method"], route["path"]) for route in document["routes"])
+def _routes() -> list[dict]:
+    return json.loads(resources.files(__package__).joinpath(ROUTES).read_text())["routes"]
 
 
-SERVING_ROUTES = _serving_routes()
+SERVING_ROUTES = tuple((route["method"], route["path"]) for route in _routes())
+PRIVATE_ROUTES = tuple(route["path"] for route in _routes() if not route.get("gateway", True))
 
 
 def shipped() -> str:
@@ -41,7 +41,8 @@ def route_rules() -> str:
 def render(text: str, bind: str, routers: tuple[str, str], tls_bind: str = "") -> str:
     """HAProxy configuration with the bind addresses, router addresses and route rules filled in.
 
-    A TLS bind address adds a listener that serves the certificate at CONTAINER_CERTIFICATE.
+    A TLS bind address adds a listener that serves the certificate at CONTAINER_CERTIFICATE
+    and denies the routes that a Gateway does not forward.
     """
     for name, address in zip(("A", "B"), routers, strict=True):
         placeholder = f"ROUTER_{name}_ADDRESS:8000"
@@ -53,8 +54,14 @@ def render(text: str, bind: str, routers: tuple[str, str], tls_bind: str = "") -
         if tls_bind
         else ""
     )
+    private = ""
+    if tls_bind and PRIVATE_ROUTES:
+        paths = " ".join(PRIVATE_ROUTES)
+        private = f"    http-request deny deny_status 404 if {{ ssl_fc }} {{ path {paths} }}\n"
     text, binds = re.subn(
-        r"(?m)^(\s*)bind :8000\n", lambda m: f"{m[1]}bind {bind}\n{tls}{route_rules()}", text
+        r"(?m)^(\s*)bind :8000\n",
+        lambda m: f"{m[1]}bind {bind}\n{tls}{route_rules()}{private}",
+        text,
     )
     if binds != 1:
         raise ValueError(f"{CONFIG} needs one `bind :8000`")

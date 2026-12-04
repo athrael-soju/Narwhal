@@ -59,8 +59,12 @@ async def read_generation(
     timeout_s: float | None = None,
     transport: httpx.AsyncBaseTransport | None = None,
     key: EngineKey | None = None,
+    signed: bool = False,
 ) -> GenerationEvidence:
-    """Generation evidence read from a running engine, attested when the fleet has a contract."""
+    """Generation evidence read from a running engine, attested when the fleet has a contract.
+
+    With signed, the read fails when the fleet's attestation key file is missing.
+    """
     contract = cfg.engine_contract
     if timeout_s is None:
         timeout_s = cfg.health_timeout_s
@@ -76,7 +80,7 @@ async def read_generation(
     if not spec.attestation_url:
         raise ValueError(f"{spec.iid}: attestation_url is required for profile generation")
     attested = await attest_spec(
-        cfg, spec, timeout_s=timeout_s, transport=transport, identify=identify
+        cfg, spec, timeout_s=timeout_s, transport=transport, identify=identify, signed=signed
     )
     if attested.failures:
         raise AttestationMismatch(f"{spec.iid}: attestation: {'; '.join(attested.failures)}")
