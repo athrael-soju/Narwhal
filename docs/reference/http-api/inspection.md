@@ -33,19 +33,9 @@ Router state and engine counts.
 
 | Field | Type | Description |
 | --- | --- | --- |
-| `status` | string | Router state: `ok`, `fenced`, `maintenance`, `standby` or `degraded`, the first that applies. |
+| `status` | string | Router state, the first that applies: `ok` when the router is ready, `fenced` when its lease role is `fenced`, `maintenance` while a whole wave holds the fleet, `standby` for a standby, else `degraded`. |
 | `instances` | integer | Engines in the membership. |
 | `available_instances` | integer | Engines eligible for placement. |
-
-`status` takes the first value that applies:
-
-| `status` | Router |
-| --- | --- |
-| `ok` | Ready to serve. |
-| `fenced` | Its lease is fenced. |
-| `maintenance` | A whole-wave drain, recovery or restart blocks placement. |
-| `standby` | Shadows the primary router. |
-| `degraded` | Not ready for another reason. |
 
 ## `GET /ready`
 

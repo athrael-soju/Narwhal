@@ -69,6 +69,14 @@ def test_a_drained_engine_with_a_recorded_identity_is_ready_to_stop(router):
     assert manager.held_out() == {"d0": "drained"}
 
 
+def test_a_drained_engine_outside_a_wave_leaves_the_wave_not_ready_to_stop(router):
+    manager = router.lifecycle
+    manager.begin(["d0"], wave=False, deadline_s=30.0)
+    manager.record_old_identity("d0", 1500.0)
+
+    assert manager.view()["wave"] == {"id": "", "active": False, "ready_to_stop": False}
+
+
 def test_a_drain_without_a_process_identity_is_blocked_until_one_is_recorded(router):
     manager = router.lifecycle
     manager.begin(["d0"], wave=False, deadline_s=30.0)

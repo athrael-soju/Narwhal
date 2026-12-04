@@ -18,4 +18,6 @@ MODELS = [
 
 @pytest.mark.parametrize("model", MODELS, ids=[model.__name__ for model in MODELS])
 def test_every_field_has_a_description(model):
-    assert [name for name, field in model.model_fields.items() if not field.description] == []
+    assert [
+        name for name, field in model.model_fields.items() if not (field.description or "").strip()
+    ] == []

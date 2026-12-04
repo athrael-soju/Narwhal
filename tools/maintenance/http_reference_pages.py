@@ -273,15 +273,6 @@ INSPECTION = Page(
             "GET",
             "/health",
             "Returns HTTP 200, or HTTP 503 from a router that lost its lease and is about to exit.",
-            "`status` takes the first value that applies:\n\n"
-            + table(
-                ("`status`", "Router"),
-                ("`ok`", "Ready to serve."),
-                ("`fenced`", "Its lease is fenced."),
-                ("`maintenance`", "A whole-wave drain, recovery or restart blocks placement."),
-                ("`standby`", "Shadows the primary router."),
-                ("`degraded`", "Not ready for another reason."),
-            ),
         ),
         Route(
             "GET",
