@@ -212,6 +212,7 @@ class Measurement:
         fleet = target_stages.profile_fleet(
             context.outputs("finalize-fleet", self.deployment.primary()) / "host" / "fleet.json",
             work,
+            self.deployment.env,
         )
         draft = context.directory / "fleet.json"
         ssh_target.write_json(draft, fleet)

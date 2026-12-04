@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 ENV = "NARWHAL_FLEET_SETTINGS"
-SECTIONS = ("controller", "serving", "recovery")
+SECTIONS = ("controller", "serving", "recovery", "profiles")
 _DECIMAL = r"^(0|[1-9][0-9]{0,6})(\.[0-9]{1,6})?$"
 
 
@@ -265,6 +265,18 @@ SETTINGS: tuple[Setting, ...] = (
         "decimal",
         "1.5",
         "Latency ratio to the other engines that drifts",
+    ),
+    _s(
+        "profiles.max_decode_fit_mape",
+        "decimal",
+        "0.05",
+        "Largest mean absolute percentage error of a decode fit that a profile may have",
+    ),
+    _s(
+        "profiles.max_decode_cv_mape",
+        "decimal",
+        "0.13",
+        "Largest cross-validated mean absolute percentage error of a decode fit",
     ),
 )
 

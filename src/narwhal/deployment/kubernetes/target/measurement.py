@@ -193,7 +193,7 @@ class Measurement:
         values = settings(self.deployment.env)
         work = self.deployment.state_dir(context)
         fleet = target_stages.profile_fleet(
-            context.outputs("finalize-fleet") / "host" / "fleet.json", work
+            context.outputs("finalize-fleet") / "host" / "fleet.json", work, self.deployment.env
         )
         args = target_stages.profile_args(
             values,

@@ -192,6 +192,8 @@ SETTING_VALUES: dict[str, str] = {
     "recovery.health.min_samples": "1 or greater",
     "recovery.health.probation_windows": "1 or greater",
     "recovery.health.evict_windows": "At least `probation_windows`",
+    "profiles.max_decode_fit_mape": "Greater than 0, at most `controller.reactive.movement_margin`",
+    "profiles.max_decode_cv_mape": "Greater than 0",
     "recovery.health.recovery_windows": "1 or greater",
     "recovery.health.probation_penalty_s": "0 or greater",
     "recovery.health.relative_band": "0 or greater",
@@ -880,7 +882,8 @@ PAGES: tuple[Page, ...] = (
     Page(
         "reference/configuration/measurement.md",
         "Profiling, calibration and fabric",
-        "Every field of spec.profiling, spec.calibration, spec.fabric and spec.firstTokenMarginS.",
+        "Every field of spec.profiling, spec.profiles, spec.calibration, spec.fabric and "
+        "spec.firstTokenMarginS.",
         "These sections set the workloads of the `profile`, `calibrate` and fabric stages, and "
         "the margin of the first-token deadline. For the tasks, see "
         "[Profiling engines](../../measure/profiling.md), "
@@ -893,6 +896,13 @@ PAGES: tuple[Page, ...] = (
                 after="The lengths and concurrency levels are the points at which the "
                 "`profile` stage measures each engine, so they set the range of load that the "
                 "saved profile is fitted on.",
+            ),
+            Section(
+                "`spec.profiles`",
+                "settings:profiles",
+                after="The `profile` stage rejects an engine's profile whose decode fit error "
+                "exceeds either limit. Raising `maxDecodeFitMape` above "
+                "`spec.controller.reactive.movementMargin` requires raising that margin too.",
             ),
             Section(
                 "`spec.calibration`",

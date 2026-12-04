@@ -7,7 +7,7 @@ metadata:
     "app.kubernetes.io/name": "narwhal"
     "app.kubernetes.io/part-of": "narwhal"
   annotations:
-    "narwhal-inference.com/schema-sha256": "78c58f78158b59f8d2209cbf8cad043ac1091364227b352f06b0dff4ff738e77"
+    "narwhal-inference.com/schema-sha256": "f0f5a9f31e355f2f739449b0d098393c21d0fca71743065258392477ff84d600"
 spec:
   group: "narwhal-inference.com"
   names:
@@ -950,6 +950,20 @@ spec:
                       maximum: 100000
                       default: 2
                   default: {}
+                profiles:
+                  type: "object"
+                  description: "The fit errors that the profile stage accepts. An omitted field keeps the router's default"
+                  properties:
+                    maxDecodeFitMape:
+                      type: "string"
+                      description: "Largest mean absolute percentage error of a decode fit that a profile may have. Default \"0.05\""
+                      maxLength: 16
+                      pattern: "^(0|[1-9][0-9]{0,6})(\\.[0-9]{1,6})?$"
+                    maxDecodeCvMape:
+                      type: "string"
+                      description: "Largest cross-validated mean absolute percentage error of a decode fit. Default \"0.13\""
+                      maxLength: 16
+                      pattern: "^(0|[1-9][0-9]{0,6})(\\.[0-9]{1,6})?$"
                 calibration:
                   type: "object"
                   description: "The first-token calibration"

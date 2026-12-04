@@ -320,6 +320,7 @@ LOCAL_SPEC = object_field(
         "serving": router_settings.schema("serving", "The router's admission and queue"),
         "recovery": router_settings.schema("recovery", "How the router ejects and readmits"),
         "profiling": PROFILING,
+        "profiles": router_settings.schema("profiles", "The fit errors that profiling accepts"),
     },
     required=["local"],
 )

@@ -62,6 +62,7 @@ A local fleet file accepts these sections besides `spec.local`. `narwhal deploy`
 | `serving` | [Serving](serving.md) | The router's admission and queue. |
 | `recovery` | [Engine recovery](recovery.md) | How the router ejects and readmits. |
 | `profiling` | [Profiling, calibration and fabric](measurement.md) | The profiling sweep. The sweep drops the lengths that do not fit an engine's live context. |
+| `profiles` | [Profiling, calibration and fabric](measurement.md) | The fit errors that profiling accepts. |
 
 ## Dev template fields
 

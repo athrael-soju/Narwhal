@@ -27,6 +27,7 @@ spec:
   serving:
   recovery:
   profiling:
+  profiles:
   calibration:
   fabric:
   timeouts:
@@ -67,6 +68,7 @@ A local fleet file has `local` in place of `engines`, and of the other sections 
 | `serving` | [Serving](serving.md) | Admission, the queue, retries and request limits of the routers. An omitted field keeps the router's default. |
 | `recovery` | [Engine recovery](recovery.md) | How the routers take a failing engine out of placement and back. An omitted field keeps the router's default. |
 | `profiling` | [Profiling, calibration and fabric](measurement.md) | The profiling sweep. The sweep drops the lengths that do not fit an engine's live context. |
+| `profiles` | [Profiling, calibration and fabric](measurement.md) | The fit errors that the profile stage accepts. An omitted field keeps the router's default. |
 | `calibration` | [Profiling, calibration and fabric](measurement.md) | The first-token calibration. |
 | `fabric` | [Profiling, calibration and fabric](measurement.md) | Fabric qualification. The default workload sizes each edge for one handoff of 1024 prompt tokens a second; set the workload you serve. |
 | `routers` | This page | The router pair on Kubernetes. |

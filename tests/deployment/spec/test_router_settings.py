@@ -59,10 +59,26 @@ def test_problems_names_each_spec_field_the_router_refuses():
     assert problems[1].startswith("spec.controller.reactive.windowS must be positive")
 
 
+def test_problems_names_a_fit_limit_above_the_movement_margin_in_spec_terms():
+    env = router_settings.env({"profiles": {"maxDecodeFitMape": "0.08"}})
+
+    assert router_settings.problems(env) == [
+        "spec.profiles.maxDecodeFitMape 0.08 exceeds spec.controller.reactive.movementMargin 0.05"
+    ]
+
+
 @pytest.mark.parametrize(
     "spec",
-    [{}, {"serving": {"maxConnections": 5}}, {"recovery": {"engineRestartPolicy": "whole_wave"}}],
-    ids=["none", "valid", "whole-wave-needs-a-contract-the-run-writes"],
+    [
+        {},
+        {"serving": {"maxConnections": 5}},
+        {
+            "profiles": {"maxDecodeFitMape": "0.08"},
+            "controller": {"reactive": {"movementMargin": "0.08"}},
+        },
+        {"recovery": {"engineRestartPolicy": "whole_wave"}},
+    ],
+    ids=["none", "valid", "fit-limit-within-margin", "whole-wave-needs-a-contract-the-run-writes"],
 )
 def test_problems_accepts_settings_the_router_accepts(spec):
     assert router_settings.problems(router_settings.env(spec)) == []

@@ -103,6 +103,11 @@ _SPEC = object_field(
             "keeps the router's default",
         ),
         "profiling": PROFILING,
+        "profiles": router_settings.schema(
+            "profiles",
+            "The fit errors that the profile stage accepts. An omitted field keeps the router's "
+            "default",
+        ),
         "calibration": CALIBRATION,
         "fabric": FABRIC,
         "routers": ROUTERS,

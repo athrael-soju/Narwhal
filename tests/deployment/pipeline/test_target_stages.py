@@ -116,9 +116,21 @@ def test_calibrate_args_extend_an_earlier_calibration_when_given_one(base, tail)
 def test_profile_fleet_writes_profiles_under_the_work_directory(tmp_path):
     write_json(tmp_path / "fleet.json", FLEET)
 
-    assert target_stages.profile_fleet(tmp_path / "fleet.json", "/work")["profiles"]["path"] == (
-        "/work/profiles.json"
+    fleet = target_stages.profile_fleet(tmp_path / "fleet.json", "/work", {})
+
+    assert fleet["profiles"]["path"] == "/work/profiles.json"
+
+
+def test_profile_fleet_takes_the_fit_limits_of_the_fleet_spec_and_no_other_setting(tmp_path):
+    write_json(tmp_path / "fleet.json", FLEET)
+    env = router_settings.env(
+        {"profiles": {"maxDecodeFitMape": "0.08"}, "serving": {"maxConnections": 5}}
     )
+
+    fleet = target_stages.profile_fleet(tmp_path / "fleet.json", "/work", env)
+
+    assert fleet["profiles"]["max_decode_fit_mape"] == 0.08
+    assert "serving" not in fleet or "max_connections" not in fleet["serving"]
 
 
 def test_calibration_base_is_the_earlier_incomplete_attempt_of_the_same_fleet(tmp_path):
