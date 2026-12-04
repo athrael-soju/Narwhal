@@ -232,6 +232,20 @@ async def test_a_standby_refuses_a_recorded_handoff_inside_the_age_window(
 
 
 @pytest.mark.anyio
+async def test_a_standby_logs_each_http_status_of_a_failed_handoff_request_once(
+    standby, handoff, lease, token, caplog
+):
+    refused, bad_gateway = httpx.Response(422), httpx.Response(502)
+    answers = Primary(READY, refused, READY, refused, READY, bad_gateway, READY, handoff)
+
+    await shadow(standby, lease, answers, token)
+
+    failures = [line for line in caplog.messages if line.startswith("handoff request failed")]
+    assert failures == ["handoff request failed: HTTP 422", "handoff request failed: HTTP 502"]
+    assert (standby.standby, standby.served) == (False, 12)
+
+
+@pytest.mark.anyio
 async def test_a_standby_takes_over_from_a_primary_of_the_earlier_release_and_warns(
     standby, primary, lease, token, caplog, earlier
 ):

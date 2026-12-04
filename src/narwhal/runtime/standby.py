@@ -266,6 +266,7 @@ async def _shadow(
         doc = None
     accepted_at = float("-inf")
     refused = ""
+    failed_status = 0
     incompatible = ""
     earlier_holder = ""
     misses = 0
@@ -285,6 +286,9 @@ async def _shadow(
                 response = await client.get(
                     f"{primary}/narwhal/handoff", headers={handoff_state.NONCE_HEADER: nonce}
                 )
+                if response.is_error and response.status_code != failed_status:
+                    failed_status = response.status_code
+                    log.warning("handoff request failed: HTTP %d", failed_status)
                 response.raise_for_status()
                 fresh = _current(
                     handoff_state.verified(
@@ -331,7 +335,7 @@ async def _shadow(
                         "its order and the lease; upgrade the primary",
                         earlier_holder,
                     )
-                doc, misses, refused, incompatible = fresh, 0, "", ""
+                doc, misses, refused, incompatible, failed_status = fresh, 0, "", "", 0
                 accepted_at = float(fresh["at"])
                 router.primary_seen = True
                 last_good = time.monotonic()
