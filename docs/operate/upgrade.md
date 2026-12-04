@@ -131,9 +131,9 @@ For the state of each router after the start, see [Checking fleet state](state.m
 
 ### Attestation sidecars
 
-A router refuses an unsigned attestation, so the sidecars and the routers of a fleet with `engine_contract` move to a release that signs attestations together. Before you start the routers of that release:
+A router refuses an attestation that is not signed with its attestation key. For a fleet with `engine_contract` whose sidecars run by hand, do this before you start the routers of the new release:
 
-1. Write an attestation key file and set `engine.attestation_key_path` in the fleet file, as in [Set the credentials](../deploy/manual.md#set-the-credentials).
-2. Restart each sidecar on the new release with `--key-file` and `--attestation-url`. The sidecar loads the attestation document of the earlier release, so the engines keep running.
+1. Make sure an attestation key file exists and `engine.attestation_key_path` in the fleet file names it, as in [Set the credentials](../deploy/manual.md#set-the-credentials).
+2. Restart each sidecar on the new release with `--key-file` and `--attestation-url`. The sidecar loads attestation documents of schema version 1 and 2, so the engines keep running.
 
-`narwhal deploy` does both on SSH hosts and on Kubernetes when it runs the new release.
+`narwhal deploy` does both on SSH hosts and on Kubernetes.

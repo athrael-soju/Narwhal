@@ -66,11 +66,7 @@ The sidecar signs each reply to `/v1/attestation` with the fleet's attestation k
 | `attestation_url` | The sidecar's own attestation URL, from its `--attestation-url`. |
 | `hmac_sha256` | HMAC-SHA256 under the attestation key, in hex, of the canonical JSON of `{"purpose": "narwhal.attestation", "attestation_digest", "nonce", "attestation_url"}`. |
 
-The router sends a new random nonce of 32 bytes with each read. It verifies the HMAC with its own copy of the key, over the nonce it sent and the `attestation_url` of the engine in its fleet file. Since the attestation digest covers the rest of the reply, the signature binds the whole reply to that read and to that address:
-
-- A party without the key cannot sign a reply, so it cannot serve a document it copied or edited.
-- A signed reply recorded earlier carries another nonce, so it fails when it is served again.
-- A signed reply relayed from another engine's sidecar names that sidecar's URL, so it fails at any other address.
+The router sends a new random nonce of 32 bytes with each read. It verifies the HMAC with its own copy of the key, over the nonce it sent and the `attestation_url` of the engine in its fleet file.
 
 The router reads the key from the file in `engine.attestation_key_path` of its fleet file, which must hold at least 32 random bytes as 64 hex digits or 43 base64url characters. A router whose fleet file has `engine_contract` does not start without a valid key. Each target supplies the key:
 
@@ -79,7 +75,7 @@ The router reads the key from the file in `engine.attestation_key_path` of its f
 - **Local**: `narwhal deploy --target local` writes the file `attestation-key` in its run directory.
 - **Run by hand**: Write a key file for the routers and the sidecars, as in [Running a router over existing engines](../deploy/manual.md).
 
-The key is a separate secret from the engine key: the engines hold the engine key, and only the sidecars and the routers hold the attestation key. For who can forge an attestation, see [Attestation key](security.md#attestation-key).
+The attestation key is a separate secret from the engine key. The engine containers do not mount it. To rotate it, see [Attestation key](security.md#attestation-key).
 
 Only the router checks the signature. `finalize-fleet`, `narwhal-check` and `narwhal-profile` read the attestation without a nonce and check its contract and digests.
 
@@ -87,7 +83,7 @@ Only the router checks the signature. `finalize-fleet`, `narwhal-check` and `nar
 
 The router verifies a reply against its attestation key, its `engine_contract` and the identity it reads from the live engine. A reply fails when any of these is true:
 
-- The reply has no `signature`. A sidecar of an earlier release serves schema version 1 without one.
+- The reply has no `signature`.
 - `signature.nonce` is not the nonce of the read, or `signature.attestation_url` is not the engine's `attestation_url`.
 - `signature.hmac_sha256` does not verify with the router's attestation key, or the router cannot read a valid key from `engine.attestation_key_path`.
 - A required field is missing, or the reply has an unknown field.

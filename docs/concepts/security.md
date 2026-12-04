@@ -64,20 +64,7 @@ In an attested fleet, the router checks each new TCP connection that carries the
 
 The router sends an engine the key and places requests on it only after the engine's attestation passes, so the attestation decides who receives the engine key. Each attestation sidecar signs its reply with the attestation key over a nonce that the router sends with the read and over the sidecar's own attestation URL. The router refuses an unsigned reply, a reply signed with another key, and a reply signed over another nonce or URL. It sends that engine no key and keeps it out of placement. See [Signed attestations](attestation.md#signed-attestations).
 
-These parties cannot forge an attestation that a router accepts:
-
-- A party that observes or records attestations on the network. It can replay a recorded reply, but the reply covers an old nonce.
-- A process that takes over an engine's or a sidecar's port. It can relay a live reply from another sidecar, but that reply names the other sidecar's URL.
-- The engine process. On SSH hosts the engine container does not mount the run directory that holds the key. In a Kubernetes pod only the sidecar container mounts the key's Secret, and the engine container runs as another user without `CAP_SYS_PTRACE`, so it cannot read the sidecar's files through the shared process namespace.
-
-These parties hold the key or can read it, and can sign any attestation for any engine of the fleet:
-
-- On an SSH host that runs an engine or a router, the user that runs the deployment and root. Both can already read the engine key in the role environment files of that host.
-- On Kubernetes, anyone who can read Secrets or create pods in the fleet's namespace, and root on a node that runs an engine pod or a router pod.
-- Anyone who holds the control token of an SSH fleet, since its attestation key derives from `routerToken`.
-- On the local target, every process of the workstation user, which also runs the engines.
-
-The key is one per fleet, so a party that reads it on one engine host can sign for every engine. To rotate it on SSH hosts, rotate `routerToken` and run the deployment again. On Kubernetes, delete the Secret `narwhal-attestation-key` and restart the routers and the engine pods once the controller has generated it again.
+Anyone who can read the key can sign an attestation for any engine of the fleet. On SSH hosts the key derives from `routerToken`. To rotate it there, rotate `routerToken` and run the deployment again. On Kubernetes, delete the Secret `narwhal-attestation-key` and restart the routers and the engine pods once the controller has generated it again.
 
 ## Secrets file
 
