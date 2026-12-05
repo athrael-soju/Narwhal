@@ -171,10 +171,11 @@ When a stage fails, `run` stops and prints the stage, the cause, the evidence di
 
 ### Validate the router fleet file
 
-The `fleet-limits` stage writes the router fleet file that the routers load, as `fleet.json` in its evidence directory. This command validates the file of the first attempt of the stage, for a fleet named `first-fleet`:
+The `fleet-limits` stage writes the router fleet file that the routers load, as `fleet.json` in its evidence directory. The file names each engine's URLs as environment variables, which `discover` exports in `config/deployment.env` of its evidence directory. This command reads those variables and validates the file of the first attempt of the stage, for a fleet named `first-fleet`:
 
 ```bash
-narwhal config validate --fleet .narwhal/runs/first-fleet/stages/fleet-limits/attempt-1/fleet.json
+(. .narwhal/runs/first-fleet/stages/discover/attempt-1/config/deployment.env &&
+  narwhal config validate --fleet .narwhal/runs/first-fleet/stages/fleet-limits/attempt-1/fleet.json)
 ```
 
 `validate` prints `Validated <file>: <count> engines`, or the first problem and exit status 2. For the file, see [Router fleet file](../reference/configuration/router-fleet-file.md).
