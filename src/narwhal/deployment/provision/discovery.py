@@ -36,6 +36,16 @@ PROBE = (
     + inspect.getsource(hca_counter_errors)
     + r'''
 image = json.loads(command(["docker", "image", "inspect", inputs["image"]]))[0]
+loader = subprocess.run(
+    ["docker", "run", "--rm", "--network", "none", "--entrypoint", "/bin/sh", image["Id"]]
+    + ["-c", "command -v cat"],
+    capture_output=True,
+)
+if loader.returncode:
+    raise RuntimeError(
+        "The engine image has no /bin/sh with cat, which the container needs to load its "
+        "credential files before the engine starts"
+    )
 model = model_facts(inputs["model_dir"])
 packages_code = """
 import json, re, sys

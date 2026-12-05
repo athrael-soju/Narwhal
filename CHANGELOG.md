@@ -15,6 +15,7 @@ All notable changes to Narwhal are documented in this file. Releases after 0.52.
 
 ### Fixed
 
+- `discover` refuses an engine image without `/bin/sh` and `cat`, which the credential loader runs. Such an image passed the checks and failed when the engine started.
 - `narwhal-profile` sweeps prefill from 1024 tokens by default, as `narwhal deploy init` writes. Below about 1000 tokens a prefill can take half the time of the lengths above it, and the 256- and 700-token points failed the prefill fit with a worst-point error above 50%.
 - The decode probe's `insufficient complete-cohort intervals` error names `--limits` when no interval had every stream of a cohort decoding, as on an engine whose `max_num_seqs` is below the concurrency point.
 - An SSH command whose process group ID another user's process took over no longer fails the deployment with exit status 4 when the command is stopped.

@@ -4,10 +4,14 @@ from __future__ import annotations
 
 import copy
 import json
+import os
+import subprocess
+import sys
 
 import pytest
 
 from narwhal.deployment.launch_engine.accelerators import HCA_COUNTERS_MISSING
+from narwhal.deployment.provision import discovery
 from narwhal.deployment.provision.discovery import (
     build_records,
     check_hca_counters,
@@ -342,3 +346,26 @@ def test_derive_topology_refuses_engines_on_hosts_that_share_a_gpu(env, refused)
     else:
         found = derive_topology(env, hosts, SharedGpuShell())
         assert len(found.engines) == 2
+
+
+@pytest.mark.parametrize(("loader", "refused"), [(1, True), (0, False)], ids=["no-cat", "cat"])
+def test_the_probe_refuses_an_image_without_the_shell_of_the_credential_loader(
+    tmp_path, loader, refused
+):
+    docker = tmp_path / "docker"
+    docker.write_text(
+        "#!/bin/sh\n"
+        'if [ "$1" = image ]; then echo \'[{"Id": "sha256:1", "Config": {}}]\'; exit 0; fi\n'
+        f"exit {loader}\n"
+    )
+    docker.chmod(0o755)
+    found = subprocess.run(
+        [sys.executable, "-c", discovery.PROBE],
+        input=json.dumps({"image": "engine"}),
+        capture_output=True,
+        text=True,
+        env={**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}"},
+    )
+
+    assert found.returncode != 0
+    assert ("has no /bin/sh with cat" in found.stderr) is refused

@@ -6,6 +6,8 @@ import base64
 import gzip
 import hashlib
 import json
+import subprocess
+import sys
 
 import pytest
 
@@ -286,3 +288,14 @@ def test_name_fields_names_the_fleet_field_of_a_deployment_variable():
     jobs.name_fields(error)
 
     assert error.args == ("set spec.engines.model.name", 3)
+
+
+def test_the_pod_probe_refuses_an_image_without_the_shell_of_the_credential_loader(tmp_path):
+    probe = jobs.POD_PROBE.replace('"/bin/sh"', repr(str(tmp_path / "sh")))
+
+    found = subprocess.run(
+        [sys.executable, "-c", probe], input="{}", capture_output=True, text=True
+    )
+
+    assert found.returncode != 0
+    assert "has no /bin/sh with cat" in found.stderr
