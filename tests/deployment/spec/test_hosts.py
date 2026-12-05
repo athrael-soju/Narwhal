@@ -262,6 +262,18 @@ def test_stop_logs_what_the_host_reports(ssh, fp):
     assert "no command is running" in logged
 
 
+def test_stop_ignores_a_process_group_that_another_user_now_holds(ssh, fp, monkeypatch):
+    def refused(pgid, sig):
+        raise PermissionError(1, "Operation not permitted")
+
+    monkeypatch.setattr(hosts.os, "killpg", refused)
+    fp.register(command(fp), stdout="no command is running\n")
+
+    ssh.stop(ENGINE, "discover", "inspect the host", "token")
+
+    assert "exit=0" in ssh.log(ENGINE).read_text()
+
+
 def test_parallel_yields_each_result_in_the_order_of_the_items():
     assert list(hosts.parallel(None, lambda n: n * n, [3, 1, 2], 2)) == [(3, 9), (1, 1), (2, 4)]
 
