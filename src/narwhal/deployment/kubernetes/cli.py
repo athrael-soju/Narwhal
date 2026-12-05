@@ -960,6 +960,10 @@ class Session:
                     continue
                 for rerun in KUBERNETES_GRAPH.reruns(name):
                     reruns.setdefault(rerun.stage, []).append(f"{name} changed")
+            release = ((fleet.get("spec") or {}).get("release") or {}).get("version")
+            if record and release and record.get("narwhal_version") != release:
+                for rerun in KUBERNETES_GRAPH.reruns("revision"):
+                    reruns.setdefault(rerun.stage, []).append("release changed")
             if not _current(live):
                 notes.append(
                     "the controller has not started a pass for the fleet's latest edit; the "

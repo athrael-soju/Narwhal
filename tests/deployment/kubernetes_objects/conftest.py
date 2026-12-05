@@ -149,14 +149,14 @@ def condition(kind: str, status: str = "True", reason: str = "", message: str = 
     return {"type": kind, "status": status, "reason": reason or kind, "message": message}
 
 
-def write_record(directory: Path) -> None:
-    """Write a Kubernetes run record with no stages."""
+def write_record(directory: Path, version: str = "1") -> None:
+    """Write a Kubernetes run record with no stages, of a pass by the given Narwhal version."""
     run_record.write(
         directory,
         {
             "run_id": "a" * 32,
             "target": "kubernetes",
-            "narwhal_version": "1",
+            "narwhal_version": version,
             "revision": "r",
             "graph_sha256": "sha256:" + "0" * 64,
             "created_at": 0,

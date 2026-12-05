@@ -106,6 +106,8 @@ When the fleet file sets `spec.release`, set its `version` and `manifestSha256` 
 narwhal deploy run --target kubernetes
 ```
 
+When `spec.release.version` differs from the release that ran the fleet's last pass, `narwhal deploy plan --target kubernetes` lists every stage after `access` with `runs: release changed`. Without `spec.release`, `plan` cannot see a chart upgrade, and reports the stages as held.
+
 The controller refuses a fleet whose pinned release lists other images than the chart runs. The `Stalled` condition then reports the image and the chart value.
 
 ### Check the fleet
