@@ -19,6 +19,7 @@ All notable changes to Narwhal are documented in this file. Releases after 0.52.
 - The decode probe's `insufficient complete-cohort intervals` error names `--limits` when no interval had every stream of a cohort decoding, as on an engine whose `max_num_seqs` is below the concurrency point.
 - An SSH command whose process group ID another user's process took over no longer fails the deployment with exit status 4 when the command is stopped.
 - `narwhal-profile --limits` names the engines that a limits file misses, names outside the fleet, or gives no positive limit. It said every fleet engine must be named when the file named extra engines.
+- `narwhal deploy status` and `down` with `--target kubernetes` read `narwhal-fleet.yaml` in the current directory, as their help says, when neither `--fleet` nor `--run` is given. They failed with `--run: name the run directory that holds the run record`.
 - `narwhal deploy plan --target kubernetes` lists the stages after `access` as `runs: release changed` when `spec.release.version` differs from the release of the last pass. It reported every stage as held, while `run` reran them.
 - A completion request that reaches a new primary while it checks the identity of its engines waits for the check, for up to `engine.health_timeout_s`, instead of being refused at once with HTTP 503 `not_ready`. One request of each takeover through the endpoint picker was refused this way.
 - A refused `spec.engines.modelVolume.hostPath` names the system directory it lies in, and `deploy/helm-chart.md` lists those directories.

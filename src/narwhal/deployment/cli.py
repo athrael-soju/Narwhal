@@ -693,6 +693,8 @@ def _check_options(args: argparse.Namespace) -> None:
                 f"--fleet: {where}{args.action} reads the fleet from {args.fleet}, which does "
                 f"not exist; {write}, or name the fleet file"
             )
+    elif args.fleet is None and args.run is None and Path(deploy_init.FLEET_FILE).is_file():
+        args.fleet = Path(deploy_init.FLEET_FILE)
     if args.run is None:
         args.run = default_run(args)
     if args.action == "down" and args.concurrency is not None and args.target != "ssh":

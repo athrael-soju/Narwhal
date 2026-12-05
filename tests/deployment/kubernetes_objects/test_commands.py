@@ -206,6 +206,19 @@ def test_status_of_a_run_directory_reports_the_fleet_it_follows(
     assert result["data"]["evidence"]["files"] == 0
 
 
+def test_status_reads_the_fleet_file_of_the_current_directory(
+    kubectl, fleet_document, tmp_path, monkeypatch, capsys
+):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "narwhal-fleet.yaml").write_text(json.dumps(fleet_document))
+    kubectl.fleet = live(fleet_document, condition("Ready"))
+
+    status = command.main(["deploy", "status", "--target", "kubernetes", "--format", "json"])
+
+    result = json.loads(capsys.readouterr().out.splitlines()[-1])
+    assert (status, result["data"]["fleet"]["uid"]) == (0, UID)
+
+
 @pytest.mark.parametrize(
     ("options", "deleted"), [((), False), (("--delete",), True)], ids=["stop", "delete"]
 )

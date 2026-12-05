@@ -173,7 +173,7 @@ For how the pair elects the serving router, see [Router lease and failover](../c
 narwhal deploy plan --target kubernetes
 ```
 
-`plan` and `run` read `narwhal-fleet.yaml` in the current directory unless `--fleet` points to another file. To also estimate whether the first-token budget fits the TTFT target, add `--model` with the model directory or its `config.json` on the workstation.
+`plan`, `run`, `status` and `down` read `narwhal-fleet.yaml` in the current directory unless `--fleet` points to another file or `--run` names the run directory. To also estimate whether the first-token budget fits the TTFT target, add `--model` with the model directory or its `config.json` on the workstation.
 
 ### Run the fleet
 
