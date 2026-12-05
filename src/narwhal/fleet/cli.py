@@ -573,6 +573,10 @@ def relaunch_hint(document: Mapping[str, Any], engine: str) -> str:
     )
 
 
+# The router keeps a drained engine in its draining set, which the state already names.
+DRAIN_STATES = ("draining", "drained", "deadline_exceeded")
+
+
 def _print(document: Mapping[str, Any]) -> None:
     """Print an action document as text."""
     if document["action"] == "status":
@@ -587,7 +591,9 @@ def _print(document: Mapping[str, Any]) -> None:
             print(f"Lease epoch {lease.get('epoch')}; membership generation {generation}")
             for row in membership["engines"]:
                 flags = [
-                    name for name in ("ejected", "draining", "quarantined", "leaving") if row[name]
+                    name
+                    for name in ("ejected", "draining", "quarantined", "leaving")
+                    if row[name] and not (name == "draining" and row["state"] in DRAIN_STATES)
                 ]
                 placed = "in placement" if row["accepts_new"] else "out of placement"
                 extra = f", {', '.join(flags)}" if flags else ""
