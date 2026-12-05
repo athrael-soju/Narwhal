@@ -142,6 +142,7 @@ For an SGLang engine, `narwhal deploy` also sets `NARWHAL_TRANSFER_MEASURE_TOOL`
 | `NARWHAL_PROFILE_DECODE_INPUT_LENS` | `spec.profiling.decodeInputLens` |
 | `NARWHAL_PROFILE_DECODE_CONCURRENCY` | `spec.profiling.decodeConcurrency` |
 | `NARWHAL_PROFILE_WARMUP_REQUESTS` | `spec.profiling.warmupRequests` |
+| `NARWHAL_PROFILE_DECODE_REPEATS` | `spec.profiling.decodeRepeats` |
 | `NARWHAL_CALIBRATION_INPUT_TOKENS` | `spec.calibration.inputTokens` |
 | `NARWHAL_CALIBRATION_SAMPLES` | `spec.calibration.samples` |
 | `NARWHAL_CALIBRATION_OBSERVATION_TIMEOUT_S` | `spec.calibration.observationTimeoutS` |

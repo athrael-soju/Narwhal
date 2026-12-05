@@ -35,6 +35,7 @@ PROFILE = (
     "NARWHAL_PROFILE_DECODE_INPUT_LENS",
     "NARWHAL_PROFILE_DECODE_CONCURRENCY",
     "NARWHAL_PROFILE_WARMUP_REQUESTS",
+    "NARWHAL_PROFILE_DECODE_REPEATS",
 )
 CALIBRATION = (
     "NARWHAL_CALIBRATION_INPUT_TOKENS",
@@ -126,6 +127,7 @@ class Settings:
     decode_input_lens: str
     decode_concurrency: str
     warmup_requests: int
+    decode_repeats: int | None
     input_tokens: str
     samples: int
     observation_timeout_s: float
@@ -145,6 +147,7 @@ def settings(env: Mapping[str, str]) -> Settings:
     decode = _lengths(env, PROFILE[1], problems, required=True)
     concurrency = _lengths(env, PROFILE[2], problems, required=False)
     warmup = _integer(env, PROFILE[3], problems, 0)
+    repeats = _integer(env, PROFILE[4], problems, 1) if env.get(PROFILE[4]) else None
     tokens = _lengths(env, CALIBRATION[0], problems, required=True)
     samples = _integer(env, CALIBRATION[1], problems, MIN_SAMPLES_PER_GROUP)
     observation = _positive(env, CALIBRATION[2], problems)
@@ -167,6 +170,7 @@ def settings(env: Mapping[str, str]) -> Settings:
         decode,
         concurrency,
         warmup,
+        repeats,
         tokens,
         samples,
         observation,

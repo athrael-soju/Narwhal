@@ -41,6 +41,7 @@ class EngineBackend:
     icon: bytes = field(default=b"", repr=False)
     direct: Callable[[], DirectStart] | None = field(default=None, repr=False)
     context_shortfall: int = 0
+    decode_repeats: int | None = None
     tested_image: str = ""
     launch_defaults: tuple[tuple[str, str], ...] = ()
 

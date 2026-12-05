@@ -30,6 +30,8 @@ def test_settings_reads_each_value_the_stages_use():
     assert (found.ttft_s, found.tpot_s, found.router_overhead_s) == (2.0, 0.1, 0.05)
     assert (found.prefill_lens, found.decode_concurrency) == ("1024,2048", "")
     assert (found.warmup_requests, found.samples) == (2, 100)
+    assert found.decode_repeats is None
+    assert inputs.settings({**SETTINGS, "NARWHAL_PROFILE_DECODE_REPEATS": "2"}).decode_repeats == 2
     assert found.router_url == "http://10.0.0.1:8000"
 
 
@@ -44,6 +46,7 @@ def test_settings_reads_each_value_the_stages_use():
         ({"NARWHAL_PROFILE_DECODE_CONCURRENCY": "0,4"}, "NARWHAL_PROFILE_DECODE_CONCURRENCY"),
         ({"NARWHAL_CALIBRATION_SAMPLES": "9"}, "NARWHAL_CALIBRATION_SAMPLES to an integer of"),
         ({"NARWHAL_PROFILE_WARMUP_REQUESTS": "x"}, "NARWHAL_PROFILE_WARMUP_REQUESTS"),
+        ({"NARWHAL_PROFILE_DECODE_REPEATS": "0"}, "NARWHAL_PROFILE_DECODE_REPEATS to an integer"),
         ({"NARWHAL_ROUTER_URL": "https://r:8000"}, "NARWHAL_ROUTER_URL"),
         ({"NARWHAL_ROUTER_URL": "http://r"}, "NARWHAL_ROUTER_URL"),
         ({"NARWHAL_ROUTER_URL": "http://r:99999"}, "NARWHAL_ROUTER_URL"),
@@ -58,6 +61,7 @@ def test_settings_reads_each_value_the_stages_use():
         "zero-length",
         "few-samples",
         "warmup",
+        "decode-repeats",
         "https",
         "no-port",
         "bad-port",
