@@ -134,6 +134,7 @@ Each entry of `engines` has these fields:
 | --- | --- | --- |
 | `captured_at_unix` | float | Time of the capture. |
 | `duration_s` | float | Duration of the run. |
+| `seconds` | object | Seconds of the run spent switching engine roles (`role_switch`), sizing and prefilling the prompts (`prefill`) and decoding the first tokens (`decode`). Empty when no group was measured. |
 | `calibration_base` | string or null | Earlier calibration whose groups this run reused. |
 | `status` | string | `complete` or `incomplete`. |
 | `model` | string | Served model name. |

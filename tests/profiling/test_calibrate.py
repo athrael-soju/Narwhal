@@ -227,6 +227,7 @@ async def test_calibrate_records_each_failed_attempt_in_an_incomplete_calibratio
         ("e1", 0, 2),
     ]
     assert {a["status"] for a in document["attempts"]} == {"failed_prefill"}
+    assert set(document["seconds"]) == {"role_switch", "prefill", "decode"}
     assert "0/2 completed, 2 failed" in capsys.readouterr().out
 
 
@@ -249,4 +250,5 @@ async def test_calibrate_reuses_every_group_of_a_matching_base(local, engines, t
     assert status == 0
     assert document["status"] == "complete"
     assert document["calibration_base"] == str(base)
+    assert document["seconds"] == {}
     assert [g["captured_at_unix"] for g in document["groups"]] == [1.7e9, 1.7e9]
