@@ -21,6 +21,7 @@ All notable changes to Narwhal are documented in this file. Releases after 0.52.
 
 ### Fixed
 
+- A decode stream that ends without a token names the finish reason the engine sent, such as an SGLang abort and its message. The error said only that the stream ended before any token arrived.
 - On SSH hosts, the `roles` stage removes the role files, `attestation.key` among them, of the roles a host no longer runs, and stopping a process that moved to another host removes its credential directory.
 - `discover` refuses an engine image without `/bin/sh` and `cat`, which the credential loader runs. Such an image passed the checks and failed when the engine started.
 - `narwhal-profile` sweeps prefill from 1024 tokens by default, as `narwhal deploy init` writes. Below about 1000 tokens a prefill can take half the time of the lengths above it, and the 256- and 700-token points failed the prefill fit with a worst-point error above 50%.
