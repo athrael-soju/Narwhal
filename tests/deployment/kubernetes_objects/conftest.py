@@ -14,8 +14,10 @@ from typing import Any
 import pytest
 
 from narwhal import provenance
+from narwhal.backends import names
 from narwhal.deployment import credential_files as credential_files_module
 from narwhal.deployment.kubernetes import cli, export, objects
+from narwhal.deployment.launch_engine.backend import launcher
 from narwhal.deployment.pipeline import run_record
 
 UID = "0f0e0d0c-0b0a-4908-8706-050403020100"
@@ -71,14 +73,33 @@ def credential_files(spec: Document) -> dict[str, dict[str, str]]:
     }
 
 
+# The control token, engine key and attestation key, and the API key of each engine backend.
+CREDENTIAL_VARIABLES = frozenset(
+    {
+        "NARWHAL_ROUTER_TOKEN",
+        "NARWHAL_ENGINE_KEY",
+        "NARWHAL_ATTESTATION_KEY",
+        *(launcher(name).api_key_env for name in names() if name != "llamacpp"),
+    }
+)
+
+
 def secret_variables(spec: Document) -> list[str]:
-    """Variables that any container of a pod spec reads from a Secret."""
-    return [
-        item["name"]
-        for container in [*spec.get("initContainers", []), *spec["containers"]]
-        for item in container.get("env", [])
-        if "secretKeyRef" in (item.get("valueFrom") or {})
-    ]
+    """Environment entries of a pod spec that read a Secret or hold a credential variable."""
+    found = []
+    for container in [*spec.get("initContainers", []), *spec["containers"]]:
+        found += [
+            f"envFrom {source['secretRef'].get('name')}"
+            for source in container.get("envFrom", [])
+            if "secretRef" in source
+        ]
+        found += [
+            item["name"]
+            for item in container.get("env", [])
+            if "secretKeyRef" in (item.get("valueFrom") or {})
+            or item["name"] in CREDENTIAL_VARIABLES
+        ]
+    return found
 
 
 @pytest.fixture
