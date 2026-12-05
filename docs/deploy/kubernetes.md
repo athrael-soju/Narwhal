@@ -59,7 +59,7 @@ Configure the following fields in `spec.engines` to control engine placement:
 | --- | --- |
 | `nodeSelector` | Restricts engine placement to nodes with matching labels. |
 | `nodeCount` | Selects the specified number of eligible nodes, in name order. |
-| `tolerations` | Lets the engine pods and the gate Jobs run on nodes with matching taints. |
+| `tolerations` | Allows the engine pods and gate Jobs to be scheduled on nodes with matching taints; other scheduling constraints still apply. |
 | `gpusPerEngine` | Sets the GPU request of each engine pod. Each node runs as many engines as its GPUs allow. |
 | `nodes` | Specifies the node of each engine, in place of the engines that `discover` derives. |
 | `resources.gpu` | Specifies the extended resource of the GPU device plugin when the nodes offer more than one `<domain>/gpu` resource. |

@@ -61,8 +61,8 @@ _BALANCER_TLS = object_field(
     "A TLS listener of HAProxy, beside the HTTP one",
     {
         "url": string_field(
-            "https://HOST:PORT clients use, whose host the certificate names. HAProxy binds "
-            "there unless bind is set",
+            "Public HTTPS URL clients use. Its hostname must match the certificate. HAProxy "
+            "binds to this address unless bind is set",
             256,
             pattern=TLS_ORIGIN,
         ),

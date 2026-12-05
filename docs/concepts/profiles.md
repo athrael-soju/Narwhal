@@ -7,7 +7,7 @@ type: concept
 
 An engine profile contains fitted latency models for prefill and decode. The router uses these models to estimate request latency before placement. Predictions are valid only within the ranges measured during profiling. For the steps, see [Profiling engines](../measure/profiling.md) and [Running preflight and calibration](../measure/preflight.md). For the file fields, see [Profile and calibration files](../reference/files/profiles.md).
 
-Placement, admission and role control use these estimates for every request. The projected time to first token (TTFT) of a request includes the prefill estimate, and the decode estimate is its time per output token (TPOT). See [Placement](placement.md) and [Role control](role-control.md).
+The scheduler uses these estimates to place requests and evaluate admission. The role controller uses them to estimate capacity under a proposed role split. TTFT includes the estimated prefill time. TPOT is the estimated decode time per output token. See [Placement](placement.md) and [Role control](role-control.md).
 
 ## Prefill curve
 
@@ -68,7 +68,7 @@ An engine that shares a GPU with other engines has one profile for each role mix
 
 ## Validation
 
-The profile carries two errors of the decode fit: `decode_fit_mape`, the mean relative error over the samples, and `decode_cv_mape`, the mean error when each sample is predicted from a fit of the others. `narwhal-profile` and `narwhal-check` reject a profile when any of these is true:
+The profile carries two decode-fit errors as fractions: `decode_fit_mape` is the mean absolute percentage error over the samples, and `decode_cv_mape` is the mean absolute percentage error when each sample is predicted from a fit of the others. For example, `0.05` is 5%. `narwhal-profile` and `narwhal-check` reject a profile when any of these is true:
 
 - `decode_fit_mape` is above `profiles.max_decode_fit_mape`.
 - `decode_cv_mape` is above `profiles.max_decode_cv_mape`.

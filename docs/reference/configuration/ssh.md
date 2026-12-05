@@ -72,7 +72,7 @@ The hosts in `spec.ssh.hosts` that run the shared services of the fleet.
 | `ssh.loadBalancer.host` | | DNS label, at most 63 characters | The name of the host in `spec.ssh.hosts`. |
 | `ssh.loadBalancer.url` | | `http://HOST:PORT`, at most 256 characters | http://HOST:PORT HAProxy binds, the origin clients use. Required. |
 | `ssh.loadBalancer.tls` | | Object | A TLS listener of HAProxy, beside the HTTP one. |
-| `ssh.loadBalancer.tls.url` | | `https://HOST:PORT`, at most 256 characters | https://HOST:PORT clients use, whose host the certificate names. HAProxy binds there unless bind is set. Required. |
+| `ssh.loadBalancer.tls.url` | | `https://HOST:PORT`, at most 256 characters | Public HTTPS URL clients use. Its hostname must match the certificate. HAProxy binds to this address unless bind is set. Required. |
 | `ssh.loadBalancer.tls.bind` | | `HOST:PORT`, at most 262 characters | HOST:PORT HAProxy binds with TLS, such as 0.0.0.0:8443, when it differs from the host and port of url. url then only names the certificate's host and the origin clients use. |
 | `ssh.loadBalancer.tls.certificate` | | Path, 1 to 4096 characters | The PEM file on the load balancer's host with the certificate, its chain and the private key. The SSH user must be able to read it. Required. |
 | `ssh.lease` | | Object | How the router pair elects its primary: through narwhal-witness, which grants the lease. |

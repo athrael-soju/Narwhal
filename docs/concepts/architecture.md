@@ -34,7 +34,7 @@ Narwhal changes the role of a running engine. The model weights stay loaded, new
 | Router | `narwhal-serve` | Serves the completion routes for one model, places each request on a prefill engine and a decode engine, and runs role control and engine monitoring. |
 | Engine | A vLLM, SGLang, TensorRT-LLM or llama.cpp server | Runs prefill or decode for the requests that the router sends to it. |
 | Attestation sidecar | `narwhal-attest` | Runs beside one engine. It reports the engine's process and launch settings, and the prompt prefixes that the engine caches. |
-| Standby router | `narwhal-serve` | Shadows the state of the active router, and takes over the fleet after the active router stops controlling it and the standby claims the lease. |
+| Standby router | `narwhal-serve` | Follows the active router's state. It takes control of the fleet after the active router loses control and the standby acquires the lease. |
 | Witness | `narwhal-witness` | Stores the router lease for a router pair that uses a witness. |
 
 A fleet with one router needs only the router and the engines. A router pair also needs a lease and a load balancer that sends clients to the router whose `/ready` route returns HTTP 200. See [Router lease and failover](router-failover.md). On Kubernetes, the chart's controller creates and replaces these processes. See [Kubernetes controller](kubernetes-controller.md).
@@ -54,7 +54,7 @@ A request to `POST /v1/completions` or `POST /v1/chat/completions` passes throug
 7. **Decode placement.** The scheduler picks the decode engine. It avoids the engine that ran the prefill when another decode engine is available.
 8. **Decode leg.** The engine client sends the original prompt to the decode engine with the handoff parameters and `stream` set to true. The decode engine takes the KV cache from the prefill engine and generates the output. See [KV handoff](kv-handoff.md).
 9. **Relay.** The router relays the events of the decode stream to a streaming client as they arrive. For a request without `stream`, it collects the events and returns one JSON body.
-10. **Outcome.** The router releases the request from both engines, counts the outcome, and writes one row to the journal with the engines, the timings and the attempts.
+10. **Outcome.** The router releases the request from both engines, counts the outcome, and queues a journal row with the engines, timings and attempts for the background writer.
 
 With a concurrent connector, the router places the decode engine before the prefill leg starts, and both legs run at the same time.
 

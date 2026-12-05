@@ -11,7 +11,7 @@ description: "Fields of spec.serving: admission, limits, queue, retries and time
 
 | NarwhalFleet field | Router fleet file key | Default | Values | Meaning |
 | --- | --- | --- | --- | --- |
-| `serving.admission` | `serving.admission` | `"predictive"` | `predictive` or `open` | `predictive` refuses a request that fails the projected TTFT or decode checks; `open` admits every one. |
+| `serving.admission` | `serving.admission` | `"predictive"` | `predictive` or `open` | `predictive` refuses a request that fails the projected TTFT or decode checks; `open` skips those `predictive` refusals, while in-flight and queue limits still apply. |
 | `serving.admissionMargin` | `serving.admission_margin` | `0.0` | 0 or greater | Fraction of the TTFT target added to the admission budget. |
 | `serving.maxConnections` | `serving.max_connections` | `768` | 1 or greater | Requests in flight at once, the in-flight limit. |
 | `serving.prefillOnDecode` | `serving.prefill_on_decode` | `false` | `true` or `false` | Let a prefill leg run on a decode engine inside its profiled envelope. |

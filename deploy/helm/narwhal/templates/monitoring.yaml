@@ -1,4 +1,4 @@
-{{- /* The bundled Prometheus and Grafana. cluster-monitoring.yaml renders the objects that a cluster's own Prometheus Operator and Grafana read instead. */ -}}
+{{- /* This template deploys the bundled Prometheus and Grafana. cluster-monitoring.yaml renders resources for an existing Prometheus Operator and Grafana. */ -}}
 {{- with .Values.monitoring }}
 {{- if .enabled }}
 {{- $root := $ }}

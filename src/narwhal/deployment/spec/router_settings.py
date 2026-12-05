@@ -177,7 +177,7 @@ SETTINGS: tuple[Setting, ...] = (
         "enum",
         "predictive",
         "predictive refuses a request that fails the projected TTFT or decode checks; open "
-        "admits every one",
+        "skips those predictive refusals, while in-flight and queue limits still apply",
         "predictive",
         "open",
     ),
@@ -283,13 +283,13 @@ SETTINGS: tuple[Setting, ...] = (
         "profiles.max_decode_fit_mape",
         "decimal",
         "0.05",
-        "Maximum mean absolute percentage error permitted for a decode fit",
+        "Maximum decode-fit mean absolute percentage error (MAPE), expressed as a fraction",
     ),
     _s(
         "profiles.max_decode_cv_mape",
         "decimal",
         "0.13",
-        "Maximum cross-validated mean absolute percentage error permitted for a decode fit",
+        "Maximum cross-validated decode-fit MAPE, expressed as a fraction",
     ),
 )
 
