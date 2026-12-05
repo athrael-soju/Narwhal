@@ -50,7 +50,7 @@ help:
 	  '  docs-build   Build documentation in strict mode' \
 	  '  chart-tools  Install the pinned helm and kubeconform into local/bin' \
 	  '  chart-check  Lint, render and validate the Helm chart' \
-	  '  envtest      Install the pinned kube-apiserver and etcd that the API server tests run' \
+	  '  envtest      Install the pinned kube-apiserver and etcd for the API server tests' \
 	  '  chart-e2e    Run the chart and the fleet controller on kind, and fail over its routers' \
 	  '  local-e2e    Run a fleet with narwhal deploy --target local on CPUs and send it a request' \
 	  '  release-tools    Install the pinned helm, cosign and syft into local/bin' \
@@ -116,7 +116,7 @@ versions:
 boundary:
 	$(PYTHON) tools/maintenance/check_boundary.py
 
-# The `checks` job of `.github/workflows/ci.yml` runs this target and no other.
+# The `checks` job of `.github/workflows/ci.yml` runs `make envtest`, then this target.
 check: REQUIRE_TOOLS = helm
 check: publication versions boundary lint format types chart-check unit links docs-lint docs-build
 

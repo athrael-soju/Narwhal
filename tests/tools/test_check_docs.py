@@ -44,7 +44,11 @@ def test_a_page_of_each_type_within_its_limit_passes(run):
 
 @pytest.mark.parametrize(
     ("kind", "message"),
-    [(None, "declares no type"), ("tutorial", "declares type 'tutorial'"), ("", "type ''")],
+    [
+        (None, "missing page type"),
+        ("tutorial", "invalid page type 'tutorial'"),
+        ("", "invalid page type ''"),
+    ],
 )
 def test_a_hand_written_page_without_a_known_type_fails(run, kind, message):
     errors = run(a=page("Text.", kind))
@@ -59,7 +63,7 @@ def test_a_page_over_its_type_limit_fails(run, monkeypatch):
 
     errors = run(a=page("One two three four five six."))
 
-    assert errors == ["docs/a.md: 7 words, over the 5-word limit of a guide page"]
+    assert errors == ["docs/a.md: 7 words exceeds the 5-word limit for guide pages"]
 
 
 def test_a_generated_page_has_no_type_or_limit(run, monkeypatch):
@@ -73,7 +77,7 @@ def test_a_generated_page_that_declares_a_type_fails(pages, tmp_path):
 
     errors = type_errors(pages(a=text), tmp_path)
 
-    assert errors == ["docs/a.md: generated page declares type 'reference'"]
+    assert errors == ["docs/a.md: generated pages must not declare a page type"]
 
 
 def test_words_skip_front_matter_and_fenced_code(pages):
@@ -120,6 +124,60 @@ def test_a_sentence_may_repeat_on_its_own_page_and_on_generated_pages(pages, tmp
     files = pages(a=page(SENTENCE + "\n\n" + SENTENCE), b=GENERATED + SENTENCE + "\n")
 
     assert duplicates(files, tmp_path) == []
+
+
+@pytest.mark.parametrize("kind", ["warning", "danger"])
+def test_a_warning_may_repeat_on_two_pages(pages, tmp_path, kind):
+    warning = f"!!! {kind}\n\n    {SENTENCE}\n\n{SENTENCE.replace('lowest', 'highest')}"
+
+    errors = duplicates(pages(a=page(warning), b=page(warning)), tmp_path)
+
+    assert len(errors) == 1
+    assert "highest prefill price" in errors[0]
+
+
+@pytest.mark.parametrize(
+    "other",
+    [
+        "````text\n```\n" + SENTENCE + "\n```\n````",
+        "| Rule |\n| --- |\n| " + SENTENCE.replace("engine", "engine \\| pool") + " |",
+    ],
+    ids=["nested fence", "escaped pipe"],
+)
+def test_nested_fences_and_cells_with_escaped_pipes_do_not_match(pages, tmp_path, other):
+    assert duplicates(pages(a=page(SENTENCE), b=page(other)), tmp_path) == []
+
+
+def test_a_sentence_with_a_wrapped_link_on_two_pages_fails(pages, tmp_path):
+    other = SENTENCE.replace("prefill price", "[prefill\nprice](placement.md)")
+
+    errors = duplicates(pages(a=page(SENTENCE), b=page(other)), tmp_path)
+
+    assert len(errors) == 1
+
+
+@pytest.mark.parametrize(
+    ("text", "error"),
+    [
+        ("The engine starts and no\nlonger runs.", "docs/a.md:8: historical wording 'no longer'"),
+        ("First line.\nDrain it in order\nto restart it.", "docs/a.md:9: filler 'in order to'"),
+        ("Merged in pull\nrequest #7.", "docs/a.md:8: issue or pull request number 'pull request"),
+    ],
+    ids=["history", "filler", "reference"],
+)
+def test_a_phrase_that_wraps_onto_the_next_line_fails(pages, tmp_path, text, error):
+    errors = wording(pages(a=page(text)), tmp_path)
+
+    assert any(found.startswith(error) for found in errors), errors
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["The engine stops when it is no\n\nlonger needed.", "- The stage has no\n- longer runs."],
+    ids=["paragraphs", "list items"],
+)
+def test_a_phrase_split_between_blocks_passes(pages, tmp_path, text):
+    assert wording(pages(a=page(text)), tmp_path) == []
 
 
 @pytest.mark.parametrize(
@@ -191,7 +249,7 @@ def test_main_reports_each_violation_and_exits_1(tree, monkeypatch, capsys, argv
 
     assert check_docs.main() == 1
     out, err = capsys.readouterr()
-    assert "docs/a.md: declares no type" in out
+    assert "docs/a.md: missing page type" in out
     assert "docs/a.md:7: historical wording 'no longer'" in out
     assert "2 documentation rule violation(s)" in err
 
