@@ -279,6 +279,7 @@ def backend_tables(found: Sequence[EngineBackend]) -> list[str]:
             backend.label,
             _code(backend.default_connector),
             str(backend.context_shortfall),
+            str(backend.decode_repeats) if backend.decode_repeats is not None else "",
             _code(backend.tested_image) if backend.tested_image else "",
             "<br>".join(_code(f"{name}={value}") for name, value in backend.launch_defaults),
         ]
@@ -302,11 +303,12 @@ def backend_tables(found: Sequence[EngineBackend]) -> list[str]:
                 "Engine",
                 "Default connector",
                 "Context shortfall",
+                "Decode repeats",
                 "Tested image",
                 "Launch defaults",
             ],
             release,
-            {3},
+            {3, 4},
         ),
         text.BACKEND_RELEASE,
     ]

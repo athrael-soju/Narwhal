@@ -6,6 +6,7 @@ All notable changes to Narwhal are documented in this file. Releases after 0.52.
 
 ### Changed
 
+- The `profile` stage measures each decode point once on SGLang instead of three times. `spec.profiling.decodeRepeats` sets the count for any backend, and other backends keep `narwhal-profile`'s 3 when it is unset.
 - `calibrate` takes 10 samples per group by default instead of 100, and a complete calibration needs at least 10. `spec.calibration.samples`, `NARWHAL_CALIBRATION_SAMPLES` and `narwhal-check --samples` accept 10 to 100000. In 18 live calibrations, the first 10 samples of each group gave the same first-token deadline within 0.04 s, because the 0.5 s pad dominates it. A fleet file that sets `samples` keeps its value. A calibration base taken with another sample count is measured again.
 
 ## [0.54.0] - 2026-12-05

@@ -161,7 +161,13 @@ FIELDS: tuple[tuple[str, str], ...] = (
         (name, f"spec.profiling.{key}")
         for name, key in zip(
             PROFILE,
-            ("prefillLens", "decodeInputLens", "decodeConcurrency", "warmupRequests"),
+            (
+                "prefillLens",
+                "decodeInputLens",
+                "decodeConcurrency",
+                "warmupRequests",
+                "decodeRepeats",
+            ),
             strict=True,
         )
     ),
@@ -635,7 +641,7 @@ def ssh_env(
     profiling = _block(spec, "profiling")
     for name, key in zip(
         PROFILE,
-        ("prefillLens", "decodeInputLens", "decodeConcurrency", "warmupRequests"),
+        ("prefillLens", "decodeInputLens", "decodeConcurrency", "warmupRequests", "decodeRepeats"),
         strict=True,
     ):
         _put(env, name, profiling, key)
