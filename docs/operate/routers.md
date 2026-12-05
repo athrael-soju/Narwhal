@@ -25,7 +25,7 @@ For the lease and the takeover mechanism, see [Router lease and failover](../con
 
 In a router pair, the standby initiates takeover automatically. No operator command is required.
 
-The standby reads `/ready` and the state handoff of the lease holder every 0.25 seconds and reports `shadowing` on its own `/ready`. The standby attempts to claim the lease after four consecutive failed probes. The standby requires a state handoff no more than 30 seconds old, and the claim succeeds once the lease of the former holder has expired or was released. The `narwhal-serve` options `--standby-probe-interval`, `--standby-takeover-after` and `--standby-max-handoff-age` change these three values. After claiming the lease, the standby restores engine roles, ejections, lifecycle state and counters from the handoff, checks the process of each engine and starts serving. Its log has a line that starts with `TAKEOVER: claimed epoch`.
+The standby polls `/ready` and the lease holder's state handoff every 0.25 seconds. It reports `shadowing` on its own `/ready` and attempts to claim the lease after four consecutive failed probes. The handoff must be no more than 30 seconds old. The standby can claim the lease after the former holder releases it or its lease expires. The `narwhal-serve` options `--standby-probe-interval`, `--standby-takeover-after` and `--standby-max-handoff-age` set these intervals and limits. After claiming the lease, the standby restores engine roles, ejections, lifecycle state and counters from the handoff, checks each engine's process and starts serving. The log marks takeover with `TAKEOVER: claimed epoch`.
 
 ### Confirm the new lease holder
 
@@ -47,7 +47,7 @@ narwhal deploy run
 
 `run` starts a router whose container is gone. In a pair, the `router-start` stage reads the lease first. While the other router holds the lease, the stage prints `router-start: the lease is held by <holder>`, and the started router shadows that holder.
 
-Run `narwhal fleet status` again. Once one router holds the lease and the other reports `shadowing`, the router lines read `holds the lease, ready` and `not ready (shadowing)`, and `status` stops reporting `no router stands by to take over`.
+Run `narwhal fleet status` again. After one router holds the lease and the other reports `shadowing`, the status output shows `holds the lease, ready` for one router and `not ready (shadowing)` for the other. It omits `no router stands by to take over`.
 
 ## Restart a router
 
@@ -55,7 +55,7 @@ A router that stops on a signal fails its readiness, stops listening, saves its 
 
 On SSH hosts, stop the container of the router on its host with `docker stop`, then run `narwhal deploy run`. A router that Docker restarted automatically needs no command. `narwhal deploy status` shows it as `restarted and checked`.
 
-Check the result with `narwhal fleet status`. One router line reads `holds the lease, ready`. In a pair, the other reads `not ready (shadowing)`, and `status` exits with 0 when every engine also matches the fleet file.
+Check the result with `narwhal fleet status`. In a pair, the output shows `holds the lease, ready` for one router and `not ready (shadowing)` for the other. The command exits with 0 when every engine also matches the fleet file.
 
 ## Resume a single router from its saved state
 

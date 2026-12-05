@@ -45,7 +45,7 @@ Restart, upgrade and collect:
 | Restart engines, start a stopped router, upgrade | `narwhal deploy run` | The run directory of `narwhal deploy run` |
 | Collect a diagnostic bundle | `narwhal diagnostics collect` | A router that the workstation reaches |
 
-`narwhal fleet drain` and `narwhal fleet readmit` name engines one at a time. The router takes one engine out of service at a time, so a `drain` of several engines stops at the second one.
+Drain and readmit engines separately. The router refuses a drain while another engine is out of service; see [Draining and readmitting engines](drain.md).
 
 On Kubernetes, the workstation needs write access to the NarwhalFleet, as in [Helm chart installation](../deploy/helm-chart.md#grant-write-access-to-the-fleet). `narwhal fleet watch` and `drain --wait` work on SSH hosts only.
 

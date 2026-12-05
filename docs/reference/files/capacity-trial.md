@@ -74,7 +74,7 @@ For the rate `2`, the stage:
     --rate 2 --requests 200 --ttft 2 --tpot 0.05 --attainment 0.95 --max-inflight 64 --max-lag 0.05 --out <attempt directory>/rate-2
     ```
 
-2. Reads `rate-2/summary.json`, written by the client. Its inputs come back as `offered` 200, `offered_rate_rps` 2, `offer_window_s` 100 and `required_attainment` 0.95. In this run, all 200 requests were within the limits, for an `attainment` of 1.
+2. Reads the client's `rate-2/summary.json`. The file reports `offered` 200, `offered_rate_rps` 2, `offer_window_s` 100 and `required_attainment` 0.95. In this run, all 200 requests met the limits, so `attainment` is 1.
 3. Adds `journal-rows.json`, `samples.json` and `reconcile.json` to `rate-2/`.
 4. Records the rate as a row of `rates` in `trial-result.json`: `rate_rps` 2, the summary fields, `passed`, `control` and `reconciled`.
 

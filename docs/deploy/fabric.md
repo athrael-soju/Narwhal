@@ -95,4 +95,4 @@ When a sample is below a budget, `fabric` stops at that edge, prints `measured <
 narwhal deploy fabric --groups runs/groups/cache-groups.json --out runs/fabric-2 --retained runs/fabric
 ```
 
-The line of a reused sample reads `retained sample` in place of `measured`. `fabric` refuses a `--retained` directory without a `fabric.json`.
+A reused sample is labeled `retained sample` instead of `measured`. `fabric` refuses a `--retained` directory without a `fabric.json`.

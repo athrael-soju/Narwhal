@@ -114,13 +114,13 @@ For the limit and the queue, see [Admission and retries](../concepts/admission.m
 
 ## Read the Deployment row
 
-The row reads the deployment status that the routers export, from the router with the newest status.
+The panel shows deployment status from the router with the newest report.
 
-- **Stages not passed**: The number of stage instances of the last deployment run that did not pass. The panel shows N/A while no router exports a status.
-- **Stage table**: Each of those stage instances with its state. The table reads `No stage reported as not passed` when every stage passed.
-- **Deployment age**: The time since the last run that passed every stage, since the last passed preflight and since the profiles and the calibration were measured. A run that reused profiles or a calibration keeps the time of the run that measured them.
+- **Stages not passed**: Number of stage instances in the last deployment run that did not pass. The panel shows N/A when no router has reported status.
+- **Stage table**: Lists each stage instance that did not pass and its state. When all stages passed, it displays `No stage reported as not passed`.
+- **Deployment age**: Shows three ages: since a run passed every stage, since preflight last passed, and since profiles and calibration were last measured. Reusing profiles or calibration preserves their measurement time.
 - **Reused evidence**: Each stage instance whose evidence the last run copied from an earlier run, with the ID of that run, or `No reused evidence`.
-- **Fabric edges**: The measured bandwidth of each directed edge against the budget that the KV handoffs of its sources need. Fabric qualification measures edges only between engines on different hosts, so a fleet with its engines on one host reads `No measured edge`.
+- **Fabric edges**: Compares measured bandwidth for each directed edge with the budget required by handoffs from its source engines. Fabric qualification measures edges only between different hosts. If all engines share one host, the panel displays `No measured edge`.
 - **Engine attestation**: The attested binding digest of each engine. A changed digest means that the engine was attested again.
 - **Supervisor restarts**: The restarts of each router and sidecar by Docker's restart policy and, on Kubernetes, the kubelet's restarts of each engine pod container.
 

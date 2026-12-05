@@ -24,7 +24,7 @@ A request passes these checks in order. Each one can end the request with the re
 
 Waiting and retrying are separate, and each has its own limit:
 
-- **Waiting** happens before an attempt runs. When `serving.queue_capacity` is above zero, a request waits for an admission seat in the [admission queue](#admission-queue) and then for a prefill seat. The two waits share one budget of `serving.queue_timeout_s`. A request that waits is not a failed attempt, and the wait spends no retry credit.
+- **Waiting** happens before an attempt runs. When `serving.queue_capacity` is above zero, a request waits for an admission seat in the [admission queue](#admission-queue) and then for a prefill seat. The two waits share one budget of `serving.queue_timeout_s`. Waiting does not count as a failed attempt or consume a retry credit.
 - **Retrying** happens after an attempt that the router sent to an engine has failed. The [retry conditions](#retries) and the shared [retry budget](#retry-budget) decide whether another attempt runs.
 
 A rejection or a refusal from the checks above is final for the router. No attempt was dispatched, so the router does not retry, and the client decides whether to send the request again.
@@ -50,7 +50,7 @@ The queue grants seats in arrival order. A request leaves the queue without a se
 - The queue already has `serving.queue_capacity` requests when the request arrives. The router rejects the request.
 - The request has waited `serving.queue_timeout_s`. The router returns HTTP 504 with `queue_expired`. The same budget covers the wait for a prefill seat.
 - The request reaches its deadline.
-- In `predictive` mode, the request fails the admission checks at its current price. The router refuses it.
+- In `predictive` mode, the router refuses a request that fails the admission check when the scheduler selects a prefill engine.
 
 ## Predictive admission
 

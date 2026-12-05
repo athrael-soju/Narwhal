@@ -60,7 +60,7 @@ To reach Grafana, send alerts to an Alertmanager, or run the stack for a local f
 
 ## Live view
 
-`narwhal dev watch` for a local fleet and `narwhal fleet watch` for a fleet on SSH hosts draw the same terminal view. Each reads `/narwhal/state` and `/metrics` from the router that controls the fleet and redraws every second. The view shows the role, the router's requests and the health state of each engine, the time to first token and the time per output token over the last 30 seconds, the throughput, the role switches and the last decision of the role controller. It needs no Prometheus and keeps nothing after it exits. `narwhal fleet watch` does not reach the routers of a Kubernetes fleet.
+`narwhal dev watch` shows a local fleet, and `narwhal fleet watch` shows a fleet on SSH hosts. Both commands fetch `/narwhal/state` and `/metrics` from the router that controls the fleet and redraw the terminal view every second. The view shows engine roles and health, request counts, TTFT and TPOT over the last 30 seconds, throughput, role switches and the role controller's last decision. It needs no Prometheus and saves no data after exit. `narwhal fleet watch` does not reach Kubernetes routers.
 
 ## Monitoring stack
 
