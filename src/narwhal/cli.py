@@ -18,6 +18,7 @@ from uvicorn.config import STARTUP_FAILURE
 
 from .cli_support import add_version_argument, failure
 from .config import FleetConfig
+from .observability.log_writer import defer_handlers
 from .runtime.control_token import read_token
 from .runtime.lease import (
     DEFAULT_SAFETY_MARGIN_S,
@@ -313,6 +314,9 @@ def _lease_options(ap: argparse.ArgumentParser, args: argparse.Namespace) -> Lea
     return options
 
 
+LOGGERS = ("", "uvicorn", "uvicorn.error", "uvicorn.access")
+
+
 def _run(app: FastAPI, cfg: FleetConfig, args: argparse.Namespace) -> int:
     """Serve the app until the router stops and return its exit status."""
     config = uvicorn.Config(
@@ -326,16 +330,22 @@ def _run(app: FastAPI, cfg: FleetConfig, args: argparse.Namespace) -> int:
     )
     server = YieldingServer(config, drain_s=args.shutdown_drain)
     app.state.stop_server = functools.partial(setattr, server, "should_exit", True)
+    # uvicorn.Config set up its loggers above. A write to a full pipe or a busy disk would
+    # otherwise stall the event loop, and the saturation check would refuse requests.
+    logs = defer_handlers(logging.getLogger(name) for name in LOGGERS)
     try:
         server.run()
     except SystemExit as exc:
         if exc.code != STARTUP_FAILURE:
             raise
+        logs.stop()
         print(
             "narwhal-serve: start router: a startup check failed; the log above names it",
             file=sys.stderr,
         )
         return STARTUP_FAILED_EXIT
+    finally:
+        logs.stop()
     status = getattr(getattr(app.state, "router", None), "exit_status", 0)
     return status if isinstance(status, int) else 0
 
