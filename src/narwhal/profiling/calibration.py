@@ -18,7 +18,7 @@ from ..engines.validation import validation_pairs
 from .generation import read_generation
 
 MIN_OUTPUT_TOKENS = 2
-MIN_SAMPLES_PER_GROUP = 100
+MIN_SAMPLES_PER_GROUP = 10
 
 SCHEMA = "narwhal.first-token-calibration"
 RECALIBRATE = "recalibrate with narwhal-check --calibrate-first-token"

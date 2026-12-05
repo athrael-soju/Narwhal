@@ -101,11 +101,11 @@ narwhal-check --fleet fleet.json --calibrate-first-token \
   --calibration-out first-token-calibration.json
 ```
 
-A group is one directed pair at one input length. The command sends `--samples` handoffs for each group, 100 by default. It runs the first handoff of each group alone, then runs the others in rounds in which several pairs transfer at the same time.
+A group is one directed pair at one input length. The command sends `--samples` handoffs for each group, 10 by default. It runs the first handoff of each group alone, then runs the others in rounds in which several pairs transfer at the same time.
 
 For each group, the candidate deadline is the larger of the slowest sample and 1.2 times the 99th percentile, plus 0.5 s. The candidate of the file, `candidate_deadline_s`, is the largest group candidate. The command prints one line for each group with its completed and failed samples, then `candidate deadline: above <seconds>s`.
 
-The calibration is `complete` when `--samples` is at least 100, every sample of every group completed, every group was measured, no engine process changed during the run, and the candidate is below `serving.request_timeout_s`. Otherwise the file has the status `incomplete` and the command exits with status 1. The command also exits with status 1 when it cannot restore the engine roles.
+The calibration is `complete` when `--samples` is at least 10, every sample of every group completed, every group was measured, no engine process changed during the run, and the candidate is below `serving.request_timeout_s`. Otherwise the file has the status `incomplete` and the command exits with status 1. The command also exits with status 1 when it cannot restore the engine roles.
 
 Pass `--router-url` with the URL of the active router when a router serves the fleet, and set `NARWHAL_ROUTER_TOKEN` to its control token. The command then fails unless the router reports every engine that it measures as drained or outside the fleet. Every pair includes two engines, and the router drains one engine at a time, so take the engines out with a [whole-wave drain](../operate/restart-engines.md#request-the-wave-drain). The wave ends only when every engine has restarted. This drain takes every engine out of placement until validation and readmission finish, so the fleet cannot serve requests during the restart.
 

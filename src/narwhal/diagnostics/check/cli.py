@@ -16,6 +16,7 @@ from ...cli_support import add_tool_metrics_argument, add_version_argument, tool
 from ...config import FleetConfig
 from ...contracts import manifest
 from ...observability.tools import ToolActivity, serve_tool_metrics
+from ...profiling.calibration import MIN_SAMPLES_PER_GROUP
 from ...profiling.probe.calibrate import calibrate
 from ...profiling.probe.drain import router_headers
 from .evidence import verify_directed_kv_evidence
@@ -64,9 +65,9 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument(
         "--samples",
         type=int,
-        default=100,
+        default=MIN_SAMPLES_PER_GROUP,
         help="KV handoffs measured per pair and input token count. A complete calibration "
-        "requires at least 100 "
+        f"requires at least {MIN_SAMPLES_PER_GROUP} "
         "(default: %(default)s)",
     )
     ap.add_argument(
@@ -176,7 +177,7 @@ def _main(argv: list[str]) -> int:
         or args.pairs_with is not None
         or args.router_url is not None
         or args.observation_timeout_s is not None
-        or args.samples != 100
+        or args.samples != MIN_SAMPLES_PER_GROUP
     ):
         ap.error("calibration options require --calibrate-first-token")
     if args.evidence_out is not None and (args.ring or args.no_kv):

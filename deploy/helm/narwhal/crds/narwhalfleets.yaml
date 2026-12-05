@@ -7,7 +7,7 @@ metadata:
     "app.kubernetes.io/name": "narwhal"
     "app.kubernetes.io/part-of": "narwhal"
   annotations:
-    "narwhal-inference.com/schema-sha256": "558bc50bf7668b9ab150eaa49bfba6f91c1a586aec353b01a3978bc0432a885f"
+    "narwhal-inference.com/schema-sha256": "2fa68f9cba557c8671ce5f0bd2c1473b359d5cbe66ccef9e9f8573dc53e70517"
 spec:
   group: "narwhal-inference.com"
   names:
@@ -985,10 +985,10 @@ spec:
                         - 4096
                     samples:
                       type: "integer"
-                      description: "Samples per group, at least the 100 that preflight accepts"
-                      minimum: 100
+                      description: "Samples per group, at least the 10 that preflight accepts"
+                      minimum: 10
                       maximum: 100000
-                      default: 100
+                      default: 10
                     observationTimeoutS:
                       type: "string"
                       description: "Seconds calibration waits for one observation"

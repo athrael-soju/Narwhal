@@ -21,7 +21,7 @@ import narwhal
 from narwhal.files import write_private
 
 from ...backends import DEFAULT_BACKEND
-from ...profiling.calibration import MIN_OUTPUT_TOKENS
+from ...profiling.calibration import MIN_OUTPUT_TOKENS, MIN_SAMPLES_PER_GROUP
 from ...profiling.probe.sweep import DECODE_INPUT_LENS, PREFILL_LENS
 from .. import model_fetch, remote
 from ..launch_engine import checkpoint
@@ -987,7 +987,11 @@ def _run_settings(tree: _Tree, derived: Derivation) -> None:
         f"longest input that leaves {MIN_OUTPUT_TOKENS} output tokens within the live "
         f"context, {live}",
     )
-    tree.put(("calibration", "samples"), 100, STARTING + ", the fewest preflight accepts")
+    tree.put(
+        ("calibration", "samples"),
+        MIN_SAMPLES_PER_GROUP,
+        STARTING + ", the fewest preflight accepts",
+    )
     tree.put(("calibration", "observationTimeoutS"), "20", STARTING)
     for key, value in (
         ("promptTokens", 1024),

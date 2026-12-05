@@ -116,7 +116,7 @@ CALIBRATION = object_field(
             default=(256, 1024, 4096),
         ),
         "samples": integer_field(
-            "Samples per group, at least the 100 that preflight accepts",
+            f"Samples per group, at least the {MIN_SAMPLES_PER_GROUP} that preflight accepts",
             MIN_SAMPLES_PER_GROUP,
             100_000,
             default=MIN_SAMPLES_PER_GROUP,
