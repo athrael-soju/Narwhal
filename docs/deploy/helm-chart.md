@@ -136,7 +136,7 @@ Until the CustomResourceDefinition matches the schema of the controller, the fle
 
 ## Uninstall the chart
 
-`helm uninstall` keeps the state claim, the router Lease `narwhal-router`, and the admission policy `<namespace>-narwhal` with its binding.
+`helm uninstall` keeps the state claim, the router Lease `narwhal-router`, the controller's Lease `controller.narwhal-inference.com`, and the admission policy `<namespace>-narwhal` with its binding.
 
 !!! warning
 
