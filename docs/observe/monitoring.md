@@ -41,7 +41,7 @@ With the tunnel open, list the scrape targets of Prometheus:
 curl -fsS http://127.0.0.1:9090/api/v1/targets
 ```
 
-Each entry of `activeTargets` has its scrape job in `scrapePool` and its state in `health`. The jobs are `narwhal-router`, `engines` and `sidecars`, with `narwhal-witness` for a router pair. `health` is `up` after a successful scrape, and a failed scrape records its error in `lastError`.
+Each entry of `activeTargets` gives its scrape job in `scrapePool` and its scrape status in `health`. The jobs are `narwhal-router`, `engines` and `sidecars`, with `narwhal-witness` for a router pair. `health` is `up` after a successful scrape, and a failed scrape records its error in `lastError`.
 
 ### Send alerts to an Alertmanager
 

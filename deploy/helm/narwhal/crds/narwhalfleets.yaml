@@ -7,7 +7,7 @@ metadata:
     "app.kubernetes.io/name": "narwhal"
     "app.kubernetes.io/part-of": "narwhal"
   annotations:
-    "narwhal-inference.com/schema-sha256": "571d18e99f3f35e3d8913db6b6d130826ff3a29c4fa583d51167f6d38fdbff00"
+    "narwhal-inference.com/schema-sha256": "56602b63bfb451f8e8057f9baf14ade1a4348891eba7267a92965e6a4fd41e37"
 spec:
   group: "narwhal-inference.com"
   names:
@@ -956,12 +956,12 @@ spec:
                   properties:
                     maxDecodeFitMape:
                       type: "string"
-                      description: "Largest mean absolute percentage error of a decode fit that a profile may have. Default \"0.05\""
+                      description: "Maximum mean absolute percentage error permitted for a decode fit. Default \"0.05\""
                       maxLength: 16
                       pattern: "^(0|[1-9][0-9]{0,6})(\\.[0-9]{1,6})?$"
                     maxDecodeCvMape:
                       type: "string"
-                      description: "Largest cross-validated mean absolute percentage error of a decode fit. Default \"0.13\""
+                      description: "Maximum cross-validated mean absolute percentage error permitted for a decode fit. Default \"0.13\""
                       maxLength: 16
                       pattern: "^(0|[1-9][0-9]{0,6})(\\.[0-9]{1,6})?$"
                 calibration:

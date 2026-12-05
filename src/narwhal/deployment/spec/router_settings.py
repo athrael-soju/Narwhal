@@ -283,13 +283,13 @@ SETTINGS: tuple[Setting, ...] = (
         "profiles.max_decode_fit_mape",
         "decimal",
         "0.05",
-        "Largest mean absolute percentage error of a decode fit that a profile may have",
+        "Maximum mean absolute percentage error permitted for a decode fit",
     ),
     _s(
         "profiles.max_decode_cv_mape",
         "decimal",
         "0.13",
-        "Largest cross-validated mean absolute percentage error of a decode fit",
+        "Maximum cross-validated mean absolute percentage error permitted for a decode fit",
     ),
 )
 

@@ -9,6 +9,11 @@ The duplicate check compares normalized sentences of at least ``MIN_WORDS`` word
 hand-written pages: paragraphs, list items, admonitions and table cells. It skips fenced code,
 whose commands a guide repeats on purpose, headings, and a sentence that only points to another
 page ("For the fields, see ..."), since that link is how a page refers to the statement's owner.
+It also skips ``warning`` and ``danger`` admonitions, because each procedure that needs a safety
+warning states it in full.
+
+The wording checks join the consecutive lines of a paragraph, so a phrase that wraps onto the next
+line is still found, and report the line on which the phrase starts.
 """
 
 from __future__ import annotations
@@ -22,9 +27,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 DESCRIPTION = (
-    "Check that each hand-written documentation page declares a type within its word limit, and "
-    "that no page repeats a statement of another, narrates history or uses filler. Print each "
-    "violation and exit 1 when there is one."
+    "Check the page types, word limits, duplicate sentences and wording rules of the "
+    "documentation pages. Print each violation and exit with status 1 when any is found."
 )
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -39,6 +43,7 @@ FENCE = re.compile(r"^\s*(`{3,}|~{3,})")
 HEADING = re.compile(r"^ {0,3}#{1,6}\s+(.+?)(?:\s+#+)?\s*$")
 LIST_ITEM = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+")
 ADMONITION = re.compile(r"^\s*(?:!!!|\?\?\?\+?)\s+\w+(?:\s+\"[^\"]*\")?\s*$")
+WARNING = re.compile(r"^(\s*)(?:!!!|\?\?\?\+?)\s+(?:warning|danger)\b")
 LINK = re.compile(r"!?\[([^\]]*)\]\([^)]*\)")
 CODE_SPAN = re.compile(r"(`+)(.+?)\1")
 TAG = re.compile(r"<[^>]+>")
@@ -53,7 +58,7 @@ SENTENCE_END = re.compile(r"(?<=[.!?])\s+(?=[^a-z\s])")
 # "used to" is historical only in its past-habit sense. A participle ("the key used to sign")
 # reads the same as "the router used to sign", so only the forms that cannot be a participle match.
 HISTORY = re.compile(
-    r"\b(?:previously|formerly|no longer"
+    r"\b(?:previously|formerly|no\s+longer"
     r"|(?:it|they|we|you|he|she|this|that|these|those|which|who|there)\s+used\s+to"
     r"|used\s+to\s+(?:be|have)"
     r"|did(?:\s+not|n't)\s+use\s+to)\b",
@@ -73,7 +78,7 @@ GENERIC_HEADINGS = {"outcome", "outcomes", "what changes", "outstanding work", "
 
 @dataclass(frozen=True)
 class Page:
-    """One documentation page: its path, front matter and body."""
+    """Path, front matter and body of one documentation page."""
 
     path: Path
     front: str
@@ -82,7 +87,7 @@ class Page:
 
     @property
     def generated(self) -> bool:
-        """Whether a tool under tools/maintenance writes the page."""
+        """Whether the front matter carries the comment of a generator under tools/maintenance."""
         return bool(GENERATED.search(self.front))
 
     @property
@@ -125,6 +130,34 @@ def prose_lines(body: str) -> Iterator[tuple[int, str]]:
                 fence = ""
         elif not fence:
             yield number, line
+
+
+def runs(body: str) -> Iterator[list[tuple[int, str]]]:
+    """Line numbers and text of each group of consecutive non-blank lines outside fenced code."""
+    run: list[tuple[int, str]] = []
+    for number, line in prose_lines(body):
+        if run and (not line.strip() or number != run[-1][0] + 1):
+            yield run
+            run = []
+        if line.strip():
+            run.append((number, line))
+    if run:
+        yield run
+
+
+def warning_lines(page: Page) -> set[int]:
+    """Body line numbers inside the warning and danger admonitions of a page."""
+    indent, lines = -1, set[int]()
+    for number, line in prose_lines(page.body):
+        opener = WARNING.match(line)
+        if opener:
+            indent = len(opener[1])
+        elif line.strip() and indent >= 0:
+            if len(line) - len(line.lstrip()) > indent:
+                lines.add(number)
+            else:
+                indent = -1
+    return lines
 
 
 def words(page: Page) -> int:
@@ -199,29 +232,32 @@ def type_errors(pages: list[Page], root: Path = ROOT) -> list[str]:
         kind = page.page_type
         if page.generated:
             if kind is not None:
-                errors.append(f"{name}: generated page declares type {kind!r}")
+                errors.append(f"{name}: generated pages must not declare a page type")
             continue
         if kind not in LIMITS:
             known = ", ".join(LIMITS)
-            found = "no type" if kind is None else f"type {kind!r}"
-            errors.append(f"{name}: declares {found}; set type: to one of {known}")
+            if kind is None:
+                errors.append(f"{name}: missing page type; set type: to one of {known}")
+            else:
+                errors.append(f"{name}: invalid page type {kind!r}; expected one of {known}")
             continue
         count, limit = words(page), LIMITS[kind]
         if count > limit:
-            errors.append(f"{name}: {count} words, over the {limit}-word limit of a {kind} page")
+            errors.append(f"{name}: {count} words exceeds the {limit}-word limit for {kind} pages")
     return errors
 
 
 def duplicates(pages: list[Page], root: Path = ROOT) -> list[str]:
-    """Sentences that two hand-written pages both state."""
+    """Sentences that two hand-written pages both state, outside warnings."""
     first: dict[str, tuple[Page, int]] = {}
     errors = []
     for page in pages:
         if page.generated:
             continue
         seen: set[str] = set()
+        warnings = warning_lines(page)
         for number, sentence, key in sentences(page):
-            if key in seen:
+            if key in seen or number in warnings:
                 continue
             seen.add(key)
             if key not in first:
@@ -239,16 +275,24 @@ def wording(pages: list[Page], root: Path = ROOT) -> list[str]:
     """Historical wording, issue and pull request numbers, filler and generic headings."""
     errors = []
     for page in pages:
-        for number, line in prose_lines(page.body):
-            where = location(page, number, root)
-            heading = HEADING.match(line)
-            if heading and normalize(heading[1]) in GENERIC_HEADINGS:
-                errors.append(f"{where}: generic heading {heading[1]!r}")
-            text = plain(CODE_SPAN.sub(" ", line))
-            for pattern, kind in ((HISTORY, "historical wording"), (FILLER, "filler")):
-                errors += [f"{where}: {kind} {m[0]!r}" for m in pattern.finditer(text)]
-            for match in REFERENCE.finditer(CODE_SPAN.sub(" ", line)):
-                errors.append(f"{where}: issue or pull request number {match[0]!r}")
+        for run in runs(page.body):
+            found: list[tuple[int, str]] = []
+            for number, line in run:
+                heading = HEADING.match(line)
+                if heading and normalize(heading[1]) in GENERIC_HEADINGS:
+                    found.append((number, f"generic heading {heading[1]!r}"))
+            bare = [CODE_SPAN.sub(" ", line) for _, line in run]
+            text = "\n".join(plain(line) for line in bare)
+            for pattern, kind, source in (
+                (HISTORY, "historical wording", text),
+                (FILLER, "filler", text),
+                (REFERENCE, "issue or pull request number", "\n".join(bare)),
+            ):
+                for match in pattern.finditer(source):
+                    number = run[source.count("\n", 0, match.start())][0]
+                    found.append((number, f"{kind} {' '.join(match[0].split())!r}"))
+            found.sort(key=lambda entry: entry[0])
+            errors += [f"{location(page, number, root)}: {what}" for number, what in found]
     return errors
 
 

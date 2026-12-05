@@ -82,11 +82,27 @@ The module `narwhal.deployment.load_trial` is the load client of the stage. It o
 
 ### Prepare the workload
 
-`prepare` reads the one model that the router serves, requests a seed completion and builds a token pool from it. It writes `workload.json` and `seed-response.json` to a new directory:
+`prepare` queries the model that the router serves, requests a seed completion and writes `workload.json` and `seed-response.json` to a new directory:
 
 ```bash
 python -m narwhal.deployment.load_trial prepare --base http://127.0.0.1:8000 \
   --input-tokens 4096 --output-tokens 128 --out trial/workload
+```
+
+Pass the fleet's backend with `--backend` to both `prepare` and `run`. The default is `vllm`. The backend determines the workload's token pool and how `run` counts output tokens:
+
+| Backend | Token pool | Output token count |
+| --- | --- | --- |
+| `vllm`, `sglang` | Token IDs from the seed response | The token IDs in each stream event |
+| `trtllm` | The fixed token IDs 1000 to 1999 | One token for each streamed choice |
+
+`run` fails a request whose count differs from `completion_tokens` in the usage that the server reports. The client rejects `llamacpp`, which supports neither way of counting. For the request fields of each backend, see [Capacity trial files](../reference/files/capacity-trial.md).
+
+This command prepares the workload for a TensorRT-LLM fleet:
+
+```bash
+python -m narwhal.deployment.load_trial prepare --base http://127.0.0.1:8000 \
+  --backend trtllm --input-tokens 4096 --output-tokens 128 --out trial/workload
 ```
 
 ### Offer one rate
