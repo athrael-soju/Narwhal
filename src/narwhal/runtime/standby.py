@@ -151,8 +151,8 @@ async def _renew_until_lost(router: NarwhalRouter, lease: RouterLease, interval_
             router.lease_holder = lease.holder
             continue
         if router.stopping:
-            # A stopping router released its lease to the standby, whose takeover requires the
-            # epoch it saw in the last handoff. Claiming the lease back would raise that epoch.
+            # The standby requires its claimed epoch to be one above the epoch in its last
+            # handoff. A claim here would advance the lease again and invalidate that check.
             return
         epoch = lease.epoch
         router.standby = True

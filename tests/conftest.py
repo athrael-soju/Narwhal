@@ -27,15 +27,14 @@ def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
             item.add_marker(pytest.mark.timeout(SLOW_TIMEOUT_S))
 
 
-# pytest-subprocess numbers fake pids from 1, and the code under test signals the process
-# group of a command it started, so a fake pid would name a real group such as init's. No
-# system gives a process an ID this high.
+# pytest-subprocess numbers fake pids from 1, and SSH cleanup may signal a command's process
+# group. Large fake IDs reduce collisions with real groups; tests of signal results mock killpg.
 FAKE_PIDS = 1 << 30
 
 
 @pytest.fixture
 def fp(fp: FakeProcess) -> FakeProcess:
-    """Fake subprocesses whose pids name no real process group."""
+    """Fake subprocesses with large process IDs."""
     ProcessDispatcher._pid = max(ProcessDispatcher._pid, FAKE_PIDS)
     return fp
 

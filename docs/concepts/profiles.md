@@ -68,7 +68,7 @@ An engine that shares a GPU with other engines has one profile for each role mix
 
 ## Validation
 
-The profile carries two errors of the decode fit: `decode_fit_mape`, the mean relative error over the samples, and `decode_cv_mape`, the mean error when each sample is predicted from a fit of the others. `narwhal-profile` and `narwhal-check` reject a profile when any of these is true:
+The profile carries two decode-fit errors as fractions: `decode_fit_mape` is the mean absolute percentage error over the samples, and `decode_cv_mape` is the mean absolute percentage error when each sample is predicted from a fit of the others. For example, `0.05` is 5%. `narwhal-profile` and `narwhal-check` reject a profile when any of these is true:
 
 - `decode_fit_mape` is above `profiles.max_decode_fit_mape`.
 - `decode_cv_mape` is above `profiles.max_decode_cv_mape`.

@@ -114,7 +114,7 @@ Each entry of `engines` has these fields:
 | `colocated_load` | object | Neighbour load of a shared-device measurement. |
 | `kept_prefill` | boolean | True when the prefill and cached prefill samples come from the rejected measurement before this one. |
 | `rejected_measurements` | list of strings | Rejection message of each earlier measurement of the engine in this run. Written when a decode fit was rejected. |
-| `seconds` | object | Wall-clock seconds of each phase of the sweep: `warmup`, `prefill`, `decode`, `cached_prefill`, `fits`, `prefill_share` and `role_switch` where they ran, and `engine` for the whole measurement of the engine. |
+| `seconds` | object | Elapsed seconds for each phase that ran: `warmup`, `prefill`, `decode`, `cached_prefill`, `fits`, `prefill_share` and `role_switch`; `engine` is the whole per-engine measurement. Phase values are per engine and do not add across concurrently measured engines. The `engine` value includes orchestration and role switching. |
 | `profile` | object | The profile row that the sweep produced. |
 | `error` | string | Error of a failed sweep, in place of `profile`. |
 | `copied_from` | object | Written by `--copy-from`: source `iid`, the source store path `profiles`, its `profiles_sha256` and `kv_capacity_tokens`. |

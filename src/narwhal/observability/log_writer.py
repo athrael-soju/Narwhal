@@ -1,4 +1,4 @@
-"""Log handlers that write from a thread, so a slow log file or pipe never blocks the event loop."""
+"""Log handlers that move output I/O to a background thread."""
 
 from __future__ import annotations
 
@@ -24,7 +24,7 @@ class DeferredHandler(logging.Handler):
 
 
 class LogWriter:
-    """Thread that writes the records of deferred handlers in the order they were logged."""
+    """Writer thread that delivers deferred log records in queue order."""
 
     def __init__(self, loggers: Iterable[logging.Logger]) -> None:
         self._records: queue.SimpleQueue[tuple[logging.Handler, logging.LogRecord] | None] = (
@@ -41,7 +41,7 @@ class LogWriter:
         self._records.put((handler, record))
 
     def stop(self) -> None:
-        """Give the loggers their own handlers again, then write the queued records."""
+        """Restore the original handlers and ask the writer to drain queued records."""
         for logger in self._loggers:
             logger.handlers = [
                 handler.target if isinstance(handler, DeferredHandler) else handler

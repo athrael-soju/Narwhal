@@ -24,8 +24,8 @@ The lengths and concurrency levels are the points at which the `profile` stage m
 
 | NarwhalFleet field | Router fleet file key | Default | Values | Meaning |
 | --- | --- | --- | --- | --- |
-| `profiles.maxDecodeFitMape` | `profiles.max_decode_fit_mape` | `0.05` | Greater than 0, at most `controller.reactive.movement_margin` | Maximum mean absolute percentage error permitted for a decode fit. |
-| `profiles.maxDecodeCvMape` | `profiles.max_decode_cv_mape` | `0.13` | Greater than 0 | Maximum cross-validated mean absolute percentage error permitted for a decode fit. |
+| `profiles.maxDecodeFitMape` | `profiles.max_decode_fit_mape` | `0.05` | Greater than 0, at most `controller.reactive.movement_margin` | Maximum decode-fit mean absolute percentage error (MAPE), expressed as a fraction. |
+| `profiles.maxDecodeCvMape` | `profiles.max_decode_cv_mape` | `0.13` | Greater than 0 | Maximum cross-validated decode-fit MAPE, expressed as a fraction. |
 | | `profiles.path` | `"runs/profiles.json"` | Path | Profile store of the fleet. |
 
 The `profile` stage rejects an engine's profile whose decode fit error exceeds either limit. Raising `maxDecodeFitMape` above `spec.controller.reactive.movementMargin` requires raising that margin too.

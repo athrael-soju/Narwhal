@@ -5,9 +5,11 @@ from __future__ import annotations
 import itertools
 import json
 import os
+import signal
 import subprocess
 import threading
 import time
+from types import SimpleNamespace
 
 import pytest
 
@@ -22,6 +24,12 @@ from narwhal.deployment.spec import hosts
 from narwhal.deployment.spec.hosts import SSH, Host
 
 ENGINE = Host("node-1", "NODE_SSH", None, ("router", "engine-1"))
+
+
+@pytest.fixture(autouse=True)
+def mock_group_signals(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep tests with fake SSH processes from signalling real process groups."""
+    monkeypatch.setattr(hosts.os, "killpg", lambda pgid, sig: None)
 
 
 @pytest.fixture
@@ -262,7 +270,7 @@ def test_stop_logs_what_the_host_reports(ssh, fp):
     assert "no command is running" in logged
 
 
-def test_stop_ignores_a_process_group_that_another_user_now_holds(ssh, fp, monkeypatch):
+def test_stop_continues_when_signalling_is_not_permitted(ssh, fp, monkeypatch):
     def refused(pgid, sig):
         raise PermissionError(1, "Operation not permitted")
 
@@ -272,6 +280,21 @@ def test_stop_ignores_a_process_group_that_another_user_now_holds(ssh, fp, monke
     ssh.stop(ENGINE, "discover", "inspect the host", "token")
 
     assert "exit=0" in ssh.log(ENGINE).read_text()
+
+
+@pytest.mark.parametrize("error", [None, ProcessLookupError, PermissionError])
+def test_kill_group_mocks_process_group_signalling(monkeypatch, error):
+    calls = []
+
+    def killpg(pgid, sig):
+        calls.append((pgid, sig))
+        if error is not None:
+            raise error()
+
+    monkeypatch.setattr(hosts.os, "killpg", killpg)
+    hosts._kill_group(SimpleNamespace(pid=12345))
+
+    assert calls == [(12345, signal.SIGKILL)]
 
 
 def test_parallel_yields_each_result_in_the_order_of_the_items():

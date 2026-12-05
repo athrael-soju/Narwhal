@@ -66,7 +66,7 @@ The sidecar signs each reply to `/v1/attestation` with the fleet's attestation k
 | `nonce` | The `nonce` query parameter of the request, or `null` without one. |
 | `attestation_url` | The sidecar's own attestation URL, from its `--attestation-url`. |
 | `engine_url` | The URL of the sidecar's engine, from `--engine-url` or else `--engine-base`, without a trailing slash. |
-| `hmac_sha256` | HMAC-SHA256 under the attestation key, in hex, of the canonical JSON of `{"purpose": "narwhal.attestation", "attestation_digest", "nonce", "attestation_url", "engine_url"}`. |
+| `hmac_sha256` | Hex HMAC-SHA256 under the attestation key of canonical JSON containing `purpose: "narwhal.attestation"`, the reply's `attestation_digest`, and the signature's `nonce`, `attestation_url` and `engine_url`. The canonical JSON sorts keys and uses no spaces after separators. |
 
 The router sends a new random nonce of 32 bytes with each read. It verifies the HMAC with its own copy of the key, over the nonce it sent and the `attestation_url` of the engine in its fleet file. It accepts each signed URL as the fleet file configures it or in its normalized form, with a lower-case scheme and no empty query string or fragment. Deployment-managed sidecars sign the normalized form.
 

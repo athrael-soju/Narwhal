@@ -238,9 +238,7 @@ def _signal_stops() -> Iterator[None]:
 
 
 def _kill_group(process: subprocess.Popen[bytes]) -> None:
-    """Kill the process group of a command, unless the group is gone or another user's."""
-    # A group of this user never refuses the signal: EPERM means its ID now names another
-    # user's group, so the command's own group is gone.
+    """Send SIGKILL to the command's process group, ignoring lookup and permission errors."""
     with suppress(ProcessLookupError, PermissionError):
         os.killpg(process.pid, signal.SIGKILL)
 

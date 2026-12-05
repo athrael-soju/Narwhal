@@ -48,7 +48,7 @@ The controller keeps every run directory on the state claim. With no `state.stor
 
 The controller and the gate Jobs write to the root of the state volume as different users. The controller runs as `controller.runAsUser`, `10001` by default, and creates its run directories there. The kubelet creates the directory of each gate Job as `root` with the mode of the volume root, and several gates then write to it as user `10001`. The volume root must therefore be writable by every user, as the directories of a dynamic NFS provisioner are.
 
-For a `hostPath` volume or an NFS export that you create by hand, run `chmod 0777` on its root. Use a directory or an export dedicated to the state claim. The mode lets every user who can reach the directory read and change the run directories, which contain the salt of every run. Do not apply it to a directory that holds other data, or that other users of the node or clients of the NFS server can reach.
+For a `hostPath` volume or an NFS export that you create by hand, run `chmod 0777` on its root. Use a directory or an export dedicated to the state claim, and do not mount it in unrelated workloads. The mode lets every user who can reach the directory read and change the run directories, which contain the salt of every run. Do not apply it to a directory that holds other data, or that other users of the node or clients of the NFS server can reach.
 
 With a stricter mode, passes fail with `PermissionError: [Errno 13] Permission denied: '/narwhal-state/runs'`, or a gate Job fails with `cannot create /narwhal-keep/status: Permission denied`.
 

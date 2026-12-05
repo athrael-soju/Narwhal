@@ -24,7 +24,7 @@ All notable changes to Narwhal are documented in this file. Releases after 0.52.
 - `discover` rejects an engine image without `/bin/sh` or `cat`, which the credential loader requires. Such an image passed the checks and failed when the engine started.
 - The default prefill sweep of `narwhal-profile` starts at 1024 tokens, matching the list that `narwhal deploy init` writes. The 256- and 700-token points of the earlier default failed the prefill fit.
 - The decode probe's `insufficient complete-cohort intervals` error recommends `--limits` when no interval had every stream of a cohort decoding, as happens when a concurrency point exceeds the engine's `max_num_seqs`.
-- Stopping an SSH command whose process group ID now belongs to another user's process no longer fails the deployment with exit status 4.
+- SSH cleanup continues when the process group cannot be signalled because it no longer exists or permission is denied.
 - `narwhal-profile --limits` reports the fleet engines missing from the limits file, the entries that are not fleet engines and the engines without a positive limit. A file with extra entries produced the error for a missing engine.
 - `narwhal deploy status` and `down` with `--target kubernetes` default to `narwhal-fleet.yaml` in the current directory when neither `--fleet` nor `--run` is given, as their help states. They failed with `--run: name the run directory that holds the run record`.
 - `narwhal deploy plan --target kubernetes` reports the stages after `access` as `runs: release changed` when `spec.release.version` differs from the release of the last pass. It reported every stage as held, although `run` reran them.
