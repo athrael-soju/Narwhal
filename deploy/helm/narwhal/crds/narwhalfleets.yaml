@@ -7,7 +7,7 @@ metadata:
     "app.kubernetes.io/name": "narwhal"
     "app.kubernetes.io/part-of": "narwhal"
   annotations:
-    "narwhal-inference.com/schema-sha256": "56602b63bfb451f8e8057f9baf14ade1a4348891eba7267a92965e6a4fd41e37"
+    "narwhal-inference.com/schema-sha256": "46592fe3e161f9eb72d63ded9f8b716e48a0fe490fc2fd3cb6f59b32076157b9"
 spec:
   group: "narwhal-inference.com"
   names:
@@ -732,7 +732,7 @@ spec:
                   properties:
                     admission:
                       type: "string"
-                      description: "predictive refuses a request that fails the projected TTFT or decode checks; open admits every one. Default \"predictive\""
+                      description: "predictive refuses a request that fails the projected TTFT or decode checks; open skips them. The router applies the in-flight limit and the queue in both modes. Default \"predictive\""
                       maxLength: 32
                       enum:
                         - "predictive"
@@ -774,12 +774,12 @@ spec:
                       pattern: "^(0|[1-9][0-9]{0,6})(\\.[0-9]{1,6})?$"
                     retryBudget:
                       type: "integer"
-                      description: "Retry credits in the pool. Default 10"
+                      description: "Retry credits the shared pool starts with and holds at most. Default 10"
                       minimum: 0
                       maximum: 2147483647
                     retryReplenish:
                       type: "string"
-                      description: "Credits each request adds when its output starts streaming or it completes, at most 1. Default \"0.1\""
+                      description: "Credits a request adds to the pool once, when its output starts streaming or it completes. Default \"0.1\""
                       maxLength: 16
                       pattern: "^(0|[1-9][0-9]{0,6})(\\.[0-9]{1,6})?$"
                     maxRequestBytes:
@@ -956,12 +956,12 @@ spec:
                   properties:
                     maxDecodeFitMape:
                       type: "string"
-                      description: "Maximum mean absolute percentage error permitted for a decode fit. Default \"0.05\""
+                      description: "Largest mean absolute percentage error, as a fraction, that a decode fit may have on the samples it was fitted to. Default \"0.05\""
                       maxLength: 16
                       pattern: "^(0|[1-9][0-9]{0,6})(\\.[0-9]{1,6})?$"
                     maxDecodeCvMape:
                       type: "string"
-                      description: "Maximum cross-validated mean absolute percentage error permitted for a decode fit. Default \"0.13\""
+                      description: "Largest mean absolute percentage error, as a fraction, that a decode fit may have in leave-one-out cross-validation. Default \"0.13\""
                       maxLength: 16
                       pattern: "^(0|[1-9][0-9]{0,6})(\\.[0-9]{1,6})?$"
                 calibration:
@@ -1389,12 +1389,12 @@ spec:
                           properties:
                             url:
                               type: "string"
-                              description: "https://HOST:PORT clients use, whose host the certificate names. HAProxy binds there unless bind is set"
+                              description: "https://HOST:PORT that clients use. The certificate must name its host. HAProxy binds this host and port unless bind is set"
                               maxLength: 256
                               pattern: "^https://[^\\s/\\x00-\\x1f\\x7f-\\x9f]+/?$"
                             bind:
                               type: "string"
-                              description: "HOST:PORT HAProxy binds with TLS, such as 0.0.0.0:8443, when it differs from the host and port of url. url then only names the certificate's host and the origin clients use"
+                              description: "HOST:PORT that HAProxy binds with TLS, such as 0.0.0.0:8443, when it differs from the host and port of url. url then only names the certificate's host and the origin that clients use"
                               maxLength: 262
                               pattern: "^(\\[[0-9A-Fa-f:.]+\\]|[A-Za-z0-9.-]+):[0-9]{1,5}$"
                             certificate:

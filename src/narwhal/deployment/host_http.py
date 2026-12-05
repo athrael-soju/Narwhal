@@ -127,7 +127,7 @@ def _redirected_status(url: str, address: str, context: ssl.SSLContext) -> int:
 def wait(url: str, seconds: float, ca: str | None = None, connect: str | None = None) -> int:
     """Wait for a route to return HTTP 200, over TLS verified with a PEM file when one is given.
 
-    With connect, an https URL is requested at that HOST:PORT and verified against its own host.
+    With connect, an https URL is requested at that HOST:PORT and verified against the URL's host.
     """
     context = trusting(ca) if ca else None
     deadline = time.monotonic() + seconds
@@ -524,7 +524,9 @@ def build_parser() -> argparse.ArgumentParser:
         "--ca", help="PEM file of certificates to trust for an https URL, beside the system's"
     )
     waiting.add_argument(
-        "--connect", help="HOST:PORT to connect to for an https URL, verified against its host"
+        "--connect",
+        help="HOST:PORT to connect to in place of the host and port of an https URL. The "
+        "certificate is still verified against the URL's host",
     )
     kept = add("responses")
     kept.add_argument("base", help="base URL of the router")

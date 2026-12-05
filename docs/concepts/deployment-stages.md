@@ -107,7 +107,7 @@ On Kubernetes, the controller accepts the recorded fabric route of an edge for 1
 
 ### Stages that rerun an earlier stage
 
-A stage can find that a product of an earlier stage is unusable. The runner then invalidates the stage that produced the fact and starts the walk again from the first stage. Each fact can cause one restart in a run. A second one fails the run.
+A stage can find that a product of an earlier stage is unusable. The runner then invalidates the stage that produced the fact and restarts the run from the first stage. Each fact of each instance can cause one restart in a run. A second restart for the same fact fails the run with `<fact> was spent twice in one run`.
 
 ## Interrupted and timed-out attempts
 

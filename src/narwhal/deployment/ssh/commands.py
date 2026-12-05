@@ -740,8 +740,8 @@ def _derived_key(env: Mapping[str, str]) -> list[str]:
     if env.get(ATTESTATION_KEY_ENV):
         return []
     return [
-        "the secrets file has no attestationKey, so the attestation key derives from "
-        "routerToken and every host that holds the control token can sign an attestation. Add "
+        "the secrets file has no attestationKey, so narwhal deploy derives the attestation key "
+        "from routerToken and every host that holds the control token can sign an attestation. Add "
         "attestationKey, 64 hex digits from python -c 'import secrets; "
         "print(secrets.token_hex(32))', and run the deployment again"
     ]

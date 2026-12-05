@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import os
+import subprocess
+
 import pytest
 
 from tools.maintenance import check_docs
@@ -58,12 +61,15 @@ def test_a_hand_written_page_without_a_known_type_fails(run, kind, message):
     assert "guide" in errors[0]
 
 
-def test_a_page_over_its_type_limit_fails(run, monkeypatch):
-    monkeypatch.setitem(check_docs.LIMITS, "guide", 5)
+@pytest.mark.parametrize(
+    ("limit", "errors"),
+    [(7, []), (6, ["docs/a.md: 7 words exceeds the 6-word limit for guide pages"])],
+    ids=["at the limit", "one word over"],
+)
+def test_a_page_fails_only_over_its_type_limit(run, monkeypatch, limit, errors):
+    monkeypatch.setitem(check_docs.LIMITS, "guide", limit)
 
-    errors = run(a=page("One two three four five six."))
-
-    assert errors == ["docs/a.md: 7 words exceeds the 5-word limit for guide pages"]
+    assert run(a=page("One two three four five six.")) == errors
 
 
 def test_a_generated_page_has_no_type_or_limit(run, monkeypatch):
@@ -109,15 +115,22 @@ def test_a_sentence_on_two_pages_fails(pages, tmp_path, other):
 @pytest.mark.parametrize(
     "other",
     [
-        "The router sends a request to the cheapest engine it finds.",
+        "The router sends every request to the engine with lowest price.",
         "```text\n" + SENTENCE + "\n```",
+        "~~~\n" + SENTENCE + "\n~~~",
         "## " + SENTENCE,
         "For the fields of each run record, see [Run record and deployment status](run.md).",
     ],
-    ids=["ten words", "fenced code", "heading", "pointer"],
+    ids=["eleven words", "fenced code", "tilde fence", "heading", "pointer"],
 )
 def test_a_short_coded_or_pointing_sentence_may_repeat(pages, tmp_path, other):
     assert duplicates(pages(a=page(other), b=page(other)), tmp_path) == []
+
+
+def test_a_sentence_of_twelve_words_on_two_pages_fails(pages, tmp_path):
+    other = "The router sends every request to the engine with the lowest price."
+
+    assert len(duplicates(pages(a=page(other), b=page(other)), tmp_path)) == 1
 
 
 def test_a_sentence_may_repeat_on_its_own_page_and_on_generated_pages(pages, tmp_path):
@@ -134,6 +147,20 @@ def test_a_warning_may_repeat_on_two_pages(pages, tmp_path, kind):
 
     assert len(errors) == 1
     assert "highest prefill price" in errors[0]
+
+
+def test_only_the_warning_nested_in_a_note_may_repeat(pages, tmp_path):
+    note = (
+        f"!!! note\n\n    {SENTENCE.replace('lowest', 'highest')}\n\n"
+        f"    !!! warning\n\n        {SENTENCE}\n\n    {SENTENCE.replace('lowest', 'middle')}"
+    )
+
+    errors = duplicates(pages(a=page(note), b=page(note)), tmp_path)
+
+    assert [error.split(": ", 2)[2] for error in errors] == [
+        SENTENCE.replace("lowest", "highest"),
+        SENTENCE.replace("lowest", "middle"),
+    ]
 
 
 @pytest.mark.parametrize(
@@ -252,6 +279,26 @@ def test_main_reports_each_violation_and_exits_1(tree, monkeypatch, capsys, argv
     assert "docs/a.md: missing page type" in out
     assert "docs/a.md:7: historical wording 'no longer'" in out
     assert "2 documentation rule violation(s)" in err
+
+
+def test_tracked_pages_reads_the_tracked_pages_under_docs_that_exist(tree):
+    root = tree(
+        {
+            "docs/a.md": page("Text."),
+            "docs/sub/b.md": page("Text."),
+            "docs/gone.md": page("Text."),
+            "CHANGELOG.md": "Fixed in #1.\n",
+        }
+    )
+    env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+    subprocess.run(["git", "init", "-q", str(root)], check=True, env=env)
+    subprocess.run(["git", "add", "."], cwd=root, check=True, env=env)
+    (root / "docs/gone.md").unlink()
+    (root / "docs/scratch.md").write_text(page("Text."))
+
+    found = check_docs.tracked_pages(root)
+
+    assert [str(p.path.relative_to(root)) for p in found] == ["docs/a.md", "docs/sub/b.md"]
 
 
 def test_the_tracked_pages_pass():

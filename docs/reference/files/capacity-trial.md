@@ -163,7 +163,7 @@ Both commands write `manifest.json` first.
 
 ### `workload.json`
 
-`prepare` asks the router for its one served model and requests a 32-token completion of a fixed seed prompt. On a `--backend` whose streams carry token IDs (`vllm`, `sglang`), it builds a token pool from the prompt token IDs of the reply, or from its output token IDs when the reply has no prompt token IDs. On `trtllm`, which streams none, the pool is token IDs 1000 to 1999, and the reply must report 32 completion tokens in its usage. The load client refuses `llamacpp`, whose stream chunks may carry more than one token. It writes the reply to `seed-response.json` and the workload to `workload.json`. `run` copies the workload to its own `--out`.
+`prepare` asks the router for its one served model and requests a 32-token completion of a fixed seed prompt. On a `--backend` whose streams carry token IDs (`vllm`, `sglang`), it builds a token pool from the prompt token IDs of the reply, or from its output token IDs when the reply has no prompt token IDs. On `trtllm`, which streams none, the pool is token IDs 1000 to 1999, and the reply must report 32 completion tokens in its usage. `prepare` does not check these IDs against the model's vocabulary. The load client refuses `llamacpp`, whose stream chunks may carry more than one token. It writes the reply to `seed-response.json` and the workload to `workload.json`. `run` copies the workload to its own `--out`.
 
 | Field | Type | Meaning |
 | --- | --- | --- |

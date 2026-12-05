@@ -91,7 +91,7 @@ class RequestLifecycle:
         return state
 
     def credit_retry_budget(self) -> None:
-        """Return the request's credits to the retry budget once, when its output starts or ends."""
+        """Replenish the retry budget once, when the output starts or the request completes."""
         if not self.retry_credited:
             self.retry_credited = True
             self.router.retry_budget.succeeded()

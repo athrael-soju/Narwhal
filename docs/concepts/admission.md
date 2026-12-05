@@ -117,7 +117,7 @@ The new attempt places both legs again and excludes the engines that failed. In 
 
 ### Retry budget
 
-All requests share one pool of `serving.retry_budget` credits. Each retry spends one credit. Each request returns `serving.retry_replenish` credits, up to the size of the pool, once: when its output starts streaming or, for a request that does not stream, when it completes. When many requests fail at once, the pool empties and the remaining failures end without a retry, which keeps retries from multiplying the load on a failing fleet.
+All requests share one pool of `serving.retry_budget` credits. Each retry spends one credit. Each request adds `serving.retry_replenish` credits to the pool, up to its size, once: when its output starts streaming or, for a request that does not stream, when it completes. When many requests fail at once, the pool empties and the remaining failures end without a retry, which keeps retries from multiplying the load on a failing fleet.
 
 Each failed attempt adds an entry to `attempt_failures` in the journal row of its request. `retry_reason` in the entry is `allowed` or the condition that stopped the retry: `not_dispatched`, `output_started`, `attempt_limit`, `non_transient`, `original_deadline` or `shared_budget`.
 

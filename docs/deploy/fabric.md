@@ -15,6 +15,8 @@ After a network change, qualify the KV transfers between the engine hosts of an 
 - The fleet file and the secrets file of that run. Run every command on this page from the directory that contains them, or pass `--fleet`.
 - The fabric test port, `spec.fabric.testPort`, open between the fabric addresses of the engine hosts. See [SSH host preparation](ssh-hosts.md).
 
+`transfer-measure` and `fabric` read the run directory `.narwhal/runs/<name>`, where `<name>` is `spec.ssh.monitoring.fleetName`, unless `--run` names another. `cache-groups` requires `--run`.
+
 Run the three commands in this order. Each writes only to the `--out` directory and leaves the run record as it is:
 
 | Command | Measures or derives | Writes in `--out` |
@@ -46,14 +48,14 @@ When no engine of the fleet measures its handoffs, the command stops with an err
 
 ## Derive the cache groups
 
-`cache-groups` reads the launch records and the geometry evidence of every engine and writes `cache-groups.json`. Give `--cache-layout` once for each engine that captures its layout, or `--transfer-record` once for each engine whose handoffs are measured. The command refuses an engine that has the wrong kind of evidence or none. `cache-groups` requires `--run`, the run directory where the `roles` stage wrote the launch records.
+`cache-groups` reads the launch records and the geometry evidence of every engine and writes `cache-groups.json`. Give `--cache-layout` once for each engine that captures its layout, or `--transfer-record` once for each engine whose handoffs are measured. The command refuses an engine that has the wrong kind of evidence or none. `--run` names the run directory where the `roles` stage wrote the launch records.
 
 This command groups two engines from their captured layouts:
 
 ```bash
 narwhal deploy cache-groups --run .narwhal/runs/first-fleet --out runs/groups \
-  --cache-layout engine-1=<run directory>/stages/cache-capture/engine-1/attempt-1/cache-layout.json \
-  --cache-layout engine-2=<run directory>/stages/cache-capture/engine-2/attempt-1/cache-layout.json
+  --cache-layout engine-1=.narwhal/runs/first-fleet/stages/cache-capture/engine-1/attempt-1/cache-layout.json \
+  --cache-layout engine-2=.narwhal/runs/first-fleet/stages/cache-capture/engine-2/attempt-1/cache-layout.json
 ```
 
 This command groups the same engines from their measured handoffs:

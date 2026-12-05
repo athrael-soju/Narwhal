@@ -5,6 +5,7 @@ from __future__ import annotations
 import itertools
 import json
 import os
+import signal
 import subprocess
 import threading
 import time
@@ -262,9 +263,24 @@ def test_stop_logs_what_the_host_reports(ssh, fp):
     assert "no command is running" in logged
 
 
-def test_stop_ignores_a_process_group_that_another_user_now_holds(ssh, fp, monkeypatch):
+def test_stop_kills_the_process_group_of_its_ssh_command(ssh, fp, monkeypatch):
+    signalled = []
+    monkeypatch.setattr(hosts.os, "killpg", lambda pgid, sig: signalled.append(sig))
+    fp.register(command(fp), stdout="no command is running\n")
+
+    ssh.stop(ENGINE, "discover", "inspect the host", "token")
+
+    assert signalled == [signal.SIGKILL]
+
+
+@pytest.mark.parametrize(
+    "refusal",
+    [ProcessLookupError(3, "No such process"), PermissionError(1, "Operation not permitted")],
+    ids=["group gone", "group of another user"],
+)
+def test_stop_ignores_a_process_group_it_cannot_signal(ssh, fp, monkeypatch, refusal):
     def refused(pgid, sig):
-        raise PermissionError(1, "Operation not permitted")
+        raise refusal
 
     monkeypatch.setattr(hosts.os, "killpg", refused)
     fp.register(command(fp), stdout="no command is running\n")

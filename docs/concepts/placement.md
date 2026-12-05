@@ -52,7 +52,7 @@ The scheduler removes these engines from the candidates when others remain:
 - An engine the role controller has reserved for a role change.
 - For a decode leg, the engine that ran the prefill of the same request.
 - With engine-held roles, a pair of engines whose handoff path is stale. See [KV handoff](kv-handoff.md).
-- For a decode leg, an engine on which a decode leg missed its first-token deadline, while one of its decode legs is still waiting for a first token. The engine becomes eligible again when one of its legs streams its first token. If none of its legs is waiting for a first token, the scheduler places one more leg on the engine to test it. A missed first-token deadline can mean that the engine is decoding streams the router does not count, such as those of the former primary after a takeover.
+- For a decode leg, an engine on which a decode leg missed its first-token deadline, while one of its decode legs is still waiting for a first token. The engine becomes eligible again when one of its legs streams its first token. If none of its legs is waiting for a first token, the engine is a candidate for one more leg, which tests it. A missed first-token deadline can mean that the engine is decoding streams the router does not count, such as those of the former primary after a takeover.
 
 A new attempt of a request never uses an engine on which an earlier attempt of that request failed.
 
@@ -71,7 +71,7 @@ Each engine has a seat limit for each phase:
 
 An engine whose limit for a phase is unknown has no seat limit in that phase. The prefill limit is unknown before the window has a prompt.
 
-With `serving.queue_capacity` above zero, a request waits in a queue for its phase until a candidate has a free seat. Each queue serves its requests in arrival order. With no queue, the scheduler places the prefill leg at once. It places the decode leg on an engine with a free seat, or on the engine that frees a seat first when every decode engine is full.
+With `serving.queue_capacity` above zero, a request waits in a queue for its phase until a candidate has a free seat. Each queue serves its requests in arrival order. With no queue, the scheduler places the prefill leg at once. It places the decode leg on an engine with a free seat, or on the engine that frees a seat first when every decode engine is full. With or without a queue, the scheduler sets aside the decode engines that cannot take the leg for lack of a seat before it applies the removals in [Candidates](#candidates).
 
 The `seats` object in the state reports the limits of each engine and the mean prompt length.
 

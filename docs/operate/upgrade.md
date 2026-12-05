@@ -106,7 +106,7 @@ When the fleet file sets `spec.release`, set its `version` and `manifestSha256` 
 narwhal deploy run --target kubernetes
 ```
 
-When `spec.release.version` differs from the release that ran the fleet's last pass, `narwhal deploy plan --target kubernetes` lists every stage after `access` with `runs: release changed`. Without `spec.release`, `plan` cannot see a chart upgrade, and reports the stages as held.
+When `spec.release.version` differs from the release that ran the fleet's last pass, `narwhal deploy plan --target kubernetes` lists every stage after `access` with `runs: release changed`. Without `spec.release`, `plan` cannot see a chart upgrade, and reports the stages as `holds`.
 
 The controller refuses a fleet whose pinned release lists other images than the chart runs. The `Stalled` condition then reports the image and the chart value.
 
@@ -124,7 +124,7 @@ A router of this release requires the control token for `GET /narwhal/targets`, 
 
 ## Give an SSH fleet its own attestation key
 
-A secrets file written by an earlier release has no `attestationKey`, and the fleet's attestation key derives from `routerToken`. Add `attestationKey`, 64 hex digits from `python -c 'import secrets; print(secrets.token_hex(32))'`, and run `narwhal deploy run`. The run starts again from `discover` and restarts the engines.
+A secrets file written by an earlier release has no `attestationKey`, and `narwhal deploy` derives the fleet's attestation key from `routerToken`. Add `attestationKey`, 64 hex digits from `python -c 'import secrets; print(secrets.token_hex(32))'`, and run `narwhal deploy run`. The run starts again from `discover` and restarts the engines.
 
 ## Upgrade manually started routers
 

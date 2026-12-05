@@ -130,7 +130,7 @@ spec:
 
 HAProxy binds the host and port of `tls.url` with the certificate and accepts TLS 1.2 and later. The listener forwards the same routes as the HTTP one, except `/narwhal/targets`, for which it returns HTTP 404. HAProxy reads the certificate when its container starts: after a renewal, restart the load balancer container, `narwhal-<run id>-load-balancer`, with `docker restart`. The `load-balancer` stage requests `/ready` at `tls.url` and verifies the certificate against the host name in the URL, so the certificate must name that host.
 
-When `tls.url` names a host that does not resolve to the load balancer's own address, for example behind NAT or on every interface, set `tls.bind` to the address and port HAProxy binds, such as `0.0.0.0:8443`. The stage then requests `/ready` at `tls.bind`, at the loopback address for a wildcard, and still verifies the certificate against the host in `tls.url`.
+When HAProxy must listen on another address than the host of `tls.url`, for example behind NAT or on every interface, set `tls.bind` to the address and port HAProxy binds, such as `0.0.0.0:8443`. The stage then requests `/ready` at `tls.bind`, at the loopback address for a wildcard, and still verifies the certificate against the host in `tls.url`.
 
 The monitoring stack and the stages keep using the HTTP listener. Open only the TLS port to clients, as in [Open the firewall](ssh-hosts.md#open-the-firewall).
 
@@ -188,7 +188,7 @@ The `fleet-limits` stage writes the router fleet file that the routers load, as 
 narwhal deploy status
 ```
 
-`status` prints the state, the attempt and the evidence directory of each stage from the run record, then logs in to the hosts and checks that each process the run started still runs. It exits with status 1 when a stage failed or timed out, and with status 3 when a process does not run as recorded.
+`status` prints the state, the attempt and the evidence directory of each stage from the run record, then logs in to the hosts and checks each live fact, such as whether each process the run started still runs. It exits with status 1 when a stage failed or timed out, and with status 3 when a live check does not pass. For the states of the live checks, see [Check the deployment](../operate/state.md#check-the-deployment).
 
 For the engines and their roles as the router reports them, see [Checking fleet state](../operate/state.md).
 

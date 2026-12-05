@@ -92,7 +92,7 @@ Each host keeps the files of the run under `Narwhal-deploy/<run id>/` in the hom
 | `runs/deployment/.env.<role>` | Environment of each role of the host. |
 | `runs/deployment/credentials/<process>/` | Credential files of the router, witness or attestation sidecar container, one for each variable. The container mounts the directory read-only. |
 | `runs/deployment/fleet.json` | Router fleet file that the `roles` stage copied, on a router host. |
-| `runs/deployment/attestation.key` | Attestation key of the fleet, derived from `routerToken`, on an engine or router host. |
+| `runs/deployment/attestation.key` | Attestation key of the fleet on an engine or router host: `attestationKey` of the secrets file, or a key derived from `routerToken` without one. |
 | `runs/deployment/profiling-limits.json` | Profiling limits, on a router host. See [Profile and calibration files](profiles.md). |
 | `runs/deployment/deployment-status.json` | Deployment status, on a router host. |
 | `runs/deployment-tools/` | Helper scripts of the engine backend, on an engine host. |
@@ -112,7 +112,7 @@ The launch directory of an engine is `runs/deploy/<run id>/stages/engine-prepare
 | `images` | Host | `images.json`: the release, the platform, and the reference and ID of each pulled image |
 | `model` | | `staged.json`: the checkpoint tree digest and the status digest of each model directory on each host |
 | `discover` | | `config/hosts.local.json`, `config/fleet.json`, `config/engine-launch.local.json`, `config/engine-launch.sources.json`, `config/deployment.env`; `discovery/topology.json`, `discovery/manifest.json`, `discovery/hosts.json`, `discovery/engine-launch.json`, and for each role `discovery/<role>.json`, `discovery/<role>-checkpoint.json` and `discovery/<role>-inputs.json` |
-| `roles` | Host | `roles/<host>/` for every host, with the files that the host receives: `.env.<role>`, `engine-launch.<role>.json`, the helper scripts, `fleet.local.json` and `profiling-limits.json` |
+| `roles` | Host | `roles/<host>/` for every host, with the files that the host receives: `.env.<role>`, `engine-launch.<role>.json`, the helper scripts, `fleet.local.json`, `profiling-limits.json`, and `attestation.key` on a host that runs a router or an engine |
 | `engine-inspect` | Engine | `inspection/`, with `host-inspection.json` and `inspection.log` |
 | `engine-prepare` | Engine | `launch.json`, the launch plan |
 | `engine-check` | Engine | `checked.json`, `image-check.log` |

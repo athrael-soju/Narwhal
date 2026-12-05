@@ -218,7 +218,8 @@ def build_parser() -> argparse.ArgumentParser:
         "--prefill-lens",
         default=",".join(str(n) for n in PREFILL_LENS),
         help="comma-separated input token counts of the prefill sweep. The sweep needs at least "
-        "three distinct counts below the live max_model_len of each engine "
+        "three distinct counts that leave room for one output token below the live max_model_len "
+        "of each engine "
         "(default: %(default)s)",
     )
     ap.add_argument(

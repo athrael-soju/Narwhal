@@ -108,8 +108,8 @@ The connector must be one of the backend's, and the dialect the backend's own. A
 | Key | Default | Values | Meaning |
 | --- | --- | --- | --- |
 | `profiles.path` | `"runs/profiles.json"` | Path | Profile store of the fleet. |
-| `profiles.max_decode_fit_mape` | `0.05` | Greater than 0, at most `controller.reactive.movement_margin` | Maximum mean absolute percentage error permitted for a decode fit. |
-| `profiles.max_decode_cv_mape` | `0.13` | Greater than 0 | Maximum cross-validated mean absolute percentage error permitted for a decode fit. |
+| `profiles.max_decode_fit_mape` | `0.05` | Greater than 0, at most `controller.reactive.movement_margin` | Largest mean absolute percentage error, as a fraction, that a decode fit may have on the samples it was fitted to. |
+| `profiles.max_decode_cv_mape` | `0.13` | Greater than 0 | Largest mean absolute percentage error, as a fraction, that a decode fit may have in leave-one-out cross-validation. |
 
 ## `hardware`
 

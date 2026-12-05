@@ -55,7 +55,7 @@ spec:
         claimName: models
 ```
 
-The controller derives every other input. It places the engines on every Ready, schedulable node that offers the GPU resource, pins the tree digest of the checkpoint, derives the SLO targets and generates Secrets for the router token and the engine key. For every field, see [NarwhalFleet](../reference/configuration/narwhalfleet.md).
+The API server applies the defaults of the NarwhalFleet schema, and the controller derives the other inputs. It places the engines on every Ready, schedulable node that offers the GPU resource, pins the tree digest of the checkpoint, derives the SLO targets and generates Secrets for the router token and the engine key. For every field, see [NarwhalFleet](../reference/configuration/narwhalfleet.md).
 
 ## Deploy the fleet
 

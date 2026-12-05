@@ -49,7 +49,7 @@ How the workstation that runs `narwhal deploy` reaches the hosts, and the files 
 | Key | Values | Meaning |
 | --- | --- | --- |
 | `routerToken` | At least 32 random bytes: 64 hex digits or 43 base64url characters | Control token of the routers, which the routes that change membership, trust or lifecycle require. Required. It must differ from `engineKey`. |
-| `attestationKey` | At least 32 random bytes: 64 hex digits or 43 base64url characters | Key that the attestation sidecars sign with and the routers verify with. Only the engine hosts and the router hosts receive it. It must differ from `routerToken` and `engineKey`. Without it, the key derives from `routerToken`, so every holder of the control token can sign an attestation. |
+| `attestationKey` | At least 32 random bytes: 64 hex digits or 43 base64url characters | Key that the attestation sidecars sign with and the routers verify with. Only the engine hosts and the router hosts receive it. It must differ from `routerToken` and `engineKey`. Without it, `narwhal deploy` derives the key from `routerToken`, so every holder of the control token can sign an attestation. |
 | `engineKey` | At least 32 random bytes: 64 hex digits or 43 base64url characters | API key of the engines. Without it, the engines require no key. |
 | `modelToken` | Text | Access token of `spec.engines.model.fetch`: a Hub token, or `<access key ID>:<secret access key>[:<session token>]` for object storage. |
 | `sshPasswords` | Map of host name to password | SSH password of each host, by its name in `spec.ssh.hosts`. A host without one authenticates with a key or the SSH agent. |
@@ -72,8 +72,8 @@ The hosts in `spec.ssh.hosts` that run the shared services of the fleet.
 | `ssh.loadBalancer.host` | | DNS label, at most 63 characters | The name of the host in `spec.ssh.hosts`. |
 | `ssh.loadBalancer.url` | | `http://HOST:PORT`, at most 256 characters | http://HOST:PORT HAProxy binds, the origin clients use. Required. |
 | `ssh.loadBalancer.tls` | | Object | A TLS listener of HAProxy, beside the HTTP one. |
-| `ssh.loadBalancer.tls.url` | | `https://HOST:PORT`, at most 256 characters | https://HOST:PORT clients use, whose host the certificate names. HAProxy binds there unless bind is set. Required. |
-| `ssh.loadBalancer.tls.bind` | | `HOST:PORT`, at most 262 characters | HOST:PORT HAProxy binds with TLS, such as 0.0.0.0:8443, when it differs from the host and port of url. url then only names the certificate's host and the origin clients use. |
+| `ssh.loadBalancer.tls.url` | | `https://HOST:PORT`, at most 256 characters | https://HOST:PORT that clients use. The certificate must name its host. HAProxy binds this host and port unless bind is set. Required. |
+| `ssh.loadBalancer.tls.bind` | | `HOST:PORT`, at most 262 characters | HOST:PORT that HAProxy binds with TLS, such as 0.0.0.0:8443, when it differs from the host and port of url. url then only names the certificate's host and the origin that clients use. |
 | `ssh.loadBalancer.tls.certificate` | | Path, 1 to 4096 characters | The PEM file on the load balancer's host with the certificate, its chain and the private key. The SSH user must be able to read it. Required. |
 | `ssh.lease` | | Object | How the router pair elects its primary: through narwhal-witness, which grants the lease. |
 | `ssh.lease.witnessHost` | | DNS label, at most 63 characters | The host, from `spec.ssh.hosts`, that runs the witness on port 8470. It defaults to the load balancer's host. Give a host other than both router hosts, so the pair survives the loss of either. |

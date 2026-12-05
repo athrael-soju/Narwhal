@@ -35,7 +35,7 @@ The row of a completed request has `"terminal": "completed"` and `"status": 200`
 | Kubernetes | `/narwhal-router/journal.jsonl` in each router pod, on the `router-state` volume. |
 | Local | `journal.jsonl` in the `run-<id>` directory of the [run directory](run-directory.md). |
 
-The router creates the parent directory, opens the file for appending and writes each row when its event occurs. It never rotates or truncates the file.
+The router creates the parent directory and opens the file for appending. When an event occurs, the router adds its row to an unbounded queue, and a writer thread appends the queued rows to the file in queue order. A graceful shutdown writes every queued row before the router closes the file. A router that stops without one, as on `SIGKILL`, loses the rows still in the queue. A row whose write fails is lost, and the router logs `journal write to <path> failed` once for each open of the file. The router never rotates or truncates the file.
 
 ## Metadata row
 

@@ -24,7 +24,7 @@ narwhal deploy run \
   --model hf://<owner>/<name>
 ```
 
-`run` first writes the fleet file `narwhal-fleet.yaml` and, beside it, `narwhal-fleet-secrets.yaml` at mode 0600 with a generated router token. To write them, it pulls the host image of the release on each host, uses it to inspect the host and fetches the model once into `runs/models` on the workstation.
+`run` first writes the fleet file `narwhal-fleet.yaml` and, beside it, `narwhal-fleet-secrets.yaml` at mode 0600 with a generated router token and attestation key. To write them, it pulls the host image of the release on each host, uses it to inspect the host and fetches the model once into `runs/models` on the workstation.
 
 `run` derives the engines from the hosts, two engines on a single host or one engine on each of several hosts, and puts one router on the host of the first engine.
 

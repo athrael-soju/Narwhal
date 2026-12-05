@@ -51,7 +51,7 @@ narwhal-profile [-h] [--version] [--metrics-url METRICS_URL] [--format {text,jso
 | `--no-router` | flag | | Declare that no router serves the engines of the fleet. Applies to a sweep with `--only` that switches engine roles. |
 | `--observation-timeout-s` | float | the built-in limit of each request | HTTP timeout in seconds of the health, tokenization, prefill, decode, metrics and generation requests of a live sweep. |
 | `--overwrite` | flag | | Replace the profile store and the sample sidecar of a live sweep. With `--only`, the new store has the profiles of the selected engines only. |
-| `--prefill-lens` | string | `1024,1300,2300,4096,4300,8192,8300,12300` | Comma-separated input token counts of the prefill sweep. The sweep needs at least three distinct counts below the live max_model_len of each engine. |
+| `--prefill-lens` | string | `1024,1300,2300,4096,4300,8192,8300,12300` | Comma-separated input token counts of the prefill sweep. The sweep needs at least three distinct counts that leave room for one output token below the live max_model_len of each engine. |
 | `--decode-concurrency` | string | `1,4,16,48` | Comma-separated counts of simultaneous decode streams. The sweep needs at least two distinct counts within the `--limits` value of each engine. |
 | `--decode-input-lens` | string | `512,4096,8192` | Comma-separated input token counts of the decode sweep. The sweep needs at least two distinct counts that leave room for `--decode-tokens` below the live max_model_len of each engine. |
 | `--cached-prefix-lens` | string | `2048,4096,8192` | Comma-separated cached prefix token counts of the warm prefill sweep. The sweep needs at least two distinct counts, and at least five prefix and suffix cases with `--cached-suffix-lens`. |

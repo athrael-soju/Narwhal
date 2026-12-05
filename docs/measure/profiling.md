@@ -36,7 +36,7 @@ This command profiles all engines listed in the fleet file:
 narwhal-profile --fleet fleet.json
 ```
 
-For each engine, the command checks the health route, reads the engine's context limit and excludes measurement points that exceed it. It then measures the prefill time at each input length, the token interval at each decode input length and concurrency, and the prefill time of each cached prefix and uncached suffix length, and fits one profile.
+For each engine, the command checks the health route, reads the engine's context limit and excludes measurement points that do not fit it. It then measures the prefill time at each input length, the token interval at each decode input length and concurrency, and the prefill time of each cached prefix and uncached suffix length, and fits one profile.
 
 The command profiles engines on dedicated devices concurrently, each in a separate process, so that reading one engine's token streams does not delay the timing of another's. It profiles engines that share devices one after another.
 
@@ -46,7 +46,7 @@ The command prints the fitted TTFT and TPOT coefficients, the decode fit error a
 
 The command rejects a decode fit when its fit error exceeds `profiles.max_decode_fit_mape` or its cross-validation error exceeds `profiles.max_decode_cv_mape` of the fleet file. A NarwhalFleet file sets both limits in [`spec.profiles`](../reference/configuration/measurement.md#specprofiles).
 
-When both errors are at most twice their limits and the sweep covers more than one request count and more than one KV token count, the command measures the engine again, up to twice. A repeated measurement runs only the decode sweep and the prefill-share measurement. It reuses the cold- and cached-prefill samples while the engine's process generation is unchanged, and repeats the whole sweep otherwise. The command uses the first measurement that satisfies both limits and records the rejected ones in `rejected_measurements` of the sample sidecar. Any other rejection fails immediately, and the sidecar records the failed engine's error beside its samples.
+When both errors are at most twice their limits and the measured decode domain spans more than one request count and more than one KV token count, the command measures the engine again, up to twice. While the engine's process generation is unchanged, a repeated measurement keeps the cold and cached prefill samples of the rejected one and runs only the decode sweep and, with `serving.prefill_on_decode`, the prefill-share measurement. Otherwise it repeats the whole sweep. The command uses the first measurement that satisfies both limits and records the rejected ones in `rejected_measurements` of the sample sidecar. Any other rejection fails immediately, and the sidecar records the failed engine's error beside its samples.
 
 After a rejected fit in a deployment, run `narwhal deploy run` again, which resumes at the `profile` stage. With `narwhal-profile`, pass `--overwrite`.
 
@@ -60,7 +60,7 @@ These options set the sweep points. Each takes a comma-separated list:
 | `--decode-input-lens` | The input token counts of the decode sweep |
 | `--decode-concurrency` | The counts of simultaneous decode streams |
 
-After the command drops the points above an engine's live context limit, the sweep needs at least three prefill lengths and two decode input lengths. For a model with a short context, pass shorter lengths:
+After the command drops the points that do not fit an engine's live context limit, the sweep needs at least three prefill lengths and two decode input lengths. For a model with a short context, pass shorter lengths:
 
 ```bash
 narwhal-profile --fleet fleet.json --prefill-lens 256,512,1024,2048 --decode-input-lens 512,1024

@@ -20,7 +20,7 @@ Narwhal serves LLM requests with separate prefill and decode engines. The router
 
 ## Role changes without a reload
 
-A fixed split of prefill and decode engines fits one traffic mix. When prompts get longer or replies get longer, the controller measures the workload and moves an engine to the other role. The engine keeps its weights in memory, so the change takes effect without a restart. In the diagram, one decode engine becomes a prefill engine and the split moves from 2:2 to 3:1.
+A fixed split of prefill and decode engines fits one traffic mix. When prompts get longer or replies get longer, the controller measures the workload and can move an engine to the other role. The engine keeps its weights in memory, so the change takes effect without a restart. In the diagram, one decode engine becomes a prefill engine and the split moves from 2:2 to 3:1.
 
 <div class="narwhal-figure">
   <img src="assets/architectures/hotswap.svg" alt="A controller reads load telemetry and relabels one engine from decode to prefill while its weights stay loaded, which changes the split from 2:2 to 3:1.">

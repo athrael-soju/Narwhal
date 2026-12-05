@@ -372,9 +372,10 @@ FACTS = (
         "discovery",
         INPUT,
         WORKSTATION,
-        "Hardware, model, image, checkpoint, launch policy, route or transport",
-        "The engine, model, port, fabric interface and launch fields of the fleet file, the "
-        "live image ID and the checkpoint tree digest",
+        "Hardware, model, image, checkpoint, launch policy, route, transport or secret",
+        "The engine, model, port, fabric interface and launch fields of the fleet file, "
+        "`routerToken`, `engineKey` and `attestationKey` of the secrets file, the live image ID "
+        "and the checkpoint tree digest",
         (_onward("discover"),),
     ),
     Fact(

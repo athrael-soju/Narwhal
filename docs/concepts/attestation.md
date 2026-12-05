@@ -22,7 +22,7 @@ Without `engine_contract` in the fleet file, the router does not perform attesta
 
 The engine version and process start time identify an engine process. Each new process at the same URL is a new generation.
 
-For example, the process of engine `n1` stops, and a new process starts at the same URL with the same image, model and launch arguments. The engine ID, contract fields and launch digest remain unchanged after the restart. The process start time distinguishes the new process from the admitted one. Build and model identity state what runs at the URL. They cannot state that the process is the one whose identity the router verified before providing the engine key. The router ejects `n1` with reason `process_identity` because its process start time changed. Readmission requires a new attestation document, a new sidecar and successful attestation verification.
+For example, the process of engine `n1` stops, and a new process starts at the same URL with the same image, model and launch arguments. The engine ID, contract fields and launch digest remain unchanged after the restart. The process start time distinguishes the new process from the admitted one. Build and model identity describe what runs at the URL, not whether the process is the one that the router verified before it sent the engine key. The router ejects `n1` with reason `process_identity` because its process start time changed. Readmission requires a new attestation document, a new sidecar and successful attestation verification.
 
 A vLLM engine reports its process start over HTTP. SGLang, TensorRT-LLM and llama.cpp engines do not, so their sidecar reads the start time on the engine's host and serves it at `/v1/process`. `narwhal-attest` refuses to start for these backends without one of these options:
 
@@ -68,7 +68,7 @@ The sidecar signs each reply to `/v1/attestation` with the fleet's attestation k
 | `engine_url` | The URL of the sidecar's engine, from `--engine-url` or else `--engine-base`, without a trailing slash. |
 | `hmac_sha256` | HMAC-SHA256 under the attestation key, in hex, of the canonical JSON of `{"purpose": "narwhal.attestation", "attestation_digest", "nonce", "attestation_url", "engine_url"}`. |
 
-The router sends a new random nonce of 32 bytes with each read. It verifies the HMAC with its own copy of the key, over the nonce it sent and the `attestation_url` of the engine in its fleet file. It accepts each signed URL as the fleet file configures it or in its normalized form, with a lower-case scheme and no empty query string or fragment. Deployment-managed sidecars sign the normalized form.
+The router sends a new random nonce of 32 bytes with each read. It recomputes `hmac_sha256` with its own copy of the key over the message above, with the nonce it sent, and checks `attestation_url` and `engine_url` against the engine's entry in its fleet file. It accepts each signed URL as the fleet file configures it or in its normalized form, with a lower-case scheme and no empty query string or fragment. Deployment-managed sidecars sign the normalized form.
 
 The router reads the key from the file in `engine.attestation_key_path` of its fleet file, which must contain at least 32 random bytes as 64 hex digits or 43 base64url characters. A router whose fleet file has `engine_contract` does not start without a valid key. Each target supplies the key:
 

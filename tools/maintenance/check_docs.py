@@ -225,7 +225,7 @@ def location(page: Page, number: int, root: Path) -> str:
 
 
 def type_errors(pages: list[Page], root: Path = ROOT) -> list[str]:
-    """Hand-written pages without a known type or over their type's word limit."""
+    """Page type and word limit violations of the pages."""
     errors = []
     for page in pages:
         name = page.path.relative_to(root)

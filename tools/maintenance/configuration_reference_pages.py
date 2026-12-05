@@ -312,11 +312,13 @@ FILE_KEYS: dict[str, Key] = {
     "profiles.path": Key("Path", "Profile store of the fleet."),
     "profiles.max_decode_fit_mape": Key(
         "Greater than 0, at most `controller.reactive.movement_margin`",
-        "Maximum mean absolute percentage error permitted for a decode fit.",
+        "Largest mean absolute percentage error, as a fraction, that a decode fit may have on "
+        "the samples it was fitted to.",
     ),
     "profiles.max_decode_cv_mape": Key(
         "Greater than 0",
-        "Maximum cross-validated mean absolute percentage error permitted for a decode fit.",
+        "Largest mean absolute percentage error, as a fraction, that a decode fit may have in "
+        "leave-one-out cross-validation.",
     ),
     "hardware.accelerator": Key("Text, not empty", "Accelerator product of each engine. Required."),
     "hardware.accelerators_per_engine": Key(
@@ -393,8 +395,8 @@ SECRETS: tuple[tuple[str, str, str], ...] = (
         "At least 32 random bytes: 64 hex digits or 43 base64url characters",
         "Key that the attestation sidecars sign with and the routers verify with. Only the "
         "engine hosts and the router hosts receive it. It must differ from `routerToken` and "
-        "`engineKey`. Without it, the key derives from `routerToken`, so every holder of the "
-        "control token can sign an attestation.",
+        "`engineKey`. Without it, `narwhal deploy` derives the key from `routerToken`, so every "
+        "holder of the control token can sign an attestation.",
     ),
     (
         "engineKey",

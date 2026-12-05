@@ -131,7 +131,7 @@ The key of an entry is the stage name, or `<stage>[<instance>]` for a stage that
 | `timeout` | The stage passed its time limit. | set | set |
 | `cancelled` | An interrupt or a stop request ended the attempt. | set | set |
 | `interrupted` | A later runner found the attempt still `running` after its runner ended, or the action stopped part-way. | set | set |
-| `invalidated` | A passed or interrupted attempt is not current: the output of an earlier stage changed, a product of another instance of the stage changed, or a fact the attempt produced was spent. | set | null |
+| `invalidated` | A passed or interrupted attempt is not current: the output of an earlier stage changed, a product of another instance of the stage changed, or a later stage found a fact that the attempt produced unusable. See [Stages that rerun an earlier stage](../../concepts/deployment-stages.md#stages-that-rerun-an-earlier-stage). | set | null |
 
 Only an `invalidated` entry has `invalidation`. Only a `passed` or `invalidated` entry can have `reused`.
 

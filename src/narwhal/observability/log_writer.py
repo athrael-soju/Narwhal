@@ -41,7 +41,7 @@ class LogWriter:
         self._records.put((handler, record))
 
     def stop(self) -> None:
-        """Give the loggers their own handlers again, then write the queued records."""
+        """Give the loggers their own handlers again, then wait up to 5 s for the queued records."""
         for logger in self._loggers:
             logger.handlers = [
                 handler.target if isinstance(handler, DeferredHandler) else handler

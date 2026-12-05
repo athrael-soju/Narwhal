@@ -177,7 +177,7 @@ SETTINGS: tuple[Setting, ...] = (
         "enum",
         "predictive",
         "predictive refuses a request that fails the projected TTFT or decode checks; open "
-        "admits every one",
+        "skips them. The router applies the in-flight limit and the queue in both modes",
         "predictive",
         "open",
     ),
@@ -201,12 +201,17 @@ SETTINGS: tuple[Setting, ...] = (
     ),
     _s("serving.retry_base_s", "decimal", "0.1", "Seconds before the first retry"),
     _s("serving.retry_cap_s", "decimal", "1.0", "Longest delay before a retry"),
-    _s("serving.retry_budget", "int", 10, "Retry credits in the pool"),
+    _s(
+        "serving.retry_budget",
+        "int",
+        10,
+        "Retry credits the shared pool starts with and holds at most",
+    ),
     _s(
         "serving.retry_replenish",
         "decimal",
         "0.1",
-        "Credits each request adds when its output starts streaming or it completes, at most 1",
+        "Credits a request adds to the pool once, when its output starts streaming or it completes",
     ),
     _s("serving.max_request_bytes", "int", 4 * 1024 * 1024, "Largest request body"),
     _s("serving.max_response_bytes", "int", 16 * 1024 * 1024, "Largest response body retained"),
@@ -283,13 +288,15 @@ SETTINGS: tuple[Setting, ...] = (
         "profiles.max_decode_fit_mape",
         "decimal",
         "0.05",
-        "Maximum mean absolute percentage error permitted for a decode fit",
+        "Largest mean absolute percentage error, as a fraction, that a decode fit may have on "
+        "the samples it was fitted to",
     ),
     _s(
         "profiles.max_decode_cv_mape",
         "decimal",
         "0.13",
-        "Maximum cross-validated mean absolute percentage error permitted for a decode fit",
+        "Largest mean absolute percentage error, as a fraction, that a decode fit may have in "
+        "leave-one-out cross-validation",
     ),
 )
 

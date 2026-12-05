@@ -50,7 +50,7 @@ python -m narwhal.deployment.load_trial [-h] --base BASE [--unix-socket UNIX_SOC
 | `--out` | path | | Directory to create for the output files. It must not exist. Required. |
 | `--api-key-env` | string | | Name of the environment variable that contains the bearer token of the requests. |
 | `--router-token-env` | string | | Name of the environment variable that contains the control token for the requests to /narwhal/state. Applies to run. |
-| `--backend` | `llamacpp`, `sglang`, `trtllm` or `vllm` | `vllm` | Engine backend of the fleet. On a backend whose streams carry no token IDs, prepare draws prompts from a fixed token ID pool, and run counts each streamed choice as one output token. |
+| `--backend` | `llamacpp`, `sglang`, `trtllm` or `vllm` | `vllm` | Engine backend of the fleet. On a backend whose streams carry one token in each chunk and no token IDs, prepare draws prompts from a fixed token ID pool, and run counts each streamed choice as one output token. prepare and run refuse a backend whose streams carry neither. |
 | `--workload` | path | | Workload file from prepare. run requires it. |
 | `--expected-model` | string | | Served model name the workload must contain. Applies to run. |
 | `--input-tokens` | integer | `8192` | Prompt tokens of each request. Applies to prepare. |
@@ -310,7 +310,7 @@ python -m narwhal.deployment.host_http wait [-h] [--ca CA] [--connect CONNECT] u
 | `url` | string | | URL to request. |
 | `seconds` | float | | Seconds to wait. |
 | `--ca` | string | | PEM file of certificates to trust for an https URL, beside the system's. |
-| `--connect` | string | | HOST:PORT to connect to for an https URL, verified against its host. |
+| `--connect` | string | | HOST:PORT to connect to in place of the host and port of an https URL. The certificate is still verified against the URL's host. |
 
 ### `python -m narwhal.deployment.host_http responses`
 
