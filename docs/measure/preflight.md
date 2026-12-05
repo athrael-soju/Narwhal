@@ -59,6 +59,8 @@ By default, `consume` probes every directed pair of engines that their role pins
 - **`--repeats N`**: Probes each pair `N` times.
 - **`--no-kv`**: Skips `hca`, `produce` and `consume`.
 
+Before the first probe into each consumer, `consume` sends one handoff into it without the first-token deadline and prints its first-token time on a `warm` line. A restarted engine's first handoff, or its first after it takes the decode role, can take longer than the calibrated deadline, which comes from engines already in use. The warm-up does not pass or fail a gate.
+
 For engines that share a host and whose sidecars publish HCA port counters, `consume` also checks that each handoff sent bytes through the HCA of the producer. A ring can leave such a pair without a probe. The command then reports the untested shared-host transfer path as skipped.
 
 This command checks the engines without a KV transfer:

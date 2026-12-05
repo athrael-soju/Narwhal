@@ -87,7 +87,7 @@ A stage instance keeps its recorded result only when its last attempt passed and
 - A live fact that the stage produced is gone.
 - The digest of a fact that reruns the stage differs from the recorded digest.
 
-`narwhal deploy plan` makes these decisions without running a stage and prints each reason, such as `discovery changed` or `attempt 2 failed`. It does not run the check of a restarted process, and it lists the live facts that only a run can observe. A decision can depend on a product of an earlier stage that is itself due to run. `plan` then reports that the stage runs after the earlier one if the product changes.
+`narwhal deploy plan` makes these decisions without running a stage and prints each reason, such as `discovery changed` or `attempt 2 failed`. It does not run the check of a restarted process, and it lists the live facts that only a run can observe. A decision can depend on a product of an earlier stage that is itself due to run. `plan` then lists that product with the live facts: the stage holds its result unless the run finds the product changed.
 
 ### Live facts
 

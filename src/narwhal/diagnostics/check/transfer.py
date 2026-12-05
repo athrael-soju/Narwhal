@@ -202,7 +202,20 @@ async def gate_consume(
     )
     seen: set[tuple[str, str]] = set()
     hca_checked: set[tuple[str, str]] = set()
+    warmed: set[str] = set()
     for src, dst in pairs:
+        if dst not in warmed:
+            warmed.add(dst)
+            outcome = await _warm(
+                cfg,
+                client,
+                key,
+                switcher,
+                (by_id[src], by_id[dst]),
+                launches,
+                {**body, **dialect.cold_probe_extras()},
+            )
+            print(f"  warm  {src} -> {dst}: {outcome}")
         record: dict[str, object] = {"producer": src, "consumer": dst}
         decode_started: float | None = None
         first_token_seconds: float | None = None
@@ -365,6 +378,39 @@ async def gate_consume(
         if evidence is not None:
             evidence.append(record)
     _skip_unprobed_hca(cfg, ids, hca, hca_checked, rep)
+
+
+async def _warm(
+    cfg: FleetConfig,
+    client: EngineClient,
+    key: EngineKey,
+    switcher: Any,
+    pair: tuple[Any, Any],
+    launches: Mapping[str, Any],
+    body: dict[str, Any],
+) -> str:
+    """Handoff into a consumer without the first-token deadline, as the outcome to print."""
+    # A consumer's first handoff after its engine starts or first takes the decode role can
+    # take longer than the calibrated deadline, which comes from engines already in use.
+    src, dst = pair
+    first: float | None = None
+    try:
+        if switcher.engine_held:
+            async with key.client(timeout=cfg.health_timeout_s) as control:
+                await switcher.place(
+                    control, (src.url, launches.get(src.iid)), (dst.url, launches.get(dst.iid))
+                )
+        async with asyncio.timeout(cfg.request_timeout_s):
+            handoff = await client.start_handoff(
+                src.url, "/v1/completions", body, {}, producer=launches.get(src.iid)
+            )
+            started = time.monotonic()
+            async for batch in client.decode_handoff(handoff, dst.url, "/v1/completions", body, {}):
+                if first is None and any(sse_token_count(event) for event in batch):
+                    first = time.monotonic() - started
+    except (EngineError, TimeoutError, httpx.HTTPError) as exc:
+        return f"{type(exc).__name__}: {exc}"
+    return "no tokens" if first is None else f"first token {first:.3f}s"
 
 
 async def _hca_reading(
