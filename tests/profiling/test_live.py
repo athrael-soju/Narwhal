@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import pickle
 
 import httpx
 import pytest
@@ -10,6 +11,7 @@ import pytest
 from narwhal.contracts import LIFECYCLE, MEMBERSHIP, versioned
 from narwhal.profiling.probe import fleet as fleet_probe
 from narwhal.profiling.probe.cli import main
+from narwhal.profiling.probe.instance import KeptPrefill
 from narwhal.profiling.store import ProfileStore
 
 SWEEP = [
@@ -308,3 +310,12 @@ def test_engines_on_dedicated_devices_are_profiled_in_separate_processes(
 
     assert main(["--fleet", str(fleet_file()), *SWEEP]) == 0
     assert split == [[["e0"], ["e1"]]]
+
+
+def test_a_rejection_crosses_a_process_boundary_whole():
+    kept = ("digest", KeptPrefill([(100.0, 0.1)], 16, [], "no cache"))
+    rejection = fleet_probe.ProfileRejected("e0 rejected", remeasure=False, kept=kept)
+
+    found = pickle.loads(pickle.dumps(rejection))
+
+    assert (str(found), found.remeasure, found.kept) == ("e0 rejected", False, kept)

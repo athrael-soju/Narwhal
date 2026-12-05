@@ -566,6 +566,16 @@ class ProfileRejected(RuntimeError):
         self.remeasure = remeasure
         self.kept = kept
 
+    def __reduce__(self) -> tuple[Any, ...]:
+        """Rebuild with the keyword arguments, as a lane process returns it to the parent."""
+        return (_rejection, (str(self), self.remeasure, self.kept))
+
+
+def _rejection(
+    message: str, remeasure: bool, kept: tuple[str, KeptPrefill] | None
+) -> ProfileRejected:
+    return ProfileRejected(message, remeasure=remeasure, kept=kept)
+
 
 REJECTED_REMEASUREMENTS = 2
 
