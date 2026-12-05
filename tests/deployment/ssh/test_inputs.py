@@ -215,11 +215,26 @@ def test_a_pair_sharing_the_router_host_says_what_to_move_to_a_third_host(paired
 
 def test_a_pair_with_its_balancer_and_witness_elsewhere_survives_either_router_host(paired_env):
     paired_env["NARWHAL_LOAD_BALANCER_SSH"] = "deploy@host-b"
+    paired_env["NARWHAL_NODE_3_SSH"] = "deploy@host-c"
 
     text = survival(paired_env)
 
-    assert "loss of node-1 (primary router) or node-3 (standby router)" in text
+    assert "loss of node-1 (primary router) or node-3 (standby router)." in text
+    assert "fewer than" not in text
     assert "Put" not in text
+
+
+def test_a_pair_names_the_hosts_whose_loss_leaves_too_few_engines(paired_env):
+    paired_env["NARWHAL_LOAD_BALANCER_SSH"] = "deploy@host-c"
+    paired_env["NARWHAL_STANDBY_ROUTER_SSH"] = "deploy@host-b"
+
+    text = survival(paired_env)
+
+    assert "keeps serving through the loss of no single host." in text
+    assert (
+        "The loss of node-1 (primary router) or node-2 (standby router) leaves fewer than 2 "
+        "engines. It stops when node-3 (load balancer, witness) is lost"
+    ) in text
 
 
 def test_placed_splits_each_hosts_engine_roles_from_its_other_roles(paired_env):

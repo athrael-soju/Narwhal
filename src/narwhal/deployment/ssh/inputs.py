@@ -57,6 +57,7 @@ from ..spec.inputs import (
     settings,
 )
 from ..spec.role_env import ATTESTATION_KEY_ENV
+from ..spec.topology import SERVING_ENGINES
 from . import trial as capacity
 
 ROUTER_STOP_MARGIN_SECONDS = 15
@@ -211,19 +212,29 @@ def survival(env: Mapping[str, str]) -> str:
     roles = {
         host.id: [_ROLE_NAMES[role] for role in host.roles if role in _ROLE_NAMES] for host in hosts
     }
-    layout = list(dict.fromkeys(owner[role] for role in _ROLE_NAMES if role in owner))
+    engines = {host.id: sum(r.startswith("engine-") for r in host.roles) for host in hosts}
     needed = {owner["load-balancer"], owner["witness"]}
     routers = {owner["router"], owner["standby-router"]}
-    survives = [host for host in layout if host not in needed and routers - {host}]
-    stops = [host for host in layout if host not in survives]
+    stops = [host.id for host in hosts if host.id in needed or not routers - {host.id}]
+    short = [
+        host.id
+        for host in hosts
+        if host.id not in stops and sum(engines.values()) - engines[host.id] < SERVING_ENGINES
+    ]
+    survives = [host.id for host in hosts if host.id not in stops and host.id not in short]
 
     def named(ids: list[str]) -> str:
-        return " or ".join(f"{host} ({', '.join(roles[host])})" for host in ids) or "no host"
+        return " or ".join(
+            f"{host} ({', '.join(roles[host])})" if roles[host] else host for host in ids
+        )
 
     text = (
         "The router pair elects its primary through narwhal-witness. It keeps serving through the "
-        f"loss of {named(survives)}, and stops when {named(stops)} is lost"
+        f"loss of {named(survives) or 'no single host'}"
     )
+    if short:
+        text += f". The loss of {named(short)} leaves fewer than {SERVING_ENGINES} engines"
+    text += f". It stops when {named(stops)} is lost"
     moved = [
         field
         for field, role, named_by in (
