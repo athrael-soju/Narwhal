@@ -121,6 +121,8 @@ class InstanceMonitor:
         self._decode_started: set[str] = set()
         self._decode_ended: set[str] = set()
         self._missed_first_token: set[str] = set()
+        self._cold: set[str] = set()
+        self._warm_at: dict[str, float] = {}
         self._last_prefill_activity: dict[str, float] = {}
         self._lent: dict[str, list[_LentWindow]] = {}
         self.requests_sent: dict[str, int] = {}
@@ -135,12 +137,22 @@ class InstanceMonitor:
         self._decode_tokens[instance.iid] = instance.decode_tokens()
         self._decoding[instance.iid] = [0, 0]
         self.requests_sent.setdefault(instance.iid, 0)
+        self.cold_start(instance.iid)
+
+    def cold_start(self, iid: str) -> None:
+        """Leave out of an engine's handoff delay the handoffs until its next one completes."""
+        # An engine's first handoff after it starts or takes the decode role can take seconds
+        # longer than the rest; priced in, it would refuse every request of the next interval.
+        self._cold.add(iid)
+        self._warm_at.pop(iid, None)
 
     def remove(self, iid: str) -> None:
         """Stop tracking an engine."""
         instance = self.instances.pop(iid, None)
         self._missed_first_token.discard(iid)
+        self._cold.discard(iid)
         for table in (
+            self._warm_at,
             self._windows,
             self._handoffs,
             self._prices,
@@ -289,7 +301,11 @@ class InstanceMonitor:
             )
             window.add(self._unpriced_gap(iid, prev, now), expected)
         elif prev is not None:
-            self._handoffs[iid].add(now - prev)
+            if iid in self._cold:
+                self._cold.discard(iid)
+                self._warm_at[iid] = now
+            elif prev >= self._warm_at.get(iid, float("-inf")):
+                self._handoffs[iid].add(now - prev)
         if rid not in self._decode_started and iid in self._missed_first_token:
             self._missed_first_token.discard(iid)
             self.on_capacity_change()

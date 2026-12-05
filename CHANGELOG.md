@@ -7,6 +7,11 @@ All notable changes to Narwhal are documented in this file. Releases after 0.52.
 ### Changed
 
 - `calibrate` takes 10 samples per group by default instead of 100, and a complete calibration needs at least 10. `spec.calibration.samples`, `NARWHAL_CALIBRATION_SAMPLES` and `narwhal-check --samples` accept 10 to 100000. In 18 live calibrations, the first 10 samples of each group gave the same first-token deadline within 0.04 s, because the 0.5 s pad dominates it. A fleet file that sets `samples` keeps its value. A calibration base taken with another sample count is measured again.
+- The tested SGLang image is `lmsysorg/sglang:v1.0.0`. SGLang 1.0 switches an engine's role only for a request with its admin key, so engines launch with the engine key as both `--api-key` and `--admin-api-key`, and an SGLang fleet needs `engineKey` in the secrets file on SSH or `spec.engines.apiKeySecret` on Kubernetes; `deploy init` generates it. `ENGINE_ARGS` accepts `--disable-decode-cuda-graph` and `--disable-prefill-cuda-graph` in place of `--disable-cuda-graph`, which SGLang 1.0 removed.
+
+### Fixed
+
+- The router leaves an engine's first handoff after it joins or takes the decode role, and the handoffs that overlap it, out of the handoff delay that admission adds to the projected TTFT. On SGLang v1.0.0 those handoffs took 7 to 9 s, and the delay they set refused every request of the next interval with HTTP 429.
 
 ## [0.54.0] - 2026-12-05
 
@@ -20,7 +25,6 @@ All notable changes to Narwhal are documented in this file. Releases after 0.52.
 
 ### Changed
 
-- The tested SGLang image is `lmsysorg/sglang:v1.0.0`. SGLang 1.0 switches an engine's role only for a request with its admin key, so engines launch with the engine key as both `--api-key` and `--admin-api-key`, and an SGLang fleet needs `engineKey` in the secrets file on SSH or `spec.engines.apiKeySecret` on Kubernetes; `deploy init` generates it. `ENGINE_ARGS` accepts `--disable-decode-cuda-graph` and `--disable-prefill-cuda-graph` in place of `--disable-cuda-graph`, which SGLang 1.0 removed.
 - The tested vLLM image is `vllm/vllm-openai:v0.34.0`. NIXL handshakes between v0.34.0 and v0.30.0 engines fail, so upgrade every engine of a fleet together. `ENGINE_ARGS` accepts `--no-enable-extensible-kv-cache`.
 - When `narwhal-profile` retries a rejected decode fit, it repeats only the decode sweep and the prefill-share measurement. It reuses the cold- and cached-prefill samples while the engine's process generation is unchanged.
 - `narwhal deploy transfer-measure`, `cache-groups` and `fabric` read the host inventory and the launch configuration from the run's recorded `discover` attempt and do not accept `--config` or `--hosts`. Remove both options from scripts that call these commands.

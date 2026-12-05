@@ -259,3 +259,25 @@ def test_shared_device_profiles_exclude_an_unmeasured_role_mix(fleet, store, mak
 
     assert donor is None
     assert "shared-device" in reason
+
+
+def test_a_move_to_decode_leaves_the_engines_next_handoff_out_of_its_delay(
+    fleet, request_for, clock
+):
+    scheduler = fleet()
+    monitor = scheduler.monitor
+    for engine in ("p0", "p1"):
+        monitor.dispatched(engine, request_for(f"warm-{engine}", phase="decode"))
+        monitor.first_token("d2", f"warm-{engine}")
+        monitor.output_token(engine, f"warm-{engine}")
+        monitor.finished(engine, f"warm-{engine}")
+
+    moved = scheduler.roles.flip(Role.DECODE, "reactive")
+    for rid, handoff in (("r1", 4.0), ("r2", 1.0)):
+        monitor.dispatched(moved.iid, request_for(rid, phase="decode"))
+        monitor.first_token("p1", rid)
+        clock.advance(handoff)
+        monitor.output_token(moved.iid, rid)
+    monitor.roll_interval()
+
+    assert monitor.handoff_delay(moved.iid) == 1.0
