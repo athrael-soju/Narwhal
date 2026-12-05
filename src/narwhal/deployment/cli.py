@@ -766,7 +766,11 @@ def _dispatch(args: argparse.Namespace, environ: Mapping[str, str]) -> int:
         "shell": shell_command,
         "tunnel": tunnel_command,
     }
-    if args.run is not None and args.action in ("transfer-measure", "fabric", "shell"):
+    if getattr(args, "run", None) is not None and args.action in (
+        "transfer-measure",
+        "fabric",
+        "shell",
+    ):
         # These read the hosts from the run record, and the inventory of discover lies there.
         return actions[args.action](args, [], env)
     hosts = fleet_hosts(args, env)
