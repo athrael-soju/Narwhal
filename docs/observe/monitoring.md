@@ -93,7 +93,7 @@ Run `curl` in a second terminal. Each entry of `activeTargets` has its scrape jo
 
 ### Give Prometheus the control token
 
-The routers' `/metrics` and `/narwhal/targets` need the control token. The chart's Prometheus mounts it from the Secret in `monitoring.controlTokenSecret`, by default `narwhal-router-token`, key `token`, which the controller generates for a fleet without `spec.controlTokenSecret`. When the fleet specifies its own Secret in `spec.controlTokenSecret`, set `monitoring.controlTokenSecret` to the same name and key. Until the Secret exists, the router scrapes and the read of `/narwhal/targets` fail with HTTP 401, so Prometheus has no engine targets.
+The routers' `/metrics` and `/narwhal/targets` need the control token. The chart's Prometheus mounts it from the Secret in `monitoring.controlTokenSecret`, by default `narwhal-router-token`, key `token`, which the controller generates for a fleet without `spec.controlTokenSecret`. When the fleet specifies its own Secret in `spec.controlTokenSecret`, set `monitoring.controlTokenSecret` to the same name and key. Until Prometheus can read that Secret, it sends no request to the routers: the router targets report `unable to read authorization credentials` in `lastError`, and Prometheus has no engine targets.
 
 ### Send alerts to an Alertmanager
 
