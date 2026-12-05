@@ -107,7 +107,7 @@ For each group, the candidate deadline is the larger of the slowest sample and 1
 
 The calibration is `complete` when `--samples` is at least 100, every sample of every group completed, every group was measured, no engine process changed during the run, and the candidate is below `serving.request_timeout_s`. Otherwise the file has the status `incomplete` and the command exits with status 1. The command also exits with status 1 when it cannot restore the engine roles.
 
-Pass `--router-url` with the URL of the active router when a router serves the fleet, and set `NARWHAL_ROUTER_TOKEN` to its control token. The command then fails unless the router reports every engine that it measures as drained or outside the fleet.
+Pass `--router-url` with the URL of the active router when a router serves the fleet, and set `NARWHAL_ROUTER_TOKEN` to its control token. The command then fails unless the router reports every engine that it measures as drained or outside the fleet. Every pair includes two engines, and the router drains one engine at a time, so take the engines out with a [whole-wave drain](../operate/restart-engines.md#request-the-wave-drain). The wave ends only when every engine has restarted.
 
 ### Set the deadline
 
