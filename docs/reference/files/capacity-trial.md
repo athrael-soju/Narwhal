@@ -49,36 +49,36 @@ The stage rejects a trial before it sends any request in these cases:
 
 ## Example of one request rate
 
-The values are those of a test fixture. A trial file with these fields offers two rates:
+The values come from a trial that passed on a fleet of eight TensorRT-LLM engines with a router pair. Its trial file offers two rates:
 
 ```json
 {
   "schema": "narwhal.capacity-trial",
   "schema_version": 1,
-  "input_tokens": 512,
+  "input_tokens": 1024,
   "output_tokens": 64,
-  "seed": 0,
-  "requests": 100,
-  "rates_rps": [0.5, 1.0],
+  "seed": 1729,
+  "requests": 200,
+  "rates_rps": [2, 4],
   "ttft_s": 2.0,
-  "tpot_s": 0.1,
-  "attainment": 0.9
+  "tpot_s": 0.05,
+  "attainment": 0.95
 }
 ```
 
-For the rate `0.5`, the stage:
+For the rate `2`, the stage:
 
-1. Runs `load_trial run` with the rate and the limits of the trial file, and keeps its log in `rate-0.5.log`. Besides the options for the router, the timeout, the workload and the expected model, the command line has:
+1. Runs `load_trial run` with the rate and the limits of the trial file, and keeps its log in `rate-2.log`. Besides the options for the router, the timeout, the workload and the expected model, the command line has:
 
     ```text
-    --rate 0.5 --requests 100 --ttft 2 --tpot 0.1 --attainment 0.9 --max-inflight 64 --max-lag 0.05 --out <attempt directory>/rate-0.5
+    --rate 2 --requests 200 --ttft 2 --tpot 0.05 --attainment 0.95 --max-inflight 64 --max-lag 0.05 --out <attempt directory>/rate-2
     ```
 
-2. Reads `rate-0.5/summary.json`, written by the client. Its inputs come back as `offered` 100, `offered_rate_rps` 0.5, `offer_window_s` 200 and `required_attainment` 0.9. The measured fields, such as `attainment`, depend on the run.
-3. Adds `journal-rows.json`, `samples.json` and `reconcile.json` to `rate-0.5/`.
-4. Records the rate as a row of `rates` in `trial-result.json`: `rate_rps` 0.5, the summary fields, `passed`, `control` and `reconciled`.
+2. Reads `rate-2/summary.json`, written by the client. Its inputs come back as `offered` 200, `offered_rate_rps` 2, `offer_window_s` 100 and `required_attainment` 0.95. In this run, all 200 requests were within the limits, for an `attainment` of 1.
+3. Adds `journal-rows.json`, `samples.json` and `reconcile.json` to `rate-2/`.
+4. Records the rate as a row of `rates` in `trial-result.json`: `rate_rps` 2, the summary fields, `passed`, `control` and `reconciled`.
 
-The stage then runs the rate `1.0` in `rate-1/`, unless the rate `0.5` failed.
+The stage then runs the rate `4` in `rate-4/`, unless the rate `2` failed.
 
 ## Files of the `trial` stage
 

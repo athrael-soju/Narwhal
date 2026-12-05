@@ -14,27 +14,37 @@ type: reference
 
 ## One stage in both documents
 
-The values below are illustrative. A `preflight` entry of `run.json` that passed on its first attempt, with the fields that the status document uses:
+The values below come from a router pair on SSH hosts, with the times rounded to milliseconds. The two `preflight` entries of `run.json` passed, on the fourth and third attempts of their stage instances, with the fields that the status document uses:
 
 ```json
-"preflight[r1]": {
+"preflight[node-1]": {
   "stage": "preflight",
-  "instance": "r1",
+  "instance": "node-1",
   "status": "passed",
-  "attempt": 1,
-  "started_at": 1700000000.0,
-  "ended_at": 1700000090.0,
+  "attempt": 4,
+  "started_at": 1796432851.876,
+  "ended_at": 1796432902.542,
+  "reused": null
+},
+"preflight[nw-b]": {
+  "stage": "preflight",
+  "instance": "nw-b",
+  "status": "passed",
+  "attempt": 3,
+  "started_at": 1796432902.559,
+  "ended_at": 1796432958.378,
   "reused": null
 }
 ```
 
-`deployment-status.json` copies one row of `stages` from the entry, with `status` renamed to `state`, and the time of the latest passed `preflight` as `qualified_at`:
+`deployment-status.json` copies one row of `stages` from each entry, with `status` renamed to `state`, and the time of the latest passed `preflight` as `qualified_at`:
 
 ```json
 {
-  "qualified_at": 1700000090.0,
+  "qualified_at": 1796432958.378,
   "stages": [
-    {"stage": "preflight", "instance": "r1", "state": "passed"}
+    {"stage": "preflight", "instance": "node-1", "state": "passed"},
+    {"stage": "preflight", "instance": "nw-b", "state": "passed"}
   ]
 }
 ```

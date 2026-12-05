@@ -39,6 +39,25 @@ narwhal fleet status
 
 When no engine differs, the last line is `Every engine matches the fleet file.`
 
+A router pair with eight engines, with the router addresses replaced:
+
+```text
+Router http://192.0.2.10:8000: holds the lease, ready
+Router http://192.0.2.11:8000: not ready (shadowing)
+Lease epoch 11; membership generation 0
+  n1: prefill, active, in placement
+  n2: decode, active, in placement
+  n3: decode, active, in placement
+  n4: decode, active, in placement
+  n5: decode, active, in placement
+  n6: decode, active, in placement
+  n7: decode, active, in placement
+  n8: decode, active, in placement
+Every engine matches the fleet file.
+```
+
+The standby reports `not ready (shadowing)` while it follows the lease holder.
+
 `status` compares the fleet with the fleet file only when it has the run directory of `narwhal deploy run`. By default, the command locates the run directory associated with the configured fleet file. For another directory, add `--run RUN`.
 
 An engine differs from the fleet file in one of these ways:
