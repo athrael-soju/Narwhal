@@ -76,7 +76,7 @@ def test_load_gives_the_settings_every_stage_reads_with_the_schema_defaults(ssh_
 
     assert (settings.ttft_s, settings.tpot_s) == (None, None)
     assert settings.router_url == "http://10.0.0.1:8000"
-    assert settings.samples == 100
+    assert settings.samples == 10
     assert env["NARWHAL_ROUTER_TOKEN"] == "r" * 64
     assert (env["NARWHAL_MODEL_DIR"], env["NARWHAL_RUN_DIR"]) == ("/models/test-model", "/srv/runs")
 

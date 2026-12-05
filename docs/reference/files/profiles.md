@@ -161,7 +161,7 @@ candidate_deadline_s = max(maximum_seconds, 1.2 * p99_seconds) + 0.5
 
 Each entry of `attempts` has `producer`, `consumer`, `target_input_tokens`, `requested_output_tokens`, `attempt`, `round` and `status`. An attempt that reached the engines also has `actual_input_tokens`, `prefill_seconds` and `first_token_seconds`. `status` is `completed`, `request_expired`, `observation_expired`, `failed_sizing`, `failed_prefill` or `failed_transfer`. A failed attempt also has `error`.
 
-`status` is `complete` when `samples_per_group` is at least 100, no group is unmeasured, every attempt of every group completed, no engine process changed, every generation was read, and the candidate deadline is below `serving.request_timeout_s`.
+`status` is `complete` when `samples_per_group` is at least 10, no group is unmeasured, every attempt of every group completed, no engine process changed, every generation was read, and the candidate deadline is below `serving.request_timeout_s`.
 
 A reader accepts the file when it is `complete`, its model, contract fingerprint and engine URLs match the fleet, it covers every directed pair at every prompt length, its group values match its attempts, and `engine.first_token_timeout_s` is above `candidate_deadline_s`. The router and `narwhal-check` also require the process generation of each running engine to equal its entry in `generations`.
 

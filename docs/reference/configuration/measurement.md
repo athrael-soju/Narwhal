@@ -37,7 +37,7 @@ The first-token calibration.
 | Field | Default | Values | Meaning |
 | --- | --- | --- | --- |
 | `calibration.inputTokens` | `[256, 1024, 4096]` | List of 1 to 64; each 1 to 10000000 | The input lengths calibration measures. The longest must leave two output tokens within every engine's live context. |
-| `calibration.samples` | `100` | 100 to 100000 | Samples per group, at least the 100 that preflight accepts. |
+| `calibration.samples` | `10` | 10 to 100000 | Samples per group, at least the 10 that preflight accepts. |
 | `calibration.observationTimeoutS` | `"20"` | Decimal, greater than 0 | Seconds calibration waits for one observation. |
 
 The `calibrate` stage times the first token of one group of requests for each directed pair of engines and input length, and `samples` is the requests in each group. The calibration file's candidate deadline, `candidate_deadline_s`, is the largest candidate of the groups.

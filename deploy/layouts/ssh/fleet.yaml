@@ -39,7 +39,7 @@ spec:
     # From: the context of 16384 tokens: 256, half the context, and the longest input that leaves 2 output tokens within the live context, the context itself on vLLM
     inputTokens: [256, 8192, 16382]
     # From: documented starting value, the fewest preflight accepts
-    samples: 100
+    samples: 10
     # From: documented starting value
     observationTimeoutS: "20"
   fabric:

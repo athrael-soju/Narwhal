@@ -698,7 +698,7 @@ PAGES: tuple[Page, ...] = (
                         "`--ring`, `--no-kv` and a `--repeats` other than 1.",
                         "`--input-tokens`, `--calibration-out`, `--calibration-base`, "
                         "`--pairs-with`, `--router-url`, `--observation-timeout-s` and a "
-                        "`--samples` other than 100 require `--calibrate-first-token`.",
+                        "`--samples` other than 10 require `--calibrate-first-token`.",
                         "`--input-tokens` lists distinct positive counts. `--samples` is at "
                         "least 1.",
                         "`--observation-timeout-s` is above `engine.first_token_timeout_s` and at "

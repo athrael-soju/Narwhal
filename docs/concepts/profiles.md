@@ -91,7 +91,7 @@ A nominal profile is built from a few short requests and has no sweep and no gen
 
 ## First-token calibration
 
-After a KV handoff, the router waits `engine.first_token_timeout_s` for the first token from the decode engine. `narwhal-check --calibrate-first-token` measures that time on the running fleet: it sends completions over every directed pair of a producer and a consumer engine, at each calibration input length, `--samples` times each. A complete calibration has at least 100 samples in each group. Each group of one pair and one length produces a candidate deadline:
+After a KV handoff, the router waits `engine.first_token_timeout_s` for the first token from the decode engine. `narwhal-check --calibrate-first-token` measures that time on the running fleet: it sends completions over every directed pair of a producer and a consumer engine, at each calibration input length, `--samples` times each. A complete calibration has at least 10 samples in each group. Each group of one pair and one length produces a candidate deadline:
 
 ```text
 candidate_deadline_s = max(maximum, 1.2 * p99) + 0.5

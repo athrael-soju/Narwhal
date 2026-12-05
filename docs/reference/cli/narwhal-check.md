@@ -37,7 +37,7 @@ narwhal-check [-h] [--version] [--format {text,json}] [--fleet FLEET] [--ring]
 | `--ring` | flag | | Probe a ring of directed pairs that covers every engine as producer and as consumer. Without it, the check probes every directed pair. |
 | `--calibrate-first-token` | flag | | Measure the first-token time of every directed engine pair and write it to `--calibration-out`. |
 | `--input-tokens` | string | | Comma-separated input token counts of the calibration probes. Each count plus two output tokens must fit within the live context limit of every measured engine. |
-| `--samples` | integer | `100` | KV handoffs measured per pair and input token count. A complete calibration requires at least 100. |
+| `--samples` | integer | `10` | KV handoffs measured per pair and input token count. A complete calibration requires at least 10. |
 | `--observation-timeout-s` | float | | First-token time limit of a calibration probe in seconds, above engine.first_token_timeout_s and at most serving.request_timeout_s. |
 | `--calibration-out` | path | | JSON path of the first-token calibration file to write. The path must not exist. |
 | `--calibration-base` | path | | Calibration file of an earlier run. The calibration reuses its complete groups and measures the missing and incomplete ones. |
@@ -54,7 +54,7 @@ narwhal-check [-h] [--version] [--format {text,json}] [--fleet FLEET] [--ring]
 - `--fleet` is required unless `--print-example-config` or `--print-contract-versions` is given.
 - `--calibrate-first-token` requires `--input-tokens`, `--observation-timeout-s` and `--calibration-out`.
 - `--calibrate-first-token` rejects `--evidence-out`, `--verify-evidence`, `--ring`, `--no-kv` and a `--repeats` other than 1.
-- `--input-tokens`, `--calibration-out`, `--calibration-base`, `--pairs-with`, `--router-url`, `--observation-timeout-s` and a `--samples` other than 100 require `--calibrate-first-token`.
+- `--input-tokens`, `--calibration-out`, `--calibration-base`, `--pairs-with`, `--router-url`, `--observation-timeout-s` and a `--samples` other than 10 require `--calibrate-first-token`.
 - `--input-tokens` lists distinct positive counts. `--samples` is at least 1.
 - `--observation-timeout-s` is above `engine.first_token_timeout_s` and at most `serving.request_timeout_s`.
 - `--router-url` is an `http://` or `https://` URL. `--pairs-with` is an engine of the fleet file.

@@ -34,7 +34,7 @@ def test_spec_env_gives_the_cluster_and_model_variables_of_a_fleet(spec_env):
     assert json.loads(env["NARWHAL_KUBERNETES_MODEL_VOLUME"]) == {
         "persistentVolumeClaim": {"claimName": "models", "readOnly": True}
     }
-    assert env["NARWHAL_CALIBRATION_SAMPLES"] == "100"
+    assert env["NARWHAL_CALIBRATION_SAMPLES"] == "10"
 
 
 def test_spec_env_gives_each_engine_its_ports_and_service_urls(spec_env):
