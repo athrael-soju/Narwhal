@@ -7,7 +7,7 @@ metadata:
     "app.kubernetes.io/name": "narwhal"
     "app.kubernetes.io/part-of": "narwhal"
   annotations:
-    "narwhal-inference.com/schema-sha256": "5a312a6f113fa06ec6a3173bc57f421059c5919e14afa78190a85674195a89a8"
+    "narwhal-inference.com/schema-sha256": "da9c69e0856da196954cbe2f9c7db707b327633aee192f49d92c0e49e6974a95"
 spec:
   group: "narwhal-inference.com"
   names:
@@ -1389,7 +1389,7 @@ spec:
                           properties:
                             url:
                               type: "string"
-                              description: "https://HOST:PORT clients use, whose host the certificate names. HAProxy binds there unless bind is set"
+                              description: "Public HTTPS URL clients use. Its hostname must match the certificate. HAProxy binds to this address unless bind is set"
                               maxLength: 256
                               pattern: "^https://[^\\s/\\x00-\\x1f\\x7f-\\x9f]+/?$"
                             bind:

@@ -5,7 +5,7 @@ type: concept
 
 # Security model
 
-The router does not authenticate inference clients. Operators and the routers of a pair present the control token. The router presents the engine key to the engines. For where each credential is set, see [Environment variables](../reference/configuration/environment.md), [SSH target](../reference/configuration/ssh.md) and [NarwhalFleet](../reference/configuration/narwhalfleet.md).
+Inference routes do not require client credentials. Operators and router peers use the control token; the router uses the engine key to authenticate to engines. For where each credential is set, see [Environment variables](../reference/configuration/environment.md), [SSH target](../reference/configuration/ssh.md) and [NarwhalFleet](../reference/configuration/narwhalfleet.md).
 
 | Credential | Presented by | Checked by | Authorizes |
 | --- | --- | --- | --- |
@@ -20,7 +20,7 @@ To report a vulnerability, open a [GitHub security advisory](https://github.com/
 
 ## Client requests
 
-The router does not authenticate the clients of the serving endpoint. `POST /v1/completions`, `POST /v1/chat/completions`, `GET /v1/models`, `GET /health` and `GET /ready` need no credential. Every other route needs the control token. Put an ingress in front of the routers that does the following:
+`POST /v1/completions`, `POST /v1/chat/completions`, `GET /v1/models`, `GET /health` and `GET /ready` need no client credential. Every other route needs the control token. Put an ingress in front of the routers that does the following:
 
 - Terminates TLS and authenticates the client. HAProxy on SSH hosts and a Gateway on Kubernetes can terminate TLS: see [Serve over TLS](../deploy/ssh.md#serve-over-tls) and [Create the Gateway](../deploy/gateway.md#create-the-gateway). Neither authenticates the client.
 - Removes the credentials and the internal request IDs that the client sent, and sets the trusted values.

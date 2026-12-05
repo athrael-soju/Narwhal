@@ -7,7 +7,7 @@ type: concept
 
 The role controller changes how many engines serve prefill and how many serve decode as the workload changes. It moves one engine at a time. A fleet of four engines with two in each role can keep that split, move to three prefill engines and one decode engine, or move to one prefill engine and three decode engines. For the settings and their defaults, see [SLO and role control](../reference/configuration/role-control.md).
 
-This page names settings by their router fleet file keys, such as `controller.reactive.step_s`. The reference lists the NarwhalFleet field of each.
+Settings on this page use router fleet file keys, such as `controller.reactive.step_s`. The reference maps each key to its NarwhalFleet field.
 
 ## Roles and splits
 
