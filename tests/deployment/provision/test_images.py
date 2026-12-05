@@ -8,6 +8,7 @@ import tarfile
 
 import pytest
 
+from narwhal.deployment.provision import images
 from narwhal.deployment.provision.images import (
     archive,
     check,
@@ -18,6 +19,7 @@ from narwhal.deployment.provision.images import (
     role_files,
     target,
     wanted,
+    write_roles,
 )
 from narwhal.deployment.spec import release_manifest
 from narwhal.deployment.spec.hosts import Host
@@ -68,6 +70,35 @@ def test_role_files_give_engine_hosts_helpers_and_router_hosts_the_fleet():
         "attestation.key",
     }
     assert "attestation.key" not in role_files(WITNESS, [])
+
+
+@pytest.mark.parametrize("own", ["", "c" * 64], ids=["derived", "own"])
+def test_write_roles_gives_the_attestation_key_to_engine_and_router_hosts_only(
+    tmp_path, monkeypatch, own
+):
+    for name in ("check_hardware", "expose_colocated_gpus", "select_intra_host_transport"):
+        monkeypatch.setattr(images, name, lambda *args: None)
+    monkeypatch.setattr(images, "select_values", lambda *args: {})
+    monkeypatch.setattr(images, "load_launches", lambda *args: {})
+    monkeypatch.setattr(images, "profiling_limits", lambda *args: {})
+    monkeypatch.setattr(images, "helpers", lambda *args: [])
+    fleet = tmp_path / "fleet.json"
+    fleet.write_text("{}")
+    token = "ab" * 32
+    env = {
+        "NARWHAL_FLEET": str(fleet),
+        "NARWHAL_ROUTER_TOKEN": token,
+        "NARWHAL_ATTESTATION_KEY": own,
+    }
+
+    write_roles([ROUTER, ENGINE, WITNESS], env, tmp_path / "roles", "r")
+
+    key = own or attestation_key(token)
+    for host in (ROUTER, ENGINE):
+        assert (tmp_path / "roles" / host.id / "attestation.key").read_text() == key + "\n"
+    assert not (tmp_path / "roles" / WITNESS.id / "attestation.key").exists()
+    written = [path.read_text() for path in (tmp_path / "roles").rglob("*") if path.is_file()]
+    assert sum(key in text for text in written) == 2
 
 
 def test_the_attestation_key_derives_from_the_control_token_without_revealing_it():
