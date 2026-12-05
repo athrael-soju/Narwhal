@@ -7,7 +7,7 @@ metadata:
     "app.kubernetes.io/name": "narwhal"
     "app.kubernetes.io/part-of": "narwhal"
   annotations:
-    "narwhal-inference.com/schema-sha256": "56602b63bfb451f8e8057f9baf14ade1a4348891eba7267a92965e6a4fd41e37"
+    "narwhal-inference.com/schema-sha256": "46eaf6b5db8f1a3c0b50a8b3e1303e3d5378eaa95f5839756a0b72c8833920ae"
 spec:
   group: "narwhal-inference.com"
   names:
@@ -732,7 +732,7 @@ spec:
                   properties:
                     admission:
                       type: "string"
-                      description: "predictive refuses a request that fails the projected TTFT or decode checks; open admits every one. Default \"predictive\""
+                      description: "predictive refuses a request that fails the projected TTFT or decode checks; open skips those predictive refusals, while in-flight and queue limits still apply. Default \"predictive\""
                       maxLength: 32
                       enum:
                         - "predictive"

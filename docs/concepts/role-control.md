@@ -37,7 +37,7 @@ The controller keeps a history of `controller.reactive.window_s` seconds. Each a
 From this history the controller estimates the work of each phase as a number of engines:
 
 - **Prefill work**: The predicted prefill seconds of the arrivals in the window, divided by the length of the window. A cached prefix lowers the prediction for a prompt.
-- **Decode work**: The arrivals in the window divided by the request rate that one engine decodes within `slo.tpot_s` for that prompt and output length. The estimate is never below the mean resident decode load of the fleet during the window.
+- **Decode work**: The expected decode requests per second in the window, divided by the per-engine request rate that meets `slo.tpot_s` for those prompts and output lengths. The estimate is never below the mean resident decode load of the fleet during the window.
 
 The expected output length of a request is its requested length, scaled by the share that completed requests of similar prompt and output length delivered. The controller applies a share once it has three completions for that size. For a request with no output limit, it uses the median output of completed requests with a similar prompt length.
 

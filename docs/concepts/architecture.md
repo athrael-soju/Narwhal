@@ -54,7 +54,7 @@ A request to `POST /v1/completions` or `POST /v1/chat/completions` passes throug
 7. **Decode placement.** The scheduler picks the decode engine. It avoids the engine that ran the prefill when another decode engine is available.
 8. **Decode leg.** The engine client sends the original prompt to the decode engine with the handoff parameters and `stream` set to true. The decode engine takes the KV cache from the prefill engine and generates the output. See [KV handoff](kv-handoff.md).
 9. **Relay.** The router relays the events of the decode stream to a streaming client as they arrive. For a request without `stream`, it collects the events and returns one JSON body.
-10. **Outcome.** The router releases the request from both engines, counts the outcome, and writes one row to the journal with the engines, the timings and the attempts.
+10. **Outcome.** The router releases the request from both engines, counts the outcome, and queues a journal row with the engines, timings and attempts for the background writer.
 
 With a concurrent connector, the router places the decode engine before the prefill leg starts, and both legs run at the same time.
 

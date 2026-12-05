@@ -177,7 +177,7 @@ SETTINGS: tuple[Setting, ...] = (
         "enum",
         "predictive",
         "predictive refuses a request that fails the projected TTFT or decode checks; open "
-        "admits every one",
+        "skips those predictive refusals, while in-flight and queue limits still apply",
         "predictive",
         "open",
     ),
