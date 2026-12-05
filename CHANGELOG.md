@@ -4,6 +4,8 @@ All notable changes to Narwhal are documented in this file. Releases after 0.52.
 
 ## [Unreleased]
 
+## [0.55.0] - 2026-12-05
+
 ### Changed
 
 - `calibrate` takes 10 samples per group by default instead of 100, and a complete calibration needs at least 10. `spec.calibration.samples`, `NARWHAL_CALIBRATION_SAMPLES` and `narwhal-check --samples` accept 10 to 100000. In 18 live calibrations, the first 10 samples of each group gave the same first-token deadline within 0.04 s, because the 0.5 s pad dominates it. A fleet file that sets `samples` keeps its value. A calibration base taken with another sample count is measured again.
@@ -527,7 +529,8 @@ Narwhal's initial public release routes LLM inference across prefill and decode 
 
 See the configuration reference for defaults and the measurement guide for deployment requirements.
 
-[Unreleased]: https://github.com/athrael-soju/Narwhal/compare/v0.54.0...HEAD
+[Unreleased]: https://github.com/athrael-soju/Narwhal/compare/v0.55.0...HEAD
+[0.55.0]: https://github.com/athrael-soju/Narwhal/compare/v0.54.0...v0.55.0
 [0.54.0]: https://github.com/athrael-soju/Narwhal/compare/v0.53.1...v0.54.0
 [0.53.1]: https://github.com/athrael-soju/Narwhal/compare/v0.53.0...v0.53.1
 [0.53.0]: https://github.com/athrael-soju/Narwhal/compare/v0.52.1...v0.53.0
