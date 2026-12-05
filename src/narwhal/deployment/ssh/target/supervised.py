@@ -146,6 +146,7 @@ class Supervised:
             with contextlib.suppress(supervision.IdentityMismatch):
                 stopped = units.stop(supervision.identity_from_record(record))  # type: ignore[arg-type]
             stopped = units.discard(name) or stopped
+            self.remove_credentials(context, ssh, host, name)
         else:
             stopped = (
                 self.deployment.engine_stages.remove_container(
@@ -155,6 +156,17 @@ class Supervised:
             )
         if stopped:
             self.deployment.announce(f"{context.stage}: stopped the {name} on {host.id}, {why}")
+
+    def remove_credentials(self, context: StageContext, ssh: SSH, host: Host, name: str) -> None:
+        """Remove the credential directory of a process that a host no longer runs."""
+        _, remote_dir, _ = self.deployment.package_of(context)
+        directory = f"{self.home(ssh, host, context.stage)}/{remote_dir}/{CREDENTIAL_ROOT}/{name}"
+        ssh.run(
+            host,
+            context.stage,
+            f"remove the credentials of the {name}",
+            f"rm -rf -- {shlex.quote(directory)}",
+        )
 
     def stop_former_routers(self, context: StageContext, ssh: SSH) -> None:
         """Stop the routers, load balancer and witness that the fleet no longer runs."""

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import json
+import subprocess
 import tarfile
 
 import pytest
@@ -13,6 +14,7 @@ from narwhal.deployment.provision.images import (
     archive,
     check,
     copy,
+    copy_script,
     found_images,
     recorded,
     remote_dir,
@@ -25,6 +27,7 @@ from narwhal.deployment.spec import release_manifest
 from narwhal.deployment.spec.hosts import Host
 from narwhal.deployment.spec.release_manifest import Image, Manifest, Platform
 from narwhal.deployment.spec.role_env import attestation_key
+from narwhal.files import digest as file_digest
 
 ROUTER = Host("node-1", "SSH_A", None, ("engine-1", "router", "load-balancer"))
 ENGINE = Host("node-2", "SSH_B", None, ("engine-2",))
@@ -195,6 +198,28 @@ def test_copy_sends_the_role_files_as_a_tar_of_private_files(tmp_path, shell):
             (name, 0o600, 0) for name in role_files(ENGINE, ["probe.py"])
         }
     assert payload == archive(tmp_path, role_files(ENGINE, ["probe.py"]))
+
+
+def test_copy_removes_the_role_files_of_the_roles_a_host_lost(tmp_path):
+    host = tmp_path / "host"
+    former = ["runs/deployment/.env.router", "runs/deployment/fleet.json"]
+    former += ["runs/deployment/profiling-limits.json", "runs/deployment/attestation.key"]
+    former += ["config/engine-launch.engine-1.json"]
+    for path in [*former, "runs/deployment/credentials/router/K"]:
+        (host / path).parent.mkdir(parents=True, exist_ok=True)
+        (host / path).write_text("old")
+    names = role_files(WITNESS, [])
+    for name in names:
+        (tmp_path / name).write_text(name)
+    files = {name: file_digest(tmp_path / name) for name in names}
+
+    subprocess.run(
+        ["sh", "-c", copy_script(str(host), files)], input=archive(tmp_path, names), check=True
+    )
+
+    assert [path for path in former if (host / path).exists()] == []
+    assert (host / "runs/deployment/.env.witness").read_text() == ".env.witness"
+    assert (host / "runs/deployment/credentials/router/K").exists()
 
 
 def test_recorded_returns_the_image_id_the_images_stage_found(tmp_path):
