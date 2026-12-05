@@ -257,7 +257,9 @@ def test_stop_logs_what_the_host_reports(ssh, fp):
 
     ssh.stop(ENGINE, "discover", "inspect the host", "token")
 
-    assert "no command is running" in ssh.log(ENGINE).read_text()
+    logged = ssh.log(ENGINE).read_text()
+    assert "exit=0" in logged
+    assert "no command is running" in logged
 
 
 def test_parallel_yields_each_result_in_the_order_of_the_items():
