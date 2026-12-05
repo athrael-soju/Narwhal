@@ -12,6 +12,7 @@ All notable changes to Narwhal are documented in this file. Releases after 0.52.
 
 ### Changed
 
+- `narwhal-profile` measures only the decode sweep and the prefill share again when it rejects an engine's decode fit, keeping the prefill and cached prefill samples while the engine runs the same process generation. A rejected engine's `profile` time drops by its prefill and cached prefill sweeps.
 - `narwhal deploy transfer-measure`, `cache-groups` and `fabric` read the host inventory and the launch config of the run's `discover` attempt, and no longer accept `--config` or `--hosts`. Remove both options from scripts that call these commands.
 
 ### Fixed

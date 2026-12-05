@@ -112,6 +112,7 @@ Each entry of `engines` has these fields:
 | `prefill_share` | object | `samples` with `slowdown` and `max_share`, or with the `reason` the share was left unfitted. |
 | `cached_prefill` | object | `samples` with the cached fit, or with the `reason` the engine kept a cold fit. |
 | `colocated_load` | object | Neighbour load of a shared-device measurement. |
+| `kept_prefill` | boolean | True when the prefill and cached prefill samples come from the rejected measurement before this one. |
 | `rejected_measurements` | list of strings | Rejection message of each earlier measurement of the engine in this run. Written when a decode fit was rejected. |
 | `seconds` | object | Wall-clock seconds of each phase of the sweep: `warmup`, `prefill`, `decode`, `cached_prefill`, `fits`, `prefill_share` and `role_switch` where they ran, and `engine` for the whole measurement of the engine. |
 | `profile` | object | The profile row that the sweep produced. |

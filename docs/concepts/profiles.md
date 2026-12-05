@@ -74,7 +74,7 @@ The profile carries two errors of the decode fit: `decode_fit_mape`, the mean re
 - `decode_cv_mape` is above `profiles.max_decode_cv_mape`.
 - The decode sweep covers a single request count or a single KV token count.
 
-`narwhal-profile` applies the limits to each measurement and measures an engine again, up to twice, when both errors are at most twice their limits. See [Profile every engine](../measure/profiling.md#profile-every-engine).
+`narwhal-profile` applies the limits to each measurement and measures an engine's decode again, up to twice, when both errors are at most twice their limits. A repeat keeps the prefill and cached prefill samples while the engine runs the same process generation, and measures everything again otherwise. See [Profile every engine](../measure/profiling.md#profile-every-engine).
 
 For the two limits, see [Router fleet file](../reference/configuration/router-fleet-file.md).
 

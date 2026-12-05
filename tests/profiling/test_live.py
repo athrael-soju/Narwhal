@@ -173,6 +173,32 @@ def test_an_engine_whose_decode_fit_is_rejected_is_measured_again(
     assert "measuring again (1 of 2)" in capsys.readouterr().out
 
 
+def prefill_requests(engine) -> int:
+    """Completion requests of an engine that are not decode or warm-up requests of 8 tokens."""
+    paths = [r for r in engine.requests if r.url.path == "/v1/completions"]
+    return sum(json.loads(r.content)["max_tokens"] != 8 for r in paths)
+
+
+def test_a_rejected_engine_measures_only_its_decode_again(
+    sweep, timed_engines, tmp_path, monkeypatch
+):
+    assert sweep("--overwrite") == 0
+    once = prefill_requests(timed_engines["e0"])
+    timed_engines["e0"].requests.clear()
+    answers = iter([["e0 decode_fit_mape 0.0600 exceeds the profile-validation limit 0.05"]])
+    monkeypatch.setattr(
+        fleet_probe, "decode_evidence_problems", lambda *args, **kwargs: next(answers, [])
+    )
+    monkeypatch.setattr(fleet_probe, "_noise", lambda *args: True)
+
+    assert sweep("--overwrite") == 0
+
+    assert prefill_requests(timed_engines["e0"]) == once
+    found = evidence(tmp_path)["e0"]
+    assert found["kept_prefill"] is True
+    assert len(found["rejected_measurements"]) == 1
+
+
 def test_a_context_limit_below_the_sweep_exits_with_status_2(sweep, timed_engines, capsys):
     timed_engines["e0"].max_model_len = 300
 
