@@ -30,6 +30,7 @@ FLAG_OPTIONS = {
     "--async-scheduling",
     "--no-disable-hybrid-kv-cache-manager",
     "--disable-hybrid-kv-cache-manager",
+    "--no-enable-extensible-kv-cache",
 }
 ENGINE_TTL_S = 60
 KV_LEASE_S = 30
