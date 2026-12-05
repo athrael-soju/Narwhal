@@ -1,11 +1,17 @@
-"""Tests for the access stage against a Kubernetes API server."""
+"""Tests for the access stage and the controller's Role against a Kubernetes API server."""
 
 from __future__ import annotations
 
 import copy
+import hashlib
 import json
+import os
+import shutil
+import subprocess
+from pathlib import Path
 
 import pytest
+import yaml
 
 from narwhal.deployment.kubernetes import inputs as k8s_inputs
 from narwhal.deployment.kubernetes import rollout
@@ -13,7 +19,14 @@ from narwhal.deployment.kubernetes.cluster import ApiCluster
 from narwhal.deployment.kubernetes.target.deployment import FLEET, KubernetesDeployment
 from narwhal.deployment.pipeline.runner.contract import StageFailed
 from narwhal.deployment.spec.fleet_resource.crd import crd
-from narwhal.runtime.kubernetes_api import NODE
+from narwhal.runtime.kubernetes_api import (
+    JOB,
+    NODE,
+    ApiClient,
+    Connection,
+    ServiceAccountToken,
+    cluster_ssl_context,
+)
 
 from .apiserver import api_server, binaries, install_crd
 from .conftest import GPU, key_check, ready_node
@@ -173,3 +186,74 @@ def test_access_fails_when_no_node_matches_the_node_selector(run_access, fleet):
     fleet["spec"]["engines"]["nodeSelector"] = {"pool": "gpu"}
 
     assert "nodeSelector" in failure(run_access)
+
+
+ROOT = Path(__file__).resolve().parents[3]
+# Paths of the namespaced RBAC objects the chart renders, under /api/v1 or /apis.
+RBAC = {
+    "ServiceAccount": "/api/v1/namespaces/{namespace}/serviceaccounts",
+    "Role": "/apis/rbac.authorization.k8s.io/v1/namespaces/{namespace}/roles",
+    "RoleBinding": "/apis/rbac.authorization.k8s.io/v1/namespaces/{namespace}/rolebindings",
+}
+
+
+def helm():
+    """Path of helm, from `make chart-tools` or the PATH."""
+    local = ROOT / "local/bin/helm"
+    found = str(local) if local.is_file() else shutil.which("helm")
+    if found is None:
+        if "helm" in os.environ.get("NARWHAL_REQUIRE_TOOLS", "").split(","):
+            pytest.fail("helm is not present; run make chart-tools")
+        pytest.skip("helm is not present")
+    return found
+
+
+@pytest.fixture
+def controller_client(server, client, tmp_path):
+    """API client that acts as the chart's controller ServiceAccount in the test's namespace."""
+    namespace = client.namespace
+    image = "registry.example.com/narwhal@sha256:" + "a" * 64
+    rendered = subprocess.run(
+        [
+            helm(),
+            "template",
+            "narwhal",
+            str(ROOT / "deploy/helm/narwhal"),
+            "--namespace",
+            namespace,
+            "--set",
+            f"images.narwhal={image}",
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    with server.http() as http:
+        for item in yaml.safe_load_all(rendered):
+            if item and item["kind"] in RBAC:
+                path = RBAC[item["kind"]].format(namespace=namespace)
+                http.post(path, json=item).raise_for_status()
+        token = http.post(
+            f"/api/v1/namespaces/{namespace}/serviceaccounts/narwhal-controller/token",
+            json={"apiVersion": "authentication.k8s.io/v1", "kind": "TokenRequest", "spec": {}},
+        )
+        token.raise_for_status()
+    path = tmp_path / "controller-token"
+    path.write_text(token.json()["status"]["token"])
+    connection = Connection(
+        server.url, namespace, cluster_ssl_context(server.ca), ServiceAccountToken(path)
+    )
+    api = ApiClient(connection, field_manager="narwhal-controller")
+    yield api
+    api.close()
+
+
+def test_the_controller_role_lets_the_controller_start_a_prune_job(run_access, controller_client):
+    deployment = run_access()
+    cluster = ApiCluster(controller_client)
+
+    assert deployment.prune_work_tree(cluster, "ab" * 16) is True
+    assert deployment.prune_work_tree(cluster, "ab" * 16) is True
+    assert [job["metadata"]["name"] for job in controller_client.list(JOB).items] == [
+        "prune-" + hashlib.sha256(("ab" * 16).encode()).hexdigest()[:12]
+    ]

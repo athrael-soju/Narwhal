@@ -393,8 +393,17 @@ class KubernetesDeployment:
             self.fleet(), self.gates.gate_job_at(gate, name, "", None)
         )
         document["spec"]["ttlSecondsAfterFinished"] = PRUNE_TTL_SECONDS
+        # The controller's Role lets it create Jobs but not patch them, so no server-side apply.
         try:
-            self.apply(cluster, document)
+            for attempt in range(WRITE_TRIES):
+                try:
+                    cluster.create(JOB, document)
+                    break
+                except OutcomeUnknown:
+                    if attempt + 1 == WRITE_TRIES:
+                        raise
+        except Conflict:
+            pass
         except KubernetesError as error:
             self.announce(f"the work tree of run {run_id} is not pruned yet: {error}")
             return False
