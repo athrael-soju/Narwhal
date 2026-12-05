@@ -188,6 +188,22 @@ def sse_finished(event: SseEvent) -> bool:
     )
 
 
+def sse_finish_reason(event: SseEvent) -> str | None:
+    """Finish reason of the first choice that has one, with its message when it carries one."""
+    obj = event.data
+    choices = obj.get("choices") if obj is not None else None
+    if not isinstance(choices, list):
+        return None
+    for choice in choices:
+        reason = choice.get("finish_reason") if isinstance(choice, dict) else None
+        if isinstance(reason, str) and reason:
+            return reason
+        if isinstance(reason, dict) and reason:
+            kind, message = reason.get("type"), reason.get("message")
+            return ": ".join(str(part) for part in (kind, message) if part) or json.dumps(reason)
+    return None
+
+
 def sse_token_bearing(event: SseEvent, dialect: EngineDialect, endpoint: str | None = None) -> bool:
     """Whether an event carries output tokens in the dialect of its engine."""
     if dialect.token_ids if endpoint is None else dialect.streams_token_ids(endpoint):

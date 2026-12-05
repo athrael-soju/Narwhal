@@ -207,11 +207,28 @@ async def test_decode_streams_until_done_and_attaches_a_crossed_handoff(
     assert engine.sent[0].body["stream"] is True
 
 
+ABORTED = {
+    "choices": [
+        {
+            "text": "",
+            "token_ids": [],
+            "finish_reason": {"type": "abort", "message": "transfer failed"},
+        }
+    ]
+}
+
+
 @pytest.mark.parametrize(
     ("raw", "status", "detail"),
     [
         pytest.param(http(200, chunks=[sse(token())]), 502, "ended before the", id="no-done"),
         pytest.param(http(200, chunks=[sse("[DONE]")]), 502, "before any token", id="empty"),
+        pytest.param(
+            http(200, chunks=[sse(ABORTED, "[DONE]")]),
+            502,
+            "before any token arrived; finish_reason abort: transfer failed",
+            id="aborted",
+        ),
         pytest.param(
             http(200, chunks=[sse(token(), {"error": {"code": 429, "message": "busy"}})]),
             429,

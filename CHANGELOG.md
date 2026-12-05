@@ -20,6 +20,7 @@ All notable changes to Narwhal are documented in this file. Releases after 0.52.
 
 ### Fixed
 
+- A decode stream that ends without a token names the finish reason the engine sent, such as an SGLang abort and its message. The error said only that the stream ended before any token arrived.
 - `discover` rejects an engine image without `/bin/sh` or `cat`, which the credential loader requires. Such an image passed the checks and failed when the engine started.
 - The default prefill sweep of `narwhal-profile` starts at 1024 tokens, matching the list that `narwhal deploy init` writes. The 256- and 700-token points of the earlier default failed the prefill fit.
 - The decode probe's `insufficient complete-cohort intervals` error recommends `--limits` when no interval had every stream of a cohort decoding, as happens when a concurrency point exceeds the engine's `max_num_seqs`.
