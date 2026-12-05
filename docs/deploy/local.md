@@ -16,7 +16,7 @@ For the complete option reference with defaults, see [`narwhal deploy`](../refer
 | Requirement | Value |
 | --- | --- |
 | OS | Ubuntu or a comparable Linux, Windows with WSL2 and an Ubuntu distribution, or macOS on Apple silicon (Metal) |
-| CPU architecture | x86-64 |
+| CPU architecture | x86-64 on Linux and WSL2, arm64 on macOS |
 | Python | 3.11.4 or later |
 | Network | HTTPS access to `github.com` and `huggingface.co` for the downloads |
 | Disk | 0.3 GB with the CPU build, 2.1 GB with the CUDA 12 build |
