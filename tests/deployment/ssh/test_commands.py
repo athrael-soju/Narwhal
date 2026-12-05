@@ -8,6 +8,7 @@ import re
 import pytest
 
 from narwhal import command
+from narwhal.deployment import cli as deploy_cli
 from narwhal.deployment.pipeline import run_record
 
 A, B, C = "deploy@host-a", "deploy@host-b", "deploy@host-c"
@@ -499,6 +500,26 @@ def test_shell_opens_a_login_shell_on_the_role_host(fleet_file, inventory, answe
 
     assert command.main([*argv, "--role", "engine-2"]) == 0
     assert fp.calls[0][-1] == "sh -c 'exec bash -l'"
+
+
+@pytest.mark.parametrize("action", ["shell", "transfer-measure", "fabric"])
+def test_a_command_of_a_recorded_run_reads_no_inventory(fleet_file, recorded, monkeypatch, action):
+    run = recorded()
+    called = []
+    monkeypatch.setitem(
+        deploy_cli.__dict__,
+        {"shell": "shell_command", "transfer-measure": "transfer_measure_command"}.get(
+            action, "fabric_command"
+        ),
+        lambda args, hosts, env: called.append((args.run.resolve(), hosts)) or 0,
+    )
+    options = {"shell": ["--role", "router"], "fabric": ["--groups", "g.json", "--out", "o"]}
+    options["transfer-measure"] = ["--out", "o"]
+
+    status = command.main(["deploy", action, "--fleet", str(fleet_file), *options[action]])
+
+    assert status == 0
+    assert called == [(run, [])]
 
 
 @pytest.mark.parametrize(

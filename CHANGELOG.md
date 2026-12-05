@@ -11,6 +11,7 @@ All notable changes to Narwhal are documented in this file. Releases after 0.52.
 
 ### Fixed
 
+- `narwhal deploy shell`, `transfer-measure` and `fabric` read the hosts of a recorded run. With a run record and no `--hosts`, they failed on `config/hosts.local.json`, a relative path that only `discover` resolves.
 - The router writes its log and its journal from threads. A log or journal write that waited on a busy disk or a full pipe held the event loop for over a second, and the saturation check then refused the requests that arrived meanwhile with HTTP 429 `router saturated`. `narwhal dev demo` exited 1 in about one run in six on a loaded workstation.
 - `narwhal deploy init` and the `discover` stage refuse SSH hosts that report the same GPU by UUID, such as containers that share one machine's GPUs, when engines on both would use it. Before, both hosts got an engine on that GPU.
 - The router pair note of `narwhal deploy plan` names the hosts whose loss leaves fewer than two engines, as the fleet file comment from `init` does. Before, it listed every host but the load balancer's as survivable.
