@@ -238,14 +238,23 @@ def keep_mooncake_registrations() -> None:
             report("metadata buffers are reallocated: this SGLang has no MetadataBuffers")
             return
 
-        def metadata_buffers(*args: Any, **kwargs: Any) -> Any:
+        initialize = allocate.__init__
+
+        def kept(cls: type, *args: Any, **kwargs: Any) -> Any:
             key = repr((args, sorted(kwargs.items())))
             with lock:
                 if key not in buffers:
-                    buffers[key] = allocate(*args, **kwargs)
+                    made: Any = object.__new__(cls)
+                    initialize(made, *args, **kwargs)
+                    buffers[key] = made
                 return buffers[key]
 
-        module.MetadataBuffers = metadata_buffers
+        def initialized(self: Any, *args: Any, **kwargs: Any) -> None:
+            """Leave a kept instance as `kept` initialized it."""
+
+        # SGLang 1.0 reads class attributes of MetadataBuffers, so the class stays in place.
+        allocate.__new__ = staticmethod(kept)
+        allocate.__init__ = initialized
 
     def patch_role_switch(module: Any) -> None:
         reject = getattr(module, "_reject_reason", None)
