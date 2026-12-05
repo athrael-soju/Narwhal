@@ -79,6 +79,7 @@ class Pair:
     balancer_tls_url: str = ""
     balancer_tls_bind: str = ""
     balancer_tls_certificate: str = ""
+    balancer_tls_connect: str = ""
 
 
 def _origin(
@@ -155,7 +156,7 @@ def pair(env: Mapping[str, str]) -> Pair:
         )
     tls_url = env.get("NARWHAL_LOAD_BALANCER_TLS_URL", "").rstrip("/")
     certificate = env.get("NARWHAL_LOAD_BALANCER_TLS_CERTIFICATE", "")
-    tls_bind = ""
+    tls_bind = connect = ""
     if tls_url or certificate:
         tls_bind = _origin(
             env,
@@ -174,6 +175,23 @@ def pair(env: Mapping[str, str]) -> Pair:
                 "set NARWHAL_LOAD_BALANCER_TLS_URL to a host name or address that the "
                 "certificate names, not the wildcard address"
             )
+        if explicit := env.get("NARWHAL_LOAD_BALANCER_TLS_BIND", ""):
+            address = urlsplit(f"https://{explicit}")
+            try:
+                port = address.port
+            except ValueError:
+                port = None
+            if not address.hostname or port is None or address.netloc != explicit:
+                problems.append(
+                    "set NARWHAL_LOAD_BALANCER_TLS_BIND to the HOST:PORT that HAProxy binds "
+                    "with TLS"
+                )
+            else:
+                tls_bind = explicit
+                host = address.hostname
+                if _wildcard(host):
+                    host = "::1" if ":" in host else "127.0.0.1"
+                connect = f"[{host}]:{port}" if ":" in host else f"{host}:{port}"
         if tls_bind and tls_bind == bind:
             problems.append(
                 "set NARWHAL_LOAD_BALANCER_TLS_URL to another port than NARWHAL_LOAD_BALANCER_URL"
@@ -192,6 +210,7 @@ def pair(env: Mapping[str, str]) -> Pair:
         tls_url,
         tls_bind,
         certificate,
+        connect,
     )
 
 

@@ -19,8 +19,10 @@ from cryptography.x509.oid import NameOID
 from narwhal.deployment import host_http
 
 
-def certificate(directory: Path, name: str) -> tuple[Path, Path]:
-    """Write a self-signed certificate for 127.0.0.1: the certificate alone, and with its key."""
+def certificate(
+    directory: Path, name: str, san: x509.GeneralName | None = None
+) -> tuple[Path, Path]:
+    """Write a self-signed certificate, for 127.0.0.1 by default: alone, and with its key."""
     key = ec.generate_private_key(ec.SECP256R1())
     subject = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, name)])
     now = datetime.datetime.now(datetime.UTC)
@@ -33,7 +35,7 @@ def certificate(directory: Path, name: str) -> tuple[Path, Path]:
         .not_valid_before(now - datetime.timedelta(minutes=1))
         .not_valid_after(now + datetime.timedelta(hours=1))
         .add_extension(
-            x509.SubjectAlternativeName([x509.IPAddress(ipaddress.ip_address("127.0.0.1"))]),
+            x509.SubjectAlternativeName([san or x509.IPAddress(ipaddress.ip_address("127.0.0.1"))]),
             critical=False,
         )
         .sign(key, hashes.SHA256())
@@ -63,10 +65,9 @@ class Ready(http.server.BaseHTTPRequestHandler):
         """Drop the access log."""
 
 
-@pytest.fixture
-def served(tmp_path: Path) -> Iterator[tuple[str, Path]]:
-    """URL of a local TLS server and the PEM file of its certificate."""
-    alone, combined = certificate(tmp_path, "served")
+def serve(tmp_path: Path, san: x509.GeneralName | None = None) -> Iterator[tuple[str, Path]]:
+    """Serve TLS on a loopback port: yields the URL of /ready and the certificate file."""
+    alone, combined = certificate(tmp_path, "served", san)
     server = http.server.HTTPServer(("127.0.0.1", 0), Ready)
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.minimum_version = ssl.TLSVersion.TLSv1_2
@@ -77,6 +78,18 @@ def served(tmp_path: Path) -> Iterator[tuple[str, Path]]:
     yield f"https://127.0.0.1:{server.server_port}/ready", alone
     server.shutdown()
     server.server_close()
+
+
+@pytest.fixture
+def served(tmp_path: Path) -> Iterator[tuple[str, Path]]:
+    """URL of a local TLS server and the PEM file of its certificate."""
+    yield from serve(tmp_path)
+
+
+@pytest.fixture
+def named(tmp_path: Path) -> Iterator[tuple[str, Path]]:
+    """URL of a local TLS server whose certificate names only lb.example, and the certificate."""
+    yield from serve(tmp_path, x509.DNSName("lb.example"))
 
 
 def test_wait_trusts_the_certificate_file_it_is_given(served):
@@ -97,3 +110,24 @@ def test_wait_refuses_a_certificate_for_another_host_name(served):
     url, trusted = served
 
     assert host_http.wait(url.replace("127.0.0.1", "localhost"), 1, str(trusted)) == 1
+
+
+def test_wait_connects_to_the_bind_address_and_verifies_the_url_host(named):
+    url, trusted = named
+    port = url.split(":")[2].split("/")[0]
+
+    found = host_http.wait(f"https://lb.example:{port}/ready", 5, str(trusted), f"127.0.0.1:{port}")
+
+    assert found == 0
+
+
+def test_wait_at_a_bind_address_refuses_a_certificate_without_the_url_host(named, capsys):
+    url, trusted = named
+    port = url.split(":")[2].split("/")[0]
+
+    found = host_http.wait(
+        f"https://other.example:{port}/ready", 1, str(trusted), f"127.0.0.1:{port}"
+    )
+
+    assert found == 1
+    assert "other.example" in capsys.readouterr().err

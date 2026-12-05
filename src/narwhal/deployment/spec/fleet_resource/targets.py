@@ -9,6 +9,7 @@ from ... import model_fetch
 from .. import router_settings
 from .identity import MAX_ENGINES
 from .patterns import (
+    BIND_ADDRESS,
     DESTINATION,
     FABRIC_INTERFACE,
     HOST_NAME,
@@ -60,9 +61,17 @@ _BALANCER_TLS = object_field(
     "A TLS listener of HAProxy, beside the HTTP one",
     {
         "url": string_field(
-            "https://HOST:PORT HAProxy binds with TLS, the origin clients use",
+            "https://HOST:PORT clients use, whose host the certificate names. HAProxy binds "
+            "there unless bind is set",
             256,
             pattern=TLS_ORIGIN,
+        ),
+        "bind": string_field(
+            "HOST:PORT HAProxy binds with TLS, such as 0.0.0.0:8443, when it differs from the "
+            "host and port of url. url then only names the certificate's host and the origin "
+            "clients use",
+            262,
+            pattern=BIND_ADDRESS,
         ),
         "certificate": _path(
             "The PEM file on the load balancer's host with the certificate, its chain and the "

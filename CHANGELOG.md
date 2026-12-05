@@ -6,6 +6,7 @@ All notable changes to Narwhal are documented in this file. Releases after 0.52.
 
 ### Added
 
+- `spec.ssh.loadBalancer.tls.bind` sets the address and port HAProxy binds with TLS, such as `0.0.0.0:8443`, apart from `tls.url`, which then only names the certificate's host and the clients' origin.
 - `narwhal-profile` records the seconds of each sweep phase in `seconds` of each engine's evidence in `profiles.samples.json`, and prints them.
 - `narwhal-calibrate` records in `seconds` of the calibration file how long it spent switching engine roles, prefilling and decoding, and prints them.
 - Each page URL of the documentation before its rewrite redirects to the page that replaces it.
