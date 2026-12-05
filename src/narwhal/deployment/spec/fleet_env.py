@@ -314,10 +314,12 @@ def _check_host_path(path: str, prefixes: Sequence[str]) -> None:
         raise ValueError(
             f"engines.modelVolume.hostPath.path: {path!r} is not a normalized absolute path"
         )
-    if re.search(HOST_PATH_REFUSED, path):
+    if refused := re.search(HOST_PATH_REFUSED, path):
+        directory = refused.group(0).rstrip("/")
         raise ValueError(
-            f"engines.modelVolume.hostPath.path: {path} is or lies in a system, kubelet or "
-            "container runtime directory"
+            f"engines.modelVolume.hostPath.path: {path} is or lies in {directory}, a system, "
+            "kubelet or container runtime directory; put the checkpoint under another "
+            "directory, such as /srv/models"
         )
     if not prefixes:
         raise ValueError(

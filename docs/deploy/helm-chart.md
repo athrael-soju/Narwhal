@@ -58,6 +58,8 @@ Each other source of `spec.engines.modelVolume` needs its name in `modelVolumeSo
 | `nfs` | The server in `modelNfsServers` and a directory under a path in `modelNfsPathPrefixes` |
 | `csi` | The driver in `modelCsiDrivers` |
 
+The controller refuses a `hostPath` in a system, kubelet or container runtime directory of the node, whatever the prefixes: `/proc`, `/sys`, `/dev`, `/run`, `/var/run`, `/etc`, `/boot`, `/root`, `/home`, `/host`, `/var/log`, `/var/snap`, `/opt/cni`, the `kubelet`, `etcd`, `containerd`, `docker`, `containers`, `cri-o`, `crio`, `rancher`, `k0s` and `cni` directories of `/var/lib`, and `/var`, `/var/lib` and `/opt` themselves. Keep the checkpoint in a directory such as `/srv/models`.
+
 !!! warning
 
     The state claim stores the salt of every run. List no NFS directory that is, contains or lies in the export behind the state claim, and no CSI driver that can reach its storage.
