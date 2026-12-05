@@ -38,7 +38,8 @@ VALUE_OPTIONS = {
 }
 FLAG_OPTIONS = {
     "--trust-remote-code",
-    "--disable-cuda-graph",
+    "--disable-decode-cuda-graph",
+    "--disable-prefill-cuda-graph",
     "--enable-mixed-chunk",
     "--disable-overlap-schedule",
 }

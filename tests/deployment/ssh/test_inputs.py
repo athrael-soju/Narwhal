@@ -83,6 +83,10 @@ def test_a_stage_time_limit_changes_no_input_digest(env):
             "engine-1: NARWHAL_UCX_TCP_PORT_RANGE",
         ),
         ({"NARWHAL_ENGINE_BACKEND": "no-such-backend"}, "NARWHAL_ENGINE_BACKEND"),
+        (
+            {"NARWHAL_ENGINE_BACKEND": "sglang", "NARWHAL_ENGINE_KEY": None},
+            "NARWHAL_ENGINE_KEY: SGLang",
+        ),
         ({"NARWHAL_ENGINE_MODEL_NAME": None}, "NARWHAL_ENGINE_MODEL_NAME"),
         ({"NARWHAL_FLEET_NAME": "First Fleet"}, "NARWHAL_FLEET_NAME"),
         ({"NARWHAL_ALERTMANAGER_URL": "ftp://am"}, "NARWHAL_ALERTMANAGER_URL"),

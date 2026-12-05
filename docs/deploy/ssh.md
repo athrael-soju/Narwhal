@@ -83,7 +83,7 @@ Each field of the fleet file has a comment above it with the source of its value
 
 ### Keep the secrets file private
 
-The secrets file has the routers' control token as `routerToken`, the attestation key as `attestationKey`, and `engineKey` and `modelToken` when the options asked for them. `init` writes it at mode `0600`. Every later command refuses a secrets file that belongs to another user or whose mode grants its group or other users any access. On the hosts, the containers receive the control token and the engine key as read-only files, so `docker inspect` shows neither. See [Credentials in containers](../concepts/security.md#credentials-in-containers).
+The secrets file has the routers' control token as `routerToken`, the attestation key as `attestationKey`, `engineKey` when `--engine-key` asked for it or the backend is SGLang, and `modelToken` when `--model-token-env` named it. `init` writes it at mode `0600`. Every later command refuses a secrets file that belongs to another user or whose mode grants its group or other users any access. On the hosts, the containers receive the control token and the engine key as read-only files, so `docker inspect` shows neither. See [Credentials in containers](../concepts/security.md#credentials-in-containers).
 
 For a host that logs in with a password, add the password to the file manually. For its keys, see [SSH target](../reference/configuration/ssh.md).
 
