@@ -117,10 +117,10 @@ For the limit and the queue, see [Admission and retries](../concepts/admission.m
 The row reads the deployment status that the routers export, from the router with the newest status.
 
 - **Stages not passed**: The number of stage instances of the last deployment run that did not pass. The panel shows N/A while no router exports a status.
-- **Stage table**: Each of those stage instances with its state.
+- **Stage table**: Each of those stage instances with its state. The table reads `No stage reported as not passed` when every stage passed.
 - **Deployment age**: The time since the last run that passed every stage, since the last passed preflight and since the profiles and the calibration were measured. A run that reused profiles or a calibration keeps the time of the run that measured them.
-- **Reused evidence**: Each stage instance whose evidence the last run copied from an earlier run, with the ID of that run.
-- **Fabric edges**: The measured bandwidth of each directed edge against the budget that the KV handoffs of its sources need.
+- **Reused evidence**: Each stage instance whose evidence the last run copied from an earlier run, with the ID of that run, or `No reused evidence`.
+- **Fabric edges**: The measured bandwidth of each directed edge against the budget that the KV handoffs of its sources need. Fabric qualification measures edges only between engines on different hosts, so a fleet with its engines on one host reads `No measured edge`.
 - **Engine attestation**: The attested binding digest of each engine. A changed digest means that the engine was attested again.
 - **Supervisor restarts**: The restarts of each router and sidecar by Docker's restart policy and, on Kubernetes, the kubelet's restarts of each engine pod container.
 
