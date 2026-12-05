@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import json
 
 import pytest
 
@@ -11,6 +12,7 @@ from narwhal.deployment.provision.discovery import (
     build_records,
     check_hca_counters,
     derive_hosts,
+    derive_topology,
     expected_tree,
     fabric_address,
     model_file,
@@ -20,6 +22,7 @@ from narwhal.deployment.provision.discovery import (
 )
 from narwhal.deployment.provision.engine_launch import selected_launch
 from narwhal.deployment.spec.hosts import Host
+from tests.deployment.spec.conftest import observed
 
 IMAGE = "sha256:" + "1" * 64
 
@@ -307,3 +310,35 @@ def test_build_records_needs_gpu_ids_for_engines_that_share_a_host(tmp_path):
         build_records(derive_hosts(env), env, observed, tmp_path)
     with pytest.raises(ValueError, match="engine-2: colocated GPU allocations overlap"):
         build_records(derive_hosts(env), env | {"NARWHAL_GPU_IDS": "0"}, observed, tmp_path)
+
+
+class SharedGpuShell:
+    """Shell whose two hosts are containers that each see both GPUs of one machine."""
+
+    def run(self, host: Host, stage: str, operation: str, script: str, **_: object) -> str:
+        """Observation of the host, with the GPUs every host reports."""
+        found = observed(f"10.0.0.{host.id[-1]}", gpus=2)
+        for gpu in found["gpus"]:
+            gpu["uuid"] = f"GPU-{gpu['id']}"
+        return json.dumps(found)
+
+
+@pytest.mark.parametrize(
+    ("env", "refused"),
+    [
+        ({}, True),
+        ({"NARWHAL_NODE_1_GPU_IDS": "0", "NARWHAL_NODE_2_GPU_IDS": "1"}, False),
+    ],
+    ids=["same-gpus", "distinct-gpu-ids"],
+)
+def test_derive_topology_refuses_engines_on_hosts_that_share_a_gpu(env, refused):
+    env = ENV | {"NARWHAL_TRANSFER_TRANSPORT": "ucx_tcp"} | env
+    del env["NARWHAL_FABRIC_INTERFACE"]
+    hosts = derive_hosts(env)
+
+    if refused:
+        with pytest.raises(ValueError, match="node-1 and node-2 report the same GPU, GPU-0"):
+            derive_topology(env, hosts, SharedGpuShell())
+    else:
+        found = derive_topology(env, hosts, SharedGpuShell())
+        assert len(found.engines) == 2

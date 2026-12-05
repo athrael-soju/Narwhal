@@ -503,6 +503,13 @@ def derive_topology(env: Mapping[str, str], hosts: Sequence[Host], ssh: Shell) -
         raise ValueError("number the engines' NARWHAL_NODE_<n>_SSH from 1, with no gap")
     per_engine = topology.gpus_per_engine(env)
     engines = topology.assign(machines, [places[n] for n in sorted(places)], per_engine)
+    topology.check_distinct_gpus(
+        machines,
+        engines,
+        "leave one of the hosts out of spec.ssh.hosts, or give the engines distinct GPUs "
+        "with the spec.engines.launch entries NARWHAL_NODE_<n>_GPU_IDS",
+        env,
+    )
     if topology.transport(env, machines, engines)[0] != topology.RDMA:
         for machine, host in zip(machines, engine_hosts, strict=True):
             topology.network(machine, observed[host.id], False)

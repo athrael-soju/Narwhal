@@ -46,6 +46,8 @@ Every step runs on the hosts except the last, which writes the known-hosts file 
 
 Each host that has a GPU runs engines, and the first of them also runs the router. With no engine count set, the deployment places two engines on a single host, or one engine on each of several hosts.
 
+Containers or VMs that pass through GPUs of one machine can serve as hosts, as long as no two engines get the same GPU. `init` refuses hosts that report a GPU with the same UUID. `discover` refuses them only when engines on both hosts would use that GPU: select distinct GPUs with `NARWHAL_NODE_<n>_GPU_IDS` in `spec.engines.launch`, or leave one of the hosts out.
+
 A router pair needs three hosts or more. The standby router runs on a second host, and HAProxy and the lease witness run on a third. The third host needs Docker only: it can have no GPU and no checkpoint.
 
 ## Prepare Docker

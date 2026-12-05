@@ -471,6 +471,7 @@ def derive_ssh(
             + " show no GPU device node, /dev/nvidiactl or /dev/kfd"
         )
     machines = [host_machine(host.id, found[host.id].observed, True) for host in inventory]
+    topology.check_distinct_gpus(machines, None, "leave one of the hosts out of --hosts")
     products = {machine.product for machine in machines}
     if len(products) > 1:
         raise ValueError(
@@ -489,7 +490,8 @@ def derive_ssh(
         lacking = [host.id for host in inventory if found[host.id].observed.get("model") is None]
         if lacking:
             raise ValueError(
-                f"--model {model.directory}: {', '.join(lacking)} holds no config.json there; "
+                f"--model {model.directory}: {', '.join(lacking)} "
+                f"{'holds' if len(lacking) == 1 else 'hold'} no config.json there; "
                 "copy the checkpoint to every engine host, or give the hf:// or s3:// source "
                 "the model stage fetches"
             )

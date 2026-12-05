@@ -11,6 +11,7 @@ All notable changes to Narwhal are documented in this file. Releases after 0.52.
 
 ### Fixed
 
+- `narwhal deploy init` and the `discover` stage refuse SSH hosts that report the same GPU by UUID, such as containers that share one machine's GPUs, when engines on both would use it. Before, both hosts got an engine on that GPU.
 - The Kubernetes controller starts the Job that prunes a run's work tree. It applied the Job with server-side apply, which its Role does not allow, so work trees stayed on the state volume.
 - A decode engine whose leg misses its first-token deadline takes no new decode leg until one of its legs streams a token, while another decode engine is available. After a takeover, the new primary stops sending legs to an engine that is still decoding the former primary's streams.
 - `narwhal deploy run --trial` runs on a TensorRT-LLM fleet. The load client takes the fleet's backend with `--backend`, leaves out the request fields that TensorRT-LLM refuses, draws prompts from a fixed token ID pool and counts one output token for each streamed choice.

@@ -474,3 +474,40 @@ def test_tolerates_matches_a_taint_as_the_scheduler_does(toleration, matches):
 def test_tainted_names_one_taint_or_several():
     assert topology.tainted(["a:NoSchedule"]).startswith("carries the taint a:NoSchedule,")
     assert topology.tainted(["a:NoSchedule", "b:NoExecute"]).startswith("carries the taints a")
+
+
+def shared(observation, address, uuids):
+    """Machine whose GPUs carry the given UUIDs, as a host sharing another's GPUs reports."""
+    found = observation(address, gpus=len(uuids))
+    for gpu, uuid in zip(found["gpus"], uuids, strict=True):
+        gpu["uuid"] = uuid
+    return topology.host_machine(address, found, False)
+
+
+def test_check_distinct_gpus_refuses_two_hosts_that_report_one_gpu(observation):
+    machines = [
+        shared(observation, "10.0.0.1", ["GPU-a", "GPU-b"]),
+        shared(observation, "10.0.0.2", ["GPU-b"]),
+    ]
+    cause = (
+        r"10\.0\.0\.1 and 10\.0\.0\.2 report the same GPU, GPU-b "
+        r"\(GPU 1 of 10\.0\.0\.1, GPU 0 of 10\.0\.0\.2\).*; fix it"
+    )
+    with pytest.raises(ValueError, match=cause):
+        topology.check_distinct_gpus(machines, None, "fix it")
+
+
+def test_check_distinct_gpus_allows_a_shared_gpu_that_one_host_leaves_unused(observation):
+    machines = [
+        shared(observation, "10.0.0.1", ["GPU-a", "GPU-b"]),
+        shared(observation, "10.0.0.2", ["GPU-b"]),
+    ]
+    engines = [topology.Engine(1, 0, 0, ("0",)), topology.Engine(2, 1, 0, ("0",))]
+    topology.check_distinct_gpus(machines, engines, "fix it")
+    with pytest.raises(ValueError, match="report the same GPU, GPU-b"):
+        topology.check_distinct_gpus(machines, engines, "fix it", {"NARWHAL_NODE_1_GPU_IDS": "1"})
+
+
+def test_check_distinct_gpus_allows_hosts_without_gpu_uuids(observation):
+    machines = [topology.host_machine(a, observation(a), False) for a in ("10.0.0.1", "10.0.0.2")]
+    topology.check_distinct_gpus(machines, None, "fix it")

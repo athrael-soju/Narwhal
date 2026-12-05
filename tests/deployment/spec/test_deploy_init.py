@@ -335,6 +335,27 @@ def test_ssh_init_refuses_hosts_the_fleet_cannot_run_on(
     assert list(tmp_path.glob("narwhal-fleet*")) == []
 
 
+def test_ssh_init_refuses_hosts_that_share_a_gpu(init, host, observation, tmp_path):
+    for n, uuids in enumerate((["GPU-a", "GPU-b"], ["GPU-b"]), start=1):
+        found = observation(f"10.0.0.{n}", gpus=len(uuids), model=CONFIG)
+        for gpu, uuid in zip(found["gpus"], uuids, strict=True):
+            gpu["uuid"] = uuid
+        host(f"deploy@{n}", found)
+
+    with pytest.raises(ValueError, match="node-1 and node-2 report the same GPU, GPU-b"):
+        init(["deploy@1", "deploy@2"])
+
+    assert list(tmp_path.glob("narwhal-fleet*")) == []
+
+
+def test_ssh_init_names_every_host_without_the_checkpoint(init, host, observation):
+    for n in (1, 2, 3):
+        host(f"deploy@{n}", observation(f"10.0.0.{n}", model=CONFIG if n == 1 else None))
+
+    with pytest.raises(ValueError, match=r"node-2, node-3 hold no config\.json there"):
+        init(["deploy@1", "deploy@2", "deploy@3"])
+
+
 @pytest.mark.parametrize(
     ("argument", "directory", "fetch", "name"),
     [
