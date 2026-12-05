@@ -46,6 +46,8 @@ kubectl label namespace narwhal pod-security.kubernetes.io/enforce=privileged
 
 The controller keeps every run directory on the state claim. With no `state.storageClassName`, the default StorageClass of the cluster provisions the claim, and that class must offer ReadWriteMany. Otherwise, name a class that does with `--set state.storageClassName=<class>` in the install command.
 
+The controller runs as `controller.runAsUser` and `controller.runAsGroup`, both `10001` by default, and creates its directories at the root of the volume. Storage that ignores the pod's `fsGroup`, such as a `hostPath` volume or an NFS export made by hand, needs that root owned by the user and group, for example with `chown 10001:10001` on the host. Otherwise every pass fails with `Retrying` and `PermissionError: [Errno 13] Permission denied: '/narwhal-state/runs'`.
+
 ### Allow the model volume source
 
 Skip this step when the engines read the checkpoint from a PersistentVolumeClaim, which is the only source that `modelVolumeSources` allows by default.
