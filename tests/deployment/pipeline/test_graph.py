@@ -161,6 +161,16 @@ def test_base_graph_is_valid():
             "knob names a stage twice",
             id="twice",
         ),
+        pytest.param(
+            {"facts": with_fact(0, reruns=(Rerun("a", besides=("b",)),))},
+            "knob leaves out stages that do not follow a",
+            id="besides-without-onward",
+        ),
+        pytest.param(
+            {"facts": with_fact(0, reruns=(Rerun("b", onward=True, besides=("a",)),))},
+            "knob leaves out stages that do not follow b",
+            id="besides-before",
+        ),
         pytest.param({"stages": (*BASE_STAGES, BASE_STAGES[0])}, "every stage", id="unique"),
     ],
 )
@@ -184,6 +194,11 @@ def test_producer_of_an_input_is_refused():
 
 def test_onward_rerun_expands_to_every_stage_after_it():
     assert [rerun.stage for rerun in graph().reruns("knob")] == ["a", "b", "c", "d"]
+
+
+def test_onward_rerun_leaves_out_the_stages_it_names():
+    found = graph(facts=with_fact(0, reruns=(Rerun("a", onward=True, besides=("c",)),)))
+    assert [rerun.stage for rerun in found.reruns("knob")] == ["a", "b", "d"]
 
 
 def test_reruns_of_names_each_fact_that_reruns_a_stage():
@@ -244,7 +259,9 @@ EVERY = set(DEPLOY_GRAPH.order())
     ("name", "stages"),
     [
         ("access", {"access"}),
-        ("release", EVERY - {"access"}),
+        ("release", EVERY - {"access", "profile", "calibrate"}),
+        ("profile_method", {"profile", "fleet-limits", "preflight", "router-start", "trial"}),
+        ("calibration_method", {"calibrate", "fleet-limits", "preflight", "router-start", "trial"}),
         ("topology", EVERY - {"access", "images", "model", "discover"}),
         ("slo", {"fleet-limits", "preflight", "router-start", "trial"}),
         ("trial", {"trial"}),

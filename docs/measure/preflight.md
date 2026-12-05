@@ -103,6 +103,8 @@ narwhal-check --fleet fleet.json --calibrate-first-token \
 
 A group is one directed pair at one input length. The command sends `--samples` handoffs for each group, 10 by default. It runs the first handoff of each group alone, then runs the others in rounds in which several pairs transfer at the same time.
 
+The duration grows with the number of groups and with `--samples`: the solo handoffs run one group at a time, and the rounds repeat for each further sample. A fleet of n engines has n(n−1) directed pairs at each input length. On a backend that switches engine roles between rounds, such as SGLang, the role switches add to it.
+
 For each group, the candidate deadline is the larger of the slowest sample and 1.2 times the 99th percentile, plus 0.5 s. The candidate of the file, `candidate_deadline_s`, is the largest group candidate. The command prints one line for each group with its completed and failed samples, then `candidate deadline: above <seconds>s`.
 
 The calibration is `complete` when `--samples` is at least 10, every sample of every group completed, every group was measured, no engine process changed during the run, and the candidate is below `serving.request_timeout_s`. Otherwise the file has the status `incomplete` and the command exits with status 1. The command also exits with status 1 when it cannot restore the engine roles.

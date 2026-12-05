@@ -147,6 +147,9 @@ def _reruns(graph: StageGraph, fact: Fact) -> str:
     for rerun in fact.reruns:
         suffix = f" {rerun.note}" if rerun.note else ""
         suffix += " and every stage after it" if rerun.onward else ""
+        suffix += (
+            f" except {_and([_code(name) for name in rerun.besides])}" if rerun.besides else ""
+        )
         qualifier = _qualifier(graph, fact, rerun)
         key = (qualifier, rerun.stage if suffix else "")
         groups.setdefault(key, []).append(_code(rerun.stage) + suffix)
