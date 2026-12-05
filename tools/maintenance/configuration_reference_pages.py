@@ -312,11 +312,11 @@ FILE_KEYS: dict[str, Key] = {
     "profiles.path": Key("Path", "Profile store of the fleet."),
     "profiles.max_decode_fit_mape": Key(
         "Greater than 0, at most `controller.reactive.movement_margin`",
-        "Largest mean absolute percentage error of a decode fit that a profile may have.",
+        "Maximum mean absolute percentage error permitted for a decode fit.",
     ),
     "profiles.max_decode_cv_mape": Key(
         "Greater than 0",
-        "Largest cross-validated mean absolute percentage error of a decode fit.",
+        "Maximum cross-validated mean absolute percentage error permitted for a decode fit.",
     ),
     "hardware.accelerator": Key("Text, not empty", "Accelerator product of each engine. Required."),
     "hardware.accelerators_per_engine": Key(

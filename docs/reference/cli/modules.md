@@ -20,7 +20,7 @@ Eleven commands run as `python -m <module>` without an installed executable. An 
 
 ## `python -m narwhal.deployment.load_trial`
 
-Generate a synthetic token-length workload from the model that a router serves, or send an existing workload at a fixed request rate and report its attainment.
+Generate a synthetic workload for the model that a router serves, or send an existing workload at a fixed request rate and report its attainment.
 
 For the task, see [Running a capacity trial](../../measure/capacity-trial.md). For the files, see [Capacity trial files](../files/capacity-trial.md).
 

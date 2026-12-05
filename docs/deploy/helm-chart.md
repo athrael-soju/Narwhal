@@ -46,7 +46,11 @@ kubectl label namespace narwhal pod-security.kubernetes.io/enforce=privileged
 
 The controller keeps every run directory on the state claim. With no `state.storageClassName`, the default StorageClass of the cluster provisions the claim, and that class must offer ReadWriteMany. Otherwise, name a class that does with `--set state.storageClassName=<class>` in the install command.
 
-The root of the volume must be writable by every user, as the directories of a dynamic NFS provisioner are. The controller, which runs as `controller.runAsUser`, `10001` by default, creates its directories there. The kubelet creates the directory of each gate Job as `root`, with the mode of the root, and several gates run as user `10001`. Run `chmod 0777` on the root of a `hostPath` volume or an NFS export made by hand. Otherwise passes fail with `PermissionError: [Errno 13] Permission denied: '/narwhal-state/runs'`, or a gate Job fails with `cannot create /narwhal-keep/status: Permission denied`.
+The controller and the gate Jobs write to the root of the state volume as different users. The controller runs as `controller.runAsUser`, `10001` by default, and creates its run directories there. The kubelet creates the directory of each gate Job as `root` with the mode of the volume root, and several gates then write to it as user `10001`. The volume root must therefore be writable by every user, as the directories of a dynamic NFS provisioner are.
+
+For a `hostPath` volume or an NFS export that you create by hand, run `chmod 0777` on its root. Use a directory or an export dedicated to the state claim. The mode lets every user who can reach the directory read and change the run directories, which contain the salt of every run. Do not apply it to a directory that holds other data, or that other users of the node or clients of the NFS server can reach.
+
+With a stricter mode, passes fail with `PermissionError: [Errno 13] Permission denied: '/narwhal-state/runs'`, or a gate Job fails with `cannot create /narwhal-keep/status: Permission denied`.
 
 ### Allow the model volume source
 
@@ -60,11 +64,11 @@ Each other source of `spec.engines.modelVolume` needs its name in `modelVolumeSo
 | `nfs` | The server in `modelNfsServers` and a directory under a path in `modelNfsPathPrefixes` |
 | `csi` | The driver in `modelCsiDrivers` |
 
-The controller refuses a `hostPath` in a system, kubelet or container runtime directory of the node, whatever the prefixes: `/proc`, `/sys`, `/dev`, `/run`, `/var/run`, `/etc`, `/boot`, `/root`, `/home`, `/host`, `/var/log`, `/var/snap`, `/opt/cni`, the `kubelet`, `etcd`, `containerd`, `docker`, `containers`, `cri-o`, `crio`, `rancher`, `k0s` and `cni` directories of `/var/lib`, and `/var`, `/var/lib` and `/opt` themselves. Keep the checkpoint in a directory such as `/srv/models`.
+The controller rejects a `hostPath` in a system, kubelet or container runtime directory of the node, regardless of the configured prefixes: `/proc`, `/sys`, `/dev`, `/run`, `/var/run`, `/etc`, `/boot`, `/root`, `/home`, `/host`, `/var/log`, `/var/snap`, `/opt/cni`, the `kubelet`, `etcd`, `containerd`, `docker`, `containers`, `cri-o`, `crio`, `rancher`, `k0s` and `cni` directories of `/var/lib`, and `/var`, `/var/lib` and `/opt` themselves. Keep the checkpoint in a directory such as `/srv/models`.
 
 !!! warning
 
-    The state claim stores the salt of every run. List no NFS directory that is, contains or lies in the export behind the state claim, and no CSI driver that can reach its storage.
+    The state claim stores the salt of every run. Do not list an NFS directory that is the export behind the state claim, contains it or lies within it, or a CSI driver that can reach its storage.
 
 ### Allow the GPU RuntimeClass
 

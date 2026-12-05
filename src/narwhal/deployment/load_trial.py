@@ -1,4 +1,4 @@
-"""Synthetic token-length workload sent through the router for the capacity trial."""
+"""Synthetic workload generation and request submission for the capacity trial."""
 
 from __future__ import annotations
 
@@ -29,8 +29,8 @@ from narwhal.engines.stream import token_ids as event_token_ids
 from narwhal.files import digest as file_digest
 
 DESCRIPTION = (
-    "Generate a synthetic token-length workload from the model that a router serves, or send an "
-    "existing workload at a fixed request rate and report its attainment. prepare writes "
+    "Generate a synthetic workload for the model that a router serves, or send an existing "
+    "workload at a fixed request rate and report its attainment. prepare writes "
     "workload.json and seed-response.json to --out. run sends the requests of the workload through "
     "the router at --rate and writes one record for each request and a summary to --out. run exits "
     "with status 2 when the attainment is below --attainment or the client missed its schedule."
@@ -43,7 +43,7 @@ SEED_PROMPT = (
 
 
 def private_json(path: Path, value: object) -> None:
-    """Write a new private JSON file."""
+    """Create a JSON file with mode 0600."""
     with open(path, "x", opener=lambda p, flags: os.open(p, flags, 0o600)) as stream:
         json.dump(value, stream, indent=2, allow_nan=False)
         stream.write("\n")
@@ -73,7 +73,10 @@ FIXED_POOL = tuple(range(1000, 2000))
 
 
 def exact_token_ids(backend: str) -> bool:
-    """Whether a backend's streams carry token IDs, or else one token in each chunk."""
+    """Whether a backend's streams carry token IDs.
+
+    False means one token in each chunk. A backend that provides neither raises ValueError.
+    """
     dialect = backends.load(backend).dialect
     if not dialect.token_ids and not dialect.one_token_chunks:
         raise ValueError(
@@ -389,7 +392,7 @@ def summary(rows: list[dict], args: argparse.Namespace, elapsed: float) -> dict[
 
 
 async def prepare(client: httpx.AsyncClient, base: str, args: argparse.Namespace) -> None:
-    """Seed a token pool from the model served by the router and write the workload."""
+    """Request a seed completion, select the backend's token pool and write the workload files."""
     response = await client.get(base + "/v1/models")
     response.raise_for_status()
     models = response.json()["data"]
