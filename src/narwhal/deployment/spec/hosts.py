@@ -238,7 +238,8 @@ def _signal_stops() -> Iterator[None]:
 
 
 def _kill_group(process: subprocess.Popen[bytes]) -> None:
-    with suppress(ProcessLookupError):
+    """Send SIGKILL to the command's process group, ignoring lookup and permission errors."""
+    with suppress(ProcessLookupError, PermissionError):
         os.killpg(process.pid, signal.SIGKILL)
 
 
@@ -759,8 +760,7 @@ class SSH:
                     try:
                         output, _ = process.communicate(timeout=STOP_LIMIT_S)
                     finally:
-                        with suppress(ProcessLookupError):
-                            os.killpg(process.pid, signal.SIGKILL)
+                        _kill_group(process)
                 log.write(f"exit={process.returncode}\n" + output.decode(errors="replace"))
             except (OSError, subprocess.SubprocessError) as error:
                 log.write(f"the command may still run until its time limit: {error}\n")
@@ -772,8 +772,7 @@ class SSH:
             for pausing in self._pausing.values():
                 pausing.set()
         for _, _, _, process in running.values():
-            with suppress(ProcessLookupError):
-                os.killpg(process.pid, signal.SIGKILL)
+            _kill_group(process)
         stops = [
             threading.Thread(target=self.stop, args=(host, stage, operation, token))
             for token, (host, stage, operation, _) in running.items()

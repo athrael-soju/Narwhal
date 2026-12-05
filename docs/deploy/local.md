@@ -1,5 +1,6 @@
 ---
 description: Start a fleet on one machine with narwhal deploy --target local, send load through it and remove it.
+type: guide
 ---
 
 # Running a local fleet
@@ -16,14 +17,14 @@ For the complete option reference with defaults, see [`narwhal deploy`](../refer
 | Requirement | Value |
 | --- | --- |
 | OS | Ubuntu or a comparable Linux, Windows with WSL2 and an Ubuntu distribution, or macOS on Apple silicon (Metal) |
-| CPU architecture | x86-64 |
+| CPU architecture | x86-64 on Linux and WSL2, arm64 on macOS |
 | Python | 3.11.4 or later |
 | Network | HTTPS access to `github.com` and `huggingface.co` for the downloads |
 | Disk | 0.3 GB with the CPU build, 2.1 GB with the CUDA 12 build |
 | Memory | 1.5 GB of host memory on the CPU, or 4.4 GB of GPU memory with the CUDA 12 build |
 | Ports | 18000 and 18101 to 18104 free on `127.0.0.1` |
 | GPU | Optional. The `cuda12` build needs an NVIDIA driver with CUDA 12 support |
-| System dependencies | On Linux, the CPU build requires GNU OpenMP and OpenSSL 3. On Debian and Ubuntu, install `libgomp1` and `libssl3`. Debian 13 and Ubuntu 24.04 name the second package `libssl3t64`. A minimal container image such as `python:3.12-slim` has no `libgomp1` |
+| System dependencies | On Linux, the CPU build requires GNU OpenMP and OpenSSL 3. On Debian and Ubuntu, install `libgomp1` and `libssl3`. On Debian 13 and Ubuntu 24.04, install `libssl3t64` instead of `libssl3`. A minimal container image such as `python:3.12-slim` has no `libgomp1` |
 
 ## Start the fleet
 
@@ -53,16 +54,17 @@ Add any of these options to change the fleet:
 | Option | Effect |
 | --- | --- |
 | `--template NAME` | The template the fleet runs. |
-| `--engine-count N` | Sets how many engines the fleet starts. |
-| `--accelerator BUILD` | Chooses the engine build that `init` downloads. |
+| `--engine-count N` | The number of engines the fleet starts. |
+| `--accelerator BUILD` | The engine build that `init` downloads. |
 | `--run RUN` | The fleet's run directory. |
 
 `--accelerator` takes one of these values:
 
-- **`auto`**: `init` downloads the `cuda12` build when it finds an NVIDIA driver, and the `none` build otherwise.
+- **`auto`**: `init` downloads the `cuda12` build when it finds an NVIDIA driver, the `metal` build when it finds Metal on macOS, and the `none` build otherwise.
 - **`none`**: The engines run on the CPU.
 - **`cuda12`**: The engines run on an NVIDIA GPU whose driver supports CUDA 12.
 - **`cuda`**: The engines run on an NVIDIA GPU whose driver supports CUDA 13.5. `auto` never selects this build.
+- **`metal`**: The engines run on the GPU of an Apple silicon Mac through Metal.
 
 This command writes a fleet of eight Qwen3.5-0.8B engines that run on the CPU:
 
@@ -74,7 +76,7 @@ narwhal deploy init --target local --template direct-qwen35-08b-v1.json --engine
 
 ### Preview the run
 
-`plan` reads the fleet file and prints each stage with whether `run` would run it and why. It starts nothing.
+`plan` reads the fleet file and prints each stage, whether `run` would run it, and why. It starts nothing.
 
 ```bash
 narwhal deploy plan --target local
@@ -92,7 +94,7 @@ narwhal deploy run --target local
 
 With the default template and four engines, the first `run` after `init` takes about 2 s on the CPU and about 24 s on an NVIDIA GPU.
 
-When a stage fails, `run` reports the stage. Repair the cause and run the command again, and `run` resumes at that stage. For the causes, see [Local fleets](../troubleshooting/local.md).
+When a stage fails, `run` reports the stage. After you repair the cause, the next `run` starts at the failed stage. For the causes, see [Local fleets](../troubleshooting/local.md).
 
 ### Check the fleet
 

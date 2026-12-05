@@ -441,8 +441,9 @@ FACTS = (
         "profiling",
         INPUT,
         WORKSTATION,
-        "Profiling sweep or warmup",
-        "The prefill and decode sweep lengths, the decode concurrency and the warmup requests",
+        "Profiling sweep, warmup or fit limits",
+        "The prefill and decode sweep lengths, the decode concurrency, the warmup requests and "
+        "the `profiles` fit limits",
         _reruns("profile", "fleet-limits", *_SERVING),
     ),
     Fact(

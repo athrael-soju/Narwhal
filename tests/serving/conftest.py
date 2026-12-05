@@ -16,6 +16,7 @@ from fastapi import FastAPI
 
 from narwhal.config import SLO, EngineSpec, FleetConfig
 from narwhal.engines.client import EngineClient, client_options
+from narwhal.observability.journal import RunJournal
 from narwhal.profiling.model import Profile
 from narwhal.profiling.store import ProfileStore
 from narwhal.serving.app import create_app
@@ -266,11 +267,18 @@ def engines() -> Engines:
 
 
 @pytest.fixture
+def journals() -> list[RunJournal]:
+    """Journals of the router applications a test builds."""
+    return []
+
+
+@pytest.fixture
 def build(
     make_config: Callable[..., FleetConfig],
     engines: Engines,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    journals: list[RunJournal],
 ) -> Callable[..., FastAPI]:
     """Make a router application whose engine calls reach the fake engines."""
     monkeypatch.delenv("SSL_CERT_FILE", raising=False)
@@ -283,6 +291,7 @@ def build(
         )
         router = app.state.router
         router.journal.open()
+        journals.append(router.journal)
         router.engines = EngineClient(
             **client_options(cfg),
             transport=httpx.MockTransport(engines.http),
@@ -341,10 +350,12 @@ async def anonymous(connect: Callable[..., Any], app: FastAPI) -> httpx.AsyncCli
 
 
 @pytest.fixture
-def journal(tmp_path: Path) -> Callable[[], list[dict[str, Any]]]:
-    """Reader of the request rows in the journal."""
+def journal(tmp_path: Path, journals: list[RunJournal]) -> Callable[[], list[dict[str, Any]]]:
+    """Reader of the request rows in the journal, once every queued row is written."""
 
     def read() -> list[dict[str, Any]]:
+        for opened in journals:
+            opened.flush()
         path = tmp_path / "journal.jsonl"
         rows = [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
         return [row for row in rows if "rid" in row]

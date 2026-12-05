@@ -1,5 +1,6 @@
 ---
 description: Change an input of a deployed fleet, preview and rerun the stages it affects, stop at a stage and reuse the profiles of an earlier run.
+type: guide
 ---
 
 # Rerunning a deployment
@@ -17,7 +18,7 @@ For how a stage decides to run again, see [Deployment stages and reuse](../conce
 
 ## Rerun after a change
 
-The steps below follow one edit to the fleet file of an SSH fleet: a new time-to-first-token target. `spec.slo.ttftS` belongs to the `slo` input, which reruns `fleet-limits`, `preflight`, `router-start` and, with `--trial`, `trial`. The `profile` and `calibrate` stages do not depend on it, so their recorded results hold and the engines are not measured again.
+The steps below follow one edit to the fleet file of an SSH fleet: a new time-to-first-token target. `spec.slo.ttftS` belongs to the `slo` input, which reruns `fleet-limits`, `preflight`, `router-start` and, with `--trial`, `trial`. The `profile` and `calibrate` stages do not depend on it, so the runner keeps their recorded results and does not measure the engines again.
 
 ### Change the input
 
@@ -34,13 +35,13 @@ To keep the run record, leave the name of the fleet and `--run` as they are: the
 
 ### Preview the stages
 
-`plan` compares the run record with the current inputs and prints each stage with whether `run` would run it and why. It starts nothing.
+`plan` compares the run record with the current inputs and prints each stage, whether `run` would run it, and why. It starts nothing.
 
 ```bash
 narwhal deploy plan
 ```
 
-On SSH hosts, each stage runs, holds its recorded result or reuses the evidence of an earlier run. A stage that runs carries one or more of these reasons:
+On SSH hosts, each stage runs, keeps its recorded result or reuses the evidence of an earlier run. A stage that runs carries one or more of these reasons:
 
 | Reason | Cause |
 | --- | --- |
@@ -50,11 +51,11 @@ On SSH hosts, each stage runs, holds its recorded result or reuses the evidence 
 | `output <path> changed` | An evidence file of the stage changed after the stage finished. |
 | `the stage definition changed` | The definition of the stage differs from the recorded one. |
 | `<fact> changed` | An input, or a value that an earlier stage produced, differs from the recorded one. |
-| `<fact> is gone` | A process or object that the stage started no longer runs. |
+| `<fact> is gone` | A process or object that the stage started has stopped or been removed. |
 
 For the `ttftS` edit, `plan` in a terminal shows `profile` and `calibrate` as `holds` and `fleet-limits` as `runs: slo changed`.
 
-With `--target kubernetes`, `plan` compares the fleet file with the NarwhalFleet in the cluster and with the run record that `narwhal deploy status` last copied to the workstation. Run `narwhal deploy status --target kubernetes --fleet narwhal-fleet.yaml` first so that the copy is current.
+With `--target kubernetes`, `plan` compares the fleet file with the NarwhalFleet in the cluster and with the run record that `narwhal deploy status` last copied to the workstation. Run `narwhal deploy status --target kubernetes --fleet narwhal-fleet.yaml` first to refresh that copy.
 
 ### Run again
 
@@ -96,7 +97,7 @@ This command runs an SSH deployment up to the stage that profiles the engines an
 narwhal deploy run --until profile
 ```
 
-When the run ends at a stage before the last one, the summary reads `<fleet name> reached <stage>`. Run the command again without `--until` to finish the deployment. `--until trial` needs `--trial` with the workload file.
+The example stops after `profile` and reports `<fleet name> reached profile`. Run `narwhal deploy run` again to finish the deployment. To stop at `trial`, pass `--trial` with the workload file.
 
 With `--target kubernetes`, `--until` writes `spec.until` of the NarwhalFleet that `run` applies, and the controller stops its pass at that stage.
 

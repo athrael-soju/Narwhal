@@ -1,5 +1,6 @@
 ---
 description: The mechanisms of the router, the engines and the deployment commands, with the page that explains each.
+type: concept
 ---
 
 # Concepts

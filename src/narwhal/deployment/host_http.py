@@ -5,8 +5,10 @@ from __future__ import annotations
 import argparse
 import asyncio
 import base64
+import http.client
 import json
 import os
+import socket
 import ssl
 import statistics
 import sys
@@ -15,6 +17,7 @@ import urllib.error
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
+from urllib.parse import urlsplit
 
 from prometheus_client.samples import Sample
 
@@ -96,14 +99,46 @@ def _request(
         return error.code, error.read()
 
 
-def wait(url: str, seconds: float, ca: str | None = None) -> int:
-    """Wait for a route to return HTTP 200, over TLS verified with a PEM file when one is given."""
+class _Redirected(http.client.HTTPSConnection):
+    """HTTPS connection to another address than the URL's, verified against the URL's host."""
+
+    def __init__(self, url: str, address: str, context: ssl.SSLContext) -> None:
+        parts = urlsplit(url)
+        super().__init__(parts.hostname or "", parts.port, timeout=2, context=context)
+        target = urlsplit(f"https://{address}")
+        self.address = (target.hostname or "", target.port or 443)
+        self.tls = context
+
+    def connect(self) -> None:
+        """Open the TCP connection to the address and verify the URL's host on it."""
+        raw = socket.create_connection(self.address, self.timeout)
+        self.sock = self.tls.wrap_socket(raw, server_hostname=self.host)
+
+
+def _redirected_status(url: str, address: str, context: ssl.SSLContext) -> int:
+    connection = _Redirected(url, address, context)
+    try:
+        connection.request("GET", urlsplit(url).path or "/")
+        return connection.getresponse().status
+    finally:
+        connection.close()
+
+
+def wait(url: str, seconds: float, ca: str | None = None, connect: str | None = None) -> int:
+    """Wait for a route to return HTTP 200, over TLS verified with a PEM file when one is given.
+
+    With connect, an https URL is requested at that HOST:PORT and verified against its own host.
+    """
     context = trusting(ca) if ca else None
     deadline = time.monotonic() + seconds
     problem = ""
     while time.monotonic() < deadline:
         try:
-            if _request(url, timeout=2, context=context)[0] == 200:
+            if connect:
+                code = _redirected_status(url, connect, context or ssl.create_default_context())
+            else:
+                code = _request(url, timeout=2, context=context)[0]
+            if code == 200:
                 return 0
         except OSError as error:
             problem = f": {error}"
@@ -488,6 +523,9 @@ def build_parser() -> argparse.ArgumentParser:
     waiting.add_argument(
         "--ca", help="PEM file of certificates to trust for an https URL, beside the system's"
     )
+    waiting.add_argument(
+        "--connect", help="HOST:PORT to connect to for an https URL, verified against its host"
+    )
     kept = add("responses")
     kept.add_argument("base", help="base URL of the router")
     kept.add_argument(
@@ -544,7 +582,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         if args.command == "wait":
-            return wait(args.url, args.seconds, args.ca)
+            return wait(args.url, args.seconds, args.ca, args.connect)
         if args.command == "status":
             return status(args.url)
         if args.command == "controls":

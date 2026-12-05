@@ -1,5 +1,6 @@
 ---
 description: Fields of profiles.json, its .samples.json sidecar, first-token-calibration.json and profiling-limits.json.
+type: reference
 ---
 
 # Profile and calibration files
@@ -111,7 +112,9 @@ Each entry of `engines` has these fields:
 | `prefill_share` | object | `samples` with `slowdown` and `max_share`, or with the `reason` the share was left unfitted. |
 | `cached_prefill` | object | `samples` with the cached fit, or with the `reason` the engine kept a cold fit. |
 | `colocated_load` | object | Neighbour load of a shared-device measurement. |
+| `kept_prefill` | boolean | True when the prefill and cached prefill samples come from the rejected measurement before this one. |
 | `rejected_measurements` | list of strings | Rejection message of each earlier measurement of the engine in this run. Written when a decode fit was rejected. |
+| `seconds` | object | Elapsed seconds for each phase that ran: `warmup`, `prefill`, `decode`, `cached_prefill`, `fits`, `prefill_share` and `role_switch`; `engine` is the whole per-engine measurement. Phase values are per engine and do not add across concurrently measured engines. The `engine` value includes orchestration and role switching. |
 | `profile` | object | The profile row that the sweep produced. |
 | `error` | string | Error of a failed sweep, in place of `profile`. |
 | `copied_from` | object | Written by `--copy-from`: source `iid`, the source store path `profiles`, its `profiles_sha256` and `kv_capacity_tokens`. |
@@ -131,6 +134,7 @@ Each entry of `engines` has these fields:
 | --- | --- | --- |
 | `captured_at_unix` | float | Time of the capture. |
 | `duration_s` | float | Duration of the run. |
+| `seconds` | object | Seconds of the run spent switching engine roles (`role_switch`), sizing and prefilling the prompts (`prefill`) and decoding the first tokens (`decode`). Empty when no group was measured. |
 | `calibration_base` | string or null | Earlier calibration whose groups this run reused. |
 | `status` | string | `complete` or `incomplete`. |
 | `model` | string | Served model name. |

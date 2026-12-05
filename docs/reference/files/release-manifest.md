@@ -1,5 +1,6 @@
 ---
 description: Every field of the narwhal.release-manifest file, its validation rules and the check of its signature.
+type: reference
 ---
 
 # Release manifest

@@ -1,5 +1,6 @@
 ---
 description: Causes and recovery steps for an engine that is ejected, held, on probation or refused readmission.
+type: troubleshooting
 ---
 
 # Engines

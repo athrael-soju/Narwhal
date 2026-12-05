@@ -593,7 +593,7 @@ PAGES: tuple[Page, ...] = (
         ),
         intro="\n\n".join(
             (
-                "`narwhal-serve` runs a router over the engines of a router fleet file. This "
+                "`narwhal-serve` runs a router for the engines of a router fleet file. This "
                 "command starts a router on port 8000 at an address that clients reach:",
                 "```bash\n"
                 "narwhal-serve --fleet fleet.json --host <router-address> --port 8000\n"

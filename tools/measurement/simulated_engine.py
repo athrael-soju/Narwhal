@@ -424,7 +424,8 @@ class LlamacppWire:
 class TrtllmWire:
     """TensorRT-LLM routes, metrics and disaggregated request fields."""
 
-    REFUSED = ("return_token_ids", "stream_interval", "kv_transfer_params", "min_tokens")
+    # Fields that the CompletionRequest of TensorRT-LLM 1.4.0rc3 lacks: it forbids extra fields.
+    REFUSED = ("return_token_ids", "stream_interval", "kv_transfer_params")
 
     def route(
         self, engine: SimulatedEngine, method: str, path: str, body: bytes, query: str = ""

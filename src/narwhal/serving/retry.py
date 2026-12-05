@@ -72,7 +72,7 @@ class RetryBudget:
         self.reserved -= 1
 
     def succeeded(self) -> None:
-        """Replenish the budget after a completed request."""
+        """Replenish the budget for a request whose output started or that completed."""
         self._available = min(Fraction(self.capacity), self._available + self.replenish)
 
 

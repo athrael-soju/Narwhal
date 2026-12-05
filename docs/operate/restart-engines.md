@@ -1,5 +1,6 @@
 ---
 description: Restart one engine under the individual policy, or every engine as one wave under the whole_wave policy, and return the engines to placement.
+type: guide
 ---
 
 # Restarting engines
@@ -18,7 +19,7 @@ See [Engine recovery](../reference/configuration/recovery.md) for the setting, a
 ## Prerequisites
 
 - Know the engine IDs and the router that holds the lease from `narwhal fleet status`. See [Checking fleet state](state.md).
-- Run the commands from the directory that contains the fleet file, or add `--fleet FILE`.
+- Run the commands where `narwhal fleet` finds the fleet file. See [Commands and routes](index.md#commands-and-routes).
 - On Kubernetes, add `--target kubernetes` to each `narwhal fleet` command and omit `--wait`.
 
 ## Restart one engine

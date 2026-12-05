@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import json
+import logging
+import queue
+import threading
 import time
 import uuid
 from dataclasses import dataclass, field
@@ -12,35 +15,71 @@ from typing import Any
 from ..contracts import JOURNAL, writer_contract
 from ..provenance import stamp_line
 
+log = logging.getLogger(__name__)
+
 
 @dataclass
 class RunJournal:
-    """Journal file with the journal schema and the run ID on each row."""
+    """Journal file with the journal schema and the run ID on each row.
+
+    A thread writes the rows, so a slow disk never blocks the event loop of the writer.
+    """
 
     path: Path
     _fh: Any = None
     started: float = field(default_factory=time.time)
     run: str = ""
     extra: dict[str, Any] | None = None
+    _rows: queue.SimpleQueue[str | threading.Event | None] = field(
+        default_factory=queue.SimpleQueue
+    )
+    _writer: threading.Thread | None = None
 
     def __post_init__(self) -> None:
         self.run = self.run or f"{int(self.started)}-{uuid.uuid4().hex[:8]}"
 
     def open(self) -> None:
-        """Open the journal for appending and write the metadata row."""
+        """Open the journal for appending and write the metadata row, closing it first if open."""
+        self.close()
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._fh = self.path.open("a", buffering=1)
         self._fh.write(stamp_line(self.extra, contract=JOURNAL))
+        self._writer = threading.Thread(target=self._drain, name="journal-writer", daemon=True)
+        self._writer.start()
 
     def write(self, row: dict[str, Any]) -> None:
-        """Append one row to the open journal."""
+        """Queue one row for the open journal."""
         if self._fh is not None:
             spec = writer_contract(JOURNAL, row)
             line = {"schema": spec.schema, "schema_version": spec.current, "run": self.run, **row}
-            self._fh.write(json.dumps(line) + "\n")
+            self._rows.put(json.dumps(line) + "\n")
+
+    def flush(self) -> None:
+        """Wait until the file holds every row queued so far."""
+        if self._writer is not None and self._writer.is_alive():
+            written = threading.Event()
+            self._rows.put(written)
+            written.wait()
 
     def close(self) -> None:
-        """Close the journal file."""
+        """Write the queued rows and close the journal file."""
+        if self._writer is not None:
+            self._rows.put(None)
+            self._writer.join()
+            self._writer = None
         if self._fh is not None:
             self._fh.close()
             self._fh = None
+
+    def _drain(self) -> None:
+        failed = False
+        while (item := self._rows.get()) is not None:
+            if isinstance(item, threading.Event):
+                item.set()
+                continue
+            try:
+                self._fh.write(item)
+            except OSError as error:
+                if not failed:
+                    log.warning("journal write to %s failed: %s", self.path, error)
+                failed = True

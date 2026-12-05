@@ -1,5 +1,6 @@
 ---
 description: Layout of a run directory on SSH hosts, Kubernetes and the local target, and the evidence files of each stage.
+type: reference
 ---
 
 # Run directory
@@ -22,30 +23,34 @@ A run directory serves one target. The runner rejects a directory that contains 
 
 ## Locate the files of a failed stage
 
-`narwhal deploy status` reports each stage entry of `run.json`: its key, its status, the number of its latest attempt and its attempt directory. A failed entry adds its failure message and a recovery page. On an interactive terminal, the SSH target shows them as a table. Otherwise, the command prints one line for each entry. With the values of a test fixture, in which `preflight` failed on the router host `r1`:
+`narwhal deploy status` reports each stage entry of `run.json`: its key, its status, the number of its latest attempt and its attempt directory. A failed entry adds its failure message and a recovery page. On an interactive terminal, the SSH target shows them as a table. Otherwise, the command prints one line for each entry. From a fleet whose `slo.tpotS` was below the decode speed of its engines, so that `preflight` failed on the router host `node-1`:
 
 ```text
-preflight[r1]: failed, attempt 2, <run directory>/stages/preflight/r1/attempt-2
-  budget exceeded
+preflight[node-1]: failed, attempt 8, <run directory>/stages/preflight/node-1/attempt-8
+  node-1: run preflight exited 1: 8 gate(s) failed, 0 skipped; inspect <run directory>/stages/preflight/node-1/attempt-8/logs/node-1.log
   Recovery: https://athrael-soju.github.io/Narwhal/measure/preflight/#run-preflight
 ```
 
 The line comes from this entry of `stages` in `run.json`, shown here with only the fields that the line uses:
 
 ```json
-"preflight[r1]": {
+"preflight[node-1]": {
   "status": "failed",
-  "attempt": 2,
-  "directory": "stages/preflight/r1/attempt-2",
+  "attempt": 8,
+  "directory": "stages/preflight/node-1/attempt-8",
   "failure": {
-    "message": "budget exceeded",
+    "message": "node-1: run preflight exited 1: 8 gate(s) failed, 0 skipped; inspect <run directory>/stages/preflight/node-1/attempt-8/logs/node-1.log",
     "recovery": "measure/preflight.md#run-preflight",
-    "context": {}
+    "context": {
+      "host": "node-1",
+      "exit_status": 1,
+      "log": "<run directory>/stages/preflight/node-1/attempt-8/logs/node-1.log"
+    }
   }
 }
 ```
 
-When a step in the host image failed, `context` contains `host`, `exit_status` and `log`, the path of the log. A failed SSH command has `host`, `operation` and `log`, and one that timed out also has its time limit in `budget_seconds`. `directory` is relative to the run directory. Open it and look for the `preflight` files listed in your target's stage table: `host/preflight-evidence.json`, and on SSH hosts `logs/<host>.log` with the output of every command of the attempt. The `outputs` list of a failed entry is empty, so list the directory to see what the attempt wrote. The evidence file is there when `narwhal-check` ran to the end and reported failed gates, with `status` `failed`. Attempt 1 keeps its files in `stages/preflight/r1/attempt-1`.
+When a step in the host image failed, `context` contains `host`, `exit_status` and `log`, the path of the log. A failed SSH command has `host`, `operation` and `log`, and one that timed out also has its time limit in `budget_seconds`. `directory` is relative to the run directory. Open it and look for the `preflight` files listed in your target's stage table: `host/preflight-evidence.json`, and on SSH hosts `logs/<host>.log` with the output of every command of the attempt. The `outputs` list of a failed entry is empty, so list the directory to see what the attempt wrote. The evidence file is there when `narwhal-check` ran to the end and reported failed gates, with `status` `failed`. Attempt 7 keeps its files in `stages/preflight/node-1/attempt-7`.
 
 ## Common layout
 

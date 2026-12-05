@@ -11,6 +11,7 @@ import multiprocessing
 import sys
 import tempfile
 import threading
+import time
 from collections.abc import Awaitable, Callable, MutableSequence
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import asdict, dataclass, field, replace
@@ -34,7 +35,7 @@ from ..store import ProfileStore
 from ..tasks import cancel_tasks
 from .drain import refuse_undrained
 from .engine import engine_context_limit
-from .instance import profile_instance
+from .instance import KeptPrefill, profile_instance
 from .neighbours import ColocatedWorkload, NeighbourLoad
 from .pairing import PairedTransport, paired_transport
 from .sweep import (
@@ -398,7 +399,7 @@ async def run(
             colocated=colocated,
         )
     activity.use(used)
-    if paired and split_lanes and len(lanes) > 1:
+    if split_lanes and len(lanes) > 1:
         return await _run_lanes_apart(
             cfg,
             lanes,
@@ -552,11 +553,28 @@ def _used_engines(
 
 
 class ProfileRejected(RuntimeError):
-    """A measured profile that fails validation, and whether another measurement may pass."""
+    """A measured profile that fails validation, and whether another measurement may pass.
 
-    def __init__(self, message: str, *, remeasure: bool) -> None:
+    `kept` holds the engine generation and the prefill samples that the next measurement keeps
+    while the engine runs the same generation.
+    """
+
+    def __init__(
+        self, message: str, *, remeasure: bool, kept: tuple[str, KeptPrefill] | None = None
+    ) -> None:
         super().__init__(message)
         self.remeasure = remeasure
+        self.kept = kept
+
+    def __reduce__(self) -> tuple[Any, ...]:
+        """Rebuild with the keyword arguments, as a lane process returns it to the parent."""
+        return (_rejection, (str(self), self.remeasure, self.kept))
+
+
+def _rejection(
+    message: str, remeasure: bool, kept: tuple[str, KeptPrefill] | None
+) -> ProfileRejected:
+    return ProfileRejected(message, remeasure=remeasure, kept=kept)
 
 
 REJECTED_REMEASUREMENTS = 2
@@ -608,6 +626,7 @@ class _Profiler:
     async def profile_engine(self, spec: EngineSpec, lane: list[EngineSpec]) -> None:
         """Measure one engine and record its profile or its failure."""
         rejected: list[str] = []
+        kept: tuple[str, KeptPrefill] | None = None
         while True:
             try:
                 max_model_len, engine_sweep, engine_evidence = await self._engine_sweep(spec)
@@ -621,13 +640,14 @@ class _Profiler:
             colocation = self._colocation(spec)
             try:
                 profile = await self._measure(
-                    spec, lane, colocation, max_model_len, engine_sweep, engine_evidence
+                    spec, lane, colocation, max_model_len, engine_sweep, engine_evidence, kept
                 )
             except ProfileRejected as exc:
                 if not exc.remeasure or len(rejected) == REJECTED_REMEASUREMENTS:
                     await self._record_failure(spec, engine_evidence, colocation.load, exc)
                     raise
                 rejected.append(str(exc))
+                kept = exc.kept
                 print(
                     f"  {spec.iid}: {exc}; measuring again "
                     f"({len(rejected)} of {REJECTED_REMEASUREMENTS})"
@@ -714,9 +734,11 @@ class _Profiler:
         max_model_len: int,
         engine_sweep: Sweep,
         engine_evidence: dict[str, object],
+        kept: tuple[str, KeptPrefill] | None = None,
     ) -> Profile:
         cfg, load = self.cfg, colocation.load
         timeout_s = self.observation_timeout_s or cfg.health_timeout_s
+        started = time.monotonic()
         if colocation.peerless:
             async with self.key.client(timeout=cfg.health_timeout_s) as control:
                 self.kept.switched.update(peer.url for peer in colocation.members)
@@ -732,6 +754,7 @@ class _Profiler:
             await load.start()
         generation = await read_generation(cfg, spec, timeout_s=timeout_s, key=self.key)
         engine_evidence["generation_evidence"] = generation.document
+        samples = kept[1] if kept is not None and kept[0] == generation.process_digest else None
         roles = None
         if self.pairing is not None and self.switcher.engine_held:
             peer = colocation.partner or _lane_peer(spec, lane, cfg.engines)
@@ -749,7 +772,7 @@ class _Profiler:
                 switched=self.kept.switched,
                 key=self.key,
             )
-        profile = await profile_instance(
+        profile, samples_taken = await profile_instance(
             self.client,
             spec.iid,
             spec.url,
@@ -763,6 +786,7 @@ class _Profiler:
             observation_timeout_s=self.observation_timeout_s,
             roles=roles,
             prefill_on_decode=cfg.serving.prefill_on_decode,
+            kept=samples,
         )
         if load is not None:
             measured = await load.stop(drain=colocation.peerless)
@@ -782,6 +806,9 @@ class _Profiler:
         if generation.process_digest != current.process_digest:
             raise ValueError(f"{spec.iid}: engine generation changed during profiling")
         profile = replace(profile, generation_digest=generation.digest)
+        seconds = engine_evidence.setdefault("seconds", {})
+        if isinstance(seconds, dict):
+            seconds["engine"] = round(time.monotonic() - started, 3)
         limits = cfg.profile_validation
         problems = decode_evidence_problems(
             profile,
@@ -792,6 +819,7 @@ class _Profiler:
             raise ProfileRejected(
                 "profile rejected: " + "; ".join(problems),
                 remeasure=_noise(profile, limits.max_decode_fit_mape, limits.max_decode_cv_mape),
+                kept=(generation.process_digest, samples_taken),
             )
         return profile
 

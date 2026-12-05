@@ -1,12 +1,13 @@
 ---
 description: Fitted prefill and decode curves of an engine, their validation, first-token calibration, the budget estimate and derived SLO targets.
+type: concept
 ---
 
 # Profiles and cost models
 
 An engine profile contains fitted latency models for prefill and decode. The router uses these models to estimate request latency before placement. Predictions are valid only within the ranges measured during profiling. For the steps, see [Profiling engines](../measure/profiling.md) and [Running preflight and calibration](../measure/preflight.md). For the file fields, see [Profile and calibration files](../reference/files/profiles.md).
 
-Placement, admission and role control use these estimates for every request. The prefill estimate enters the projected time to first token (TTFT) of a request, and the decode estimate is its time per output token (TPOT). See [Placement](placement.md) and [Role control](role-control.md).
+Profile estimates guide request placement and role changes. The scheduler uses them to choose engines and evaluate admission against the SLO. The role controller uses them to estimate capacity for each proposed role split. TTFT includes prefill time; TPOT is decode time per output token. See [Placement](placement.md) and [Role control](role-control.md).
 
 ## Prefill curve
 
@@ -67,13 +68,13 @@ An engine that shares a GPU with other engines has one profile for each role mix
 
 ## Validation
 
-The profile carries two errors of the decode fit: `decode_fit_mape`, the mean relative error over the samples, and `decode_cv_mape`, the mean error when each sample is predicted from a fit of the others. `narwhal-profile` and `narwhal-check` reject a profile when any of these is true:
+The profile carries two decode-fit errors as fractions: `decode_fit_mape` is the mean absolute percentage error over the samples, and `decode_cv_mape` is the mean absolute percentage error when each sample is predicted from a fit of the others. For example, `0.05` is 5%. `narwhal-profile` and `narwhal-check` reject a profile when any of these is true:
 
 - `decode_fit_mape` is above `profiles.max_decode_fit_mape`.
 - `decode_cv_mape` is above `profiles.max_decode_cv_mape`.
 - The decode sweep covers a single request count or a single KV token count.
 
-`narwhal-profile` applies the limits to each measurement and measures an engine again, up to twice, when both errors are at most twice their limits. See [Profile every engine](../measure/profiling.md#profile-every-engine).
+`narwhal-profile` applies the limits to each measurement and measures an engine's decode again, up to twice, when both errors are at most twice their limits. A repeat keeps the prefill and cached prefill samples while the engine runs the same process generation, and measures everything again otherwise. See [Profile every engine](../measure/profiling.md#profile-every-engine).
 
 For the two limits, see [Router fleet file](../reference/configuration/router-fleet-file.md).
 

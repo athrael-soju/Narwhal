@@ -11,7 +11,7 @@ description: "Fields of spec.serving: admission, limits, queue, retries and time
 
 | NarwhalFleet field | Router fleet file key | Default | Values | Meaning |
 | --- | --- | --- | --- | --- |
-| `serving.admission` | `serving.admission` | `"predictive"` | `predictive` or `open` | `predictive` refuses a request that would miss the TTFT target; `open` admits every one. |
+| `serving.admission` | `serving.admission` | `"predictive"` | `predictive` or `open` | `predictive` refuses a request that fails the projected TTFT or decode checks; `open` skips those `predictive` refusals, while in-flight and queue limits still apply. |
 | `serving.admissionMargin` | `serving.admission_margin` | `0.0` | 0 or greater | Fraction of the TTFT target added to the admission budget. |
 | `serving.maxConnections` | `serving.max_connections` | `768` | 1 or greater | Requests in flight at once, the in-flight limit. |
 | `serving.prefillOnDecode` | `serving.prefill_on_decode` | `false` | `true` or `false` | Let a prefill leg run on a decode engine inside its profiled envelope. |
@@ -23,7 +23,7 @@ description: "Fields of spec.serving: admission, limits, queue, retries and time
 | NarwhalFleet field | Router fleet file key | Default | Values | Meaning |
 | --- | --- | :---: | --- | --- |
 | `serving.queueCapacity` | `serving.queue_capacity` | `0` | 0 or greater | Requests that wait for a seat; 0 returns 429 at once. |
-| `serving.queueTimeoutS` | `serving.queue_timeout_s` | `0.0` | 0 or greater; greater than 0 with a queue | Seconds a request waits in the admission queue and for a prefill seat; positive with a queue. |
+| `serving.queueTimeoutS` | `serving.queue_timeout_s` | `0.0` | 0 or greater; greater than 0 with a queue | Seconds a request may wait in total in the admission queue and for a prefill seat; positive with a queue. |
 
 A positive `queue_capacity` requires a positive `queue_timeout_s`.
 
@@ -35,7 +35,7 @@ A positive `queue_capacity` requires a positive `queue_timeout_s`.
 | `serving.retryBaseS` | `serving.retry_base_s` | `0.1` | Greater than 0 | Seconds before the first retry. |
 | `serving.retryCapS` | `serving.retry_cap_s` | `1.0` | At least `retry_base_s` | Longest delay before a retry. |
 | `serving.retryBudget` | `serving.retry_budget` | `10` | 0 or greater | Retry credits in the pool. |
-| `serving.retryReplenish` | `serving.retry_replenish` | `0.1` | 0 to 1 | Credits each successful original request adds, at most 1. |
+| `serving.retryReplenish` | `serving.retry_replenish` | `0.1` | 0 to 1 | Credits each request adds when its output starts streaming or it completes, at most 1. |
 
 ## Size limits and timeouts
 

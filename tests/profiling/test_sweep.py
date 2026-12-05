@@ -83,12 +83,13 @@ def test_load_sequence_limits_reads_every_fleet_engine(tmp_path):
 @pytest.mark.parametrize(
     ("engines", "message"),
     [
-        ({"e0": 8}, "must name every fleet engine"),
-        ({"e0": 8, "e1": 0}, "positive limit"),
-        ({"e0": 8, "e1": True}, "positive limit"),
+        ({"e0": 8}, "must name exactly the fleet's engines.*: missing e1$"),
+        ({"e0": 8, "e1": 8, "e2": 8}, ": not in the fleet e2$"),
+        ({"e0": 8, "e1": 0}, ": without a positive limit e1$"),
+        ({"e0": 8, "e1": True}, ": without a positive limit e1$"),
         ([], "invalid profiling limits"),
     ],
-    ids=["missing", "zero", "boolean", "not-a-map"],
+    ids=["missing", "extra", "zero", "boolean", "not-a-map"],
 )
 def test_load_sequence_limits_rejects_an_invalid_file(tmp_path, engines, message):
     with pytest.raises(ValueError, match=message):

@@ -11,7 +11,7 @@ class HealthOut(BaseModel):
     """Router state and engine counts."""
 
     status: str = Field(
-        description="Router state, the first that applies: `ok` when the router is ready, "
+        description="Router state, in order of precedence: `ok` when the router is ready, "
         "`fenced` when its lease role is `fenced`, `maintenance` during a whole-wave drain, "
         "recovery or restart, `standby` for a standby, else `degraded`"
     )
@@ -22,7 +22,7 @@ class HealthOut(BaseModel):
 class ModelOut(BaseModel):
     """The model served by the router."""
 
-    id: str = Field(description="Served model name, from `model` of the router fleet file")
+    id: str = Field(description="Served model name, from the `model` key of the router fleet file")
     object: str = Field(description="Always `model`")
     owned_by: str = Field(description="Always `narwhal`")
 
@@ -83,7 +83,8 @@ class AdmissionOut(BaseModel):
         "under the reason `unclassified`. `standby_refusals` are not counted"
     )
     refused: int = Field(
-        description="Number of requests that predictive admission refused for a projected SLO miss"
+        description="Number of requests refused by a projected TTFT or decode check of predictive "
+        "admission"
     )
     standby_refusals: dict[str, int] = Field(
         default_factory=dict,

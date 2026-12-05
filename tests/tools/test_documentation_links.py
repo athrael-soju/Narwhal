@@ -1,4 +1,4 @@
-"""Tests that the documentation links in the code name a page and heading under docs/."""
+"""Tests that the documentation links in the code and the site redirects name pages under docs/."""
 
 from __future__ import annotations
 
@@ -7,6 +7,7 @@ import re
 from pathlib import Path
 
 import pytest
+import yaml
 
 from narwhal import cli_support
 from narwhal.command import build_parser
@@ -87,6 +88,24 @@ def epilogs(parser: argparse.ArgumentParser, name: str = "narwhal") -> dict[str,
     return found
 
 
+def nav_pages(entries: list[object]) -> list[str]:
+    """Page paths of a navigation list of mkdocs.yml."""
+    found = []
+    for entry in entries:
+        values = entry.values() if isinstance(entry, dict) else [entry]
+        for value in values:
+            found += nav_pages(value) if isinstance(value, list) else [str(value)]
+    return found
+
+
+SITE_CONFIG = yaml.safe_load((ROOT / "mkdocs.yml").read_text(encoding="utf-8"))
+[REDIRECTS] = [
+    plugin["redirects"]["redirect_maps"]
+    for plugin in SITE_CONFIG["plugins"]
+    if isinstance(plugin, dict) and "redirects" in plugin
+]
+
+
 def scanned_urls() -> list[tuple[str, str]]:
     """Documentation site URLs written in the source, deploy and repository files."""
     files = [ROOT / name for name in SCANNED_FILES]
@@ -155,3 +174,10 @@ def test_every_site_url_in_the_repository_names_a_page_and_heading():
 
     assert found
     assert [f"{where} ({why})" for where, url in found if (why := problem(*served(url)))] == []
+
+
+@pytest.mark.parametrize(("old", "new"), sorted(REDIRECTS.items()), ids=sorted(REDIRECTS))
+def test_every_redirect_leaves_a_removed_page_for_a_page_in_the_nav(old, new):
+    assert old not in {page.relative_to(DOCS).as_posix() for page in DOCS.rglob("*.md")}
+    assert (DOCS / new).is_file()
+    assert new in nav_pages(SITE_CONFIG["nav"])

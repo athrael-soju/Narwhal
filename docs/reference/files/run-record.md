@@ -1,5 +1,6 @@
 ---
 description: Every field of the narwhal.deployment-run record in run.json and of the narwhal.deployment-status document.
+type: reference
 ---
 
 # Run record and deployment status
@@ -13,27 +14,37 @@ description: Every field of the narwhal.deployment-run record in run.json and of
 
 ## One stage in both documents
 
-The values below are illustrative. A `preflight` entry of `run.json` that passed on its first attempt, with the fields that the status document uses:
+The values below come from a router pair on SSH hosts, with the times rounded to milliseconds. The two `preflight` entries of `run.json` passed, on the fourth and third attempts of their stage instances, with the fields that the status document uses:
 
 ```json
-"preflight[r1]": {
+"preflight[node-1]": {
   "stage": "preflight",
-  "instance": "r1",
+  "instance": "node-1",
   "status": "passed",
-  "attempt": 1,
-  "started_at": 1700000000.0,
-  "ended_at": 1700000090.0,
+  "attempt": 4,
+  "started_at": 1796432851.876,
+  "ended_at": 1796432902.542,
+  "reused": null
+},
+"preflight[nw-b]": {
+  "stage": "preflight",
+  "instance": "nw-b",
+  "status": "passed",
+  "attempt": 3,
+  "started_at": 1796432902.559,
+  "ended_at": 1796432958.378,
   "reused": null
 }
 ```
 
-`deployment-status.json` copies one row of `stages` from the entry, with `status` renamed to `state`, and the time of the latest passed `preflight` as `qualified_at`:
+`deployment-status.json` copies one row of `stages` from each entry, with `status` renamed to `state`, and the time of the latest passed `preflight` as `qualified_at`:
 
 ```json
 {
-  "qualified_at": 1700000090.0,
+  "qualified_at": 1796432958.378,
   "stages": [
-    {"stage": "preflight", "instance": "r1", "state": "passed"}
+    {"stage": "preflight", "instance": "node-1", "state": "passed"},
+    {"stage": "preflight", "instance": "nw-b", "state": "passed"}
   ]
 }
 ```
@@ -98,7 +109,7 @@ The key of an entry is the stage name, or `<stage>[<instance>]` for a stage that
 | `started_at` | float | Start of the attempt. |
 | `ended_at` | float or null | End of the attempt. Null while it runs. |
 | `failure` | object or null | Failure of the attempt: `message`, `recovery` and `context`. |
-| `invalidation` | string or null | Why the attempt is no longer current. |
+| `invalidation` | string or null | Why the attempt is not current. |
 | `jobs` | list of strings | Kubernetes Jobs that the attempt created. |
 | `job_uids` | object | UID of each of those Jobs. |
 | `stale_jobs` | list of strings | Jobs of earlier attempts that are not deleted yet. |
@@ -120,7 +131,7 @@ The key of an entry is the stage name, or `<stage>[<instance>]` for a stage that
 | `timeout` | The stage passed its time limit. | set | set |
 | `cancelled` | An interrupt or a stop request ended the attempt. | set | set |
 | `interrupted` | A later runner found the attempt still `running` after its runner ended, or the action stopped part-way. | set | set |
-| `invalidated` | A passed or interrupted attempt is no longer current: the output of an earlier stage changed, a product of another instance of the stage changed, or a fact the attempt produced was spent. | set | null |
+| `invalidated` | A passed or interrupted attempt is not current: the output of an earlier stage changed, a product of another instance of the stage changed, or a fact the attempt produced was spent. | set | null |
 
 Only an `invalidated` entry has `invalidation`. Only a `passed` or `invalidated` entry can have `reused`.
 

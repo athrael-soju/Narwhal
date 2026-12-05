@@ -1,12 +1,13 @@
 ---
 description: Drain states, readmission checks, joins, leaves, membership generations and the engine restart policy.
+type: concept
 ---
 
 # Engine lifecycle and membership
 
 Draining prevents new requests from being placed on an engine without removing it from the fleet. Readmission makes the engine available for placement again. Adding or removing an engine changes the fleet membership and increments the membership generation. For the commands, see [Draining and readmitting engines](../operate/drain.md), [Restarting engines](../operate/restart-engines.md) and [Adding and removing engines](../operate/membership.md). For how the router ejects a failing engine, see [Engine health](engine-health.md).
 
-The router maintains a lifecycle record for each engine taken out of service by an operator or by the router itself. The record has the engine's state, its drain deadline, the start time of its process before the drain and the checks of its last validation. An engine with no record is `active`. The router serves the records at `GET /narwhal/lifecycle` and writes each change to the journal as an `engine_lifecycle` event. For the fields, see [Control routes](../reference/http-api/control.md) and [Router state files](../reference/files/router-state.md).
+The router maintains a lifecycle record for each engine taken out of service by an operator or by the router itself. The record has the engine's state, its drain deadline, the start time of its process before the drain and the results of its last validation. An engine with no record is `active`. The router serves the records at `GET /narwhal/lifecycle` and writes each change to the journal as an `engine_lifecycle` event. For the fields, see [Control routes](../reference/http-api/control.md) and [Router state files](../reference/files/router-state.md).
 
 Every lifecycle and membership request needs a complete `engine_contract`, and only the router that controls the fleet accepts one. A standby or fenced router returns HTTP 503. See [Engine attestation](attestation.md) and [Router lease and failover](router-failover.md).
 
@@ -88,7 +89,7 @@ With an engine contract, the router runs the same checks, without the restart re
 
 When no engine is eligible for placement, the router validates only once every engine responds, and readmits them as one wave.
 
-During operation, the router also attests each engine in service on every liveness sweep. It ejects an engine whose process start time changed, whose attestation fails, whose attested launch no longer matches its profiles, or whose role cannot be restored after a process change, and records a `process_excluded` event. `recovery.readmit_every` sets the interval of the recovery probe and `recovery.liveness_every` the interval of the sweep. With `liveness_every` at 0 and an engine contract, the router attests every 10 monitoring passes. See [Engine recovery](../reference/configuration/recovery.md).
+During operation, the router also attests each engine in service on every liveness sweep. It ejects an engine whose process start time changed, whose attestation fails, whose attested launch differs from its profiles, or whose role cannot be restored after a process change, and records a `process_excluded` event. `recovery.readmit_every` sets the interval of the recovery probe and `recovery.liveness_every` the interval of the sweep. With `liveness_every` at 0 and an engine contract, the router attests every 10 monitoring passes. See [Engine recovery](../reference/configuration/recovery.md).
 
 ## Restart policy
 

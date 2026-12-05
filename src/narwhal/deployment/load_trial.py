@@ -1,4 +1,4 @@
-"""Synthetic token-length workload sent through the router for the capacity trial."""
+"""Synthetic workload generation and request submission for the capacity trial."""
 
 from __future__ import annotations
 
@@ -22,13 +22,15 @@ from urllib.parse import urlsplit
 
 import httpx
 
+from narwhal import backends
 from narwhal import provenance as build
-from narwhal.engines.stream import event_choices, event_object, token_ids
+from narwhal.engines.stream import event_choices, event_object
+from narwhal.engines.stream import token_ids as event_token_ids
 from narwhal.files import digest as file_digest
 
 DESCRIPTION = (
-    "Generate a synthetic token-length workload from the model that a router serves, or send an "
-    "existing workload at a fixed request rate and report its attainment. prepare writes "
+    "Generate a synthetic workload for the model that a router serves, or send an existing "
+    "workload at a fixed request rate and report its attainment. prepare writes "
     "workload.json and seed-response.json to --out. run sends the requests of the workload through "
     "the router at --rate and writes one record for each request and a summary to --out. run exits "
     "with status 2 when the attainment is below --attainment or the client missed its schedule."
@@ -41,7 +43,7 @@ SEED_PROMPT = (
 
 
 def private_json(path: Path, value: object) -> None:
-    """Write a new private JSON file."""
+    """Create a JSON file with mode 0600."""
     with open(path, "x", opener=lambda p, flags: os.open(p, flags, 0o600)) as stream:
         json.dump(value, stream, indent=2, allow_nan=False)
         stream.write("\n")
@@ -65,6 +67,23 @@ def provenance() -> dict:
 
 SHARED_PREFIX = "shared-prefix-token-ids"
 MIN_SHARED_POOL = 16
+# Ordinary subword IDs in the vocabularies of the supported models: below their special tokens
+# and above the byte and control tokens that some tokenizers place first.
+FIXED_POOL = tuple(range(1000, 2000))
+
+
+def exact_token_ids(backend: str) -> bool:
+    """Whether a backend's streams carry token IDs.
+
+    False means one token in each chunk. A backend that provides neither raises ValueError.
+    """
+    dialect = backends.load(backend).dialect
+    if not dialect.token_ids and not dialect.one_token_chunks:
+        raise ValueError(
+            f"the {backend} backend streams neither token IDs nor one token in each chunk, so "
+            "the trial cannot count output tokens"
+        )
+    return dialect.token_ids
 
 
 def load_workload(path: Path) -> dict:
@@ -125,9 +144,9 @@ def prompt_for(workload: dict, sequence: int, run_seed: int = 0) -> list[int]:
     return prefix + _tokens(f"{seed}:{run_seed}:suffix:{sequence}", pool, length - prefix_len)
 
 
-def body_for(workload: dict, sequence: int, run_seed: int = 0) -> dict:
+def body_for(workload: dict, sequence: int, run_seed: int = 0, *, token_ids: bool = True) -> dict:
     """Completion request body of one request of a workload."""
-    return {
+    body = {
         "model": workload["model"],
         "prompt": prompt_for(workload, sequence, run_seed),
         "max_tokens": workload["output_tokens"],
@@ -137,16 +156,19 @@ def body_for(workload: dict, sequence: int, run_seed: int = 0) -> dict:
         "temperature": 0.0,
         "stream": True,
         "stream_options": {"include_usage": True},
-        "return_token_ids": True,
-        "stream_interval": 1,
     }
+    if token_ids:
+        body.update(return_token_ids=True, stream_interval=1)
+    return body
 
 
-def warmup_body(workload: dict, sequence: int, run_seed: int = 0) -> dict:
+def warmup_body(
+    workload: dict, sequence: int, run_seed: int = 0, *, token_ids: bool = True
+) -> dict:
     """Completion request body of the warmup request, with a prefix outside every family."""
     if workload["kind"] == SHARED_PREFIX:
         workload = {**workload, "families": 0}
-    return body_for(workload, sequence, run_seed)
+    return body_for(workload, sequence, run_seed, token_ids=token_ids)
 
 
 async def request_one(
@@ -157,8 +179,13 @@ async def request_one(
     scheduled: float,
     timeout: float,
     clock: Callable[[], float] = time.monotonic,
+    *,
+    token_ids: bool = True,
 ) -> dict[str, Any]:
-    """Send one streamed completion and record its outcome, TTFT and TPOT."""
+    """Send one streamed completion and record its outcome, TTFT and TPOT.
+
+    Without token IDs, each event with a choice counts as one output token.
+    """
     started = clock()
     row: dict[str, Any] = {
         "client_rid": rid,
@@ -203,7 +230,7 @@ async def request_one(
                     choices = event_choices(obj)
                     if len(choices) > 1 or any(c.get("index", 0) != 0 for c in choices):
                         raise ValueError("multiple_choices")
-                    ids = token_ids(choices)
+                    ids = event_token_ids(choices) if token_ids else [0] * len(choices)
                     if ids is None:
                         row["invalid_token_event"] = {
                             "choice_keys": [sorted(choice) for choice in choices],
@@ -365,13 +392,14 @@ def summary(rows: list[dict], args: argparse.Namespace, elapsed: float) -> dict[
 
 
 async def prepare(client: httpx.AsyncClient, base: str, args: argparse.Namespace) -> None:
-    """Seed a token pool from the model served by the router and write the workload."""
+    """Request a seed completion, select the backend's token pool and write the workload files."""
     response = await client.get(base + "/v1/models")
     response.raise_for_status()
     models = response.json()["data"]
     if len(models) != 1:
         raise ValueError("Workload preparation requires the router's single served model")
     model = models[0]["id"]
+    exact = exact_token_ids(getattr(args, "backend", backends.DEFAULT_BACKEND))
     response = await client.post(
         base + "/v1/completions",
         json={
@@ -381,14 +409,39 @@ async def prepare(client: httpx.AsyncClient, base: str, args: argparse.Namespace
             "min_tokens": 32,
             "ignore_eos": True,
             "temperature": 0.0,
-            "return_token_ids": True,
             "stream": False,
+            **({"return_token_ids": True} if exact else {}),
         },
     )
     response.raise_for_status()
     seed = response.json()
     choices = event_choices(seed)
-    generated_ids = token_ids(choices)
+    if not exact:
+        usage = seed.get("usage")
+        if seed.get("error") or not isinstance(usage, dict) or usage.get("completion_tokens") != 32:
+            raise ValueError("Seed completion must report 32 output tokens in its usage")
+        pool: list[int] = list(FIXED_POOL)
+    else:
+        pool = _seed_pool(seed, choices)
+    workload = validate_workload(
+        {
+            "schema": 1,
+            "model": model,
+            "input_tokens": args.input_tokens,
+            "output_tokens": args.output_tokens,
+            "seed": args.seed,
+            "token_pool": pool,
+            "token_pool_source": "seed" if exact else "fixed",
+            "seed_prompt": SEED_PROMPT,
+            **_shape(args),
+        }
+    )
+    private_json(args.out / "seed-response.json", seed)
+    private_json(args.out / "workload.json", workload)
+
+
+def _seed_pool(seed: dict, choices: list[dict]) -> list[int]:
+    generated_ids = event_token_ids(choices)
     if generated_ids is None or len(generated_ids) != 32 or seed.get("error"):
         raise ValueError("Seed completion must return 32 identified output tokens")
     prompt_ids = choices[0].get("prompt_token_ids") if len(choices) == 1 else None
@@ -403,35 +456,23 @@ async def prepare(client: httpx.AsyncClient, base: str, args: argparse.Namespace
         pool = list(generated_ids)
     if len(set(pool)) < 2:
         raise ValueError("Seed response has no diverse token IDs for the workload")
-    workload = validate_workload(
-        {
-            "schema": 1,
-            "model": model,
-            "input_tokens": args.input_tokens,
-            "output_tokens": args.output_tokens,
-            "seed": args.seed,
-            "token_pool": list(pool),
-            "seed_prompt": SEED_PROMPT,
-            **(
-                {
-                    "kind": SHARED_PREFIX,
-                    "prefix_tokens": args.prefix_tokens,
-                    "families": args.families,
-                    "recipe": "family prefix from Random(f'{seed}:prefix:{family}'), family and "
-                    "suffix from Random(f'{seed}:{run_seed}:...:{sequence}'); zero families use "
-                    "a run and sequence prefix",
-                }
-                if args.prefix_tokens is not None
-                else {
-                    "kind": "synthetic-token-length",
-                    "recipe": "Python random.Random(seed + sequence).choice(token_pool) "
-                    "per input token",
-                }
-            ),
+    return list(pool)
+
+
+def _shape(args: argparse.Namespace) -> dict[str, Any]:
+    if args.prefix_tokens is not None:
+        return {
+            "kind": SHARED_PREFIX,
+            "prefix_tokens": args.prefix_tokens,
+            "families": args.families,
+            "recipe": "family prefix from Random(f'{seed}:prefix:{family}'), family and "
+            "suffix from Random(f'{seed}:{run_seed}:...:{sequence}'); zero families use "
+            "a run and sequence prefix",
         }
-    )
-    private_json(args.out / "seed-response.json", seed)
-    private_json(args.out / "workload.json", workload)
+    return {
+        "kind": "synthetic-token-length",
+        "recipe": "Python random.Random(seed + sequence).choice(token_pool) per input token",
+    }
 
 
 async def run_trial(
@@ -451,6 +492,7 @@ async def run_trial(
         raise ValueError("--run-seed applies only to a shared-prefix workload")
     if getattr(args, "expected_model", None) and workload["model"] != args.expected_model:
         raise ValueError("Workload model differs from --expected-model")
+    exact = exact_token_ids(getattr(args, "backend", backends.DEFAULT_BACKEND))
     private_json(args.out / "workload.json", workload)
     private_json(
         args.out / "state-before.json", await drain(state, state_base, args.timeout, router)
@@ -458,10 +500,11 @@ async def run_trial(
     warmup = await request_one(
         client,
         base,
-        warmup_body(workload, args.requests, args.run_seed),
+        warmup_body(workload, args.requests, args.run_seed, token_ids=exact),
         f"{run_id}-warmup",
         time.monotonic(),
         args.timeout,
+        token_ids=exact,
     )
     private_json(args.out / "warmup.json", warmup)
     if warmup["outcome"] != "completed":
@@ -489,10 +532,11 @@ async def run_trial(
             row = await request_one(
                 client,
                 base,
-                body_for(workload, sequence, args.run_seed),
+                body_for(workload, sequence, args.run_seed, token_ids=exact),
                 f"{run_id}-{sequence}",
                 scheduled,
                 args.timeout,
+                token_ids=exact,
             )
             row["sequence"] = sequence
             record(row)
@@ -581,6 +625,14 @@ def build_parser() -> argparse.ArgumentParser:
         "--router-token-env",
         help="name of the environment variable that contains the control token for the "
         "requests to /narwhal/state. Applies to run",
+    )
+    parser.add_argument(
+        "--backend",
+        choices=backends.names(),
+        default=backends.DEFAULT_BACKEND,
+        help="engine backend of the fleet. On a backend whose streams carry no token IDs, "
+        "prepare draws prompts from a fixed token ID pool, and run counts each streamed choice "
+        "as one output token (default: %(default)s)",
     )
     parser.add_argument("--workload", type=Path, help="workload file from prepare. run requires it")
     parser.add_argument(

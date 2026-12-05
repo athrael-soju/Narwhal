@@ -1,5 +1,6 @@
 ---
 description: Take an engine out of placement with narwhal fleet drain, wait for its requests to finish and return it with narwhal fleet readmit.
+type: guide
 ---
 
 # Draining and readmitting engines
@@ -10,9 +11,9 @@ For the complete option reference, see [`narwhal fleet`](../reference/cli/fleet.
 
 ## Prerequisites
 
-- The fleet runs with `recovery.engine_restart_policy` set to `individual`, which is the default. A router with the `whole_wave` policy refuses the drain of one engine. See [Restarting engines](restart-engines.md#restart-the-entire-fleet-under-whole_wave).
+- The fleet runs with `recovery.engine_restart_policy` set to `individual`, which is the default. A router with the `whole_wave` policy refuses to drain a single engine. See [Restarting engines](restart-engines.md#restart-the-entire-fleet-under-whole_wave).
 - The fleet has an engine contract. `narwhal deploy` writes one. A router without a complete `engine_contract` refuses a drain.
-- Run the commands from the directory that contains the fleet file, or add `--fleet FILE`. On Kubernetes, add `--target kubernetes`.
+- Run the commands where `narwhal fleet` finds the fleet file. See [Commands and routes](index.md#commands-and-routes). On Kubernetes, add `--target kubernetes`.
 - Take the engine IDs from `narwhal fleet status`. See [Checking fleet state](state.md).
 
 ## Drain an engine
@@ -25,17 +26,15 @@ This command drains the engine `n1` and waits until it is drained:
 narwhal fleet drain n1 --wait
 ```
 
-New requests go elsewhere. Requests already on the engine finish there. The engine passes through these states:
+The engine passes through these states:
 
 | State | Meaning | Readmission |
 | --- | --- | --- |
 | `draining` | The router places no new request on the engine, and the engine still has requests. | Refused. Wait for `drained`. |
-| `drained` | The last request finished. The engine stays out of placement. | Needed to return the engine. |
-| `blocked` | The router could not read the process identity of the engine from its attestation sidecar. The drain request returns HTTP 503. | Needed, once the sidecar responds. |
+| `drained` | The last request finished. The engine stays out of placement. | Required to return the engine to placement. |
+| `blocked` | The router could not read the process identity of the engine from its attestation sidecar. The drain request returns HTTP 503. | Required, once the sidecar responds. |
 
 `drain` prints one line, in the form `drain <engine> at <router>: <outcome>`, with the reason when the router refused the request.
-
-`drain` takes one engine ID. The router refuses a drain while another engine is out of service, so readmit the engine before you drain the next.
 
 ### Set the deadline
 
@@ -75,7 +74,7 @@ When a check fails, the router leaves the engine `blocked`, and `readmit` prints
 
 ## Check the result
 
-`narwhal fleet status` shows the engine as `active` and `in placement`, and no longer lists it under `Differs from the fleet file:`.
+`narwhal fleet status` shows the engine as `active` and `in placement`, and does not list it under `Differs from the fleet file:`.
 
 ```bash
 narwhal fleet status

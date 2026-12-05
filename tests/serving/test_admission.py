@@ -13,6 +13,7 @@ from narwhal.serving.admission import PlacementRefused
 from narwhal.serving.lifecycle import RequestLifecycle
 from narwhal.serving.policy import ServingPolicy
 from narwhal.serving.records import refuse_request
+from narwhal.types import Phase, Request, Role
 
 from .conftest import MODEL, hold, profile
 
@@ -136,6 +137,29 @@ async def test_a_router_that_is_not_ready_refuses_with_its_reason(
         "not_ready",
         reason,
     )
+
+
+async def test_a_request_waits_while_the_primary_validates_engine_identities(client, router):
+    router.lifecycle.identities_ready = False
+    loop = asyncio.get_running_loop()
+    loop.call_later(0.2, setattr, router.lifecycle, "identities_ready", True)
+
+    response = await client.post("/v1/completions", json=PROMPT)
+
+    assert response.status_code == 200
+
+
+async def test_a_request_refused_after_one_health_timeout_of_identity_validation(
+    build, connect, make_config
+):
+    app = build(make_config(health_timeout_s=0.1))
+    client = await connect(app)
+    app.state.router.lifecycle.identities_ready = False
+
+    response = await client.post("/v1/completions", json=PROMPT)
+
+    assert response.status_code == 503
+    assert response.json()["error"]["reason"] == "engine identity validation pending"
 
 
 async def test_a_standby_that_saw_its_primary_counts_refusals_apart(client, router):
@@ -281,3 +305,26 @@ async def test_prefill_on_decode_keeps_a_queued_prefill_on_its_producer(
 
     assert response.status_code == 200
     assert (journal()[0]["prefill_iid"], journal()[0]["prefill_role"]) == ("p0", "prefill")
+
+
+async def test_a_queued_decode_leg_takes_a_stalled_engine_when_the_others_are_full(
+    build, make_config
+):
+    cfg = make_config(
+        (("p0", Role.PREFILL), ("d0", Role.DECODE), ("d1", Role.DECODE)),
+        serving=ServingPolicy(queue_capacity=4, queue_timeout_s=1.0),
+    )
+    router = build(cfg).state.router
+    monitor = router.monitor
+    for n in range(profile("d1").decode_max_requests or 0):
+        monitor.dispatched("d1", Request(f"s{n}", 10, Phase.DECODE, prefill_instance="p0"))
+        monitor.output_token("d1", f"s{n}")
+    monitor.dispatched("d0", Request("w0", 10, Phase.DECODE, prefill_instance="p0"))
+    monitor.missed_first_token("d0")
+    leg = Request("r1", 10, Phase.DECODE, prefill_instance="p0")
+
+    placed = await router.dispatcher.place(
+        leg, deadline=router._clock() + 1.0, claim=lambda inst: None
+    )
+
+    assert placed.iid == "d0"

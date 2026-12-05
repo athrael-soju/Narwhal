@@ -361,6 +361,15 @@ POD_PROBE = (
 import os, re
 from importlib.metadata import distributions
 
+try:
+    loader = subprocess.run(["/bin/sh", "-c", "command -v cat"], capture_output=True).returncode
+except OSError:
+    loader = 1
+if loader:
+    raise RuntimeError(
+        "The engine image has no /bin/sh with cat, which the container needs to load its "
+        "credential files before the engine starts"
+    )
 model = model_facts(inputs["model_dir"])
 wanted = re.compile(inputs["packages"])
 packages = {

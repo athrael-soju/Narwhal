@@ -1,5 +1,6 @@
 ---
 description: The launch inputs of spec.engines.launch and every field of the narwhal.engine-launch document, with the rules of each engine backend.
+type: reference
 ---
 
 # Engine launch settings
@@ -190,7 +191,9 @@ The launcher owns these variables for every backend and refuses them in `environ
 | `extra_args` | Options |
 | --- | --- |
 | With a value | `--gpu-memory-utilization`, `--max-num-batched-tokens`, `--reasoning-parser`, `--attention-backend`, `--hf-config-path`, `--load-format` |
-| Flags | `--trust-remote-code`, `--language-model-only`, `--enforce-eager`, `--async-scheduling`, `--no-disable-hybrid-kv-cache-manager`, `--disable-hybrid-kv-cache-manager` |
+| Flags | `--trust-remote-code`, `--language-model-only`, `--enforce-eager`, `--async-scheduling`, `--no-disable-hybrid-kv-cache-manager`, `--disable-hybrid-kv-cache-manager`, `--no-enable-extensible-kv-cache` |
+
+From 0.34.0, vLLM grows its KV cache after warm-up when the engine process can open an NVIDIA IMEX channel, and keeps a fixed cache under NIXL otherwise. `--no-enable-extensible-kv-cache` keeps it fixed on every host.
 
 Environment prefixes: `VLLM_`, `UCX_`, `NIXL_`, `ROCM_`, `HIP_`, `HSA_`, `AITER_`, `PYTORCH_` and `SAFETENSORS_`. A name that contains `SKIP_COMPAT` is refused. The launcher also owns `NIXL_HOST_IP`, `VLLM_NIXL_SIDE_CHANNEL_HOST`, `VLLM_NIXL_SIDE_CHANNEL_PORT` and `VLLM_API_KEY`.
 

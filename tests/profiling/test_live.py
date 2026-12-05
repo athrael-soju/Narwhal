@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import pickle
 
 import httpx
 import pytest
@@ -10,6 +11,7 @@ import pytest
 from narwhal.contracts import LIFECYCLE, MEMBERSHIP, versioned
 from narwhal.profiling.probe import fleet as fleet_probe
 from narwhal.profiling.probe.cli import main
+from narwhal.profiling.probe.instance import KeptPrefill
 from narwhal.profiling.store import ProfileStore
 
 SWEEP = [
@@ -75,6 +77,16 @@ def test_a_sweep_writes_a_profile_bound_to_the_engine_generation(
         "engine exports no prefix-cache hit counter"
     )
     assert f"wrote 1 profile(s) to {tmp_path / 'profiles.json'}" in capsys.readouterr().out
+
+
+def test_a_sweep_records_the_seconds_of_each_phase(sweep, tmp_path, capsys):
+    assert sweep() == 0
+
+    seconds = evidence(tmp_path)["e0"]["seconds"]
+    assert {"prefill", "decode", "fits", "engine"} <= set(seconds)
+    assert all(value >= 0 for value in seconds.values())
+    assert seconds["engine"] >= sum(value for phase, value in seconds.items() if phase != "engine")
+    assert "    seconds: " in capsys.readouterr().out
 
 
 def test_a_sweep_fits_warm_prefill_on_an_engine_with_a_prefix_cache(sweep, timed_engines, tmp_path):
@@ -161,6 +173,32 @@ def test_an_engine_whose_decode_fit_is_rejected_is_measured_again(
     [rejected] = evidence(tmp_path)["e0"]["rejected_measurements"]
     assert "decode_fit_mape 0.0600" in rejected
     assert "measuring again (1 of 2)" in capsys.readouterr().out
+
+
+def prefill_requests(engine) -> int:
+    """Completion requests of an engine that are not decode or warm-up requests of 8 tokens."""
+    paths = [r for r in engine.requests if r.url.path == "/v1/completions"]
+    return sum(json.loads(r.content)["max_tokens"] != 8 for r in paths)
+
+
+def test_a_rejected_engine_measures_only_its_decode_again(
+    sweep, timed_engines, tmp_path, monkeypatch
+):
+    assert sweep("--overwrite") == 0
+    once = prefill_requests(timed_engines["e0"])
+    timed_engines["e0"].requests.clear()
+    answers = iter([["e0 decode_fit_mape 0.0600 exceeds the profile-validation limit 0.05"]])
+    monkeypatch.setattr(
+        fleet_probe, "decode_evidence_problems", lambda *args, **kwargs: next(answers, [])
+    )
+    monkeypatch.setattr(fleet_probe, "_noise", lambda *args: True)
+
+    assert sweep("--overwrite") == 0
+
+    assert prefill_requests(timed_engines["e0"]) == once
+    found = evidence(tmp_path)["e0"]
+    assert found["kept_prefill"] is True
+    assert len(found["rejected_measurements"]) == 1
 
 
 def test_a_context_limit_below_the_sweep_exits_with_status_2(sweep, timed_engines, capsys):
@@ -256,3 +294,28 @@ def test_an_sglang_sweep_needs_attestation_urls_for_its_pairs(fleet_file, capsys
 
     assert main(["--fleet", str(fleet), "--only", "e0", "--no-router"]) == 2
     assert "has no attestation URL" in capsys.readouterr().err
+
+
+def test_engines_on_dedicated_devices_are_profiled_in_separate_processes(
+    fleet_file, timed_engines, routed, monkeypatch
+):
+    routed(timed_engines.transport)
+    split = []
+
+    async def apart(cfg, lanes, *args, **kwargs):
+        split.append([[spec.iid for spec in lane] for lane in lanes])
+        return 0
+
+    monkeypatch.setattr(fleet_probe, "_run_lanes_apart", apart)
+
+    assert main(["--fleet", str(fleet_file()), *SWEEP]) == 0
+    assert split == [[["e0"], ["e1"]]]
+
+
+def test_a_rejection_crosses_a_process_boundary_whole():
+    kept = ("digest", KeptPrefill([(100.0, 0.1)], 16, [], "no cache"))
+    rejection = fleet_probe.ProfileRejected("e0 rejected", remeasure=False, kept=kept)
+
+    found = pickle.loads(pickle.dumps(rejection))
+
+    assert (str(found), found.remeasure, found.kept) == ("e0 rejected", False, kept)

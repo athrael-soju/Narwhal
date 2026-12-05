@@ -120,6 +120,7 @@ class InstanceMonitor:
         self._prefilled_at: dict[str, float] = {}
         self._decode_started: set[str] = set()
         self._decode_ended: set[str] = set()
+        self._missed_first_token: set[str] = set()
         self._last_prefill_activity: dict[str, float] = {}
         self._lent: dict[str, list[_LentWindow]] = {}
         self.requests_sent: dict[str, int] = {}
@@ -138,6 +139,7 @@ class InstanceMonitor:
     def remove(self, iid: str) -> None:
         """Stop tracking an engine."""
         instance = self.instances.pop(iid, None)
+        self._missed_first_token.discard(iid)
         for table in (
             self._windows,
             self._handoffs,
@@ -251,6 +253,20 @@ class InstanceMonitor:
         self._reprice(iid)
         self.on_capacity_change()
 
+    def missed_first_token(self, iid: str) -> None:
+        """Record that a decode leg on an engine produced no first token within its deadline."""
+        if iid in self.instances:
+            self._missed_first_token.add(iid)
+
+    def decode_stalled(self, iid: str) -> bool:
+        """Whether an engine missed a first-token deadline and still has a leg awaiting one."""
+        inst = self.instances.get(iid)
+        return (
+            inst is not None
+            and iid in self._missed_first_token
+            and any(rid not in self._decode_started for rid in inst.decode)
+        )
+
     def output_token(self, iid: str, rid: str) -> None:
         """Record one output token of a request on a decode engine."""
         now = self._clock()
@@ -274,6 +290,9 @@ class InstanceMonitor:
             window.add(self._unpriced_gap(iid, prev, now), expected)
         elif prev is not None:
             self._handoffs[iid].add(now - prev)
+        if rid not in self._decode_started and iid in self._missed_first_token:
+            self._missed_first_token.discard(iid)
+            self.on_capacity_change()
         self._decode_started.add(rid)
         self._last_token[rid] = now
         req = self.instances[iid].decode.get(rid)

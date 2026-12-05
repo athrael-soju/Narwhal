@@ -71,9 +71,14 @@ class Dispatcher:
             if placement_hold(router, phase):
                 return None
             live = router.scheduler.live_instances()
-            unusable = (exclude or set()) | router.scheduler.decode_exclusion(
-                request, exclude or set()
-            )
+            base = exclude or set()
+            full = {
+                inst.iid
+                for inst in router.scheduler.role_pool(role, live)
+                if (limit := seats(router, inst.iid))
+                and len(inst.prefill if phase is Phase.PREFILL else inst.decode) >= limit
+            }
+            unusable = base | router.scheduler.decode_exclusion(request, base | full)
 
             def seated(pool: list[Instance]) -> set[str]:
                 return {

@@ -75,12 +75,12 @@ def _verify() -> Stage:
 
 
 def _verified(what: str) -> Fact:
-    """Fact that reruns `verify` when the verified router restarted or is no longer ready."""
+    """Fact that reruns `verify` when the verified router restarted or is not ready."""
     return Fact(
         "verification",
         LIVE,
         RUN,
-        "Verified router restarted or no longer ready",
+        "Verified router restarted or not ready",
         f"The router's process identity at verification, and its evidence: {what}",
         (Rerun("verify"),),
     )
@@ -155,7 +155,7 @@ LAUNCHED_FACTS = (
         "launch",
         LIVE,
         ENGINE,
-        "Launch directory used by a start whose engines no longer all run",
+        "Launch directory used by a start whose engines do not all run",
         "The launch directory and the SHA-256 of its `launch.json`",
         (Rerun("engine-check"), Rerun("engine-start")),
     ),

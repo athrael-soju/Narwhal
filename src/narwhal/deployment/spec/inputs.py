@@ -47,6 +47,7 @@ ROUTER_INPUTS = (
     "NARWHAL_STANDBY_ROUTER_URL",
     "NARWHAL_LOAD_BALANCER_URL",
     "NARWHAL_LOAD_BALANCER_TLS_URL",
+    "NARWHAL_LOAD_BALANCER_TLS_BIND",
     "NARWHAL_LOAD_BALANCER_TLS_CERTIFICATE",
     "NARWHAL_WITNESS_URL",
     "NARWHAL_HAPROXY_IMAGE",
@@ -201,7 +202,7 @@ def _claimed() -> dict[str, tuple[str, ...]]:
     facts: list[tuple[str, Sequence[str]]] = [
         ("slo", (*SLO, router_settings.ENV)),
         ("deadline_margin", (MARGIN,)),
-        ("profiling", PROFILE),
+        ("profiling", (*PROFILE, router_settings.PROFILE_ENV)),
         ("calibration", CALIBRATION),
         ("release", RELEASE),
         ("router", ROUTER_INPUTS),

@@ -1,5 +1,6 @@
 ---
 description: The stage graph of narwhal deploy, the facts each stage records, the conditions that rerun a stage and the evidence a new run reuses.
+type: concept
 ---
 
 # Deployment stages and reuse
@@ -16,7 +17,7 @@ A fact is a named value whose change reruns stages. The `profile` stage of an SS
 | `binding` | Product | The attested binding digest of each engine, which an earlier stage returns. |
 | `engine_contract` | Product | The contract fields of each engine's attestation. |
 
-When `profile` passes, its entry in `run.json` has one digest for each of these facts, for each engine where the fact belongs to an engine. This excerpt shows a fleet with the engines `n1` and `n2`, with the digests cut short:
+When `profile` passes, its entry in `run.json` has one digest for each of these facts, for each engine where the fact belongs to an engine. This excerpt shows a fleet with the engines `n1` and `n2`, with the digests truncated:
 
 ```json
 "profile": {
@@ -92,13 +93,13 @@ A stage instance keeps its recorded result only when its last attempt passed and
 
 A probe reads each live fact from the fleet at the start of the stage that produced it. The probe returns the current value, and the runner compares its digest with the record. The probe of a supervised process compares the recorded identity with the process that now runs, and reports a restart when the start time of its container differs from the record. The probe returns one of these results:
 
-- **Unchanged**: The recorded result holds.
-- **Changed**: The value differs from the record. Every stage that the fact reruns sees a changed digest and runs again.
-- **Gone**: The process or object no longer exists. The stage runs again.
-- **Restarted and checked**: A supervised process restarted and passed the stage's check. The runner records the new identity and keeps the stage as passed. The later stages that the fact reruns see a changed digest and run again.
-- **Restarted, not checked**: `plan`, or `status` while another runner owns the run, found a restarted process and did not run its check. `run` runs the check first and reruns the stage only if the check fails.
-- **Not observed**: In `plan`, or in `status` while another runner owns the run, the probe needs a stage that has not passed yet. The runner keeps the recorded value.
-- **Held**: On Kubernetes, a node of a fabric edge is lost. The runner keeps the recorded route of the edge and observes it again once the node returns.
+- **Unchanged**: The live value matches the recorded value, so the result remains valid.
+- **Changed**: The live value differs from the recorded value. The runner reruns stages that depend on this fact.
+- **Gone**: The process or object is missing, so the runner reruns its stage.
+- **Restarted and checked**: A supervised process restarted and passed its check. The runner records the new identity and keeps the stage passed. Later stages that depend on that identity rerun.
+- **Restarted, not checked**: `plan` reports the restart and defers the check to `run`. `status` does the same while another runner owns the run. `run` checks the process and reruns the stage if it fails.
+- **Not observed**: The probe requires a stage that has not passed yet. `plan`, or `status` while another runner owns the run, keeps the recorded value.
+- **Held**: On Kubernetes, the runner keeps a fabric route when one of its nodes is lost. It probes the route again after the node returns.
 
 `narwhal deploy status` runs the same probes and reports the state of each live fact. For the values, see [Checking fleet state](../operate/state.md).
 
@@ -106,7 +107,7 @@ On Kubernetes, the controller accepts the recorded fabric route of an edge for 1
 
 ### Stages that rerun an earlier stage
 
-A stage can find that a product of an earlier stage is no longer usable. The runner then invalidates the stage that produced the fact and starts the walk again from the first stage. Each fact can cause one restart in a run. A second one fails the run.
+Sometimes a stage cannot use a fact produced earlier in the run. The runner invalidates the stage that produced it and evaluates the stages again from the beginning. A fact can trigger one restart per run. If that fact triggers a second restart, the run fails.
 
 ## Interrupted and timed-out attempts
 

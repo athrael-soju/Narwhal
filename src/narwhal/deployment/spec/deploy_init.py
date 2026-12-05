@@ -22,6 +22,7 @@ from narwhal.files import write_private
 
 from ...backends import DEFAULT_BACKEND
 from ...profiling.calibration import MIN_OUTPUT_TOKENS
+from ...profiling.probe.sweep import DECODE_INPUT_LENS, PREFILL_LENS
 from .. import model_fetch, remote
 from ..launch_engine import checkpoint
 from ..launch_engine.backend import engine_backend
@@ -40,8 +41,6 @@ from .topology import PROBE, RDMA, SERVING_ENGINES, TCP, Engine, Machine, host_m
 DOCS = "https://athrael-soju.github.io/Narwhal/"
 FLEET_PAGE = DOCS + "reference/configuration/narwhalfleet/"
 FETCHED = ("hf://", "s3://")
-PREFILL_LENS = (1024, 1300, 2300, 4096, 4300, 8192, 8300, 12300)
-DECODE_INPUT_LENS = (512, 4096, 8192)
 SHORT_CALIBRATION = 256
 TCP_CONTEXT = 8192
 ROUTER_PORT = 8000
@@ -471,6 +470,7 @@ def derive_ssh(
             + " show no GPU device node, /dev/nvidiactl or /dev/kfd"
         )
     machines = [host_machine(host.id, found[host.id].observed, True) for host in inventory]
+    topology.check_distinct_gpus(machines, None, "leave one of the hosts out of --hosts")
     products = {machine.product for machine in machines}
     if len(products) > 1:
         raise ValueError(
@@ -489,7 +489,8 @@ def derive_ssh(
         lacking = [host.id for host in inventory if found[host.id].observed.get("model") is None]
         if lacking:
             raise ValueError(
-                f"--model {model.directory}: {', '.join(lacking)} holds no config.json there; "
+                f"--model {model.directory}: {', '.join(lacking)} "
+                f"{'holds' if len(lacking) == 1 else 'hold'} no config.json there; "
                 "copy the checkpoint to every engine host, or give the hf:// or s3:// source "
                 "the model stage fetches"
             )

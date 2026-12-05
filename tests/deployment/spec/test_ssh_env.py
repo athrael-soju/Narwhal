@@ -395,10 +395,15 @@ def test_generated_names_the_files_discover_writes_under_the_config_directory(tm
 def test_load_reads_the_tls_listener_of_the_load_balancer(ssh_load):
     balancer = {
         **PAIR["spec.ssh.loadBalancer"],
-        "tls": {"url": "https://10.0.0.3:8443", "certificate": "/etc/narwhal/tls.pem"},
+        "tls": {
+            "url": "https://lb.example:8443",
+            "bind": "0.0.0.0:8443",
+            "certificate": "/etc/narwhal/tls.pem",
+        },
     }
 
     env = ssh_load({**PAIR, "spec.ssh.loadBalancer": balancer})
 
-    assert env["NARWHAL_LOAD_BALANCER_TLS_URL"] == "https://10.0.0.3:8443"
+    assert env["NARWHAL_LOAD_BALANCER_TLS_URL"] == "https://lb.example:8443"
+    assert env["NARWHAL_LOAD_BALANCER_TLS_BIND"] == "0.0.0.0:8443"
     assert env["NARWHAL_LOAD_BALANCER_TLS_CERTIFICATE"] == "/etc/narwhal/tls.pem"

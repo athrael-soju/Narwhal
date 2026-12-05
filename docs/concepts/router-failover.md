@@ -1,5 +1,6 @@
 ---
-description: The router lease on a file, a witness or a Kubernetes Lease, fencing of the holder and at the engine sidecars, and the standby's handoff and takeover.
+description: Router lease stores, fencing of the lease holder and at the engine sidecars, state handoff and standby takeover.
+type: concept
 ---
 
 # Router lease and failover
@@ -12,7 +13,7 @@ A router pair shares one lease. The router that holds the lease is the primary a
 
 A lease record has three values:
 
-- **Holder**: The router ID followed by a random suffix that changes at every start of the router. `--router-id` sets the router ID.
+- **Holder**: The router ID followed by a random suffix generated at each start of the router. `--router-id` sets the router ID.
 - **Epoch**: A counter incremented whenever a router claims an absent, expired or released lease. A renewal keeps the epoch, and so does a claim of an unexpired lease by its holder.
 - **Expiry**: The time at which the lease expires. Each successful claim or renewal sets the expiry `--lease-ttl` seconds ahead.
 
@@ -26,7 +27,7 @@ The following timeline illustrates a primary router losing connectivity to the w
 | --- | --- | --- |
 | 0 | Sends the last renewal that succeeds. The witness keeps the lease until 5, and the local deadline of the primary is 0 + 5 - 1 = 4. | Probes the primary every 0.25 s and reports `shadowing`. |
 | 1 to 3 | Its renewals do not reach the witness. It still controls the fleet, because the local deadline has not passed. | Its probes pass. |
-| 4 | The local deadline passes. The primary stops controlling the fleet, and `/health` reports `status: fenced`. Its next renewal fails, and `/health` then returns HTTP 503. | Its probes start to fail, because `/ready` of the primary no longer reports `control_ready: true`. |
+| 4 | The local deadline passes. The primary stops controlling the fleet, and `/health` reports `status: fenced`. Its next renewal fails, and `/health` then returns HTTP 503. | Its probes start to fail, because `/ready` of the primary reports `control_ready: false`. |
 | About 5 | Stays fenced and waits for the witness to respond. | After 4 failed probes it attempts a takeover on every probe. The claim fails until the witness counts the lease as expired, at 5. |
 | After 5 | When the witness responds with the new holder, the fenced router exits with status 3, and its supervisor starts it again as the standby. | Claims the lease at the next epoch, restores the handoff, checks the engines and serves as the primary. |
 
@@ -75,21 +76,21 @@ The fence compares epochs of one lease store. A lease store that counts epochs f
 
 A router that starts with `--standby-of` shadows the primary at that URL. With `--first-start-primary`, the router first reads the lease and starts as the primary when the lease is absent or was never held. With a lease file or a witness, it also starts as the primary when the lease has no holder or expired more than `--standby-max-handoff-age` seconds ago.
 
-The primary writes its control state as a handoff document to its state file after every monitoring pass and after every urgent role change. The document contains the lease epoch and holder, the engine membership, the role of each engine, the ejected and suspect engines, the lifecycle records, the request counters and the pending demand risk. The primary serves `/narwhal/handoff` with a handoff document it builds for each request, signed with HMAC-SHA256 under the control token. For the fields, see [Router state files](../reference/files/router-state.md).
+The primary writes its control state as a handoff document to its state file after every monitoring pass and after every urgent role change. For each request to `/narwhal/handoff`, the primary builds a handoff document and signs it with HMAC-SHA256 using the control token. For the fields, see [Router state files](../reference/files/router-state.md).
 
 Every `--standby-probe-interval` seconds, the standby runs one probe:
 
-1. It reads `/ready` of the primary and requires `control_ready: true`.
-2. It fetches the handoff with a new random nonce and checks its signature, its schema version, its nonce and its age. It refuses a handoff that is not signed over the nonce of this request, that is older than the one it accepted last, or that is more than `--standby-max-handoff-age` seconds from its own clock.
+1. It requests `/ready` from the primary and requires `control_ready: true`.
+2. It fetches the handoff with a new random nonce and verifies the signature, schema version, nonce and age. It rejects a handoff that is not signed over the nonce of this request, that is older than the last handoff it accepted, or that differs from its own clock by more than `--standby-max-handoff-age` seconds.
 3. It reads the lease and requires an unexpired record with the holder and epoch in the handoff.
 
-After a probe that passes, the standby writes the handoff to its own state file. A failed step counts as one failed probe. Two documents end the probing instead: a signed handoff with another schema name or without an integer schema version, and a lease file with a schema or schema version that the standby cannot read. The standby then never takes over, and `/ready` reports a reason that starts with `standby polling stopped`.
+After a probe that passes, the standby writes the handoff to its own state file. A failed step counts as one failed probe. Two errors stop the probing instead: a signed handoff with another schema name or a non-integer schema version, and a lease file with a schema or schema version that the standby does not support. The standby then never takes over, and `/ready` reports a reason that starts with `standby polling stopped`.
 
 ### Replayed handoffs
 
-A signed handoff recorded on the network between the routers cannot be passed to the standby later, because the standby accepts only a handoff signed over the nonce it sent with the same request. A version 2 handoff from a primary of an earlier release carries no nonce, so a recorded one passes while it is at most `--standby-max-handoff-age` seconds old, no older than the last handoff the standby accepted, and its holder and epoch match the unexpired lease.
+The standby accepts only a handoff signed over the nonce it sent with the same request, so it rejects a signed handoff captured on the network and replayed. A version 2 handoff from a primary of an earlier release has no nonce. The standby accepts a captured one while it is at most `--standby-max-handoff-age` seconds old, no older than the last handoff it accepted, and its holder and epoch match the unexpired lease.
 
-### Routers of two releases
+### Handoff compatibility between releases
 
 A router of this release writes handoff version 3, signed over the nonce, and also reads version 2, so it exchanges handoffs with a router of the previous release:
 
@@ -107,16 +108,29 @@ After `--standby-takeover-after` consecutive failed probes, the standby attempts
 
 1. It requires a handoff that is at most `--standby-max-handoff-age` seconds old. With a witness or a Kubernetes Lease, it also proceeds without a handoff when the store has no lease or the lease expired longer ago than that age. This is a cold start, and the router serves the engine set of its own configuration.
 2. It claims the lease. The claim fails while the lease of the primary is unexpired, so the standby retries on the next probe.
-3. It requires that the epoch of the handoff is one below the claimed epoch. With a Kubernetes Lease, it then waits out the serving delay of the [Kubernetes Lease](#kubernetes-lease).
+3. It verifies that the claimed epoch is exactly one above the epoch of the handoff. With a Kubernetes Lease, it then waits out the serving delay of the [Kubernetes Lease](#kubernetes-lease).
 4. It restores the handoff: membership, roles, ejections, suspects, lifecycle records, counters and demand risk.
 5. It checks that the profile store covers the engine set and, when the set differs from the one checked at startup, verifies the first-token calibration again. It then confirms that its lease is still valid.
-6. It raises the fence of every engine sidecar to the claimed epoch, as in [Engine-side fence](#engine-side-fence).
+6. It sets the lease fence of every engine sidecar to the claimed epoch, as in [Engine-side fence](#engine-side-fence).
 7. It checks the process identity of every engine when the fleet has an engine contract. See [Engine attestation](attestation.md).
 8. It confirms that its lease is still valid, then serves as the primary.
 
 The router logs `TAKEOVER:` or `COLD START:` with the claimed epoch and the seconds since the last probe that passed. When step 1 or step 2 fails, the standby tries again on the next probe. When a later step fails, the standby releases the lease, stays not ready and stops probing.
 
-A handoff written in a schema version that the standby cannot read blocks the takeover, which happens when the two routers run releases that share no handoff version. Upgrade both routers together, as in [Upgrading a fleet](../operate/upgrade.md#upgrade-manually-started-routers).
+### Requests after a takeover
+
+The handoff does not include resident requests, so the new primary prices placements from its own requests while the engines finish the former primary's streams.
+
+A primary that loses or releases its lease stops accepting connections and lets its admitted requests finish for up to `serving.graceful_timeout_s`, unless its process exits first. A stopping primary does not reclaim a lease it released, so the standby claims the epoch after its last handoff, as step 3 requires.
+
+- A completion request that reaches the new primary during the identity check of step 7 waits for the check, for up to `engine.health_timeout_s`. It receives HTTP 503 `not_ready` if the router is still not ready.
+- Requests that a load balancer held during the takeover arrive together and follow the normal admission policy. In `predictive` admission mode, a request whose projected time to first token exceeds the budget receives HTTP 429 with `retry-after`. See [Admission and retries](admission.md).
+- A decode leg placed on an engine that is still decoding the former primary's streams can miss its first-token deadline, which fails the attempt. The scheduler then excludes that engine from new decode legs while one of its legs awaits a first token and another decode engine is eligible. See [Placement](placement.md#candidates).
+- A request whose decode leg fails before any output is retried on another engine, within `serving.max_attempts` and the shared retry budget. The new primary starts with `serving.retry_budget` credits. Each request replenishes `serving.retry_replenish` credits once, when its output starts streaming or a buffered response completes. A request that fails while the budget is empty ends with HTTP 504 and `retry_reason` `shared_budget`.
+
+A larger `serving.retry_budget` permits more of these retries but does not guarantee that every request succeeds.
+
+A handoff in a schema version the standby does not support blocks the takeover, as when the two routers share no handoff version. Upgrade both routers together, as in [Upgrading a fleet](../operate/upgrade.md#upgrade-manually-started-routers).
 
 ## Lease stores
 

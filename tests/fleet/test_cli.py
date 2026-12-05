@@ -31,6 +31,16 @@ def test_status_prints_the_routers_the_members_and_the_lease(
     assert "d0: decode, active, out of placement, ejected" in out
 
 
+def test_status_names_a_drain_once_in_the_state(narwhal_fleet, fleet, monkeypatch, capsys):
+    monkeypatch.setenv("NARWHAL_ROUTER_TOKEN", TOKEN)
+    fleet.state["draining"].append("d0")
+    fleet.set("d0", state="drained", accepts_new=False)
+
+    narwhal_fleet("status")
+
+    assert "d0: decode, drained, out of placement\n" in capsys.readouterr().out
+
+
 @pytest.mark.parametrize(
     ("target", "named"),
     [("ssh", "narwhal deploy run --run /runs/r1"), ("kubernetes", "Delete its engine pod")],

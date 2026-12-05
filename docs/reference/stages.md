@@ -67,7 +67,7 @@ The default limit applies to each command a stage runs, on a host or on the work
 | `host_images` | live | Release image removed from a host | The image ID of each release image the host runs. | `images` for that host |
 | `slo` | input | SLO targets, router overhead, or the router's controller, serving and recovery settings | `slo.ttft_s`, `slo.tpot_s`, `slo.router_overhead_s`, and the `controller`, `serving` and `recovery` sections the fleet file sets. | `fleet-limits`, `preflight`, `router-start` and `trial` |
 | `deadline_margin` | input | First-token deadline margin | The margin above the calibrated first-token candidate. | `fleet-limits`, `preflight`, `router-start` and `trial` |
-| `profiling` | input | Profiling sweep or warmup | The prefill and decode sweep lengths, the decode concurrency and the warmup requests. | `profile`, `fleet-limits`, `preflight`, `router-start` and `trial` |
+| `profiling` | input | Profiling sweep, warmup or fit limits | The prefill and decode sweep lengths, the decode concurrency, the warmup requests and the `profiles` fit limits. | `profile`, `fleet-limits`, `preflight`, `router-start` and `trial` |
 | `calibration` | input | First-token calibration inputs | The input tokens, samples and observation timeout. | `calibrate`, `fleet-limits`, `preflight`, `router-start` and `trial` |
 | `fabric_workload` | input | Fabric budget workload | The prompt tokens, handoffs per second, burst, transfer budget and headroom. | `transfer-measure` when the prompt tokens change; `fabric-budget` and `fabric-edge` |
 | `fabric_test` | input | Fabric test settings | The test port, and each engine's RDMA GID index and RoCE mode. | `fabric-edge` |
@@ -127,7 +127,7 @@ The fleet controller runs these stages for each NarwhalFleet. A stage has no tim
 | `control_credential` | input | Router control token Secret, or the token in it | `controlTokenSecret`, and an HMAC of the token under the fleet's salt from a key-check Job, never the token itself. | `router-start` |
 | `slo` | input | SLO targets, router overhead, or the router's controller, serving and recovery settings | `slo.ttft_s`, `slo.tpot_s`, `slo.router_overhead_s`, and the `controller`, `serving` and `recovery` sections the fleet file sets. | `fleet-limits`, `preflight` and `router-start` |
 | `deadline_margin` | input | First-token deadline margin | The margin above the calibrated first-token candidate. | `fleet-limits`, `preflight` and `router-start` |
-| `profiling` | input | Profiling sweep or warmup | The prefill and decode sweep lengths, the decode concurrency and the warmup requests. | `profile`, `fleet-limits`, `preflight` and `router-start` |
+| `profiling` | input | Profiling sweep, warmup or fit limits | The prefill and decode sweep lengths, the decode concurrency, the warmup requests and the `profiles` fit limits. | `profile`, `fleet-limits`, `preflight` and `router-start` |
 | `calibration` | input | First-token calibration inputs | The input tokens, samples and observation timeout. | `calibrate`, `fleet-limits`, `preflight` and `router-start` |
 | `fabric_workload` | input | Fabric budget workload | The prompt tokens, handoffs per second, burst, transfer budget and headroom. | `transfer-measure` when the prompt tokens change; `fabric-budget` and `fabric-edge` |
 | `fabric_test` | input | Fabric test settings | The test port, and each engine's RDMA GID index and RoCE mode. | `fabric-edge` |
@@ -166,13 +166,13 @@ The fleet controller runs these stages for each NarwhalFleet. A stage has no tim
 | `instance` | input | Instance settings | The SHA-256 of `instance.json`, `template.json`, `fleet.json` and `engine-launch.json`. | `package` and every stage after it |
 | `release` | input | Narwhal source | The SHA-256 of the installed package's Python files. | `package` and every stage after it |
 | `engine_key` | input | Engine API key | The key in the fleet's `engine.engine_api_key_env` variable, or `NARWHAL_ENGINE_API_KEY`, as an HMAC under the run directory's `run.salt`. | `package` and every stage after it |
-| `launch` | live | Launch directory used by a start whose engines no longer all run | The launch directory and the SHA-256 of its `launch.json`. | `engine-check` for that engine; `engine-start` |
+| `launch` | live | Launch directory used by a start whose engines do not all run | The launch directory and the SHA-256 of its `launch.json`. | `engine-check` for that engine; `engine-start` |
 | `engine_identity` | live | An engine process restarted | Each engine's PID, boot ID and start ticks. | `attest-capture`, `sidecar-start` and `finalize-fleet` |
 | `binding` | product | Attested binding digest of an engine | The `launch_digest`, or the `attestation_digest` when the attestation has no launch evidence. | `profile` and `router-start` |
 | `engine_contract` | product | Engine contract fields of an engine | The `EngineContract` fields of its attestation. | `attest-capture` for every engine; `finalize-fleet`, `profile` and `router-start` |
 | `sidecar_identity` | live | Attestation sidecar restarted | The sidecar's recorded process identity. | `sidecar-start` for that engine; `finalize-fleet` |
 | `router_identity` | live | Router restarted | The router's recorded process identity. | `router-start` and `verify` |
-| `verification` | live | Verified router restarted or no longer ready | The router's process identity at verification, and its evidence: KV evidence for every directed pair, a routed `2 + 3` that returned `5`, and the router and engine metrics. | `verify` |
+| `verification` | live | Verified router restarted or not ready | The router's process identity at verification, and its evidence: KV evidence for every directed pair, a routed `2 + 3` that returned `5`, and the router and engine metrics. | `verify` |
 
 ### Engines that start directly
 
@@ -191,4 +191,4 @@ The fleet controller runs these stages for each NarwhalFleet. A stage has no tim
 | `engine_key` | input | Engine API key | The key in the fleet's `engine.engine_api_key_env` variable, or `NARWHAL_ENGINE_API_KEY`, as an HMAC under the run directory's `run.salt`. | `package` and every stage after it |
 | `engine_identity` | live | An engine process restarted | Each engine's PID, boot ID and start ticks. | `profile` and `router-start` |
 | `router_identity` | live | Router restarted | The router's recorded process identity. | `router-start` and `verify` |
-| `verification` | live | Verified router restarted or no longer ready | The router's process identity at verification, and its evidence: one routed completion that returned text. | `verify` |
+| `verification` | live | Verified router restarted or not ready | The router's process identity at verification, and its evidence: one routed completion that returned text. | `verify` |

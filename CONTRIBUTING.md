@@ -52,19 +52,21 @@ These targets run the checks:
 
 | Command                    | Action                                                                                                                                         |
 | -------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| `make check`               | Runs what CI's `checks` job runs: publication, version metadata and boundary checks, Ruff lint and formatting, mypy, `make chart-check`, unit tests, the documentation link checker and `make docs-build` |
+| `make check`               | Runs the checks of CI's `checks` job: publication, version metadata and boundary checks, Ruff lint and formatting, mypy, `make chart-check`, unit tests, the documentation link checker, `make docs-lint` and `make docs-build` |
 | `make lint`, `make format` | Runs Ruff in check mode and reports lint and formatting errors                                                                                 |
 | `make types`               | Runs mypy on the `narwhal` package in `src/` and on `tools/`, with the settings in `pyproject.toml`, and fails on untyped function definitions |
 | `make publication`         | Scans the Git index for private files, files that `.gitignore` ignores, and private key material                                               |
 | `make versions`            | Checks that the `pyproject.toml` version has the form `MAJOR.MINOR.PATCH` and equals the `CITATION.cff` version                                |
 | `make boundary`            | Fails when a module in `src/narwhal/` outside `backends/` imports a backend package or uses an engine-specific term, or an import breaks a rule of [Source responsibilities](#source-responsibilities) |
 | `make links`               | Checks links and HTML targets in unfenced Markdown, heading anchors, and canonical Narwhal URLs                                                |
+| `make docs-lint`           | Checks the type, word count and wording of each page under `docs/`, as [Page types and writing rules](#page-types-and-writing-rules) describes |
 | `make docs-build`          | Builds the public site in strict mode and reports navigation, asset, and rendering errors                                                      |
 | `make test`                | Runs the unit suite with the options in `TEST_ARGS`                                                                                            |
 | `make unit`                | Runs the full unit suite on `UNIT_JOBS` workers and fails when branch coverage falls below the floor in `pyproject.toml`                      |
 | `make generate`            | Regenerates the chart files, doc tables and reference layouts from their sources                                                              |
 | `make chart-check`         | Installs the pinned helm and kubeconform into `local/bin`, then lints, renders and validates the chart against pinned schemas for each release in `tools/maintenance/chart_check.py`, and fails when a rendered container reads the control token or the engine key into its environment |
 | `make chart-e2e`           | Installs the pinned kind and kubectl too, then runs the chart and the fleet controller on kind and fails over its router pair                   |
+| `make envtest`             | Installs the pinned `kube-apiserver` and `etcd` into `local/bin`. The tests in `tests/deployment/kubernetes_control/test_apiserver.py` check the access stage and the controller's Role against that API server, without a job controller or a kubelet, and skip when either binary is missing |
 | `make local-e2e`           | Runs a fleet with `narwhal deploy --target local` on CPUs, sends it a request and removes it                                                    |
 
 Stage new files with `git add` before running `make publication`.
@@ -126,7 +128,7 @@ Write a comment only for what the code cannot say: a constraint from outside Nar
 # coreutils timeout exits 124 when the limit expires and 137 after its KILL.
 ```
 
-`make docs-generate` builds the CLI reference pages from the `--help` text, so the help text is documentation:
+`make generate` builds the CLI reference pages from the `--help` text, so the help text is documentation:
 
 - A command description starts with a verb, and its first sentence has at most 25 words.
 - An option's help is a noun phrase that names the value, in lower case with no final period. A flag's help starts with a verb.
@@ -778,7 +780,7 @@ To check the images on another host, run `python3 tools/maintenance/release_dry_
 
 ## Documentation publishing
 
-Edit the Markdown under `docs/` through a pull request. Add each public page to `nav` in `mkdocs.yml`.
+Edit the Markdown under `docs/` through a pull request. Add each public page to `nav` in `mkdocs.yml`. When you move or remove a page, add its old path and the page that replaces it to `redirect_maps` in `mkdocs.yml`, so that its URL keeps working.
 
 Some chart files and layouts come from source files. After you change a source, run `make generate`, which regenerates all of them:
 
@@ -787,3 +789,26 @@ Some chart files and layouts come from source files. After you change a source, 
 
 The unit suite fails while a page, chart or layout differs from its source.
 
+### Page types and writing rules
+
+Each hand-written page under `docs/` declares its type with a `type:` key in its front matter. `make docs-lint` fails when a page has no type or more words than its type allows. It counts the words outside the front matter and fenced code.
+
+| Type | Pages | Word limit |
+| --- | --- | --- |
+| `guide` | `index.md`, `get-started/`, `deploy/`, `measure/`, `observe/` and `operate/` | 2,100 |
+| `concept` | `concepts/` | 3,000 |
+| `troubleshooting` | `troubleshooting/` | 2,800 |
+| `reference` | The pages under `reference/` that no tool generates | 2,400 |
+
+A page that `make generate` writes has a `# Generated by` comment in its front matter and no type. The check validates the declared type and its limit, not whether the type matches the page's directory. It reads the pages that Git tracks, so stage a new page with `git add` first.
+
+Split a page that outgrows its limit rather than raise the limit. Do not drop a condition or compress a sentence to fit.
+
+Write for engineers who know the codebase: direct, precise and concise, in American English and the present tense. Name the component that performs an operation, state the conditions that change the result, and use the established term for a thing every time. Each statement belongs on the page that owns its subject. Other pages link to it. `make docs-lint` also fails on:
+
+- A sentence of 12 or more words that two hand-written pages share, outside fenced code, headings and `warning` or `danger` admonitions. A sentence that only points to another page, such as "For the fields, see Run record and deployment status.", may repeat. State a warning that a procedure needs for safety in an admonition on each page that needs it. Do not reword a sentence with synonyms to avoid a match. Link to the page that owns the statement.
+- Historical wording: "previously", "formerly", "no longer", "used to" in its past-habit sense, and issue or pull request numbers. Describe the current behavior instead: "the process has exited", "the record is not current". On a compatibility or upgrade page, name the release: "a primary of an earlier release".
+- Filler: "it is important to note", "this ensures that", "in order to" and "as part of this effort".
+- Generic headings: "Outcome", "What changes", "Outstanding work" and "Key takeaways".
+
+The wording rules also apply to generated pages. Fix a violation there in the generator's source. A page that passes the check can still be inaccurate or unclear, and review decides that.

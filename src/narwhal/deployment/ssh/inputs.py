@@ -57,6 +57,7 @@ from ..spec.inputs import (
     settings,
 )
 from ..spec.role_env import ATTESTATION_KEY_ENV
+from ..spec.topology import SERVING_ENGINES
 from . import trial as capacity
 
 ROUTER_STOP_MARGIN_SECONDS = 15
@@ -78,6 +79,7 @@ class Pair:
     balancer_tls_url: str = ""
     balancer_tls_bind: str = ""
     balancer_tls_certificate: str = ""
+    balancer_tls_connect: str = ""
 
 
 def _origin(
@@ -154,7 +156,7 @@ def pair(env: Mapping[str, str]) -> Pair:
         )
     tls_url = env.get("NARWHAL_LOAD_BALANCER_TLS_URL", "").rstrip("/")
     certificate = env.get("NARWHAL_LOAD_BALANCER_TLS_CERTIFICATE", "")
-    tls_bind = ""
+    tls_bind = connect = ""
     if tls_url or certificate:
         tls_bind = _origin(
             env,
@@ -173,6 +175,23 @@ def pair(env: Mapping[str, str]) -> Pair:
                 "set NARWHAL_LOAD_BALANCER_TLS_URL to a host name or address that the "
                 "certificate names, not the wildcard address"
             )
+        if explicit := env.get("NARWHAL_LOAD_BALANCER_TLS_BIND", ""):
+            address = urlsplit(f"https://{explicit}")
+            try:
+                port = address.port
+            except ValueError:
+                port = None
+            if not address.hostname or port is None or address.netloc != explicit:
+                problems.append(
+                    "set NARWHAL_LOAD_BALANCER_TLS_BIND to the HOST:PORT that HAProxy binds "
+                    "with TLS"
+                )
+            else:
+                tls_bind = explicit
+                host = address.hostname
+                if _wildcard(host):
+                    host = "::1" if ":" in host else "127.0.0.1"
+                connect = f"[{host}]:{port}" if ":" in host else f"{host}:{port}"
         if tls_bind and tls_bind == bind:
             problems.append(
                 "set NARWHAL_LOAD_BALANCER_TLS_URL to another port than NARWHAL_LOAD_BALANCER_URL"
@@ -191,6 +210,7 @@ def pair(env: Mapping[str, str]) -> Pair:
         tls_url,
         tls_bind,
         certificate,
+        connect,
     )
 
 
@@ -211,19 +231,29 @@ def survival(env: Mapping[str, str]) -> str:
     roles = {
         host.id: [_ROLE_NAMES[role] for role in host.roles if role in _ROLE_NAMES] for host in hosts
     }
-    layout = list(dict.fromkeys(owner[role] for role in _ROLE_NAMES if role in owner))
+    engines = {host.id: sum(r.startswith("engine-") for r in host.roles) for host in hosts}
     needed = {owner["load-balancer"], owner["witness"]}
     routers = {owner["router"], owner["standby-router"]}
-    survives = [host for host in layout if host not in needed and routers - {host}]
-    stops = [host for host in layout if host not in survives]
+    stops = [host.id for host in hosts if host.id in needed or not routers - {host.id}]
+    short = [
+        host.id
+        for host in hosts
+        if host.id not in stops and sum(engines.values()) - engines[host.id] < SERVING_ENGINES
+    ]
+    survives = [host.id for host in hosts if host.id not in stops and host.id not in short]
 
     def named(ids: list[str]) -> str:
-        return " or ".join(f"{host} ({', '.join(roles[host])})" for host in ids) or "no host"
+        return " or ".join(
+            f"{host} ({', '.join(roles[host])})" if roles[host] else host for host in ids
+        )
 
     text = (
         "The router pair elects its primary through narwhal-witness. It keeps serving through the "
-        f"loss of {named(survives)}, and stops when {named(stops)} is lost"
+        f"loss of {named(survives) or 'no single host'}"
     )
+    if short:
+        text += f". The loss of {named(short)} leaves fewer than {SERVING_ENGINES} engines"
+    text += f". It stops when {named(stops)} is lost"
     moved = [
         field
         for field, role, named_by in (
@@ -443,7 +473,7 @@ def inputs(env: Mapping[str, str], trial: capacity.Snapshot | None = None) -> di
         "release": Input.value(_values(env, RELEASE), "spec.release"),
         "slo": Input.value(_values(env, (*SLO, router_settings.ENV)), source),
         "deadline_margin": Input.value(_values(env, (MARGIN,)), source),
-        "profiling": Input.value(_values(env, PROFILE), source),
+        "profiling": Input.value(_values(env, (*PROFILE, router_settings.PROFILE_ENV)), source),
         "calibration": Input.value(_values(env, CALIBRATION), source),
         "fabric_workload": Input.value(
             _values(env, [name for _, name, _ in fabric_budget.WORKLOAD]), source

@@ -331,6 +331,40 @@ def host_machine(name: str, observed: Mapping[str, Any], rdma: bool) -> Machine:
     return network(machine, observed, rdma)
 
 
+def check_distinct_gpus(
+    machines: Sequence[Machine],
+    engines: Sequence[Engine] | None,
+    fix: str,
+    env: Mapping[str, str] | None = None,
+) -> None:
+    """Refuse two hosts that report one GPU, by its UUID, when engines on both would use it.
+
+    Without `engines`, every GPU of each machine counts as used. An engine's GPU_IDS in `env`
+    replaces the GPUs of its placement.
+    """
+    seen: dict[str, tuple[str, str]] = {}
+    for index, machine in enumerate(machines):
+        used = None
+        if engines is not None:
+            given_ids = [
+                _value(env or {}, engine.n, "GPU_IDS", ",".join(engine.gpu_ids))
+                for engine in engines
+                if engine.machine == index
+            ]
+            used = {gpu for ids in given_ids for gpu in ids.split(",")}
+        for gpu in machine.observed.get("gpus") or []:
+            uuid, gpu_id = gpu.get("uuid"), str(gpu["id"])
+            if not uuid or (used is not None and not {gpu_id, uuid} & used):
+                continue
+            label, other_id = seen.setdefault(uuid, (machine.label, gpu_id))
+            if label != machine.label:
+                raise ValueError(
+                    f"{label} and {machine.label} report the same GPU, {uuid} (GPU {other_id} "
+                    f"of {label}, GPU {gpu_id} of {machine.label}), as containers or VMs that "
+                    f"share the GPUs of one machine do, and engines on both would use it; {fix}"
+                )
+
+
 GONE = "is gone from the cluster"
 
 

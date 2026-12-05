@@ -1,5 +1,6 @@
 ---
 description: Prefix block identities, the residency index of the attestation sidecar, the router's cache views and their use in placement.
+type: concept
 ---
 
 # Prefix residency
@@ -39,7 +40,7 @@ The attestation sidecar of an engine subscribes to the cache events of that engi
 - A removed-blocks event removes identities.
 - A cleared event empties the index.
 
-Each event batch has a sequence number. When the sidecar starts or sees a gap, it asks the engine to replay the missing batches. The index is `known` only while it has applied every batch since the cache was last empty. It becomes unknown, with a `reason`, when a batch is missing or unreadable, when two cache groups report different block sizes, or when the index passes its size limits. It stays unknown until the engine clears its cache. While the sidecar replays missed batches, its snapshot also reports the index as unknown.
+Each event batch has a sequence number. When the sidecar starts or sees a gap, it asks the engine to replay the missing batches. The index is `known` only while it has applied every batch since the cache was last empty. It becomes unknown, with a `reason`, when a batch is missing or unreadable, when two cache groups report different block sizes, or when the index exceeds its size limits. It stays unknown until the engine clears its cache. While the sidecar replays missed batches, its snapshot also reports the index as unknown.
 
 An unknown index reports no cached blocks. The router then prices prefill on that engine as cold.
 
@@ -48,7 +49,7 @@ SGLang publishes events for pages smaller than 64 tokens. The index merges them 
 The sidecar serves the index on two routes:
 
 - `GET /v1/residency` returns a full snapshot: every identity by cache group, the sequence number and an `epoch` that changes when the sidecar restarts.
-- `GET /v1/residency/events?after=<sequence>` returns the changes after a sequence number. It returns HTTP 410 when the sidecar no longer has those changes.
+- `GET /v1/residency/events?after=<sequence>` returns the changes after a sequence number. It returns HTTP 410 when the sidecar has dropped those changes.
 
 ## Cache views of the router
 
@@ -74,7 +75,7 @@ A request can set `cache_salt`. The salt is part of the identity, so the request
 
 The scheduler uses the cached tokens in the prefill price of each engine. See [Placement](placement.md). The role controller uses them in the prefill work of the arrival. See [Role control](role-control.md).
 
-A cache can change while a request waits. The router matches the request against the views again when it places the request, and it drops an engine whose view no longer has the prefix.
+A cache can change while a request waits. The router matches the request against the views again when it places the request, and it drops an engine whose view lacks the prefix.
 
 ## What the operator observes
 

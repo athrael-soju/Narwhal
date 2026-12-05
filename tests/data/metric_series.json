@@ -970,7 +970,7 @@
       "type": "gauge"
     },
     "narwhal_refused": {
-      "help": "Requests predictive admission refused for a projected TTFT or decode SLO miss, by cause",
+      "help": "Requests refused by a projected TTFT or decode check of predictive admission, by cause",
       "series": {
         "narwhal_refused_total": [
           "cause"
@@ -1019,7 +1019,7 @@
       "type": "gauge"
     },
     "narwhal_retry_credits_spent": {
-      "help": "Retry credits spent by retries that dispatched",
+      "help": "Retry credits spent by dispatched retries",
       "series": {
         "narwhal_retry_credits_spent_total": []
       },
@@ -1118,7 +1118,7 @@
       "type": "gauge"
     },
     "narwhal_standby_refusals": {
-      "help": "Requests a standby refused while its primary controlled the fleet, for retry there",
+      "help": "Requests a standby refused while its primary controlled the fleet, for retry on the primary, by reason",
       "series": {
         "narwhal_standby_refusals_total": [
           "reason"

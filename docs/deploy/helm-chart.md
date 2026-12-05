@@ -1,5 +1,6 @@
 ---
 description: Cluster requirements, the install and upgrade commands, the model volume policy and the objects the narwhal chart installs.
+type: guide
 ---
 
 # Helm chart installation
@@ -13,10 +14,10 @@ To deploy a fleet after the installation, see [Deploying to Kubernetes](kubernet
 | Requirement | Supported |
 | --- | --- |
 | Kubernetes | 1.35 or later |
-| Workstation tools | `helm` and `kubectl`, with access that can create a CustomResourceDefinition, a ClusterRole and a ValidatingAdmissionPolicy |
+| Workstation tools | `helm` and `kubectl`, with permission to create a CustomResourceDefinition, a ClusterRole and a ValidatingAdmissionPolicy |
 | Namespace | One namespace for each release. The namespace runs nothing else. |
 | Storage | A StorageClass that offers ReadWriteMany for the state claim. The claim requests 200Gi by default. |
-| Shared storage ownership | The storage keeps the numeric user and group each client sets on a file. |
+| Shared storage ownership | The storage preserves the numeric user and group IDs that each client sets on a file. |
 | GPU device plugin | On every engine node |
 | RDMA device plugin | On every engine node, for a fleet whose engines use `ucx_rdma` |
 | Network plugin | One that enforces NetworkPolicy |
@@ -45,11 +46,17 @@ kubectl label namespace narwhal pod-security.kubernetes.io/enforce=privileged
 
 The controller keeps every run directory on the state claim. With no `state.storageClassName`, the default StorageClass of the cluster provisions the claim, and that class must offer ReadWriteMany. Otherwise, name a class that does with `--set state.storageClassName=<class>` in the install command.
 
+The controller and the gate Jobs write to the root of the state volume as different users. The controller runs as `controller.runAsUser`, `10001` by default, and creates its run directories there. The kubelet creates the directory of each gate Job as `root` with the mode of the volume root, and several gates then write to it as user `10001`. The volume root must therefore be writable by every user, as the directories of a dynamic NFS provisioner are.
+
+For a `hostPath` volume or an NFS export that you create by hand, run `chmod 0777` on its root. Use a directory or an export dedicated to the state claim, and do not mount it in unrelated workloads. The mode lets every user who can reach the directory read and change the run directories, which contain the salt of every run. Do not apply it to a directory that holds other data, or that other users of the node or clients of the NFS server can reach.
+
+With a stricter mode, passes fail with `PermissionError: [Errno 13] Permission denied: '/narwhal-state/runs'`, or a gate Job fails with `cannot create /narwhal-keep/status: Permission denied`.
+
 ### Allow the model volume source
 
 Skip this step when the engines read the checkpoint from a PersistentVolumeClaim, which is the only source that `modelVolumeSources` allows by default.
 
-Each other source of `spec.engines.modelVolume` needs its name in `modelVolumeSources` and an entry in its allow-list. An empty allow-list keeps the source off.
+Each other source of `spec.engines.modelVolume` needs its name in `modelVolumeSources` and an entry in its allow-list. An empty allow-list disables the source.
 
 | Source | Values to set |
 | --- | --- |
@@ -57,15 +64,17 @@ Each other source of `spec.engines.modelVolume` needs its name in `modelVolumeSo
 | `nfs` | The server in `modelNfsServers` and a directory under a path in `modelNfsPathPrefixes` |
 | `csi` | The driver in `modelCsiDrivers` |
 
+The controller rejects a `hostPath` in a system, kubelet or container runtime directory of the node, regardless of the configured prefixes: `/proc`, `/sys`, `/dev`, `/run`, `/var/run`, `/etc`, `/boot`, `/root`, `/home`, `/host`, `/var/log`, `/var/snap`, `/opt/cni`, the `kubelet`, `etcd`, `containerd`, `docker`, `containers`, `cri-o`, `crio`, `rancher`, `k0s` and `cni` directories of `/var/lib`, and `/var`, `/var/lib` and `/opt` themselves. Keep the checkpoint in a directory such as `/srv/models`.
+
 !!! warning
 
-    The state claim stores the salt of every run. List no NFS directory that is, contains or lies in the export behind the state claim, and no CSI driver that can reach its storage.
+    The state claim stores the salt of every run. Do not list an NFS directory that is the export behind the state claim, contains it or lies within it, or a CSI driver that can reach its storage.
 
 ### Allow the GPU RuntimeClass
 
 Skip this step when the default container runtime of the engine nodes exposes the GPUs.
 
-A pod in the namespace may name only a RuntimeClass that `runtimeClassNames` lists. Add `--set-json 'runtimeClassNames=["<class>"]'` to the install command, with the class the fleet sets in `spec.engines.resources.runtimeClassName`.
+A pod in the namespace may use only a RuntimeClass that `runtimeClassNames` lists. Add `--set-json 'runtimeClassNames=["<class>"]'` to the install command, with the class the fleet sets in `spec.engines.resources.runtimeClassName`.
 
 ### Run the installation
 
@@ -131,7 +140,7 @@ Until the CustomResourceDefinition matches the schema of the controller, the fle
 
 ## Uninstall the chart
 
-`helm uninstall` keeps the state claim, the router Lease `narwhal-router`, and the admission policy `<namespace>-narwhal` with its binding.
+`helm uninstall` keeps the state claim, the router Lease `narwhal-router`, the controller's Lease `controller.narwhal-inference.com`, and the admission policy `<namespace>-narwhal` with its binding.
 
 !!! warning
 

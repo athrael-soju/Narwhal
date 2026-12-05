@@ -552,6 +552,12 @@ async def probe_decode(
                         f"got {len(observed)}, need {2 * c}, isl={input_len}, c={c}, "
                         f"tokens={used}"
                     )
+                    if not observed and c > 1:
+                        problem += (
+                            f"; no interval had all {c} streams decoding, as on an engine that "
+                            f"runs fewer than {c} sequences at once: pass --limits with the "
+                            "max_num_seqs of each engine"
+                        )
                     if c in concurrency:
                         raise RuntimeError(problem)
                     dropped[(input_len, c)] = problem

@@ -11,7 +11,8 @@ from pathlib import Path
 from typing import Any
 
 ENV = "NARWHAL_FLEET_SETTINGS"
-SECTIONS = ("controller", "serving", "recovery")
+PROFILE_ENV = "NARWHAL_PROFILE_LIMITS"
+SECTIONS = ("controller", "serving", "recovery", "profiles")
 _DECIMAL = r"^(0|[1-9][0-9]{0,6})(\.[0-9]{1,6})?$"
 
 
@@ -175,7 +176,8 @@ SETTINGS: tuple[Setting, ...] = (
         "serving.admission",
         "enum",
         "predictive",
-        "predictive refuses a request that would miss the TTFT target; open admits every one",
+        "predictive refuses a request that fails the projected TTFT or decode checks; open "
+        "skips those predictive refusals, while in-flight and queue limits still apply",
         "predictive",
         "open",
     ),
@@ -191,8 +193,8 @@ SETTINGS: tuple[Setting, ...] = (
         "serving.queue_timeout_s",
         "decimal",
         "0.0",
-        "Seconds a request waits in the admission queue and for a prefill seat; positive with a "
-        "queue",
+        "Seconds a request may wait in total in the admission queue and for a prefill seat; "
+        "positive with a queue",
     ),
     _s(
         "serving.max_attempts", "int", 2, "Complete prefill and decode attempts per request, 1 to 3"
@@ -204,7 +206,7 @@ SETTINGS: tuple[Setting, ...] = (
         "serving.retry_replenish",
         "decimal",
         "0.1",
-        "Credits each successful original request adds, at most 1",
+        "Credits each request adds when its output starts streaming or it completes, at most 1",
     ),
     _s("serving.max_request_bytes", "int", 4 * 1024 * 1024, "Largest request body"),
     _s("serving.max_response_bytes", "int", 16 * 1024 * 1024, "Largest response body retained"),
@@ -222,7 +224,13 @@ SETTINGS: tuple[Setting, ...] = (
         "30.0",
         "Seconds a stopping router lets requests finish",
     ),
-    _s("recovery.eject_after", "int", 3, "Failed checks before an engine leaves placement"),
+    _s(
+        "recovery.eject_after",
+        "int",
+        3,
+        "Consecutive failed request legs of one failure class that trigger its action: "
+        "ejection, or a health or inference verification",
+    ),
     _s("recovery.readmit_every", "int", 10, "Ticks between readmission checks"),
     _s(
         "recovery.liveness_every",
@@ -232,7 +240,12 @@ SETTINGS: tuple[Setting, ...] = (
         "engine, and a fleet with an engine contract still checks process identities every 10 "
         "monitor intervals",
     ),
-    _s("recovery.liveness_misses", "int", 2, "Missed liveness checks before an engine leaves"),
+    _s(
+        "recovery.liveness_misses",
+        "int",
+        2,
+        "Consecutive missed liveness checks that eject an engine",
+    ),
     _s(
         "recovery.engine_restart_policy",
         "enum",
@@ -265,6 +278,18 @@ SETTINGS: tuple[Setting, ...] = (
         "decimal",
         "1.5",
         "Latency ratio to the other engines that drifts",
+    ),
+    _s(
+        "profiles.max_decode_fit_mape",
+        "decimal",
+        "0.05",
+        "Maximum decode-fit mean absolute percentage error (MAPE), expressed as a fraction",
+    ),
+    _s(
+        "profiles.max_decode_cv_mape",
+        "decimal",
+        "0.13",
+        "Maximum cross-validated decode-fit MAPE, expressed as a fraction",
     ),
 )
 
@@ -335,11 +360,18 @@ def sections(spec: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def env(spec: Mapping[str, Any]) -> dict[str, str]:
-    """Environment variable that carries the settings of a fleet spec, when any are set."""
+    """Environment variables that carry the settings of a fleet spec, when any are set.
+
+    The fit limits travel apart from the router settings, because only they rerun `profile`.
+    """
     found = sections(spec)
-    if not found:
-        return {}
-    return {ENV: json.dumps(found, sort_keys=True, separators=(",", ":"))}
+    limits = found.pop("profiles", None)
+    variables = {}
+    if found:
+        variables[ENV] = json.dumps(found, sort_keys=True, separators=(",", ":"))
+    if limits:
+        variables[PROFILE_ENV] = json.dumps(limits, sort_keys=True, separators=(",", ":"))
+    return variables
 
 
 def merge(fleet: dict[str, Any], settings: Mapping[str, Any]) -> None:
@@ -358,11 +390,13 @@ def merge(fleet: dict[str, Any], settings: Mapping[str, Any]) -> None:
 def read(env: Mapping[str, str]) -> dict[str, Any]:
     """Settings carried by the stage environment."""
     text = env.get(ENV)
-    if not text:
-        return {}
-    found = json.loads(text)
+    found = json.loads(text) if text else {}
     if not isinstance(found, dict) or set(found) - set(SECTIONS):
         raise ValueError(f"{ENV} must hold the sections {', '.join(SECTIONS)}")
+    if limits := env.get(PROFILE_ENV):
+        found["profiles"] = json.loads(limits)
+        if not isinstance(found["profiles"], dict):
+            raise ValueError(f"{PROFILE_ENV} must hold an object")
     return found
 
 

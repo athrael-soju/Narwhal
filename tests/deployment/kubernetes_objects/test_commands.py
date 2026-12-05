@@ -8,7 +8,8 @@ import pytest
 
 from narwhal import command
 
-from .conftest import UID, condition, stored
+from .conftest import UID, condition, stored, write_record
+from .test_rollout import manifest, pinned
 
 HELM = {"manager": "helm", "operation": "Update", "fieldsV1": {"f:spec": {}}}
 FAILED_STAGE = condition("stage.narwhal-inference.com/access", "False", "Failed", "no GPU node")
@@ -52,6 +53,27 @@ def test_plan_dry_runs_the_apply_and_decides_every_stage_of_a_new_fleet(deploy, 
     stages = {row["stage"]: row for row in result["data"]["stages"]}
     assert stages["access"]["reasons"] == ["the namespace holds no fleet yet"]
     assert "model" not in stages
+
+
+@pytest.mark.parametrize(("recorded", "reasons"), [("1.2.2", ["release changed"]), ("1.2.3", [])])
+def test_plan_reruns_the_stages_after_access_for_a_newly_pinned_release(
+    deploy, kubectl, fleet_document, tmp_path, recorded, reasons
+):
+    data = manifest()
+    (tmp_path / "manifest.json").write_bytes(data)
+    (tmp_path / "fleet.yaml").write_text(json.dumps(pinned(fleet_document, data)))
+    kubectl.fleet = live(fleet_document)
+    bind(tmp_path)
+    write_record(tmp_path / "run", version=recorded)
+
+    status, result, _ = deploy(
+        "plan", "--fleet", "fleet.yaml", "--release-manifest", "manifest.json"
+    )
+
+    assert status == 0, result
+    stages = {row["stage"]: row for row in result["data"]["stages"]}
+    assert stages["access"]["reasons"] == ["it has not run"]
+    assert stages["discover"]["reasons"] == (reasons or ["it has not run"])
 
 
 def test_plan_follows_a_fleet_another_manager_owns_without_applying(
@@ -182,6 +204,19 @@ def test_status_of_a_run_directory_reports_the_fleet_it_follows(
 
     assert (status, result["data"]["fleet"]["uid"]) == (0, UID)
     assert result["data"]["evidence"]["files"] == 0
+
+
+def test_status_reads_the_fleet_file_of_the_current_directory(
+    kubectl, fleet_document, tmp_path, monkeypatch, capsys
+):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "narwhal-fleet.yaml").write_text(json.dumps(fleet_document))
+    kubectl.fleet = live(fleet_document, condition("Ready"))
+
+    status = command.main(["deploy", "status", "--target", "kubernetes", "--format", "json"])
+
+    result = json.loads(capsys.readouterr().out.splitlines()[-1])
+    assert (status, result["data"]["fleet"]["uid"]) == (0, UID)
 
 
 @pytest.mark.parametrize(

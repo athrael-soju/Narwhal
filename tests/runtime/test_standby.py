@@ -10,7 +10,7 @@ import httpx
 import pytest
 
 from narwhal.runtime import state
-from narwhal.runtime.lease import FileLease
+from narwhal.runtime.lease import FileLease, LeaseRecord
 from narwhal.runtime.standby import (
     LEASE_LOST_EXIT,
     control_ready,
@@ -330,3 +330,37 @@ async def test_a_handoff_of_an_unknown_schema_stops_the_standby_and_names_why(
 
     assert standby.failover_blocked.startswith("standby polling stopped: ContractVersionError")
     assert not standby.primary_seen
+
+
+class _ReleasedLease:
+    """Lease that a stopping router released while its renewal was in flight."""
+
+    def __init__(self) -> None:
+        self.owned, self.epoch, self.holder, self.ttl_s = True, 5, "router-a:1", 5.0
+        self.claims = 0
+
+    def renew(self) -> bool:
+        return False
+
+    def read(self) -> LeaseRecord:
+        return LeaseRecord(self.epoch, self.holder, 0.0, 0.0)
+
+    def claim(self) -> bool:
+        self.claims += 1
+        self.epoch += 1
+        return True
+
+    def release(self) -> None:
+        self.owned = False
+
+
+@pytest.mark.anyio
+async def test_a_stopping_router_does_not_claim_back_the_lease_it_released(router):
+    lost = []
+    router.lease = _ReleasedLease()
+    router.stopping = True
+
+    await lease_renew_loop(router, 0.0, on_lost=lambda: lost.append(True))
+
+    assert (router.lease.claims, router.lease_lost, lost) == (0, False, [])
+    assert router.exit_status != LEASE_LOST_EXIT

@@ -95,6 +95,7 @@ FIELDS: tuple[tuple[str, str], ...] = (
     ("NARWHAL_STANDBY_ROUTER_URL", "spec.ssh.standby.url"),
     ("NARWHAL_LOAD_BALANCER_URL", "spec.ssh.loadBalancer.url"),
     ("NARWHAL_LOAD_BALANCER_TLS_URL", "spec.ssh.loadBalancer.tls.url"),
+    ("NARWHAL_LOAD_BALANCER_TLS_BIND", "spec.ssh.loadBalancer.tls.bind"),
     ("NARWHAL_LOAD_BALANCER_TLS_CERTIFICATE", "spec.ssh.loadBalancer.tls.certificate"),
     ("NARWHAL_WITNESS_SSH", "spec.ssh.lease.witnessHost"),
     ("NARWHAL_SSH_HOST_NAMES", "spec.ssh.hosts[].name"),
@@ -507,6 +508,7 @@ def ssh_env(
         _put(env, url_name, block, "url")
     tls = _block(_block(ssh, "loadBalancer"), "tls")
     _put(env, "NARWHAL_LOAD_BALANCER_TLS_URL", tls, "url")
+    _put(env, "NARWHAL_LOAD_BALANCER_TLS_BIND", tls, "bind")
     _put(env, "NARWHAL_LOAD_BALANCER_TLS_CERTIFICATE", tls, "certificate")
     lease = _block(ssh, "lease")
     named = str(lease.get("witnessHost") or "")

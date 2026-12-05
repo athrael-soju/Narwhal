@@ -1,5 +1,6 @@
 ---
 description: Causes and recovery steps for a local fleet that does not download, start, verify or stop.
+type: troubleshooting
 ---
 
 # Local fleets
@@ -8,7 +9,7 @@ Match the message printed by the local deployment command to the sections below.
 
 `run` reports a failure in one of two forms. A failure before the first stage prints `narwhal: deploy run: <message>`. A failure inside a stage prints `narwhal: deploy run: <stage> failed: <message>`, followed by `Recovery: repair the cause and run again; run resumes at that stage`. For the stages, see [Deployment stages](../reference/stages.md).
 
-Each stage writes its logs to `launch/stages/<stage>/attempt-<n>/` under the run of the fleet, such as `runs/dev/run-<id>`. `narwhal deploy status --target local` prints the attempt directory of each stage.
+Each stage writes its logs to `launch/stages/<stage>/attempt-<n>/` in the run directory of the fleet, such as `runs/dev/run-<id>`. `narwhal deploy status --target local` prints the attempt directory of each stage.
 
 | Message contains | Section |
 | --- | --- |
@@ -156,7 +157,7 @@ With a template that starts its engines directly, `engine-start` starts every en
 
 | Problem | Meaning |
 | --- | --- |
-| `<name> process identity expired` | The named engine, sidecar or router no longer runs. |
+| `<name> process identity expired` | The named engine, sidecar or router has stopped. |
 | `owned process count differs from the configured engines` | The number of running processes differs from the engines and the router of the fleet. |
 | `<name> health: <error>` | The process runs and its `/health` does not return HTTP 200. |
 | `router readiness: <error>` | The router's `/ready` does not return HTTP 200. |
@@ -165,7 +166,7 @@ With a template that starts its engines directly, `engine-start` starts every en
 
 `status` also lists the message of the last failed stage.
 
-1. For a process that no longer runs, read its log, then run `narwhal deploy run --target local`. `run` starts the stages again from the one whose process stopped.
+1. For a process that has stopped, read its log, then run `narwhal deploy run --target local`. `run` starts the stages again from the one whose process stopped.
 2. For surviving or interrupted processes, stop the fleet with `narwhal deploy down --target local`. When `down` reports that a process survived, inspect the listed PIDs and stop them, then run `down` again.
 
 ## A command is refused or interrupted

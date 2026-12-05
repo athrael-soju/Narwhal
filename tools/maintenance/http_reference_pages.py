@@ -152,7 +152,8 @@ COMPLETIONS = Page(
             "the router reads the decode stream and returns one JSON object with one choice, in "
             "the form of the route. A decode stream with more than one output sequence fails the "
             "request with HTTP 502.\n\nEvery response carries `x-request-id`, the request ID the "
-            "router assigns. The router forwards an `x-request-id` header of the client to the "
+            "router assigns, except the HTTP 500 of an unhandled error. The router forwards an "
+            "`x-request-id` header of the client to the "
             "engines and records it in the journal as `client_rid`.",
         ),
         (
@@ -775,8 +776,7 @@ SIDECAR = Page(
                 ("The changes were read", "200"),
                 ("The sidecar runs without `--kv-events`", "404"),
                 (
-                    "The sidecar no longer has the changes after `after`: read `/v1/residency` "
-                    "again",
+                    "The sidecar has dropped the changes after `after`: read `/v1/residency` again",
                     "410",
                 ),
                 ("`after` is missing or not an integer", "422"),

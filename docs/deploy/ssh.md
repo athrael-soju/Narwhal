@@ -1,5 +1,6 @@
 ---
 description: Write the fleet file and secrets file for SSH hosts, configure the checkpoint source, add a router pair, then plan, run, check and stop the fleet.
+type: guide
 ---
 
 # Deploying to SSH hosts
@@ -25,7 +26,7 @@ For the complete option reference, with defaults, see [`narwhal deploy`](../refe
 | Option | Value |
 | --- | --- |
 | `--hosts` | The SSH destination of each host, such as `deploy@host-a`. Repeat the option or separate the hosts with commas. |
-| `--known-hosts` | The known-hosts file with the key of each host. |
+| `--known-hosts` | The known-hosts file with the SSH host key of each host. |
 | `--model` | The checkpoint directory on the engine hosts, or the source to fetch. See [Configure the checkpoint source](#configure-the-checkpoint-source). |
 
 Add any of these options to change the fleet:
@@ -39,9 +40,9 @@ Add any of these options to change the fleet:
 | `--gpus-per-engine N` | Assigns each engine `N` GPUs and places as many engines on a host as its GPUs allow. |
 | `--interface NAME` | Specifies the network interface used on each host. The default is the interface of the default route. |
 | `--backend NAME` | Chooses the engine backend. See [Engine backends](../reference/backends.md). |
-| `--transport` | Fixes the transport of the KV handoff to `ucx_tcp` or `ucx_rdma`. Without it, `discover` derives the transport from the hosts. |
+| `--transport` | Sets the KV handoff transport to `ucx_tcp` or `ucx_rdma`. Without it, `discover` derives the transport from the hosts. |
 
-`init` reads the manifest of the installed Narwhal release and checks its signature. For a manifest file of your own and for the checks, see [Verifying a release](release.md).
+`init` reads the manifest of the installed Narwhal release and checks its signature. To use a local manifest file, and for the checks, see [Verifying a release](release.md).
 
 ### Configure the checkpoint source
 
@@ -129,6 +130,8 @@ spec:
 
 HAProxy binds the host and port of `tls.url` with the certificate and accepts TLS 1.2 and later. The listener forwards the same routes as the HTTP one, except `/narwhal/targets`, for which it returns HTTP 404. HAProxy reads the certificate when its container starts: after a renewal, restart the load balancer container, `narwhal-<run id>-load-balancer`, with `docker restart`. The `load-balancer` stage requests `/ready` at `tls.url` and verifies the certificate against the host name in the URL, so the certificate must name that host.
 
+When `tls.url` names a host that does not resolve to the load balancer's own address, for example behind NAT or on every interface, set `tls.bind` to the address and port HAProxy binds, such as `0.0.0.0:8443`. The stage then requests `/ready` at `tls.bind`, at the loopback address for a wildcard, and still verifies the certificate against the host in `tls.url`.
+
 The monitoring stack and the stages keep using the HTTP listener. Open only the TLS port to clients, as in [Open the firewall](ssh-hosts.md#open-the-firewall).
 
 ## Deploy the fleet
@@ -141,7 +144,7 @@ The monitoring stack and the stages keep using the HTTP listener. Open only the 
 narwhal deploy plan
 ```
 
-`plan` prints a note for each finding that does not stop a deployment, then each stage with whether `run` would run or skip it and why. It exits with status 1 and reports the host when a check fails. Repair the host and run `plan` again.
+`plan` prints a note for each finding that does not stop a deployment, then each stage, whether `run` would run or skip it, and why. It exits with status 1 and reports the host when a check fails. Repair the host and run `plan` again.
 
 ### Run the stages
 
@@ -170,10 +173,11 @@ When a stage fails, `run` stops and prints the stage, the cause, the evidence di
 
 ### Validate the router fleet file
 
-The `fleet-limits` stage writes the router fleet file that the routers load, as `fleet.json` in its evidence directory. This command validates the file of the first attempt of the stage, for a fleet named `first-fleet`:
+The `fleet-limits` stage writes the router fleet file that the routers load, as `fleet.json` in its evidence directory. The file names each engine's URLs as environment variables, which `discover` exports in `config/deployment.env` of its evidence directory. This command reads those variables and validates the file of the first attempt of the stage, for a fleet named `first-fleet`:
 
 ```bash
-narwhal config validate --fleet .narwhal/runs/first-fleet/stages/fleet-limits/attempt-1/fleet.json
+(. .narwhal/runs/first-fleet/stages/discover/attempt-1/config/deployment.env &&
+  narwhal config validate --fleet .narwhal/runs/first-fleet/stages/fleet-limits/attempt-1/fleet.json)
 ```
 
 `validate` prints `Validated <file>: <count> engines`, or the first problem and exit status 2. For the file, see [Router fleet file](../reference/configuration/router-fleet-file.md).
@@ -184,7 +188,7 @@ narwhal config validate --fleet .narwhal/runs/first-fleet/stages/fleet-limits/at
 narwhal deploy status
 ```
 
-`status` prints the state, the attempt and the evidence directory of each stage from the run record, then logs in to the hosts and checks that each process the run started still runs. It exits with status 1 when a stage failed or timed out, and with status 3 when a process no longer runs as recorded.
+`status` prints the state, the attempt and the evidence directory of each stage from the run record, then logs in to the hosts and checks that each process the run started still runs. It exits with status 1 when a stage failed or timed out, and with status 3 when a process does not run as recorded.
 
 For the engines and their roles as the router reports them, see [Checking fleet state](../operate/state.md).
 

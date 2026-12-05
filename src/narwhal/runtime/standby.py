@@ -31,6 +31,7 @@ TAKEOVER_AFTER = 4
 MAX_HANDOFF_AGE_S = 30.0
 LEASE_LOST_EXIT = 3
 STORE_RETRY_MAX_S = 5.0
+IDENTITY_POLL_S = 0.05
 
 
 def controls_fleet(router: NarwhalRouter) -> bool:
@@ -68,6 +69,18 @@ def ready(router: NarwhalRouter) -> bool:
     )
 
 
+async def await_identities(router: NarwhalRouter) -> None:
+    """Wait, up to one engine health timeout, while the primary validates engine identities."""
+    deadline = time.monotonic() + router.cfg.health_timeout_s
+    while (
+        controls_fleet(router)
+        and not router.lifecycle.identities_ready
+        and not router.stopping
+        and time.monotonic() < deadline
+    ):
+        await asyncio.sleep(IDENTITY_POLL_S)
+
+
 async def lease_renew_loop(
     router: NarwhalRouter,
     interval_s: float,
@@ -80,6 +93,8 @@ async def lease_renew_loop(
         raise ValueError("lease renewal requires a configured lease")
     try:
         await _renew_until_lost(router, lease, interval_s)
+        if router.stopping and not router.lease_lost:
+            return
         why = "the router no longer holds the lease"
     except Exception:
         log.exception("router fenced: lease renewal stopped on an error")
@@ -135,6 +150,10 @@ async def _renew_until_lost(router: NarwhalRouter, lease: RouterLease, interval_
             router.lease_epoch = lease.epoch
             router.lease_holder = lease.holder
             continue
+        if router.stopping:
+            # The standby requires its claimed epoch to be one above the epoch in its last
+            # handoff. A claim here would advance the lease again and invalidate that check.
+            return
         epoch = lease.epoch
         router.standby = True
         router.lease_lost = True

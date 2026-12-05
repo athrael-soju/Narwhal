@@ -1,10 +1,11 @@
 ---
 description: Causes and recovery for completion requests that return HTTP 429, 503, 504 or 502, and for requests that miss the SLO.
+type: troubleshooting
 ---
 
 # Requests and latency
 
-Start with the HTTP status and `error.type` of the response, and keep its `x-request-id` header to find the request in the journal. For failures across the fleet, read the outcome counters and their reason labels.
+Start with the HTTP status and `error.type` of the response, and record its `x-request-id` header to find the request in the journal. For failures across the fleet, read the outcome counters and their reason labels.
 
 | Status | `error.type` | Section |
 | :---: | --- | --- |
@@ -20,7 +21,7 @@ For how the router admits, queues and retries a request, see [Admission and retr
 
 The router reports each outcome in three places:
 
-- **The response**: The HTTP status, with `error.type` and `error.message` in the body. Every response carries the request ID in the `x-request-id` header.
+- **The response**: The HTTP status, with `error.type` and `error.message` in the body. Every response carries the request ID in the `x-request-id` header, except the HTTP 500 of an unhandled error.
 - **The metrics**: One counter for each outcome, with the reason as a label. See [Traffic metrics](../reference/telemetry/traffic-metrics.md).
 - **The journal**: One row for each request, with the reason, the `admission_price` and the `attempt_failures` of the request. See [Request journal](../reference/files/journal.md).
 
@@ -32,7 +33,7 @@ The response is HTTP 429 with the error type `server_overloaded_error`, and `nar
 
 | `cause` | Message | Action |
 | --- | --- | --- |
-| `queue` | `cheapest placement prices TTFT at <seconds>s against the <seconds>s budget; retry as the priced queue drains` | Retry after the seconds in the `retry-after` header. |
+| `queue` | `cheapest placement prices TTFT at <seconds>s against the <seconds>s budget; retry as the priced queue drains` | Retry after the number of seconds in the `retry-after` header. |
 | `prompt` | `this prompt's own prefill prices TTFT at <seconds>s against the <seconds>s budget; no queue drains that, so shorten the prompt or raise the TTFT budget` | Shorten the prompt, or raise `slo.ttft_s`. A retry of the same prompt receives the same refusal. |
 | `slot_wait`, `kv_capacity` or `tpot` | `every live decode engine is at its measured decode concurrency or TPOT budget; retry as decode work drains` | Retry after one second. |
 | `aggregate_unpriced` | `every live engine is serving decode work; aggregate prefill pricing requires an engine with zero resident decode work; retry after decode work drains` | Retry after one second, and find why no prefill engine is live. |
@@ -148,7 +149,7 @@ A request fails without a retry, and the last entry of `attempt_failures` in its
     | `original_deadline` | The backoff would pass the deadline of the request. |
     | `shared_budget` | The retry budget held no credit. |
 
-2. For `shared_budget`, read `narwhal_retry_credits`. The budget has `serving.retry_budget` credits, and each completed request returns `serving.retry_replenish` of a credit. A budget at zero means that attempts fail faster than requests complete.
+2. For `shared_budget`, read `narwhal_retry_credits`. The budget has `serving.retry_budget` credits, and each request returns `serving.retry_replenish` of a credit when its output starts, or when it completes without streaming. An empty pool can reflect its initial size, retryable failures, or too few requests replenishing it.
 3. Split `narwhal_attempt_failures_total` by `reason` to find the failures that spend the budget, and repair their cause as in [HTTP 502](#http-502).
 
 ## HTTP 400, 404 or 413

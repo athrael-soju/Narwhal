@@ -350,8 +350,15 @@ def test_prune_work_tree_starts_a_job_that_empties_the_tree(deployment, api):
     assert "subPath" not in mounts["/narwhal-keep"]
 
 
+def test_prune_work_tree_creates_its_job_without_server_side_apply(deployment, api):
+    assert deployment.prune_work_tree(deployment.cluster(None), "ab" * 16) is True
+    assert deployment.prune_work_tree(deployment.cluster(None), "ab" * 16) is True
+
+    assert [verb for verb, kind, _ in api.writes if kind == "Job"] == ["create", "create"]
+
+
 def test_prune_work_tree_reports_a_job_it_could_not_start(deployment, api):
-    api.fail("apply", "Job", KubernetesError(500, "InternalError", "down"))
+    api.fail("create", "Job", KubernetesError(500, "InternalError", "down"))
 
     assert deployment.prune_work_tree(deployment.cluster(None), "ab" * 16) is False
     assert deployment.prune_work_tree(deployment.cluster(None), "../etc") is True

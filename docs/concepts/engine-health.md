@@ -1,10 +1,11 @@
 ---
 description: Failure classes, ejection, liveness sweeps, health and inference verification, holds, decode drift, probation and readmission.
+type: concept
 ---
 
 # Engine health
 
-The router classifies failures for each request leg and uses the failure class to determine whether the engine remains available for placement. A slow engine goes through a separate check, [decode drift](#decode-drift). For the settings, see [Engine recovery](../reference/configuration/recovery.md). For the steps to recover an engine, see [Engines](../troubleshooting/engines.md).
+The router classifies failures for each request leg and uses the failure class to determine whether the engine remains available for placement. The router detects a slow engine with a separate check, [decode drift](#decode-drift). For the settings, see [Engine recovery](../reference/configuration/recovery.md). For the steps to recover an engine, see [Engines](../troubleshooting/engines.md).
 
 ## States of an engine
 

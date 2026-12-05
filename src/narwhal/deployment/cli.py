@@ -64,8 +64,8 @@ DESCRIPTIONS = {
     "plan": "Check the deployment inputs and print whether run would run or skip each stage, "
     "and why. On SSH hosts, also check the Docker daemon and the listening ports of each "
     "host.",
-    "run": "Deploy the fleet of a fleet file by running each stage whose recorded result is no "
-    "longer current. Stop at the first stage that fails. On SSH hosts with no fleet file, "
+    "run": "Deploy the fleet of a fleet file by running each stage whose recorded result is not "
+    "current. Stop at the first stage that fails. On SSH hosts with no fleet file, "
     "write one first from --hosts, --known-hosts and --model, as init does, and check "
     "each host as plan does. With --trial, also run the capacity trial. With --target "
     "kubernetes, apply the NarwhalFleet and follow its controller until the fleet is "
@@ -97,6 +97,7 @@ DESCRIPTIONS = {
 }
 FILE_ACTIONS = tuple(name for name in DESCRIPTIONS if name not in ("init", "cache-groups"))
 STAGE_ACTIONS = ("plan", "run", "status", "down")
+RECORDED_ACTIONS = ("transfer-measure", "fabric", "cache-groups")
 LOCAL_RUN = local_target.DEFAULT_RUN
 LOCAL_FLEET = local_target.FLEET_FILE
 
@@ -192,7 +193,7 @@ def add_commands(commands: Any) -> None:
                 help="namespace of the fleet to follow. Applies with --target kubernetes "
                 "(default: the namespace that the run directory follows)",
             )
-        if name not in ("plan", "run", "status", "down"):
+        if name not in ("plan", "run", "status", "down", *RECORDED_ACTIONS):
             action.add_argument(
                 "--config",
                 type=Path,
@@ -315,7 +316,7 @@ def add_commands(commands: Any) -> None:
                     f"The UID sets spec.reuseFrom of the {fleet_resource.KIND}",
                 )
             continue
-        if name not in ("discover", "cache-groups"):
+        if name not in ("discover", *RECORDED_ACTIONS):
             action.add_argument(
                 "--hosts",
                 type=Path,
@@ -692,6 +693,8 @@ def _check_options(args: argparse.Namespace) -> None:
                 f"--fleet: {where}{args.action} reads the fleet from {args.fleet}, which does "
                 f"not exist; {write}, or name the fleet file"
             )
+    elif args.fleet is None and args.run is None and Path(deploy_init.FLEET_FILE).is_file():
+        args.fleet = Path(deploy_init.FLEET_FILE)
     if args.run is None:
         args.run = default_run(args)
     if args.action == "down" and args.concurrency is not None and args.target != "ssh":
@@ -760,15 +763,18 @@ def _dispatch(args: argparse.Namespace, environ: Mapping[str, str]) -> int:
             args.run = run
             _, hosts = ssh_commands.recorded(args, env)
             return tunnel_command(args, hosts, env)
-    hosts = fleet_hosts(args, env)
-    if args.action == "access":
-        return access_command(hosts, env)
     actions = {
         "transfer-measure": transfer_measure_command,
         "fabric": fabric_command,
         "shell": shell_command,
         "tunnel": tunnel_command,
     }
+    if args.action in RECORDED_ACTIONS or (args.action == "shell" and args.run is not None):
+        # These read the hosts from the run record, and the inventory of discover lies there.
+        return actions[args.action](args, [], env)
+    hosts = fleet_hosts(args, env)
+    if args.action == "access":
+        return access_command(hosts, env)
     return actions[args.action](args, hosts, env)
 
 

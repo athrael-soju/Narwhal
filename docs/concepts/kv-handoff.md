@@ -1,10 +1,11 @@
 ---
 description: The prefill and decode legs of a request, the KV connector of each backend, the handoff time bound and the transfer transport.
+type: concept
 ---
 
 # KV handoff
 
-The prefill leg of a request produces the KV cache of the prompt on the prefill engine. The decode leg needs that cache on the decode engine before it can generate the first token. The KV connector of the fleet decides how the cache passes between the two engines and how long the handoff may take. For the connectors that each backend supports, see [Engine backends](../reference/backends.md).
+The prefill leg of a request produces the KV cache of the prompt on the prefill engine. The decode leg needs that cache on the decode engine before it can generate the first token. The KV connector of the fleet decides how the cache moves between the two engines and how long the handoff may take. For the connectors that each backend supports, see [Engine backends](../reference/backends.md).
 
 ## Two legs
 
@@ -13,7 +14,7 @@ The router serves each request with two engine calls:
 - **Prefill leg**: The router sends the request body to the prefill engine with `max_tokens` set to 1 and `stream` set to false. The engine processes the prompt, which fills its KV cache. The router discards the token that the engine returns.
 - **Decode leg**: The router sends the original prompt to the decode engine with `stream` set to true. The decode engine takes the KV cache from the prefill engine and generates the whole output.
 
-The KV connector adds the fields that tell the two engines about each other. `engine.connector` in the router fleet file sets it, and every engine of a fleet uses the same one. The router never carries the KV cache itself. The cache moves between the engines.
+The KV connector adds the request fields that coordinate the KV transfer between the two engines. `engine.connector` in the router fleet file sets it, and every engine of a fleet uses the same one. The KV cache moves between the engines and never passes through the router.
 
 With a sequential connector, the decode leg can run on the engine that ran the prefill. The decode leg then carries no handoff fields, and no transfer takes place. The scheduler avoids this when another decode engine is available.
 

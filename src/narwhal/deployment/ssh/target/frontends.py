@@ -145,6 +145,11 @@ class Frontends:
                         str(TLS_SECONDS),
                         "--ca",
                         trusted,
+                        *(
+                            ("--connect", routers.balancer_tls_connect)
+                            if routers.balancer_tls_connect
+                            else ()
+                        ),
                     ),
                 )
         except RemoteError:

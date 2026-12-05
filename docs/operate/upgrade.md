@@ -1,5 +1,6 @@
 ---
 description: Move a fleet on SSH hosts or on Kubernetes to a new release, upgrade the Helm chart and its CRD, and upgrade manually started routers.
+type: guide
 ---
 
 # Upgrading a fleet
@@ -93,7 +94,7 @@ helm upgrade narwhal oci://ghcr.io/athrael-soju/charts/narwhal --version <versio
   --namespace <namespace> --reset-then-reuse-values
 ```
 
-`--reuse-values` retains the previously configured image digests. An upgrade with neither flag drops the settings of the installation.
+`--reuse-values` keeps the image digests of the current installation. An upgrade with neither flag drops the settings of the installation.
 
 Update the chart's `releaseManifest` value when upgrading a fleet that pins `spec.release`: add `--set-file releaseManifest=narwhal-release-manifest.json` with the manifest of the new release.
 
@@ -104,6 +105,8 @@ When the fleet file sets `spec.release`, set its `version` and `manifestSha256` 
 ```bash
 narwhal deploy run --target kubernetes
 ```
+
+When `spec.release.version` differs from the release that ran the fleet's last pass, `narwhal deploy plan --target kubernetes` lists every stage after `access` with `runs: release changed`. Without `spec.release`, `plan` cannot see a chart upgrade, and reports the stages as held.
 
 The controller refuses a fleet whose pinned release lists other images than the chart runs. The `Stalled` condition then reports the image and the chart value.
 
@@ -131,7 +134,7 @@ A router of this release writes handoff version 3 and also reads version 2, the 
 2. Stop the primary through its supervisor. The upgraded standby takes over as in [Verify router failover](routers.md#verify-router-failover).
 3. Install the new release on the host of the former primary and start it as the standby of the new lease holder. Its `/ready` reports `shadowing`.
 
-Between steps 1 and 2, the routers exchange handoff version 2, which carries no nonce. For the replay protection of each combination, see [Routers of two releases](../concepts/router-failover.md#routers-of-two-releases).
+Between steps 1 and 2, the routers exchange handoff version 2, which carries no nonce. For the replay protection of each combination, see [Handoff compatibility between releases](../concepts/router-failover.md#handoff-compatibility-between-releases).
 
 Routers of this release send the role changes of SGLang engines through the engine sidecars, which refuse a stale lease epoch. A sidecar of the previous release has no lease fence, so the router sends those changes to the engine and logs `the sidecar <url> has no lease fence`. A router of the previous release sends its role changes to the engine. The sidecars fence the role changes once the routers and the sidecars run this release. See [Engine-side fence](../concepts/router-failover.md#engine-side-fence).
 

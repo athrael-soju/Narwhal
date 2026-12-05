@@ -6,7 +6,9 @@ import json
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 
-PREFILL_LENS = (256, 700, 1024, 1300, 2300, 4096, 4300, 8300, 12300, 16300)
+# Below about 1000 tokens a prefill can take half the time of the lengths above it, a step
+# that the quadratic fit cannot follow, so the sweep starts at 1024.
+PREFILL_LENS = (1024, 1300, 2300, 4096, 4300, 8192, 8300, 12300)
 DECODE_CONCURRENCY = (1, 4, 16, 48)
 DECODE_INPUT_LENS = (512, 4096, 8192)
 DECODE_TOKENS = 64
@@ -102,10 +104,21 @@ def load_sequence_limits(path: Path, engine_ids: set[str]) -> dict[str, int]:
     ):
         raise ValueError(f"invalid profiling limits: {path}")
     limits = document["engines"]
-    if set(limits) != engine_ids or any(
-        type(value) is not int or value < 1 for value in limits.values()
-    ):
+    problems = [
+        f"{label} {', '.join(sorted(names))}"
+        for label, names in (
+            ("missing", engine_ids - set(limits)),
+            ("not in the fleet", set(limits) - engine_ids),
+            (
+                "without a positive limit",
+                {k for k, v in limits.items() if type(v) is not int or v < 1},
+            ),
+        )
+        if names
+    ]
+    if problems:
         raise ValueError(
-            f"profiling limits must name every fleet engine with a positive limit: {path}"
+            f"profiling limits {path} must name exactly the fleet's engines, each with a "
+            f"positive limit: {'; '.join(problems)}"
         )
     return limits

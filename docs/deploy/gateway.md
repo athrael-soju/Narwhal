@@ -1,5 +1,6 @@
 ---
 description: Serve a Kubernetes fleet through a Gateway API Gateway, as an HTTPRoute to HAProxy or as an Inference Extension pool with the endpoint picker.
+type: guide
 ---
 
 # Serving through a gateway

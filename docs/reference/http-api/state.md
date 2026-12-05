@@ -316,7 +316,7 @@ Admission seats, queue depths, saturation and refusal counts.
 | `sizing_delay_s` | number | Median prompt sizing time over the last 2 seconds, in seconds. 0 with fewer than 8 samples. |
 | `saturation_threshold_s` | number | Loop lag or sizing delay in seconds at which ingress rejects new requests as saturated, a quarter of `slo.ttft_s`. |
 | `rejected` | integer | Requests rejected with HTTP 429 at the in-flight limit or on saturation, or with HTTP 503 while the router was not ready. A response of 400 or above that ends a request before dispatch without an outcome, other than 400, 404, 413 and 422, counts under the reason `unclassified`. `standby_refusals` are not counted. |
-| `refused` | integer | Number of requests that predictive admission refused for a projected SLO miss. |
+| `refused` | integer | Number of requests refused by a projected TTFT or decode check of predictive admission. |
 | `standby_refusals` | map of integers | Requests this router rejected as a standby while its primary was live, by reason. The client retries them at the primary. |
 | `engine_auth` | string | How the router authenticates to the engines: `engine-credential` when `engine.engine_api_key_env` is set, else `boundary`. |
 | `mode` | string | Admission mode, `serving.admission`: `predictive` or `open`. |

@@ -66,4 +66,7 @@ ORIGIN = r"^http://[^\s/\x00-\x1f\x7f-\x9f]+/?$"
 TLS_ORIGIN = r"^https://[^\s/\x00-\x1f\x7f-\x9f]+/?$"
 
 
+BIND_ADDRESS = r"^(\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9.-]+):[0-9]{1,5}$"
+
+
 PATH = r"^[^\x00-\x1f\x7f-\x9f]+$"

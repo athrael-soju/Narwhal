@@ -147,11 +147,32 @@ def pod(env: list[dict]) -> str:
             [{"name": "GF_SECURITY_ADMIN_PASSWORD", "valueFrom": {"secretKeyRef": {"name": "g"}}}],
             [],
         ),
+        ([{"name": "VLLM_API_KEY", "value": "k"}], ["app: VLLM_API_KEY"]),
+        ([{"name": "NARWHAL_ATTESTATION_KEY", "value": "k"}], ["app: NARWHAL_ATTESTATION_KEY"]),
     ],
-    ids=["token-value", "engine-key-secret", "other-secret"],
+    ids=["token-value", "engine-key-secret", "other-secret", "backend-key", "attestation-key"],
 )
 def test_credential_variables_name_each_container_that_reads_a_fleet_credential(env, found):
     assert chart_check.credential_variables(pod(env)) == found
+
+
+def test_credential_variables_find_the_secrets_a_fleet_names_and_env_from_sources():
+    fleet = {
+        "kind": "NarwhalFleet",
+        "spec": {"engines": {"apiKeySecret": {"name": "own-key", "key": "k"}}},
+    }
+    container = {
+        "name": "app",
+        "envFrom": [{"secretRef": {"name": "narwhal-router-token"}}, {"secretRef": {"name": "g"}}],
+        "env": [{"name": "KEY", "valueFrom": {"secretKeyRef": {"name": "own-key"}}}],
+    }
+    pod_document = {"kind": "Pod", "spec": {"containers": [container]}}
+    manifests = "---\n" + json.dumps(fleet) + "\n---\n" + json.dumps(pod_document) + "\n"
+
+    assert chart_check.credential_variables(manifests) == [
+        "app: envFrom narwhal-router-token",
+        "app: KEY",
+    ]
 
 
 def test_main_exits_1_when_a_rendered_container_reads_a_fleet_credential(

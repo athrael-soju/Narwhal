@@ -7,6 +7,7 @@ import importlib
 import json
 import os
 import re
+import sys
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
@@ -380,7 +381,9 @@ def deploy(capsys: pytest.CaptureFixture[str]) -> Callable[..., tuple[int, dict[
 
     def run(*argv: str) -> tuple[int, dict[str, Any]]:
         status = command.main(["deploy", *argv, "--format", "json"])
-        out = capsys.readouterr().out
-        return status, json.loads(out.strip().splitlines()[-1])
+        captured = capsys.readouterr()
+        # Written again so that a failing test shows what the command reported.
+        sys.stderr.write(captured.err)
+        return status, json.loads(captured.out.strip().splitlines()[-1])
 
     return run

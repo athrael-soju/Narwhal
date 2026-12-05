@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import math
+import time
 from collections.abc import Awaitable, Callable
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from typing import Any
 
 import httpx
@@ -65,6 +66,16 @@ async def _require_cold(
         )
 
 
+@dataclass(frozen=True)
+class KeptPrefill:
+    """Cold and cached prefill samples of one measurement, which a decode re-measurement keeps."""
+
+    prefill: list[tuple[float, float]]
+    block_tokens: int | None
+    cached: list[dict[str, Any]]
+    cached_reason: str | None
+
+
 def covered_decode_requests(decode: list[tuple[float, float, float]]) -> float:
     """Request count of the decode sample with the most KV tokens."""
     return max(decode, key=lambda row: (row[1], row[0]))[0]
@@ -85,16 +96,36 @@ async def profile_instance(
     observation_timeout_s: float | None = None,
     roles: Callable[[Role], Awaitable[None]] | None = None,
     prefill_on_decode: bool = False,
-) -> Profile:
-    """Profile measured on one engine by its prefill, decode and warm prefill sweeps."""
+    kept: KeptPrefill | None = None,
+) -> tuple[Profile, KeptPrefill]:
+    """Profile measured on one engine by its prefill, decode and warm prefill sweeps.
+
+    With kept samples, only the decode sweep and the prefill share run again. The prefill
+    samples are returned for a later decode re-measurement.
+    """
+    seconds: dict[str, float] = {}
+    if evidence is not None:
+        evidence["seconds"] = seconds
+    started = time.monotonic()
+
+    def lap(phase: str) -> None:
+        nonlocal started
+        now = time.monotonic()
+        seconds[phase] = round(seconds.get(phase, 0.0) + now - started, 3)
+        started = now
 
     async def serve_as(role: Role) -> None:
+        nonlocal started
         if roles is not None:
+            switching = time.monotonic()
             await roles(role)
+            spent = time.monotonic() - switching
+            seconds["role_switch"] = round(seconds.get("role_switch", 0.0) + spent, 3)
+            started += spent
 
     s = sweep or Sweep()
     print(f"  {iid}")
-    if s.warmup_requests:
+    if s.warmup_requests and kept is None:
         warm_input = min(s.prefill_lens)
         if max_model_len is not None:
             warm_input = max(1, min(warm_input, max_model_len - s.decode_tokens - 1))
@@ -112,23 +143,31 @@ async def profile_instance(
                 observation_timeout_s,
             )
         print(f"    warm-up: {2 * s.warmup_requests} discarded requests")
+        lap("warmup")
     hits_before = await prefix_cache_hits(client, url, metrics, observation_timeout_s or 30.0)
-    block_tokens = await cache_block_tokens(client, url, metrics, observation_timeout_s or 30.0)
-    await serve_as(Role.PREFILL)
-    prefill = await probe_prefill(
-        client,
-        url,
-        model,
-        dialect,
-        s.prefill_lens,
-        s.prefill_repeats,
-        chars_per_token,
-        max_model_len,
-        observation_timeout_s,
-    )
-    if evidence is not None:
-        evidence["prefill"] = prefill
-    await _require_cold(client, iid, url, metrics, hits_before, observation_timeout_s, evidence)
+    if kept is None:
+        block_tokens = await cache_block_tokens(client, url, metrics, observation_timeout_s or 30.0)
+        await serve_as(Role.PREFILL)
+        prefill = await probe_prefill(
+            client,
+            url,
+            model,
+            dialect,
+            s.prefill_lens,
+            s.prefill_repeats,
+            chars_per_token,
+            max_model_len,
+            observation_timeout_s,
+        )
+        if evidence is not None:
+            evidence["prefill"] = prefill
+        await _require_cold(client, iid, url, metrics, hits_before, observation_timeout_s, evidence)
+        lap("prefill")
+    else:
+        block_tokens, prefill = kept.block_tokens, kept.prefill
+        print("    prefill and cached prefill kept from the rejected measurement")
+        if evidence is not None:
+            evidence.update(prefill=prefill, kept_prefill=True)
     prefill_fit, representatives, prefill_fit_mape = fit_prefill_samples(prefill, block_tokens)
     split = prefill_fit[3]
     print(
@@ -162,6 +201,7 @@ async def profile_instance(
         block_tokens=block_tokens,
         skipped=decode_skipped,
     )
+    lap("decode")
     decode_tokens_used = [
         used for row in decode_intervals if isinstance(used := row.get("tokens"), int)
     ]
@@ -173,7 +213,9 @@ async def profile_instance(
     cached: list[dict[str, Any]] = []
     reason: str | None
     cases = warm_cases(s, max_model_len)
-    if hits_before is None:
+    if kept is not None:
+        cached, reason = kept.cached, kept.cached_reason
+    elif hits_before is None:
         reason = "engine exports no prefix-cache hit counter"
     elif not cached_fit_possible(cases):
         reason = (
@@ -193,6 +235,7 @@ async def profile_instance(
             max_model_len=max_model_len,
             block_tokens=block_tokens,
         )
+        lap("cached_prefill")
     slope, request_slope, intercept = fit_decode_plane(decode)
     coefficients = (slope, request_slope, intercept)
     if capacity is None:
@@ -216,6 +259,7 @@ async def profile_instance(
         decode_min_output_tokens=1,
         decode_max_output_tokens=max(decode_tokens_used, default=s.decode_tokens),
     )
+    lap("fits")
     if prefill_on_decode:
         await serve_as(Role.DECODE)
         share_samples: list[dict[str, object]] = []
@@ -248,6 +292,9 @@ async def profile_instance(
             profile = replace(
                 profile, decode_prefill_slowdown=slowdown, decode_prefill_max_share=max_share
             )
+        lap("prefill_share")
+    print("    seconds: " + ", ".join(f"{phase} {value:.1f}" for phase, value in seconds.items()))
+    measured = KeptPrefill(prefill, block_tokens, cached, reason)
     try:
         if reason is not None:
             raise ValueError(reason)
@@ -256,11 +303,11 @@ async def profile_instance(
         print(f"    cached prefill kept cold: {exc}")
         if evidence is not None:
             evidence["cached_prefill"] = {"samples": cached, "reason": str(exc)}
-        return profile
+        return profile, measured
     if evidence is not None:
         evidence["cached_prefill"] = {"samples": cached, **fit}
     print(
         f"    cached prefill held-out MAPE {fit['cv_mape']:.1%}; "
         f"suffix-on-cold-curve MAPE {fit['suffix_on_cold_curve_mape']:.1%}"
     )
-    return profile
+    return profile, measured

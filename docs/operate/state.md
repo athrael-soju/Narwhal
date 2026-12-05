@@ -1,5 +1,6 @@
 ---
 description: Read the routers, the lease, the membership, the deployment stages and the router states of a running fleet.
+type: guide
 ---
 
 # Checking fleet state
@@ -9,7 +10,7 @@ Use the following commands and HTTP endpoints to inspect deployment status, flee
 | Question | View |
 | --- | --- |
 | Which router holds the lease, and which engines are in placement? | [`narwhal fleet status`](#check-the-routers-and-the-engines) |
-| Where did the deployment stop, and do its recorded processes still run? | [`narwhal deploy status`](#check-the-deployment) |
+| Where did the deployment stop, and are its recorded processes still running? | [`narwhal deploy status`](#check-the-deployment) |
 | What does this router report about itself? | [`/health` and `/ready`](#read-the-state-of-a-router) of that router |
 
 For the options of each command, see [`narwhal fleet`](../reference/cli/fleet.md) and [`narwhal deploy`](../reference/cli/deploy.md). For the response fields of the routes, see [Inspection routes](../reference/http-api/inspection.md).
@@ -38,6 +39,25 @@ narwhal fleet status
 
 When no engine differs, the last line is `Every engine matches the fleet file.`
 
+A router pair with eight engines, with the router addresses replaced:
+
+```text
+Router http://192.0.2.10:8000: holds the lease, ready
+Router http://192.0.2.11:8000: not ready (shadowing)
+Lease epoch 11; membership generation 0
+  n1: prefill, active, in placement
+  n2: decode, active, in placement
+  n3: decode, active, in placement
+  n4: decode, active, in placement
+  n5: decode, active, in placement
+  n6: decode, active, in placement
+  n7: decode, active, in placement
+  n8: decode, active, in placement
+Every engine matches the fleet file.
+```
+
+The standby reports `not ready (shadowing)` while it follows the lease holder.
+
 `status` compares the fleet with the fleet file only when it has the run directory of `narwhal deploy run`. By default, the command locates the run directory associated with the configured fleet file. For another directory, add `--run RUN`.
 
 An engine differs from the fleet file in one of these ways:
@@ -47,7 +67,7 @@ An engine differs from the fleet file in one of these ways:
 | `not a member` | The engine is configured in the fleet file but is not a member of the running fleet. |
 | `not in fleet file` | The engine is a member of the running fleet but is not configured in the fleet file. |
 | `draining`, `drained`, `deadline exceeded`, `validating`, `blocked` | The lifecycle state of an engine that is out of service. See [Draining and readmitting engines](drain.md). |
-| `ejected` | The router took the engine out of placement after a failed check. |
+| `ejected` | The router removed the engine from placement after a failed check. |
 | `quarantined` | The router keeps the engine out of placement after a failed request. |
 
 For why a router ejects or quarantines an engine, see [Engine health](../concepts/engine-health.md).
@@ -84,15 +104,28 @@ Repeat `--router` for each router of a pair. Without a fleet file, every action 
 narwhal deploy status
 ```
 
-On SSH hosts, `status` prints one line for each stage with its state, its attempt and its evidence directory. A failed stage also shows its failure and a recovery link. One line for each live check follows:
+On SSH hosts, `status` prints one line for each stage with its state, its attempt and its evidence directory. A failed stage also shows its failure and a recovery link. One line for each live check follows. An excerpt from a fleet of eight engines whose `profile` evidence came from an earlier run through `--reuse-from`:
+
+```text
+profile: passed, reused from run 89a2ae60ed67489f927d8b5024b8c431 (<earlier run directory>), attempt 6, <run directory>/stages/profile/attempt-6
+calibrate: passed, attempt 3, <run directory>/stages/calibrate/attempt-3
+router-start[node-1]: passed, attempt 7, <run directory>/stages/router-start/node-1/attempt-7
+monitoring: passed, attempt 3, <run directory>/stages/monitoring/attempt-3
+launch[engine-1]: holds
+engine_identity[engine-1]: holds
+router_identity[node-1]: holds
+load_balancer_identity: holds
+monitoring_identity: holds
+```
+
 
 | Live check state | Meaning |
 | --- | --- |
 | `holds` | The recorded fact is still current. |
 | `restarted and checked` | The process restarted and passed its check. `status` records the new process in the run record. |
 | `restarted, not checked` | The process restarted. Another command has locked the run directory, so `status` did not check or record it. |
-| `changed` | The recorded fact is no longer current. |
-| `gone` | The recorded process or fact no longer exists. |
+| `changed` | The recorded fact is not current. |
+| `gone` | The recorded process or fact does not exist. |
 | `unreadable` | `status` could not read the fact from the host. |
 | `not observed` | `status` cannot observe this fact. |
 

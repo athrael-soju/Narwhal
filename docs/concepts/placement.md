@@ -1,5 +1,6 @@
 ---
 description: Prefill and decode prices, candidate engines, seats, prefill on decode engines and the fields that record each placement.
+type: concept
 ---
 
 # Placement
@@ -16,7 +17,7 @@ The prefill price of a request on an engine is the predicted time until that eng
 prefill price = resident prefill seconds + prefill seconds of the request + probation penalty
 ```
 
-The profile of the engine predicts the prefill seconds from the prompt length. When the engine caches a prefix of the prompt, the profile predicts the shorter time of a prefill that reuses the prefix. See [Prefix residency](prefix-residency.md) and [Profiles and cost models](profiles.md).
+The profile of the engine predicts the prefill time in seconds from the prompt length. When the engine caches a prefix of the prompt, the profile predicts the shorter time of a prefill that reuses the prefix. See [Prefix residency](prefix-residency.md) and [Profiles and cost models](profiles.md).
 
 A price meets the budget when it is at most `slo.ttft_s`. Among the engines that meet the budget, the scheduler picks the one with the fewest resident decode tokens, then the lowest price.
 
@@ -51,6 +52,7 @@ The scheduler removes these engines from the candidates when others remain:
 - An engine the role controller has reserved for a role change.
 - For a decode leg, the engine that ran the prefill of the same request.
 - With engine-held roles, a pair of engines whose handoff path is stale. See [KV handoff](kv-handoff.md).
+- If a decode leg misses its first-token deadline, the scheduler excludes that engine while one of its legs is still waiting for a token. A token from any waiting leg clears the exclusion. When no leg is waiting, the scheduler sends one new leg to test the engine. After a takeover, the engine may still be decoding requests from the former primary. The new router cannot see those requests, and that hidden load can make its new legs miss their deadlines.
 
 A new attempt of a request never uses an engine on which an earlier attempt of that request failed.
 

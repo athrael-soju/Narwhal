@@ -6,7 +6,7 @@ import json
 
 import pytest
 
-from narwhal.config import EngineContract
+from narwhal.config import EngineContract, FleetConfig
 from narwhal.contracts import ATTESTATION, versioned
 from narwhal.deployment.pipeline import target_stages
 from narwhal.deployment.pipeline.deploy_graph import (
@@ -116,9 +116,41 @@ def test_calibrate_args_extend_an_earlier_calibration_when_given_one(base, tail)
 def test_profile_fleet_writes_profiles_under_the_work_directory(tmp_path):
     write_json(tmp_path / "fleet.json", FLEET)
 
-    assert target_stages.profile_fleet(tmp_path / "fleet.json", "/work")["profiles"]["path"] == (
-        "/work/profiles.json"
+    fleet = target_stages.profile_fleet(tmp_path / "fleet.json", "/work", {})
+
+    assert fleet["profiles"]["path"] == "/work/profiles.json"
+
+
+def test_profile_fleet_takes_the_fit_limits_and_the_margin_that_bounds_them(tmp_path):
+    write_json(
+        tmp_path / "fleet.json",
+        {
+            "schema": "narwhal.fleet",
+            "schema_version": 2,
+            "model": "m",
+            "engines": [
+                {"iid": "p0", "url": "http://127.0.0.1:1", "role": "prefill"},
+                {"iid": "d0", "url": "http://127.0.0.1:2", "role": "decode"},
+            ],
+            "slo": {"ttft_s": 1.0, "tpot_s": 0.1},
+            "profiles": {"path": "profiles.json"},
+        },
     )
+    env = router_settings.env(
+        {
+            "profiles": {"maxDecodeFitMape": "0.08"},
+            "controller": {"reactive": {"movementMargin": "0.08"}},
+            "serving": {"maxConnections": 5},
+        }
+    )
+
+    fleet = target_stages.profile_fleet(tmp_path / "fleet.json", "/work", env)
+    write_json(tmp_path / "profiled.json", fleet)
+
+    assert fleet["profiles"]["max_decode_fit_mape"] == 0.08
+    assert "max_connections" not in fleet.get("serving", {})
+    loaded = FleetConfig.load(tmp_path / "profiled.json")
+    assert loaded.profile_validation.max_decode_fit_mape == 0.08
 
 
 def test_calibration_base_is_the_earlier_incomplete_attempt_of_the_same_fleet(tmp_path):

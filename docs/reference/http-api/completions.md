@@ -51,7 +51,7 @@ With `stream: true`, the router relays the server-sent events of the decode engi
 
 Without `stream`, the router reads the decode stream and returns one JSON object with one choice, in the form of the route. A decode stream with more than one output sequence fails the request with HTTP 502.
 
-Every response carries `x-request-id`, the request ID the router assigns. The router forwards an `x-request-id` header of the client to the engines and records it in the journal as `client_rid`.
+Every response carries `x-request-id`, the request ID the router assigns, except the HTTP 500 of an unhandled error. The router forwards an `x-request-id` header of the client to the engines and records it in the journal as `client_rid`.
 
 ## Errors
 

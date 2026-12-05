@@ -7,7 +7,7 @@ metadata:
     "app.kubernetes.io/name": "narwhal"
     "app.kubernetes.io/part-of": "narwhal"
   annotations:
-    "narwhal-inference.com/schema-sha256": "78c58f78158b59f8d2209cbf8cad043ac1091364227b352f06b0dff4ff738e77"
+    "narwhal-inference.com/schema-sha256": "558bc50bf7668b9ab150eaa49bfba6f91c1a586aec353b01a3978bc0432a885f"
 spec:
   group: "narwhal-inference.com"
   names:
@@ -732,7 +732,7 @@ spec:
                   properties:
                     admission:
                       type: "string"
-                      description: "predictive refuses a request that would miss the TTFT target; open admits every one. Default \"predictive\""
+                      description: "predictive refuses a request that fails the projected TTFT or decode checks; open skips those predictive refusals, while in-flight and queue limits still apply. Default \"predictive\""
                       maxLength: 32
                       enum:
                         - "predictive"
@@ -754,7 +754,7 @@ spec:
                       maximum: 2147483647
                     queueTimeoutS:
                       type: "string"
-                      description: "Seconds a request waits in the admission queue and for a prefill seat; positive with a queue. Default \"0.0\""
+                      description: "Seconds a request may wait in total in the admission queue and for a prefill seat; positive with a queue. Default \"0.0\""
                       maxLength: 16
                       pattern: "^(0|[1-9][0-9]{0,6})(\\.[0-9]{1,6})?$"
                     maxAttempts:
@@ -779,7 +779,7 @@ spec:
                       maximum: 2147483647
                     retryReplenish:
                       type: "string"
-                      description: "Credits each successful original request adds, at most 1. Default \"0.1\""
+                      description: "Credits each request adds when its output starts streaming or it completes, at most 1. Default \"0.1\""
                       maxLength: 16
                       pattern: "^(0|[1-9][0-9]{0,6})(\\.[0-9]{1,6})?$"
                     maxRequestBytes:
@@ -816,7 +816,7 @@ spec:
                   properties:
                     ejectAfter:
                       type: "integer"
-                      description: "Failed checks before an engine leaves placement. Default 3"
+                      description: "Consecutive failed request legs of one failure class that trigger its action: ejection, or a health or inference verification. Default 3"
                       minimum: 0
                       maximum: 2147483647
                     readmitEvery:
@@ -831,7 +831,7 @@ spec:
                       maximum: 2147483647
                     livenessMisses:
                       type: "integer"
-                      description: "Missed liveness checks before an engine leaves. Default 2"
+                      description: "Consecutive missed liveness checks that eject an engine. Default 2"
                       minimum: 0
                       maximum: 2147483647
                     engineRestartPolicy:
@@ -950,6 +950,20 @@ spec:
                       maximum: 100000
                       default: 2
                   default: {}
+                profiles:
+                  type: "object"
+                  description: "The fit errors that the profile stage accepts. An omitted field keeps the router's default"
+                  properties:
+                    maxDecodeFitMape:
+                      type: "string"
+                      description: "Maximum decode-fit mean absolute percentage error (MAPE), expressed as a fraction. Default \"0.05\""
+                      maxLength: 16
+                      pattern: "^(0|[1-9][0-9]{0,6})(\\.[0-9]{1,6})?$"
+                    maxDecodeCvMape:
+                      type: "string"
+                      description: "Maximum cross-validated decode-fit MAPE, expressed as a fraction. Default \"0.13\""
+                      maxLength: 16
+                      pattern: "^(0|[1-9][0-9]{0,6})(\\.[0-9]{1,6})?$"
                 calibration:
                   type: "object"
                   description: "The first-token calibration"
@@ -1375,9 +1389,14 @@ spec:
                           properties:
                             url:
                               type: "string"
-                              description: "https://HOST:PORT HAProxy binds with TLS, the origin clients use"
+                              description: "Clients use this URL to reach the TLS listener. The URL's hostname must match the certificate. HAProxy listens on the URL's host and port unless `bind` sets another address"
                               maxLength: 256
                               pattern: "^https://[^\\s/\\x00-\\x1f\\x7f-\\x9f]+/?$"
+                            bind:
+                              type: "string"
+                              description: "HOST:PORT HAProxy binds with TLS, such as 0.0.0.0:8443, when it differs from the host and port of url. url then only names the certificate's host and the origin clients use"
+                              maxLength: 262
+                              pattern: "^(\\[[0-9A-Fa-f:.]+\\]|[A-Za-z0-9.-]+):[0-9]{1,5}$"
                             certificate:
                               type: "string"
                               description: "The PEM file on the load balancer's host with the certificate, its chain and the private key. The SSH user must be able to read it"

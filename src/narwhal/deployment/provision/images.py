@@ -289,12 +289,20 @@ def check(
         raise ValueError(f"{host.id}: " + "; ".join(problems))
 
 
+# Role files that a host keeps only while it runs the role that receives them.
+STALE = (
+    "runs/deployment/.env.* runs/deployment/fleet.json runs/deployment/profiling-limits.json "
+    f"{ATTESTATION_KEY_PATH} config/engine-launch.*.json"
+)
+
+
 def copy_script(remote: str, files: Mapping[str, str]) -> str:
     """Shell script that unpacks the role files on a host and verifies their digests."""
     checks = "\n".join(
         f"place {shlex.quote(name)} {expected} {shlex.quote(target(name))}"
         for name, expected in sorted(files.items())
     )
+    kept = " ".join(target(name) for name in sorted(files))
     return f"""set -eu
 umask 077
 fail() {{ printf '{HOST_CAUSE}%s\\n' "$1" >&2; exit 4; }}
@@ -313,6 +321,9 @@ place() {{
   mv -f "$incoming/$1" "$3"
 }}
 {checks}
+for stale in {STALE}; do
+  case " {kept} " in *" $stale "*) ;; *) rm -f -- "$stale" ;; esac
+done
 """
 
 

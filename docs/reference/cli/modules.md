@@ -20,7 +20,7 @@ Eleven commands run as `python -m <module>` without an installed executable. An 
 
 ## `python -m narwhal.deployment.load_trial`
 
-Generate a synthetic token-length workload from the model that a router serves, or send an existing workload at a fixed request rate and report its attainment.
+Generate a synthetic workload for the model that a router serves, or send an existing workload at a fixed request rate and report its attainment.
 
 For the task, see [Running a capacity trial](../../measure/capacity-trial.md). For the files, see [Capacity trial files](../files/capacity-trial.md).
 
@@ -28,8 +28,9 @@ For the task, see [Running a capacity trial](../../measure/capacity-trial.md). F
 python -m narwhal.deployment.load_trial [-h] --base BASE [--unix-socket UNIX_SOCKET]
                                         [--state-socket STATE_SOCKET] [--state-base STATE_BASE]
                                         --out OUT [--api-key-env API_KEY_ENV]
-                                        [--router-token-env ROUTER_TOKEN_ENV] [--workload WORKLOAD]
-                                        [--expected-model EXPECTED_MODEL]
+                                        [--router-token-env ROUTER_TOKEN_ENV]
+                                        [--backend {llamacpp,sglang,trtllm,vllm}]
+                                        [--workload WORKLOAD] [--expected-model EXPECTED_MODEL]
                                         [--input-tokens INPUT_TOKENS]
                                         [--output-tokens OUTPUT_TOKENS] [--seed SEED]
                                         [--prefix-tokens PREFIX_TOKENS] [--families FAMILIES]
@@ -49,6 +50,7 @@ python -m narwhal.deployment.load_trial [-h] --base BASE [--unix-socket UNIX_SOC
 | `--out` | path | | Directory to create for the output files. It must not exist. Required. |
 | `--api-key-env` | string | | Name of the environment variable that contains the bearer token of the requests. |
 | `--router-token-env` | string | | Name of the environment variable that contains the control token for the requests to /narwhal/state. Applies to run. |
+| `--backend` | `llamacpp`, `sglang`, `trtllm` or `vllm` | `vllm` | Engine backend of the fleet. On a backend whose streams carry no token IDs, prepare draws prompts from a fixed token ID pool, and run counts each streamed choice as one output token. |
 | `--workload` | path | | Workload file from prepare. run requires it. |
 | `--expected-model` | string | | Served model name the workload must contain. Applies to run. |
 | `--input-tokens` | integer | `8192` | Prompt tokens of each request. Applies to prepare. |
@@ -300,7 +302,7 @@ Run one HTTP check of narwhal deploy run against a router or the witness, from t
 Wait for a URL to return HTTP 200.
 
 ```text
-python -m narwhal.deployment.host_http wait [-h] [--ca CA] url seconds
+python -m narwhal.deployment.host_http wait [-h] [--ca CA] [--connect CONNECT] url seconds
 ```
 
 | Option | Type | Default | Description |
@@ -308,6 +310,7 @@ python -m narwhal.deployment.host_http wait [-h] [--ca CA] url seconds
 | `url` | string | | URL to request. |
 | `seconds` | float | | Seconds to wait. |
 | `--ca` | string | | PEM file of certificates to trust for an https URL, beside the system's. |
+| `--connect` | string | | HOST:PORT to connect to for an https URL, verified against its host. |
 
 ### `python -m narwhal.deployment.host_http responses`
 

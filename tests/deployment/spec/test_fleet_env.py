@@ -177,7 +177,12 @@ STATE = (("10.0.0.5", "/srv/state"),)
         ({}, VolumePolicy(), "set exactly one of"),
         ({"hostPath": {"path": "/data"}}, VolumePolicy(), "allows only persistentVolumeClaim"),
         ({"hostPath": {"path": "/data/../etc"}}, VolumePolicy(ALL_SOURCES), "not a normalized"),
-        ({"hostPath": {"path": "/var/lib/kubelet/x"}}, VolumePolicy(ALL_SOURCES), "kubelet"),
+        (
+            {"hostPath": {"path": "/var/lib/kubelet/x"}},
+            VolumePolicy(ALL_SOURCES),
+            "lies in /var/lib/kubelet, a system",
+        ),
+        ({"hostPath": {"path": "/root/models"}}, VolumePolicy(ALL_SOURCES), "lies in /root, a"),
         ({"hostPath": {"path": "/data"}}, VolumePolicy(ALL_SOURCES), "hostPath is off"),
         ({"hostPath": {"path": "/datax"}}, VolumePolicy(ALL_SOURCES, ("/data",)), "outside"),
         (
@@ -227,6 +232,7 @@ STATE = (("10.0.0.5", "/srv/state"),)
         "source-not-allowed",
         "host-path-dot-segment",
         "host-path-system",
+        "host-path-root",
         "host-path-off",
         "host-path-outside",
         "nfs-server",

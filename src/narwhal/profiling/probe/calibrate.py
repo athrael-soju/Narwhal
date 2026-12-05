@@ -173,6 +173,12 @@ class _Lockstep:
         self.context_limits = context_limits
         self.urls = {spec.iid: spec.url for spec in cfg.engines}
         self.rows: dict[tuple[str, str, int, int], dict[str, Any]] = {}
+        self.seconds = {"role_switch": 0.0, "prefill": 0.0, "decode": 0.0}
+
+    def _lap(self, phase: str, began: float) -> float:
+        now = time.monotonic()
+        self.seconds[phase] += now - began
+        return now
 
     async def step(
         self, pairs: list[Pair], target: int, index: int, round_number: int | None
@@ -192,6 +198,7 @@ class _Lockstep:
             }
             self.rows[(src, dst, target, index)] = row
             attempts.append(_Attempt(src, dst, target, output_tokens, context_limit, row))
+        began = time.monotonic()
         if self.switcher.engine_held:
             async with self.key.client(timeout=self.cfg.health_timeout_s) as control:
                 for src, dst in pairs:
@@ -200,7 +207,9 @@ class _Lockstep:
                         (self.urls[src], self.launches.get(src)),
                         (self.urls[dst], self.launches.get(dst)),
                     )
+        began = self._lap("role_switch", began)
         prefilled = await _together([self._prefill(attempt) for attempt in attempts])
+        began = self._lap("prefill", began)
         await _together(
             [
                 self._decode(attempt)
@@ -208,6 +217,7 @@ class _Lockstep:
                 if ready
             ]
         )
+        self._lap("decode", began)
 
     async def _prefill(self, attempt: _Attempt) -> bool:
         began = time.monotonic()
@@ -450,6 +460,7 @@ async def calibrate(
     if base is not None:
         print(f"calibration base: {base}; reused groups: {len(reused)} of {len(groups)}")
     measured: dict[tuple[str, str, int, int], dict[str, Any]] = {}
+    seconds: dict[str, float] = {}
     client = EngineClient(**client_options(cfg), **key.engine_options())
     roles: dict[str, tuple[Role, Mapping[str, Any] | None]] = {}
     restore_error: str | None = None
@@ -527,6 +538,7 @@ async def calibrate(
                                     activity.advance()
                         first += len(rounds)
                 measured = lockstep.rows
+                seconds = {phase: round(value, 3) for phase, value in lockstep.seconds.items()}
     finally:
         try:
             if switcher.engine_held and roles:
@@ -602,6 +614,7 @@ async def calibrate(
         "schema_version": 1,
         "captured_at_unix": captured_at,
         "duration_s": duration_s,
+        "seconds": seconds,
         "calibration_base": None if base is None else str(base),
         "status": "complete" if complete else "incomplete",
         "model": cfg.model,
@@ -634,5 +647,8 @@ async def calibrate(
             f"left {len(unmeasured)} groups without {pairs_with} for a later run; pass this "
             "artifact as --calibration-base"
         )
-    print(f"duration {duration_s:.0f}s")
+    print(
+        f"duration {duration_s:.0f}s"
+        + "".join(f"; {phase} {value:.0f}s" for phase, value in seconds.items())
+    )
     return 0 if complete and restore_error is None else 1

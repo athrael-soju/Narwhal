@@ -134,3 +134,33 @@ def test_the_environment_file_of_a_supervised_container_holds_no_credential(star
     assert "NARWHAL_FLEET=runs/deployment/fleet.json\n" in environment
     assert ROUTER_TOKEN not in environment
     assert ENGINE_KEY not in environment
+
+
+def test_a_process_moved_off_a_host_leaves_no_credential_directory_there(tmp_path, monkeypatch):
+    owner = Host("router-b", "NARWHAL_HOST_2", None, ("router",))
+    former = Host("router-a", "NARWHAL_HOST_1", None, ())
+    monkeypatch.setattr(
+        supervised.Supervised,
+        "supervisor",
+        lambda self, ssh, host, stage, run_id: supervision.Containers(run_id, Docker()),
+    )
+    deployment = Deployment(tmp_path / "fleet.json")
+    deployment.hosts = lambda: [owner, former]  # type: ignore[attr-defined]
+    deployment.announce = lambda message: None  # type: ignore[attr-defined]
+    commands: list[tuple[str, str]] = []
+
+    def run(host, stage, operation, command):
+        commands.append((host.id, command))
+        return "/home/u"
+
+    container = f"narwhal-{RUN_ID}-router"
+    identity = supervision.DockerContainer(container, "d" * 64, "sha256:image", "t0", 0)
+    record = {"name": "router", "host": "router-a", **identity.record()}
+    context = SimpleNamespace(stage="router-start", run_id=RUN_ID, previous={"processes": [record]})
+
+    supervised.Supervised(deployment).stop_moved(  # type: ignore[arg-type]
+        context, SimpleNamespace(run=run), owner
+    )
+
+    directory = "/home/u/Narwhal-deploy/run/runs/deployment/credentials/router"
+    assert ("router-a", f"rm -rf -- {directory}") in commands

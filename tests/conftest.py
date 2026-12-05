@@ -11,6 +11,8 @@ from typing import Any
 
 import pytest
 from prometheus_client.parser import text_string_to_metric_families
+from pytest_subprocess.fake_process import FakeProcess
+from pytest_subprocess.process_dispatcher import ProcessDispatcher
 
 SLOW_TIMEOUT_S = 30
 SERIES = Path(__file__).parent / "data" / "metric_series.json"
@@ -23,6 +25,18 @@ def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
     for item in items:
         if item.get_closest_marker("slow") and not item.get_closest_marker("timeout"):
             item.add_marker(pytest.mark.timeout(SLOW_TIMEOUT_S))
+
+
+# pytest-subprocess numbers fake pids from 1, and SSH cleanup may signal a command's process
+# group. Large fake IDs reduce collisions with real groups; tests of signal results mock killpg.
+FAKE_PIDS = 1 << 30
+
+
+@pytest.fixture
+def fp(fp: FakeProcess) -> FakeProcess:
+    """Fake subprocesses with large process IDs."""
+    ProcessDispatcher._pid = max(ProcessDispatcher._pid, FAKE_PIDS)
+    return fp
 
 
 @pytest.fixture

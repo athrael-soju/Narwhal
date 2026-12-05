@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import logging
+import threading
 
 import pytest
 
@@ -82,3 +84,75 @@ def test_a_row_cannot_replace_the_schema_fields(tmp_path):
     with pytest.raises(ValueError, match="schema_version"):
         journal.write({"schema_version": 9})
     journal.close()
+
+
+class SlowFile:
+    """File whose writes wait until the test releases them, as a busy disk does."""
+
+    def __init__(self) -> None:
+        self.release = threading.Event()
+        self.lines: list[str] = []
+
+    def write(self, line: str) -> None:
+        """Wait for the release, then keep the line."""
+        self.release.wait()
+        self.lines.append(line)
+
+    def close(self) -> None:
+        """Close nothing."""
+
+
+def test_a_row_is_queued_while_the_file_cannot_take_it(tmp_path):
+    journal = RunJournal(tmp_path / "journal.jsonl", run="run-a")
+    journal.open()
+    journal._fh.close()
+    journal._fh = slow = SlowFile()
+
+    journal.write({"rid": "r1"})
+    journal.write({"rid": "r2"})
+    assert slow.lines == []
+
+    slow.release.set()
+    journal.flush()
+
+    assert [json.loads(line)["rid"] for line in slow.lines] == ["r1", "r2"]
+    journal.close()
+
+
+def test_a_failed_write_logs_once_and_the_journal_keeps_writing(tmp_path, caplog):
+    class FullFile(SlowFile):
+        def write(self, line: str) -> None:
+            raise OSError(28, "No space left on device")
+
+    journal = RunJournal(tmp_path / "journal.jsonl")
+    journal.open()
+    journal._fh.close()
+    journal._fh = FullFile()
+
+    with caplog.at_level(logging.WARNING):
+        for rid in ("r1", "r2"):
+            journal.write({"rid": rid})
+        journal.flush()
+
+    assert [r.getMessage() for r in caplog.records] == [
+        f"journal write to {tmp_path / 'journal.jsonl'} failed: [Errno 28] No space left on device"
+    ]
+    journal.close()
+
+
+def test_opening_an_open_journal_keeps_one_writer(tmp_path):
+    journal = RunJournal(tmp_path / "journal.jsonl", run="run-a")
+    journal.open()
+    journal.write({"rid": "r1"})
+    first = journal._writer
+    journal.open()
+    journal.write({"rid": "r2"})
+    second = journal._writer
+
+    journal.close()
+
+    assert [row.get("rid") for row in rows(tmp_path / "journal.jsonl")] == [None, "r1", None, "r2"]
+    assert first is not None
+    assert second is not None
+    assert not first.is_alive()
+    assert not second.is_alive()

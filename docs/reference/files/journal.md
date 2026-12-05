@@ -1,10 +1,11 @@
 ---
 description: Path of the router's request journal and every field of its metadata, request and event rows.
+type: reference
 ---
 
 # Request journal
 
-The router appends one JSON object per line to its request journal. A line is one of three rows, and one field tells them apart:
+The router appends one JSON object per line to its request journal. Each line is one of three row types, identified by one field:
 
 | Row | Identifying field | Written |
 | --- | --- | --- |
@@ -34,7 +35,7 @@ The row of a completed request has `"terminal": "completed"` and `"status": 200`
 | Kubernetes | `/narwhal-router/journal.jsonl` in each router pod, on the `router-state` volume. |
 | Local | `journal.jsonl` in the `run-<id>` directory of the [run directory](run-directory.md). |
 
-The router creates the parent directory, opens the file for appending and writes each row as it happens. It never rotates or truncates the file.
+The router creates the parent directory and opens the file for appending. It queues each row when its event occurs, and a background writer appends queued rows in order. `flush` waits until the writer has processed the rows queued before the call. Graceful shutdown drains the queue before closing the file. Abrupt termination can lose queued rows, and a file write error can prevent a row from reaching disk. The router never rotates or truncates the file.
 
 ## Metadata row
 
@@ -97,7 +98,7 @@ The router writes one request row when a client request ends, whatever its outco
 | `error_type` | string or null | Error type sent to the client. Null on a completed request. |
 | `error_code` | string or null | Error code sent to the client. |
 | `reason` | string or null | Reason label that the outcome metrics carry. `unclassified` when an outcome that counts reasons gave none. |
-| `terminal` | string | Outcome. See [Outcomes](#outcomes). |
+| `terminal` | string | Outcome. See [Terminal outcomes](#terminal-outcomes). |
 
 A request row also has these fields when they apply:
 
@@ -110,7 +111,7 @@ A request row also has these fields when they apply:
 | `readiness_reason` | string | The router was not ready. The value is the reason that `/ready` reports. |
 | `standby_refusal` | `true` | A router that retries refusals on its peer rejected the request before counting it as offered. |
 
-### Outcomes
+### Terminal outcomes
 
 | `terminal` | Meaning |
 | --- | --- |

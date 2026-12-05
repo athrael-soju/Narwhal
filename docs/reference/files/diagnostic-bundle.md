@@ -1,5 +1,6 @@
 ---
 description: Files and manifest fields of a narwhal.diagnostic-bundle, the sources it selects and what redaction removes.
+type: reference
 ---
 
 # Diagnostic bundle

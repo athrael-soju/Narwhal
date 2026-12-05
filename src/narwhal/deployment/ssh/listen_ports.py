@@ -45,6 +45,7 @@ from ..spec.topology import default_ports
 
 OPERATION = "check Docker, the fleet's ports and what its stages need"
 TLS_URL = "NARWHAL_LOAD_BALANCER_TLS_URL"
+TLS_BIND = "NARWHAL_LOAD_BALANCER_TLS_BIND"
 
 _ENGINE_PORTS = (
     ("ENGINE_PORT", "{role}'s HTTP server", "{role}"),
@@ -175,10 +176,19 @@ def wanted(env: Mapping[str, str], hosts: Sequence[Host]) -> dict[str, list[Port
                         binds=None if role == "witness" else url,
                     )
                 )
-            tls = _origin(env.get(TLS_URL, "")) if role == "load-balancer" else None
+            tls = None
+            if role == "load-balancer":
+                bound = env.get(TLS_BIND, "")
+                tls = _address(bound) if bound else _origin(env.get(TLS_URL, ""))
             if tls is not None:
                 ports.append(
-                    Port(tls[1], "the load balancer's TLS listener", role, tls[0], binds=TLS_URL)
+                    Port(
+                        tls[1],
+                        "the load balancer's TLS listener",
+                        role,
+                        tls[0],
+                        binds=TLS_BIND if env.get(TLS_BIND) else TLS_URL,
+                    )
                 )
             if role == "router":
                 ports.extend(_monitoring(env))

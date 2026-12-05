@@ -24,10 +24,12 @@ if __package__ in (None, ""):
 
 import yaml
 
+from narwhal.backends import names as backend_names
+from narwhal.deployment.launch_engine.backend import launcher
 from narwhal.deployment.launch_engine.plan import API_KEY_ENV
 from narwhal.deployment.provision import direct_engine_set
 from narwhal.deployment.spec.fleet_resource.identity import GENERATED_SECRETS
-from narwhal.deployment.spec.role_env import ENGINE_KEY_COPY
+from narwhal.deployment.spec.role_env import ATTESTATION_KEY_ENV, ENGINE_KEY_COPY
 from narwhal.runtime.control_token import ROUTER_TOKEN_ENV
 from tools.maintenance.fake_cluster import FABRIC_IMAGE
 
@@ -142,7 +144,15 @@ RELEASES: dict[str, Callable[[], dict]] = {
 }
 
 
-CREDENTIAL_VARIABLES = (ROUTER_TOKEN_ENV, API_KEY_ENV, ENGINE_KEY_COPY)
+CREDENTIAL_VARIABLES = frozenset(
+    {
+        ROUTER_TOKEN_ENV,
+        API_KEY_ENV,
+        ENGINE_KEY_COPY,
+        ATTESTATION_KEY_ENV,
+        *(launcher(name).api_key_env for name in backend_names() if name != "llamacpp"),
+    }
+)
 
 
 def _containers(document: object) -> list[dict]:
@@ -160,16 +170,36 @@ def _containers(document: object) -> list[dict]:
     return found
 
 
+def fleet_secrets(documents: list[object]) -> set[str]:
+    """Names of the Secrets that hold a fleet credential: generated or named by a fleet."""
+    names = {secret["name"] for secret in GENERATED_SECRETS}
+    for document in documents:
+        if isinstance(document, dict) and document.get("kind") == "NarwhalFleet":
+            spec = document.get("spec") or {}
+            for named in (
+                (spec.get("engines") or {}).get("apiKeySecret"),
+                spec.get("controlTokenSecret"),
+            ):
+                if isinstance(named, dict) and named.get("name"):
+                    names.add(named["name"])
+    return names
+
+
 def credential_variables(manifests: str) -> list[str]:
-    """Container variables of rendered manifests with the control token or the engine key."""
-    found = []
-    for document in yaml.safe_load_all(manifests):
+    """Container variables and Secret sources of rendered manifests with a fleet credential."""
+    documents = list(yaml.safe_load_all(manifests))
+    secrets = fleet_secrets(documents)
+    found: list[str] = []
+    for document in documents:
         for container in _containers(document):
+            found.extend(
+                f"{container.get('name')}: envFrom {source['secretRef']['name']}"
+                for source in container.get("envFrom") or []
+                if (source.get("secretRef") or {}).get("name") in secrets
+            )
             for item in container.get("env") or []:
                 reference = (item.get("valueFrom") or {}).get("secretKeyRef") or {}
-                if item.get("name") in CREDENTIAL_VARIABLES or reference.get("name") in {
-                    secret["name"] for secret in GENERATED_SECRETS
-                }:
+                if item.get("name") in CREDENTIAL_VARIABLES or reference.get("name") in secrets:
                     found.append(f"{container.get('name')}: {item.get('name')}")
     return found
 

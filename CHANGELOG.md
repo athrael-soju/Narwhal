@@ -4,6 +4,48 @@ All notable changes to Narwhal are documented in this file. Releases after 0.52.
 
 ## [Unreleased]
 
+### Added
+
+- `spec.ssh.loadBalancer.tls.bind` sets the address and port of the HAProxy TLS listener, such as `0.0.0.0:8443`, independently of `tls.url`. `tls.url` then gives only the certificate's hostname and the origin that clients use.
+- `narwhal-profile` prints the duration of each measurement phase and records it in the `seconds` field of each engine's evidence in `profiles.samples.json`.
+- `narwhal-calibrate` prints the time it spent switching engine roles, measuring prefill and measuring decode, and records it in the `seconds` field of the calibration file.
+- Documentation URLs from before the rewrite redirect to the current page, or to the nearest related page where a page has no direct successor.
+- `spec.profiles.maxDecodeFitMape` and `spec.profiles.maxDecodeCvMape` set the decode fit and cross-validation error limits of the `profile` stage. They correspond to `profiles.max_decode_fit_mape` and `profiles.max_decode_cv_mape` in the fleet file. `maxDecodeFitMape` must not exceed `spec.controller.reactive.movementMargin`, so a fit limit above the default 0.05 requires raising the margin as well.
+
+### Changed
+
+- The tested vLLM image is `vllm/vllm-openai:v0.34.0`. NIXL handshakes between v0.34.0 and v0.30.0 engines fail, so upgrade every engine of a fleet together. `ENGINE_ARGS` accepts `--no-enable-extensible-kv-cache`.
+- When `narwhal-profile` retries a rejected decode fit, it repeats only the decode sweep and the prefill-share measurement. It reuses the cold- and cached-prefill samples while the engine's process generation is unchanged.
+- `narwhal deploy transfer-measure`, `cache-groups` and `fabric` read the host inventory and the launch configuration from the run's recorded `discover` attempt and do not accept `--config` or `--hosts`. Remove both options from scripts that call these commands.
+
+### Fixed
+
+- A decode stream that ends without a token names the finish reason the engine sent, such as an SGLang abort and its message. The error said only that the stream ended before any token arrived.
+- `discover` rejects an engine image without `/bin/sh` or `cat`, which the credential loader requires. Such an image passed the checks and failed when the engine started.
+- The default prefill sweep of `narwhal-profile` starts at 1024 tokens, matching the list that `narwhal deploy init` writes. The 256- and 700-token points of the earlier default failed the prefill fit.
+- The decode probe's `insufficient complete-cohort intervals` error recommends `--limits` when no interval had every stream of a cohort decoding, as happens when a concurrency point exceeds the engine's `max_num_seqs`.
+- SSH cleanup continues when the process group cannot be signalled because it no longer exists or permission is denied.
+- `narwhal-profile --limits` reports the fleet engines missing from the limits file, the entries that are not fleet engines and the engines without a positive limit. A file with extra entries produced the error for a missing engine.
+- `narwhal deploy status` and `down` with `--target kubernetes` default to `narwhal-fleet.yaml` in the current directory when neither `--fleet` nor `--run` is given, as their help states. They failed with `--run: name the run directory that holds the run record`.
+- `narwhal deploy plan --target kubernetes` reports the stages after `access` as `runs: release changed` when `spec.release.version` differs from the release of the last pass. It reported every stage as held, although `run` reran them.
+- During a takeover, a completion request that arrives while the new primary verifies the identity of its engines waits for the check, for up to `engine.health_timeout_s`, instead of receiving HTTP 503 `not_ready` immediately. Through the endpoint picker, each takeover refused one request this way.
+- The validation error for a prohibited `spec.engines.modelVolume.hostPath` identifies the system directory that contains the path. `deploy/helm-chart.md` lists the prohibited directories.
+- `narwhal deploy shell`, `transfer-measure` and `fabric` resolve the hosts from the recorded run. With a run record and no `--hosts`, they failed on `config/hosts.local.json`, a relative path that only `discover` resolves.
+- The router writes its log and its request journal from background threads. A write that blocked on a busy disk or a full pipe stalled the event loop for over a second, and the saturation check refused the requests that arrived meanwhile with HTTP 429 `router saturated`. On a loaded workstation, this made `narwhal dev demo` fail intermittently.
+- `narwhal deploy init` and the `discover` stage reject SSH hosts that report the same GPU UUID, as containers that share one machine's GPUs do, when engines on both hosts would use that GPU. Each host was assigned an engine on it.
+- The router-pair note of `narwhal deploy plan` lists the hosts whose loss would leave fewer than two engines, matching the fleet file comment that `init` writes. It listed every host except the load balancer's as survivable.
+- The Kubernetes controller creates the Job that prunes a run's work tree with a create request. It used server-side apply, which its Role does not permit, so work trees stayed on the state volume.
+- After a decode leg misses its first-token deadline, the scheduler excludes that engine from new decode legs while one of its legs still awaits a first token and another decode engine is eligible. After a takeover, this limits placement on engines that are still decoding the former primary's streams.
+- `narwhal deploy run --trial` supports TensorRT-LLM fleets. The load client reads the fleet's backend from `--backend`, omits the request fields that TensorRT-LLM rejects, builds prompts from a fixed token ID pool and counts one output token for each streamed choice.
+- The router replenishes the shared retry pool once per request: when the first output starts streaming or when a buffered response completes. A new primary gets credits as long outputs begin, reducing early `shared_budget` failures after takeover.
+- A primary that shuts down and releases its lease does not reclaim it when a renewal in flight fails. The reclaim raised the lease epoch beyond the standby's handoff and blocked the takeover until the standby's cold start.
+- The `trial` stage on SSH hosts passes the deployment's router control token to the load client, which refused to run without it.
+- `narwhal-profile` measures engines on dedicated devices in separate processes. Reading every engine's token streams on one event loop delayed the reads under load, which shortened the measured decode intervals by up to 11% and failed decode fits.
+
+### Security
+
+- On SSH hosts, the `roles` stage removes the credential files, including `attestation.key`, of the roles a host no longer runs. Stopping a process that moved to another host removes its credential directory.
+
 ## [0.53.1] - 2026-12-04
 
 ### Changed

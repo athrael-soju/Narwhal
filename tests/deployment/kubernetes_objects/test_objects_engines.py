@@ -8,7 +8,7 @@ import pytest
 
 from narwhal.deployment.kubernetes import objects
 
-from .conftest import ENGINE_IMAGE, MODEL_VOLUME
+from .conftest import CREDENTIAL_VARIABLES, ENGINE_IMAGE, MODEL_VOLUME, secret_variables
 
 
 def by_kind(documents: list[dict]) -> dict[str, dict]:
@@ -149,3 +149,23 @@ def test_engines_refuses_values_prepared_for_another_fleet(fleet, engine_values,
 
     with pytest.raises(ValueError, match=cause):
         objects.engines(fleet, engine_values)
+
+
+def test_engine_pods_hold_no_credential_in_their_environment(fleet, engine_values):
+    spec = pod_spec(objects.engines(fleet, engine_values))
+
+    assert secret_variables(spec) == []
+
+
+def test_the_credential_check_finds_an_env_from_secret_and_a_credential_value():
+    spec = {
+        "containers": [
+            {
+                "envFrom": [{"secretRef": {"name": "keys"}}],
+                "env": [{"name": "VLLM_API_KEY", "value": "k"}, {"name": "A", "value": "b"}],
+            }
+        ]
+    }
+
+    assert secret_variables(spec) == ["envFrom keys", "VLLM_API_KEY"]
+    assert {"NARWHAL_SGLANG_API_KEY", "NARWHAL_TRTLLM_API_KEY"} <= CREDENTIAL_VARIABLES

@@ -215,11 +215,26 @@ def test_a_pair_sharing_the_router_host_says_what_to_move_to_a_third_host(paired
 
 def test_a_pair_with_its_balancer_and_witness_elsewhere_survives_either_router_host(paired_env):
     paired_env["NARWHAL_LOAD_BALANCER_SSH"] = "deploy@host-b"
+    paired_env["NARWHAL_NODE_3_SSH"] = "deploy@host-c"
 
     text = survival(paired_env)
 
-    assert "loss of node-1 (primary router) or node-3 (standby router)" in text
+    assert "loss of node-1 (primary router) or node-3 (standby router)." in text
+    assert "fewer than" not in text
     assert "Put" not in text
+
+
+def test_a_pair_names_the_hosts_whose_loss_leaves_too_few_engines(paired_env):
+    paired_env["NARWHAL_LOAD_BALANCER_SSH"] = "deploy@host-c"
+    paired_env["NARWHAL_STANDBY_ROUTER_SSH"] = "deploy@host-b"
+
+    text = survival(paired_env)
+
+    assert "keeps serving through the loss of no single host." in text
+    assert (
+        "The loss of node-1 (primary router) or node-2 (standby router) leaves fewer than 2 "
+        "engines. It stops when node-3 (load balancer, witness) is lost"
+    ) in text
 
 
 def test_placed_splits_each_hosts_engine_roles_from_its_other_roles(paired_env):
@@ -263,7 +278,28 @@ def test_a_router_pair_reads_the_tls_listener_of_its_load_balancer(paired_env):
     assert found.balancer_tls_url == "https://192.0.2.10:8443"
     assert found.balancer_tls_bind == "192.0.2.10:8443"
     assert found.balancer_tls_certificate == "/etc/narwhal/tls.pem"
+    assert found.balancer_tls_connect == ""
     assert pair(paired_env).balancer_tls_bind == ""
+
+
+@pytest.mark.parametrize(
+    ("bind", "connect"),
+    [
+        ("0.0.0.0:8443", "127.0.0.1:8443"),
+        ("[::]:8443", "[::1]:8443"),
+        ("10.0.0.5:9443", "10.0.0.5:9443"),
+    ],
+    ids=["wildcard", "ipv6-wildcard", "address"],
+)
+def test_a_tls_bind_address_sets_the_listener_and_the_ready_check_address(
+    paired_env, bind, connect
+):
+    tls = {**TLS, "NARWHAL_LOAD_BALANCER_TLS_URL": "https://lb.example:8443"}
+
+    found = pair({**paired_env, **tls, "NARWHAL_LOAD_BALANCER_TLS_BIND": bind})
+
+    assert (found.balancer_tls_url, found.balancer_tls_bind) == ("https://lb.example:8443", bind)
+    assert found.balancer_tls_connect == connect
 
 
 @pytest.mark.parametrize(
@@ -276,6 +312,9 @@ def test_a_router_pair_reads_the_tls_listener_of_its_load_balancer(paired_env):
         ({"NARWHAL_LOAD_BALANCER_TLS_URL": "https://192.0.2.10:8080"}, "another port"),
         ({"NARWHAL_LOAD_BALANCER_TLS_URL": "https://0.0.0.0:8443"}, "not the wildcard"),
         ({"NARWHAL_LOAD_BALANCER_TLS_CERTIFICATE": "/etc/a:b.pem"}, "without a colon"),
+        ({"NARWHAL_LOAD_BALANCER_TLS_BIND": "192.0.2.10:8080"}, "another port"),
+        ({"NARWHAL_LOAD_BALANCER_TLS_BIND": "0.0.0.0"}, "TLS_BIND to the HOST:PORT"),
+        ({"NARWHAL_LOAD_BALANCER_TLS_BIND": "https://0.0.0.0:8443"}, "TLS_BIND to the HOST:PORT"),
     ],
     ids=[
         "plain-scheme",
@@ -285,6 +324,9 @@ def test_a_router_pair_reads_the_tls_listener_of_its_load_balancer(paired_env):
         "same-port",
         "wildcard",
         "colon-path",
+        "bind-on-the-http-port",
+        "bind-without-port",
+        "bind-url",
     ],
 )
 def test_pair_refuses_a_tls_listener_setting_by_name(paired_env, settings, named):

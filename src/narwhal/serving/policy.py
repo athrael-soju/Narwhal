@@ -49,7 +49,7 @@ class ServingPolicy:
         if self.retry_base_s <= 0 or self.retry_cap_s < self.retry_base_s:
             raise ValueError("serving retry delays require 0 < retry_base_s <= retry_cap_s")
         if self.retry_replenish > 1:
-            raise ValueError("serving.retry_replenish must not exceed one credit per completion")
+            raise ValueError("serving.retry_replenish must not exceed one credit per request")
         if type(self.prefill_on_decode) is not bool:
             raise ValueError("serving.prefill_on_decode must be a boolean")
 

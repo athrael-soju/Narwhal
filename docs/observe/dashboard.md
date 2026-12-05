@@ -1,10 +1,11 @@
 ---
 description: The variables, markers, rows and panels of the Narwhal Orchestrator dashboard in Grafana and the question that each panel answers.
+type: guide
 ---
 
 # Reading the dashboard
 
-When latency rises, select the affected fleet and time range in Narwhal Orchestrator, compare the latency panels with the traffic, then inspect the engines that served it. [Investigate a latency rise](#investigate-a-latency-rise) walks through those steps, and the sections after it describe each row for lookup.
+When latency rises, select the affected fleet and time range in Narwhal Orchestrator, compare the latency panels with the traffic, then inspect the engines that served it. [Investigate a latency rise](#investigate-a-latency-rise) walks through those steps, and the sections after it describe each row.
 
 For the metrics behind the panels, see [Traffic metrics](../reference/telemetry/traffic-metrics.md), [Role control metrics](../reference/telemetry/control-metrics.md), [Engine and runtime metrics](../reference/telemetry/engine-metrics.md) and [Deployment and process metrics](../reference/telemetry/process-metrics.md).
 
@@ -18,7 +19,7 @@ For the metrics behind the panels, see [Traffic metrics](../reference/telemetry/
 
 | Variable | Selects |
 | --- | --- |
-| **Data source** | The Prometheus that the panels query. |
+| **Data source** | The Prometheus data source that the panels query. |
 | **Fleet** | One value of the `fleet` label. Every query matches it. |
 | **Router** | The routers whose series the panels read, all by default. |
 | **Engine detail** | The engines in the **Engines** row, all by default. |
@@ -29,9 +30,9 @@ The dashboard opens on the last 15 minutes and refreshes every 5 seconds. The ta
 
 ### Know which router a panel reads
 
-A router pair exports two sets of series. The panels that show router state, such as the pools, admission, the queues and the retry credits, read the active router: the selected router whose last scrape succeeded and that reports ready. When there is none, they read the scraped router with the highest lease epoch.
+A router pair exports two sets of series. The panels that show router state, such as the pools, admission, the queues and the retry credits, read the active router: the selected router whose last scrape succeeded and that reports ready. When no router qualifies, they read the scraped router with the highest lease epoch.
 
-A router restart starts new histograms, so the latency quantiles restart with it.
+A router restart resets its latency histograms, so the quantiles start again from the restart.
 
 ### Read the markers
 
@@ -113,15 +114,15 @@ For the limit and the queue, see [Admission and retries](../concepts/admission.m
 
 ## Read the Deployment row
 
-The row reads the deployment status that the routers export, from the router with the newest status.
+The deployment row uses status from whichever router reported most recently.
 
-- **Stages not passed**: The number of stage instances of the last deployment run that did not pass. The panel shows N/A while no router exports a status.
-- **Stage table**: Each of those stage instances with its state.
-- **Deployment age**: The time since the last run that passed every stage, since the last passed preflight and since the profiles and the calibration were measured. A run that reused profiles or a calibration keeps the time of the run that measured them.
-- **Reused evidence**: Each stage instance whose evidence the last run copied from an earlier run, with the ID of that run.
-- **Fabric edges**: The measured bandwidth of each directed edge against the budget that the KV handoffs of its sources need.
-- **Engine attestation**: The attested binding digest of each engine. A changed digest means that the engine was attested again.
-- **Supervisor restarts**: The restarts of each router and sidecar by Docker's restart policy and, on Kubernetes, the kubelet's restarts of each engine pod container.
+- **Stages not passed**: Counts the stage instances in the latest run that did not pass. It shows N/A until a router reports deployment status.
+- **Stage table**: Lists each stage that did not pass and its state. If all stages passed, the table says `No stage reported as not passed`.
+- **Deployment age**: Shows elapsed time since the last full deployment, the last successful preflight, and the measurements used for the current profiles and calibration. A run that reuses profiles or calibration keeps their original measurement times.
+- **Reused evidence**: Lists stage instances copied from an earlier run and identifies that run. It says `No reused evidence` when the latest run copied none.
+- **Fabric edges**: Compares measured bandwidth on each directed edge with the handoff budget for its source engines. The panel covers edges between hosts; a fleet on one host has no measured edge.
+- **Engine attestation**: Shows each engine's attested binding digest. A new digest means the router recorded a different engine binding.
+- **Supervisor restarts**: Counts router and sidecar restarts under Docker's restart policy, plus engine container restarts reported by Kubernetes.
 
 For a stage that did not pass, see [Deployment stages](../troubleshooting/deploy.md).
 

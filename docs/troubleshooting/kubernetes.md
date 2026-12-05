@@ -1,5 +1,6 @@
 ---
 description: A NarwhalFleet that does not reach Ready, by the condition, reason and message that the controller reports.
+type: troubleshooting
 ---
 
 # Kubernetes fleets
@@ -76,7 +77,7 @@ The controller creates nothing and waits for an edit. `run` prints `the fleet is
 | `RouterStorageImmutable` | The `spec.routers` storage field that changed | Put the earlier `spec.routers` block back, or delete the StatefulSet `router`. |
 | `SecretNotOwned` | `the Secret <name> exists and the fleet does not own it` or `the Secret <name> is not Opaque or holds no key <key>` | Delete the Secret so that the controller generates it, or set your own Secret in the spec field shown in the message. |
 
-An `InputRefused` message that reads `engines.resources.runtimeClassName: the cluster admin allows only <names> in runtimeClassNames` means that the chart value `runtimeClassNames` does not list the fleet's RuntimeClass. See [Helm chart values](../reference/configuration/helm-values.md).
+If `InputRefused` reports `engines.resources.runtimeClassName: the cluster admin allows only <names> in runtimeClassNames`, add the fleet's RuntimeClass to the chart value `runtimeClassNames`. See [Helm chart values](../reference/configuration/helm-values.md).
 
 `run` exits with status 2 for `InputRefused`, `NameRefused` and `RouterStorageImmutable`.
 
@@ -92,7 +93,7 @@ When the message contains `engines stopped for discovery; the fleet is not servi
 
 ## A gate Job fails
 
-The failure of the stage reads `<node>: Job <name> exited <status>: <cause>; inspect <log>`. A gate Job runs one check of a stage on the cluster.
+The stage failure message has the form `<node>: Job <name> exited <status>: <cause>; inspect <log>`. A gate Job runs one check of a stage on the cluster.
 
 | Cause | Action |
 | --- | --- |

@@ -134,6 +134,7 @@ def _failed_leg(state: RequestLifecycle, inst: Instance, exc: Exception, *, deco
     )
     if decode and first_output_timeout(exc):
         router.controller.safety.note_risk_event("first_token_timeout")
+        router.monitor.missed_first_token(inst.iid)
         return
     if reason is not None and reason != "local_pool":
         router.scheduler.quarantine(inst.iid, router.cfg.failure_quarantine_s)
@@ -727,6 +728,7 @@ async def run_decode(
                 async for batch in attempt:
                     if streaming:
                         state.output_started = True
+                        state.credit_retry_budget()
                         state.request.cache_identities = {}
                         yield batch
                     else:

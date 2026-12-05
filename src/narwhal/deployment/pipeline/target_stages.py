@@ -39,9 +39,14 @@ def capable(env: Mapping[str, str], capability: str) -> bool | None:
     return None
 
 
-def profile_fleet(source: Path, work: str) -> dict[str, Any]:
-    """Fleet file of the profile stage, with its profiles in the work directory."""
+def profile_fleet(source: Path, work: str, env: Mapping[str, str]) -> dict[str, Any]:
+    """Fleet file of the profile stage, with the fleet's fit limits and the work directory."""
     fleet = _json(source)
+    settings = router_settings.read(env)
+    margin = settings.get("controller", {}).get("reactive", {}).get("movement_margin")
+    router_settings.merge(fleet, {"profiles": settings.get("profiles", {})})
+    if margin is not None:
+        router_settings.merge(fleet, {"controller": {"reactive": {"movement_margin": margin}}})
     fleet["profiles"]["path"] = f"{work}/profiles.json"
     return fleet
 

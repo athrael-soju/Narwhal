@@ -1,5 +1,6 @@
 ---
 description: Fields of the narwhal.capacity-trial file and of the workload, request, summary and result files of a capacity trial.
+type: reference
 ---
 
 # Capacity trial files
@@ -48,36 +49,36 @@ The stage rejects a trial before it sends any request in these cases:
 
 ## Example of one request rate
 
-The values are those of a test fixture. A trial file with these fields offers two rates:
+The values come from a trial that passed on a fleet of eight TensorRT-LLM engines with a router pair. Its trial file offers two rates:
 
 ```json
 {
   "schema": "narwhal.capacity-trial",
   "schema_version": 1,
-  "input_tokens": 512,
+  "input_tokens": 1024,
   "output_tokens": 64,
-  "seed": 0,
-  "requests": 100,
-  "rates_rps": [0.5, 1.0],
+  "seed": 1729,
+  "requests": 200,
+  "rates_rps": [2, 4],
   "ttft_s": 2.0,
-  "tpot_s": 0.1,
-  "attainment": 0.9
+  "tpot_s": 0.05,
+  "attainment": 0.95
 }
 ```
 
-For the rate `0.5`, the stage:
+For the rate `2`, the stage:
 
-1. Runs `load_trial run` with the rate and the limits of the trial file, and keeps its log in `rate-0.5.log`. Besides the options for the router, the timeout, the workload and the expected model, the command line has:
+1. Runs `load_trial run` with the rate and the limits of the trial file, and keeps its log in `rate-2.log`. Besides the options for the router, the timeout, the workload and the expected model, the command line has:
 
     ```text
-    --rate 0.5 --requests 100 --ttft 2 --tpot 0.1 --attainment 0.9 --max-inflight 64 --max-lag 0.05 --out <attempt directory>/rate-0.5
+    --rate 2 --requests 200 --ttft 2 --tpot 0.05 --attainment 0.95 --max-inflight 64 --max-lag 0.05 --out <attempt directory>/rate-2
     ```
 
-2. Reads `rate-0.5/summary.json`, written by the client. Its inputs come back as `offered` 100, `offered_rate_rps` 0.5, `offer_window_s` 200 and `required_attainment` 0.9. The measured fields, such as `attainment`, depend on the run.
-3. Adds `journal-rows.json`, `samples.json` and `reconcile.json` to `rate-0.5/`.
-4. Records the rate as a row of `rates` in `trial-result.json`: `rate_rps` 0.5, the summary fields, `passed`, `control` and `reconciled`.
+2. Reads the client's `rate-2/summary.json`. It records 200 offered requests at 2 requests/s over a 100-second window, with a required attainment of 0.95. All 200 requests met the limits, so the measured attainment is 1.
+3. Adds `journal-rows.json`, `samples.json` and `reconcile.json` to `rate-2/`.
+4. Records the rate as a row of `rates` in `trial-result.json`: `rate_rps` 2, the summary fields, `passed`, `control` and `reconciled`.
 
-The stage then runs the rate `1.0` in `rate-1/`, unless the rate `0.5` failed.
+The stage then runs the rate `4` in `rate-4/`, unless the rate `2` failed.
 
 ## Files of the `trial` stage
 
@@ -162,7 +163,7 @@ Both commands write `manifest.json` first.
 
 ### `workload.json`
 
-`prepare` asks the router for its one served model, requests a 32-token completion of a fixed seed prompt and builds a token pool from the prompt token IDs of the reply, or from its output token IDs when the reply has no prompt token IDs. It writes the reply to `seed-response.json` and the workload to `workload.json`. `run` copies the workload to its own `--out`.
+`prepare` asks the router for its one served model and requests a 32-token completion of a fixed seed prompt. On a `--backend` whose streams carry token IDs (`vllm`, `sglang`), it builds a token pool from the prompt token IDs of the reply, or from its output token IDs when the reply has no prompt token IDs. On `trtllm`, which streams none, the pool is token IDs 1000 to 1999, and the reply must report 32 completion tokens in its usage. The load client refuses `llamacpp`, whose stream chunks may carry more than one token. It writes the reply to `seed-response.json` and the workload to `workload.json`. `run` copies the workload to its own `--out`.
 
 | Field | Type | Meaning |
 | --- | --- | --- |
@@ -173,12 +174,13 @@ Both commands write `manifest.json` first.
 | `output_tokens` | integer | Output tokens of each request. |
 | `seed` | integer | Seed of the prompts. |
 | `token_pool` | list of integers | Token IDs that the prompts draw from. A shared-prefix workload needs at least 16 distinct IDs. |
+| `token_pool_source` | string | `seed` for a pool from the seed reply, or `fixed` for token IDs 1000 to 1999. |
 | `seed_prompt` | string | Prompt of the seed completion. |
 | `recipe` | string | How each prompt is drawn from the pool. |
 | `prefix_tokens` | integer | Shared-prefix workload only: tokens of the prefix, at least 1 and below `input_tokens`. |
 | `families` | integer | Shared-prefix workload only: number of distinct prefixes. With `0`, every prompt has its own prefix. |
 
-Each request is a streamed `/v1/completions` call whose prompt is a list of `input_tokens` token IDs, with `max_tokens` and `min_tokens` set to `output_tokens`, `ignore_eos` true, `add_special_tokens` false, `return_token_ids` true, usage in the stream and temperature 0. A `synthetic-token-length` prompt draws each token with `random.Random(seed + sequence).choice(token_pool)`. A `shared-prefix-token-ids` prompt is a prefix of `prefix_tokens` tokens and a suffix, each drawn from the pool with the seeds in `recipe`.
+Each request is a streamed `/v1/completions` call whose prompt is a list of `input_tokens` token IDs, with `max_tokens` and `min_tokens` set to `output_tokens`, `ignore_eos` true, `add_special_tokens` false, usage in the stream and temperature 0. On a backend that streams token IDs, the request also sets `return_token_ids` true and `stream_interval` 1, and `run` counts the token IDs of each event. On `trtllm`, `run` counts each event that carries a choice as one output token. Either count must equal `completion_tokens` in the usage. A `synthetic-token-length` prompt draws each token with `random.Random(seed + sequence).choice(token_pool)`. A `shared-prefix-token-ids` prompt is a prefix of `prefix_tokens` tokens and a suffix, each drawn from the pool with the seeds in `recipe`.
 
 ### Files of `run`
 

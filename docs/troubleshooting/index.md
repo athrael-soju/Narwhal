@@ -1,5 +1,6 @@
 ---
 description: The symptoms that a fleet reports, the troubleshooting page for each, and the pages by the part of a fleet that fails.
+type: troubleshooting
 hide:
   - toc
 ---

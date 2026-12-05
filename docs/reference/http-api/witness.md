@@ -1,5 +1,6 @@
 ---
 description: The lease, health and metrics routes of narwhal-witness, with the signed headers, request fields, response fields and status codes.
+type: reference
 ---
 
 # Witness routes

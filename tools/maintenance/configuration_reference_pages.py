@@ -88,6 +88,7 @@ PATTERNS: dict[str, str] = {
     patterns.DESTINATION: "SSH destination",
     patterns.ORIGIN: "`http://HOST:PORT`",
     patterns.TLS_ORIGIN: "`https://HOST:PORT`",
+    patterns.BIND_ADDRESS: "`HOST:PORT`",
     r"^[-._A-Za-z0-9]+$": "Secret key name",
     r"^[0-9a-f]{32}$": "32 lower-case hex digits",
     r"^[0-9a-f]{40}$": "40 lower-case hex digits",
@@ -192,6 +193,8 @@ SETTING_VALUES: dict[str, str] = {
     "recovery.health.min_samples": "1 or greater",
     "recovery.health.probation_windows": "1 or greater",
     "recovery.health.evict_windows": "At least `probation_windows`",
+    "profiles.max_decode_fit_mape": "Greater than 0, at most `controller.reactive.movement_margin`",
+    "profiles.max_decode_cv_mape": "Greater than 0",
     "recovery.health.recovery_windows": "1 or greater",
     "recovery.health.probation_penalty_s": "0 or greater",
     "recovery.health.relative_band": "0 or greater",
@@ -309,11 +312,11 @@ FILE_KEYS: dict[str, Key] = {
     "profiles.path": Key("Path", "Profile store of the fleet."),
     "profiles.max_decode_fit_mape": Key(
         "Greater than 0, at most `controller.reactive.movement_margin`",
-        "Largest mean absolute percentage error of a decode fit that a profile may have.",
+        "Maximum mean absolute percentage error permitted for a decode fit.",
     ),
     "profiles.max_decode_cv_mape": Key(
         "Greater than 0",
-        "Largest cross-validated mean absolute percentage error of a decode fit.",
+        "Maximum cross-validated mean absolute percentage error permitted for a decode fit.",
     ),
     "hardware.accelerator": Key("Text, not empty", "Accelerator product of each engine. Required."),
     "hardware.accelerators_per_engine": Key(
@@ -857,8 +860,9 @@ PAGES: tuple[Page, ...] = (
             Section(
                 "Recovery",
                 "settings:recovery",
-                before="These settings act on an engine that fails: failed request legs and "
-                "missed liveness sweeps eject it, and readmission checks bring it back. See "
+                before="These settings act on an engine that fails. Depending on their failure "
+                "class, failed request legs eject the engine or start a verification. Missed "
+                "liveness sweeps eject it, and readmission checks bring it back. See "
                 "[Failure classes](../../concepts/engine-health.md#failure-classes), "
                 "[Liveness sweep](../../concepts/engine-health.md#liveness-sweep) and "
                 "[Readmission](../../concepts/engine-health.md#readmission).",
@@ -880,7 +884,8 @@ PAGES: tuple[Page, ...] = (
     Page(
         "reference/configuration/measurement.md",
         "Profiling, calibration and fabric",
-        "Every field of spec.profiling, spec.calibration, spec.fabric and spec.firstTokenMarginS.",
+        "Every field of spec.profiling, spec.profiles, spec.calibration, spec.fabric and "
+        "spec.firstTokenMarginS.",
         "These sections set the workloads of the `profile`, `calibrate` and fabric stages, and "
         "the margin of the first-token deadline. For the tasks, see "
         "[Profiling engines](../../measure/profiling.md), "
@@ -893,6 +898,13 @@ PAGES: tuple[Page, ...] = (
                 after="The lengths and concurrency levels are the points at which the "
                 "`profile` stage measures each engine, so they set the range of load that the "
                 "saved profile is fitted on.",
+            ),
+            Section(
+                "`spec.profiles`",
+                "settings:profiles",
+                after="The `profile` stage rejects an engine's profile whose decode fit error "
+                "exceeds either limit. Raising `maxDecodeFitMape` above "
+                "`spec.controller.reactive.movementMargin` requires raising that margin too.",
             ),
             Section(
                 "`spec.calibration`",

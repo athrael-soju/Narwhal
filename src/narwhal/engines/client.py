@@ -31,7 +31,14 @@ from ..types import (
 from .connector import HandoffPhase, HandoffStepError, KvHandoff, PrefillResult
 from .dialect import EngineDialect
 from .handoff import HandoffLegs, prefill_leg
-from .stream import SseEvent, sse_batches, sse_error, sse_events, sse_token_bearing
+from .stream import (
+    SseEvent,
+    sse_batches,
+    sse_error,
+    sse_events,
+    sse_finish_reason,
+    sse_token_bearing,
+)
 from .trust import EngineTrust, ProcessRead, Trace, check_process, endpoint, on_connect
 from .wire import Dial, Vouch, WireClient, WireResponse, dial_tcp
 
@@ -767,6 +774,7 @@ class EngineClient:
                 raise EngineError("decode", url, r.status_code, detail)
             batches = await stack.enter_async_context(aclosing(sse_batches(r.aiter_bytes())))
             metadata = 0
+            ended: str | None = None
             while True:
                 try:
                     if first and (deadline is not None or waiting):
@@ -805,7 +813,10 @@ class EngineClient:
                         if first:
                             if relayed:
                                 yield relayed
-                            raise EngineError("decode", url, 502, STREAM_EMPTY_DETAIL)
+                            detail = STREAM_EMPTY_DETAIL
+                            if ended:
+                                detail += f"; finish_reason {ended}"
+                            raise EngineError("decode", url, 502, detail)
                         relayed.append(event)
                         if trailer:
                             relayed.extend(batch[batch.index(event) + 1 :])
@@ -819,6 +830,7 @@ class EngineClient:
                             first = False
                         else:
                             metadata += 1
+                            ended = sse_finish_reason(event) or ended
                     relayed.append(event)
                 yield relayed
 

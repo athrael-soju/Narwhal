@@ -4,25 +4,30 @@ from __future__ import annotations
 
 import io
 import json
+import subprocess
 import tarfile
 
 import pytest
 
+from narwhal.deployment.provision import images
 from narwhal.deployment.provision.images import (
     archive,
     check,
     copy,
+    copy_script,
     found_images,
     recorded,
     remote_dir,
     role_files,
     target,
     wanted,
+    write_roles,
 )
 from narwhal.deployment.spec import release_manifest
 from narwhal.deployment.spec.hosts import Host
 from narwhal.deployment.spec.release_manifest import Image, Manifest, Platform
 from narwhal.deployment.spec.role_env import attestation_key
+from narwhal.files import digest as file_digest
 
 ROUTER = Host("node-1", "SSH_A", None, ("engine-1", "router", "load-balancer"))
 ENGINE = Host("node-2", "SSH_B", None, ("engine-2",))
@@ -68,6 +73,35 @@ def test_role_files_give_engine_hosts_helpers_and_router_hosts_the_fleet():
         "attestation.key",
     }
     assert "attestation.key" not in role_files(WITNESS, [])
+
+
+@pytest.mark.parametrize("own", ["", "c" * 64], ids=["derived", "own"])
+def test_write_roles_gives_the_attestation_key_to_engine_and_router_hosts_only(
+    tmp_path, monkeypatch, own
+):
+    for name in ("check_hardware", "expose_colocated_gpus", "select_intra_host_transport"):
+        monkeypatch.setattr(images, name, lambda *args: None)
+    monkeypatch.setattr(images, "select_values", lambda *args: {})
+    monkeypatch.setattr(images, "load_launches", lambda *args: {})
+    monkeypatch.setattr(images, "profiling_limits", lambda *args: {})
+    monkeypatch.setattr(images, "helpers", lambda *args: [])
+    fleet = tmp_path / "fleet.json"
+    fleet.write_text("{}")
+    token = "ab" * 32
+    env = {
+        "NARWHAL_FLEET": str(fleet),
+        "NARWHAL_ROUTER_TOKEN": token,
+        "NARWHAL_ATTESTATION_KEY": own,
+    }
+
+    write_roles([ROUTER, ENGINE, WITNESS], env, tmp_path / "roles", "r")
+
+    key = own or attestation_key(token)
+    for host in (ROUTER, ENGINE):
+        assert (tmp_path / "roles" / host.id / "attestation.key").read_text() == key + "\n"
+    assert not (tmp_path / "roles" / WITNESS.id / "attestation.key").exists()
+    written = [path.read_text() for path in (tmp_path / "roles").rglob("*") if path.is_file()]
+    assert sum(key in text for text in written) == 2
 
 
 def test_the_attestation_key_derives_from_the_control_token_without_revealing_it():
@@ -164,6 +198,28 @@ def test_copy_sends_the_role_files_as_a_tar_of_private_files(tmp_path, shell):
             (name, 0o600, 0) for name in role_files(ENGINE, ["probe.py"])
         }
     assert payload == archive(tmp_path, role_files(ENGINE, ["probe.py"]))
+
+
+def test_copy_removes_the_role_files_of_the_roles_a_host_lost(tmp_path):
+    host = tmp_path / "host"
+    former = ["runs/deployment/.env.router", "runs/deployment/fleet.json"]
+    former += ["runs/deployment/profiling-limits.json", "runs/deployment/attestation.key"]
+    former += ["config/engine-launch.engine-1.json"]
+    for path in [*former, "runs/deployment/credentials/router/K"]:
+        (host / path).parent.mkdir(parents=True, exist_ok=True)
+        (host / path).write_text("old")
+    names = role_files(WITNESS, [])
+    for name in names:
+        (tmp_path / name).write_text(name)
+    files = {name: file_digest(tmp_path / name) for name in names}
+
+    subprocess.run(
+        ["sh", "-c", copy_script(str(host), files)], input=archive(tmp_path, names), check=True
+    )
+
+    assert [path for path in former if (host / path).exists()] == []
+    assert (host / "runs/deployment/.env.witness").read_text() == ".env.witness"
+    assert (host / "runs/deployment/credentials/router/K").exists()
 
 
 def test_recorded_returns_the_image_id_the_images_stage_found(tmp_path):
