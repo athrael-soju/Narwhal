@@ -9,6 +9,10 @@ All notable changes to Narwhal are documented in this file. Releases after 0.52.
 - Each page URL of the documentation before its rewrite redirects to the page that replaces it.
 - `spec.profiles.maxDecodeFitMape` and `spec.profiles.maxDecodeCvMape` set the decode fit errors that the `profile` stage accepts, the fleet file's `profiles.max_decode_fit_mape` and `profiles.max_decode_cv_mape`. A fit limit above the default 0.05 also needs `spec.controller.reactive.movementMargin` raised to it.
 
+### Changed
+
+- `narwhal deploy transfer-measure`, `cache-groups` and `fabric` read the host inventory and the launch config of the run's `discover` attempt, and no longer accept `--config` or `--hosts`. Remove both options from scripts that call these commands.
+
 ### Fixed
 
 - `narwhal-profile` sweeps prefill from 1024 tokens by default, as `narwhal deploy init` writes. Below about 1000 tokens a prefill can take half the time of the lengths above it, and the 256- and 700-token points failed the prefill fit with a worst-point error above 50%.

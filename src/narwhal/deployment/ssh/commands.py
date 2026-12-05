@@ -223,7 +223,6 @@ def discover_command(args: argparse.Namespace, env: dict[str, str]) -> int:
 
 def cache_groups_command(args: argparse.Namespace, env: dict[str, str]) -> int:
     """Group the engines by cache layout and transfer record and print each group."""
-    launch_config = Path(env["NARWHAL_LAUNCH_CONFIG"])
     evidence: dict[str, dict[str, Path]] = {}
     for option, pairs in (
         ("--cache-layout", args.cache_layout),
@@ -233,6 +232,10 @@ def cache_groups_command(args: argparse.Namespace, env: dict[str, str]) -> int:
         if len(set(roles)) != len(roles):
             raise ValueError(f"Give one {option} for each role")
         evidence[option] = dict(pairs)
+    deployment = stage_run.Deployment(args.run.resolve(), env)
+    launch_config = Path(
+        deployment.stage_env(deployment.recorded("discover"))["NARWHAL_LAUNCH_CONFIG"]
+    )
     results.add_artifact("cache_groups", args.out / cache_groups.EVIDENCE)
     document = cache_groups.derive(
         launch_config,

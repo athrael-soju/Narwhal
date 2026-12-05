@@ -16,7 +16,7 @@ from ..ssh.commands import STAGE_COMMANDS, unsigned_note
 from .command_rows import invalid
 
 ATTACH_ACTIONS = ("status", "down")
-DERIVED_ACTIONS = ("transfer-measure", "fabric", "shell", "tunnel")
+DERIVED_ACTIONS = ("shell", "tunnel")
 
 
 def followed_namespace(run: Path) -> str | None:
@@ -100,7 +100,7 @@ def environment(args: argparse.Namespace, environ: Mapping[str, str]) -> dict[st
             ],
         )
         return None
-    if args.action not in (*STAGE_COMMANDS, "init"):
+    if args.action not in (*STAGE_COMMANDS, "init") and hasattr(args, "config"):
         env.update(fleet_spec.generated(args.config))
         derived = args.config / "deployment.env"
         if args.action in DERIVED_ACTIONS and derived.is_file():

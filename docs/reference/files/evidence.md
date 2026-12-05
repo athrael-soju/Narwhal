@@ -301,4 +301,4 @@ The link fingerprint is the SHA-256 of the link record in canonical JSON.
 
 The [deployment status](run-record.md#deployment-status) reads its `fabric` rows from this file.
 
-`narwhal deploy fabric` writes the same budget and edge files under `fabric-budget/<group>/` and `fabric-edge/<edge>/` of its output directory, and a summary `fabric.json` with schema `narwhal.fabric-qualification`, version 1: the digests of the workload and test inputs in `inputs`, the `roles` and `required_gbps` of each group in `budgets`, and the sample entries in `edges`. See [Qualifying the transfer fabric](../../deploy/fabric.md).
+`narwhal deploy fabric` writes the same budget and edge files under `fabric-budget/<representative>/`, named after the representative role of each cache group, and `fabric-edge/<edge>/` of its output directory, and a summary `fabric.json` with schema `narwhal.fabric-qualification`, version 1: the digests of the workload and test inputs in `inputs`, the `roles` and `required_gbps` of each group in `budgets`, and the sample entries in `edges`. See [Qualifying the transfer fabric](../../deploy/fabric.md).

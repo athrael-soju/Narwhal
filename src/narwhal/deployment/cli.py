@@ -97,6 +97,7 @@ DESCRIPTIONS = {
 }
 FILE_ACTIONS = tuple(name for name in DESCRIPTIONS if name not in ("init", "cache-groups"))
 STAGE_ACTIONS = ("plan", "run", "status", "down")
+RECORDED_ACTIONS = ("transfer-measure", "fabric", "cache-groups")
 LOCAL_RUN = local_target.DEFAULT_RUN
 LOCAL_FLEET = local_target.FLEET_FILE
 
@@ -192,7 +193,7 @@ def add_commands(commands: Any) -> None:
                 help="namespace of the fleet to follow. Applies with --target kubernetes "
                 "(default: the namespace that the run directory follows)",
             )
-        if name not in ("plan", "run", "status", "down"):
+        if name not in ("plan", "run", "status", "down", *RECORDED_ACTIONS):
             action.add_argument(
                 "--config",
                 type=Path,
@@ -315,7 +316,7 @@ def add_commands(commands: Any) -> None:
                     f"The UID sets spec.reuseFrom of the {fleet_resource.KIND}",
                 )
             continue
-        if name not in ("discover", "cache-groups"):
+        if name not in ("discover", *RECORDED_ACTIONS):
             action.add_argument(
                 "--hosts",
                 type=Path,
@@ -766,11 +767,7 @@ def _dispatch(args: argparse.Namespace, environ: Mapping[str, str]) -> int:
         "shell": shell_command,
         "tunnel": tunnel_command,
     }
-    if getattr(args, "run", None) is not None and args.action in (
-        "transfer-measure",
-        "fabric",
-        "shell",
-    ):
+    if args.action in RECORDED_ACTIONS or (args.action == "shell" and args.run is not None):
         # These read the hosts from the run record, and the inventory of discover lies there.
         return actions[args.action](args, [], env)
     hosts = fleet_hosts(args, env)

@@ -265,16 +265,13 @@ narwhal deploy access [-h] [--format {text,json}] [--fleet FILE] [--config DIR] 
 Measure the KV handoffs of every engine whose backend sizes its fabric budget from them.
 
 ```text
-narwhal deploy transfer-measure [-h] [--format {text,json}] [--fleet FILE] [--config DIR]
-                                [--hosts HOSTS] --out OUT [--run RUN]
+narwhal deploy transfer-measure [-h] [--format {text,json}] [--fleet FILE] --out OUT [--run RUN]
 ```
 
 | Option | Type | Default | Description |
 | --- | --- | --- | --- |
 | `--format` | `text` or `json` | `text` | Output format. json prints one command result document on stdout and all other output on stderr. |
 | `--fleet` | path | narwhal-fleet.yaml | Fleet file, a NarwhalFleet manifest in YAML. |
-| `--config` | path | `config` | Directory of the files that discover generates: hosts.local.json, fleet.json, engine-launch.local.json and deployment.env. |
-| `--hosts` | path | hosts.local.json in `--config` | Host inventory file. |
 | `--out` | path | | New private output directory. The command creates it. Required. |
 | `--run` | path | .narwhal/runs/NAME, where NAME is spec.ssh.monitoring.fleetName | Run directory whose roles stage passed on every host. |
 
@@ -285,14 +282,13 @@ narwhal deploy transfer-measure [-h] [--format {text,json}] [--fleet FILE] [--co
 Group the engine roles of the launch records into cache-equivalence groups and write cache-groups.json.
 
 ```text
-narwhal deploy cache-groups [-h] [--format {text,json}] [--config DIR] --out OUT --run RUN
+narwhal deploy cache-groups [-h] [--format {text,json}] --out OUT --run RUN
                             [--cache-layout ROLE=PATH] [--transfer-record ROLE=PATH]
 ```
 
 | Option | Type | Default | Description |
 | --- | --- | --- | --- |
 | `--format` | `text` or `json` | `text` | Output format. json prints one command result document on stdout and all other output on stderr. |
-| `--config` | path | `config` | Directory of the files that discover generates: hosts.local.json, fleet.json, engine-launch.local.json and deployment.env. |
 | `--out` | path | | Evidence directory for cache-groups.json. The command creates it when absent. Required. |
 | `--run` | path | | Run directory where the roles stage wrote the launch records. Required. |
 | `--cache-layout` | `ROLE=PATH`, repeatable | | Captured cache-layout.json of an engine role. Repeat for every engine that captures its cache layout. |
@@ -305,16 +301,14 @@ narwhal deploy cache-groups [-h] [--format {text,json}] [--config DIR] --out OUT
 Size the KV budget of each cache group and qualify every directed edge between engine hosts against it with iperf3 or ib_write_bw.
 
 ```text
-narwhal deploy fabric [-h] [--format {text,json}] [--fleet FILE] [--config DIR] [--hosts HOSTS]
-                      --out OUT [--run RUN] --groups GROUPS [--retained RETAINED]
+narwhal deploy fabric [-h] [--format {text,json}] [--fleet FILE] --out OUT [--run RUN] --groups
+                      GROUPS [--retained RETAINED]
 ```
 
 | Option | Type | Default | Description |
 | --- | --- | --- | --- |
 | `--format` | `text` or `json` | `text` | Output format. json prints one command result document on stdout and all other output on stderr. |
 | `--fleet` | path | narwhal-fleet.yaml | Fleet file, a NarwhalFleet manifest in YAML. |
-| `--config` | path | `config` | Directory of the files that discover generates: hosts.local.json, fleet.json, engine-launch.local.json and deployment.env. |
-| `--hosts` | path | hosts.local.json in `--config` | Host inventory file. |
 | `--out` | path | | New private output directory. The command creates it. Required. |
 | `--run` | path | .narwhal/runs/NAME, where NAME is spec.ssh.monitoring.fleetName | Run directory whose roles stage passed on every host. |
 | `--groups` | path | | cache-groups.json that cache-groups derived from the launch records of this run. Required. |

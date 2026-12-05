@@ -10,6 +10,7 @@ import pytest
 from narwhal import command
 from narwhal.deployment import cli as deploy_cli
 from narwhal.deployment.pipeline import run_record
+from narwhal.deployment.ssh import commands as ssh_commands
 
 A, B, C = "deploy@host-a", "deploy@host-b", "deploy@host-c"
 RELEASE = ("--release-manifest", "manifest.json", "--skip-signature-check")
@@ -551,6 +552,29 @@ def test_cache_groups_refuses_two_layouts_of_one_role(tmp_path, monkeypatch, dep
 
     assert status == 2
     assert "--cache-layout" in messages(result)[0]
+
+
+def test_cache_groups_reads_the_launch_config_of_the_recorded_discover(
+    tmp_path, monkeypatch, write_record, entry, deploy
+):
+    monkeypatch.chdir(tmp_path)
+    run = write_record(entry("discover"))
+    config = run / "stages/discover/fleet/attempt-1/config"
+    config.mkdir(parents=True)
+    (config / "deployment.env").write_text("")
+    found = {}
+
+    def derive(launch_config, layouts, records, roles, out):
+        found["launch_config"] = launch_config
+        return {"groups": []}
+
+    monkeypatch.setattr(ssh_commands.cache_groups, "derive", derive)
+    monkeypatch.setattr(ssh_commands.stage_run, "recorded_roles", lambda run: {})
+
+    status, _ = deploy("cache-groups", "--run", str(run), "--out", "o")
+
+    assert status == 0
+    assert found["launch_config"] == config / "engine-launch.local.json"
 
 
 IDENTITY = {"host": "node-1", "container_id": "e" * 64, "started_at": "t"}
