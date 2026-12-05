@@ -4,6 +4,8 @@ All notable changes to Narwhal are documented in this file. Releases after 0.52.
 
 ## [Unreleased]
 
+## [0.54.0] - 2026-12-05
+
 ### Added
 
 - `spec.ssh.loadBalancer.tls.bind` sets the address and port of the HAProxy TLS listener, such as `0.0.0.0:8443`, independently of `tls.url`. `tls.url` then gives only the certificate's hostname and the origin that clients use.
@@ -521,7 +523,8 @@ Narwhal's initial public release routes LLM inference across prefill and decode 
 
 See the configuration reference for defaults and the measurement guide for deployment requirements.
 
-[Unreleased]: https://github.com/athrael-soju/Narwhal/compare/v0.53.1...HEAD
+[Unreleased]: https://github.com/athrael-soju/Narwhal/compare/v0.54.0...HEAD
+[0.54.0]: https://github.com/athrael-soju/Narwhal/compare/v0.53.1...v0.54.0
 [0.53.1]: https://github.com/athrael-soju/Narwhal/compare/v0.53.0...v0.53.1
 [0.53.0]: https://github.com/athrael-soju/Narwhal/compare/v0.52.1...v0.53.0
 [0.52.1]: https://github.com/athrael-soju/Narwhal/compare/v0.52.0...v0.52.1
