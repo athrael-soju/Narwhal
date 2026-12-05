@@ -108,6 +108,36 @@ RELEASE_TOOLS: dict[str, dict] = {
         },
     },
 }
+ENVTEST_TOOLS: dict[str, dict] = {
+    "kube-apiserver": {
+        "version": "v1.37.0",
+        "url": "https://github.com/kubernetes-sigs/controller-tools/releases/download/"
+        "envtest-{version}/envtest-{version}-linux-{arch}.tar.gz",
+        "member": "controller-tools/envtest/kube-apiserver",
+        "sha256": {
+            "amd64": "f03faedfc68d2a78cee5cb02618bb44e7f67044f4c5fc957f72d3307fda61a9c",
+            "arm64": "ff2a0cdcadd0a6b3181faa4758e28fc63b774d2e40f29f62645dd7fa0b881a2c",
+        },
+        "binary_sha256": {
+            "amd64": "6207beb6d74effa86ccfdbd624c1699477755993d6056e41f90b65e6341b7f78",
+            "arm64": "f1229806480c919ab835f7cf1a00358203ae7578bb09950caa3334a648c77e53",
+        },
+    },
+    "etcd": {
+        "version": "v1.37.0",
+        "url": "https://github.com/kubernetes-sigs/controller-tools/releases/download/"
+        "envtest-{version}/envtest-{version}-linux-{arch}.tar.gz",
+        "member": "controller-tools/envtest/etcd",
+        "sha256": {
+            "amd64": "f03faedfc68d2a78cee5cb02618bb44e7f67044f4c5fc957f72d3307fda61a9c",
+            "arm64": "ff2a0cdcadd0a6b3181faa4758e28fc63b774d2e40f29f62645dd7fa0b881a2c",
+        },
+        "binary_sha256": {
+            "amd64": "6f27ae12fec11d33dafbce9ca8dff02bd15447355dac90b311270896e72513fa",
+            "arm64": "015d5c5d3e8f287a04bad70123469f605eb53d544c76390e55c46feb966d1d40",
+        },
+    },
+}
 ARCHES = {"x86_64": "amd64", "amd64": "amd64", "aarch64": "arm64", "arm64": "arm64"}
 
 
@@ -121,7 +151,9 @@ def installed(path: Path, pinned: str) -> bool:
     return path.is_file() and not path.is_symlink() and sha256(path.read_bytes()) == pinned
 
 
-def install(directory: Path, e2e: bool = False, release: bool = False) -> None:
+def install(
+    directory: Path, e2e: bool = False, release: bool = False, envtest: bool = False
+) -> None:
     """Download each pinned tool that the directory lacks and write its verified binary there."""
     if sys.platform != "linux":
         raise SystemExit(
@@ -135,6 +167,7 @@ def install(directory: Path, e2e: bool = False, release: bool = False) -> None:
         **TOOLS,
         **(E2E_TOOLS if e2e else {}),
         **(RELEASE_TOOLS if release else {}),
+        **(ENVTEST_TOOLS if envtest else {}),
     }
     for name, tool in tools.items():
         target = directory / name
@@ -179,8 +212,13 @@ def main() -> None:
         help="also install the cosign and syft that the release workflow and make "
         "release-dry-run run",
     )
+    parser.add_argument(
+        "--envtest",
+        action="store_true",
+        help="also install the kube-apiserver and etcd that the API server tests run",
+    )
     args = parser.parse_args()
-    install(args.directory, args.e2e, args.release)
+    install(args.directory, args.e2e, args.release, args.envtest)
 
 
 if __name__ == "__main__":

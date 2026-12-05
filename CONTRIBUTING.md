@@ -66,6 +66,7 @@ These targets run the checks:
 | `make generate`            | Regenerates the chart files, doc tables and reference layouts from their sources                                                              |
 | `make chart-check`         | Installs the pinned helm and kubeconform into `local/bin`, then lints, renders and validates the chart against pinned schemas for each release in `tools/maintenance/chart_check.py`, and fails when a rendered container reads the control token or the engine key into its environment |
 | `make chart-e2e`           | Installs the pinned kind and kubectl too, then runs the chart and the fleet controller on kind and fails over its router pair                   |
+| `make envtest`             | Installs the pinned `kube-apiserver` and `etcd` into `local/bin`. The tests in `tests/deployment/kubernetes_control/test_access_apiserver.py` run the access stage against them and skip when they are missing |
 | `make local-e2e`           | Runs a fleet with `narwhal deploy --target local` on CPUs, sends it a request and removes it                                                    |
 
 Stage new files with `git add` before running `make publication`.

@@ -13,7 +13,7 @@ UNIT_JOBS ?= 4
 DOCS_PORT ?= 8000
 
 .PHONY: setup sync test unit lint format types links docs-lint publication versions boundary check docs-build observe generate
-.PHONY: chart-tools chart-check chart-e2e-tools chart-e2e local-e2e release-tools release-dry-run
+.PHONY: chart-tools chart-check chart-e2e-tools chart-e2e envtest local-e2e release-tools release-dry-run
 .PHONY: docs-setup docs-serve
 .PHONY: help fix
 
@@ -50,6 +50,7 @@ help:
 	  '  docs-build   Build documentation in strict mode' \
 	  '  chart-tools  Install the pinned helm and kubeconform into local/bin' \
 	  '  chart-check  Lint, render and validate the Helm chart' \
+	  '  envtest      Install the pinned kube-apiserver and etcd that the API server tests run' \
 	  '  chart-e2e    Run the chart and the fleet controller on kind, and fail over its routers' \
 	  '  local-e2e    Run a fleet with narwhal deploy --target local on CPUs and send it a request' \
 	  '  release-tools    Install the pinned helm, cosign and syft into local/bin' \
@@ -151,6 +152,9 @@ chart-check: $(BOOTSTRAP) chart-tools
 
 chart-e2e-tools:
 	$(PYTHON) tools/maintenance/chart_tools.py --e2e $(CHART_TOOLS)
+
+envtest:
+	$(PYTHON) tools/maintenance/chart_tools.py --envtest $(CHART_TOOLS)
 
 # Needs Docker and about 3 GB of memory.
 chart-e2e: $(BOOTSTRAP) chart-e2e-tools

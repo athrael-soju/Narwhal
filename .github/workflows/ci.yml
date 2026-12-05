@@ -30,6 +30,7 @@ jobs:
       - name: Pull the pinned Prometheus image for the State query tests
         run: |
           docker pull "$(sed -n 's/^ *image: *\(prom\/prometheus:.*\)$/\1/p' src/narwhal/observability/stack/compose.yml)"
+      - run: make envtest PYTHON=python
       - run: make check VENV_PYTHON=python REQUIRE_TOOLS=helm,promtool
       - name: Validate the release PR metadata
         if: github.ref_name == 'release/v0.1.0' || github.head_ref == 'release-please--branches--main' || github.ref_name == 'release-please--branches--main'
@@ -52,6 +53,7 @@ jobs:
           python-version: ${{ matrix.python }}
           cache: pip
       - run: python tools/maintenance/install_pinned.py --project . --extras dev --editable
+      - run: make envtest PYTHON=python
       - run: make unit VENV_PYTHON=python
 
   package:
