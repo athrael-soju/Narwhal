@@ -22,7 +22,7 @@ Without `engine_contract` in the fleet file, the router does not perform attesta
 
 The engine version and process start time identify an engine process. Each new process at the same URL is a new generation.
 
-For example, engine `n1` stops and a new process starts at the same URL with the same image, model and launch arguments. Its engine ID, contract fields and launch digest remain unchanged. The recorded process start time identifies it as a different process from the one the router admitted. Build and model identity describe what runs at the URL, but they do not identify the process the router verified before providing the engine key. The router ejects `n1` with reason `process_identity` because the process start time changed. Readmission requires a new attestation document, a new sidecar and successful attestation verification.
+Suppose engine `n1` stops and restarts. Its URL, image, model, launch arguments, engine ID, contract and launch digest remain unchanged. Its process start time changes, so the router recognizes a new process, ejects `n1` with reason `process_identity` and requires a fresh attestation before readmission.
 
 A vLLM engine reports its process start over HTTP. SGLang, TensorRT-LLM and llama.cpp engines do not, so their sidecar reads the start time on the engine's host and serves it at `/v1/process`. `narwhal-attest` refuses to start for these backends without one of these options:
 

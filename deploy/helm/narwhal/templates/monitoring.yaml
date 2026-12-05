@@ -1,4 +1,4 @@
-{{- /* This template deploys the bundled Prometheus and Grafana. cluster-monitoring.yaml renders resources for an existing Prometheus Operator and Grafana. */ -}}
+{{- /* This template installs Prometheus and Grafana with the chart. For a cluster that runs its own monitoring stack, cluster-monitoring.yaml creates Narwhal's monitors, alert rules and dashboard resources. */ -}}
 {{- with .Values.monitoring }}
 {{- if .enabled }}
 {{- $root := $ }}

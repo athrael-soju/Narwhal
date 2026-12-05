@@ -5,7 +5,7 @@ type: concept
 
 # Security model
 
-Inference routes do not require client credentials. Operators and router peers use the control token; the router uses the engine key to authenticate to engines. For where each credential is set, see [Environment variables](../reference/configuration/environment.md), [SSH target](../reference/configuration/ssh.md) and [NarwhalFleet](../reference/configuration/narwhalfleet.md).
+Authenticate clients at an ingress in front of Narwhal's serving routes. Operators and standby routers use the control token; the router sends each engine its API key. For credential settings, see [Environment variables](../reference/configuration/environment.md), [SSH target](../reference/configuration/ssh.md) and [NarwhalFleet](../reference/configuration/narwhalfleet.md).
 
 | Credential | Presented by | Checked by | Authorizes |
 | --- | --- | --- | --- |

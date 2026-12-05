@@ -114,15 +114,15 @@ For the limit and the queue, see [Admission and retries](../concepts/admission.m
 
 ## Read the Deployment row
 
-The panel shows deployment status from the router with the newest report.
+The deployment row uses status from whichever router reported most recently.
 
-- **Stages not passed**: Number of stage instances in the last deployment run that did not pass. The panel shows N/A when no router has reported status.
-- **Stage table**: Lists each stage instance that did not pass and its state. When all stages passed, it displays `No stage reported as not passed`.
-- **Deployment age**: Shows three ages: since a run passed every stage, since preflight last passed, and since profiles and calibration were last measured. Reusing profiles or calibration preserves their measurement time.
-- **Reused evidence**: Each stage instance whose evidence the last run copied from an earlier run, with the ID of that run, or `No reused evidence`.
-- **Fabric edges**: Compares measured bandwidth for each directed edge with the budget required by handoffs from its source engines. Fabric qualification measures edges only between different hosts. If all engines share one host, the panel displays `No measured edge`.
-- **Engine attestation**: The attested binding digest of each engine. A changed digest means that the engine was attested again.
-- **Supervisor restarts**: The restarts of each router and sidecar by Docker's restart policy and, on Kubernetes, the kubelet's restarts of each engine pod container.
+- **Stages not passed**: Counts the stage instances in the latest run that did not pass. It shows N/A until a router reports deployment status.
+- **Stage table**: Lists each stage that did not pass and its state. If all stages passed, the table says `No stage reported as not passed`.
+- **Deployment age**: Shows elapsed time since the last full deployment, the last successful preflight, and the measurements used for the current profiles and calibration. A run that reuses profiles or calibration keeps their original measurement times.
+- **Reused evidence**: Lists stage instances copied from an earlier run and identifies that run. It says `No reused evidence` when the latest run copied none.
+- **Fabric edges**: Compares measured bandwidth on each directed edge with the handoff budget for its source engines. The panel covers edges between hosts; a fleet on one host has no measured edge.
+- **Engine attestation**: Shows each engine's attested binding digest. A new digest means the router recorded a different engine binding.
+- **Supervisor restarts**: Counts router and sidecar restarts under Docker's restart policy, plus engine container restarts reported by Kubernetes.
 
 For a stage that did not pass, see [Deployment stages](../troubleshooting/deploy.md).
 

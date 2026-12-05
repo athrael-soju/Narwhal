@@ -7,7 +7,7 @@ type: concept
 
 An engine profile contains fitted latency models for prefill and decode. The router uses these models to estimate request latency before placement. Predictions are valid only within the ranges measured during profiling. For the steps, see [Profiling engines](../measure/profiling.md) and [Running preflight and calibration](../measure/preflight.md). For the file fields, see [Profile and calibration files](../reference/files/profiles.md).
 
-The scheduler uses these estimates to place requests and evaluate admission. The role controller uses them to estimate capacity under a proposed role split. TTFT includes the estimated prefill time. TPOT is the estimated decode time per output token. See [Placement](placement.md) and [Role control](role-control.md).
+Profile estimates guide request placement and role changes. The scheduler uses them to choose engines and evaluate admission against the SLO. The role controller uses them to estimate capacity for each proposed role split. TTFT includes prefill time; TPOT is decode time per output token. See [Placement](placement.md) and [Role control](role-control.md).
 
 ## Prefill curve
 

@@ -25,7 +25,7 @@ For the lease and the takeover mechanism, see [Router lease and failover](../con
 
 In a router pair, the standby initiates takeover automatically. No operator command is required.
 
-The standby polls `/ready` and the lease holder's state handoff every 0.25 seconds. It reports `shadowing` on its own `/ready` and attempts to claim the lease after four consecutive failed probes. The handoff must be no more than 30 seconds old. The standby can claim the lease after the former holder releases it or its lease expires. The `narwhal-serve` options `--standby-probe-interval`, `--standby-takeover-after` and `--standby-max-handoff-age` set these intervals and limits. After claiming the lease, the standby restores engine roles, ejections, lifecycle state and counters from the handoff, checks each engine's process and starts serving. The log marks takeover with `TAKEOVER: claimed epoch`.
+The standby polls the lease holder's `/ready` route and fetches its state handoff every 0.25 seconds. It reports `shadowing` on its own `/ready` route. Four failed probes in a row trigger a takeover attempt. The standby accepts handoffs up to 30 seconds old and can claim the lease after the former holder releases it or the lease expires. Set `--standby-probe-interval`, `--standby-takeover-after` and `--standby-max-handoff-age` to change these values. After claiming the lease, the standby restores roles, ejections, lifecycle state and counters from the handoff, then checks each engine's process identity before serving. Its log entry begins `TAKEOVER: claimed epoch`.
 
 ### Confirm the new lease holder
 
@@ -33,7 +33,7 @@ The standby polls `/ready` and the lease holder's state handoff every 0.25 secon
 narwhal fleet status
 ```
 
-After a takeover, `status` shows the former standby with `holds the lease, ready`, and the lease epoch is one higher. `status` exits with 3 and reports `no router stands by to take over` until the other router shadows the new holder.
+After takeover, `narwhal fleet status` shows the new primary as `holds the lease, ready`, with the lease epoch increased by one. The command exits with 3 and reports `no router stands by to take over` until the other router starts shadowing the new primary.
 
 ### Recover the former lease holder
 
@@ -47,15 +47,13 @@ narwhal deploy run
 
 `run` starts a router whose container is gone. In a pair, the `router-start` stage reads the lease first. While the other router holds the lease, the stage prints `router-start: the lease is held by <holder>`, and the started router shadows that holder.
 
-Run `narwhal fleet status` again. After one router holds the lease and the other reports `shadowing`, the status output shows `holds the lease, ready` for one router and `not ready (shadowing)` for the other. It omits `no router stands by to take over`.
+Run `narwhal fleet status` again. The new primary should report `holds the lease, ready`, and the recovered router should report `not ready (shadowing)`. Once both lines appear, the pair is back in service.
 
 ## Restart a router
 
 A router that stops on a signal fails its readiness, stops listening, saves its state handoff and releases the lease. Its requests in flight then have the graceful timeout to finish. In a pair, the standby then takes over as in [Verify router failover](#verify-router-failover).
 
-On SSH hosts, stop the container of the router on its host with `docker stop`, then run `narwhal deploy run`. A router that Docker restarted automatically needs no command. `narwhal deploy status` shows it as `restarted and checked`.
-
-Check the result with `narwhal fleet status`. In a pair, the output shows `holds the lease, ready` for one router and `not ready (shadowing)` for the other. The command exits with 0 when every engine also matches the fleet file.
+On SSH hosts, stop the router container with `docker stop` and run `narwhal deploy run`. When Docker restarts a router after a failure, `narwhal deploy status` shows `restarted and checked`. In a pair, `narwhal fleet status` confirms that the recovered router is shadowing the lease holder. It exits with 0 when every engine matches the fleet file.
 
 ## Resume a single router from its saved state
 

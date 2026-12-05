@@ -76,7 +76,7 @@ narwhal-profile --fleet fleet.json --prefill-lens 256,512,1024,2048 --decode-inp
 narwhal-profile --fleet fleet.json --only n3 --out profiles-n3.json
 ```
 
-With `--only` and `--overwrite`, the new store contains profiles for the selected engines only. Keep the full store and [merge](#merge-profile-stores) the new profiles into it.
+Using `--only` with `--overwrite` creates a partial store containing profiles for the selected engines. Keep the full store, then [merge](#merge-profile-stores) the partial store into it.
 
 With a connector that runs the prefill and decode legs at the same time, as the SGLang backend does, the sweep pairs each engine with a peer engine and switches the roles of both. It restores the roles when it ends. A sweep with `--only` on such a fleet needs one of these options:
 

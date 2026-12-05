@@ -22,12 +22,9 @@ A request passes these checks in order. Each one can end the request with the re
 
 ## Waiting and retrying
 
-Waiting and retrying are separate, and each has its own limit:
+Before dispatch, a request may wait for an admission seat and then a prefill seat. `serving.queue_capacity` enables these queues, and both waits share `serving.queue_timeout_s`.
 
-- **Waiting** happens before an attempt runs. When `serving.queue_capacity` is above zero, a request waits for an admission seat in the [admission queue](#admission-queue) and then for a prefill seat. The two waits share one budget of `serving.queue_timeout_s`. Waiting does not count as a failed attempt or consume a retry credit.
-- **Retrying** happens after an attempt that the router sent to an engine has failed. The [retry conditions](#retries) and the shared [retry budget](#retry-budget) decide whether another attempt runs.
-
-A rejection or a refusal from the checks above is final for the router. No attempt was dispatched, so the router does not retry, and the client decides whether to send the request again.
+After an engine attempt fails, the router checks the [retry conditions](#retries) and shared [retry budget](#retry-budget). It spends a credit when it dispatches the next attempt. The client may resubmit a request the router refused before dispatch.
 
 ## In-flight limit
 
@@ -50,11 +47,11 @@ The queue grants seats in arrival order. A request leaves the queue without a se
 - The queue already has `serving.queue_capacity` requests when the request arrives. The router rejects the request.
 - The request has waited `serving.queue_timeout_s`. The router returns HTTP 504 with `queue_expired`. The same budget covers the wait for a prefill seat.
 - The request reaches its deadline.
-- In `predictive` mode, the router refuses a request that fails the admission check when the scheduler selects a prefill engine.
+- The scheduler applies predictive admission when it selects a prefill engine. A failed check refuses the queued request.
 
 ## Predictive admission
 
-`serving.admission` selects the mode. In `predictive` mode, the router refuses a request that it projects to miss the SLO. In `open` mode, the router makes no such refusal. The checks run when the scheduler picks the prefill engine, before the prefill starts.
+`serving.admission` selects the mode. In `predictive` mode, the router refuses requests projected to miss the SLO. `open` disables that predictive refusal; queue and capacity limits still apply. The scheduler checks admission after choosing a prefill engine and before prefill starts.
 
 ### TTFT check
 
@@ -117,7 +114,7 @@ The new attempt places both legs again and excludes the engines that failed. In 
 
 ### Retry budget
 
-All requests share one pool of `serving.retry_budget` credits. Each retry spends one credit. The router replenishes the pool once per request by `serving.retry_replenish` credits, when streaming output begins or when a buffered response completes. The pool caps the available credits at `serving.retry_budget`. When many requests fail at once, the pool empties and the remaining failures end without a retry, which keeps retries from multiplying the load on a failing fleet.
+All requests draw from a shared retry pool capped at `serving.retry_budget`. Each dispatched retry spends one credit. When output starts streaming or a buffered response completes, the router replenishes the pool once for that request by `serving.retry_replenish` credits, up to the cap. If failures drain the pool, the next retryable request fails with `shared_budget`.
 
 Each failed attempt adds an entry to `attempt_failures` in the journal row of its request. `retry_reason` in the entry is `allowed` or the condition that stopped the retry: `not_dispatched`, `output_started`, `attempt_limit`, `non_transient`, `original_deadline` or `shared_budget`.
 

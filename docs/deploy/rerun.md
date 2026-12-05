@@ -97,7 +97,7 @@ This command runs an SSH deployment up to the stage that profiles the engines an
 narwhal deploy run --until profile
 ```
 
-When the run stops before the last stage, the summary reports `<fleet name> reached <stage>`. Run the command again without `--until` to finish the deployment. `--until trial` requires `--trial` with the workload file.
+The example stops after `profile` and reports `<fleet name> reached profile`. Run `narwhal deploy run` again to finish the deployment. To stop at `trial`, pass `--trial` with the workload file.
 
 With `--target kubernetes`, `--until` writes `spec.until` of the NarwhalFleet that `run` applies, and the controller stops its pass at that stage.
 

@@ -89,10 +89,10 @@ When a sample is below a budget, `fabric` stops at that edge, prints `measured <
 
 ## Reuse earlier samples
 
-`--retained` is the `--out` directory of an earlier `fabric` run. `fabric` reuses a sample from it while the link record of the sample is unchanged and the sample meets the current budgets, and measures the other samples again.
+Pass the `--out` directory of an earlier `fabric` run to `--retained`. `fabric` reuses a sample only when its link record is unchanged and it still meets the current budgets. It measures every other sample again.
 
 ```bash
 narwhal deploy fabric --groups runs/groups/cache-groups.json --out runs/fabric-2 --retained runs/fabric
 ```
 
-A reused sample is labeled `retained sample` instead of `measured`. `fabric` refuses a `--retained` directory without a `fabric.json`.
+A reused sample appears as `retained sample` in the output. Newly measured samples appear as `measured`. The retained directory must contain `fabric.json`.
