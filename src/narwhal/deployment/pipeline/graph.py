@@ -70,6 +70,7 @@ class Rerun:
     every: bool = False
     onward: bool = False
     note: str = ""
+    besides: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -234,7 +235,11 @@ class StageGraph:
             self._validate_rerun(fact, rerun)
             expanded.append(Rerun(rerun.stage, rerun.via, rerun.every))
             if rerun.onward:
-                expanded.extend(Rerun(name) for name in self.downstream(rerun.stage))
+                expanded.extend(
+                    Rerun(name)
+                    for name in self.downstream(rerun.stage)
+                    if name not in rerun.besides
+                )
         if len({rerun.stage for rerun in expanded}) != len(expanded):
             raise ValueError(f"fact {fact.name} names a stage twice")
         self._reruns[fact.name] = tuple(expanded)
@@ -247,6 +252,10 @@ class StageGraph:
                 f"fact {fact.name} reruns onward from {rerun.stage}; "
                 "only a single-scope fact without a relation can"
             )
+        if rerun.besides and (
+            not rerun.onward or not set(rerun.besides) <= set(self.downstream(rerun.stage))
+        ):
+            raise ValueError(f"fact {fact.name} leaves out stages that do not follow {rerun.stage}")
         if rerun.every and (rerun.via is not None or rerun.onward):
             raise ValueError(f"fact {fact.name} reruns {rerun.stage} for every instance and more")
         if rerun.via is not None:

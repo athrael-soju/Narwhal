@@ -133,6 +133,8 @@ The command reads the attestation and the KV capacity of the new engine and refu
 
 Merge the copy into the full store as above.
 
+A copied profile carries the speed of the source engine, so the `profile` stage of a deployment measures every engine. In live profiles of eight engines with the same hardware, image and launch settings on each engine backend, the predicted decode interval differed between engines by up to 15% at one running request and 5% at the largest cohort, and the predicted first-token time of a 512-token prompt by up to 23%. At one running request, that is three times the default decode fit limit of 0.05.
+
 ## Check the profiles
 
 Run preflight on the fleet file. Its `profile` gate checks that each engine has a valid profile that was measured on the currently running engine process. See [Running preflight and calibration](preflight.md).
