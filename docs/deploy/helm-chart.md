@@ -46,7 +46,7 @@ kubectl label namespace narwhal pod-security.kubernetes.io/enforce=privileged
 
 The controller keeps every run directory on the state claim. With no `state.storageClassName`, the default StorageClass of the cluster provisions the claim, and that class must offer ReadWriteMany. Otherwise, name a class that does with `--set state.storageClassName=<class>` in the install command.
 
-The controller runs as `controller.runAsUser` and `controller.runAsGroup`, both `10001` by default, and creates its directories at the root of the volume. Storage that ignores the pod's `fsGroup`, such as a `hostPath` volume or an NFS export made by hand, needs that root owned by the user and group, for example with `chown 10001:10001` on the host. Otherwise every pass fails with `Retrying` and `PermissionError: [Errno 13] Permission denied: '/narwhal-state/runs'`.
+The root of the volume must be writable by every user, as the directories of a dynamic NFS provisioner are. The controller, which runs as `controller.runAsUser`, `10001` by default, creates its directories there. The kubelet creates the directory of each gate Job as `root`, with the mode of the root, and several gates run as user `10001`. Run `chmod 0777` on the root of a `hostPath` volume or an NFS export made by hand. Otherwise passes fail with `PermissionError: [Errno 13] Permission denied: '/narwhal-state/runs'`, or a gate Job fails with `cannot create /narwhal-keep/status: Permission denied`.
 
 ### Allow the model volume source
 
