@@ -30,7 +30,7 @@ The command reads the fleet in `runs/dev`. Pass `--run` for another run director
 narwhal fleet watch
 ```
 
-The command reads the routers in the fleet file, over SSH. After a takeover it reads the router that holds the lease. To read a router that is directly reachable from the workstation, such as the local end of a tunnel, pass `--router` with its base URL, once for each router of a pair.
+The command reads the routers in the fleet file, over SSH. After a takeover it reads the router that holds the lease. To read a router that is directly reachable from the workstation, such as the local end of a tunnel, pass `--router` with its base URL, once for each router of a pair. `--router` stops the command from reading `narwhal-fleet.yaml` by default, so pass `--fleet` with it to read the control token from the secrets file, or set `NARWHAL_ROUTER_TOKEN`.
 
 `narwhal fleet watch` does not support `--target kubernetes`, because the workstation has no network access to the routers of a cluster. Watch a Kubernetes fleet in Grafana, as in [Reading the dashboard](dashboard.md).
 
