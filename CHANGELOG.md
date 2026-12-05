@@ -13,6 +13,10 @@ All notable changes to Narwhal are documented in this file. Releases after 0.52.
 
 - A decode engine whose leg misses its first-token deadline takes no new decode leg until one of its legs streams a token, while another decode engine is available. After a takeover, the new primary stops sending legs to an engine that is still decoding the former primary's streams.
 - `narwhal deploy run --trial` runs on a TensorRT-LLM fleet. The load client takes the fleet's backend with `--backend`, leaves out the request fields that TensorRT-LLM refuses, draws prompts from a fixed token ID pool and counts one output token for each streamed choice.
+- A request returns its `serving.retry_replenish` credits when its output starts streaming, not only when it completes. A new primary serving long outputs no longer empties its retry budget in the first seconds after a takeover.
+- A primary that stops and releases its lease to the standby does not claim it back when a renewal in flight fails. The claim raised the lease epoch past the standby's handoff and blocked the takeover until the standby's cold start.
+- The trial stage on SSH hosts passes the deployment's router token to the load client, which refused to run without it.
+- `narwhal-profile` sweeps engines on dedicated devices in a process each. Sweeping them from one event loop delayed token reads under load, which measured decode intervals up to 11% short and failed decode fits.
 
 ## [0.53.1] - 2026-12-04
 

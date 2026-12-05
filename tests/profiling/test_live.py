@@ -256,3 +256,19 @@ def test_an_sglang_sweep_needs_attestation_urls_for_its_pairs(fleet_file, capsys
 
     assert main(["--fleet", str(fleet), "--only", "e0", "--no-router"]) == 2
     assert "has no attestation URL" in capsys.readouterr().err
+
+
+def test_engines_on_dedicated_devices_are_profiled_in_separate_processes(
+    fleet_file, timed_engines, routed, monkeypatch
+):
+    routed(timed_engines.transport)
+    split = []
+
+    async def apart(cfg, lanes, *args, **kwargs):
+        split.append([[spec.iid for spec in lane] for lane in lanes])
+        return 0
+
+    monkeypatch.setattr(fleet_probe, "_run_lanes_apart", apart)
+
+    assert main(["--fleet", str(fleet_file()), *SWEEP]) == 0
+    assert split == [[["e0"], ["e1"]]]

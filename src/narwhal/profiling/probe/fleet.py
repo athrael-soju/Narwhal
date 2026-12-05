@@ -398,7 +398,7 @@ async def run(
             colocated=colocated,
         )
     activity.use(used)
-    if paired and split_lanes and len(lanes) > 1:
+    if split_lanes and len(lanes) > 1:
         return await _run_lanes_apart(
             cfg,
             lanes,
