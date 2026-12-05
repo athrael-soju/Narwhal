@@ -25,6 +25,7 @@ from narwhal.deployment.ssh.trial import (
     scrapes,
     snapshot,
 )
+from narwhal.runtime.control_token import ROUTER_TOKEN_ENV
 
 VALID = {
     "schema": "narwhal.capacity-trial",
@@ -349,3 +350,16 @@ def test_check_series_names_the_fleet_for_a_fleet_wide_series():
 )
 def test_the_load_client_takes_the_backend_of_the_fleet(fleet, backend):
     assert trial_run.fleet_backend(fleet) == backend
+
+
+def test_the_load_client_gets_the_router_token_of_the_deployment(monkeypatch):
+    monkeypatch.delenv(ROUTER_TOKEN_ENV, raising=False)
+    monkeypatch.setenv("PATH", "/usr/bin")
+
+    found = trial_run.client_environment({ROUTER_TOKEN_ENV: "token", "OTHER": "x"})
+
+    assert (found[ROUTER_TOKEN_ENV], found["PATH"], "OTHER" in found) == (
+        "token",
+        "/usr/bin",
+        False,
+    )

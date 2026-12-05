@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import json
 import math
+import os
 import shlex
 import sys
 import time
@@ -46,8 +47,22 @@ _SUMMARY = (
 
 def _load_client(argv: Sequence[str], log: Path, limit: float, env: Mapping[str, str]) -> int:
     return stages.run(
-        list(argv), stage="trial", log=log, cwd=log.parent, timeout=limit, environ=env
+        list(argv),
+        stage="trial",
+        log=log,
+        cwd=log.parent,
+        timeout=limit,
+        env=client_environment(env),
+        environ=env,
     ).returncode
+
+
+def client_environment(env: Mapping[str, str]) -> dict[str, str]:
+    """Environment of the load client: the workstation's, with the deployment's router token."""
+    found = dict(os.environ)
+    if token := env.get(ROUTER_TOKEN_ENV):
+        found[ROUTER_TOKEN_ENV] = token
+    return found
 
 
 def fleet_backend(fleet: Mapping[str, Any]) -> str:
@@ -303,6 +318,10 @@ class TrialRun:
             alive()
             if code not in (0, 2):
                 raise RuntimeError(f"{name}: the load client exited {code}; inspect {log}")
+            if not (out / "summary.json").is_file():
+                raise RuntimeError(
+                    f"{name}: the load client exited {code} without a summary; inspect {log}"
+                )
             summary = ssh_target.read_json(out / "summary.json")
             row = {
                 "rate_rps": rate,
