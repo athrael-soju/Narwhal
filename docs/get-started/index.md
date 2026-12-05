@@ -12,9 +12,18 @@ Install Narwhal in a Python virtual environment. Then choose the quick start tha
 | Requirement | Supported |
 | --- | --- |
 | OS | Linux, Windows with WSL2, or macOS on Apple silicon for the local target |
-| Python | 3.11 or newer |
+| CPU architecture | x86-64 on Linux and WSL2, arm64 on macOS, for the local target |
+| Python | 3.11 or newer, and 3.11.4 or newer for the local target |
 
 ## Install the package
+
+Check that `python3` meets the Python requirement:
+
+```bash
+python3 --version
+```
+
+On macOS, the `python3` of the Command Line Tools is Python 3.9, and pip finds no `narwhal-inference` release for it. Install a newer Python, for example from python.org or Homebrew, and create the environment with it. On Debian and Ubuntu, `python3 -m venv` needs the `python3-venv` package.
 
 Create a virtual environment and install `narwhal-inference` in it:
 
