@@ -76,7 +76,7 @@ The fence compares epochs of one lease store. A lease store that counts epochs f
 
 A router that starts with `--standby-of` shadows the primary at that URL. With `--first-start-primary`, the router first reads the lease and starts as the primary when the lease is absent or was never held. With a lease file or a witness, it also starts as the primary when the lease has no holder or expired more than `--standby-max-handoff-age` seconds ago.
 
-The primary writes its control state as a handoff document to its state file after every monitoring pass and after every urgent role change. The document contains the lease epoch and holder, the engine membership, the role of each engine, the ejected and suspect engines, the lifecycle records, the request counters and the pending demand risk. The primary serves `/narwhal/handoff` with a handoff document it builds for each request, signed with HMAC-SHA256 under the control token. For the fields, see [Router state files](../reference/files/router-state.md).
+The primary writes its control state as a handoff document to its state file after every monitoring pass and after every urgent role change. The primary serves `/narwhal/handoff` with a handoff document it builds for each request, signed with HMAC-SHA256 under the control token. For the fields, see [Router state files](../reference/files/router-state.md).
 
 Every `--standby-probe-interval` seconds, the standby runs one probe:
 
@@ -121,6 +121,7 @@ The router logs `TAKEOVER:` or `COLD START:` with the claimed epoch and the seco
 
 The handoff carries no resident requests. The new primary prices and places work from its own requests only, while the engines finish the streams of the former primary. A primary that loses or releases its lease shuts its server down: it accepts no new connection and lets its admitted requests finish for up to `serving.graceful_timeout_s`, unless its process ends first. A stopping primary does not claim back a lease it released: the standby takes over at the epoch of the last handoff.
 
+- A request that reaches the new primary during step 7 waits up to `engine.health_timeout_s` for the check to end, then is served or refused with HTTP 503 `not_ready`.
 - Requests that a load balancer held during the takeover arrive together. The new primary admits them as any other requests: in `predictive` admission mode, a request whose projected time to first token exceeds the budget is refused with HTTP 429 and `retry-after`. See [Admission and retries](admission.md).
 - A decode leg placed on an engine that is still busy with the former primary's streams can miss its first-token deadline, which fails the attempt with HTTP 504. The scheduler then holds that engine back from new decode legs until one of its legs streams a token. See [Placement](placement.md#candidates).
 - A request whose decode leg failed before any output is retried on another engine within `serving.max_attempts` and the shared retry budget. A new primary starts with a full budget of `serving.retry_budget` credits and earns more as its requests start streaming. Requests failing while it is empty end with HTTP 504 and `retry_reason` `shared_budget`. Under a decode-heavy load, a larger `serving.retry_budget` retries more of these early failures.

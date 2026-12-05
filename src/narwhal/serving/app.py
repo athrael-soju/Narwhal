@@ -34,6 +34,7 @@ from ..runtime.lease import LeaseOptions, RouterLease
 from ..runtime.lifecycle.identity import check_process_identities
 from ..runtime.monitoring import monitor_loop, residency_loop
 from ..runtime.standby import (
+    await_identities,
     control_ready,
     controls_fleet,
     lease_role,
@@ -382,6 +383,8 @@ def create_app(
     @app.post("/v1/completions", summary="Serve a text completion request")
     async def completions(request: HTTPRequest) -> Response:
         if not ready(router):
+            await await_identities(router)
+        if not ready(router):
             return not_ready_response(router, request.scope.get(LIFECYCLE))
         body = await _completion_body(router, request)
         if not isinstance(body, dict):
@@ -390,6 +393,8 @@ def create_app(
 
     @app.post("/v1/chat/completions", summary="Serve a chat completion request")
     async def chat_completions(request: HTTPRequest) -> Response:
+        if not ready(router):
+            await await_identities(router)
         if not ready(router):
             return not_ready_response(router, request.scope.get(LIFECYCLE))
         body = await _completion_body(router, request)

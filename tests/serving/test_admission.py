@@ -139,6 +139,29 @@ async def test_a_router_that_is_not_ready_refuses_with_its_reason(
     )
 
 
+async def test_a_request_waits_while_the_primary_validates_engine_identities(client, router):
+    router.lifecycle.identities_ready = False
+    loop = asyncio.get_running_loop()
+    loop.call_later(0.2, setattr, router.lifecycle, "identities_ready", True)
+
+    response = await client.post("/v1/completions", json=PROMPT)
+
+    assert response.status_code == 200
+
+
+async def test_a_request_refused_after_one_health_timeout_of_identity_validation(
+    build, connect, make_config
+):
+    app = build(make_config(health_timeout_s=0.1))
+    client = await connect(app)
+    app.state.router.lifecycle.identities_ready = False
+
+    response = await client.post("/v1/completions", json=PROMPT)
+
+    assert response.status_code == 503
+    assert response.json()["error"]["reason"] == "engine identity validation pending"
+
+
 async def test_a_standby_that_saw_its_primary_counts_refusals_apart(client, router):
     hold(router, "standby")
     router.primary_seen = True

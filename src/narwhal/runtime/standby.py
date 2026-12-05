@@ -31,6 +31,7 @@ TAKEOVER_AFTER = 4
 MAX_HANDOFF_AGE_S = 30.0
 LEASE_LOST_EXIT = 3
 STORE_RETRY_MAX_S = 5.0
+IDENTITY_POLL_S = 0.05
 
 
 def controls_fleet(router: NarwhalRouter) -> bool:
@@ -66,6 +67,18 @@ def ready(router: NarwhalRouter) -> bool:
         and not router.lifecycle_blocked
         and bool(router.scheduler.live_instances())
     )
+
+
+async def await_identities(router: NarwhalRouter) -> None:
+    """Wait, up to one engine health timeout, while the primary validates engine identities."""
+    deadline = time.monotonic() + router.cfg.health_timeout_s
+    while (
+        controls_fleet(router)
+        and not router.lifecycle.identities_ready
+        and not router.stopping
+        and time.monotonic() < deadline
+    ):
+        await asyncio.sleep(IDENTITY_POLL_S)
 
 
 async def lease_renew_loop(
