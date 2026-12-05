@@ -11,6 +11,8 @@ All notable changes to Narwhal are documented in this file. Releases after 0.52.
 
 ### Fixed
 
+- `narwhal-profile` sweeps prefill from 1024 tokens by default, as `narwhal deploy init` writes. Below about 1000 tokens a prefill can take half the time of the lengths above it, and the 256- and 700-token points failed the prefill fit with a worst-point error above 50%.
+- The decode probe's `insufficient complete-cohort intervals` error names `--limits` when no interval had every stream of a cohort decoding, as on an engine whose `max_num_seqs` is below the concurrency point.
 - `narwhal deploy shell`, `transfer-measure` and `fabric` read the hosts of a recorded run. With a run record and no `--hosts`, they failed on `config/hosts.local.json`, a relative path that only `discover` resolves.
 - The router writes its log and its journal from threads. A log or journal write that waited on a busy disk or a full pipe held the event loop for over a second, and the saturation check then refused the requests that arrived meanwhile with HTTP 429 `router saturated`. `narwhal dev demo` exited 1 in about one run in six on a loaded workstation.
 - `narwhal deploy init` and the `discover` stage refuse SSH hosts that report the same GPU by UUID, such as containers that share one machine's GPUs, when engines on both would use it. Before, both hosts got an engine on that GPU.

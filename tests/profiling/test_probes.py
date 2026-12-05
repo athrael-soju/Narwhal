@@ -9,6 +9,7 @@ import pytest
 
 from narwhal.backends import load as load_backend
 from narwhal.profiling.model import Profile
+from narwhal.profiling.probe import decode
 from narwhal.profiling.probe.decode import (
     DecodeEngineError,
     decode_cells,
@@ -276,6 +277,18 @@ async def test_decode_probe_reruns_a_refused_cohort_then_fails(engines, client):
         await probe_decode(client, URL, "m", VLLM.dialect, (1, 2), 3, input_lens=(5, 10))
     streams = [r for r in engines["e0"].requests if r.url.path == "/v1/completions"]
     assert len(streams) == 3
+
+
+@pytest.mark.anyio
+async def test_a_cohort_that_never_decodes_together_names_the_sequence_limit(client, monkeypatch):
+    async def apart(client, url, model, prompt, input_len, c, tokens, dialect):
+        return ([(0.01, 0.0, 0.0)] * 2 * c if c == 1 else []), {}
+
+    monkeypatch.setattr(decode, "_retried_cohort", apart)
+
+    cohort = r"got 0, need 4, isl=5, c=2.*pass --limits with the max_num_seqs"
+    with pytest.raises(RuntimeError, match=cohort):
+        await probe_decode(client, URL, "m", VLLM.dialect, (1, 2), 3, input_lens=(5, 10))
 
 
 @pytest.mark.parametrize(

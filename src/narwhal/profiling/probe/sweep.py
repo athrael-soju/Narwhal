@@ -6,7 +6,9 @@ import json
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 
-PREFILL_LENS = (256, 700, 1024, 1300, 2300, 4096, 4300, 8300, 12300, 16300)
+# Below about 1000 tokens a prefill can take half the time of the lengths above it, a step
+# that the quadratic fit cannot follow, so the sweep starts at 1024.
+PREFILL_LENS = (1024, 1300, 2300, 4096, 4300, 8192, 8300, 12300)
 DECODE_CONCURRENCY = (1, 4, 16, 48)
 DECODE_INPUT_LENS = (512, 4096, 8192)
 DECODE_TOKENS = 64

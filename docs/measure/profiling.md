@@ -23,6 +23,7 @@ For how the router uses a profile, see [Profiles and cost models](../concepts/pr
 - A [router fleet file](../reference/configuration/router-fleet-file.md) that lists the engines. [Running a router with existing engines](../deploy/manual.md) shows how to write one.
 - For a sweep, all engines listed in the fleet file must be running and responding on their health routes, and the engines the sweep uses must be idle. The sweep sends its own load to them.
 - For a merge or a refit, the saved stores and sample sidecars. Neither contacts an engine.
+- On SSH hosts, run the commands in `narwhal deploy shell --role router`. The fleet file that the router loads there is `runs/deploy/<run id>/stages/fleet-limits/attempt-<n>/fleet.json`, and its `profiles.path` names the store of the deployment. `runs/deployment/profiling-limits.json` is the limits file of the fleet.
 - For a copy, the store at `profiles.path` with its sample sidecar, and the new engine running with its attestation sidecar. The command does not contact the source engine.
 
 ## Measure running engines
@@ -59,7 +60,7 @@ After the command drops the points above an engine's live context limit, the swe
 narwhal-profile --fleet fleet.json --prefill-lens 256,512,1024,2048 --decode-input-lens 512,1024
 ```
 
-`--limits` is a profiling limits file with the `max_num_seqs` of every engine. The sweep then drops the decode concurrency points above the limit of an engine and adds the limit itself as a point. For the file, see [Profile and calibration files](../reference/files/profiles.md).
+`--limits` is a profiling limits file with the `max_num_seqs` of every engine. The sweep then drops the decode concurrency points above the limit of an engine and adds the limit itself as a point. Without it, a point above the `max_num_seqs` of an engine never has that many streams decoding together, and the sweep stops with `insufficient complete-cohort intervals`. For the file, see [Profile and calibration files](../reference/files/profiles.md).
 
 ### Reprofile selected engines
 
