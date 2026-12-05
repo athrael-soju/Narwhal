@@ -20,6 +20,7 @@ All notable changes to Narwhal are documented in this file. Releases after 0.52.
 
 ### Changed
 
+- The tested SGLang image is `lmsysorg/sglang:v1.0.0`. SGLang 1.0 switches an engine's role only for a request with its admin key, so engines launch with the engine key as both `--api-key` and `--admin-api-key`, and an SGLang fleet needs `engineKey` in the secrets file on SSH or `spec.engines.apiKeySecret` on Kubernetes; `deploy init` generates it. `ENGINE_ARGS` accepts `--disable-decode-cuda-graph` and `--disable-prefill-cuda-graph` in place of `--disable-cuda-graph`, which SGLang 1.0 removed.
 - The tested vLLM image is `vllm/vllm-openai:v0.34.0`. NIXL handshakes between v0.34.0 and v0.30.0 engines fail, so upgrade every engine of a fleet together. `ENGINE_ARGS` accepts `--no-enable-extensible-kv-cache`.
 - When `narwhal-profile` retries a rejected decode fit, it repeats only the decode sweep and the prefill-share measurement. It reuses the cold- and cached-prefill samples while the engine's process generation is unchanged.
 - `narwhal deploy transfer-measure`, `cache-groups` and `fabric` read the host inventory and the launch configuration from the run's recorded `discover` attempt and do not accept `--config` or `--hosts`. Remove both options from scripts that call these commands.

@@ -28,7 +28,11 @@ def server_args(args: list[str], environ: dict[str, str]) -> list[str]:
 
 
 def serve(args: list[str]) -> None:
-    """Run the SGLang server with kept Mooncake registrations and a redacted API key."""
+    """Run the SGLang server with kept Mooncake registrations and a redacted API key.
+
+    The engine key is also the admin key, which SGLang requires on `/pd_role_switch` and,
+    once an admin key is set, on `/flush_cache`.
+    """
     environ = dict(os.environ)
     key = environ.pop(API_KEY_ENV, "")
     arguments = server_args(args, environ)
@@ -37,7 +41,8 @@ def serve(args: list[str]) -> None:
     keep_mooncake_registrations()
     if key:
         redact_output(key)
-    sys.argv = ["sglang.launch_server", *arguments, *(["--api-key", key] if key else [])]
+    keys = ["--api-key", key, "--admin-api-key", key] if key else []
+    sys.argv = ["sglang.launch_server", *arguments, *keys]
     runpy.run_module("sglang.launch_server", run_name="__main__", alter_sys=True)
 
 
