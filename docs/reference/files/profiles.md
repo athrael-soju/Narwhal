@@ -113,6 +113,7 @@ Each entry of `engines` has these fields:
 | `cached_prefill` | object | `samples` with the cached fit, or with the `reason` the engine kept a cold fit. |
 | `colocated_load` | object | Neighbour load of a shared-device measurement. |
 | `rejected_measurements` | list of strings | Rejection message of each earlier measurement of the engine in this run. Written when a decode fit was rejected. |
+| `seconds` | object | Wall-clock seconds of each phase of the sweep: `warmup`, `prefill`, `decode`, `cached_prefill`, `fits`, `prefill_share` and `role_switch` where they ran, and `engine` for the whole measurement of the engine. |
 | `profile` | object | The profile row that the sweep produced. |
 | `error` | string | Error of a failed sweep, in place of `profile`. |
 | `copied_from` | object | Written by `--copy-from`: source `iid`, the source store path `profiles`, its `profiles_sha256` and `kv_capacity_tokens`. |

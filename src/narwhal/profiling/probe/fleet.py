@@ -11,6 +11,7 @@ import multiprocessing
 import sys
 import tempfile
 import threading
+import time
 from collections.abc import Awaitable, Callable, MutableSequence
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import asdict, dataclass, field, replace
@@ -717,6 +718,7 @@ class _Profiler:
     ) -> Profile:
         cfg, load = self.cfg, colocation.load
         timeout_s = self.observation_timeout_s or cfg.health_timeout_s
+        started = time.monotonic()
         if colocation.peerless:
             async with self.key.client(timeout=cfg.health_timeout_s) as control:
                 self.kept.switched.update(peer.url for peer in colocation.members)
@@ -782,6 +784,9 @@ class _Profiler:
         if generation.process_digest != current.process_digest:
             raise ValueError(f"{spec.iid}: engine generation changed during profiling")
         profile = replace(profile, generation_digest=generation.digest)
+        seconds = engine_evidence.setdefault("seconds", {})
+        if isinstance(seconds, dict):
+            seconds["engine"] = round(time.monotonic() - started, 3)
         limits = cfg.profile_validation
         problems = decode_evidence_problems(
             profile,

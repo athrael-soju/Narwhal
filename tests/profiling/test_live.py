@@ -77,6 +77,16 @@ def test_a_sweep_writes_a_profile_bound_to_the_engine_generation(
     assert f"wrote 1 profile(s) to {tmp_path / 'profiles.json'}" in capsys.readouterr().out
 
 
+def test_a_sweep_records_the_seconds_of_each_phase(sweep, tmp_path, capsys):
+    assert sweep() == 0
+
+    seconds = evidence(tmp_path)["e0"]["seconds"]
+    assert {"prefill", "decode", "fits", "engine"} <= set(seconds)
+    assert all(value >= 0 for value in seconds.values())
+    assert seconds["engine"] >= sum(value for phase, value in seconds.items() if phase != "engine")
+    assert "    seconds: " in capsys.readouterr().out
+
+
 def test_a_sweep_fits_warm_prefill_on_an_engine_with_a_prefix_cache(sweep, timed_engines, tmp_path):
     timed_engines["e0"].prefix_cache = True
 

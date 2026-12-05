@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import time
 from collections.abc import Awaitable, Callable
 from dataclasses import replace
 from typing import Any
@@ -87,10 +88,25 @@ async def profile_instance(
     prefill_on_decode: bool = False,
 ) -> Profile:
     """Profile measured on one engine by its prefill, decode and warm prefill sweeps."""
+    seconds: dict[str, float] = {}
+    if evidence is not None:
+        evidence["seconds"] = seconds
+    started = time.monotonic()
+
+    def lap(phase: str) -> None:
+        nonlocal started
+        now = time.monotonic()
+        seconds[phase] = round(seconds.get(phase, 0.0) + now - started, 3)
+        started = now
 
     async def serve_as(role: Role) -> None:
+        nonlocal started
         if roles is not None:
+            switching = time.monotonic()
             await roles(role)
+            spent = time.monotonic() - switching
+            seconds["role_switch"] = round(seconds.get("role_switch", 0.0) + spent, 3)
+            started += spent
 
     s = sweep or Sweep()
     print(f"  {iid}")
@@ -112,6 +128,7 @@ async def profile_instance(
                 observation_timeout_s,
             )
         print(f"    warm-up: {2 * s.warmup_requests} discarded requests")
+        lap("warmup")
     hits_before = await prefix_cache_hits(client, url, metrics, observation_timeout_s or 30.0)
     block_tokens = await cache_block_tokens(client, url, metrics, observation_timeout_s or 30.0)
     await serve_as(Role.PREFILL)
@@ -129,6 +146,7 @@ async def profile_instance(
     if evidence is not None:
         evidence["prefill"] = prefill
     await _require_cold(client, iid, url, metrics, hits_before, observation_timeout_s, evidence)
+    lap("prefill")
     prefill_fit, representatives, prefill_fit_mape = fit_prefill_samples(prefill, block_tokens)
     split = prefill_fit[3]
     print(
@@ -162,6 +180,7 @@ async def profile_instance(
         block_tokens=block_tokens,
         skipped=decode_skipped,
     )
+    lap("decode")
     decode_tokens_used = [
         used for row in decode_intervals if isinstance(used := row.get("tokens"), int)
     ]
@@ -193,6 +212,7 @@ async def profile_instance(
             max_model_len=max_model_len,
             block_tokens=block_tokens,
         )
+        lap("cached_prefill")
     slope, request_slope, intercept = fit_decode_plane(decode)
     coefficients = (slope, request_slope, intercept)
     if capacity is None:
@@ -216,6 +236,7 @@ async def profile_instance(
         decode_min_output_tokens=1,
         decode_max_output_tokens=max(decode_tokens_used, default=s.decode_tokens),
     )
+    lap("fits")
     if prefill_on_decode:
         await serve_as(Role.DECODE)
         share_samples: list[dict[str, object]] = []
@@ -248,6 +269,8 @@ async def profile_instance(
             profile = replace(
                 profile, decode_prefill_slowdown=slowdown, decode_prefill_max_share=max_share
             )
+        lap("prefill_share")
+    print("    seconds: " + ", ".join(f"{phase} {value:.1f}" for phase, value in seconds.items()))
     try:
         if reason is not None:
             raise ValueError(reason)
