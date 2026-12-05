@@ -104,7 +104,20 @@ Repeat `--router` for each router of a pair. Without a fleet file, every action 
 narwhal deploy status
 ```
 
-On SSH hosts, `status` prints one line for each stage with its state, its attempt and its evidence directory. A failed stage also shows its failure and a recovery link. One line for each live check follows:
+On SSH hosts, `status` prints one line for each stage with its state, its attempt and its evidence directory. A failed stage also shows its failure and a recovery link. One line for each live check follows. An excerpt from a fleet of eight engines whose `profile` evidence came from an earlier run through `--reuse-from`:
+
+```text
+profile: passed, reused from run 89a2ae60ed67489f927d8b5024b8c431 (<earlier run directory>), attempt 6, <run directory>/stages/profile/attempt-6
+calibrate: passed, attempt 3, <run directory>/stages/calibrate/attempt-3
+router-start[node-1]: passed, attempt 7, <run directory>/stages/router-start/node-1/attempt-7
+monitoring: passed, attempt 3, <run directory>/stages/monitoring/attempt-3
+launch[engine-1]: holds
+engine_identity[engine-1]: holds
+router_identity[node-1]: holds
+load_balancer_identity: holds
+monitoring_identity: holds
+```
+
 
 | Live check state | Meaning |
 | --- | --- |
