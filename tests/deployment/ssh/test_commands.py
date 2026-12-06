@@ -259,6 +259,20 @@ def test_run_stops_before_any_stage_when_a_host_check_fails(fleet_file, deploy, 
 
     assert (status, result["status"]) == (1, "failed_gate")
     assert not (fleet_file.parent / ".narwhal/runs/first-fleet").exists()
+    assert any(
+        note.startswith("no first-token budget estimate") for note in result["data"]["notes"]
+    )
+
+
+def test_run_stopped_by_a_host_check_prints_the_estimate_notes(fleet_file, checked, capsys):
+    checked(b={"info": '["name=userns"]'})
+
+    status = command.main(
+        ["deploy", "run", "--fleet", str(fleet_file), "--until", "access", *RELEASE]
+    )
+
+    assert status == 1
+    assert "Note: no first-token budget estimate" in capsys.readouterr().out
 
 
 def test_run_reports_the_stage_that_failed_with_its_recovery(fleet_file, deploy, checked, answer):
@@ -284,7 +298,15 @@ def test_run_prints_plain_lines_outside_json_mode(fleet_file, checked, answer, c
     )
 
     assert status == 0
-    assert "reached access; 2 stage instances ran." in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "reached access; 2 stage instances ran." in out
+    assert "Note: no first-token budget estimate" in out
+
+
+def test_run_records_the_estimate_notes_in_json_mode(accessed):
+    assert any(
+        note.startswith("no first-token budget estimate") for note in accessed["data"]["notes"]
+    )
 
 
 def test_status_lists_each_container_the_run_never_recorded(fleet_file, accessed, deploy, answer):

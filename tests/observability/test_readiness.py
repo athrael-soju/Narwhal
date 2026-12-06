@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import urllib.error
+from functools import partial
 
 import pytest
 
@@ -206,7 +207,9 @@ def test_wait_collection_fails_when_every_router_of_a_pair_is_down(collect, fake
             id="router-down",
         ),
         pytest.param(
-            {ENGINES: refusal(STANDBY)}, r"HTTP 503: standby \(lease_held\)", id="standby"
+            {ENGINES: partial(refusal, STANDBY)},
+            r"HTTP 503: standby \(lease_held\)",
+            id="standby",
         ),
         pytest.param(
             {TARGETS: active(ROUTER_UP, target("engines", "10.0.1.1:8000", "down", iid="e0"))},
