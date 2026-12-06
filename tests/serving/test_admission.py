@@ -266,6 +266,28 @@ async def test_predictive_admission_serves_a_request_inside_the_budget(
     assert journal()[0]["admission_price"]["own_prefill_s"] == pytest.approx(0.0101)
 
 
+async def test_predictive_admission_prices_queued_prefills_with_one_curve_constant(
+    build, connect, make_config, engines, journal
+):
+    cfg = make_config(admission="predictive")
+    # With 0.7 s per prompt, two queued prefills and this one would price at 2.1 s against
+    # the 2 s budget; the queued pair shares one constant.
+    ProfileStore(cfg.profiles_path).put(dataclasses.replace(profile("p0"), ttft_c=0.7))
+    client = await connect(build(cfg))
+    gate = asyncio.Event()
+    engines.queue("p0", gate, gate)
+    queued = [asyncio.create_task(client.post("/v1/completions", json=PROMPT)) for _ in range(2)]
+    await engines.arrived(2)
+
+    response = await client.post("/v1/completions", json=PROMPT)
+
+    gate.set()
+    await asyncio.gather(*queued)
+    assert response.status_code == 200
+    backlogs = sorted(row["admission_price"]["backlog_s"] for row in journal())
+    assert backlogs == [0.0, pytest.approx(0.7, abs=0.01), pytest.approx(0.7, abs=0.01)]
+
+
 @pytest.mark.parametrize(
     ("cause", "retry_after", "refused_cause", "words"),
     [

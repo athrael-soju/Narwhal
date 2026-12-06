@@ -12,7 +12,7 @@ from functools import cached_property
 from typing import TYPE_CHECKING
 
 from ...types import Instance, Phase, Request, Role
-from ..prefill import prefill_seconds
+from ..prefill import prefill_seconds, queued_prefill_ends
 
 if TYPE_CHECKING:
     from .placement import GlobalScheduler
@@ -238,13 +238,20 @@ def decode_occupancy(
     own_prefill: dict[str, float] = {}
     for inst in scheduler.monitor.instances.values():
         prefill_profile = scheduler.profiles.get(inst.iid)
-        done = 0.0
+        queue: list[Request] = []
         for r in inst.prefill.values():
-            seconds = prefill_seconds(prefill_profile, r) if prefill_profile is not None else 0.0
             if r.rid in gated:
-                own_prefill[r.rid] = seconds
-                continue
-            done += seconds
+                own_prefill[r.rid] = (
+                    prefill_seconds(prefill_profile, r) if prefill_profile is not None else 0.0
+                )
+            else:
+                queue.append(r)
+        prefill_ends = (
+            queued_prefill_ends(prefill_profile, queue)
+            if prefill_profile is not None
+            else [0.0] * len(queue)
+        )
+        for done, r in zip(prefill_ends, queue, strict=True):
             prefilled[r.rid] = done
             prefilling.append((done, r))
 
