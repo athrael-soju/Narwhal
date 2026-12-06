@@ -423,6 +423,30 @@ def test_captured_queued_prefill_queues_waiting_requests_by_arrival(captured, re
     assert snapshot.queued_prefill_s == pytest.approx(1.3)
 
 
+def test_capture_reads_the_prefill_pool_from_one_engine_list(
+    fleet, offer, request_for, clock, monkeypatch
+):
+    controller = fleet("PPDD")
+    offer(controller, 10, 100, 10)
+    controller.monitor.waiting["q"] = request_for("q", 100, arrived_at=clock())
+    controller.scheduler.quarantine("p1", 5.0)
+    availability = controller.scheduler.availability
+    read = availability.live_instances
+
+    def live_instances(role=None, **kwargs):
+        instances = read(role, **kwargs)
+        clock.advance(5.0)  # p1's quarantine ends before any later read
+        return instances
+
+    monkeypatch.setattr(availability, "live_instances", live_instances)
+
+    snapshot = controller.scorer.capture(
+        clock(), controller.last_demand, utilization=0.8, observed_load=(0.0, 0.0)
+    )
+
+    assert snapshot.queued_prefill_s > 0.0
+
+
 def test_project_prefill_needs_profiles_for_the_whole_pool(fleet, request_for, clock):
     controller = fleet("PDD", unprofiled=("p0",))
 

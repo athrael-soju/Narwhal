@@ -422,8 +422,9 @@ class SplitScorer:
         )
         prefill_profiles = {
             inst.iid: profile
-            for inst in self.scheduler.live_instances(Role.PREFILL)
-            if (profile := self.scheduler.profiles.get(inst.iid)) is not None
+            for inst in instances
+            if inst.role is Role.PREFILL
+            and (profile := self.scheduler.profiles.get(inst.iid)) is not None
         }
         waiting = tuple(self.monitor.waiting.values())
         resident_prefill = 0.0
