@@ -17,6 +17,7 @@ from .report import VERSION
 from .run import Run
 
 COMPARISON_KIND = "narwhal-router-benchmark-comparison"
+REGRESSED = 3
 
 
 def comparison(runs: list[dict], base_label: str, branch_label: str) -> dict:
@@ -52,6 +53,17 @@ def comparison(runs: list[dict], base_label: str, branch_label: str) -> dict:
     }
 
 
+def verdict(ratio: float | None, min_ratio: float | None) -> str | None:
+    """Reason that a comparison fails its lowest accepted ratio, or None when it passes."""
+    if min_ratio is None:
+        return None
+    if ratio is None:
+        return "the comparison has no ratio"
+    if ratio < min_ratio:
+        return f"ratio {ratio:.3f} is below --min-ratio {min_ratio:g}"
+    return None
+
+
 def compare(args: argparse.Namespace, allocation: Allocation) -> int:
     """Run the base and branch sources alternately and write the comparison."""
     args.out.mkdir(mode=0o700, parents=True)
@@ -80,4 +92,7 @@ def compare(args: argparse.Namespace, allocation: Allocation) -> int:
     with open_private(args.out / "comparison.txt") as out:
         out.write(text)
     print(text, end="", flush=True)
+    if failure := verdict(doc["ratio"], args.min_ratio):
+        print(f"Router benchmark failed: {failure}.", file=sys.stderr)
+        return REGRESSED
     return 0
