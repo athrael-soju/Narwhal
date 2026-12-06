@@ -16,6 +16,7 @@ All notable changes to Narwhal are documented in this file. Releases after 0.52.
 
 ### Fixed
 
+- A decode stream no longer fails when a chunk carries text with an empty `token_ids` list. SGLang can send a token's ID one chunk before its text, and the router ended that stream with an error after output had started.
 - `preflight` warms each consumer with one handoff before it holds the consume probes to the first-token deadline. A deployment that kept `profile` and `calibrate` failed `consume` on restarted SGLang engines, whose first handoff missed the deadline.
 - The router leaves an engine's first handoff after it joins or takes the decode role, and the handoffs that overlap it, out of the handoff delay that admission adds to the projected TTFT. On SGLang v1.0.0 those handoffs took 7 to 9 s, and the delay they set refused every request of the next interval with HTTP 429.
 
