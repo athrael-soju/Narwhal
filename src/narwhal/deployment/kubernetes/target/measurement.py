@@ -25,6 +25,7 @@ from ...pipeline.runner.contract import Outcome
 from ...spec.inputs import settings
 from ...spec.role_env import (
     HELPER_DIRECTORY,
+    env_file,
     helpers,
     read_environment,
 )
@@ -70,7 +71,7 @@ class Measurement:
         engine = engines[role]
         node = engine.host.id
         files = {
-            f"runs/deployment/.env.{role}": self.deployment.engine_stages.job_env(
+            env_file(role): self.deployment.engine_stages.job_env(
                 read_environment(package / node / f".env.{role}"), credential=True
             ),
             f"config/engine-launch.{role}.json": (

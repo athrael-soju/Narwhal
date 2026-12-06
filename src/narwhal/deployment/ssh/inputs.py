@@ -23,6 +23,8 @@ from ...observability.stack.start.services import (
     grafana_bind_host,
     parse_prometheus_listener,
 )
+from ...profiling import calibration
+from ...profiling import store as profile_store
 from ...runtime.control_token import (
     BASE64URL_CHARACTERS,
     GENERATE,
@@ -39,6 +41,7 @@ from ..pipeline import supervision
 from ..pipeline.commands import stage_limit
 from ..pipeline.runner.contract import Input
 from ..provision import discovery
+from ..remote import mount_layout
 from ..spec import router_settings
 from ..spec.hosts import Host
 from ..spec.inputs import (
@@ -412,9 +415,12 @@ def inputs(env: Mapping[str, str], trial: capacity.Snapshot | None = None) -> di
                     f"NARWHAL_PREFIX_CACHING or NARWHAL_NODE_{node}_PREFIX_CACHING to false"
                 )
     try:
-        engine_backend(env.get("NARWHAL_ENGINE_BACKEND"))
+        backend = engine_backend(env.get("NARWHAL_ENGINE_BACKEND"))
     except ValueError as error:
         problems.append(f"NARWHAL_ENGINE_BACKEND: {error}")
+    else:
+        if backend.api_key_reason and not env.get(ENGINE_KEY_ENV):
+            problems.append(f"set {ENGINE_KEY_ENV}: {backend.api_key_reason}")
     if not env.get("NARWHAL_ENGINE_MODEL_NAME"):
         problems.append("set NARWHAL_ENGINE_MODEL_NAME to the served model name")
     model = None
@@ -475,6 +481,9 @@ def inputs(env: Mapping[str, str], trial: capacity.Snapshot | None = None) -> di
         "deadline_margin": Input.value(_values(env, (MARGIN,)), source),
         "profiling": Input.value(_values(env, (*PROFILE, router_settings.PROFILE_ENV)), source),
         "calibration": Input.value(_values(env, CALIBRATION), source),
+        "profile_method": Input.value(profile_store.METHOD_VERSION, "narwhal-profile"),
+        "calibration_method": Input.value(calibration.METHOD_VERSION, "narwhal-check"),
+        "container_mounts": Input.value(mount_layout(), "narwhal deploy"),
         "fabric_workload": Input.value(
             _values(env, [name for _, name, _ in fabric_budget.WORKLOAD]), source
         ),

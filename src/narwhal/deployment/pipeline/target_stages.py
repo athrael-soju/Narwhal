@@ -12,7 +12,7 @@ from narwhal.engines.attestation import AttestationDocument, launch_digest
 
 from .. import model_fetch
 from ..capacity import feasibility
-from ..launch_engine.backend import cache_capture, launcher, transfer_measurement
+from ..launch_engine.backend import cache_capture, engine_backend, launcher, transfer_measurement
 from ..spec import router_settings
 from ..spec.inputs import Settings, limits_slo, node_number
 from .deploy_graph import CACHE_CAPTURE, MODEL_FETCH, TRANSFER_MEASUREMENT
@@ -68,6 +68,9 @@ def profile_args(values: Settings, fleet: str, limits: str, backend: str | None)
     ]
     if values.decode_concurrency:
         args += ["--decode-concurrency", values.decode_concurrency]
+    repeats = values.decode_repeats or engine_backend(backend).decode_repeats
+    if repeats is not None:
+        args += ["--decode-repeats", str(repeats)]
     if transfer_measurement(launcher(backend)) is not None:
         args.append("--no-router")
     return args

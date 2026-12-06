@@ -10,7 +10,7 @@ from narwhal.deployment import balancer
 def test_render_binds_the_address_and_forwards_to_both_routers():
     text = balancer.render(balancer.shipped(), "10.0.0.9:8080", ("10.0.0.1:8000", "10.0.0.2:8001"))
 
-    assert "bind 10.0.0.9:8080\n" in text
+    assert "bind 10.0.0.9:8080 proto h1\n" in text
     assert "10.0.0.1:8000" in text
     assert "10.0.0.2:8001" in text
     assert "ROUTER_" not in text
@@ -44,11 +44,22 @@ def test_render_adds_a_tls_listener_with_the_same_route_rules():
     text = balancer.render(balancer.shipped(), "10.0.0.9:8080", ("a:1", "b:2"), "10.0.0.9:8443")
 
     lines = text.splitlines()
-    plain = lines.index("    bind 10.0.0.9:8080")
+    plain = lines.index("    bind 10.0.0.9:8080 proto h1")
     assert lines[plain + 1] == (
-        f"    bind 10.0.0.9:8443 ssl crt {balancer.CONTAINER_CERTIFICATE} ssl-min-ver TLSv1.2"
+        f"    bind 10.0.0.9:8443 ssl crt {balancer.CONTAINER_CERTIFICATE} ssl-min-ver TLSv1.2 "
+        "alpn http/1.1 proto h1"
     )
     assert text.count("http-request deny deny_status 404 unless") == 1
+
+
+def test_every_listener_accepts_http_1_only_and_the_tls_one_offers_only_http_1_1():
+    text = balancer.render(balancer.shipped(), "10.0.0.9:8080", ("a:1", "b:2"), "10.0.0.9:8443")
+
+    binds = [line.split() for line in text.splitlines() if line.strip().startswith("bind ")]
+    assert len(binds) == 2
+    assert all(bind[bind.index("proto") + 1] == "h1" for bind in binds)
+    [listener] = [bind for bind in binds if "ssl" in bind]
+    assert listener[listener.index("alpn") + 1] == "http/1.1"
 
 
 def test_render_without_a_tls_address_binds_no_certificate():

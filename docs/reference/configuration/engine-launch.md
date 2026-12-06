@@ -216,11 +216,13 @@ A model file must be a `.gguf` file, and `expected_packages` must then include `
 | `extra_args` | Options |
 | --- | --- |
 | With a value | `--mem-fraction-static`, `--chunked-prefill-size`, `--max-total-tokens`, `--max-prefill-tokens`, `--reasoning-parser`, `--load-format`, `--disaggregation-ib-device`, `--mamba-ssm-dtype`, `--max-mamba-cache-size`, `--mamba-radix-cache-strategy`, `--decode-attention-backend` |
-| Flags | `--trust-remote-code`, `--disable-cuda-graph`, `--enable-mixed-chunk`, `--disable-overlap-schedule` |
+| Flags | `--trust-remote-code`, `--disable-decode-cuda-graph`, `--disable-prefill-cuda-graph`, `--enable-mixed-chunk`, `--disable-overlap-schedule` |
 
 Each option appears at most once. Environment prefixes: `SGLANG_`, `MOONCAKE_`, `MC_`, `UCX_`, `NIXL_`, `NCCL_`, `PYTORCH_` and `SAFETENSORS_`. The launcher also owns `SGLANG_HOST_IP`, `SGLANG_DISAGGREGATION_BOOTSTRAP_TIMEOUT`, `NARWHAL_SGLANG_BOOTSTRAP_HOST`, `NARWHAL_SGLANG_BOOTSTRAP_PORT` and `NARWHAL_SGLANG_API_KEY`.
 
 An SGLang engine takes a model directory. A model file is refused.
+
+SGLang switches an engine's role only for a request with its admin key. The launcher passes the engine API key as both `--api-key` and `--admin-api-key`, so an SGLang fleet needs one: `engineKey` in the SSH secrets file or `spec.engines.apiKeySecret` on Kubernetes.
 
 #### TensorRT-LLM
 

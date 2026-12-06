@@ -1128,7 +1128,7 @@ def ssh_init(
         ATTESTATION_KEY_KEY: token_hex(32),
         **derived.secrets,
     }
-    if engine_key:
+    if engine_key or engine_backend(derived.backend).api_key_reason:
         generated[ENGINE_KEY_KEY] = token_hex(32)
     else:
         derived.notes.append(

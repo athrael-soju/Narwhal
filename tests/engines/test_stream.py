@@ -85,11 +85,11 @@ def test_event_choices_rejects_a_malformed_choice_list(obj):
         ([{"text": "a", "token_ids": [1, 2]}, {"text": "b", "token_ids": [3]}], (1, 2, 3)),
         ([{"finish_reason": "stop"}], ()),
         ([{"text": "a"}], None),
-        ([{"delta": {"content": "a"}, "token_ids": []}], None),
+        ([{"delta": {"content": "a"}, "token_ids": []}], ()),
         ([{"text": "a", "token_ids": [True]}], None),
         ([{"text": "a", "token_ids": [-1]}], None),
     ],
-    ids=["two-choices", "no-output", "missing-ids", "empty-ids", "bool-id", "negative-id"],
+    ids=["two-choices", "no-output", "missing-ids", "held-back-text", "bool-id", "negative-id"],
 )
 def test_token_ids_collects_the_ids_of_every_choice_with_output(choices, ids):
     assert token_ids(choices) == ids

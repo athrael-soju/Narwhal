@@ -217,3 +217,44 @@ def test_decode_check_passes_a_request_no_engine_could_serve_alone(busy, request
     scheduler = busy((100, 10))
 
     assert decode_refusal(scheduler, request_for("r", 60_000, wanted_len=10)) is None
+
+
+def test_queued_handoffs_finish_prefill_before_a_request_placed_behind_them(build, request_for):
+    # Prefill takes 1 ms per token plus a constant of 100 ms; a decode step takes 10 ms.
+    scheduler = build(
+        "PD",
+        profile_fields={
+            "ttft_c": 0.1,
+            "tpot_slope": 0.0,
+            "tpot_intercept": 0.01,
+            "decode_max_requests": 1,
+        },
+    )
+    scheduler.monitor.dispatched("d1", request_for("r", 50, "decode", wanted_len=10))
+    for n in range(5):
+        scheduler.monitor.dispatched("p0", request_for(f"q{n}", 50, wanted_len=10))
+    request = request_for("new", 50, wanted_len=10)
+    ready_s = scheduler.prefill_ready_s(request, scheduler.monitor.instances["p0"])
+
+    occupancy = decode_occupancy(scheduler, 50)
+    started, ((start, _, _),) = occupancy.schedule(1, ((ready_s, ready_s + 0.1, 60),))
+
+    assert ready_s == pytest.approx(0.5)
+    handoffs = [first for first, _, _ in occupancy.queued]
+    assert handoffs == pytest.approx([0.15, 0.2, 0.25, 0.3, 0.35])
+    assert start == pytest.approx(max(end for _, end, _ in started))
+
+
+def test_queued_handoffs_follow_the_order_prefills_reach_the_engine(build, request_for):
+    # Prefill takes 1 ms per token plus a constant of 100 ms.
+    scheduler = build("PD", profile_fields={"ttft_c": 0.1})
+    scheduler.monitor.dispatched("p0", request_for("held", 300, wanted_len=10))
+    scheduler.monitor.dispatched("p0", request_for("sent", 50, wanted_len=10))
+    scheduler.monitor.prefill_sent("p0", "sent")
+
+    occupancy = decode_occupancy(scheduler, 50)
+
+    assert [(first, kv) for first, _, kv in occupancy.queued] == [
+        (pytest.approx(0.15), 60),
+        (pytest.approx(0.45), 310),
+    ]

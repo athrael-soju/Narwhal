@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import random
+from itertools import pairwise
+
 import pytest
 
 from narwhal.scheduling.monitor import InstanceMonitor
-from narwhal.types import Instance, Role
+from narwhal.types import Instance, Request, Role
 
 
 @pytest.fixture
@@ -66,6 +69,7 @@ def test_output_tokens_grow_the_leg_and_the_engines_decoding_set(monitor, stream
 
 
 def test_roll_interval_publishes_the_mean_gap_and_the_handoff_delay(monitor, stream):
+    stream("r0", [0.1])
     stream("r1", [1.0, 0.25, 0.75])
 
     assert monitor.current_token_interval("d1") == 0.5
@@ -73,6 +77,43 @@ def test_roll_interval_publishes_the_mean_gap_and_the_handoff_delay(monitor, str
     monitor.roll_interval()
     assert (monitor.mean_token_interval("d1"), monitor.handoff_delay("d1")) == (0.5, 1.0)
     assert monitor.current_token_interval("d1") == 0.0
+
+
+def test_a_new_engine_leaves_its_first_handoff_out_of_the_handoff_delay(monitor, stream):
+    stream("r0", [5.0])
+    stream("r1", [1.0])
+
+    monitor.roll_interval()
+
+    assert monitor.handoff_delay("d1") == 1.0
+
+
+def test_handoffs_that_overlap_the_first_after_a_cold_start_are_left_out(
+    monitor, clock, request_for
+):
+    for rid in ("r1", "r2"):
+        monitor.dispatched("p0", request_for(rid, 100))
+        monitor.first_token("p0", rid)
+        monitor.dispatched("d1", request_for(rid, 100, "decode", prefill_instance="p0"))
+    clock.advance(5.0)
+    monitor.output_token("d1", "r1")
+    clock.advance(0.1)
+    monitor.output_token("d1", "r2")
+
+    monitor.roll_interval()
+
+    assert monitor.handoff_delay("d1") == 0.0
+
+
+def test_cold_start_leaves_out_the_next_handoff_of_a_warm_engine(monitor, stream):
+    stream("r0", [0.1])
+    monitor.cold_start("d1")
+    stream("r1", [4.0])
+    stream("r2", [1.0])
+
+    monitor.roll_interval()
+
+    assert monitor.handoff_delay("d1") == 1.0
 
 
 def test_a_quiet_interval_keeps_the_published_gap(monitor, stream):
@@ -223,10 +264,23 @@ def test_a_seat_waiting_request_adds_no_prefill_work(monitor, request_for):
 
     monitor.dispatched("d1", request_for("r2", 400, "decode"))
 
-    assert alone == pytest.approx(0.82)
+    assert alone == pytest.approx(0.81)
     assert monitor.running_prefill_seconds("p0") == pytest.approx(0.41)
     monitor.finished("d1", "r1")
-    assert monitor.running_prefill_seconds("p0") == pytest.approx(0.82)
+    assert monitor.running_prefill_seconds("p0") == pytest.approx(0.81)
+
+
+def test_sent_prefills_lead_the_engine_in_the_order_they_were_sent(monitor, request_for):
+    for rid in ("a", "b", "c"):
+        monitor.dispatched("p0", request_for(rid))
+
+    monitor.prefill_sent("p0", "c")
+    monitor.prefill_sent("p0", "a")
+    monitor.first_token("p0", "c")
+    monitor.dispatched("p0", request_for("d"))
+    monitor.prefill_sent("p0", "d")
+
+    assert list(monitor.instances["p0"].prefill) == ["a", "d", "b"]
 
 
 def test_mean_prefill_price_integrates_resident_prefill_over_the_interval(
@@ -251,24 +305,36 @@ def test_running_prefill_is_free_without_a_profile(clock, request_for):
     assert monitor.running_prefill_seconds("p0") == 0.0
 
 
+def lend(monitor, request):
+    monitor.dispatched("d1", request)
+    monitor.prefill_sent("d1", request.rid)
+
+
+LENDER = {
+    "tpot_slope": 0.0,
+    "tpot_intercept": 0.25,
+    "decode_prefill_slowdown": 0.5,
+    "decode_prefill_max_share": 0.5,
+}
+
+
 @pytest.fixture
 def lending(monitor, store, make_profile, stream, request_for, clock):
     """Monitor whose d1 can lend prefill, with one stream running on it."""
-    store.put(
-        make_profile(
-            "d1",
-            tpot_slope=0.0,
-            tpot_intercept=0.25,
-            decode_prefill_slowdown=0.5,
-            decode_prefill_max_share=0.5,
-        )
-    )
+    store.put(make_profile("d1", **LENDER))
     stream("r1", [0.5])
     return monitor
 
 
+@pytest.fixture
+def slow_lending(lending, store, make_profile):
+    """Lending monitor whose d1 prefill curve has a 0.3 s constant."""
+    store.put(make_profile("d1", **LENDER, ttft_c=0.3))
+    return lending
+
+
 def test_a_gap_beside_a_borrowed_prefill_leaves_out_its_priced_stall(lending, request_for, clock):
-    lending.dispatched("d1", request_for("b1", 990, borrowed=True))
+    lend(lending, request_for("b1", 990, borrowed=True))
     clock.advance(1.0)
     lending.first_token("d1", "b1")
     lending.output_token("d1", "r1")
@@ -277,14 +343,189 @@ def test_a_gap_beside_a_borrowed_prefill_leaves_out_its_priced_stall(lending, re
 
 
 def test_queued_borrowed_legs_are_priced_one_after_another(lending, request_for, clock):
-    lending.dispatched("d1", request_for("b1", 490, borrowed=True))
-    lending.dispatched("d1", request_for("b2", 490, borrowed=True))
+    lend(lending, request_for("b1", 490, borrowed=True))
+    lend(lending, request_for("b2", 490, borrowed=True))
     lending.finished("d1", "b1")
     clock.advance(0.5)
 
+    # b2 moves up to the start and, alone in the queue, carries the curve constant.
     assert lending.stalled_gap("d1") == pytest.approx(0.25)
     clock.advance(0.5)
     assert lending.stalled_gap("d1") == pytest.approx(0.75)
+
+
+def test_borrowed_legs_share_one_curve_constant(lending, request_for, clock):
+    lend(lending, request_for("b1", 490, borrowed=True))
+    lend(lending, request_for("b2", 490, borrowed=True))
+    clock.advance(1.0)
+
+    assert lending.stalled_gap("d1") == pytest.approx(1.0 - 0.5 * (0.5 + 0.49))
+
+
+def test_a_leg_sent_behind_an_overrunning_one_starts_when_it_is_sent(lending, request_for, clock):
+    lend(lending, request_for("b1", 490, borrowed=True))
+    clock.advance(0.6)
+    lend(lending, request_for("b2", 490, borrowed=True))
+    clock.advance(0.6)
+
+    # b1 runs [0, 0.6] and b2, sharing its constant, [0.6, 1.09].
+    assert lending.stalled_gap("d1") == pytest.approx(1.2 - 0.5 * 1.09)
+
+
+def test_a_leg_that_ends_before_one_lent_ahead_of_it_moves_the_later_legs_behind_that_one(
+    lending, request_for, clock
+):
+    for rid in ("b1", "b2", "b3"):
+        lend(lending, request_for(rid, 490, borrowed=True))
+    clock.advance(0.2)
+    lending.finished("d1", "b2")
+    clock.advance(0.8)
+
+    # b1 keeps [0, 0.5] and the constant; b2 never started; b3 takes [0.5, 0.99].
+    assert lending.stalled_gap("d1") == pytest.approx(1.0 - 0.5 * (0.5 + 0.49))
+
+
+def test_a_leg_that_overran_past_the_start_of_the_next_keeps_that_leg_started(
+    slow_lending, request_for, clock
+):
+    lend(slow_lending, request_for("b1", 700, borrowed=True))
+    lend(slow_lending, request_for("b2", 400, borrowed=True))
+    clock.advance(1.2)
+    before = slow_lending.stalled_gap("d1")
+    slow_lending.first_token("d1", "b1")
+
+    # b1 was priced for [0, 1.0] and b2 for [1.0, 1.4]; b2 keeps its start and, alone in the
+    # queue, runs until 1.7 with the curve constant.
+    assert before == pytest.approx(0.6)
+    assert slow_lending.stalled_gap("d1") == pytest.approx(0.6)
+    clock.advance(0.4)
+    assert slow_lending.stalled_gap("d1") == pytest.approx(1.6 - 0.5 * 1.6)
+
+
+def test_the_legs_left_after_one_finishes_share_one_curve_constant(
+    slow_lending, request_for, clock
+):
+    for rid in ("b1", "b2", "b3"):
+        lend(slow_lending, request_for(rid, 400, borrowed=True))
+    clock.advance(0.7)
+    slow_lending.first_token("d1", "b1")
+    clock.advance(0.4)
+    slow_lending.first_token("d1", "b2")
+    clock.advance(0.9)
+
+    # b2 and b3 queue from 0.7 s and end at 0.7 + 0.4 * 2 + 0.3 = 1.8 s, not at 0.7 * 3 = 2.1 s.
+    assert slow_lending.stalled_gap("d1") == pytest.approx(2.0 - 0.5 * 1.8)
+
+
+def test_legs_still_running_after_the_first_finishes_late_cover_the_gap_once(
+    lending, request_for, clock
+):
+    for rid in ("b1", "b2", "b3"):
+        lend(lending, request_for(rid, 490, borrowed=True))
+    clock.advance(1.6)
+    lending.first_token("d1", "b1")
+    clock.advance(0.4)
+
+    # b1 keeps [0, 0.5], b2 runs [0.5, 1.6] and b3 [1.6, 2.09]: the whole gap is priced once.
+    assert lending.stalled_gap("d1") == pytest.approx(2.0 - 0.5 * 2.0)
+    lending.output_token("d1", "r1")
+    assert lending.current_token_interval("d1") == pytest.approx(1.0)
+
+
+def test_a_warm_leg_left_alone_carries_its_own_curve_constant(
+    lending, store, make_profile, request_for, clock
+):
+    store.put(make_profile("d1", warm=True, **LENDER, ttft_c=0.3, cached_ttft_c=0.1))
+    lend(lending, request_for("cold", 400, borrowed=True))
+    lend(lending, request_for("warm", 1000, borrowed=True, cached_tokens={"d1": 300}))
+    clock.advance(0.1)
+    lending.first_token("d1", "cold")
+    clock.advance(1.1)
+
+    # The warm leg runs [0.1, 0.9]: 0.7 s of its own prefill and its 0.1 s constant.
+    assert lending.stalled_gap("d1") == pytest.approx(1.2 - 0.5 * 0.9)
+
+
+def test_a_borrowed_leg_slows_the_lender_from_when_its_prefill_is_sent(lending, request_for, clock):
+    lending.dispatched("d1", request_for("b1", 490, borrowed=True))
+    clock.advance(0.4)
+    lending.prefill_sent("d1", "b1")
+    clock.advance(0.2)
+
+    assert lending.stalled_gap("d1") == pytest.approx(0.6 - 0.5 * 0.2)
+
+
+def test_borrowed_legs_are_lent_in_the_order_their_prefills_are_sent(
+    slow_lending, request_for, clock
+):
+    slow_lending.dispatched("d1", request_for("b1", 700, borrowed=True))
+    slow_lending.dispatched("d1", request_for("b2", 400, borrowed=True))
+    slow_lending.prefill_sent("d1", "b2")
+    slow_lending.prefill_sent("d1", "b1")
+    clock.advance(0.7)
+    slow_lending.first_token("d1", "b2")
+    clock.advance(0.7)
+
+    # b2 runs [0, 0.7] with the constant and b1 from 0.7 behind it.
+    assert slow_lending.stalled_gap("d1") == pytest.approx(1.4 - 0.5 * 1.4)
+
+
+@pytest.mark.parametrize("seed", range(40))
+def test_lent_spans_stay_apart_and_follow_the_borrowed_legs_sent_and_running(
+    lending, store, make_profile, request_for, clock, seed
+):
+    store.put(make_profile("d1", warm=True, **LENDER, ttft_c=0.3, cached_ttft_c=0.1))
+    rng = random.Random(seed)
+    placed: dict[str, Request] = {}
+    sent: set[str] = set()
+    last_token = clock()
+    for step in range(60):
+        event = rng.choices(
+            ["place", "send", "first", "finish", "retry", "advance", "token"], [4, 4, 3, 2, 1, 5, 2]
+        )[0]
+        unsent = sorted(set(placed) - sent)
+        if event == "place":
+            cached = rng.choice([0, 0, 200, 500])
+            request = request_for(
+                f"b{step}",
+                rng.choice([100, 300, 400, 700, 1200]),
+                borrowed=True,
+                cached_tokens={"d1": cached} if cached else {},
+            )
+            placed[request.rid] = request
+            lending.dispatched("d1", request)
+        elif event == "send" and unsent:
+            rid = rng.choice(unsent)
+            lending.prefill_sent("d1", rid)
+            sent.add(rid)
+        elif event in ("first", "finish") and placed:
+            rid = rng.choice(sorted(sent if event == "first" else placed) or [None])
+            if rid is not None:
+                (lending.first_token if event == "first" else lending.finished)("d1", rid)
+                placed.pop(rid)
+                sent.discard(rid)
+        elif event == "retry" and placed:
+            rid = rng.choice(sorted(placed))
+            lending.finished("d1", rid)
+            lending.dispatched("d1", placed[rid])
+            sent.discard(rid)
+        elif event == "advance":
+            clock.advance(rng.choice([0.05, 0.1, 0.2, 0.3, 0.5, 1.0]))
+        elif event == "token":
+            lending.output_token("d1", "r1")
+            last_token = clock()
+
+        spans = sorted(lending._lent.get("d1", []), key=lambda w: (w.start, w.end))
+        assert all(w.end >= w.start for w in spans)
+        assert all(b.start >= a.end - 1e-9 for a, b in pairwise(spans))
+        assert {w.rid for w in spans if w.rid is not None} == sent
+        gap = clock() - last_token
+        assert gap * 0.5 - 1e-9 <= lending.stalled_gap("d1") <= gap + 1e-9
+
+    for rid in list(placed):
+        lending.finished("d1", rid)
+    assert not lending._prefill_sent.get("d1")
+    assert all(w.rid is None for w in lending._lent.get("d1", []))
 
 
 def test_an_engine_that_missed_a_first_token_stalls_until_one_of_its_legs_streams(

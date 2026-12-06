@@ -37,16 +37,9 @@ def cost(
     penalty = _penalty(inst.iid, health, probation)
 
     if request.phase is Phase.PREFILL:
-
-        def price(r: Request) -> float:
-            return prefill_seconds(profile, r) if warm else profile.prefill_time(r.input_len)
-
-        resident = (
-            resident_prefill_seconds(profile, inst)
-            if warm
-            else sum(price(r) for r in inst.prefill.values())
-        )
-        return (float(inst.decode_tokens()), resident + price(request) + penalty)
+        own = prefill_seconds(profile, request) if warm else profile.prefill_time(request.input_len)
+        resident = resident_prefill_seconds(profile, inst, warm=warm)
+        return (float(inst.decode_tokens()), resident + own + penalty)
 
     return (
         float(inst.prefill_tokens()),

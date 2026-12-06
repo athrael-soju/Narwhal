@@ -5,7 +5,6 @@ from __future__ import annotations
 import base64
 import importlib
 import json
-import os
 import re
 import sys
 from collections.abc import Callable, Mapping
@@ -32,12 +31,6 @@ def warm_caches() -> None:
     for name in backends.names():
         backends.load(name)
     provenance.source_digest()
-
-
-@pytest.fixture(autouse=True)
-def no_disk_sync(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Disk syncs turned off for the test."""
-    monkeypatch.setattr(os, "fsync", lambda descriptor: None)
 
 
 @pytest.fixture

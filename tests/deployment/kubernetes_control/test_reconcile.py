@@ -194,6 +194,7 @@ def test_a_missing_secret_policy_stalls_a_fleet_with_generated_secrets(controlle
 def test_a_router_token_secret_the_fleet_cannot_use_holds_the_pass(
     controller, api, live_fleet, secret, reason
 ):
+    secret = dict(secret)
     owner = secret.pop("owner", None)
     metadata = {"name": "narwhal-router-token", "ownerReferences": [owner] if owner else []}
     api.put(SECRET, {"metadata": metadata, **secret})

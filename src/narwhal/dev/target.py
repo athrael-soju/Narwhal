@@ -253,6 +253,7 @@ def _overridden(spec: dict[str, Any], fields: dict[str, Any]) -> dict[str, Any]:
         ("decodeInputLens", "decode_input_lens"),
         ("decodeConcurrency", "decode_concurrency"),
         ("warmupRequests", "warmup_requests"),
+        ("decodeRepeats", "decode_repeats"),
     ):
         if field in profiling:
             spec.setdefault("profile", {})[key] = profiling[field]

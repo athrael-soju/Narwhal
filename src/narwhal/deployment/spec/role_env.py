@@ -43,6 +43,7 @@ HELPER_DIRECTORY = "runs/deployment-tools"
 ATTESTATION_KEY = "attestation.key"
 ATTESTATION_KEY_ENV = "NARWHAL_ATTESTATION_KEY"
 ATTESTATION_KEY_PATH = f"runs/deployment/{ATTESTATION_KEY}"
+ENV_DIRECTORY = "runs/deployment/env"
 ENGINE_KEY_COPY = "NARWHAL_ENGINE_API_KEY"
 
 
@@ -78,6 +79,11 @@ def helpers(engine: EngineLauncher) -> list[Helper]:
             )
         )
     return selected
+
+
+def env_file(role: str) -> str:
+    """Path of a role's environment file within the run directory of its host."""
+    return f"{ENV_DIRECTORY}/.env.{role}"
 
 
 def attestation_key(router_token: str, own: str = "") -> str:

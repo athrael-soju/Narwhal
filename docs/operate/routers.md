@@ -53,7 +53,11 @@ Run `narwhal fleet status` again. The new primary should report `holds the lease
 
 A router that stops on a signal fails its readiness, stops listening, saves its state handoff and releases the lease. Its requests in flight then have the graceful timeout to finish. In a pair, the standby then takes over as in [Verify router failover](#verify-router-failover).
 
+On SSH hosts, when the installed Narwhal version changes the container mounts, the next `narwhal deploy run` restarts every router, even after an upgrade of the CLI alone: in a pair the lease moves to the standby and back, and a single router stops serving while it restarts.
+
 On SSH hosts, stop the router container with `docker stop` and run `narwhal deploy run`. When Docker restarts a router after a failure, `narwhal deploy status` shows `restarted and checked`. In a pair, `narwhal fleet status` confirms that the recovered router is shadowing the lease holder. It exits with 0 when every engine matches the fleet file.
+
+In a pair on SSH hosts, the primary's `router-start` removes a standby router that runs on other lease options before the primary's router starts. A standby router on the run's lease options that serves another fleet file or other engines is stopped instead, and the stage keeps its container. If the primary's router then fails to start and no router runs on the primary's host, the stage starts that container again, prints `router-start: <primary>'s router did not start; started <standby>'s halted router again, which takes the lease and serves when its takeover checks pass` and fails. The stage also starts it when it cannot reach the primary's host to check, and says so in the error. When a router still runs on the primary's host, the container stays stopped, and the error names the `docker start` command for it. When the container was removed or replaced, or already runs, the error says so and names the standby's host, where `docker ps -a` shows its state. Once the primary's router starts, the stage removes the container.
 
 ## Resume a single router from its saved state
 

@@ -19,6 +19,7 @@ from ...backends import DEFAULT_BACKEND
 from ...observability.stack.start import services
 from ...runtime.control_token import ROUTER_TOKEN_ENV
 from ..launch_engine.backend import launcher
+from ..remote import launch_root
 from ..spec import release_manifest
 from ..spec.hosts import HOST_CAUSE, ROUTER_ROLES, SSH, Host
 from ..spec.inputs import node_number
@@ -26,8 +27,10 @@ from ..spec.role_env import (
     ATTESTATION_KEY,
     ATTESTATION_KEY_ENV,
     ATTESTATION_KEY_PATH,
+    ENV_DIRECTORY,
     HELPER_DIRECTORY,
     attestation_key,
+    env_file,
     helpers,
     select_values,
     write_environment,
@@ -59,7 +62,7 @@ def remote_dir(run_id: str) -> str:
 
 def launches(run_id: str, role: str) -> str:
     """Launch directory of an engine role within the run directory of its host."""
-    return f"runs/deploy/{run_id}/stages/engine-prepare/{role}"
+    return f"{launch_root(run_id)}/{role}"
 
 
 def required(env: Mapping[str, str], name: str, value: str) -> str:
@@ -90,7 +93,7 @@ def attested(host: Host) -> bool:
 def target(name: str) -> str:
     """Destination of a role file within the run directory of a host."""
     if name.startswith(".env."):
-        return f"runs/deployment/{name}"
+        return env_file(name.removeprefix(".env."))
     if name == "fleet.local.json":
         return "runs/deployment/fleet.json"
     if name == "profiling-limits.json":
@@ -289,10 +292,11 @@ def check(
         raise ValueError(f"{host.id}: " + "; ".join(problems))
 
 
-# Role files that a host keeps only while it runs the role that receives them.
+# Role files that a host keeps only while it runs the role that receives them. Releases before
+# the environment directory kept each role's environment in runs/deployment/.env.<role>.
 STALE = (
-    "runs/deployment/.env.* runs/deployment/fleet.json runs/deployment/profiling-limits.json "
-    f"{ATTESTATION_KEY_PATH} config/engine-launch.*.json"
+    f"runs/deployment/.env.* {ENV_DIRECTORY}/.env.* runs/deployment/fleet.json "
+    f"runs/deployment/profiling-limits.json {ATTESTATION_KEY_PATH} config/engine-launch.*.json"
 )
 
 
@@ -308,7 +312,7 @@ umask 077
 fail() {{ printf '{HOST_CAUSE}%s\\n' "$1" >&2; exit 4; }}
 mkdir -p {shlex.quote(remote)}
 cd {shlex.quote(remote)}
-mkdir -p runs/deployment {HELPER_DIRECTORY} config
+mkdir -p runs/deployment {ENV_DIRECTORY} {HELPER_DIRECTORY} config
 incoming=$(mktemp -d .roles.XXXXXXXX)
 trap 'rm -rf "$incoming"' EXIT
 tar -x -f - -C "$incoming" --no-same-owner --no-same-permissions ||
@@ -339,14 +343,27 @@ def archive(directory: Path, names: Sequence[str]) -> bytes:
     return buffer.getvalue()
 
 
-def copy(ssh: SSH, host: Host, directory: Path, remote: str, helper_names: Sequence[str]) -> None:
-    """Copy the role files of a host to its run directory."""
+def copy(
+    ssh: SSH, host: Host, directory: Path, remote: str, helper_names: Sequence[str]
+) -> list[str]:
+    """Copy the role files of a host to its run directory and return their paths there."""
     names = role_files(host, helper_names)
     expected = {name: file_digest(directory / name) for name in names}
     with tempfile.TemporaryDirectory(prefix="narwhal-roles-") as folder:
         payload = Path(folder) / "roles.tar"
         write_private(payload, archive(directory, names))
         ssh.run(host, STAGE, "copy the role files", copy_script(remote, expected), payload=payload)
+    return sorted(target(name) for name in names)
+
+
+def missing_script(remote: str, paths: Sequence[str]) -> str:
+    """Shell script that prints each role file, or the run directory, missing from a host."""
+    return (
+        f"cd {shlex.quote(remote)} 2> /dev/null || {{ echo {shlex.quote(remote)}; exit 0; }}\n"
+        f"for path in {' '.join(shlex.quote(path) for path in paths)}; do\n"
+        '  test -f "$path" || echo "$path"\n'
+        "done\n"
+    )
 
 
 def helper_names(env: Mapping[str, str]) -> list[str]:

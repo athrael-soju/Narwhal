@@ -15,11 +15,13 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import IO, Any
 
+from narwhal.contracts import canonical_digest
 from narwhal.files import digest as file_digest
 from narwhal.files import write_private
 
 from . import credential_files
 from .spec.hosts import HOST_CAUSE, SSH, Host
+from .spec.role_env import ENV_DIRECTORY, env_file
 
 FILE = "narwhal-file "
 FILE_GZ = "narwhal-file-gz "
@@ -163,6 +165,69 @@ def detached(container: Container, name: str, argv: Sequence[str]) -> str:
     )
 
 
+CREDENTIAL_ROOT = "runs/deployment/credentials"
+_MOUNT_FLAGS = {"-v": "-v", "--volume": "-v", "--tmpfs": "--tmpfs", "--mount": "--mount"}
+
+
+def launch_root(run_id: str) -> str:
+    """Directory of the engine launch directories within the run directory of a host."""
+    return f"runs/deploy/{run_id}/stages/engine-prepare"
+
+
+def hidden_directories(root: str, run_id: str) -> tuple[str, ...]:
+    """Directories of a host's run directory that a supervised container does not see."""
+    return (f"{root}/{ENV_DIRECTORY}", f"{root}/{CREDENTIAL_ROOT}", f"{root}/{launch_root(run_id)}")
+
+
+def mount_layout() -> str:
+    """Digest of the mounts that supervised_argv gives a container, apart from their paths.
+
+    It covers the -v, --volume, --tmpfs and --mount options of a container with read-only and
+    writable host paths and the events directory, and the prefix of the events directory. A
+    supervised stage records it, and starts its container again when it changes.
+    """
+    root = "/home/user/remote"
+    container = Container(
+        "sha256:" + "0" * 64,
+        "remote",
+        paths=("/placeholder/model",),
+        writable=("/placeholder/run",),
+        events=True,
+    )
+    script = supervised_argv(
+        container,
+        "narwhal-unit",
+        "run",
+        ("unit",),
+        "/home/user",
+        f"{root}/unit.env",
+        1,
+        hidden_directories(root, "run"),
+        f"{root}/{CREDENTIAL_ROOT}/unit",
+        (),
+        (f"{root}/{launch_root('run')}/launch",),
+    )[2]
+    return canonical_digest({"mounts": mount_options(script), "events": EVENTS_ROOT})
+
+
+def mount_options(script: str) -> list[list[str]]:
+    """Mount options, with the option name and its value, that a docker run script passes."""
+    head, run = script.split("exec docker run ", 1)
+    found = []
+    for line in [*(line for line in head.splitlines() if "set -- " in line), run]:
+        lexer = shlex.shlex(line, posix=True, punctuation_chars=";")
+        lexer.whitespace_split = True
+        words = list(lexer)
+        for index, word in enumerate(words):
+            name, equals, value = word.partition("=")
+            if name not in _MOUNT_FLAGS:
+                continue
+            if not equals:
+                value = words[index + 1] if index + 1 < len(words) else ""
+            found.append([_MOUNT_FLAGS[name], value])
+    return found
+
+
 def supervised_argv(
     container: Container,
     name: str,
@@ -171,17 +236,35 @@ def supervised_argv(
     home: str,
     environment_file: str,
     stop_timeout_s: int,
+    hidden: Sequence[str],
     credential_directory: str,
     credentials: Collection[str],
+    exposed: Sequence[str] = (),
 ) -> tuple[str, ...]:
     """Command that starts a restarting container labeled with the run.
 
     The container reads its environment from the environment file and loads the files of the
     credential directory, mounted read-only, into the environment of its command. The command
-    exits with status 1 when a required credential file is missing or empty.
+    exits with status 1 when a required credential file is missing or empty. An empty read-only
+    file system covers each hidden directory, such as the one that holds the credential
+    directories of the host's other processes, and each exposed directory inside one is mounted
+    back read-write. Docker refuses to start the container when an exposed directory is missing.
+    Raises ValueError for a mounted path that holds ',' or ':', which Docker's mount syntax
+    cannot express.
     """
     from .pipeline.supervision import RUN_LABEL
 
+    for path in (*hidden, *exposed, credential_directory):
+        if "," in path or ":" in path:
+            raise ValueError(
+                f"Docker cannot mount {path}, whose path holds ',' or ':'; give the SSH user a "
+                "home directory without them"
+            )
+    covers = "".join(f"--tmpfs {shlex.quote(path + ':ro')} " for path in hidden)
+    # Unlike -v, --mount does not create a missing source directory as root.
+    covers += "".join(
+        f"--mount {shlex.quote(f'type=bind,src={path},dst={path}')} " for path in exposed
+    )
     mount = f"{credential_directory}:{credential_files.MOUNT}:ro"
     loaded = shlex.join(credential_files.command(argv, credentials))
     script = (
@@ -192,15 +275,25 @@ def supervised_argv(
         + "exec docker run --detach --init --pull never --restart on-failure "
         + f"--stop-timeout {int(stop_timeout_s)} --name {name} "
         + f"--label {RUN_LABEL}={run_id} --env-file {shlex.quote(environment_file)} "
-        + f"-v {shlex.quote(mount)} "
+        + f"{covers}-v {shlex.quote(mount)} "
         + f'-w "$root" "$@" {container.image} {loaded}'
     )
     return ("/bin/sh", "-c", script, "sh")
 
 
+def source_env(role: str) -> str:
+    """Shell command that loads a role's environment file from the run directory.
+
+    The command exits with status 4 and a host cause line when the file is missing.
+    """
+    path = shlex.quote(env_file(role))
+    cause = shlex.quote(f"{HOST_CAUSE}{env_file(role)} is missing; run the roles stage again")
+    return f"{{ test -f {path} || {{ echo {cause} >&2; exit 4; }}; . ./{path}; }}"
+
+
 def shell_script(container: Container, role: str) -> str:
     """Script that opens an interactive shell in the host image with a role environment loaded."""
-    inner = f"set +x; . ./runs/deployment/.env.{role} && exec bash --noprofile --norc -i"
+    inner = f"set +x; {source_env(role)} && exec bash --noprofile --norc -i"
     return (
         f"fail() {{ printf '{HOST_CAUSE}%s\\n' \"$1\" >&2; exit 4; }}\n"
         + options(container)
@@ -230,7 +323,7 @@ cd {shlex.quote(remote_dir)}
 """
     if role is not None:
         script += f"""set +x
-. ./runs/deployment/.env.{role}
+{source_env(role)}
 """
     return script
 
