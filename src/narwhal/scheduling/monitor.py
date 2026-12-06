@@ -7,9 +7,10 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from itertools import islice
 
+from ..profiling.model import Profile
 from ..profiling.store import ProfileStore
 from ..types import Instance, Phase, Request, Role
-from .prefill import prefill_seconds
+from .prefill import queued_prefill_ends, queued_prefill_seconds
 
 
 @dataclass
@@ -87,6 +88,25 @@ class _PriceWindow:
         self.window_start = now
 
 
+def _lent_spans(
+    profile: Profile, legs: list[Request], start: float, now: float
+) -> list[tuple[float, float]]:
+    """Spans in which a decode engine runs borrowed prefills, end to end in send order.
+
+    The first leg runs from `start` until its predicted end or `now`, whichever is later.
+    """
+    # The engine prefills queued prompts in shared passes, so each later leg adds its time
+    # without the curve constant, plus what its constant exceeds the largest one ahead of it.
+    spans: list[tuple[float, float]] = []
+    cursor = start
+    before = 0.0
+    for end in queued_prefill_ends(profile, legs):
+        stop = cursor + end - before if spans else max(now, cursor + end - before)
+        spans.append((cursor, stop))
+        cursor, before = stop, end
+    return spans
+
+
 class InstanceMonitor:
     """Tracker of the requests on each engine and of observed decode timing."""
 
@@ -125,6 +145,7 @@ class InstanceMonitor:
         self._warm_at: dict[str, float] = {}
         self._last_prefill_activity: dict[str, float] = {}
         self._lent: dict[str, list[_LentWindow]] = {}
+        self._prefill_sent: dict[str, set[str]] = {}
         self.requests_sent: dict[str, int] = {}
 
     def add(self, instance: Instance) -> None:
@@ -160,6 +181,7 @@ class InstanceMonitor:
             self._decoding,
             self._last_prefill_activity,
             self._lent,
+            self._prefill_sent,
             self.requests_sent,
         ):
             table.pop(iid, None)
@@ -223,7 +245,8 @@ class InstanceMonitor:
         if profile is None or not prefill:
             return 0.0
         waiting = self.seat_waiting() if waiting is None else waiting
-        return sum(prefill_seconds(profile, r) for r in prefill.values() if r.rid not in waiting)
+        running = (r for r in prefill.values() if r.rid not in waiting)
+        return queued_prefill_seconds(profile, running)
 
     def _reprice_prefill(self, request: Request) -> None:
         iid = request.prefill_instance
@@ -236,10 +259,11 @@ class InstanceMonitor:
         self.waiting.pop(request.rid, None)
         self.sent(iid)
         if request.phase is Phase.PREFILL:
+            self._prefill_sent.get(iid, set()).discard(request.rid)
             inst.prefill[request.rid] = request
             request.prefill_instance = iid
-            if request.borrowed:
-                self._lend(iid, request)
+            if iid in self._lent:
+                self._relend(iid)
             self._prefill_changed(iid)
             self._reprice(iid)
         else:
@@ -253,14 +277,33 @@ class InstanceMonitor:
             if 0 < self.sequence_limit(iid) < len(inst.decode):
                 self._reprice_prefill(request)
 
+    def prefill_sent(self, iid: str, rid: str) -> None:
+        """Order a resident prefill behind those already sent to its engine."""
+        # A request holds its prefill engine from placement, but in concurrent KV mode it can
+        # wait for a decode seat before the engine receives its prompt.
+        inst = self.instances.get(iid)
+        if inst is None or rid not in inst.prefill:
+            return
+        sent = {k for k in self._prefill_sent.get(iid, ()) if k in inst.prefill and k != rid}
+        order = [k for k in inst.prefill if k in sent]
+        order += [rid, *(k for k in inst.prefill if k not in sent and k != rid)]
+        legs = {k: inst.prefill[k] for k in order}
+        inst.prefill.clear()
+        inst.prefill.update(legs)
+        self._prefill_sent[iid] = {*sent, rid}
+        if legs[rid].borrowed:
+            self._relend(iid)
+
     def first_token(self, iid: str, rid: str) -> None:
         """Record the first token of a request, which ends its prefill."""
         if iid not in self.instances:
             self._prefilled_at[rid] = self._last_token[rid] = self._clock()
             return
         if self.instances[iid].prefill.pop(rid, None) is not None:
+            self._prefill_sent.get(iid, set()).discard(rid)
             self._prefill_changed(iid)
-            self._unlend(iid, rid)
+            if iid in self._lent:
+                self._relend(iid)
         self._last_token[rid] = self._prefilled_at[rid] = self._clock()
         self._reprice(iid)
         self.on_capacity_change()
@@ -351,45 +394,35 @@ class InstanceMonitor:
         self._decode_started.discard(rid)
         self._decode_ended.discard(rid)
         if had_prefill is not None:
+            self._prefill_sent.get(iid, set()).discard(rid)
             self._prefill_changed(iid)
-            self._unlend(iid, rid)
+            if iid in self._lent:
+                self._relend(iid)
             self._reprice(iid)
         self._prune_lent(iid)
         self.on_capacity_change()
 
-    def _lend(self, iid: str, request: Request) -> None:
-        """Add the span in which a borrowed prefill slows the decode streams of an engine."""
-        profile = self.profiles.get(iid) if self.profiles is not None else None
-        if profile is None:
-            return
-        windows = self._lent.setdefault(iid, [])
-        start = max([self._clock(), *(w.end for w in windows if w.rid is not None)])
-        windows.append(_LentWindow(request.rid, start, start + prefill_seconds(profile, request)))
-
-    def _unlend(self, iid: str, rid: str) -> None:
-        """End the lent span of a request and pull the later spans forward."""
+    def _relend(self, iid: str) -> None:
+        """Lay out the lent spans of the borrowed prefills sent to an engine and still running."""
         now = self._clock()
-        windows = self._lent.get(iid)
-        if not windows:
-            return
-        kept: list[_LentWindow] = []
-        cursor: float | None = None
-        running = now
-        for window in windows:
-            if window.rid == rid:
-                window.rid, window.end, cursor = None, min(window.end, now), running
-                if window.end > window.start:
-                    kept.append(window)
-                continue
-            if cursor is not None and window.rid is not None:
-                if window.start > cursor:
-                    length = window.end - window.start
-                    window.start, window.end = cursor, cursor + length
-                cursor = max(cursor, window.end)
-            elif window.rid is not None:
-                running = max(running, window.end)
-            kept.append(window)
-        self._lent[iid] = kept
+        windows = self._lent.get(iid, [])
+        history = [w for w in windows if w.rid is None]
+        active = [w for w in windows if w.rid is not None]
+        sent = self._prefill_sent.get(iid, set())
+        legs = [r for rid, r in self.instances[iid].prefill.items() if rid in sent and r.borrowed]
+        live = {r.rid for r in legs}
+        # Only the first span of a layout has surely run; the spans behind it are estimates
+        # that the next layout replaces.
+        if active and active[0].rid not in live and min(active[0].end, now) > active[0].start:
+            history.append(_LentWindow(None, active[0].start, min(active[0].end, now)))
+        profile = self.profiles.get(iid) if self.profiles is not None else None
+        running: list[_LentWindow] = []
+        if legs and profile is not None:
+            starts = {w.rid: w.start for w in active}
+            start = min(starts.get(legs[0].rid, now), now)
+            spans = _lent_spans(profile, legs, start, now)
+            running = [_LentWindow(r.rid, *span) for r, span in zip(legs, spans, strict=True)]
+        self._lent[iid] = history + running
         self._prune_lent(iid)
 
     def _prune_lent(self, iid: str) -> None:

@@ -324,6 +324,7 @@ async def _run_prefill(
     state: RequestLifecycle, prefill: Instance, call: Callable[[], Awaitable[T]]
 ) -> T:
     router = state.router
+    router.monitor.prefill_sent(prefill.iid, state.request.rid)
     began = router._clock()
     try:
         result = await state.wait(call)

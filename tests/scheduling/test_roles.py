@@ -281,3 +281,13 @@ def test_a_move_to_decode_leaves_the_engines_next_handoff_out_of_its_delay(
     monitor.roll_interval()
 
     assert monitor.handoff_delay(moved.iid) == 1.0
+
+
+def test_the_flip_cost_of_a_prefill_engine_counts_one_curve_constant(fleet, request_for):
+    scheduler = fleet("PD")
+    for rid, length in (("r0", 100), ("r1", 200)):
+        scheduler.monitor.dispatched("p0", request_for(rid, length))
+
+    cost = scheduler.roles.flip_cost(scheduler.monitor.instances["p0"])
+
+    assert cost == (1.0, pytest.approx(0.1 + 0.2 + 0.01))
