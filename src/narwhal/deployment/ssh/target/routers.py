@@ -205,7 +205,12 @@ class Routers:
             role: context.product("engine_identity", role) for role in self.deployment.engines()
         }
         unit_settings = {"url": url, "standby_of": peer, "lease": lease_options}
-        state = {"fleet_sha256": file_digest(fleet), "engines": engines, "settings": unit_settings}
+        state = {
+            "fleet_sha256": file_digest(fleet),
+            "engines": engines,
+            "settings": unit_settings,
+            "mounts": remote.mount_layout(),
+        }
         if primary:
             self._stop_other_lease_standby(context, ssh, lease_options)
         previous = context.previous
@@ -362,7 +367,12 @@ class Routers:
         engines = {
             role: context.product("engine_identity", role) for role in self.deployment.engines()
         }
-        state = {"fleet_sha256": file_digest(fleet), "engines": engines, "settings": {"url": url}}
+        state = {
+            "fleet_sha256": file_digest(fleet),
+            "engines": engines,
+            "settings": {"url": url},
+            "mounts": remote.mount_layout(),
+        }
         previous = context.previous
         if previous is not None and previous["status"] == PASSED:
             kept = self._readmit(context, host, units, previous, state, url)
@@ -516,6 +526,12 @@ class Routers:
             self.deployment.announce(
                 f"router-start: {host.id}'s router runs with other router pair settings; it "
                 "starts again with the run's"
+            )
+            return None
+        if before.get("mounts") != state["mounts"]:
+            self.deployment.announce(
+                f"router-start: {host.id}'s router runs with the container mounts of another "
+                "Narwhal version; it starts again with the current ones"
             )
             return None
         identity = supervision.identity_from_record(recorded)

@@ -13,11 +13,17 @@ All notable changes to Narwhal are documented in this file. Releases after 0.52.
 - `narwhal deploy plan` shows a stage that waits for a product of a rerunning stage as holding its result unless the run finds the product changed, instead of as running.
 - The tested TensorRT-LLM image is `nvcr.io/nvidia/tensorrt-llm/release:1.4.0rc5`. 1.3.0, the latest stable release, has no `trtllm-serve --set`, which Narwhal uses for KV cache block reuse and for the GPU memory limit on a shared GPU.
 - The tested SGLang image is `lmsysorg/sglang:v1.0.0`. SGLang 1.0 switches an engine's role only for a request with its admin key, so engines launch with the engine key as both `--api-key` and `--admin-api-key`, and an SGLang fleet needs `engineKey` in the secrets file on SSH or `spec.engines.apiKeySecret` on Kubernetes; `deploy init` generates it. `ENGINE_ARGS` accepts `--disable-decode-cuda-graph` and `--disable-prefill-cuda-graph` in place of `--disable-cuda-graph`, which SGLang 1.0 removed.
+- On SSH hosts, `roles` runs again on a host that lacks one of the role files it copied. A step whose role environment file is missing fails with `runs/deployment/env/.env.<role> is missing; run the roles stage again`.
 
 ### Fixed
 
 - `preflight` warms each consumer with one handoff before it holds the consume probes to the first-token deadline. A deployment that kept `profile` and `calibrate` failed `consume` on restarted SGLang engines, whose first handoff missed the deadline.
 - The router leaves an engine's first handoff after it joins or takes the decode role, and the handoffs that overlap it, out of the handoff delay that admission adds to the projected TTFT. On SGLang v1.0.0 those handoffs took 7 to 9 s, and the delay they set refused every request of the next interval with HTTP 429.
+
+### Security
+
+- **Breaking:** On SSH hosts, each role's environment file moves from `runs/deployment/.env.<role>` to `runs/deployment/env/.env.<role>`, where the router, witness and sidecar containers cannot read it. The first `narwhal deploy run` after the upgrade writes the new files and deletes those at the old path, so a script that reads `runs/deployment/.env.<role>` on a host then fails. Change such scripts to read `runs/deployment/env/.env.<role>`.
+- On SSH hosts, the router, witness and sidecar containers mount an empty read-only file system over `runs/deployment/env/`, `runs/deployment/credentials/` and the engine launch directories under `runs/deploy/<run id>/stages/engine-prepare/`. Each container mounts only its own credential directory, at `/narwhal-credentials`. A sidecar also mounts its own engine's launch directory, whose `credentials/` holds the engine key that the sidecar already has. The containers can still read `attestation.key` in the run's directory, and each mounts the Docker socket. Running containers keep their earlier mounts until the first `narwhal deploy run` after the upgrade, which reruns `roles`, `witness-start`, `sidecar-start` and `router-start` with the reason `the stage definition changed` and restarts each container, a router that it would otherwise readmit included. In a pair the lease moves to the standby and back, and a single router stops serving while it restarts, also after an upgrade of the Narwhal CLI alone.
 
 ## [0.54.0] - 2026-12-05
 

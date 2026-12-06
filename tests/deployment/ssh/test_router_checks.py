@@ -13,7 +13,7 @@ import pytest
 from narwhal.deployment.ssh.target import frontends
 from narwhal.deployment.ssh.target.routers import Routers
 
-ROUTER_ENV = ". ./runs/deployment/.env.router"
+ROUTER_ENV = ". ./runs/deployment/env/.env.router"
 
 
 class Shell:
@@ -183,3 +183,26 @@ def test_the_trusted_certificates_hold_complete_certificate_blocks_only(pem, kep
 
     assert found.count("-----END CERTIFICATE-----") == kept
     assert "SECRET" not in found
+
+
+@pytest.mark.parametrize("mounts", [None, "sha256:earlier"], ids=["unrecorded", "earlier"])
+def test_a_router_with_the_mounts_of_an_earlier_release_starts_again(tmp_path, mounts):
+    state = {"fleet_sha256": "f", "engines": {}, "settings": {"url": "u"}, "mounts": "sha256:now"}
+    before = {key: value for key, value in state.items() if key != "mounts"}
+    if mounts is not None:
+        before["mounts"] = mounts
+    (tmp_path / "attempt").mkdir()
+    (tmp_path / "attempt/router.json").write_text(json.dumps(before))
+    messages: list[str] = []
+    deployment = SimpleNamespace(directory=tmp_path, announce=messages.append)
+    previous = {"directory": "attempt", "products": {"router_identity": {"host": "host-a"}}}
+
+    kept = Routers(deployment)._readmit(  # type: ignore[arg-type]
+        SimpleNamespace(), SimpleNamespace(id="host-a"), None, previous, state, "u"
+    )
+
+    assert kept is None
+    assert messages == [
+        "router-start: host-a's router runs with the container mounts of another Narwhal "
+        "version; it starts again with the current ones"
+    ]

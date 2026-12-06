@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 import json
 import shlex
 import subprocess
@@ -15,10 +16,12 @@ from narwhal.deployment.pipeline import supervision
 from narwhal.deployment.remote import Container
 from narwhal.deployment.spec.hosts import Host
 from narwhal.deployment.ssh.target import supervised
+from narwhal.deployment.ssh.target.engines import Engines
 
 from .conftest import ENGINE_KEY, ROUTER_TOKEN, RUN_ID
 
 IMAGE = "sha256:" + "c" * 64
+RUN_ROOT = "/home/u/Narwhal-deploy/run"
 HOST = Host("router-a", "NARWHAL_HOST_1", None, ("router",))
 ROLE_ENV = {
     "NARWHAL_ROUTER_TOKEN": ROUTER_TOKEN,
@@ -84,10 +87,8 @@ def start(tmp_path, monkeypatch):
     context = SimpleNamespace(stage="router-start", run_id=RUN_ID)
     units = supervised.Supervised(Deployment(fleet))  # type: ignore[arg-type]
 
-    def run(environment):
-        units.supervise(
-            context, HOST, "router", ["narwhal-serve", "--port", "8000"], environment, []
-        )
+    def run(environment, name="router", launch=""):
+        units.supervise(context, HOST, name, ["narwhal-serve"], environment, [], launch=launch)
         return docker.calls
 
     return run
@@ -124,6 +125,90 @@ def test_a_supervised_container_requires_only_the_credentials_that_have_a_value(
     run = shlex.split(script.rsplit("exec docker run ", 1)[1])
     prefix = list(credential_files.prefix(["NARWHAL_ROUTER_TOKEN"]))
     assert run[run.index(IMAGE) + 1 :][: len(prefix)] == prefix
+
+
+def mounts(script: str) -> dict[str, str]:
+    """Source and options of each mount that a supervised start gives Docker, by container path."""
+    found = {}
+    head, run = script.split("exec docker run ", 1)
+    for line in [*(line for line in head.splitlines() if line.startswith("set -- ")), run]:
+        words = [
+            word.replace("$root", RUN_ROOT).replace("$home", "/home/u")
+            for word in shlex.split(line)
+        ]
+        for flag, value in itertools.pairwise(words):
+            if flag == "-v":
+                source, target, *options = value.split(":")
+                found[target] = ":".join([source, *options])
+            elif flag == "--tmpfs":
+                target, _, options = value.partition(":")
+                found[target] = f"tmpfs:{options}"
+            elif flag == "--mount":
+                fields = dict(field.split("=", 1) for field in value.split(","))
+                assert fields["type"] == "bind"
+                found[fields["dst"]] = fields["src"]
+    return found
+
+
+LAUNCHES = f"runs/deploy/{RUN_ID}/stages/engine-prepare"
+
+
+@pytest.mark.parametrize(
+    ("name", "launch"),
+    [("router", ""), ("witness", ""), ("sidecar-1", f"{LAUNCHES}/engine-1/attempt-1/launch")],
+    ids=["router", "witness", "sidecar"],
+)
+def test_each_supervised_container_mounts_its_own_credential_directory_and_no_other(
+    start, name, launch
+):
+    [script] = [argv[2] for argv, _ in start(ROLE_ENV, name, launch) if argv[0] == "/bin/sh"]
+
+    found = mounts(script)
+    environments = f"{RUN_ROOT}/runs/deployment/env"
+    credentials = f"{RUN_ROOT}/runs/deployment/credentials"
+    launches = f"{RUN_ROOT}/{LAUNCHES}"
+    hidden = (environments, credentials, launches)
+    assert found[RUN_ROOT] == RUN_ROOT
+    assert {path: found[path] for path in hidden} == dict.fromkeys(hidden, "tmpfs:ro")
+    assert found[credential_files.MOUNT] == f"{credentials}/{name}:ro"
+    inside = {
+        target: source
+        for target, source in found.items()
+        if target.startswith(tuple(path + "/" for path in hidden))
+        or source.startswith(tuple(path + "/" for path in hidden))
+    }
+    own = {f"{RUN_ROOT}/{launch}": f"{RUN_ROOT}/{launch}"} if launch else {}
+    assert inside == {credential_files.MOUNT: f"{credentials}/{name}:ro", **own}
+
+
+def test_a_supervised_start_creates_the_directories_it_hides(tmp_path, monkeypatch):
+    commands: list[str] = []
+    fleet = tmp_path / "fleet.json"
+    fleet.write_text(json.dumps({"engine": {}}))
+    deployment = Deployment(fleet)
+    deployment.ssh = lambda context, env: SimpleNamespace(  # type: ignore[method-assign]
+        run=lambda host, stage, operation, command: commands.append(command) or "/home/u"
+    )
+    monkeypatch.setattr(
+        supervised.Supervised,
+        "supervisor",
+        lambda self, ssh, host, stage, run_id: supervision.Containers(run_id, Docker()),
+    )
+    context = SimpleNamespace(stage="router-start", run_id=RUN_ID)
+
+    supervised.Supervised(deployment).supervise(  # type: ignore[arg-type]
+        context, HOST, "router", ["narwhal-serve"], {}, []
+    )
+
+    [created] = [command for command in commands if "mkdir -p " in command]
+    assert created.startswith("(umask 077 && mkdir -p ")
+    assert created.endswith(")")
+    assert shlex.split(created[1:-1])[5:] == [
+        f"{RUN_ROOT}/runs/deploy/run/stages/router-start/attempt-1",
+        f"{RUN_ROOT}/runs/deployment/env",
+        f"{RUN_ROOT}/runs/deployment/credentials",
+        f"{RUN_ROOT}/{LAUNCHES}",
+    ]
 
 
 def test_the_environment_file_of_a_supervised_container_holds_no_credential(started):
@@ -164,3 +249,27 @@ def test_a_process_moved_off_a_host_leaves_no_credential_directory_there(tmp_pat
 
     directory = "/home/u/Narwhal-deploy/run/runs/deployment/credentials/router"
     assert ("router-a", f"rm -rf -- {directory}") in commands
+
+
+def test_the_sidecar_mounts_back_the_launch_directory_of_its_engine():
+    launch = f"{LAUNCHES}/engine-1/attempt-1/launch"
+    started = supervision.DockerContainer("narwhal-x-sidecar-1", "d" * 64, "sha256:i", "t0", 0)
+    calls: list[tuple[tuple, dict]] = []
+    deployment = SimpleNamespace(
+        owner=lambda role: HOST,
+        package_of=lambda context: ({}, "Narwhal-deploy/run", Path("roles")),
+        role_env=lambda package, role: {"NARWHAL_NODE_1_ATTESTATION_URL": "http://h:8471/a"},
+        launch=lambda context, role: launch,
+        supervised=SimpleNamespace(
+            supervise=lambda *args, **kwargs: calls.append((args, kwargs)) or started
+        ),
+    )
+
+    Engines(deployment).sidecar_start(  # type: ignore[arg-type]
+        SimpleNamespace(instance="engine-1")  # type: ignore[arg-type]
+    )
+
+    [(args, kwargs)] = calls
+    assert args[2] == "sidecar-1"
+    assert kwargs == {"launch": launch}
+    assert "{root}/" + launch in args[3]
