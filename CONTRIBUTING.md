@@ -860,7 +860,7 @@ The wording rules also apply to generated pages. Fix a violation there in the ge
 
 ### Writing for humans
 
-Agents draft much of the text in this repository. Edit each draft until it reads like one engineer explaining something to another. These rules cover documentation, docstrings, help text, error messages, changelog entries, issues and pull requests.
+Edit each draft until it reads like one engineer explaining something to another. These rules cover documentation, docstrings, help text, error messages, changelog entries, issues and pull requests.
 
 - **Say what it does.** Replace praise such as "seamless", "robust", "powerful" and "comprehensive" with the behavior or the measurement.
 - **Cut filler.** Delete "note that", "simply", "just", "very" and "basically".
@@ -877,7 +877,7 @@ Agents draft much of the text in this repository. Edit each draft until it reads
 | --- | --- |
 | The estimate does not read the layer layout that the config names. | The estimator does not support the config's layer layout. |
 | Docker cannot mount a path that holds `,` or `:`. | A mounted path must not contain `,` or `:`. |
-| Narwhal provides robust failover, ensuring seamless availability. | When the active router stops renewing the lease, the standby takes over. |
+| Narwhal provides robust failover, ensuring seamless availability. | When the active router fails, the standby acquires the lease and serves. |
 | There are two routers that you can configure for high availability. | Configure two routers for failover. |
 
 Read the result aloud. Rewrite any sentence you would not say to a colleague, and check that the edit kept every condition, number and name.
