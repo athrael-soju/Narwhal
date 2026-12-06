@@ -100,4 +100,10 @@ It runs on an NVIDIA GPU or on the CPU alone. The [local quick start](get-starte
 
     Look up a command, a configuration field, an HTTP route, a metric or a written file.
 
+-   [Contribute](contribute/style-guide.md)
+
+    ---
+
+    Write and review a documentation page.
+
 </div>

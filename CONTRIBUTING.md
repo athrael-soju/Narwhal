@@ -748,7 +748,7 @@ Before merge:
 
 - Bring the branch up to date with its PR target and run `make check`.
 - For a milestone PR, update the integration branch from `main`, repeat the required checks and run every [Qualification](#qualification) tier.
-- For documentation changes, run the strict build in [Documentation preview](#documentation-preview).
+- For documentation changes, follow the [Documentation style guide](docs/contribute/style-guide.md) and run the strict build in [Documentation preview](#documentation-preview).
 
 A maintainer squash-merges the PR with its title. The `main` ruleset requires a PR and the PR title check, and blocks force pushes.
 
@@ -825,7 +825,7 @@ To check the images on another host, run `python3 tools/maintenance/release_dry_
 
 ## Documentation publishing
 
-Edit the Markdown under `docs/` through a pull request. Add each public page to `nav` in `mkdocs.yml`. When you move or remove a page, add its old path and the page that replaces it to `redirect_maps` in `mkdocs.yml`, so that its URL keeps working.
+Edit the Markdown under `docs/` through a pull request, following the [Documentation style guide](docs/contribute/style-guide.md). Add each public page to `nav` in `mkdocs.yml`. When you move or remove a page, add its old path and the page that replaces it to `redirect_maps` in `mkdocs.yml`, so that its URL keeps working.
 
 Some chart files and layouts come from source files. After you change a source, run `make generate`, which regenerates all of them:
 
@@ -840,7 +840,7 @@ Each hand-written page under `docs/` declares its type with a `type:` key in its
 
 | Type | Pages | Word limit |
 | --- | --- | --- |
-| `guide` | `index.md`, `get-started/`, `deploy/`, `measure/`, `observe/` and `operate/` | 2,100 |
+| `guide` | `index.md`, `get-started/`, `deploy/`, `measure/`, `observe/`, `operate/` and `contribute/` | 2,100 |
 | `concept` | `concepts/` | 3,000 |
 | `troubleshooting` | `troubleshooting/` | 2,800 |
 | `reference` | The pages under `reference/` that no tool generates | 2,400 |
