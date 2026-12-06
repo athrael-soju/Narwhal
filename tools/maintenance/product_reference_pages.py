@@ -135,8 +135,8 @@ BACKEND_RELEASE = (
     "each decode point the number of times in the Decode repeats column. Where the column is "
     "empty, it uses the `narwhal-profile` default of 3. Deployment rejects a fleet whose backend "
     "needs an engine key unless `engineKey` is set in the SSH secrets file or "
-    "`spec.engines.apiKeySecret` on Kubernetes. `deploy init` generates the key for such a "
-    "backend."
+    "`spec.engines.apiKeySecret` on Kubernetes. For such a backend, `deploy init` generates "
+    "`engineKey` in the SSH secrets file."
 )
 
 COMMAND_RESULTS = Page(

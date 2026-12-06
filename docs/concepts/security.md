@@ -89,7 +89,7 @@ On an SSH host, the directories and files are private to the SSH user. The route
 
 Each container mounts only its own credential directory, read-only at `/narwhal-credentials`. A sidecar also mounts its own engine's launch directory, where it reads the engine key and writes its fence state.
 
-`runs/deployment/attestation.key` stays readable in every container, and every container mounts the Docker socket, which grants access to the whole host.
+On an engine or router host, `runs/deployment/attestation.key` stays readable in these containers. Every container mounts the Docker socket, which grants access to the whole host.
 
 On Kubernetes, the files come from a projected volume of the Secret keys. Every container of the pod that mounts the volume can read them.
 
