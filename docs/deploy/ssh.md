@@ -36,7 +36,7 @@ Add any of these options to change the fleet:
 | `--name NAME` | Names the fleet and its run directory. The default is `first-fleet`. |
 | `--jump DESTINATION` | Connects to the deployment hosts through an SSH jump host. |
 | `--router-pair` | Adds a standby router, HAProxy and the lease witness. Optional. See [Add a router pair](#add-a-router-pair). |
-| `--engine-key` | Generates an engine API key in the secrets file. For SGLang, `init` always generates one. Other engines run without an API key unless you pass this option. |
+| `--engine-key` | Generates an engine API key in the secrets file. SGLang always gets one. Other engines run without a key unless you pass this option. |
 | `--gpus-per-engine N` | Assigns each engine `N` GPUs and places as many engines on a host as its GPUs allow. |
 | `--interface NAME` | Specifies the network interface used on each host. The default is the interface of the default route. |
 | `--backend NAME` | Chooses the engine backend. See [Engine backends](../reference/backends.md). |
@@ -87,10 +87,10 @@ Each field of the fleet file has a comment above it with the source of its value
 
 | Key | Value | Written |
 | --- | --- | --- |
-| `routerToken` | Control token of the routers | Always |
+| `routerToken` | Router control token | Always |
 | `attestationKey` | Attestation key | Always |
-| `engineKey` | Engine API key | With `--engine-key` or the SGLang backend |
-| `modelToken` | Access token of the model source | With `--model-token-env` |
+| `engineKey` | Engine API key | With `--engine-key`, and always for SGLang |
+| `modelToken` | Access token for the model source | With `--model-token-env` |
 
 The file has mode `0600`. Every later command refuses a secrets file that belongs to another user or whose mode grants its group or other users any access. On the hosts, the containers receive the control token and the engine key as read-only files, so `docker inspect` shows neither. See [Credentials in containers](../concepts/security.md#credentials-in-containers).
 
@@ -120,7 +120,7 @@ narwhal deploy init \
 
 `init` assigns the routers port 8000 and HAProxy port 8080, and the witness listens on port 8470. HAProxy forwards the completion routes, `/v1/models`, `/health`, `/ready` and `/narwhal/targets` to a router that passes its health checks, and returns HTTP 404 for every other request. `/narwhal/targets` needs the control token, which the monitoring stack's Prometheus sends.
 
-Configure clients to use HTTP/1.1. HAProxy also accepts HTTP/1.0. It answers an HTTP/2 connection with `HTTP/1.1 405 Method Not Allowed`.
+Clients must use HTTP/1.1 or HTTP/1.0. HAProxy rejects HTTP/2 connections with `HTTP/1.1 405 Method Not Allowed`.
 
 A comment above `spec.ssh.standby` lists the host losses the fleet keeps serving through. To move a role, set the `host` of its section to another name from `spec.ssh.hosts`. `plan` prints the same survival note for the layout as edited. For how the pair elects its primary, see [Router lease and failover](../concepts/router-failover.md).
 
@@ -141,7 +141,7 @@ spec:
 
 HAProxy binds the host and port of `tls.url` with the certificate and accepts TLS 1.2 and later. The listener forwards the same routes as the HTTP one, except `/narwhal/targets`, for which it returns HTTP 404.
 
-The listener offers only HTTP/1.1 during the TLS handshake. A client that supports only HTTP/2, such as a gRPC client, closes the connection or receives the 405 response.
+HTTP/2 does not work over TLS either. Clients that support both versions fall back to HTTP/1.1. HTTP/2-only clients, such as gRPC, get the 405 response or close the connection.
 
 HAProxy reads the certificate when its container starts: after a renewal, restart the load balancer container, `narwhal-<run id>-load-balancer`, with `docker restart`. The `load-balancer` stage requests `/ready` at `tls.url` and verifies the certificate against the host name in the URL, so the certificate must name that host.
 

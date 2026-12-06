@@ -483,8 +483,8 @@ FACTS = (
         INPUT,
         WORKSTATION,
         "Container mounts of the installed Narwhal version",
-        "The mount options that the installed Narwhal version gives the router, witness and "
-        "sidecar containers. They depend on the installed package, not on `spec.release`",
+        "The mount options for the router, witness and sidecar containers. They come from the "
+        "installed Narwhal package, not from `spec.release`",
         _reruns("witness-start", "sidecar-start", "router-start"),
     ),
     Fact(

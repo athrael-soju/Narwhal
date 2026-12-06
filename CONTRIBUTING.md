@@ -161,9 +161,9 @@ Run `make chart-e2e` manually after a change to any of these:
 - the router or HAProxy objects
 - the router lease
 
-`make chart-e2e` needs Docker and about 3 GB of free memory. The `chart-e2e` workflow runs it every night on `main`, and on each pull request that changes the workflow or `tools/maintenance/chart_e2e.py`.
+`make chart-e2e` needs Docker and about 3 GB of free memory. The `chart-e2e` workflow runs it on `main` every night, and on pull requests that change the workflow or `tools/maintenance/chart_e2e.py`.
 
-Before a milestone PR merges, start the workflow on the integration branch. Replace `<number>` and `<slug>` with those of the branch:
+Before you merge a milestone PR, run the workflow on its integration branch, `milestone/<number>-<slug>`:
 
 ```bash
 gh workflow run chart-e2e.yml --ref milestone/<number>-<slug>
@@ -182,21 +182,21 @@ The check writes `report.json`, the per-request rows and the HAProxy log to the 
 
 ### Qualification
 
-A change is qualified in five tiers. CI runs the first two on pull requests. Run the other three before a milestone PR merges. Each command exits with a nonzero status when its tier fails.
+There are five tiers of tests. CI runs the first two on pull requests. Run the other three yourself before you merge a milestone PR. Every command exits with a nonzero status if its tier fails.
 
 | Tier | Command | Passes when |
 | --- | --- | --- |
-| Unit and contracts | `make check` | Every check and test passes, and coverage is at or above the floor |
+| Unit and contracts | `make check` | All checks and tests pass, and coverage stays above the minimum |
 | [Local fleet](#qualify-a-local-fleet) | `make local-e2e` | A local fleet deploys, answers a request and stops |
-| Kubernetes | `make chart-e2e`, as in [Chart checks](#chart-checks) | Every [check on kind](deploy/helm/narwhal/README.md#checking-the-chart) that runs passes |
-| [Router performance](#compare-router-performance) | `tools.measurement.router_benchmark.cli compare` | The router of the branch is about as efficient as the router of `main` |
-| [GPU fleet](#qualify-a-gpu-fleet) | `make fleet-qualify`, once for each engine backend | The fleet deploys, passes every check and stops |
+| Kubernetes | `make chart-e2e`, as in [Chart checks](#chart-checks) | All the [kind checks](deploy/helm/narwhal/README.md#checking-the-chart) that run pass |
+| [Router performance](#compare-router-performance) | `tools.measurement.router_benchmark.cli compare` | The branch's router is about as efficient as the one on `main` |
+| [GPU fleet](#qualify-a-gpu-fleet) | `make fleet-qualify`, once for each engine backend | The fleet deploys, passes all its checks and stops |
 
 #### Qualify a local fleet
 
 `make local-e2e` deploys the default llama.cpp template on CPUs, sends one request through the router and deletes the fleet. It downloads the llama.cpp build and a small model.
 
-CI runs it on a pull request that changes one of these:
+CI runs it on pull requests that change any of these:
 
 - `src/narwhal/`, except `gateway/` and the SGLang and TensorRT-LLM backends
 - `pyproject.toml`, `constraints-dev.txt` or the `Makefile`
@@ -205,11 +205,11 @@ CI runs it on a pull request that changes one of these:
 
 #### Compare router performance
 
-The comparison measures how many frames each router relays per CPU-second. Run it on a host with no other load, because other processes change the result.
+This test compares how many frames the two routers relay per CPU-second. Run it on an idle host, because other work skews the result.
 
-1. Find the threshold of the host. Compare one commit with itself five times, without `--min-ratio`. Subtract the difference between the highest and the lowest ratio from the lowest ratio. For example, ratios from 0.98 to 1.01 give a threshold of 0.98 - 0.03 = 0.95. Find the threshold again when you change the host or the options.
+1. Work out the threshold for your host. Compare a commit with itself five times, without `--min-ratio`. Take the lowest ratio and subtract the gap between the highest and lowest. For example, if the ratios range from 0.98 to 1.01, the threshold is 0.98 - 0.03 = 0.95. Repeat this step if you change the host or the options.
 
-2. Compare the integration branch with `main`. Replace `<main>` with the path of a checkout of `main`, `<cpus>` and `<rates>` with the values from step 1, and `<commit>-<n>` with the branch commit and a run number.
+2. Compare the integration branch with `main`. Replace `<main>` with the path to a `main` checkout, and use the threshold, CPUs and rates from step 1. Name the output directory after the branch commit and a run number.
 
     ```bash
     .venv/bin/python -m tools.measurement.router_benchmark.cli compare \
@@ -217,51 +217,51 @@ The comparison measures how many frames each router relays per CPU-second. Run i
       --min-ratio <threshold> --out runs/router-benchmark/<commit>-<n>
     ```
 
-3. Check the exit status. The command exits with 3 when the ratio is missing or below the threshold.
+3. Check the exit status. It is 3 if the ratio is missing or below the threshold.
 
-Keep the output directory with the private records.
+Keep the results with your private records.
 
 #### Qualify a GPU fleet
 
-`make fleet-qualify` deploys a fleet on SSH hosts, measures it, checks it and stops it. Eight engines take about 25 to 45 minutes. Run it on the management workstation. CI does not run this tier, because a runner of a public repository would need SSH access to the GPU hosts.
+`make fleet-qualify` deploys a fleet on SSH hosts, runs a capacity trial, checks the results and stops the fleet. With eight engines, this takes about 25 to 45 minutes. Run it from the management workstation. It does not run in CI because the repository is public, and the runner would need SSH access to the GPU hosts.
 
 Prerequisites:
 
 - A fleet file for each engine backend. Leave `spec.ssh.monitoring.prometheusListenAddress` and `spec.ssh.monitoring.grafanaBindAddress` unset.
 - A [capacity trial file](docs/reference/files/capacity-trial.md).
-- Hosts on which no other fleet uses the same ports.
+- No other fleet using the same ports on the hosts.
 
-1. Run the qualification. Replace `<fleet>` and `<trial>` with the paths of the two files.
+1. Run the qualification. Replace `<fleet>` and `<trial>` with the paths to your fleet and trial files.
 
     ```bash
     make fleet-qualify FLEET=<fleet> TRIAL=<trial>
     ```
 
-    To compare the latency with an earlier run, add the `result.json` of that run. It must have passed with the same backend, number of engines, GPUs, model and trial file.
+    To compare latency with an earlier run, pass that run's `result.json`. The earlier run must have passed, and must have used the same backend, number of engines, GPUs, model and trial file.
 
     ```bash
     make fleet-qualify FLEET=<fleet> TRIAL=<trial> QUALIFY_ARGS="--baseline <result.json>"
     ```
 
-2. Wait for the line that gives the result. The backend qualifies when `passed` is `true`.
+2. Wait for the result. The backend qualifies if `passed` is `true`.
 
     ```text
     {"passed": true, "result": "runs/qualification/<run>/result.json"}
     ```
 
-3. If `passed` is `false`, open the file in `result` and find the check that failed:
+3. If `passed` is `false`, open the `result` file to see which check failed:
 
     | Check | Passes when |
     | --- | --- |
-    | `status` | Every stage passed, every live check holds and every container is in the run record. |
-    | `fleet` | Every engine is active and accepts requests. Every router answers and one is ready. |
-    | `monitoring` | Prometheus scrapes every engine, sidecar, router and witness. Every rule evaluates, and no alert except `NarwhalWatchdog` fired since the trial started. Every query of the **Narwhal Orchestrator** dashboard returns data, except those in `MAY_BE_EMPTY` and, without a witness, the **Lease witness** panel. |
-    | `trial` | The capacity trial met the thresholds of the trial file. |
-    | `baseline` | The median TTFT and TPOT at each rate are at most 1.1 times those of the earlier run. `--max-ratio` changes the factor. |
+    | `status` | All stages passed, all live checks hold and the run record lists every container. |
+    | `fleet` | All engines are active and accepting requests. All routers respond, and one is ready. |
+    | `monitoring` | Prometheus can scrape every engine, sidecar, router and witness, and all its rules evaluate. No alert other than `NarwhalWatchdog` has fired since the trial started. Every **Narwhal Orchestrator** dashboard query returns data, apart from those listed in `MAY_BE_EMPTY`. Without a witness, the **Lease witness** panel can also be empty. |
+    | `trial` | The capacity trial met the thresholds in the trial file. |
+    | `baseline` | At each rate, the median TTFT and TPOT are no more than 1.1 times those in the earlier run. Use `--max-ratio` to change the limit. |
 
-The directory of `result.json` also has the run directory and the output of each command. Keep it with the private records.
+The run directory and command output are saved next to `result.json`. Keep them all with your private records.
 
-The command stops the fleet after a failure or an interrupt too. To check a behavior in Grafana, deploy the fleet as in [Deploying to SSH hosts](docs/deploy/ssh.md) and open the **Narwhal Orchestrator** dashboard with `narwhal deploy tunnel`. Keep screenshots with the private records.
+The fleet stops even if a check fails or you interrupt the command. If you want to look at something in Grafana, deploy the fleet yourself as described in [Deploying to SSH hosts](docs/deploy/ssh.md), then use `narwhal deploy tunnel` to open the **Narwhal Orchestrator** dashboard. Keep any screenshots with your private records.
 
 ### Documentation preview
 

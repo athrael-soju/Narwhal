@@ -222,7 +222,7 @@ Each option appears at most once. Environment prefixes: `SGLANG_`, `MOONCAKE_`, 
 
 An SGLang engine takes a model directory. A model file is refused.
 
-An SGLang fleet needs an engine API key. Set `engineKey` in the secrets file on SSH hosts, or `spec.engines.apiKeySecret` on Kubernetes. The launcher passes the key as both `--api-key` and `--admin-api-key`, because SGLang switches the role of an engine only for a request with the admin key.
+An SGLang fleet needs an engine API key. Set `engineKey` in the secrets file on SSH hosts, or `spec.engines.apiKeySecret` on Kubernetes. SGLang requires an admin key to switch an engine's role, so the launcher passes the engine key as both `--api-key` and `--admin-api-key`.
 
 #### TensorRT-LLM
 

@@ -766,9 +766,9 @@ class ControllerDecisionOut(BaseModel):
     queued_prefill_s: float | None = Field(
         default=None,
         description="Predicted prefill seconds of the requests waiting for prefill. Each request "
-        "counts on the prefill engine where it would finish first. If its prefill curve constant "
-        "is larger than any already counted on that engine, the request adds the difference. Null "
-        "when the decision has neither scored demand nor a TTFT projection",
+        "counts toward the prefill engine where it would finish first. If its prefill curve "
+        "constant is the largest on that engine so far, it adds the difference. Null when the "
+        "decision has neither scored demand nor a TTFT projection",
     )
     waiting_prefill: int | None = Field(
         default=None,

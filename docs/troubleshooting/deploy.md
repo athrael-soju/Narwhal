@@ -131,7 +131,7 @@ The stage fails with `<host> cannot read the lease at <witness URL>: <error>; le
 
 ## `router-start` finds no router in control
 
-If the error names a router that did not start, see [`router-start` does not start the primary router](#router-start-does-not-start-the-primary-router).
+If a router did not start at all, see [`router-start` does not start the primary router](#router-start-does-not-start-the-primary-router).
 
 The stage fails with `no router of the pair controlled the fleet within <seconds>s; read each router's /ready reason`.
 
@@ -143,20 +143,20 @@ The stage fails with `no router of the pair controlled the fleet within <seconds
 
 ## `router-start` does not start the primary router
 
-In a pair, `router-start` can stop the standby router before it starts the primary. It does so when the standby serves an earlier fleet file or other engines. If the primary then fails to start, the stage tries to start the standby again. The output shows whether a router can still serve:
+If the standby is running with an old fleet file or different engines, `router-start` stops it before starting the primary. If the primary then fails to start, the stage tries to bring the standby back. Check the output to see whether it worked:
 
 | Output contains | Action |
 | --- | --- |
-| `started <standby>'s halted router again` | The standby serves after its takeover checks pass. Confirm it with `narwhal fleet status`. |
-| `started <standby>'s halted router anyway` | The stage could not check the primary host. Restore access to that host, and confirm with `narwhal fleet status` that the standby serves. |
-| `a router still runs on <primary>` | The standby stays stopped. If `narwhal fleet status` shows no router that is ready, run the `docker start` command from the message on the standby host. |
-| `did not start again` | Run the `docker start` command from the message on the standby host. |
-| `was not started again` | Run `docker ps -a` on the standby host to see whether its router runs. |
+| `started <standby>'s halted router again` | Run `narwhal fleet status` to confirm that the standby has taken over. |
+| `started <standby>'s halted router anyway` | The stage could not reach the primary's host. Restore access to it, then run `narwhal fleet status` to confirm that a router is serving. |
+| `a router still runs on <primary>` | The standby is still stopped. If `narwhal fleet status` shows that no router is ready, run the `docker start` command from the error on the standby's host. |
+| `did not start again` | Run the `docker start` command from the error on the standby's host. |
+| `was not started again` | Run `docker ps -a` on the standby's host to check whether its router is running. |
 
-When a router serves, repair the primary:
+Then fix the primary:
 
-1. Read the file in the `Log` row for the error of the primary router.
-2. Repair the cause. For an error from `narwhal-serve`, see [Router startup failures](routers.md#router-startup-failures).
+1. Open the file in the `Log` row and find out why the router did not start.
+2. Fix the problem. [Router startup failures](routers.md#router-startup-failures) covers `narwhal-serve` errors.
 3. Run `narwhal deploy run` again.
 
 ## `load-balancer` does not start

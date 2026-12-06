@@ -131,10 +131,10 @@ BACKEND_RELEASE = (
     "default of `spec.engines.image`. `deploy init` writes each launch default into "
     "`spec.engines.launch`. It also keeps the longest first-token calibration input the context "
     "shortfall below the model context, less the output tokens.\n\n"
-    "Decode repeats is the number of times the `profile` stage measures each decode point when "
-    "`spec.profiling.decodeRepeats` is unset.\n\n"
-    "For a backend that needs an engine key, set `engineKey` in the secrets file on SSH hosts, or "
-    "`spec.engines.apiKeySecret` on Kubernetes. `deploy init` generates the key on SSH hosts."
+    "The Decode repeats column shows how many times the `profile` stage measures each decode "
+    "point if you do not set `spec.profiling.decodeRepeats`.\n\n"
+    "If the backend needs an engine key, set `engineKey` in the secrets file on SSH hosts or "
+    "`spec.engines.apiKeySecret` on Kubernetes. On SSH hosts, `deploy init` generates the key."
 )
 
 COMMAND_RESULTS = Page(

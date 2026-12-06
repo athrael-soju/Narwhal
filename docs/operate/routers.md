@@ -55,33 +55,33 @@ A router that stops on a signal fails its readiness, stops listening, saves its 
 
 To restart a router on an SSH host:
 
-1. On the router host, stop the router container. Replace `<run id>` with the ID in the container name that `docker ps` shows.
+1. On the router host, stop the router container. Use `docker ps` to find the `<run id>` in its name.
 
     !!! warning
 
-        A fleet with one router cannot serve requests until the router starts again.
+        If the fleet has only one router, it cannot serve requests until you start the router again.
 
     ```bash
     docker stop narwhal-<run id>-router
     ```
 
-    The command returns when the router has exited.
+    The command returns once the router has exited.
 
 2. On the management workstation, start the router again.
 
     !!! warning
 
-        After you upgrade the `narwhal-inference` package, `narwhal deploy run` can restart every router, even if `spec.release` is unchanged. A fleet with one router cannot serve requests during the restart. In a pair, the lease moves to the standby and back.
+        If you have upgraded the `narwhal-inference` package, `narwhal deploy run` might restart every router, even if `spec.release` has not changed. A single router cannot serve requests while it restarts. In a pair, the standby takes over during the restart.
 
     ```bash
     narwhal deploy run
     ```
 
-3. Check the fleet with `narwhal fleet status`. It exits with 0 when every engine matches the fleet file. In a pair, it also confirms that the recovered router is shadowing the lease holder.
+3. Run `narwhal fleet status`. It exits with 0 if every engine matches the fleet file. In a pair, check that the restarted router is shadowing the primary.
 
-When Docker restarts a router after a failure, `narwhal deploy status` shows `restarted and checked`.
+If a router fails and Docker restarts it, `narwhal deploy status` shows `restarted and checked`.
 
-If `narwhal deploy run` cannot start the primary router of a pair, see [`router-start` does not start the primary router](../troubleshooting/deploy.md#router-start-does-not-start-the-primary-router).
+If the primary router does not start, see [`router-start` does not start the primary router](../troubleshooting/deploy.md#router-start-does-not-start-the-primary-router).
 
 ## Resume a single router from its saved state
 

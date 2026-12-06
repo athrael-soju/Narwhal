@@ -81,19 +81,19 @@ Narwhal mounts credentials as read-only files rather than storing their values i
 | Kubernetes | Engine and attestation sidecar | Engine key, from the Secret in `spec.engines.apiKeySecret`: in the backend's variable for the engine and in `NARWHAL_ENGINE_KEY` for the sidecar |
 | Kubernetes | Gate Job | The credentials of its gate kind, from their Secrets |
 
-On an SSH host, the directories and files are private to the SSH user. The router, witness and sidecar containers mount the directory of the run. An empty read-only file system hides these parts of it:
+On an SSH host, only the SSH user can read these directories and files. The router, witness and sidecar containers mount the run directory, but Narwhal hides these paths from them behind an empty read-only file system:
 
 | Hidden path | Content |
 | --- | --- |
-| `runs/deployment/env/` | Environment files of the roles |
-| `runs/deployment/credentials/` | Credential directories of the containers |
-| `runs/deploy/<run id>/stages/engine-prepare/` | Launch directories of the engines |
+| `runs/deployment/env/` | Role environment files |
+| `runs/deployment/credentials/` | Credential files for every container |
+| `runs/deploy/<run id>/stages/engine-prepare/` | Engine launch directories |
 
-Each container mounts its own credential directory, read-only, at `/narwhal-credentials`. A sidecar also mounts the launch directory of its engine, where it reads the engine key and writes its fence state.
+Each container gets its own credentials back through a read-only mount at `/narwhal-credentials`. A sidecar also mounts its engine's launch directory, where it reads the engine key and writes its fence state.
 
-Each of these containers mounts the Docker socket, which gives it access to the whole host. It can also read `attestation.key`.
+All three can still read `attestation.key`. They also mount the Docker socket, which gives them access to the whole host.
 
-On Kubernetes, the files come from a projected volume of the Secret keys, which every container of the pod that mounts it can read.
+On Kubernetes, the credentials come from Secrets through a projected volume. Any container that mounts the volume can read them.
 
 ## Secrets file
 

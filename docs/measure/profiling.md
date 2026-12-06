@@ -60,9 +60,9 @@ These options set the sweep points. Each takes a comma-separated list:
 | `--decode-input-lens` | The input token counts of the decode sweep |
 | `--decode-concurrency` | The counts of simultaneous decode streams |
 
-`--decode-repeats` sets how many times the sweep measures each decode point. The default is 3. In a deployment, set `spec.profiling.decodeRepeats` instead. If the field is unset, the `profile` stage measures each point once on SGLang and three times on the other backends.
+`--decode-repeats` sets how many times the sweep measures each decode point. The default is 3. In a deployment, set `spec.profiling.decodeRepeats` instead. If you leave it unset, the `profile` stage measures each point once on SGLang and three times on other backends.
 
-Keep three repeats on vLLM and TensorRT-LLM. In live profiles of both, fewer repeats pushed the fit error past the default `profiles.max_decode_fit_mape` of 0.05. In four live SGLang profile runs, fits from one repeat stayed within 0.004 of the fits from three.
+Use at least three repeats on vLLM and TensorRT-LLM. With fewer, live profiles exceeded the default fit error limit of 0.05 (`profiles.max_decode_fit_mape`). One repeat is enough on SGLang: in four live profile runs, the result stayed within 0.004 of the three-repeat fit.
 
 After the command drops the points above an engine's live context limit, the sweep needs at least three prefill lengths and two decode input lengths. For a model with a short context, pass shorter lengths:
 
@@ -137,13 +137,13 @@ The command reads the attestation and the KV capacity of the new engine and refu
 
 Merge the copy into the full store as above.
 
-A copied profile has the speed of the source engine, which can differ from the speed of the new one. The `profile` stage of a deployment therefore measures every engine. On each engine backend, live profiles of eight engines with the same hardware, image and launch settings differed by up to these amounts:
+A copied profile describes the source engine, and the new engine might be faster or slower. That is why the `profile` stage measures every engine. We profiled eight engines on each backend, all with the same hardware, image and launch settings. These are the largest differences we saw between engines:
 
-| Prediction | Largest difference between engines |
+| Prediction | Largest difference |
 | --- | ---: |
-| Decode interval at one running request | 15% |
-| Decode interval at the largest number of running requests | 5% |
-| TTFT of a 512-token prompt | 23% |
+| Decode interval with one running request | 15% |
+| Decode interval with the most running requests | 5% |
+| TTFT for a 512-token prompt | 23% |
 
 ## Check the profiles
 

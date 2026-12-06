@@ -121,13 +121,13 @@ deadline     = 1.2 * first_token + 0.5 + spec.firstTokenMarginS
 budget       = deadline + prefill + router overhead
 ```
 
-The KV of a prompt has three parts:
+A prompt's KV has three parts:
 
-- **`kv_bytes_per_token`**: KV that grows with every token of the prompt, as in a full-attention layer.
-- **`window_bytes`**: KV of the layers that keep only the latest tokens, such as sliding-window layers. It stops growing when the prompt fills the window.
-- **`kv_fixed_bytes`**: State of the linear-attention and Mamba layers. It has the same size for every prompt length.
+- **`kv_bytes_per_token`**: The KV that each token adds in layers such as full attention.
+- **`window_bytes`**: The KV in layers that keep only the most recent tokens, such as sliding-window layers. It stops growing once the prompt fills the window.
+- **`kv_fixed_bytes`**: The state that linear-attention and Mamba layers keep. Its size does not depend on the prompt length.
 
-The command reads the kind of each layer from `config.json`. If it does not recognize the layout, it counts every layer as full attention and prints a note. The note says whether the estimate is an upper bound or can be too low. For the fields and the recognized layouts, see [Model layouts](../reference/model-layouts.md).
+The command reads the model's layers from `config.json`. If it does not recognize the layout, it treats every layer as full attention and prints a note saying whether the estimate is an upper bound or might be too low. [Model layouts](../reference/model-layouts.md) lists the fields and layouts it recognizes.
 
 The estimate assumes a prefill rate of 100 TFLOPS for each GPU of the engine with the fewest GPUs, and a KV transfer rate by transport:
 
