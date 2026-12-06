@@ -167,18 +167,7 @@ Run `make chart-e2e` manually after a change to any of these:
 gh workflow run chart-e2e.yml --ref milestone/<number>-<slug>
 ```
 
-`make local-e2e` runs `narwhal deploy --target local` on CPUs: `init` with the default llama.cpp template, `plan`, `run` and `status`, one request through the router, and `down --delete`. It downloads the llama.cpp build and a small model, and fails when a command fails, a live check does not hold or the request returns no token. CI runs it on a pull request that changes `src/narwhal/` outside `gateway/` and the SGLang and TensorRT-LLM backends, `pyproject.toml`, `constraints-dev.txt`, the `Makefile`, `.github/workflows/ci.yml`, `tools/maintenance/install_pinned.py` or the check itself.
-
 To measure the router's per-request bookkeeping cost, run `python tools/measurement/bookkeeping_bench.py`. It prints one JSON line per measurement with the median microseconds per call. `--calls` sets the calls per round (default 20000) and `--rounds` the rounds (default 7).
-
-To check the router's relay efficiency before a milestone PR, compare `src/` of `main` and of the integration branch on one quiet host:
-
-```bash
-python -m tools.measurement.router_benchmark.cli compare --base-src <main>/src --branch-src src \
-  --cpus <list> --rates <rates> --min-ratio <threshold> --out runs/router-benchmark/<commit>-<n>
-```
-
-The command exits 3 when the branch's median relayed frames per router CPU-second, divided by those of `main`, is below `--min-ratio` or missing. The threshold depends on the host and the options. To set it, compare one commit with itself five times without `--min-ratio` and subtract the spread of the five ratios, the highest less the lowest, from the lowest. Keep each comparison under `runs/router-benchmark/`, named by the branch commit and a run number, with the private records.
 
 To count client errors through `deploy/ha/haproxy.cfg` across router takeovers, pull the HAProxy image that `DEFAULT_IMAGE` in `tools/measurement/takeover_check.py` pins by digest, and run `python tools/measurement/takeover_check.py --out runs/takeover/<name>`. The check starts two simulated engines, a router pair and HAProxy in Docker, offers 2 requests per second of open-loop load, stops the active router with SIGTERM twice, and restarts it as a standby as soon as it exits.
 
@@ -188,6 +177,29 @@ To count client errors through `deploy/ha/haproxy.cfg` across router takeovers, 
 - `--both` also stops the standby with SIGTERM and restarts both routers at once, each a standby of the other.
 
 The check writes `report.json`, the per-request rows and the HAProxy log to the `--out` directory. It exits 1 when a client request fails, apart from a request in flight on a killed router. It also exits 1 when both routers report ready at once.
+
+### Qualification
+
+| Tier | Runs | Command | Passes when |
+| --- | --- | --- | --- |
+| Unit and contracts | On each pull request with **Run CI** ticked | `make check` | Every check and test passes and coverage holds its floor |
+| Local end to end | On those that can affect a local fleet | `make local-e2e` | The local fleet deploys, answers a request and stops |
+| Kubernetes end to end | Every night on `main`, and before a milestone PR | `make chart-e2e` | No [check on kind](#chart-checks) fails |
+| Router performance | Before a milestone PR | `router_benchmark compare --min-ratio` | The branch to `main` ratio is at least the host's threshold |
+| Fleet | Before a milestone PR, once per engine backend | `make fleet-qualify` | Every check in the fleet table below passes |
+
+Each command exits non-zero when its tier fails.
+
+`make local-e2e` runs `narwhal deploy --target local` on CPUs: `init` with the default llama.cpp template, `plan`, `run` and `status`, one request through the router, and `down --delete`. It downloads the llama.cpp build and a small model, and fails when a command fails, a live check does not hold or the request returns no token. CI runs it on a pull request that changes `src/narwhal/` outside `gateway/` and the SGLang and TensorRT-LLM backends, `pyproject.toml`, `constraints-dev.txt`, the `Makefile`, `.github/workflows/ci.yml`, `tools/maintenance/install_pinned.py` or the check itself.
+
+To check the router's relay efficiency, compare `src/` of `main` and of the integration branch on one quiet host:
+
+```bash
+python -m tools.measurement.router_benchmark.cli compare --base-src <main>/src --branch-src src \
+  --cpus <list> --rates <rates> --min-ratio <threshold> --out runs/router-benchmark/<commit>-<n>
+```
+
+The command exits 3 when the branch's median relayed frames per router CPU-second, divided by those of `main`, is below `--min-ratio` or missing. The threshold depends on the host and the options. To set it, compare one commit with itself five times without `--min-ratio` and subtract the spread of the five ratios, the highest less the lowest, from the lowest. Keep each comparison under `runs/router-benchmark/`, named by the branch commit and a run number, with the private records.
 
 `make fleet-qualify` qualifies one engine backend on GPU hosts. Run it once for the fleet file of each backend:
 
@@ -206,7 +218,7 @@ Each qualification is a new run, so `profile`, `calibrate` and the trial measure
 | `trial` | The capacity trial met the thresholds of the trial file |
 | `baseline` | With `--baseline`, the median TTFT and TPOT at each rate are at most `--max-ratio` (default 1.1) times those of an earlier passing result with the same backend, engine count, GPUs, model and trial file |
 
-The command exits 1 when a check fails. It writes `result.json`, a `narwhal.fleet-qualification` document, the run directory and the output of each command to a new directory under `runs/qualification/`, or to `--out`. Keep the results with the private records. `--release-manifest` and `--skip-signature-check` are passed to `narwhal deploy`.
+The command exits 1 when a check fails. It writes `result.json`, a `narwhal.fleet-qualification` document, the run directory and the output of each command to a new directory under `runs/qualification/`, or to `--out`. Keep the results with the private records. `--release-manifest` and `--skip-signature-check` are passed to `narwhal deploy`. CI does not run this tier: the repository is public, and a self-hosted runner would hold SSH access to the GPU hosts.
 
 Fleet acceptance on GPU hosts follows [Deploying to SSH hosts](docs/deploy/ssh.md). Run the monitoring stack with `make observe` until the fleet stops, check the behavior under test in the **Narwhal Orchestrator** dashboard, and keep screenshots of those panels with the private records.
 
@@ -706,7 +718,7 @@ For each newly scoped milestone:
 9. Merge the milestone PR after you check off every task and the milestone criteria pass.
 10. Close the issue and the milestone.
 
-The issue records the outcome, scope, exclusions, dependencies, tasks, acceptance criteria, integration branch, and starting commit. Each task records its prerequisites and acceptance criteria as nested checkboxes, plus its package and required checks when they differ from the issue's defaults.
+The issue records the outcome, scope, exclusions, dependencies, tasks, acceptance criteria, integration branch, and starting commit. Each task records its prerequisites and acceptance criteria as nested checkboxes, plus its package and required checks when they differ from the issue's defaults. The issue's "How it is tested" section names the [Qualification](#qualification) tiers that the milestone runs and any check they do not cover.
 
 Link cross-milestone prerequisites explicitly. Deliver shared contracts through the defining milestone's merge to `main`, then update dependent integration branches from `main` after it lands.
 
@@ -735,7 +747,7 @@ Add each change that users of Narwhal can notice to `## [Unreleased]` in `CHANGE
 Before merge:
 
 - Bring the branch up to date with its PR target and run `make check`.
-- For a milestone PR, update the integration branch from `main` and repeat the required checks.
+- For a milestone PR, update the integration branch from `main`, repeat the required checks and run every [Qualification](#qualification) tier.
 - For documentation changes, run the strict build in [Documentation preview](#documentation-preview).
 
 A maintainer squash-merges the PR with its title. The `main` ruleset requires a PR and the PR title check, and blocks force pushes.
