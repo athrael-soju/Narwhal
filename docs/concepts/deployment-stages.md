@@ -89,7 +89,7 @@ A stage instance keeps its recorded result only when its last attempt passed and
 - A live fact that the stage produced is gone.
 - The digest of a fact that reruns the stage differs from the recorded digest.
 
-`narwhal deploy plan` makes these decisions without running a stage and prints each reason, such as `discovery changed` or `attempt 2 failed`. It does not run the check of a restarted process, and it lists the live facts that only a run can observe. If a stage depends on the output of an earlier stage that has to run first, `plan` lists that output with the live facts. The stage reruns only if the output changes.
+Run `narwhal deploy plan` to see which stages will run again and why. Some checks have to wait for the run itself, such as whether an earlier stage produces a different result. `plan` lists those separately.
 
 ### Live facts
 
@@ -121,9 +121,9 @@ For the failures of each stage, see [Deployment stages](../troubleshooting/deplo
 
 ## Reuse from an earlier run
 
-A new run directory starts with no results, so every stage runs. To reuse results from an earlier run on the same target, pass its run directory with `--reuse-from`. On SSH hosts, you can leave the option out to use the most recent run on the same engine hosts from a neighboring run directory. Run `narwhal deploy plan` to see which run that is, or why it cannot be reused.
+In a new run directory, every stage runs. To reuse results from an earlier run, pass its directory with `--reuse-from`. On SSH hosts, you can reuse `profile` and `calibrate`. See [Deployment stages](../reference/stages.md) for the other targets.
 
-For each stage that the graph marks reusable, the runner copies the earlier output files into a new attempt and records the stage as passed without running it. On SSH hosts, the reusable stages are `profile` and `calibrate`. For the other targets, see [Deployment stages](../reference/stages.md).
+Without `--reuse-from`, a run on SSH hosts uses the most recent run on the same engine hosts, if its directory is next to the new one. Run `narwhal deploy plan` to see which run that is, or why you cannot reuse it.
 
 The runner reuses a stage instance when all of these are true:
 

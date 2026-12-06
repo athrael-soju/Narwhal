@@ -92,7 +92,7 @@ Each field of the fleet file has a comment above it with the source of its value
 | `engineKey` | Engine API key | With `--engine-key`, and always for SGLang |
 | `modelToken` | Access token for the model source | With `--model-token-env` |
 
-The file has mode `0600`. Every later command refuses a secrets file that belongs to another user or whose mode grants its group or other users any access. On the hosts, the containers receive the control token and the engine key as read-only files, so `docker inspect` shows neither. See [Credentials in containers](../concepts/security.md#credentials-in-containers).
+Keep the file's mode at `0600`. Later commands fail if another user owns the file or has access to it. For how the hosts store these values, see [Credentials in containers](../concepts/security.md#credentials-in-containers).
 
 For a host that logs in with a password, add the password to the file manually. For its keys, see [SSH target](../reference/configuration/ssh.md).
 
@@ -139,11 +139,11 @@ spec:
         certificate: /etc/narwhal/tls.pem
 ```
 
-HAProxy binds the host and port of `tls.url` with the certificate and accepts TLS 1.2 and later. The listener forwards the same routes as the HTTP one, except `/narwhal/targets`, for which it returns HTTP 404.
+HAProxy binds the host and port of `tls.url` with the certificate and accepts TLS 1.2 and later. It serves the same routes as the HTTP listener, except `/narwhal/targets`, which returns HTTP 404.
 
 HTTP/2-only clients, such as gRPC, cannot use the TLS listener either.
 
-HAProxy reads the certificate when its container starts: after a renewal, restart the load balancer container, `narwhal-<run id>-load-balancer`, with `docker restart`. The `load-balancer` stage requests `/ready` at `tls.url` and verifies the certificate against the host name in the URL, so the certificate must name that host.
+The certificate must name the host in `tls.url`, or the `load-balancer` stage fails. After you renew the certificate, restart the `narwhal-<run id>-load-balancer` container with `docker restart`.
 
 When `tls.url` names a host that does not resolve to the load balancer's own address, for example behind NAT or on every interface, set `tls.bind` to the address and port HAProxy binds, such as `0.0.0.0:8443`. The stage then requests `/ready` at `tls.bind`, at the loopback address for a wildcard, and still verifies the certificate against the host in `tls.url`.
 

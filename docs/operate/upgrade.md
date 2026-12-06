@@ -55,7 +55,7 @@ narwhal deploy plan
 narwhal deploy run
 ```
 
-`run` reads the manifest of the pinned release from its GitHub release, checks it against `spec.release.manifestSha256` and checks its signature with `cosign`. The `images` stage pulls the images of the release on each host, and the later stages start the engines and the routers from them.
+`run` downloads the release manifest from GitHub, checks its digest and verifies its signature with `cosign`. It then pulls the new images and restarts the engines and routers.
 
 If the workstation cannot access GitHub, download the release manifest and signature bundle into one directory and specify the manifest using `--release-manifest FILE`. See [Verifying a release](../deploy/release.md).
 

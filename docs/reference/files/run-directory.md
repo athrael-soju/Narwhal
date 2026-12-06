@@ -89,8 +89,8 @@ Each host keeps the files of the run under `Narwhal-deploy/<run id>/` in the hom
 
 | Entry on the host | Content |
 | --- | --- |
-| `runs/deployment/env/.env.<role>` | Environment of each role of the host. The router, witness and sidecar containers cannot read it. |
-| `runs/deployment/credentials/<process>/` | Credential files of the router, witness or attestation sidecar container, one for each variable. Each container mounts only its own directory, read-only at `/narwhal-credentials`. |
+| `runs/deployment/env/.env.<role>` | Environment file for each role on the host. The router, witness and sidecar containers cannot read it. |
+| `runs/deployment/credentials/<process>/` | Credential files for one container, with one file per variable. The container mounts them read-only at `/narwhal-credentials`. |
 | `runs/deployment/fleet.json` | Router fleet file that the `roles` stage copied, on a router host. |
 | `runs/deployment/attestation.key` | Attestation key of the fleet, derived from `routerToken`, on an engine or router host. |
 | `runs/deployment/profiling-limits.json` | Profiling limits, on a router host. See [Profile and calibration files](profiles.md). |

@@ -19,11 +19,11 @@ prefill price = resident prefill seconds + prefill seconds of the request + prob
 
 The profile of the engine predicts the prefill time in seconds from the prompt length. When the engine caches a prefix of the prompt, the profile predicts the shorter time of a prefill that reuses the prefix. See [Prefix residency](prefix-residency.md) and [Profiles and cost models](profiles.md).
 
-An engine prefills queued prompts in shared batches, so the scheduler counts the fixed cost of a prefill once per engine. The fixed cost is `ttft_c` in the profile, or `cached_ttft_c` when the prompt reuses a cached prefix. If the resident prompts have different fixed costs, the scheduler uses the largest. The new request counts at its full predicted time. The decode slot projection, role control and [prefill on decode engines](#prefill-on-decode-engines) use the same estimate.
+Engines prefill queued prompts in batches. Each batch has a fixed cost: `ttft_c` in the profile, or `cached_ttft_c` for a cached prefix. The resident prefill seconds include this cost once, not once per prompt. If the prompts have different fixed costs, the largest one counts. The decode slot projection, role control and [prefill on decode engines](#prefill-on-decode-engines) use the same estimate.
 
 A price meets the budget when it is at most `slo.ttft_s`. Among the engines that meet the budget, the scheduler picks the one with the fewest resident decode tokens, then the lowest price.
 
-For example, take a prefill engine with a fixed cost of 0.05 s and two resident prompts priced at 0.25 s and 0.2 s. The resident prefill seconds are 0.2 + 0.15 + 0.05 = 0.4 s. A new prompt priced at 0.3 s brings the price to 0.4 + 0.3 = 0.7 s if the engine is not on probation. With `slo.ttft_s` at 2 s, the price meets the budget.
+For example, an engine has two resident prompts with predicted times of 0.25 s and 0.2 s. Both include a fixed cost of 0.05 s, so the resident prefill seconds are 0.2 + 0.15 + 0.05 = 0.4 s. A new request needs 0.3 s, and the engine is not on probation. The price is 0.4 + 0.3 = 0.7 s, which meets the budget if `slo.ttft_s` is 2 s.
 
 ## Decode price
 
