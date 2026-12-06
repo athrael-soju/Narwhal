@@ -314,6 +314,9 @@ def test_forget_drops_an_engines_scheduling_state(build, clock, request_for):
 def test_handoff_s_averages_the_decode_engines_handoff_delay(build, request_for, clock):
     scheduler = build("PDD")
     monitor = scheduler.monitor
+    monitor.dispatched("d1", request_for("r0", phase="decode"))
+    monitor.first_token("p0", "r0")
+    monitor.output_token("d1", "r0")
     monitor.dispatched("d1", request_for("r1", phase="decode"))
     monitor.first_token("p0", "r1")
     clock.advance(0.5)

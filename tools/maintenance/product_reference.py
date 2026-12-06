@@ -281,6 +281,7 @@ def backend_tables(found: Sequence[EngineBackend]) -> list[str]:
             str(backend.context_shortfall),
             _code(backend.tested_image) if backend.tested_image else "",
             "<br>".join(_code(f"{name}={value}") for name, value in backend.launch_defaults),
+            _yes(bool(backend.api_key_reason)),
         ]
         for backend in found
     ]
@@ -304,9 +305,10 @@ def backend_tables(found: Sequence[EngineBackend]) -> list[str]:
                 "Context shortfall",
                 "Tested image",
                 "Launch defaults",
+                "Needs an engine key",
             ],
             release,
-            {3},
+            {3, 6},
         ),
         text.BACKEND_RELEASE,
     ]
