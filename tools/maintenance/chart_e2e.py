@@ -87,7 +87,9 @@ TEMPLATE = ROOT / "src" / "narwhal" / "dev" / "direct-ernie45-03b-v1.json"
 MODEL_CACHE = ROOT / "local" / "cache" / "chart-e2e"
 SCHEMAS = ROOT / "local" / "schemas"
 ENGINES = 2
-ENGINE_CPUS = 4
+# Each kind node advertises all 4 CPUs of a GitHub-hosted runner, so a worker holds one engine
+# beside the Istio pods.
+ENGINE_CPUS = 2
 FLEET_ENGINES = (0, 0, 1)
 OWN_PORTS = {
     "engine": 8101,
@@ -2513,6 +2515,12 @@ def haproxy_pods(cluster: Cluster) -> dict[str, str]:
     }
 
 
+def routes_to(cluster: Cluster, node: str, address: str) -> bool:
+    """Whether kube-proxy on a node sends Service traffic to a pod address."""
+    rules = cluster.node_exec(node, "iptables-save", "-t", "nat")
+    return f"--to-destination {address}:" in rules
+
+
 def ready_endpoints(cluster: Cluster) -> set[str]:
     """HAProxy pods that the Service lists as ready endpoints."""
     slices = cluster.get("endpointslices", "-l", f"kubernetes.io/service-name={objects.HAPROXY}")
@@ -2631,6 +2639,9 @@ def node_loss(cluster: Cluster, fleet: Fleet, summary: Summary) -> None:
     if sorted(pods.values()) != sorted(cluster.workers):
         raise Failure(f"HAProxy does not run one pod on each worker: {pods}")
     [gone] = [name for name, node in pods.items() if node == lost]
+    address = cluster.get("pod", gone)["status"]["podIP"]
+    if not routes_to(cluster, held, address):
+        raise Failure(f"kube-proxy on {held} has no iptables rule for {gone}")
     url = f"http://{objects.HAPROXY}.{NAMESPACE}.svc.cluster.local:{objects.HAPROXY_PORT}/health"
     run(["docker", "pause", lost])
     paused = time.monotonic()
@@ -2646,6 +2657,13 @@ def node_loss(cluster: Cluster, fleet: Fleet, summary: Summary) -> None:
             2,
         )
         dropped_s = time.monotonic() - paused
+        # A paused node's kernel still accepts connections, which then get no answer.
+        wait_for(
+            f"kube-proxy on {held} to drop {gone}",
+            lambda: not routes_to(cluster, held, address),
+            NODE_LOSS_S,
+            1,
+        )
         job = pod_job(
             "node-loss-client", fleet.image, ["python3", "-I", "-c", HEALTH_SCRIPT, url, "40"], {}
         )

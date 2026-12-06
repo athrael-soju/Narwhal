@@ -1,0 +1,66 @@
+"""Tests for the pass threshold of the router benchmark comparison."""
+
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+from typing import ClassVar
+
+import pytest
+
+from tools.measurement.router_benchmark import cli, comparison
+
+
+@pytest.fixture
+def compared(tmp_path, monkeypatch):
+    """Function that compares two sources with given efficiencies and returns the exit status."""
+
+    class Run:
+        """Fake run that reports the efficiency of its label."""
+
+        points: ClassVar[dict[str, float | None]] = {}
+
+        def __init__(self, args, source, label, directory: Path, allocation) -> None:
+            self.label, self.directory = label, directory
+
+        async def execute(self) -> int:
+            """Write the report of the run."""
+            frames = self.points[self.label]
+            point = frames and {"offered_rps": 1.0, "relayed_frames_per_router_cpu_s": frames}
+            self.directory.mkdir()
+            report = {"router_src": "src", "router_source": "sha256:x", "point": point}
+            (self.directory / "report.json").write_text(json.dumps(report))
+            return 0
+
+    monkeypatch.setattr(comparison, "Run", Run)
+
+    def compare(branch: float | None, min_ratio: float | None) -> int:
+        Run.points = {"base": 100.0, "branch": branch}
+        sources = {"base_src": "a", "branch_src": "b", "base_label": "base"}
+        args = argparse.Namespace(
+            out=tmp_path / "out", runs=1, branch_label="branch", min_ratio=min_ratio, **sources
+        )
+        return comparison.compare(args, None)
+
+    return compare
+
+
+@pytest.mark.parametrize(
+    ("branch", "min_ratio", "code"),
+    [(97.0, 0.97, 0), (96.0, 0.97, 3), (None, 0.97, 3), (50.0, None, 0), (None, None, 0)],
+    ids=["at-threshold", "slower", "no-ratio", "unchecked", "unchecked-no-ratio"],
+)
+def test_a_comparison_exits_3_below_its_lowest_ratio(compared, tmp_path, branch, min_ratio, code):
+    assert compared(branch, min_ratio) == code
+    assert (tmp_path / "out/comparison.json").exists()
+
+
+@pytest.mark.parametrize("value", ["nan", "0", "-1", "inf"])
+def test_a_ratio_that_checks_nothing_is_refused(tmp_path, capsys, value):
+    sources = ["--base-src", "a", "--branch-src", "b", "--cpus", "0-15", "--rates", "10"]
+
+    with pytest.raises(SystemExit, match="2"):
+        cli.main(["compare", "--out", str(tmp_path / "out"), *sources, f"--min-ratio={value}"])
+
+    assert "--min-ratio must be positive and finite" in capsys.readouterr().err
