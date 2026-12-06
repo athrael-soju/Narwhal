@@ -97,7 +97,7 @@ After a KV handoff, the router waits `engine.first_token_timeout_s` for the firs
 candidate_deadline_s = max(maximum, 1.2 * p99) + 0.5
 ```
 
-The candidate of the fleet is the largest candidate of any group. The `fleet-limits` stage sets `engine.first_token_timeout_s` to that candidate plus `spec.firstTokenMarginS`.
+The fleet-wide candidate deadline is the largest candidate deadline of any group. The `fleet-limits` stage adds `spec.firstTokenMarginS` to it and writes the sum to `engine.first_token_timeout_s`.
 
 When the router starts with `engine.first_token_calibration_path` set, it checks the calibration file against the fleet. It refuses to start when any of these is true:
 
@@ -144,14 +144,19 @@ A config without the layout fields is full attention unless one of these holds:
 - `attn_type_list` holds a value other than 1.
 - It has a field whose name starts with `mamba`, `mb_per_layer`, `ssm_`, `linear_`, `lru`, `attn_layer_`, `attention_chunk`, `attention_window`, `block_types`, `hybrid_layer` or `swa_`.
 
-The estimate then does not read the layout. It also does not read these layouts:
+If one holds, the layout is unsupported. These layouts are also unsupported:
 
 - A per-layer list whose length differs from the layer count, or that names a kind other than `full_attention`, `attention`, `sliding_attention`, `chunked_attention`, `linear_attention`, `mamba`, `mlp` or `moe`, or a `hybrid_override_pattern` character other than `*`, `M`, `-` or `E`.
 - A `linear_attn_config` whose `full_attn_layers` and `kda_layers` do not number every layer exactly once, counting from 1.
 - A `compress_ratios` list shorter than the layer count or with an entry that is not a non-negative integer.
 - A layout whose window size, chunk size or state fields are missing.
 
-For a layout it does not read, the estimate counts every layer as full attention, with the larger of `num_key_value_heads` and `swa_num_key_value_heads` and of `head_dim` and `swa_head_dim`, plus the index keys of `index_head_dim` in each layer. If the config has no sign of a recurrent layer, the command notes that the estimate is an upper bound. Otherwise it notes that the estimate leaves out any recurrent state, so it can be low. A sign of a recurrent layer is a field whose name starts with `mamba`, `mb_per_layer`, `ssm_`, `linear_`, `lru` or `conv`, `full_attention_interval`, an `attn_type_list` value other than 1, or a `linear_attention`, `mamba`, `M`, `conv`, `recurrent` or `hybrid` entry in a layer list or `block_types`.
+For an unsupported layout, the estimate treats every layer as full attention. It uses the larger of `num_key_value_heads` and `swa_num_key_value_heads`, and the larger of `head_dim` and `swa_head_dim`, and adds the index keys of `index_head_dim` in each layer. The command notes that the result is an upper bound, unless the config suggests recurrent layers. It then notes that the estimate omits any recurrent state and can be too low. Any of these suggests recurrent layers:
+
+- A field whose name starts with `mamba`, `mb_per_layer`, `ssm_`, `linear_`, `lru` or `conv`.
+- `full_attention_interval`.
+- An `attn_type_list` value other than 1.
+- A `linear_attention`, `mamba`, `M`, `conv`, `recurrent` or `hybrid` entry in a layer list or `block_types`.
 
 The prefill term attends over every token of the prompt in a layer that keeps every token, over at most the window in a sliding-window or chunked-attention layer, over that plus one entry per ratio tokens in a compressed layer, and over nothing in a linear-attention or Mamba layer.
 

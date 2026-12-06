@@ -5,7 +5,7 @@ type: concept
 
 # Admission and retries
 
-The router checks a request in a fixed order before any engine works on it. A check can end the request, or make it wait for a seat. Once the router has sent an attempt to the engines and the attempt fails, a separate decision allows or denies a retry. For the settings, see [Serving](../reference/configuration/serving.md). For the status codes and error bodies, see [Completion routes](../reference/http-api/completions.md).
+The router checks a request in a fixed order before any engine works on it. A check can reject the request or queue it until capacity becomes available. Once the router has sent an attempt to the engines and the attempt fails, a separate decision allows or denies a retry. For the settings, see [Serving](../reference/configuration/serving.md). For the status codes and error bodies, see [Completion routes](../reference/http-api/completions.md).
 
 ## Order of the checks
 
@@ -61,7 +61,7 @@ The router projects the time to first token of the request on the chosen prefill
 projected TTFT = prefill price + time since arrival + mean handoff delay of the decode engines
 ```
 
-The prefill price is the one from [Placement](placement.md#prefill-price). The handoff delay is the observed time from the end of prefill to the first decoded token. It leaves out an engine's first handoff after the engine joins or takes the decode role, and the handoffs that overlap it, which can take seconds longer than the rest. The router refuses the request when the projection exceeds the budget:
+The prefill price is the one from [Placement](placement.md#prefill-price). The handoff delay is the observed time from the end of prefill to the first decoded token. The mean excludes an engine's first handoff after it joins or switches to the decode role, and any handoffs that overlap it, because these can take several seconds longer. The router refuses the request when the projection exceeds the budget:
 
 ```text
 budget = slo.ttft_s * (1 + serving.admission_margin)

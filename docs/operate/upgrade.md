@@ -39,7 +39,7 @@ For the fields, see [NarwhalFleet](../reference/configuration/narwhalfleet.md).
 
 ### Preview deployment changes
 
-`narwhal deploy plan` identifies the deployment stages that must run again. Changing the release reruns `images` and the stages after it. `profile` and `calibrate` keep their results unless the new release changes the method version of `narwhal-profile` or of the first-token calibration, or the fleet file changes the engine image or the launch settings.
+Run `narwhal deploy plan` to see which stages must rerun. A new release reruns `images` and every stage after it except `profile` and `calibrate`. Each of those two reruns if the release changes its measurement method version, and both rerun if you also change the engine image, launch settings, model or hosts.
 
 ```bash
 narwhal deploy plan

@@ -131,10 +131,12 @@ BACKEND_RELEASE = (
     "default of `spec.engines.image`. `deploy init` writes each launch default into "
     "`spec.engines.launch`. It also keeps the longest first-token calibration input the context "
     "shortfall below the model context, less the output tokens. When "
-    "`spec.profiling.decodeRepeats` is unset, the `profile` stage measures each decode point "
-    "the number of times in Decode repeats, or `narwhal-profile`'s 3 where the column is empty. "
-    "A backend that needs an engine key refuses a fleet without `engineKey` in the SSH secrets "
-    "file or `spec.engines.apiKeySecret` on Kubernetes, and `deploy init` generates the key for it."
+    "`spec.profiling.decodeRepeats` is unset, Decode repeats gives the number of times the "
+    "`profile` stage measures each decode point. An empty cell means 3, the default of "
+    "`narwhal-profile`. For a backend that needs an engine key, `narwhal deploy` rejects an SSH "
+    "fleet without `engineKey` in its secrets file, and `deploy init` generates the key. On "
+    "Kubernetes, the controller generates the key unless `spec.engines.apiKeySecret` names a "
+    "Secret."
 )
 
 COMMAND_RESULTS = Page(

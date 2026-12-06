@@ -9,7 +9,7 @@ Authenticate clients at an ingress in front of Narwhal's serving routes. Operato
 
 | Credential | Presented by | Checked by | Authorizes |
 | --- | --- | --- | --- |
-| None | A client | No part of Narwhal. An ingress in front of the routers must authenticate clients. | `POST /v1/completions`, `POST /v1/chat/completions`, `GET /v1/models`, `GET /health` and `GET /ready`. |
+| None | A client | Narwhal does not authenticate serving clients. Configure authentication at the ingress. | `POST /v1/completions`, `POST /v1/chat/completions`, `GET /v1/models`, `GET /health` and `GET /ready`. |
 | Control token | An operator's tool such as `narwhal fleet`, and each router of a pair | The router, for its fleet management and inspection routes. The witness, for lease requests. The standby, for the signature of the handoff. | Draining, readmitting, adding and removing engines. Reading `/narwhal/*` and `/metrics`. Claiming, renewing and releasing the router lease on a witness. |
 | Engine key | The router, `narwhal-check` and `narwhal-profile` | Each engine | Requests to the engine's own HTTP API. |
 | Attestation key | Each attestation sidecar, to sign its attestations | The router, to verify them | Receiving the engine key and joining placement. |
@@ -44,7 +44,7 @@ Each target supplies the token in its own way:
 
 The engine key is the API key that the engines require on their own HTTP APIs. When the router fleet file sets a variable in `engine.engine_api_key_env`, the router reads the key from that variable and sends it to the engines as a bearer token. Each target supplies the key in its own way:
 
-- **SSH**: `engineKey` in the secrets file. The key is optional.
+- **SSH**: `engineKey` in the secrets file. SGLang requires the key; it is optional for the other backends.
 - **Kubernetes**: The Secret in `spec.engines.apiKeySecret`. Without that field, the controller generates a Secret that the fleet owns.
 - **Manually started router**: The variable in `engine.engine_api_key_env`. The key is optional.
 
@@ -81,7 +81,15 @@ Narwhal mounts credentials as read-only files rather than storing their values i
 | Kubernetes | Engine and attestation sidecar | Engine key, from the Secret in `spec.engines.apiKeySecret`: in the backend's variable for the engine and in `NARWHAL_ENGINE_KEY` for the sidecar |
 | Kubernetes | Gate Job | The credentials of its gate kind, from their Secrets |
 
-On an SSH host, the directories and files are private to the SSH user. The router, witness and sidecar containers mount the run's directory with an empty read-only file system over the role environment files in `runs/deployment/env/`, the credential directories in `runs/deployment/credentials/` and the engine launch directories in `runs/deploy/<run id>/stages/engine-prepare/`. Each container mounts only its own credential directory, read-only at `/narwhal-credentials`, and a sidecar also mounts its own engine's launch directory, where it reads the engine key and writes its fence state. `attestation.key` stays readable, and every container mounts the Docker socket, which gives access to the whole host. On Kubernetes, the files come from a projected volume of the Secret keys, which every container of the pod that mounts it can read.
+On an SSH host, the directories and files are private to the SSH user. The router, witness and sidecar containers mount the run's directory, with empty read-only mounts over these paths:
+
+- `runs/deployment/env/`: the role environment files.
+- `runs/deployment/credentials/`: the credential directories.
+- `runs/deploy/<run id>/stages/engine-prepare/`: the engine launch directories.
+
+Each container mounts its own credential directory read-only at `/narwhal-credentials`. A sidecar also mounts its engine's launch directory, where it reads the engine key and writes its fence state. These mounts limit ordinary file access only: the containers can still read `attestation.key`, and each mounts the Docker socket, which gives access to the whole host.
+
+On Kubernetes, the files come from a projected volume of the Secret keys, which every container of the pod that mounts it can read.
 
 ## Secrets file
 

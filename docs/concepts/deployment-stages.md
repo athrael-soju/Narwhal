@@ -5,15 +5,16 @@ type: concept
 
 # Deployment stages and reuse
 
-For each stage, `narwhal deploy run` records the values the stage depended on and the files it wrote. A later run in the same run directory runs a stage again only when one of those values or files changed, and keeps the recorded result otherwise. For the stages of each target and the facts that rerun them, see [Deployment stages](../reference/stages.md). For the steps of a rerun, see [Rerunning a deployment](../deploy/rerun.md).
+`narwhal deploy run` records the values that each stage depends on and the files it writes. The next deployment from the same run directory keeps a stage's result unless one of those values or files changed. For the stages of each target and the facts that rerun them, see [Deployment stages](../reference/stages.md). For the steps of a rerun, see [Rerunning a deployment](../deploy/rerun.md).
 
 ## One stage and its facts
 
-A fact is a named value whose change reruns stages. The `profile` stage of an SSH fleet shows how a fact ties a stage to its inputs. The stage runs once per run, after `finalize-fleet`, and three facts rerun it:
+A fact is a named value whose change reruns stages. The `profile` stage of an SSH fleet shows how a fact ties a stage to its inputs. The stage runs once per run, after `finalize-fleet`. Besides the facts that rerun every stage from an earlier one, four facts rerun it:
 
 | Fact | Kind | Value |
 | --- | --- | --- |
 | `profiling` | Input | The profiling sweep and warmup of the fleet file. |
+| `profile_method` | Input | The method version of `narwhal-profile`. |
 | `binding` | Product | The attested binding digest of each engine, which an earlier stage returns. |
 | `engine_contract` | Product | The contract fields of each engine's attestation. |
 
@@ -26,6 +27,7 @@ When `profile` passes, its entry in `run.json` has one digest for each of these 
   "attempt": 1,
   "input_digests": {
     "profiling": "hmac-sha256:...",
+    "profile_method": "hmac-sha256:...",
     "binding[n1]": "sha256:...",
     "binding[n2]": "sha256:...",
     "engine_contract[n1]": "sha256:...",
@@ -65,7 +67,7 @@ A fact is one of three kinds:
 - **Product**: A value a stage returns, such as the topology from `discover` or the engine contract from `attest-capture`. The runner records the value with the stage that produced it.
 - **Live**: A product that can change outside a run, such as the identity of an engine process or the fabric route of an edge. The runner records the value and checks it again on every run.
 
-Each fact lists the stages it reruns. A fact can rerun a stage for one instance, for the instances a relation reaches, or for every instance. A workstation fact can also rerun a stage and every stage after it: a new release reruns `images` and every stage after it except `profile` and `calibrate`. Those two rerun when the new release changes the method version of `narwhal-profile` or of the first-token calibration, or when the engine image, the launch settings or the hosts change.
+Each fact lists the stages it reruns. A fact can rerun a stage for one instance, for the instances a relation reaches, or for every instance. A workstation fact can also rerun a stage and every stage after it: a new release reruns `images` and every stage after it except `profile` and `calibrate`. Each of those two reruns when the new release changes its measurement method version. Both rerun when the engine image, launch settings, model or hosts change.
 
 ## The run record
 
@@ -87,7 +89,7 @@ A stage instance keeps its recorded result only when its last attempt passed and
 - A live fact that the stage produced is gone.
 - The digest of a fact that reruns the stage differs from the recorded digest.
 
-`narwhal deploy plan` makes these decisions without running a stage and prints each reason, such as `discovery changed` or `attempt 2 failed`. It does not run the check of a restarted process, and it lists the live facts that only a run can observe. A decision can depend on a product of an earlier stage that is itself due to run. `plan` then lists that product with the live facts: the stage holds its result unless the run finds the product changed.
+`narwhal deploy plan` makes these decisions without running a stage and prints each reason, such as `discovery changed` or `attempt 2 failed`. It does not run the check of a restarted process, and it lists the live facts that only a run can observe. When a stage depends on a product of an earlier stage that will rerun, `plan` lists that product with the live facts. The dependent stage keeps its result unless the run finds that the product changed.
 
 ### Live facts
 
@@ -119,7 +121,7 @@ For the failures of each stage, see [Deployment stages](../troubleshooting/deplo
 
 ## Reuse from an earlier run
 
-A new run directory starts with no results, so every stage runs. `--reuse-from` points to an earlier run of the same target. Without it, a run on SSH hosts reuses the run directory beside its own that last recorded a run on the same engine hosts, and `narwhal deploy plan` names that run or what blocks its reuse. For each stage that the graph marks reusable, the runner copies the earlier output files into a new attempt and records the stage as passed without running it. On SSH hosts, the reusable stages are `profile` and `calibrate`. For the other targets, see [Deployment stages](../reference/stages.md).
+A new run directory starts with no results, so every stage runs. `--reuse-from` points to an earlier run of the same target. Without it, a deployment on SSH hosts selects the sibling run directory with the most recently recorded run on the same engine hosts. `narwhal deploy plan` names that run or the reason it cannot be reused. For each stage that the graph marks reusable, the runner copies the earlier output files into a new attempt and records the stage as passed without running it. On SSH hosts, the reusable stages are `profile` and `calibrate`. For the other targets, see [Deployment stages](../reference/stages.md).
 
 The runner reuses a stage instance when all of these are true:
 
