@@ -36,7 +36,12 @@ class MooncakeKVManager:
     def deregister_buffer_to_engine(self):
         raise AssertionError
 """,
-    "srt/disaggregation/utils.py": "class MetadataBuffers:\n    def __init__(self, size): pass\n",
+    "srt/disaggregation/utils.py": """class MetadataBuffers:
+    DEFAULT_TOP_LOGPROBS_NUM = 20
+    def __init__(self, size):
+        self.size = size
+        self.allocations = getattr(self, "allocations", 0) + 1
+""",
     "srt/disaggregation/role_switch.py": "def _reject_reason(s, role):\n    return s.rejection\n",
     "srt/disaggregation/decode.py": """class DecodeTransferQueue:
     def has_pending_deferred_releases(self):
@@ -159,7 +164,10 @@ def test_kept_mooncake_registrations_reuse_metadata_buffers(sglang_tree):
     first = utils.MetadataBuffers(4)
 
     assert utils.MetadataBuffers(4) is first
-    assert utils.MetadataBuffers(8) is not first
+    assert first.allocations == 1
+    assert utils.MetadataBuffers(8).size == 8
+    assert isinstance(first, utils.MetadataBuffers)
+    assert utils.MetadataBuffers.DEFAULT_TOP_LOGPROBS_NUM == 20
 
 
 @pytest.mark.parametrize(
@@ -319,3 +327,21 @@ def test_vllm_wrapper_reports_an_unreadable_plan_and_exits_1(tmp_path, capsys, k
 
     assert stop.value.code == 1
     assert str(plan) in capsys.readouterr().err
+
+
+def test_sglang_serves_with_the_engine_key_as_its_api_and_admin_key(monkeypatch):
+    from narwhal.backends.sglang import runtime as sglang_runtime
+
+    launched: list[list[str]] = []
+    monkeypatch.setattr(sglang_runtime, "keep_mooncake_registrations", lambda: None)
+    monkeypatch.setattr(sglang_runtime, "redact_output", lambda key: None)
+    monkeypatch.setattr(
+        sglang_runtime.runpy, "run_module", lambda *args, **kwargs: launched.append(sys.argv[1:])
+    )
+    monkeypatch.setattr(sys, "argv", ["launcher"])
+    environment = {sglang_runtime.API_KEY_ENV: "k" * 64, sglang_runtime.BOOTSTRAP_PORT_ENV: "8998"}
+    monkeypatch.setattr(sglang_runtime.os, "environ", environment)
+
+    sglang_runtime.serve(["--model-path", "/model"])
+
+    assert launched[0][-4:] == ["--api-key", "k" * 64, "--admin-api-key", "k" * 64]

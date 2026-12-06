@@ -137,7 +137,7 @@ MOONCAKE = "mooncake-transfer-engine"
         pytest.param({"decode_cuda_graph_memory_gb": float("nan")}, "graph_memory", id="nan"),
         pytest.param({"block_size": 16}, "block_size must be 1", id="page-size"),
         pytest.param({"max_sequences": 257}, "from 1 to 256", id="max-requests"),
-        pytest.param({"extra_args": ["--disable-cuda-graph"] * 2}, "repeats", id="repeated-flag"),
+        pytest.param({"extra_args": ["--enable-mixed-chunk"] * 2}, "repeats", id="repeated-flag"),
         pytest.param({"environment": {"SGLANG_HOST_IP": "h"}}, "SGLANG_HOST_IP", id="managed"),
     ],
 )  # fmt: skip

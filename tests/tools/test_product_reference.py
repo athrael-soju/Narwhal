@@ -295,6 +295,7 @@ def test_backend_page_shows_every_backend_and_field():
         "decode_repeats",
         "tested_image",
         "launch_defaults",
+        "api_key_reason",
     }
     assert {field.name for field in dataclasses.fields(EngineBackend)} == shown | UNSHOWN_FIELDS
     for kind in product_reference.launcher_interfaces():

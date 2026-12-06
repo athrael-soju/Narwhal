@@ -19,7 +19,7 @@ Every install renders the controller Deployment with its ServiceAccount, Roles, 
 | `images.narwhal` | `""` | `<repository>@sha256:<hex>` | Narwhal image by registry digest, which the controller runs. Required. |
 | `images.host` | `""` | Empty, or `<repository>@sha256:<hex>` | narwhal-host image by registry digest, which the fabric Jobs run. |
 | `images.haproxy` | `"haproxy:3.4-alpine@sha256:8aa6458a9d22a8364a2d2ee9ce93de0cc4a2789e3cf63f0b44adc972863724d7"` | `<repository>@sha256:<hex>` | HAProxy image by registry digest, for a fleet that sets none. Required. |
-| `images.engines` | `{"vllm": "vllm/vllm-openai:v0.34.0@sha256:20fdb089454afbb324efa4110a2c025ff7b27cc1a086e07aa580b18df8ad1ce1", "sglang": "lmsysorg/sglang:v0.5.23@sha256:f832b5c39559c9caa900b22ad37c76fcce66470676855c42052102c537812f1f", "trtllm": "nvcr.io/nvidia/tensorrt-llm/release:1.4.0rc3@sha256:aa9c10c5f547dc5924682c89c87fe2b7ce52503e259844f717b54ac8299347e0"}` | Map; each `<repository>@sha256:<hex>` | Each backend's tested engine image by registry digest, for a fleet that sets no `spec.engines.image`. |
+| `images.engines` | `{"vllm": "vllm/vllm-openai:v0.34.0@sha256:20fdb089454afbb324efa4110a2c025ff7b27cc1a086e07aa580b18df8ad1ce1", "sglang": "lmsysorg/sglang:v1.0.0@sha256:02dea624d027bf1ecd8bbab4638b7c8481f8bb90a882c5b187e609c6b7110c97", "trtllm": "nvcr.io/nvidia/tensorrt-llm/release:1.4.0rc5@sha256:f3b53b04cc781ddfe5c6918a95c6a1e1c85c22cbdc99dadd8949f8b10dee8c61"}` | Map; each `<repository>@sha256:<hex>` | Each backend's tested engine image by registry digest, for a fleet that sets no `spec.engines.image`. |
 | `releaseManifest` | `""` | Text, at most 1048576 characters | The release manifest a fleet's `spec.release` pins, as `--set-file` reads it. |
 
 ## Controller

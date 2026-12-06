@@ -66,6 +66,7 @@ def test_output_tokens_grow_the_leg_and_the_engines_decoding_set(monitor, stream
 
 
 def test_roll_interval_publishes_the_mean_gap_and_the_handoff_delay(monitor, stream):
+    stream("r0", [0.1])
     stream("r1", [1.0, 0.25, 0.75])
 
     assert monitor.current_token_interval("d1") == 0.5
@@ -73,6 +74,43 @@ def test_roll_interval_publishes_the_mean_gap_and_the_handoff_delay(monitor, str
     monitor.roll_interval()
     assert (monitor.mean_token_interval("d1"), monitor.handoff_delay("d1")) == (0.5, 1.0)
     assert monitor.current_token_interval("d1") == 0.0
+
+
+def test_a_new_engine_leaves_its_first_handoff_out_of_the_handoff_delay(monitor, stream):
+    stream("r0", [5.0])
+    stream("r1", [1.0])
+
+    monitor.roll_interval()
+
+    assert monitor.handoff_delay("d1") == 1.0
+
+
+def test_handoffs_that_overlap_the_first_after_a_cold_start_are_left_out(
+    monitor, clock, request_for
+):
+    for rid in ("r1", "r2"):
+        monitor.dispatched("p0", request_for(rid, 100))
+        monitor.first_token("p0", rid)
+        monitor.dispatched("d1", request_for(rid, 100, "decode", prefill_instance="p0"))
+    clock.advance(5.0)
+    monitor.output_token("d1", "r1")
+    clock.advance(0.1)
+    monitor.output_token("d1", "r2")
+
+    monitor.roll_interval()
+
+    assert monitor.handoff_delay("d1") == 0.0
+
+
+def test_cold_start_leaves_out_the_next_handoff_of_a_warm_engine(monitor, stream):
+    stream("r0", [0.1])
+    monitor.cold_start("d1")
+    stream("r1", [4.0])
+    stream("r2", [1.0])
+
+    monitor.roll_interval()
+
+    assert monitor.handoff_delay("d1") == 1.0
 
 
 def test_a_quiet_interval_keeps_the_published_gap(monitor, stream):

@@ -285,6 +285,7 @@ def backend_tables(found: Sequence[EngineBackend]) -> list[str]:
             str(backend.decode_repeats) if backend.decode_repeats is not None else "",
             _code(backend.tested_image) if backend.tested_image else "",
             "<br>".join(_code(f"{name}={value}") for name, value in backend.launch_defaults),
+            _yes(bool(backend.api_key_reason)),
         ]
         for backend in found
     ]
@@ -309,9 +310,10 @@ def backend_tables(found: Sequence[EngineBackend]) -> list[str]:
                 "Decode repeats",
                 "Tested image",
                 "Launch defaults",
+                "Needs an engine key",
             ],
             release,
-            {3, 4},
+            {3, 4, 7},
         ),
         text.BACKEND_RELEASE,
     ]

@@ -414,9 +414,12 @@ def inputs(env: Mapping[str, str], trial: capacity.Snapshot | None = None) -> di
                     f"NARWHAL_PREFIX_CACHING or NARWHAL_NODE_{node}_PREFIX_CACHING to false"
                 )
     try:
-        engine_backend(env.get("NARWHAL_ENGINE_BACKEND"))
+        backend = engine_backend(env.get("NARWHAL_ENGINE_BACKEND"))
     except ValueError as error:
         problems.append(f"NARWHAL_ENGINE_BACKEND: {error}")
+    else:
+        if backend.api_key_reason and not env.get(ENGINE_KEY_ENV):
+            problems.append(f"set {ENGINE_KEY_ENV}: {backend.api_key_reason}")
     if not env.get("NARWHAL_ENGINE_MODEL_NAME"):
         problems.append("set NARWHAL_ENGINE_MODEL_NAME to the served model name")
     model = None
