@@ -1,29 +1,25 @@
 ---
-description: Run the preflight gates with narwhal-check, save and verify directed KV evidence, and calibrate the first-token deadline.
+description: Validate a fleet before it serves traffic, save KV transfer evidence and calibrate the first-token deadline with narwhal-check.
 type: guide
 ---
 
 # Running preflight and calibration
 
-`narwhal-check` supports preflight checks, directed KV transfer evidence collection and first-token calibration. All three operations require a router fleet file and running engines:
+Preflight verifies that the engines are healthy, match the fleet file, can transfer KV cache to each other and can meet the SLO. Calibration measures how long a KV handoff takes and sets the deadline after which the router treats a handoff as failed.
 
-| Operation | Options besides `--fleet` | Result | Run it again when |
-| --- | --- | --- | --- |
-| [Preflight](#run-preflight) | None. Reads the profile store at `profiles.path` | One line for each check and the exit status | A router is about to start, or the fleet file, the profiles or an engine changed |
-| [Directed KV evidence](#save-directed-kv-evidence) | `--evidence-out` with a new path. Needs `engine_contract` and the attestation sidecars | The evidence file | `--verify-evidence` reports a problem: the fleet file, the profile store, the engine contract, the eligible pairs, an engine process or its attestation changed |
-| [First-token calibration](#calibrate-the-first-token-deadline) | `--calibrate-first-token`, `--input-tokens`, `--observation-timeout-s` and `--calibration-out` with a new path | The calibration file with `candidate_deadline_s` | An engine process restarts or an engine joins. `--calibration-base` measures only the groups of those engines |
+`narwhal deploy run` runs both in the `calibrate` and `preflight` stages. Run `narwhal-check` yourself to validate a manually deployed fleet, or to repeat a check after an engine restarts.
 
-The `calibrate` and `preflight` stages of `narwhal deploy run` run the same command. Use these commands to repeat checks, recalibrate after an engine restart or validate a manually deployed fleet.
-
-For the complete option and gate reference, see [`narwhal-check`](../reference/cli/narwhal-check.md). For the files the command writes, see [Profile and calibration files](../reference/files/profiles.md) and [Attestation and fabric evidence](../reference/files/evidence.md).
+| Task | When to run it |
+| --- | --- |
+| [Preflight](#run-preflight) | Before a router starts, and after the fleet file, a profile or an engine changes. |
+| [Calibration](#calibrate-the-first-token-deadline) | After an engine joins or restarts. |
+| [KV transfer evidence](#save-kv-transfer-evidence) | To record the result of a full preflight and verify it later without sending requests. |
 
 ## Prerequisites
 
-- A [router fleet file](../reference/configuration/router-fleet-file.md) that lists the engines. `narwhal-check --print-example-config` prints an annotated example.
-- All engines listed in the fleet file must be running.
-- A profile store at `profiles.path`, from [Profiling engines](profiling.md).
-- For directed KV evidence, an `engine_contract` in the fleet file and an attestation sidecar for each engine.
-- Stop client traffic before running preflight or calibration. The gates and the calibration send their own requests and, on backends whose engines store their own role, switch engine roles. The command restores the roles when it ends.
+- A [router fleet file](../reference/configuration/router-fleet-file.md) that lists the engines. `narwhal-check --print-example-config` prints an example.
+- Running engines with [profiles](profiling.md).
+- No client traffic. Preflight and calibration send their own requests and can switch engine roles. The roles are restored when the command ends.
 
 ## Run preflight
 
@@ -31,71 +27,45 @@ For the complete option and gate reference, see [`narwhal-check`](../reference/c
 narwhal-check --fleet fleet.json
 ```
 
-The command prints the fleet size, the model and the SLO targets, then one heading for each gate with a line for each check. A line starts with `ok`, `FAIL`, `SKIP` or `WARN`. The gates run in this order:
+The command runs the following gates in order and prints `ok`, `FAIL`, `SKIP` or `WARN` for each check:
 
-| Gate | Checks |
+| Gate | Passes when |
 | --- | --- |
-| `reach` | The health route of each engine returns HTTP 200. |
-| `calibration` | The first-token calibration file in `engine.first_token_calibration_path` applies to the configured fleet and the currently running engine processes. The gate warns when the fleet file sets no calibration file. |
-| `contract` | The version and the attestation of each engine match `engine_contract`. Without an `engine_contract`, the gate compares the engine versions only. |
-| `profile` | Each engine has a valid profile, measured on the currently running engine process. |
-| `model` | Each engine serves the model of the fleet file. |
-| `pace` | The faster of two timed prefills on each engine stays within 1.5 times the fleet median when three or more engines respond, and within 1.5 times the prediction of its own profile. |
-| `tokenize` | Each engine returns an exact token count. |
-| `hca` | Each engine whose sidecar publishes HCA port counters has readable counters when it shares a host with a KV peer. |
-| `produce` | A prefill probe on each engine returns handoff parameters. |
-| `consume` | KV transfers between eligible engine pairs produce decoded output tokens on the receiving engine. |
-| `slo` | Each profiled engine meets `slo.tpot_s` at its measured bounds, and the first-token deadline, the slowest prefill and `slo.router_overhead_s` together fit `slo.ttft_s`. |
+| `reach` | Every engine responds to its health check. |
+| `calibration` | The calibration file matches the fleet and the running engine processes. Warns if no calibration file is configured. |
+| `contract` | Every engine matches the version and attestation in `engine_contract`. Without a contract, the engine versions must match each other. |
+| `profile` | Every engine has a valid profile that was measured on its current process. |
+| `model` | Every engine serves the configured model. |
+| `pace` | Prefill on every engine takes at most 1.5 times its profiled time and, with three or more engines, at most 1.5 times the fleet median. |
+| `tokenize` | Every engine returns exact token counts. |
+| `hca` | HCA port counters are readable for engines that share a host with a KV transfer peer. |
+| `produce` | Every engine completes a prefill and returns KV transfer parameters. |
+| `consume` | KV transfers between engine pairs produce output tokens within the first-token deadline. |
+| `slo` | Every profiled engine meets `slo.tpot_s`, and the first-token deadline, the slowest prefill and `slo.router_overhead_s` add up to at most `slo.ttft_s`. |
 
-When an engine fails `contract`, `model` or `pace`, or its profile was measured on another engine process, the command skips `hca`, `produce` and `consume`.
+The last line is `all gates pass`, `all gates pass, <count> skipped` or `<count> gate(s) failed, <count> skipped`. The command exits with status 1 if a gate fails.
 
-The last line is `all gates pass`, `all gates pass, <count> skipped` or `<count> gate(s) failed, <count> skipped`. The command exits with status 1 when a gate fails.
+If `contract`, `model` or `pace` fails, or a profile belongs to an earlier engine process, the command skips the KV transfer gates `hca`, `produce` and `consume`.
 
-### Choose the pairs of the consume gate
+### Reduce the number of KV transfers
 
-By default, `consume` probes every directed pair of engines that their role pins allow, so each engine produces for and consumes from every other engine. These options change the probes:
+By default, `consume` tests every pair of engines in both directions. Use these options to change the coverage:
 
-- **`--ring`**: Tests a ring of directed engine pairs in which every engine participates as both producer and consumer.
-- **`--repeats N`**: Probes each pair `N` times.
-- **`--no-kv`**: Skips `hca`, `produce` and `consume`.
+| Option | Description |
+| --- | --- |
+| `--ring` | Test each engine once as a sender and once as a receiver. |
+| `--repeats N` | Test each pair `N` times. |
+| `--no-kv` | Skip all KV transfer gates. |
 
-Before it probes a consumer, `consume` sends it one warm-up handoff without the first-token deadline and prints the first-token time on a `warm` line. The first handoff after an engine restarts or switches to the decode role can exceed the calibrated deadline, which was measured on engines already in use. The warm-up does not count toward any gate. The probes that follow must meet the deadline.
+Each receiving engine gets one warm-up request before its first test, because the first transfer after a restart or role switch can exceed the deadline. The command reports the warm-up time on a `warm` line and does not count it toward the result.
 
-For engines that share a host and whose sidecars publish HCA port counters, `consume` also checks that each handoff sent bytes through the HCA of the producer. A ring can leave such a pair without a probe. The command then reports the untested shared-host transfer path as skipped.
-
-This command checks the engines without a KV transfer:
-
-```bash
-narwhal-check --fleet fleet.json --no-kv
-```
-
-## Save directed KV evidence
-
-`--evidence-out` writes the pair results of a full-mesh preflight to a new file. It cannot be combined with `--ring` or `--no-kv`.
-
-```bash
-narwhal-check --fleet fleet.json --evidence-out preflight-evidence.json
-```
-
-The file records each probe with the attested identity of both engine processes before and after it, and the SHA-256 of the fleet file and of the profile store. Its `status` is `passed` only when no gate failed and none was skipped. The command exits with status 1 when a gate is skipped, when an eligible pair has no passing probe, or when the fleet file, the profile store or an engine process changed during the run.
-
-### Verify saved evidence
-
-`--verify-evidence` checks a saved evidence file against the fleet as it is now. It sends no completion requests.
-
-```bash
-narwhal-check --fleet fleet.json --verify-evidence preflight-evidence.json
-```
-
-The command reports a problem when the fleet file, the profile store, the engine contract or the set of eligible pairs changed since the evidence was written, and when an engine process or its attestation changed. It prints each problem on a `FAIL` line and exits with status 1. When the evidence is still valid, it prints `directed KV evidence matches the current fleet, profiles, and processes`.
+For engines on the same host, `consume` also verifies that the transfer used the HCA if the sidecars publish HCA port counters. With `--ring`, some of these pairs are not tested and are reported as skipped.
 
 ## Calibrate the first-token deadline
 
-The first-token deadline, `engine.first_token_timeout_s`, bounds the time from the end of prefill to the first decoded token. The calibration measures that time on every directed engine pair and proposes a deadline above the slowest pair.
+The first-token deadline, `engine.first_token_timeout_s`, limits the time from the end of prefill to the first decoded token. A deadline that is too short fails healthy requests. A deadline that is too long delays recovery from a failed handoff.
 
 ### Measure every pair
-
-`--calibrate-first-token` needs the input lengths, the observation timeout and a new output path. `--observation-timeout-s` is above `engine.first_token_timeout_s` and at most `serving.request_timeout_s`. Each input length plus two output tokens fits the live context limit of every engine.
 
 ```bash
 narwhal-check --fleet fleet.json --calibrate-first-token \
@@ -103,25 +73,40 @@ narwhal-check --fleet fleet.json --calibrate-first-token \
   --calibration-out first-token-calibration.json
 ```
 
-A group is one directed pair at one input length. The command sends `--samples` handoffs for each group, 10 by default. It runs the first handoff of each group alone, then runs the others in rounds in which several pairs transfer at the same time.
+| Option | Description |
+| --- | --- |
+| `--input-tokens` | Input lengths to measure. Each length plus two output tokens must fit the context limit of every engine. |
+| `--observation-timeout-s` | Maximum time to wait for a first token. Must be greater than `engine.first_token_timeout_s` and at most `serving.request_timeout_s`. |
+| `--samples` | Measurements per engine pair and input length. The default and minimum for a complete calibration is 10. |
+| `--calibration-out` | Output file. The file must not exist. |
 
-Calibration time grows with the number of groups and with `--samples`. The solo handoffs run one group at a time, and each additional sample repeats the rounds. A fleet of n engines has n(n−1) directed pairs at each input length. Backends that switch engine roles between rounds, such as SGLang, take longer.
+The command measures every pair of engines in both directions. A fleet of n engines has n(n−1) pairs, so calibration time grows quickly with fleet size. SGLang takes longer because its engines switch roles between measurements.
 
-For each group, the candidate deadline is the larger of the slowest sample and 1.2 times the 99th percentile, plus 0.5 s. The candidate of the file, `candidate_deadline_s`, is the largest group candidate. The command prints one line for each group with its completed and failed samples, then `candidate deadline: above <seconds>s`.
+The result is a candidate deadline for the slowest engine pair and input length:
 
-The calibration is `complete` when `--samples` is at least 10, every sample of every group completed, every group was measured, no engine process changed during the run, and the candidate is below `serving.request_timeout_s`. Otherwise the file has the status `incomplete` and the command exits with status 1. The command also exits with status 1 when it cannot restore the engine roles.
+```text
+candidate_deadline_s = max(slowest_sample, 1.2 * p99) + 0.5
+```
 
-Pass `--router-url` with the URL of the active router when a router serves the fleet, and set `NARWHAL_ROUTER_TOKEN` to its control token. The command then fails unless the router reports every engine that it measures as drained or outside the fleet. Every pair includes two engines, and the router drains one engine at a time, so take the engines out with a [whole-wave drain](../operate/restart-engines.md#request-the-wave-drain). The wave ends only when every engine has restarted. This drain takes every engine out of placement until validation and readmission finish, so the fleet cannot serve requests during the restart.
+The command prints `candidate deadline: above <seconds>s`. It exits with status 1 and marks the file `incomplete` if a measurement fails or is missing, an engine restarts during the run, or the candidate is not below `serving.request_timeout_s`. It also exits with status 1 if it cannot restore the engine roles.
+
+### Calibrate a fleet with a running router
+
+Calibration uses every engine, so the fleet cannot serve requests while it runs.
+
+1. Take all engines out of service with a [whole-wave drain](../operate/restart-engines.md#request-the-wave-drain). The drain ends only after every engine has restarted.
+2. Set `NARWHAL_ROUTER_TOKEN` to the control token.
+3. Add `--router-url` with the URL of the active router to the calibration command. The command fails if the router still sends traffic to an engine.
 
 ### Set the deadline
 
-Set `engine.first_token_timeout_s` above the candidate and set `engine.first_token_calibration_path` to the calibration file. The `calibration` gate of preflight fails while the deadline is at or below the candidate. In a deployment, the `fleet-limits` stage sets the deadline to the candidate plus the margin of the fleet file. See [Profiling, calibration and fabric](../reference/configuration/measurement.md).
+In the router fleet file, set `engine.first_token_timeout_s` to a value above the candidate and `engine.first_token_calibration_path` to the calibration file. `narwhal deploy run` does this in the `fleet-limits` stage and adds `spec.firstTokenMarginS` (default 0.1 s) to the candidate.
 
-### Extend an earlier calibration
+Run [preflight](#run-preflight) again to verify the new deadline. The `calibration` gate fails if the deadline is not above the candidate, and the `slo` gate shows whether the deadline fits the TTFT target.
 
-`--calibration-base` is the calibration file of an earlier run. The command reuses each complete group whose two engines have the same address and the same process generation as in that file, and measures the rest. The model, the engine contract, `--input-tokens` and `--samples` must equal those of the base.
+### Recalibrate after an engine restart
 
-This command measures again only the groups of the engines that restarted since `first-token-calibration.json` was written:
+Use `--calibration-base` to measure only the engines that joined or restarted since an earlier calibration:
 
 ```bash
 narwhal-check --fleet fleet.json --calibrate-first-token \
@@ -130,8 +115,30 @@ narwhal-check --fleet fleet.json --calibrate-first-token \
   --calibration-out first-token-calibration-2.json
 ```
 
-`--pairs-with IID` measures only the groups that include one engine and lists the other missing groups as unmeasured. The file is then `incomplete`, and a later run takes it as `--calibration-base` to measure the rest.
+The model, engine contract, `--input-tokens` and `--samples` must match the earlier calibration.
 
-## Check the result
+To measure one engine at a time, add `--pairs-with <engine ID>`. The resulting file is `incomplete` until later runs, with the file as `--calibration-base`, have measured the remaining pairs.
 
-Run preflight again with the calibrated fleet file. The `calibration` gate prints the candidate and the deadline, and the `slo` gate prints the sum of the deadline, the slowest prefill and the router overhead against `slo.ttft_s`.
+## Save KV transfer evidence
+
+Save the results of a full preflight to a file:
+
+```bash
+narwhal-check --fleet fleet.json --evidence-out preflight-evidence.json
+```
+
+This requires `engine_contract` in the fleet file and an attestation sidecar for each engine, and cannot be combined with `--ring` or `--no-kv`. The command exits with status 1 if a gate fails or is skipped, a pair has no successful transfer, or the fleet file, profiles or an engine process change during the run.
+
+To check later whether the evidence still applies, run:
+
+```bash
+narwhal-check --fleet fleet.json --verify-evidence preflight-evidence.json
+```
+
+If nothing has changed, the command prints `directed KV evidence matches the current fleet, profiles, and processes`. Otherwise, it prints a `FAIL` line for each change and exits with status 1. Verification sends no completion requests.
+
+## Related documentation
+
+- [`narwhal-check`](../reference/cli/narwhal-check.md): All options and gates.
+- [Profile and calibration files](../reference/files/profiles.md) and [Attestation and fabric evidence](../reference/files/evidence.md): File formats.
+- [Profiling, calibration and fabric](../reference/configuration/measurement.md): Fleet file fields for deployments.

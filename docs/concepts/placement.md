@@ -1,96 +1,132 @@
 ---
-description: Prefill and decode prices, candidate engines, seats, prefill on decode engines and the fields that record each placement.
+description: How the scheduler selects prefill and decode engines, with the cost formulas, capacity limits and placement metrics.
 type: concept
 ---
 
 # Placement
 
-The scheduler places each request twice: once for its prefill leg and once for its decode leg. For each leg it prices every candidate engine and picks among the engines whose price meets the budget. For the settings, see [Serving](../reference/configuration/serving.md) and [SLO and role control](../reference/configuration/role-control.md).
+The scheduler selects a prefill engine and a decode engine for each request. It estimates the cost of the request on every available engine from the engine's [profile](profiles.md) and current load, and prefers engines that can serve the request within the SLO.
 
-A price is the estimated cost of the request on one engine, in the unit of the leg's budget. A prefill price is in seconds, against `slo.ttft_s`. A decode price is in tokens, against the decode headroom of the engine.
+Cost-based placement is always enabled. Running prefill on decode engines is disabled by default.
+
+## Configure placement
+
+Set these fields in the fleet file:
+
+| Field | Default | Description |
+| --- | --- | --- |
+| `spec.slo.ttftS` | Derived | TTFT target, which is the budget for prefill cost. See [Derived SLO targets](profiles.md#derived-slo-targets). |
+| `spec.slo.tpotS` | Derived | TPOT target, which determines decode capacity. |
+| `spec.serving.prefillOnDecode` | `false` | Allows decode engines to run prefill when the prefill engines cannot meet the TTFT target. |
+| `spec.serving.queueCapacity` | `0` | Enables queueing when all engines are full. See [Admission and retries](admission.md#configure-admission-control). |
+| `spec.recovery.health.probationPenaltyS` | `1.5` | Cost in seconds added to an engine on [probation](engine-health.md). |
 
 ## Prefill price
 
-The prefill price of a request on an engine is the predicted time until that engine finishes the prefill:
+The prefill cost is the estimated time until the engine finishes prefilling the new request:
 
 ```text
-prefill price = resident prefill seconds + prefill seconds of the request + probation penalty
+prefill_cost = queued_prefill_time + request_prefill_time + probation_penalty
 ```
 
-The profile of the engine predicts the prefill time in seconds from the prompt length. When the engine caches a prefix of the prompt, the profile predicts the shorter time of a prefill that reuses the prefix. See [Prefix residency](prefix-residency.md) and [Profiles and cost models](profiles.md).
+- `queued_prefill_time`: Estimated time to prefill the prompts already assigned to the engine.
+- `request_prefill_time`: Estimated time to prefill the new prompt. If the engine has a cached prefix of the prompt, the estimate covers a warm prefill. See [Prefix residency](prefix-residency.md).
 
-An engine processes its queued prompts in shared batches, so the constant term of the prefill curve applies once per batch. The constant is `ttft_c`, or `cached_ttft_c` for a warm prefill. To get the resident prefill seconds, the scheduler adds the predicted times of the resident prompts without their constants, then adds the largest of those constants once. The request being placed counts its full predicted time, including the constant. The decode slot projection, role control and [prefill on decode engines](#prefill-on-decode-engines) use the same estimate.
+An engine meets the TTFT budget if `prefill_cost` is at most `slo.ttft_s`. Among the engines that meet it, the scheduler selects the one with the fewest active decode tokens, then the one with the lowest cost.
 
-A price meets the budget when it is at most `slo.ttft_s`. Among the engines that meet the budget, the scheduler picks the one with the fewest resident decode tokens, then the lowest price.
+### Queued prefill time
 
-For example, take a prefill engine with a constant of 0.05 s and two resident prompts that the profile prices at 0.25 s and 0.2 s. The resident prefill seconds are 0.2 + 0.15 + 0.05 = 0.4 s. A request whose prompt the profile prices at 0.3 s on an engine that is not on probation has a price of 0.4 + 0.3 = 0.7 s. With `slo.ttft_s` at 2 s, the price meets the budget.
+Engines prefill queued prompts in shared batches, so the constant term of the prefill curve applies once, not once per prompt:
+
+```text
+queued_prefill_time = sum(prefill_time - constant) + max(constant)
+```
+
+The constant is `ttft_c`, or `cached_ttft_c` for a warm prefill. For example, an engine has two queued prompts with estimated prefill times of 0.25 s and 0.2 s and a constant of 0.05 s. The queued prefill time is 0.2 + 0.15 + 0.05 = 0.4 s. A new prompt with an estimated prefill time of 0.3 s costs 0.7 s on that engine.
+
+Admission control, role control and [prefill on decode engines](#prefill-on-decode-engines) use the same estimate.
 
 ## Decode price
 
-The decode price is the number of tokens by which an engine would exceed its decode headroom with the request:
+The decode cost is the number of tokens by which the request would exceed the decode capacity of the engine:
 
 ```text
-decode price = resident decode tokens + tokens of the request - headroom + probation penalty / slo.tpot_s
+decode_cost = active_tokens + request_tokens - token_capacity + probation_penalty / slo.tpot_s
 ```
 
-The headroom is the largest number of tokens the profile predicts the engine can carry while each stream stays within `slo.tpot_s`, at the number of streams the engine would then run. A price meets the budget when it is zero or less.
+- `active_tokens`: Prompt and generated tokens of the requests already assigned to the engine for decode.
+- `request_tokens`: Prompt tokens of the new request.
+- `token_capacity`: Maximum number of KV tokens the engine can decode within `slo.tpot_s` with one more request in the batch.
 
-Among the engines that meet the budget, the scheduler picks the one with the fewest resident prefill tokens, then the one that would use the smallest share of its headroom.
+An engine has capacity if `decode_cost` is zero or less. Among the engines with capacity, the scheduler selects the one with the fewest queued prefill tokens, then the one with the lowest capacity utilization after placement.
 
-A request counts its prompt tokens plus the output tokens it has produced, so the request being placed counts its prompt tokens, and each resident request grows as it decodes. For example, take a decode engine that carries 6,000 tokens, a headroom of 10,000 tokens with one more stream, and the same request with 1,200 tokens. The price is 6,000 + 1,200 - 10,000 = -2,800 tokens, which meets the budget, and the request would bring the engine to 72% of its headroom.
+For example, an engine with 6,000 active tokens and a capacity of 10,000 tokens receives a request with 1,200 tokens. The cost is 6,000 + 1,200 - 10,000 = -2,800, so the engine has capacity. Its utilization after placement is 72%.
 
 ### Decode correction
 
-The router compares the observed interval between output tokens on each engine with the interval that the profile predicts for the same load. It keeps a smoothed ratio of the two for each engine and divides `slo.tpot_s` by it when it computes the headroom. An engine that decodes slower than its profile therefore has less headroom.
+The router adjusts decode capacity to match observed performance. It tracks the ratio of the observed token interval to the profiled interval for each engine and divides `slo.tpot_s` by that ratio when it computes `token_capacity`. An engine that decodes more slowly than its profile receives less work.
 
-`controller.reactive.decode_correction_min` and `controller.reactive.decode_correction_max` bound the ratio. `controller.reactive.decode_correction_alpha` sets how fast it follows new observations, and an interval needs `controller.reactive.decode_correction_min_samples` token gaps to count. An interval in which the engine also ran prefill does not count.
+These fields under `spec.controller.reactive` control the correction:
+
+| Field | Default | Description |
+| --- | --- | --- |
+| `decodeCorrectionMin` | `0.5` | Minimum ratio. |
+| `decodeCorrectionMax` | `2.0` | Maximum ratio. |
+| `decodeCorrectionAlpha` | `0.2` | Smoothing factor. Higher values follow new measurements faster. |
+| `decodeCorrectionMinSamples` | `8` | Minimum number of token intervals per measurement. |
+
+Intervals in which the engine also runs prefill are excluded.
 
 ## Candidates
 
-The candidates for a leg are the engines in that role that are available for placement. An engine is unavailable while it is ejected, draining, on hold, changing role or waiting for attestation. See [Engine health](engine-health.md).
+The scheduler considers engines that have the required role and are available. Engines that are ejected, draining, on hold, changing roles or waiting for attestation are unavailable. See [Engine health](engine-health.md).
 
-The scheduler removes these engines from the candidates when others remain:
+When other engines are available, the scheduler also avoids:
 
-- An engine the role controller has reserved for a role change.
-- For a decode leg, the engine that ran the prefill of the same request.
-- With engine-held roles, a pair of engines whose handoff path is stale. See [KV handoff](kv-handoff.md).
-- If a decode leg misses its first-token deadline, the scheduler excludes that engine while one of its legs is still waiting for a token. A token from any waiting leg clears the exclusion. When no leg is waiting, the scheduler sends one new leg to test the engine. After a takeover, the engine may still be decoding requests from the former primary. The new router cannot see those requests, and that hidden load can make its new legs miss their deadlines.
+- Engines reserved for a role change.
+- For decode, the engine that ran prefill for the same request.
+- With engine-held roles, engine pairs with a stale handoff path. See [KV handoff](kv-handoff.md).
+- For decode, engines that missed a first-token deadline and still have a request waiting for its first token.
 
-A new attempt of a request never uses an engine on which an earlier attempt of that request failed.
+A retry never uses an engine on which the same request has already failed. With router-assigned roles, if no engine is available for a role, any available engine without a pinned role can serve it.
 
-With router-assigned roles, when no available engine has a role, any available engine without a pin takes work for that role.
-
-## Requests that fit no engine
-
-When no candidate meets the budget, the scheduler still places the request on the cheapest one and adds 1 to `unserved` in the state. In `predictive` admission mode, the router checks the projected time to first token of the chosen prefill engine and refuses the request before the prefill starts. See [Admission and retries](admission.md).
+If no engine meets the budget, the scheduler still selects an engine and increments `narwhal_unserved_total`. In `predictive` mode, admission control can then reject the request. See [SLO-aware admission](admission.md#slo-aware-admission).
 
 ## Seats
 
-Each engine has a seat limit for each phase:
+A seat is a concurrency slot on an engine. Each engine has separate limits for prefill and decode:
 
-- **Prefill seats**: The number of prompts of mean length that the engine prefills within `slo.ttft_s`, at least 1. The mean covers the prompts of the last `controller.reactive.window_s`.
-- **Decode seats**: The smaller of the sequence limit that the engine attests and the `decode_max_requests` of its profile.
+| Phase | Limit |
+| --- | --- |
+| Prefill | Number of prompts of average length that the engine can prefill within `slo.ttft_s`, at least 1. The average covers the last `controller.reactive.window_s` seconds (default 120). |
+| Decode | The lower of the engine's attested sequence limit and `decode_max_requests` in its profile. |
 
-An engine whose limit for a phase is unknown has no seat limit in that phase. The prefill limit is unknown before the window has a prompt.
+A phase has no limit while these values are unknown. For example, prefill is unlimited until the router has received a prompt within the averaging window.
 
-With `serving.queue_capacity` above zero, a request waits in a queue for its phase until a candidate has a free seat. Each queue serves its requests in arrival order. With no queue, the scheduler places the prefill leg at once. It places the decode leg on an engine with a free seat, or on the engine that frees a seat first when every decode engine is full.
-
-The `seats` object in the state reports the limits of each engine and the mean prompt length.
+With `queueCapacity` above `0`, requests wait in FIFO order for a free seat in each phase. Without a queue, prefill starts immediately. Decode uses an engine with a free seat or, if all engines are full, the first engine to free one.
 
 ## Prefill on decode engines
 
-`serving.prefill_on_decode` lets a decode engine run the prefill of a request. A decode engine can lend prefill to a request when all of these are true:
+With `serving.prefillOnDecode` enabled, decode engines can run prefill when no prefill engine meets the TTFT budget. This option requires a connector whose engines can serve both phases. A decode engine is eligible when all of the following conditions are met:
 
-- The engine has no pin, and the role controller has not reserved it for a role change.
+- Its role is not pinned, and it is not reserved for a role change.
 - Another decode engine is available.
-- The engine's profile has the measured slowdown that prefill causes to its decode streams.
-- The KV tokens on the engine, with the prompt, fit the limit in the profile.
-- Every stream on the engine stays within `slo.tpot_s` with the slowdown.
-- The prefill takes at most the profiled share of the time that the streams have left.
+- Its profile includes the measured effect of prefill on decode.
+- Its active tokens and the prompt fit within `decode_max_kv_tokens`.
+- All active streams stay within `slo.tpot_s` during the prefill.
+- The prefill takes no more than the profiled share of the remaining decode time.
 
-The scheduler uses the prefill engines when one of them meets the budget. It uses the lending decode engines when only they meet the budget. The journal row of the request records the role of the engine that ran the prefill in `prefill_role`.
+`prefill_role` in the request journal shows the role of the engine that ran prefill.
 
-## What the operator observes
+## Monitor placement
 
-- Each request's journal row has `prefill_iid`, `decode_iid` and `admission_price`. For a request with a cached prefix, `cache_placement` records the chosen engine, its cached tokens, the predicted and the cold prefill time, and the engine the scheduler would have chosen without the cache. See [Request journal](../reference/files/journal.md).
-- `resident`, `load`, `seats` and `unserved` in `GET /narwhal/state` report the requests on each engine, the load of each role, the seat limits and the placements that met no budget. See [State route](../reference/http-api/state.md).
+| Metric | Description |
+| --- | --- |
+| `narwhal_unserved_total` | Placements for which no engine met the budget. |
+| `narwhal_pool_load` | Load of each role relative to its SLO target. |
+| `narwhal_resident_requests` | Requests assigned to each engine, by phase. |
+| `narwhal_engine_seats` | Seat limit of each engine, by phase. `0` means no limit. |
+
+[`GET /narwhal/state`](../reference/http-api/state.md) reports the same data in `unserved`, `load`, `resident` and `seats`.
+
+The [request journal](../reference/files/journal.md) records the selected engines in `prefill_iid` and `decode_iid`. For requests with a cached prefix, `cache_placement` also records the number of cached tokens, the warm and cold prefill estimates, and the engine that would have been selected without the cache.

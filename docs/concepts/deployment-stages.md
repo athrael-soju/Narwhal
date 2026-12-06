@@ -1,135 +1,114 @@
 ---
-description: The stage graph of narwhal deploy, the facts each stage records, the conditions that rerun a stage and the evidence a new run reuses.
+description: How narwhal deploy reruns only the stages affected by a change and reuses profiling and calibration results from earlier runs.
 type: concept
 ---
 
 # Deployment stages and reuse
 
-`narwhal deploy run` records the values that each stage depends on and the files it writes. The next deployment from the same run directory keeps a stage's result unless one of those values or files changed. For the stages of each target and the facts that rerun them, see [Deployment stages](../reference/stages.md). For the steps of a rerun, see [Rerunning a deployment](../deploy/rerun.md).
+`narwhal deploy run` deploys a fleet in stages and records the result of each one. When you run it again, only the stages affected by a change rerun. For example, a new TTFT target restarts the routers but does not profile the engines again.
 
-## One stage and its facts
+On SSH hosts, a new run directory also reuses profiling and calibration results from an earlier run on the same engine hosts. This is enabled by default.
 
-A fact is a named value whose change reruns stages. The `profile` stage of an SSH fleet shows how a fact ties a stage to its inputs. The stage runs once per run, after `finalize-fleet`. Besides the facts that rerun every stage from an earlier one, four facts rerun it:
+## Preview a deployment
 
-| Fact | Kind | Value |
-| --- | --- | --- |
-| `profiling` | Input | The profiling sweep and warmup of the fleet file. |
-| `profile_method` | Input | The method version of `narwhal-profile`. |
-| `binding` | Product | The attested binding digest of each engine, which an earlier stage returns. |
-| `engine_contract` | Product | The contract fields of each engine's attestation. |
+Use `narwhal deploy plan` to see which stages will run and why:
 
-When `profile` passes, its entry in `run.json` has one digest for each of these facts, for each engine where the fact belongs to an engine. This excerpt shows a fleet with the engines `n1` and `n2`, with the digests truncated:
-
-```json
-"profile": {
-  "stage": "profile",
-  "status": "passed",
-  "attempt": 1,
-  "input_digests": {
-    "profiling": "hmac-sha256:...",
-    "profile_method": "hmac-sha256:...",
-    "binding[n1]": "sha256:...",
-    "binding[n2]": "sha256:...",
-    "engine_contract[n1]": "sha256:...",
-    "engine_contract[n2]": "sha256:..."
-  }
-}
+```bash
+narwhal deploy plan
 ```
 
-On the next run, the runner computes the same digests from the current fleet file and from the products of the earlier stages, and compares them with the entry:
+The command starts nothing. Each stage that will run has a reason, such as `slo changed` or `attempt 2 failed`.
 
-- Every digest matches and the output files are intact. `profile` keeps its result and does not run.
-- The fleet file has a new sweep. The digest of `profiling` differs, and `profile` runs again with the reason `profiling changed`.
-- Engine `n1` was launched again with other settings. Its binding digest differs, and `profile` runs again with the reason `binding[n1] changed`.
+Some stages depend on the output of an earlier stage that will rerun. The plan shows such a stage as keeping its result and lists the output it depends on. The stage reruns only if that output changes during the run.
 
-The rest of this page covers the general rules.
+For the steps and all reasons, see [Rerunning a deployment](../deploy/rerun.md).
 
-## The stage graph
+## What reruns a stage
 
-Each target has a stage graph: one for SSH hosts, one for Kubernetes and two for local fleets. A graph has four kinds of object:
+Narwhal tracks the inputs and outputs of each stage as facts. A stage reruns when one of its facts changes. The following table lists common changes on SSH hosts:
 
-- **Scope**: The kind of instance a stage runs once for, such as the workstation, a host, an engine, a cache-equivalence group, a directed edge between engine hosts or a router host.
-- **Stage**: One step of a run. A stage declares its scope, the stages it runs after and the facts it produces.
-- **Fact**: A value whose change reruns stages. See [Facts](#facts) for the three kinds.
-- **Relation**: A link from the instances of one scope to the instances of another. A fact of one engine uses a relation to rerun a stage for that engine's cache group only.
+| Change | Fact | Stages that rerun |
+| --- | --- | --- |
+| SLO targets or router settings | `slo` | `fleet-limits`, `preflight`, `router-start` |
+| Profiling sweep or fit limits | `profiling` | `profile`, `fleet-limits`, `preflight`, `router-start` |
+| Calibration settings | `calibration` | `calibrate`, `fleet-limits`, `preflight`, `router-start` |
+| Engine image, model or launch settings | `discovery` | `discover` and all later stages |
+| Narwhal release | `release` | `images` and all later stages except `profile` and `calibrate` |
+| Profiling method in a new release | `profile_method` | `profile`, `fleet-limits`, `preflight`, `router-start` |
+| Calibration method in a new release | `calibration_method` | `calibrate`, `fleet-limits`, `preflight`, `router-start` |
+| Container mounts in a new Narwhal CLI version | `container_mounts` | `witness-start`, `sidecar-start`, `router-start` |
+| Missing role file on a host | `role_files` | `roles` on that host |
 
-A stage with a capability runs only for the instances that have it. The `model` stage, for example, runs only when the fleet file specifies a model source.
+`trial` also reruns after the SLO, profiling and calibration changes when `--trial` is set. For every fact and target, see [Deployment stages](../reference/stages.md).
 
-`run` walks the stages in graph order. For each stage it takes every instance of the stage's scope and decides on each instance separately, so one changed engine reruns its own stage instances and leaves the other engines' results in place. `--until` ends the run after the named stage.
+A stage also reruns if:
 
-On SSH hosts, the instances of a stage that the graph marks concurrent run at once, up to `--concurrency`. Every other stage runs one instance at a time.
+- It has not run yet, or its last attempt did not pass.
+- One of its output files is missing or was modified. Later stages that depend on the file also rerun.
+- A Narwhal upgrade changed the stage definition.
+- A process or object that it started is missing.
 
-## Facts
+Stages that run once per host or engine are evaluated separately for each one. A change to one engine does not rerun these stages for the others.
 
-A fact is one of three kinds:
+## Upgrade without new measurements
 
-- **Input**: A value from the fleet file, the secrets file or the command line, such as the release, the SLO targets or the profiling sweep. The runner records a digest of each input.
-- **Product**: A value a stage returns, such as the topology from `discover` or the engine contract from `attest-capture`. The runner records the value with the stage that produced it.
-- **Live**: A product that can change outside a run, such as the identity of an engine process or the fabric route of an edge. The runner records the value and checks it again on every run.
+A new Narwhal release does not invalidate `profile` and `calibrate` results. Each stage reruns only if the release changes its measurement method version. Both stages rerun if you also change the engine image, launch settings, model or hosts.
 
-Each fact lists the stages it reruns. A fact can rerun a stage for one instance, for the instances a relation reaches, or for every instance. A workstation fact can also rerun a stage and every stage after it: a new release reruns `images` and every stage after it except `profile` and `calibrate`. Each of those two reruns when the new release changes its measurement method version. Both rerun when the engine image, launch settings, model or hosts change.
+## Reuse results from an earlier run
 
-## The run record
+When a stage has no valid result in the current run directory, Narwhal can copy the result from another run. On SSH hosts, `profile` and `calibrate` support reuse.
 
-The runner writes `run.json` in the run directory before and after each attempt. A stage instance's entry records the attempt number, the status, the digest of every fact that reruns the stage, the products, the processes the stage started, and the path, size, mode and digest of every output file. Each attempt writes its files to its own directory, `stages/<stage>/<instance>/attempt-<n>`, or `stages/<stage>/attempt-<n>` for a stage that runs once per run.
+By default, `narwhal deploy run` and `narwhal deploy plan` on SSH hosts select the most recent run on the same engine hosts from the sibling run directories. To select a different run, use `--reuse-from`:
 
-The run directory has a secret salt in `run.salt`. The record stores the digests of inputs and output files keyed with it. For every field, see [Run record and deployment status](../reference/files/run-record.md). For the layout, see [Run directory](../reference/files/run-directory.md).
+```bash
+narwhal deploy run --reuse-from .narwhal/runs/<fleet>
+```
 
-One runner works in a run directory at a time. The runner takes an exclusive lock on `run.lock` and records its process as the lock owner. A second `run` on the same directory stops with an error while the first still runs. When the owner ended without releasing the run, the next run moves the lock to `stale_locks` in the record and continues.
+On Kubernetes, set `spec.reuseFrom`. Local fleets do not support reuse.
 
-## When a stage instance runs again
+A result is reused only if:
 
-A stage instance keeps its recorded result only when its last attempt passed and nothing it depends on changed. The runner runs the instance again when any of these is true:
+- The stage passed in the earlier run and its definition has not changed.
+- All facts that the stage depends on match, except those that identify the run.
+- The host hardware, drivers and network interfaces match.
+- The output files have not been modified.
 
-- The record has no attempt for it.
-- The last attempt ended as `failed`, `timeout`, `cancelled` or `interrupted`.
-- A later stage or a changed output file invalidated the result. The reason is the recorded invalidation.
-- An output file of the last attempt is missing or differs from its recorded size, mode or digest. The runner then also invalidates the passed results of the later stages that depend on it.
-- The definition of the stage in the graph changed, for example after an upgrade of Narwhal.
-- A live fact that the stage produced is gone.
-- The digest of a fact that reruns the stage differs from the recorded digest.
+If a check fails, the stage runs and reports `reuse of run <id> blocked:` with each mismatch. Narwhal does not try an older run. A reused result keeps the time of the original measurement.
 
-`narwhal deploy plan` makes these decisions without running a stage and prints each reason, such as `discovery changed` or `attempt 2 failed`. It does not run the check of a restarted process, and it lists the live facts that only a run can observe. When a stage depends on a product of an earlier stage that will rerun, `plan` lists that product with the live facts. The dependent stage keeps its result unless the run finds that the product changed.
+## Live checks
 
-### Live facts
+Some facts can change outside a deployment, such as a running process or a network route. `narwhal deploy run` and `narwhal deploy status` check them against the live fleet:
 
-A probe reads each live fact from the fleet at the start of the stage that produced it. The probe returns the current value, and the runner compares its digest with the record. The probe of a supervised process compares the recorded identity with the process that now runs, and reports a restart when the start time of its container differs from the record. The probe returns one of these results:
+| Result | Description |
+| --- | --- |
+| Unchanged | The recorded value is still valid. |
+| Changed | Stages that depend on the fact rerun. |
+| Gone | The process or object is missing, so the stage that created it reruns. |
+| Restarted and checked | The process restarted and passed its check. The stage keeps its result, and later stages that depend on the process identity rerun. |
+| Restarted, not checked | The process restarted. `run` checks it and reruns the stage if the check fails. |
+| Not observed | The fact cannot be checked until another stage passes. |
+| Held | Kubernetes only. A node is unavailable, so its network route is checked after the node returns. |
 
-- **Unchanged**: The live value matches the recorded value, so the result remains valid.
-- **Changed**: The live value differs from the recorded value. The runner reruns stages that depend on this fact.
-- **Gone**: The process or object is missing, so the runner reruns its stage.
-- **Restarted and checked**: A supervised process restarted and passed its check. The runner records the new identity and keeps the stage passed. Later stages that depend on that identity rerun.
-- **Restarted, not checked**: `plan` reports the restart and defers the check to `run`. `status` does the same while another runner owns the run. `run` checks the process and reruns the stage if it fails.
-- **Not observed**: The probe requires a stage that has not passed yet. `plan`, or `status` while another runner owns the run, keeps the recorded value.
-- **Held**: On Kubernetes, the runner keeps a fabric route when one of its nodes is lost. It probes the route again after the node returns.
+On Kubernetes, the controller accepts a recorded network route for 1800 seconds before it checks the route again. See [Kubernetes controller](kubernetes-controller.md) and [Checking fleet state](../operate/state.md).
 
-`narwhal deploy status` runs the same probes and reports the state of each live fact. For the values, see [Checking fleet state](../operate/state.md).
+If a stage cannot use an earlier result, the run returns to the stage that produced it. Each fact can trigger this once per run. A second time fails the run.
 
-On Kubernetes, the controller accepts the recorded fabric route of an edge for 1800 s without a new probe. See [Kubernetes controller](kubernetes-controller.md).
+## Interrupted runs
 
-### Stages that rerun an earlier stage
+Run `narwhal deploy run` again to resume after an interruption or failure. Completed stages keep their results.
 
-Sometimes a stage cannot use a fact produced earlier in the run. The runner invalidates the stage that produced it and evaluates the stages again from the beginning. A fact can trigger one restart per run. If that fact triggers a second restart, the run fails.
+| Event | Attempt status | Next run |
+| --- | --- | --- |
+| `Ctrl+C` or `SIGTERM` | `cancelled` | Reruns the stage. |
+| Stage exceeds its [time limit](../reference/configuration/narwhalfleet.md) | `timeout` | Reruns the stage. |
+| `narwhal deploy` exits unexpectedly | `interrupted` | Stops leftover helper processes and reruns the stage. If a process cannot be stopped, the run fails and lists it. |
 
-## Interrupted and timed-out attempts
+On Kubernetes, the controller resumes an interrupted attempt if its Jobs still exist and its inputs have not changed.
 
-`Ctrl+C` or `SIGTERM` ends the running attempts as `cancelled`. An attempt whose command exceeds the stage timeout ends as `timeout`. For the timeout of each stage, see `spec.timeouts` in [NarwhalFleet](../reference/configuration/narwhalfleet.md).
+Only one `narwhal deploy run` can use a run directory at a time. A second one fails while the first is running. A lock left by a process that has exited is released automatically.
 
-When the runner itself dies, the entry stays `running`. The next run cleans up the helper processes that the attempt left, marks the attempt `interrupted` and runs the stage again. On Kubernetes, the runner resumes the same attempt instead when the Jobs that it recorded still exist and the stage definition and its fact digests are unchanged. When a helper process survives the cleanup, the run stops and lists the processes to stop by hand.
+## Run records
 
-For the failures of each stage, see [Deployment stages](../troubleshooting/deploy.md) in Troubleshooting.
+`run.json` in the run directory records the status, reasons, facts and output files of each stage. Each attempt writes its output to `stages/<stage>/<instance>/attempt-<n>`, or `stages/<stage>/attempt-<n>` for stages that run once. Digests of inputs and output files are keyed with the secret in `run.salt`.
 
-## Reuse from an earlier run
-
-A new run directory starts with no results, so every stage runs. `--reuse-from` points to an earlier run of the same target. Without it, a deployment on SSH hosts selects the sibling run directory with the most recently recorded run on the same engine hosts. `narwhal deploy plan` names that run or the reason it cannot be reused. For each stage that the graph marks reusable, the runner copies the earlier output files into a new attempt and records the stage as passed without running it. On SSH hosts, the reusable stages are `profile` and `calibrate`. For the other targets, see [Deployment stages](../reference/stages.md).
-
-The runner reuses a stage instance when all of these are true:
-
-- The stage passed in the earlier run, with the same stage definition, the same products and no processes.
-- Every fact that reruns the stage has the same digest in both runs. A fact that identifies the run itself is excluded from the comparison.
-- The host fingerprints of both runs match: the hardware, driver and interface facts that the earlier outputs were measured on.
-- Every earlier output file still matches the size, mode and digest in the earlier record.
-
-When a check fails, the stage runs, and its reasons include `reuse of run <id> blocked:` with each mismatch. A reused stage's entry has `reused`, with the source run, its attempt and the time of the original measurement. A stage that reuses a result which the source run itself reused keeps the time of the first measurement.
-
-Reuse applies only to a stage that is due to run. A stage whose own recorded result holds is left as it is.
+For all fields, see [Run record and deployment status](../reference/files/run-record.md). For the directory layout, see [Run directory](../reference/files/run-directory.md). To resolve a failed stage, see [Deployment stages](../troubleshooting/deploy.md) in Troubleshooting.

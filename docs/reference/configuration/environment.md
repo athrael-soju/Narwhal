@@ -5,7 +5,9 @@ type: reference
 
 # Environment variables
 
-The Narwhal commands and processes read the environment variables listed here. `narwhal deploy` sets most `NARWHAL_` variables from the fleet file, and the operator sets only the few in the first section. For the fleet fields, see [NarwhalFleet](narwhalfleet.md). For the launch inputs of `spec.engines.launch`, which have the same form, see [Engine launch settings](engine-launch.md).
+This page lists the environment variables that Narwhal commands and processes read. Most deployments need only the variables in [Variables that the operator sets](#variables-that-the-operator-sets). `narwhal deploy` sets the others from the fleet file.
+
+For the fleet fields, see [NarwhalFleet](narwhalfleet.md). For the variables accepted in `spec.engines.launch`, see [Engine launch settings](engine-launch.md).
 
 ## Variables that the operator sets
 
@@ -28,15 +30,15 @@ The Narwhal commands and processes read the environment variables listed here. `
 | `NARWHAL_SUPERVISOR_CONTAINER` | `narwhal-serve`, `narwhal-attest` | Unset: no restart count | Name of the Docker container that runs the process. The process reads the restart count of that container. `narwhal deploy` sets it in the containers that it starts. |
 | `NARWHAL_FLEET` | The router application, when it is created without a configuration | None. Required in that case | Path of the router fleet file. `narwhal-serve` reads `--fleet` instead. |
 
-Each duration must be a finite number above zero.
+Durations must be finite numbers greater than zero.
 
-For the SSH and Kubernetes targets, `narwhal deploy` removes every other inherited `NARWHAL_` variable from the environment of its stages and sets the values from the fleet file. It keeps `NARWHAL_KUBECTL`, `NARWHAL_KUBERNETES_CONTEXT`, `NARWHAL_KUBERNETES_STATE_CLAIM`, `NARWHAL_STAGE_CLEANUP_GRACE_SECONDS` and `NARWHAL_STAGE_KILL_GRACE_SECONDS`.
+On SSH hosts and Kubernetes, `narwhal deploy` ignores most `NARWHAL_` variables inherited from the shell and uses the values in the fleet file instead. Only the following inherited variables are passed to the deployment stages: `NARWHAL_KUBECTL`, `NARWHAL_KUBERNETES_CONTEXT`, `NARWHAL_KUBERNETES_STATE_CLAIM`, `NARWHAL_STAGE_CLEANUP_GRACE_SECONDS` and `NARWHAL_STAGE_KILL_GRACE_SECONDS`.
 
 <a id="variables-that-a-setting-names"></a>
 
 ### Variables referenced by a setting
 
-Some settings accept the name of an environment variable, and the command reads the value from that variable:
+The following settings take the name of an environment variable and read the value from it:
 
 | Setting | Read by | Meaning |
 | --- | --- | --- |
@@ -48,7 +50,7 @@ Some settings accept the name of an environment variable, and the command reads 
 
 ### Monitoring stack
 
-`python -m narwhal.observability.stack.start.cli` reads these variables. For the command, see [Module commands](../cli/modules.md). On SSH hosts, `narwhal deploy` sets `NARWHAL_FLEET_NAME`, `NARWHAL_ALERTMANAGER_URL`, `NARWHAL_PROMETHEUS_LISTEN_ADDRESS` and `NARWHAL_GRAFANA_BIND_ADDRESS` from `spec.ssh.monitoring`, and passes the router, sidecar and witness URLs as options. See [SSH target](#ssh-target).
+These variables configure the monitoring stack when you start it with [`python -m narwhal.observability.stack.start.cli`](../cli/modules.md). On SSH hosts, `narwhal deploy` starts the stack. It sets `NARWHAL_FLEET_NAME`, `NARWHAL_ALERTMANAGER_URL`, `NARWHAL_PROMETHEUS_LISTEN_ADDRESS` and `NARWHAL_GRAFANA_BIND_ADDRESS` from `spec.ssh.monitoring`, and passes the router, sidecar and witness URLs as command-line options.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
@@ -62,11 +64,13 @@ Some settings accept the name of an environment variable, and the command reads 
 | `NARWHAL_GRAFANA_BIND_ADDRESS` | `127.0.0.1` | Bind address of Grafana, without a port. |
 | `NARWHAL_TOOL_METRICS_URL` | Unset | Metrics listener of a Narwhal tool, added as a scrape target. |
 
-The command sets `NARWHAL_PROMETHEUS_URL`, `NARWHAL_GRAFANA_URL`, `NARWHAL_GRAFANA_ANONYMOUS`, `NARWHAL_RENDERER_ADDRESS`, `NARWHAL_RENDERER_TOKEN` and `NARWHAL_PROMETHEUS_CONFIG_DIGEST` for the Compose file of the stack.
+The command sets the following variables for the stack's Compose file. Do not set them yourself: `NARWHAL_PROMETHEUS_URL`, `NARWHAL_GRAFANA_URL`, `NARWHAL_GRAFANA_ANONYMOUS`, `NARWHAL_RENDERER_ADDRESS`, `NARWHAL_RENDERER_TOKEN` and `NARWHAL_PROMETHEUS_CONFIG_DIGEST`.
 
 ## Engine role environment
 
-`narwhal-engine inspect-host` and `narwhal-engine prepare` read the settings of one engine from the environment. `narwhal deploy` writes these variables for each engine from the fleet file. To change one that a fleet field sets, edit the field listed in [Variables that the fleet file sets](#variables-that-the-fleet-file-sets). An operator who runs `narwhal-engine` manually sets them, as in [Running a router with existing engines](../../deploy/manual.md). `<n>` is the number of the engine role `engine-<n>`.
+`narwhal-engine inspect-host` and `narwhal-engine prepare` read the settings of an engine from these variables. `narwhal deploy` sets them for each engine. To change a value, edit the corresponding [fleet field](#variables-that-the-fleet-file-sets).
+
+Set the variables yourself only if you run `narwhal-engine` manually, as described in [Running a router with existing engines](../../deploy/manual.md). `<n>` is the number in the engine role `engine-<n>`.
 
 | Variable | Required | Meaning |
 | --- | --- | --- |
@@ -91,9 +95,9 @@ The command sets `NARWHAL_PROMETHEUS_URL`, `NARWHAL_GRAFANA_URL`, `NARWHAL_GRAFA
 | `NARWHAL_CACHE_CAPTURE_HOOK`, `NARWHAL_CACHE_CAPTURE_HOOK_SHA256` | vLLM and TensorRT-LLM | Path and SHA-256 of the cache capture hook. |
 | `NARWHAL_FABRIC_INTERFACE`, `NARWHAL_RUN_DIR` | `inspect-host` | Fabric interface and run directory that the inspection checks. |
 
-For an SGLang engine, `narwhal deploy` also sets `NARWHAL_TRANSFER_MEASURE_TOOL` and `NARWHAL_TRANSFER_MEASURE_SHA256`, the path and SHA-256 of the transfer measurement tool. The `transfer-measure` stage checks the digest before it runs the tool, and the tool reads the engine API key from `NARWHAL_ENGINE_API_KEY`.
+For SGLang engines, `narwhal deploy` also sets `NARWHAL_TRANSFER_MEASURE_TOOL` and `NARWHAL_TRANSFER_MEASURE_SHA256` to the path and SHA-256 of the transfer measurement tool. The `transfer-measure` stage verifies the digest before it runs the tool. The tool reads the engine key from `NARWHAL_ENGINE_API_KEY`.
 
-`narwhal-engine prepare --backend kubernetes` also reads these variables. For the fleet fields behind the GPU resource, the RDMA resource, the model volume, the API key Secret and the RuntimeClass, see [Kubernetes target](#kubernetes-target). The other variables have no fleet field.
+`narwhal-engine prepare --backend kubernetes` also reads the following variables. [Kubernetes target](#kubernetes-target) lists the fleet fields for the GPU resource, RDMA resource, model volume, API key Secret and RuntimeClass. The others do not have a fleet field.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
@@ -109,7 +113,9 @@ For an SGLang engine, `narwhal deploy` also sets `NARWHAL_TRANSFER_MEASURE_TOOL`
 
 ## Variables that the fleet file sets
 
-`narwhal deploy` builds the environment of its stages from the fleet file. To change one of these variables, edit the field in this table. An error message that mentions a variable refers to the same field. The `discover` stage writes the values that it derives to `deployment.env` in the `--config` directory. `<n>` is the engine number, counted from 1.
+`narwhal deploy` sets these variables from the fleet file. If an error message mentions one of them, use the table to find the field to change. `<n>` is the engine number, starting from 1.
+
+The `discover` stage writes the values that it derives to `deployment.env` in the `--config` directory.
 
 | Variable | Fleet field |
 | --- | --- |
@@ -156,7 +162,14 @@ For an SGLang engine, `narwhal deploy` also sets `NARWHAL_TRANSFER_MEASURE_TOOL`
 | `NARWHAL_STAGE_<STAGE>_TIMEOUT_SECONDS` | `spec.timeouts.stages.<stage>` |
 | A launch input, such as `NARWHAL_ENGINE_BACKEND` or `NARWHAL_NODE_<n>_GPU_IDS` | The `spec.engines.launch` entry of that name |
 
-When the fleet sets no port for an engine, `narwhal deploy` assigns engine `<n>` the engine port `8000 + n`, the attestation port `9000 + n`, the side channel port `5600 + n` and a UCX TCP port range of 100 ports that starts at `20000 + 100 × (n - 1)`.
+If the fleet file does not set the ports of engine `<n>`, `narwhal deploy` uses the following defaults:
+
+| Port | Default |
+| --- | --- |
+| Engine | `8000 + n` |
+| Attestation | `9000 + n` |
+| Side channel | `5600 + n` |
+| UCX TCP range | 100 ports, starting at `20000 + 100 × (n - 1)` |
 
 ### SSH target
 
@@ -216,11 +229,11 @@ When the fleet sets no port for an engine, `narwhal deploy` assigns engine `<n>`
 | `NARWHAL_KUBERNETES_ROUTERS` | `spec.routers` |
 | `NARWHAL_KUBERNETES_HAPROXY` | `spec.haproxy` |
 
-On Kubernetes, `NARWHAL_NODE_<n>_URL` and `NARWHAL_NODE_<n>_ATTESTATION_URL` name the Service host of engine `<n>` with its engine port and its attestation port.
+On Kubernetes, `NARWHAL_NODE_<n>_URL` and `NARWHAL_NODE_<n>_ATTESTATION_URL` point to the Service of engine `<n>`, on the engine port and the attestation port.
 
 ## Variables that Narwhal sets in its own processes
 
-Narwhal sets these variables in the containers, pods and engine processes that it starts. The operator does not set them.
+Narwhal sets these variables in the containers, pods and engine processes that it starts. Do not set them yourself.
 
 | Variable | Set in | Meaning |
 | --- | --- | --- |

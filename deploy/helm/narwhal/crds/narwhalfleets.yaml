@@ -7,7 +7,7 @@ metadata:
     "app.kubernetes.io/name": "narwhal"
     "app.kubernetes.io/part-of": "narwhal"
   annotations:
-    "narwhal-inference.com/schema-sha256": "c618200d0b2f4c56d3707602b95b1ace7a881ca1504c4673234be568259c956d"
+    "narwhal-inference.com/schema-sha256": "aa5dcf827802dcb8a59f592f06d28910f03880e11cbba118daa6491525012f50"
 spec:
   group: "narwhal-inference.com"
   names:
@@ -934,7 +934,7 @@ spec:
                         - 8192
                     decodeConcurrency:
                       type: "array"
-                      description: "The concurrency levels of the decode sweep; narwhal-profile's own by default"
+                      description: "The concurrency levels of the decode sweep; by default those of narwhal-profile"
                       items:
                         type: "integer"
                         description: "A token count"
@@ -951,7 +951,7 @@ spec:
                       default: 2
                     decodeRepeats:
                       type: "integer"
-                      description: "Repetitions of each decode sweep point; the engine backend's own by default"
+                      description: "Measurements of each decode point; the default depends on the engine backend"
                       minimum: 1
                       maximum: 100
                   default: {}

@@ -1,126 +1,189 @@
 ---
-description: Control token, engine key and process check, secrets file, redaction, and the chart's admission and network policies.
+description: Trust model, credentials, key rotation, container isolation, redaction and Kubernetes policies of a Narwhal fleet.
 type: concept
 ---
 
 # Security model
 
-Authenticate clients at an ingress in front of Narwhal's serving routes. Operators and standby routers use the control token; the router sends each engine its API key. For credential settings, see [Environment variables](../reference/configuration/environment.md), [SSH target](../reference/configuration/ssh.md) and [NarwhalFleet](../reference/configuration/narwhalfleet.md).
+Narwhal does not authenticate inference clients. Place an ingress that authenticates them in front of the routers, and keep the routers, engines and attestation sidecars on a private network.
 
-| Credential | Presented by | Checked by | Authorizes |
+Within the fleet, Narwhal uses three shared secrets:
+
+| Credential | Presented by | Verified by | Grants |
 | --- | --- | --- | --- |
-| None | A client | Narwhal does not authenticate serving clients. Configure authentication at the ingress. | `POST /v1/completions`, `POST /v1/chat/completions`, `GET /v1/models`, `GET /health` and `GET /ready`. |
-| Control token | An operator's tool such as `narwhal fleet`, and each router of a pair | The router, for its fleet management and inspection routes. The witness, for lease requests. The standby, for the signature of the handoff. | Draining, readmitting, adding and removing engines. Reading `/narwhal/*` and `/metrics`. Claiming, renewing and releasing the router lease on a witness. |
-| Engine key | The router, `narwhal-check` and `narwhal-profile` | Each engine | Requests to the engine's own HTTP API. |
-| Attestation key | Each attestation sidecar, to sign its attestations | The router, to verify them | Receiving the engine key and joining placement. |
+| Control token | Operators, through tools such as `narwhal fleet`, and both routers of a pair | The router, the lease witness and the standby router | Adding, removing, draining and readmitting engines; reading `/narwhal/*` and `/metrics`; claiming, renewing and releasing the router lease |
+| Engine key | The router, `narwhal-check` and `narwhal-profile` | Each engine | Access to the engine's HTTP API |
+| Attestation key | Attestation sidecars, which sign attestations with it | The router | Admission of an engine to the fleet, after which the router sends it the engine key |
 
-The control token and the engine key are the two credentials that callers present. The two values must differ, because every engine has the engine key: the router refuses to start when they are equal, `narwhal deploy` rejects equal values in the secrets file, and the NarwhalFleet schema rejects a `spec.controlTokenSecret` that names the same Secret and key as `spec.engines.apiKeySecret`.
+The control token and the engine key must be different, because every engine has the engine key. The router does not start if they are equal. `narwhal deploy` rejects equal values in the secrets file, and the NarwhalFleet schema rejects a `spec.controlTokenSecret` that references the same Secret and key as `spec.engines.apiKeySecret`.
 
 To report a vulnerability, open a [GitHub security advisory](https://github.com/athrael-soju/Narwhal/security/advisories/new).
 
-## Client requests
+## Client access
 
-`POST /v1/completions`, `POST /v1/chat/completions`, `GET /v1/models`, `GET /health` and `GET /ready` need no client credential. Every other route needs the control token. Put an ingress in front of the routers that does the following:
+The following routes do not require a credential. All other router routes require the control token.
 
-- Terminates TLS and authenticates the client. HAProxy on SSH hosts and a Gateway on Kubernetes can terminate TLS: see [Serve over TLS](../deploy/ssh.md#serve-over-tls) and [Create the Gateway](../deploy/gateway.md#create-the-gateway). Neither authenticates the client.
-- Removes the credentials and the internal request IDs that the client sent, and sets the trusted values.
-- Forwards only the completion routes. `/narwhal/*`, `/metrics`, the engine APIs and the attestation sidecars stay on the private network. HAProxy's TLS listener and the chart's HTTPRoute also forward `GET /v1/models`, `GET /health` and `GET /ready`; an ingress that needs them private must deny them.
+- `POST /v1/completions`
+- `POST /v1/chat/completions`
+- `GET /v1/models`
+- `GET /health`
+- `GET /ready`
+
+Configure the ingress to:
+
+- Terminate TLS and authenticate clients.
+- Remove credentials and internal request IDs sent by the client, and set trusted values.
+- Forward only the completion routes. Do not expose `/narwhal/*`, `/metrics`, the engine APIs or the attestation sidecars.
+
+HAProxy on SSH hosts and a Gateway on Kubernetes can terminate TLS, but neither authenticates clients. HAProxy's TLS listener and the chart's HTTPRoute also forward `GET /v1/models`, `GET /health` and `GET /ready`. Block these routes at the ingress if they must stay private. See [Serve over TLS](../deploy/ssh.md#serve-over-tls) and [Create the Gateway](../deploy/gateway.md#create-the-gateway).
+
+## Configure credentials
+
+Each credential requires at least 32 random bytes, encoded as at least 64 hexadecimal digits or 43 base64url characters. Generate one with Python:
+
+```bash
+python -c 'import secrets; print(secrets.token_hex(32))'
+```
+
+| Credential | SSH secrets file | Kubernetes | Manually started router |
+| --- | --- | --- | --- |
+| Control token | `routerToken`. Required | `spec.controlTokenSecret`, or a generated Secret | `NARWHAL_ROUTER_TOKEN`. Required |
+| Engine key | `engineKey`. Required for SGLang, optional for other backends | `spec.engines.apiKeySecret`, or a generated Secret | The variable named in `engine.engine_api_key_env`. Optional, except for SGLang role switching |
+| Attestation key | `attestationKey`. Derived from `routerToken` if not set | Always generated, in the Secret `narwhal-attestation-key` | The file in `engine.attestation_key_path` |
+
+On Kubernetes, the controller generates the control token and the engine key when the fleet does not specify a Secret. The fleet owns the generated Secrets.
+
+For a manually started router, set `NARWHAL_ROUTER_TOKEN` for `narwhal-serve`, `narwhal-witness`, `narwhal fleet`, `narwhal diagnostics collect` and `make observe`.
+
+### Secrets file
+
+SSH fleets store credentials in the file specified by `spec.ssh.secretsFile`, separate from the fleet file. `narwhal deploy init` creates it with mode `0600`. `narwhal deploy` rejects the file if it is not a regular file, belongs to another user, or grants any permission to its group or other users. See [SSH target](../reference/configuration/ssh.md) for the supported keys.
+
+Local fleets store the control token in a `router-token` file, also with mode `0600`. Neither command overwrites an existing path or follows a symbolic link when it creates the file.
+
+### Rotate credentials
+
+- **SSH hosts**: Replace the value in the secrets file and run `narwhal deploy run`. A changed credential reruns `discover` and every stage after it.
+- **Kubernetes, control token or engine key**: Create a new Secret and reference it in the fleet.
+- **Kubernetes, attestation key**: Delete the Secret `narwhal-attestation-key`. After the controller generates a new one, restart the routers and the engine pods.
 
 ## Control token
 
-The control token is a shared secret of at least 32 random bytes, written as at least 64 hex digits or at least 43 base64url characters. The router reads it from `NARWHAL_ROUTER_TOKEN` and refuses to start without a valid value.
+Clients send the control token as `Authorization: Bearer <token>`. The router compares it in constant time and returns HTTP 401 with the code `router_token_required` if it is missing or incorrect. The router does not start without a valid `NARWHAL_ROUTER_TOKEN`. For the routes that do not require the token, see [Authentication](../reference/http-api/control.md#authentication).
 
-The router requires the token as `Authorization: Bearer <token>` on every request except the completion routes, `/v1/models`, `/health` and `/ready`. The router requires the control token for fleet management and inspection routes, including `/narwhal/*` and `/metrics`. A request without the token receives HTTP 401 with the error code `router_token_required`. The router compares the token in constant time. For each route that needs no token and the reason, see [Authentication](../reference/http-api/control.md#authentication).
-
-The witness of a router pair uses the same token. Each router signs its lease requests with the token, and the witness signs its responses, so both routers and the witness need the same value. See [Router lease and failover](router-failover.md).
-
-Each target supplies the token in its own way:
-
-- **SSH**: `routerToken` in the secrets file.
-- **Kubernetes**: The Secret in `spec.controlTokenSecret`. Without that field, the controller generates a Secret that the fleet owns.
-- **Manually started router**: `NARWHAL_ROUTER_TOKEN` in the environment of `narwhal-serve`, of `narwhal-witness`, of `narwhal fleet`, of `narwhal diagnostics collect` and of `make observe`.
+Router pairs also use the token to sign messages. Each router signs its lease requests, the witness signs its responses, and the standby verifies the signature of the state handoff. Both routers and the witness must therefore use the same token. See [Router lease and failover](router-failover.md).
 
 ## Engine key
 
-The engine key is the API key that the engines require on their own HTTP APIs. When the router fleet file sets a variable in `engine.engine_api_key_env`, the router reads the key from that variable and sends it to the engines as a bearer token. Each target supplies the key in its own way:
-
-- **SSH**: `engineKey` in the secrets file. SGLang requires the key; it is optional for the other backends.
-- **Kubernetes**: The Secret in `spec.engines.apiKeySecret`. Without that field, the controller generates a Secret that the fleet owns.
-- **Manually started router**: The variable in `engine.engine_api_key_env`. The key is optional.
+Engines require the engine key on their HTTP APIs. The router reads it from the environment variable named in `engine.engine_api_key_env` and sends it as a bearer token.
 
 ### Process check
 
-A process that takes over an engine's port after the engine stops would receive the engine key with the next request. The router therefore ties the key to the engine process that it trusts, identified by its process start time.
+If an engine stops, another process could bind its port and receive the engine key with the next request. To prevent this, fleets with an `engine_contract` send the key only to the engine process that passed [attestation](attestation.md), identified by its start time.
 
-The fleet's `engine_contract` decides how the router trusts an engine:
+The router checks the start time on every new TCP connection that carries the key, through the engine or its attestation sidecar. If the start time has changed or cannot be read, or the connection fails, the router:
 
-- **With `engine_contract`**: The router trusts an engine once the engine passes attestation, and records the process start time from that attestation. See [Engine attestation](attestation.md).
-- **Without `engine_contract`**: The router trusts every configured engine and runs no process check.
+1. Closes the connection before it sends a request.
+2. Stops trusting the engine and excludes it from placement.
+3. Withholds the key until the engine passes attestation again.
 
-In an attested fleet, the router checks each new TCP connection that carries the key. It reads the engine's process start time, from the engine or from its attestation sidecar, and compares it with the trusted value. When the value differs or cannot be read, the router closes the connection before any request leaves, withdraws its trust in the engine and excludes the engine from placement. A failed connection to an engine has the same effect. The engine receives the key again after it passes attestation. To an engine that it does not trust, the router sends requests without the key.
+Requests to an untrusted engine do not include the key.
 
-`narwhal-check` and `narwhal-profile` also use the engine key. They trust the first process start time that they read from each configured engine, and they refuse a later connection to an engine whose process changed.
+Without an `engine_contract`, the router trusts every configured engine and does not check the process.
+
+`narwhal-check` and `narwhal-profile` trust the first process start time that they read from each configured engine. They refuse to connect again if the process changes.
 
 ## Attestation key
 
-The router sends an engine the key and places requests on it only after the engine's attestation passes, so the attestation decides who receives the engine key. Each sidecar signs the attestation digest, the nonce from the router, its attestation URL and its engine URL with the attestation key. The router rejects unsigned attestations and signatures that do not match those values or the configured key. It withholds the engine key and excludes the engine from placement. See [Signed attestations](attestation.md#signed-attestations) for the payload encoding.
+An engine must pass attestation before the router sends it the engine key or any requests. Each sidecar uses the attestation key to sign the attestation digest, the router's nonce, the attestation URL and the engine URL. The router rejects attestations that are unsigned or whose signature does not match these values and its own key. For the payload format, see [Signed attestations](attestation.md#signed-attestations).
 
-Any component with access to the fleet's attestation key can sign attestations for any engine in that fleet. On SSH hosts the key is `attestationKey` in the secrets file, and only the engine hosts and the router hosts receive it. When a host stops running a router or an engine, the next run's `roles` stage removes the key from it, and the run removes the credential directory of each process it stops there. A secrets file without `attestationKey` derives the key from `routerToken`, so every holder of the control token can sign: the routers and the witness. `narwhal deploy plan` prints a note for such a fleet. To rotate the key there, replace `attestationKey`, or `routerToken` without one, and run the deployment again. On Kubernetes, delete the Secret `narwhal-attestation-key` and restart the routers and the engine pods once the controller has generated it again.
+Any component that can read the attestation key can sign an attestation for any engine in the fleet.
+
+On SSH hosts, only engine and router hosts receive the key. When a host stops running an engine or a router, the `roles` stage of the next deployment removes the key, and the deployment removes the credential directory of each process that it stops on the host.
+
+If the secrets file does not set `attestationKey`, the key is derived from `routerToken`. The routers and the witness, which have the control token, can then sign attestations. `narwhal deploy plan` prints a note for these fleets.
 
 ## Credentials in containers
 
-Narwhal mounts credentials as read-only files rather than storing their values in the container configuration, so neither the control token nor the engine key appears in `docker inspect`, in a pod spec or in the node's container runtime records. Each credential file is in `/narwhal-credentials`, named after the environment variable that the process reads. The container entrypoint, a `/bin/sh` script that runs `cat` and that every image must be able to run, reads each credential file, exports its value to the corresponding environment variable and starts the application process, so the value is only in the environment of the running process. When a required credential file is missing or empty, the script reports `credential file <path> is missing or empty` and exits with status 1 without starting the application process. `discover` refuses an engine image without `/bin/sh` and `cat`.
+Containers receive credentials as read-only files in `/narwhal-credentials`, one for each environment variable. The values do not appear in `docker inspect`, in pod specs or in the container runtime records of a node.
 
-| Target | Container | Credential files |
-| --- | --- | --- |
-| SSH | Router | Control token and engine key, from `runs/deployment/credentials/router/` in the run's directory on the host |
-| SSH | Witness | Control token, from `runs/deployment/credentials/witness/` |
-| SSH | Attestation sidecar | Engine key, from `runs/deployment/credentials/sidecar-<n>/` |
-| SSH | Engine | Engine key in the backend's variable, from `credentials/` in the engine's launch directory |
-| Kubernetes | Router | Control token and engine key, from their Secrets |
-| Kubernetes | Engine and attestation sidecar | Engine key, from the Secret in `spec.engines.apiKeySecret`: in the backend's variable for the engine and in `NARWHAL_ENGINE_KEY` for the sidecar |
-| Kubernetes | Gate Job | The credentials of its gate kind, from their Secrets |
+| Target | Container | Credentials | Source |
+| --- | --- | --- | --- |
+| SSH | Router | Control token, engine key | `runs/deployment/credentials/router/` in the run's directory on the host |
+| SSH | Witness | Control token | `runs/deployment/credentials/witness/` |
+| SSH | Attestation sidecar | Engine key | `runs/deployment/credentials/sidecar-<n>/` |
+| SSH | Engine | Engine key, in the backend's variable | `credentials/` in the engine's launch directory |
+| Kubernetes | Router | Control token, engine key | Their Secrets |
+| Kubernetes | Engine | Engine key, in the backend's variable | The engine key Secret |
+| Kubernetes | Attestation sidecar | Engine key, in `NARWHAL_ENGINE_KEY` | The engine key Secret |
+| Kubernetes | Gate Job | The credentials that the gate requires | Their Secrets |
 
-On an SSH host, the directories and files are private to the SSH user. The router, witness and sidecar containers mount the run's directory, with empty read-only mounts over these paths:
+The container entrypoint exports each file to its environment variable and then starts the application, so the values exist only in the environment of the running process. If a required file is missing or empty, the entrypoint prints `credential file <path> is missing or empty` and exits with status 1. The entrypoint requires `/bin/sh` and `cat` in every image, and `discover` rejects engine images without them.
 
-- `runs/deployment/env/`: the role environment files.
-- `runs/deployment/credentials/`: the credential directories.
-- `runs/deploy/<run id>/stages/engine-prepare/`: the engine launch directories.
+### Isolation on SSH hosts
 
-Each container mounts its own credential directory read-only at `/narwhal-credentials`. A sidecar also mounts its engine's launch directory, where it reads the engine key and writes its fence state. These mounts limit ordinary file access only: the containers can still read `attestation.key`, and each mounts the Docker socket, which gives access to the whole host.
+Credential files and directories are accessible only to the SSH user. Router, witness and sidecar containers mount the run's directory, but empty read-only mounts hide the following paths:
 
-On Kubernetes, the files come from a projected volume of the Secret keys, which every container of the pod that mounts it can read.
+| Hidden path | Contents |
+| --- | --- |
+| `runs/deployment/env/` | Role environment files |
+| `runs/deployment/credentials/` | Credential directories of all processes |
+| `runs/deploy/<run id>/stages/engine-prepare/` | Engine launch directories |
 
-## Secrets file
+Each container can access only its own credential directory. A sidecar can also access the launch directory of its engine, where it reads the engine key and writes its fence state.
 
-An SSH fleet keeps its credentials in the `spec.ssh.secretsFile` file, outside the fleet file. `narwhal deploy init` writes it with mode 0600. `narwhal deploy` refuses a secrets file that is not a regular file, that belongs to another user, or that has any group or other permission. For its keys, see [SSH target](../reference/configuration/ssh.md).
+!!! warning
 
-A local fleet keeps its control token in a `router-token` file, which it also creates with mode 0600. Both writes refuse a path that already exists, a symbolic link included.
+    This isolation does not protect against a compromised container. Router, witness and sidecar containers mount the Docker socket, which gives access to the whole host. They can also read `attestation.key` in the run's directory.
+
+### Isolation on Kubernetes
+
+Credential files come from a projected volume of the Secret keys. Every container that mounts the volume can read all files in it.
 
 ## Redaction
 
-Narwhal removes credential values from command output, structured errors and diagnostic bundles: the data, artifact paths and errors of a command result, what a command writes to stderr under `--format json`, the tool output that a Kubernetes gate Job reports, and every file of a diagnostic bundle. The redactor replaces each match with `[REDACTED]`. It removes these values:
+Narwhal replaces credentials with `[REDACTED]` in the following output:
 
-- The value of every environment variable whose name contains a credential word, such as `KEY`, `TOKEN` or `SECRET`. [Redaction](../reference/files/diagnostic-bundle.md#redaction) lists every word.
-- The value of a field whose name ends in a credential word such as `password`, `token`, `api_key` or `secret`, and that value wherever else it appears.
-- The user and password of an HTTP URL, a bearer or basic credential, a credential in a query string, and the value of an assignment such as `token=<value>`.
-- The argument that follows a command-line option whose name ends in a credential word.
+- The data, artifact paths and errors of command results.
+- Standard error of commands that run with `--format json`.
+- Tool output reported by Kubernetes gate Jobs.
+- All files in a diagnostic bundle.
 
-A diagnostic bundle also omits request content unless the collection includes it. See [Diagnostic bundle](../reference/files/diagnostic-bundle.md).
+It redacts the following values:
 
-## Admission policy
+- Environment variables whose name contains a credential word, such as `KEY`, `TOKEN` or `SECRET`. See [Redaction](../reference/files/diagnostic-bundle.md#redaction) for the full list.
+- Fields whose name ends in a credential word, such as `password`, `token`, `api_key` or `secret`, and every other occurrence of the same value.
+- Usernames and passwords in HTTP URLs, bearer and basic credentials, credentials in query strings, and assignments such as `token=<value>`.
+- Arguments of command-line options whose name ends in a credential word.
 
-The Helm chart installs a `ValidatingAdmissionPolicy` that rejects resources which violate the fleet namespace's security requirements. It checks pods, ephemeral containers, Jobs, StatefulSets, Deployments and ReplicaSets when they are created or updated. Its rules have four purposes:
+Diagnostic bundles also omit request content by default. See [Diagnostic bundle](../reference/files/diagnostic-bundle.md).
 
-- **Host access**: No container is privileged, and no pod shares the host's process or IPC namespace or binds a host port. Only the controller's engine pods and its fabric and transfer-measure gate Jobs use the host network or add a capability. Every container except an AMD GPU engine runs a confined seccomp profile, no pod runs without an AppArmor profile or with an SELinux type outside the container types, no container unmasks `/proc`, and a pod sets only the sysctls of the Pod Security baseline level. A pod's RuntimeClass must be one that the chart value `runtimeClassNames` lists.
-- **Images**: Every image is referenced by registry digest. Only the controller and the chart's installer change an image of the controller's pod or of a pod that the controller made, and no one adds an ephemeral container to such a pod.
-- **Model volume**: The model volume uses a source that the chart value `modelVolumeSources` lists. Every container except the controller's model-fetch gate mounts it read-only.
-- **State and identity**: Only the controller's Deployment runs as the controller's ServiceAccount, and only its router StatefulSet runs as the routers' ServiceAccount. Only the controller's Deployment and its gate Jobs mount the state claim. Only the controller sets the annotation that marks an engine pod's launch as checked and the annotation with its attestation port.
+## Kubernetes admission policy
 
-A second policy limits the Secrets that the controller creates to the ones it generates, Opaque, immutable and owned by the NarwhalFleet. The controller generates no Secret until that policy and its denying binding exist.
+The Helm chart installs a `ValidatingAdmissionPolicy` for the fleet namespace. The policy checks pods, ephemeral containers, Jobs, StatefulSets, Deployments and ReplicaSets when they are created or updated.
 
-For the values that widen the model volume sources and the RuntimeClasses, see [Helm chart values](../reference/configuration/helm-values.md). For what the controller does with these rights, see [Kubernetes controller](kubernetes-controller.md).
+| Area | Rules |
+| --- | --- |
+| Host access | No privileged containers, host PID or IPC namespaces, or host ports. Only the controller's engine pods and its fabric and transfer-measure gate Jobs can use the host network or add a capability. |
+| Container confinement | Every container except an AMD GPU engine requires a confined seccomp profile. Pods cannot disable AppArmor, use an SELinux type outside the container types or unmask `/proc`, and can set only the sysctls allowed by the Pod Security baseline level. |
+| RuntimeClass | Only the classes listed in the chart value `runtimeClassNames`. |
+| Images | Every image is referenced by registry digest. Only the controller and the chart's installer can change the images of the controller's pod and of pods that the controller created. No one can add an ephemeral container to these pods. |
+| Model volume | Only the sources listed in the chart value `modelVolumeSources`. All containers except the controller's model-fetch gate mount the volume read-only. |
+| Service accounts | Only the controller's Deployment can use the controller's ServiceAccount, and only its router StatefulSet can use the routers' ServiceAccount. |
+| State volume | Only the controller's Deployment and its gate Jobs can mount the state claim. |
+| Engine pod annotations | Only the controller can set the annotations that mark a launch as checked and that record the attestation port. |
 
-## Network policy
+A second policy restricts the Secrets that the controller can create. They must be Secrets that the controller generates, and they must be Opaque, immutable and owned by the NarwhalFleet. The controller does not generate Secrets until this policy and its denying binding exist.
 
-With the chart value `networkPolicy.enabled`, which is on by default, the chart installs a NetworkPolicy for the router pods. The policy admits TCP port 8000 from the fleet's HAProxy pods, gate Job pods and router pods, from the chart's Prometheus when the chart runs one, from the peers that `networkPolicy.monitoring` adds, and from the peers in `gateway.peers` when `gateway.mode` is `inferencePool`. The routes that need the control token are therefore closed to every other pod in the cluster, with or without the token. The cluster's network plugin must enforce NetworkPolicy.
+To allow more model volume sources or RuntimeClasses, see [Helm chart values](../reference/configuration/helm-values.md). For the controller's permissions, see [Kubernetes controller](kubernetes-controller.md).
+
+## Kubernetes network policy
+
+The chart installs a NetworkPolicy for the router pods by default. Set `networkPolicy.enabled` to `false` to disable it. The policy allows connections to TCP port 8000 only from:
+
+- The HAProxy, gate Job and router pods of the fleet.
+- The chart's Prometheus, if the chart deploys one.
+- Peers listed in `networkPolicy.monitoring`.
+- Peers listed in `gateway.peers`, if `gateway.mode` is `inferencePool`.
+
+All other pods are blocked, even if they have the control token. The cluster's network plugin must support NetworkPolicy.

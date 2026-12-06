@@ -1,144 +1,143 @@
 ---
-description: Measure the prefill and decode curves of running engines with narwhal-profile, then refit, merge or copy the profiles.
+description: Profile prefill and decode performance with narwhal-profile, and update the profiles of individual engines.
 type: guide
 ---
 
 # Profiling engines
 
-`narwhal-profile` can measure running engines, merge existing profile stores, refit saved samples or copy a profile to a compatible engine. Only measuring sends load to the engines:
+A profile describes how fast an engine runs prefill and decode at different input lengths and concurrency levels. The router uses profiles to estimate TTFT and TPOT when it admits requests, selects engines and changes engine roles.
 
-| Task | Mode | Sends load | Reads | Writes |
-| --- | --- | :---: | --- | --- |
-| [Measure running engines](#measure-running-engines) | None. `--only` selects a subset of engines | Yes | The fleet file | A profile store and its sample sidecar |
-| [Merge profile stores](#merge-profile-stores) | `--merge` | No | One or more stores with their sidecars | A new store that covers the fleet |
-| [Refit the prefill curves](#refit-the-prefill-curves) | `--refit-samples` | No | A sample sidecar | A new store |
-| [Copy a profile to a new engine](#copy-a-profile-to-a-new-engine) | `--copy-from` | No | The store at `profiles.path` with its sidecar, and the attestation and the KV capacity of the new engine | A store with the profile of the new engine |
+`narwhal deploy run` profiles every engine in the `profile` stage and reuses the results across releases. Run `narwhal-profile` yourself to profile a manually deployed fleet or to update the profile of one engine.
 
-The `profile` stage of `narwhal deploy run` runs the same command. Use this guide to reprofile after an engine changes or to profile a manually deployed fleet.
-
-For how the router uses a profile, see [Profiles and cost models](../concepts/profiles.md). For the complete option reference, see [`narwhal-profile`](../reference/cli/narwhal-profile.md).
+| Task | Command | Sends load to engines |
+| --- | --- | :---: |
+| [Profile every engine](#profile-every-engine) | `narwhal-profile --fleet fleet.json` | Yes |
+| [Reprofile selected engines](#reprofile-selected-engines) | `--only` | Yes |
+| [Merge profile stores](#merge-profile-stores) | `--merge` | No |
+| [Copy a profile to a new engine](#copy-a-profile-to-a-new-engine) | `--copy-from` | No |
+| [Refit the prefill curves](#refit-the-prefill-curves) | `--refit-samples` | No |
 
 ## Prerequisites
 
-- A [router fleet file](../reference/configuration/router-fleet-file.md) that lists the engines. [Running a router with existing engines](../deploy/manual.md) shows how to write one.
-- For a sweep, all engines listed in the fleet file must be running and responding on their health routes, and the engines the sweep uses must be idle. The sweep sends its own load to them.
-- For a merge or a refit, the saved stores and sample sidecars. Neither contacts an engine.
-- On SSH hosts, run the commands in `narwhal deploy shell --role router`. There, the router loads the fleet file `runs/deploy/<run id>/stages/fleet-limits/attempt-<n>/fleet.json`, whose `profiles.path` is the deployment's profile store. The fleet's limits file is `runs/deployment/profiling-limits.json`.
-- For a copy, the store at `profiles.path` with its sample sidecar, and the new engine running with its attestation sidecar. The command does not contact the source engine.
+- A [router fleet file](../reference/configuration/router-fleet-file.md) that lists the engines. To create one for existing engines, see [Running a router with existing engines](../deploy/manual.md).
+- Healthy, idle engines. Client traffic during profiling distorts the results.
+- On SSH hosts, a shell from `narwhal deploy shell --role router`. The fleet file is `runs/deploy/<run id>/stages/fleet-limits/attempt-<n>/fleet.json`, and the limits file is `runs/deployment/profiling-limits.json`.
 
-## Measure running engines
+## Profile every engine
 
-### Profile every engine
-
-This command profiles all engines listed in the fleet file:
+Run the following command:
 
 ```bash
-narwhal-profile --fleet fleet.json
+narwhal-profile --fleet fleet.json --limits profiling-limits.json
 ```
 
-For each engine, the command checks the health route, reads the engine's context limit and excludes measurement points that exceed it. It then measures the prefill time at each input length, the token interval at each decode input length and concurrency, and the prefill time of each cached prefix and uncached suffix length, and fits one profile.
+`--limits` is optional. It provides the `max_num_seqs` of each engine, so that profiling covers the engine's maximum concurrency and skips higher levels. Without it, profiling fails with `insufficient complete-cohort intervals` if a concurrency level exceeds `max_num_seqs`. For the file format, see [Profile and calibration files](../reference/files/profiles.md).
 
-The command profiles engines on dedicated devices concurrently, each in a separate process, so that reading one engine's token streams does not delay the timing of another's. It profiles engines that share devices one after another.
+The command measures prefill, cached prefill and decode on each engine and fits a profile to the results. Engines with dedicated GPUs are profiled in parallel. Engines that share GPUs are profiled one at a time.
 
-By default, profiles are written to the configured `profiles.path`, or to `runs/profiles.json` if no path is configured. The command writes the raw samples to a sample sidecar at the same path with the suffix `.samples.json`. It stops with an error when either file exists. Pass `--out` with a new path to write elsewhere, or `--overwrite` to replace both files.
+When profiling completes, the command prints the fitted coefficients, the fit error and the duration of each phase, followed by `wrote <count> profile(s) to <path>`. It writes two files:
 
-The command prints the fitted TTFT and TPOT coefficients, the decode fit error and the duration of each measurement phase for each engine, and `wrote <count> profile(s) to <path>` at the end. It exits with status 1 when an engine fails its health check or when a fit is rejected. The sample sidecar records the phase durations in each engine's `seconds` field. See [Profile and calibration files](../reference/files/profiles.md).
+- The profile store, at `profiles.path` from the fleet file (default `runs/profiles.json`).
+- The raw samples, at the same path with the suffix `.samples.json`.
 
-The command rejects a decode fit when its training-sample MAPE exceeds `profiles.max_decode_fit_mape` or its cross-validation MAPE exceeds `profiles.max_decode_cv_mape` in the fleet file. Both limits are fractions: `0.05` means 5%. A NarwhalFleet file sets them in [`spec.profiles`](../reference/configuration/measurement.md#specprofiles).
+The command does not replace existing files. Use `--out` to write to a new path or `--overwrite` to replace both files.
 
-When both errors are at most twice their limits and the sweep covers more than one request count and more than one KV token count, the command measures the engine again, up to twice. A repeated measurement runs only the decode sweep and the prefill-share measurement. It reuses the cold- and cached-prefill samples while the engine's process generation is unchanged, and repeats the whole sweep otherwise. The command uses the first measurement that satisfies both limits and records the rejected ones in `rejected_measurements` of the sample sidecar. Any other rejection fails immediately, and the sidecar records the failed engine's error beside its samples.
+## Tune the measurement points
 
-After a rejected fit in a deployment, run `narwhal deploy run` again, which resumes at the `profile` stage. With `narwhal-profile`, pass `--overwrite`.
+The measurement points should cover the input lengths and concurrency levels that you expect in production:
 
-### Change the sweep
+| Option | Fleet file field | Default | Description |
+| --- | --- | --- | --- |
+| `--prefill-lens` | `spec.profiling.prefillLens` | `1024` to `12300`, 8 values | Input lengths for prefill. At least three are required. |
+| `--decode-input-lens` | `spec.profiling.decodeInputLens` | `512,4096,8192` | Input lengths for decode. At least two are required. |
+| `--decode-concurrency` | `spec.profiling.decodeConcurrency` | `1,4,16,48` | Numbers of concurrent decode streams. At least two are required. |
+| `--decode-repeats` | `spec.profiling.decodeRepeats` | `3`; `1` for SGLang deployments | Measurements per decode point. |
 
-These options set the sweep points. Each takes a comma-separated list:
-
-| Option | Sets |
-| --- | --- |
-| `--prefill-lens` | The input token counts of the prefill sweep |
-| `--decode-input-lens` | The input token counts of the decode sweep |
-| `--decode-concurrency` | The counts of simultaneous decode streams |
-
-`--decode-repeats` sets how many times the sweep measures each decode point. The default is 3. In a deployment, `spec.profiling.decodeRepeats` sets the count. When it is unset, the `profile` stage uses 1 on SGLang and 3 on the other backends.
-
-On SGLang, the decode fit MAPE with one repeat stayed within 0.004 of the MAPE with three. On vLLM and TensorRT-LLM, some fits with fewer than three repeats exceeded `profiles.max_decode_fit_mape`.
-
-After the command drops the points above an engine's live context limit, the sweep needs at least three prefill lengths and two decode input lengths. For a model with a short context, pass shorter lengths:
+Input lengths that exceed the context limit of an engine are skipped. For a model with a short context, specify shorter lengths:
 
 ```bash
 narwhal-profile --fleet fleet.json --prefill-lens 256,512,1024,2048 --decode-input-lens 512,1024
 ```
 
-`--limits` specifies a profiling limits file with the `max_num_seqs` of every engine. The sweep then drops the decode concurrency points above the limit of an engine and adds the limit itself as a point. Without it, a point above the `max_num_seqs` of an engine never has that many streams decoding together, and the sweep stops with `insufficient complete-cohort intervals`. For the file, see [Profile and calibration files](../reference/files/profiles.md).
+Keep at least three decode repeats on vLLM and TensorRT-LLM. In live tests with fewer repeats, some fits exceeded the default error limit. On SGLang, one repeat changed the fit error by at most 0.004.
 
-### Reprofile selected engines
+## Resolve a rejected profile
 
-`--only` selects the engines to sweep. Repeat it for more engines. The store at `profiles.path` already exists, so write the new profile to a path of its own:
+`narwhal-profile` rejects a profile and exits with status 1 if the decode fit is not accurate enough:
 
-```bash
-narwhal-profile --fleet fleet.json --only n3 --out profiles-n3.json
-```
+| Fleet file field | Default | Description |
+| --- | --- | --- |
+| `spec.profiles.maxDecodeFitMape` | `0.05` | Maximum error (MAPE) on the measured samples. |
+| `spec.profiles.maxDecodeCvMape` | `0.13` | Maximum cross-validation error (MAPE). |
 
-Using `--only` with `--overwrite` creates a partial store containing profiles for the selected engines. Keep the full store, then [merge](#merge-profile-stores) the partial store into it.
+If both errors are within twice their limits, the command repeats the decode measurements up to two times and uses the first fit that meets the limits. It repeats prefill only if the engine restarted in the meantime. Rejected measurements are saved in `rejected_measurements` in the samples file.
 
-With a connector that runs the prefill and decode legs at the same time, as the SGLang backend does, the sweep pairs each engine with a peer engine and switches the roles of both. It restores the roles when it ends. A sweep with `--only` on such a fleet needs one of these options:
+To try again, make sure that the engines are idle and run `narwhal deploy run`, which resumes at the `profile` stage. For a manually deployed fleet, run `narwhal-profile` with `--overwrite`. To change the limits, see [`spec.profiles`](../reference/configuration/measurement.md#specprofiles).
 
-- **`--router-url URL`**: The command reads `/narwhal/engines` and `/narwhal/lifecycle` from the active router, with the control token from `NARWHAL_ROUTER_TOKEN`, and fails unless the router shows the selected engines and their peers as drained or outside the fleet. Drain them first, as in [Draining and readmitting engines](../operate/drain.md).
-- **`--no-router`**: Declares that no router serves the engines of the fleet.
+## Reprofile selected engines
 
-This command profiles one drained engine of a running fleet:
+Reprofile an engine after its hardware, image or launch settings change.
 
-```bash
-narwhal-profile --fleet fleet.json --only n3 --out profiles-n3.json --router-url http://127.0.0.1:8000
-```
+1. Drain the engine as described in [Draining and readmitting engines](../operate/drain.md). On SGLang, also drain the peer engine that profiling pairs it with.
 
-## Work with saved profiles and samples
+2. Profile the engine and write the result to a new file. Set `NARWHAL_ROUTER_TOKEN` to the control token:
 
-These modes run no sweep. Merge and refit read only files, and copy reads the attestation and the KV capacity of the new engine.
+    ```bash
+    narwhal-profile --fleet fleet.json --only n3 --out profiles-n3.json --router-url http://127.0.0.1:8000
+    ```
 
-### Merge profile stores
+    With `--router-url`, the command fails if the router still sends traffic to an engine that it needs.
 
-`--merge` combines measured stores into a new store that covers the fleet. Each store needs its sample sidecar beside it. A later store replaces the profiles of an earlier one for the same engine, and the command drops the profiles of engines outside the fleet file.
+3. [Merge](#merge-profile-stores) the result into the full profile store.
 
-This command replaces the profile of `n3` in the full store:
+SGLang engines switch roles during profiling and return to their original roles afterward. For these engines, `--only` requires `--router-url`, or `--no-router` if no router uses the engines.
+
+Do not combine `--only` with `--overwrite` on the full store. The new store would contain only the selected engines.
+
+## Merge profile stores
+
+Combine a full store with the new profile of one engine:
 
 ```bash
 narwhal-profile --fleet fleet.json --merge profiles.json --merge profiles-n3.json --out profiles-merged.json
 ```
 
-The command fails when the stores together miss an engine of the fleet file. Set `profiles.path` to the merged store afterwards.
+If an engine appears in more than one store, the last store takes precedence. Engines that are not in the fleet file are removed, and the command fails if an engine in the fleet file has no profile. Each store requires its samples file in the same directory.
 
-### Refit the prefill curves
+Set `profiles.path` in the fleet file to the merged store.
 
-`--refit-samples` fits the prefill curves again from a saved sample sidecar and keeps the decode fits. It sends no requests to the engines. The sidecar must cover every engine of the fleet file, and `--out` must be a new store:
+## Copy a profile to a new engine
 
-```bash
-narwhal-profile --fleet fleet.json --refit-samples profiles.samples.json --out profiles-refit.json
-```
-
-The command prints the prefill fit error of each engine.
-
-### Copy a profile to a new engine
-
-`--copy-from` copies a measured profile to one engine that `--only` selects, without a sweep. Use it for an engine that joins a fleet with the same launch as a profiled one.
+To add an engine that is identical to a profiled engine, copy the existing profile instead of measuring a new one:
 
 ```bash
 narwhal-profile --fleet fleet.json --copy-from n1 --only n5 --out profiles-n5.json
 ```
 
-The command reads the attestation and the KV capacity of the new engine and refuses the copy unless all of these are true:
+Then [merge](#merge-profile-stores) the copy into the full store. The new engine and its attestation sidecar must be running, and the following conditions must be met:
 
 - The fleet file has a complete `engine_contract`.
-- The store at `profiles.path` has a measured profile for the source engine and none for the new engine.
-- The source profile was not measured in a shared-device group.
-- Both engines attest the same engine contract, launch and model files.
-- The new engine reports the KV capacity that the source profile records.
+- Both engines attest the same contract, launch settings and model files, and have the same KV cache capacity.
+- The source engine has a measured profile in `profiles.path`, and the new engine has none.
+- The source profile was not measured on shared GPUs.
 
-Merge the copy into the full store as above.
+A copied profile is less accurate than a measured one. Across eight engines with identical hardware and settings, the predicted token interval varied by up to 15% for a single request and 5% at the highest concurrency. The predicted TTFT of a 512-token prompt varied by up to 23%. `narwhal deploy run` therefore measures every engine.
 
-A copied profile describes the speed of its source engine, so the `profile` stage measures every engine. In live profiles of eight engines with the same hardware, image and launch settings on each engine backend, the predicted decode interval differed between engines by up to 15% at one running request and 5% at the largest cohort, and the predicted first-token time of a 512-token prompt by up to 23%. At one running request, that is three times the default decode fit limit of 0.05.
+## Refit the prefill curves
 
-## Check the profiles
+Recalculate the prefill curves from saved samples without measuring the engines again:
 
-Run preflight on the fleet file. Its `profile` gate checks that each engine has a valid profile that was measured on the currently running engine process. See [Running preflight and calibration](preflight.md).
+```bash
+narwhal-profile --fleet fleet.json --refit-samples profiles.samples.json --out profiles-refit.json
+```
+
+The samples file must cover every engine in the fleet file. Decode fits are not changed. The command prints the prefill fit error of each engine.
+
+## Verify the profiles
+
+Run [preflight](preflight.md#run-preflight). The `profile` gate passes when every engine has a valid profile that was measured on its current process.
+
+## Related documentation
+
+- [Profiles and cost models](../concepts/profiles.md): How the router uses profiles.
+- [`narwhal-profile`](../reference/cli/narwhal-profile.md): All options and defaults.
