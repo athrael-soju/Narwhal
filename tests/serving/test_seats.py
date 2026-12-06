@@ -15,15 +15,16 @@ pytestmark = pytest.mark.anyio
 FLEET = (("p0", Role.PREFILL), ("d0", Role.DECODE), ("d1", Role.DECODE))
 
 
+@pytest.mark.parametrize("length", [{"max_tokens": 16}, {}], ids=["length-known", "length-unknown"])
 async def test_full_engines_without_an_attested_limit_share_the_overflow(
-    build, make_config, connect, engines
+    build, make_config, connect, engines, length
 ):
     app = build(make_config(FLEET, pin=True))
     client = await connect(app)
     finish = asyncio.Event()
     for iid in ("d0", "d1"):
         engines.queue(iid, *[finish] * 48)
-    body = {"model": MODEL, "prompt": "hi", "max_tokens": 16, "stream": True}
+    body = {"model": MODEL, "prompt": "hi", "stream": True, **length}
 
     sent = [asyncio.create_task(client.post("/v1/completions", json=body)) for _ in range(48)]
     await engines.arrived(96)

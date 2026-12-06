@@ -152,6 +152,19 @@ def test_a_seat_limit_queues_legs_inside_the_engine(build, request_for):
     assert occupancy.queued == (pytest.approx((0.0, 0.21, 110)),)
 
 
+@pytest.mark.parametrize(("queue_unattested", "queued"), [(False, 0), (True, 1)])
+def test_legs_past_an_unattested_limit_queue_only_on_request(
+    build, request_for, queue_unattested, queued
+):
+    scheduler = build("PD", profile_fields={"decode_max_requests": 1})
+    for rid in ("r0", "r1"):
+        scheduler.monitor.dispatched("d1", request_for(rid, 100, "decode", wanted_len=10))
+
+    occupancy = decode_occupancy(scheduler, 100, queue_unattested=queue_unattested)
+
+    assert len(occupancy.queued) == queued
+
+
 def test_decode_check_admits_a_request_on_an_idle_fleet(build, request_for):
     scheduler = build("PD")
     request = request_for("r", 100, wanted_len=10)
