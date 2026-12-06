@@ -10,6 +10,9 @@ CONFIG = "haproxy.cfg"
 CONTAINER_CONFIG = "/usr/local/etc/haproxy/haproxy.cfg"
 CONTAINER_CERTIFICATE = "/usr/local/etc/haproxy/tls.pem"
 ROUTES = "serving-routes.json"
+# Without it, a bind accepts HTTP/2: through ALPN over TLS, or from a connection that opens
+# with the HTTP/2 preface.
+HTTP1 = "proto h1"
 
 
 def _routes() -> list[dict]:
@@ -41,8 +44,8 @@ def route_rules() -> str:
 def render(text: str, bind: str, routers: tuple[str, str], tls_bind: str = "") -> str:
     """HAProxy configuration with the bind addresses, router addresses and route rules filled in.
 
-    A TLS bind address adds a listener that serves the certificate at CONTAINER_CERTIFICATE
-    and denies the routes that a Gateway does not forward.
+    Every listener accepts HTTP/1 only. A TLS bind address adds a listener that serves the
+    certificate at CONTAINER_CERTIFICATE and denies the routes that a Gateway does not forward.
     """
     for name, address in zip(("A", "B"), routers, strict=True):
         placeholder = f"ROUTER_{name}_ADDRESS:8000"
@@ -50,7 +53,8 @@ def render(text: str, bind: str, routers: tuple[str, str], tls_bind: str = "") -
             raise ValueError(f"{CONFIG} needs one {placeholder}")
         text = text.replace(placeholder, address)
     tls = (
-        f"    bind {tls_bind} ssl crt {CONTAINER_CERTIFICATE} ssl-min-ver TLSv1.2\n"
+        f"    bind {tls_bind} ssl crt {CONTAINER_CERTIFICATE} ssl-min-ver TLSv1.2 "
+        f"alpn http/1.1 {HTTP1}\n"
         if tls_bind
         else ""
     )
@@ -60,7 +64,7 @@ def render(text: str, bind: str, routers: tuple[str, str], tls_bind: str = "") -
         private = f"    http-request deny deny_status 404 if {{ ssl_fc }} {{ path {paths} }}\n"
     text, binds = re.subn(
         r"(?m)^(\s*)bind :8000\n",
-        lambda m: f"{m[1]}bind {bind}\n{tls}{route_rules()}{private}",
+        lambda m: f"{m[1]}bind {bind} {HTTP1}\n{tls}{route_rules()}{private}",
         text,
     )
     if binds != 1:

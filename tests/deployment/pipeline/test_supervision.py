@@ -87,6 +87,8 @@ class Docker:
             return done(0, "\n".join([*values, found["run"]]) + "\n")
         if verb == "stop":
             self.find(argv[-1]).update(running=False, status="exited")
+        if verb == "start":
+            self.find(argv[-1]).update(running=True, status="running", started="resumed")
         if verb == "rm" and argv[1] == "rm":
             name = next(n for n, c in self.containers.items() if c["id"] == argv[-1])
             del self.containers[name]
@@ -363,6 +365,45 @@ def test_discard_removes_only_a_container_of_this_run(docker, containers, run, d
 
     assert containers.discard("router") is discarded
     assert (NAME in docker.containers) is not discarded
+
+
+def test_halt_keeps_the_container_that_resume_starts_again(docker, containers):
+    docker.add(NAME)
+
+    halted = containers.halt("router")
+
+    assert halted == "c" * 64
+    assert not containers.running("router")
+    assert containers.resume("router", halted)
+    assert containers.running("router")
+    assert docker.containers[NAME]["started"] == "resumed"
+
+
+def test_halt_leaves_a_container_of_another_run(docker, containers):
+    docker.add(NAME, run="e" * 32)
+
+    assert containers.halt("router") is None
+    assert docker.containers[NAME]["running"]
+
+
+def test_resume_and_remove_leave_a_container_started_after_the_halt(docker, containers):
+    docker.add(NAME)
+    halted = containers.halt("router")
+    assert halted is not None
+    docker.containers[NAME].update(id="d" * 64, running=True, status="running")
+
+    assert not containers.resume("router", halted)
+    assert not containers.remove("router", halted)
+    assert docker.containers[NAME]["id"] == "d" * 64
+
+
+def test_remove_deletes_the_halted_container(docker, containers):
+    docker.add(NAME)
+    halted = containers.halt("router")
+    assert halted is not None
+
+    assert containers.remove("router", halted)
+    assert NAME not in docker.containers
 
 
 @pytest.mark.parametrize(

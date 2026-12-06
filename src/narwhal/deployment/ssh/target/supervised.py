@@ -24,8 +24,6 @@ from . import deployment as ssh_target
 if TYPE_CHECKING:
     from .deployment import Deployment
 
-CREDENTIAL_ROOT = "runs/deployment/credentials"
-
 
 def _container_of(process: Mapping[str, Any], run_id: str) -> str:
     if process.get("container"):
@@ -70,20 +68,30 @@ class Supervised:
         environment: Mapping[str, str],
         checks: Sequence[tuple[str, int]],
         stop_timeout_s: int = supervision.STOP_GRACE_SECONDS,
+        launch: str = "",
     ) -> supervision.DockerContainer:
-        """Start a supervised container on a host and wait for its health checks."""
+        """Start a supervised container on a host and wait for its health checks.
+
+        The container sees no role environment file, no credential directory of another process
+        and no engine launch directory but the one given, relative to the run's directory.
+        """
         env, remote_dir, _ = self.deployment.package_of(context)
         ssh = self.deployment.ssh(context, env)
         units = self.supervisor(ssh, host, context.stage, context.run_id)
         home = self.home(ssh, host, context.stage)
         root = f"{home}/{remote_dir}"
         work = f"{root}/{self.deployment.remote(context)}"
+        credential_root = f"{root}/{remote.CREDENTIAL_ROOT}"
+        hidden = remote.hidden_directories(root, context.run_id)
         ssh.run(
-            host, context.stage, "create the attempt directory", f"mkdir -p {shlex.quote(work)}"
+            host,
+            context.stage,
+            "create the attempt directory",
+            f"(umask 077 && mkdir -p {shlex.join([work, *hidden])})",
         )
         container = self.deployment.container_of(context, host)
         environment_file = f"{work}/{name}.env"
-        credential_directory = f"{root}/{CREDENTIAL_ROOT}/{name}"
+        credential_directory = f"{credential_root}/{name}"
         secret = credential_names(ssh_target.read_json(Path(env["NARWHAL_FLEET"])))
         credentials = {key: value for key, value in environment.items() if key in secret}
         command = remote.supervised_argv(
@@ -94,8 +102,10 @@ class Supervised:
             home,
             environment_file,
             stop_timeout_s,
+            hidden,
             credential_directory,
             [key for key, value in credentials.items() if value],
+            (f"{root}/{launch}",) if launch else (),
         )
         spec = supervision.ProcessSpec(
             name,
@@ -160,7 +170,9 @@ class Supervised:
     def remove_credentials(self, context: StageContext, ssh: SSH, host: Host, name: str) -> None:
         """Remove the credential directory of a process that a host no longer runs."""
         _, remote_dir, _ = self.deployment.package_of(context)
-        directory = f"{self.home(ssh, host, context.stage)}/{remote_dir}/{CREDENTIAL_ROOT}/{name}"
+        directory = (
+            f"{self.home(ssh, host, context.stage)}/{remote_dir}/{remote.CREDENTIAL_ROOT}/{name}"
+        )
         ssh.run(
             host,
             context.stage,

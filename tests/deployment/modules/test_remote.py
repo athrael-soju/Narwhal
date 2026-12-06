@@ -5,15 +5,21 @@ from __future__ import annotations
 import base64
 import gzip
 import shlex
+import shutil
+import subprocess
 
 import pytest
 
 from narwhal.deployment import credential_files, remote
 from narwhal.deployment.remote import Container, Step
 from narwhal.deployment.spec.hosts import Host
+from narwhal.deployment.ssh.target.deployment import host_http
 
 IMAGE = "sha256:" + "c" * 64
 HOST = Host("engine-1", "NARWHAL_HOST_1", None, ("engine-1",))
+CREDENTIALS = "/home/u/narwhal/runs/deployment/credentials"
+ENVIRONMENTS = "/home/u/narwhal/runs/deployment/env"
+LAUNCHES = "/home/u/narwhal/runs/deploy/run-7/stages/engine-prepare"
 
 
 @pytest.mark.parametrize(
@@ -65,8 +71,8 @@ def test_detached_refuses_a_name_outside_narwhal():
         remote.detached(Container(IMAGE, "narwhal"), "other", ["true"])
 
 
-def supervised(argv: list[str]) -> tuple[str, ...]:
-    """Supervised start of a router container whose credentials are in /home/u/creds."""
+def supervised(argv: list[str], exposed: tuple[str, ...] = ()) -> tuple[str, ...]:
+    """Supervised start of a router container with its credentials in the run's directory."""
     return remote.supervised_argv(
         Container(IMAGE, "narwhal"),
         "narwhal-router",
@@ -75,8 +81,10 @@ def supervised(argv: list[str]) -> tuple[str, ...]:
         "/home/u",
         "/e.env",
         30,
-        "/home/u/creds",
+        (ENVIRONMENTS, CREDENTIALS, LAUNCHES),
+        CREDENTIALS + "/router",
         ["NARWHAL_ROUTER_TOKEN"],
+        exposed,
     )
 
 
@@ -92,16 +100,119 @@ def test_supervised_argv_mounts_the_credentials_read_only_and_loads_them_before_
     script = supervised(["narwhal-serve", "--port", "8000"])[2]
 
     run = shlex.split(script.rsplit("exec docker run ", 1)[1])
-    assert run[run.index("-v") + 1] == "/home/u/creds:/narwhal-credentials:ro"
+    assert run[run.index("-v") + 1] == f"{CREDENTIALS}/router:/narwhal-credentials:ro"
     assert run[run.index(IMAGE) + 1 :] == credential_files.command(
         ["narwhal-serve", "--port", "8000"], ["NARWHAL_ROUTER_TOKEN"]
     )
 
 
+def test_supervised_argv_hides_the_environment_credential_and_launch_directories():
+    script = supervised(["narwhal-serve"])[2]
+
+    run = shlex.split(script.rsplit("exec docker run ", 1)[1])
+    hidden = [run[index + 1] for index, word in enumerate(run) if word == "--tmpfs"]
+    assert hidden == [f"{ENVIRONMENTS}:ro", f"{CREDENTIALS}:ro", f"{LAUNCHES}:ro"]
+
+
+def test_supervised_argv_binds_an_exposed_directory_that_docker_does_not_create():
+    launch = f"{LAUNCHES}/engine-1/attempt-1/launch"
+    script = supervised(["serve"], (launch,))[2]
+
+    run = shlex.split(script.rsplit("exec docker run ", 1)[1])
+    bind = f"type=bind,src={launch},dst={launch}"
+    assert run[run.index(bind) - 1] == "--mount"
+    assert run.index(bind) > run.index(f"{LAUNCHES}:ro")
+    assert f"{launch}:{launch}" not in run
+
+
+def test_the_mount_layout_follows_the_mounts_and_not_the_command(monkeypatch):
+    before = remote.mount_layout()
+
+    monkeypatch.setattr(
+        credential_files, "command", lambda argv, credentials: ["narwhal-other", *argv]
+    )
+    assert remote.mount_layout() == before
+
+    monkeypatch.setattr(
+        remote, "hidden_directories", lambda root, run_id: (f"{root}/runs/deployment/env",)
+    )
+    assert remote.mount_layout() != before
+
+
+def test_the_mount_layout_follows_the_events_directory(monkeypatch):
+    before = remote.mount_layout()
+
+    monkeypatch.setattr(remote, "EVENTS_ROOT", "/run/narwhal-events-")
+
+    assert remote.mount_layout() != before
+
+
+def test_the_mount_layout_follows_the_mount_of_a_read_only_host_path(monkeypatch):
+    before = remote.mount_layout()
+    options = remote.options
+
+    def writable_paths(container, **kwargs):
+        return options(container, **kwargs).replace(":ro; fi", "; fi")
+
+    monkeypatch.setattr(remote, "options", writable_paths)
+
+    assert remote.mount_layout() != before
+
+
+def test_mount_options_read_each_spelling_without_the_shell_separator():
+    script = (
+        "set -- -v /a:/a --volume /b:/b --volume=/c:/c --tmpfs=/d:ro\n"
+        'if test -e /e; then set -- "$@" -v /e:/e:ro; fi\n'
+        "exec docker run --mount type=bind,src=/f,dst=/f "
+        "--mount=type=bind,src=/g,dst=/g -e A=1 image"
+    )
+
+    assert remote.mount_options(script) == [
+        ["-v", "/a:/a"],
+        ["-v", "/b:/b"],
+        ["-v", "/c:/c"],
+        ["--tmpfs", "/d:ro"],
+        ["-v", "/e:/e:ro"],
+        ["--mount", "type=bind,src=/f,dst=/f"],
+        ["--mount", "type=bind,src=/g,dst=/g"],
+    ]
+
+
+def test_the_hidden_directories_cover_the_environment_credential_and_launch_directories():
+    assert remote.hidden_directories("/home/u/narwhal", "run-7") == (
+        ENVIRONMENTS,
+        CREDENTIALS,
+        LAUNCHES,
+    )
+
+
+@pytest.mark.parametrize("home", ["/home/a,b", "/home/a:b"])
+def test_supervised_argv_refuses_a_path_that_docker_cannot_mount(home):
+    root = f"{home}/narwhal"
+
+    with pytest.raises(ValueError, match=f"Docker cannot mount {root}/runs"):
+        remote.supervised_argv(
+            Container(IMAGE, "narwhal"),
+            "narwhal-sidecar-1",
+            "run-7",
+            ["serve"],
+            home,
+            "/e.env",
+            30,
+            (f"{root}/runs/deployment/env",),
+            f"{root}/runs/deployment/credentials/sidecar-1",
+            [],
+            (f"{root}/runs/deploy/run-7/stages/engine-prepare/engine-1/attempt-1/launch",),
+        )
+
+
 def test_shell_script_loads_the_role_environment_in_the_image():
     text = remote.shell_script(Container(IMAGE, "narwhal"), "engine-2")
 
-    assert ".env.engine-2" in text
+    assert (
+        shlex.quote(f"set +x; {remote.source_env('engine-2')} && exec bash --noprofile --norc -i")
+        in text
+    )
     assert IMAGE in text
 
 
@@ -165,7 +276,7 @@ def test_run_creates_the_working_directory(local_host, tmp_path):
 
 
 def test_run_loads_the_role_environment(local_host, tmp_path):
-    env = tmp_path / "deploy/runs/deployment/.env.router"
+    env = tmp_path / "deploy/runs/deployment/env/.env.router"
     env.parent.mkdir(parents=True)
     env.write_text("ROLE_VALUE=router-1\n")
 
@@ -174,6 +285,25 @@ def test_run_loads_the_role_environment(local_host, tmp_path):
     )
 
     assert output == "router-1"
+
+
+def test_run_names_the_missing_role_environment_and_the_stage_that_writes_it(local_host, tmp_path):
+    missing = "runs/deployment/env/.env.router is missing; run the roles stage again"
+
+    with pytest.raises(RuntimeError, match=f"exited 4: narwhal-host: {missing}$"):
+        remote.run(local_host, step(tmp_path, "true", role="router"), tmp_path / "a")
+
+
+@pytest.mark.skipif(shutil.which("dash") is None, reason="dash is not installed")
+def test_host_http_names_the_missing_role_environment_under_dash(tmp_path):
+    command = host_http(str(tmp_path), "status", "http://127.0.0.1:1/ready", role="router")
+
+    found = subprocess.run(["dash", "-c", command], capture_output=True, text=True, check=False)
+
+    assert found.returncode == 4
+    assert found.stderr == (
+        "narwhal-host: runs/deployment/env/.env.router is missing; run the roles stage again\n"
+    )
 
 
 def test_run_raises_with_the_last_error_line_after_writing_the_files(local_host, tmp_path):

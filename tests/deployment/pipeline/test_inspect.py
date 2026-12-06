@@ -69,6 +69,31 @@ def test_inspect_reports_the_state_of_each_live_fact(started, fleet, current, st
     assert states(checks) == {"process[h1]": state, "process[h2]": "holds"}
 
 
+def test_inspect_reports_a_live_fact_that_an_older_record_lacks_as_not_observed(started, run_dir):
+    record = run_record.read(run_dir)
+    del record["stages"]["start[h1]"]["products"]["process"]
+    record["stages"]["start[h1]"]["observed_at"].pop("process", None)
+    run_record.write(run_dir, record)
+
+    _, checks = started.inspect(refresh=False)
+
+    assert states(checks) == {"process[h1]": "not observed", "process[h2]": "holds"}
+
+
+def test_inspect_skips_a_live_fact_that_an_older_record_lacks_on_a_dropped_instance(
+    make_runner, started, run_dir
+):
+    record = run_record.read(run_dir)
+    del record["stages"]["start[h2]"]["products"]["process"]
+    record["stages"]["start[h2]"]["observed_at"].pop("process", None)
+    run_record.write(run_dir, record)
+    smaller = make_runner(topology=StaticTopology({"H": ("h1",)}))
+
+    _, checks = smaller.inspect(refresh=False)
+
+    assert states(checks) == {"process[h1]": "holds"}
+
+
 def test_inspect_returns_the_record_with_stages_in_graph_order(started):
     record, _ = started.inspect(refresh=False)
 

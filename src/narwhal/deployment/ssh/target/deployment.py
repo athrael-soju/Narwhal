@@ -307,6 +307,7 @@ class Deployment:
                 for fact, probe in {
                     "staged_model": self.preparation.model_staged,
                     "host_images": self._hosted(self.preparation.host_images_now),
+                    "role_files": self._hosted(self.engine_stages.role_files_now),
                     "launch": self._hosted(self.engine_stages.launch_usable, role=True),
                     "engine_identity": self._hosted(self.engine_stages.engine_running, role=True),
                     "link": self.routers.link_now,
@@ -602,7 +603,7 @@ def recorded_roles(directory: Path) -> Path:
 
 def host_http(remote_dir: str, *args: str, role: str | None = None) -> str:
     """Command that runs the host HTTP helper from the remote directory."""
-    environment = f"set +x && . ./runs/deployment/.env.{role} && " if role else ""
+    environment = f"set +x && {remote.source_env(role)} && " if role else ""
     return f"cd {shlex.quote(remote_dir)} && {environment}" + shlex.join(
         ["python", "-m", "narwhal.deployment.host_http", *args]
     )

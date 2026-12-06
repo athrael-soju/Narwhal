@@ -24,6 +24,7 @@ INPUT_NAMES = {
     "release",
     "profile_method",
     "calibration_method",
+    "container_mounts",
     "slo",
     "deadline_margin",
     "profiling",
