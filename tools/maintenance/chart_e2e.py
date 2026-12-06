@@ -87,7 +87,8 @@ TEMPLATE = ROOT / "src" / "narwhal" / "dev" / "direct-ernie45-03b-v1.json"
 MODEL_CACHE = ROOT / "local" / "cache" / "chart-e2e"
 SCHEMAS = ROOT / "local" / "schemas"
 ENGINES = 2
-ENGINE_CPUS = 4
+# Both engines and the Istio pods fit on the 4 CPUs of a GitHub-hosted runner.
+ENGINE_CPUS = 2
 FLEET_ENGINES = (0, 0, 1)
 OWN_PORTS = {
     "engine": 8101,

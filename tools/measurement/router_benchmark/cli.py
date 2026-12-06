@@ -191,6 +191,12 @@ def parser_for() -> argparse.ArgumentParser:
         default=3,
         help="number of rounds. Each round runs both sources (default: %(default)s)",
     )
+    compare.add_argument(
+        "--min-ratio",
+        type=float,
+        help="lowest accepted branch to base ratio. The command exits 3 when the ratio is lower "
+        "or missing (default: no check)",
+    )
     described = (
         "Sweep the offered rates against several routers without a lease that share the same "
         "engines, and write the report."
@@ -317,6 +323,12 @@ def check(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
         parser.error("labels must be distinct and use letters, digits, '.', '_' or '-'")
     if args.command == "compare" and args.runs < 1:
         parser.error("--runs must be at least 1")
+    if (
+        args.command == "compare"
+        and args.min_ratio is not None
+        and not (math.isfinite(args.min_ratio) and args.min_ratio > 0)
+    ):
+        parser.error("--min-ratio must be positive and finite")
     if args.command == "scale" and args.routers < 1:
         parser.error("--routers must be at least 1")
 
