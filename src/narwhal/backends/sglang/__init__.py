@@ -51,6 +51,7 @@ def backend() -> EngineBackend:
             "SGLang switches an engine's role only for a request with its admin key, and the "
             "engine key is that key"
         ),
+        decode_repeats=1,
         tested_image=(
             "lmsysorg/sglang:v1.0.0"
             "@sha256:02dea624d027bf1ecd8bbab4638b7c8481f8bb90a882c5b187e609c6b7110c97"

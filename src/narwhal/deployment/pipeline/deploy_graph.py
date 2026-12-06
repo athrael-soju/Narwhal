@@ -410,7 +410,7 @@ FACTS = (
         "Release version or manifest digest",
         "`spec.release.version` and `spec.release.manifestSha256`, whose SHA-256 each role "
         "environment records as `NARWHAL_DEPLOYMENT_REVISION`",
-        (_onward("images"),),
+        (Rerun("images", onward=True, besides=("profile", "calibrate")),),
     ),
     Fact(
         "host_images",
@@ -445,6 +445,22 @@ FACTS = (
         "The prefill and decode sweep lengths, the decode concurrency, the warmup requests and "
         "the `profiles` fit limits",
         _reruns("profile", "fleet-limits", *_SERVING),
+    ),
+    Fact(
+        "profile_method",
+        INPUT,
+        WORKSTATION,
+        "Profiling method of a new release",
+        "The method version of `narwhal-profile`",
+        _reruns("profile", "fleet-limits", *_SERVING),
+    ),
+    Fact(
+        "calibration_method",
+        INPUT,
+        WORKSTATION,
+        "Calibration method of a new release",
+        "The method version of the first-token calibration",
+        _reruns("calibrate", "fleet-limits", *_SERVING),
     ),
     Fact(
         "calibration",

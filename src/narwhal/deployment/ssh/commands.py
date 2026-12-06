@@ -678,7 +678,7 @@ def _plan(args: argparse.Namespace, env: dict[str, str]) -> int:
     result = deployment.runner().plan(
         inputs,
         until=_until(args),
-        reuse_from=_reuse_from(args),
+        reuse_from=_reuse_from(args, env),
     )
     rows = decision_rows(result.decisions, _console(args))
     notes = [*estimated.notes, *_topology_notes(args, env), *result.notes]
@@ -747,8 +747,10 @@ def _derived_key(env: Mapping[str, str]) -> list[str]:
     ]
 
 
-def _reuse_from(args: argparse.Namespace) -> Path | None:
-    return Path(args.reuse_from) if args.reuse_from else None
+def _reuse_from(args: argparse.Namespace, env: Mapping[str, str] | None = None) -> Path | None:
+    if args.reuse_from:
+        return Path(args.reuse_from)
+    return None if env is None else stage_run.newest_earlier_run(args.run.resolve(), env)
 
 
 def _check_reuse_from(args: argparse.Namespace) -> None:
@@ -947,7 +949,7 @@ def _run(args: argparse.Namespace, env: dict[str, str]) -> int:
             result = runner.run(
                 inputs,
                 until=_until(args),
-                reuse_from=_reuse_from(args),
+                reuse_from=_reuse_from(args, env),
             )
     except StageFailed as error:
         failure = error.record["failure"]

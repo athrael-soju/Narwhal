@@ -31,7 +31,7 @@ from ...provenance import stamp
 from ...types import Role
 from ..generation import read_generation
 from ..model import Profile, decode_evidence_problems
-from ..store import ProfileStore
+from ..store import METHOD_VERSION, ProfileStore
 from ..tasks import cancel_tasks
 from .drain import refuse_undrained
 from .engine import engine_context_limit
@@ -383,7 +383,7 @@ async def run(
     used = _used_engines(cfg, targets, lanes, colocated=colocated, paired=paired)
     evidence_rows: dict[str, object] = {}
     measurement_record = {
-        "method_version": 2,
+        "method_version": METHOD_VERSION,
         **stamp(),
         "model": cfg.model,
         "sweep": sweep_record(sweep or Sweep()),

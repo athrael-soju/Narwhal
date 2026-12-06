@@ -6,12 +6,17 @@ All notable changes to Narwhal are documented in this file. Releases after 0.52.
 
 ### Changed
 
-- The tested TensorRT-LLM image is `nvcr.io/nvidia/tensorrt-llm/release:1.4.0rc5`. 1.3.0, the latest stable release, has no `trtllm-serve --set`, which Narwhal uses for KV cache block reuse and for the GPU memory limit on a shared GPU.
+- The `profile` stage measures each decode point once on SGLang instead of three times. `spec.profiling.decodeRepeats` sets the count for any backend, and other backends keep `narwhal-profile`'s 3 when it is unset.
 - `calibrate` takes 10 samples per group by default instead of 100, and a complete calibration needs at least 10. `spec.calibration.samples`, `NARWHAL_CALIBRATION_SAMPLES` and `narwhal-check --samples` accept 10 to 100000. In 18 live calibrations, the first 10 samples of each group gave the same first-token deadline within 0.04 s, because the 0.5 s pad dominates it. A fleet file that sets `samples` keeps its value. A calibration base taken with another sample count is measured again.
+- A new release no longer reruns `profile` and `calibrate` on SSH hosts. They rerun when the release raises the method version of `narwhal-profile` or of the first-token calibration (the new `profile_method` and `calibration_method` facts), or when the engine image, the launch settings, the model or the hosts change.
+- Without `--reuse-from`, `narwhal deploy run` and `plan` on SSH hosts reuse `profile` and `calibrate` from the run directory beside their own that last recorded a run on the same engine hosts, when the reuse checks pass.
+- `narwhal deploy plan` shows a stage that waits for a product of a rerunning stage as holding its result unless the run finds the product changed, instead of as running.
+- The tested TensorRT-LLM image is `nvcr.io/nvidia/tensorrt-llm/release:1.4.0rc5`. 1.3.0, the latest stable release, has no `trtllm-serve --set`, which Narwhal uses for KV cache block reuse and for the GPU memory limit on a shared GPU.
 - The tested SGLang image is `lmsysorg/sglang:v1.0.0`. SGLang 1.0 switches an engine's role only for a request with its admin key, so engines launch with the engine key as both `--api-key` and `--admin-api-key`, and an SGLang fleet needs `engineKey` in the secrets file on SSH or `spec.engines.apiKeySecret` on Kubernetes; `deploy init` generates it. `ENGINE_ARGS` accepts `--disable-decode-cuda-graph` and `--disable-prefill-cuda-graph` in place of `--disable-cuda-graph`, which SGLang 1.0 removed.
 
 ### Fixed
 
+- `preflight` warms each consumer with one handoff before it holds the consume probes to the first-token deadline. A deployment that kept `profile` and `calibrate` failed `consume` on restarted SGLang engines, whose first handoff missed the deadline.
 - The router leaves an engine's first handoff after it joins or takes the decode role, and the handoffs that overlap it, out of the handoff delay that admission adds to the projected TTFT. On SGLang v1.0.0 those handoffs took 7 to 9 s, and the delay they set refused every request of the next interval with HTTP 429.
 
 ## [0.54.0] - 2026-12-05

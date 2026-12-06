@@ -49,11 +49,11 @@ With engine-held roles on idle engines only, the role controller changes an engi
 
 ## Engines and images
 
-| Backend | Engine | Default connector | Context shortfall | Tested image | Launch defaults | Needs an engine key |
-| --- | --- | --- | :---: | --- | --- | :---: |
-| `llamacpp` | llama.cpp | `slot-file` | 0 | | | No |
-| `sglang` | SGLang | `mooncake` | 6 | `lmsysorg/sglang:v1.0.0@sha256:02dea624d027bf1ecd8bbab4638b7c8481f8bb90a882c5b187e609c6b7110c97` | `NARWHAL_DECODE_CUDA_GRAPH_MEMORY_GB=2` | Yes |
-| `trtllm` | TensorRT-LLM | `ucx` | 0 | `nvcr.io/nvidia/tensorrt-llm/release:1.4.0rc5@sha256:f3b53b04cc781ddfe5c6918a95c6a1e1c85c22cbdc99dadd8949f8b10dee8c61` | | No |
-| `vllm` | vLLM | `nixl` | 0 | `vllm/vllm-openai:v0.34.0@sha256:20fdb089454afbb324efa4110a2c025ff7b27cc1a086e07aa580b18df8ad1ce1` | | No |
+| Backend | Engine | Default connector | Context shortfall | Decode repeats | Tested image | Launch defaults | Needs an engine key |
+| --- | --- | --- | :---: | :---: | --- | --- | :---: |
+| `llamacpp` | llama.cpp | `slot-file` | 0 | | | | No |
+| `sglang` | SGLang | `mooncake` | 6 | 1 | `lmsysorg/sglang:v1.0.0@sha256:02dea624d027bf1ecd8bbab4638b7c8481f8bb90a882c5b187e609c6b7110c97` | `NARWHAL_DECODE_CUDA_GRAPH_MEMORY_GB=2` | Yes |
+| `trtllm` | TensorRT-LLM | `ucx` | 0 | | `nvcr.io/nvidia/tensorrt-llm/release:1.4.0rc5@sha256:f3b53b04cc781ddfe5c6918a95c6a1e1c85c22cbdc99dadd8949f8b10dee8c61` | | No |
+| `vllm` | vLLM | `nixl` | 0 | | `vllm/vllm-openai:v0.34.0@sha256:20fdb089454afbb324efa4110a2c025ff7b27cc1a086e07aa580b18df8ad1ce1` | | No |
 
-The release manifest lists the tested image of each backend. On Kubernetes it is the default of `spec.engines.image`. `deploy init` writes each launch default into `spec.engines.launch`. It also keeps the longest first-token calibration input the context shortfall below the model context, less the output tokens. A backend that needs an engine key refuses a fleet without `engineKey` in the SSH secrets file or `spec.engines.apiKeySecret` on Kubernetes, and `deploy init` generates the key for it.
+The release manifest lists the tested image of each backend. On Kubernetes it is the default of `spec.engines.image`. `deploy init` writes each launch default into `spec.engines.launch`. It also keeps the longest first-token calibration input the context shortfall below the model context, less the output tokens. When `spec.profiling.decodeRepeats` is unset, the `profile` stage measures each decode point the number of times in Decode repeats, or `narwhal-profile`'s 3 where the column is empty. A backend that needs an engine key refuses a fleet without `engineKey` in the SSH secrets file or `spec.engines.apiKeySecret` on Kubernetes, and `deploy init` generates the key for it.

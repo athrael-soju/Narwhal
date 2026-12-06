@@ -22,6 +22,8 @@ INPUT_NAMES = {
     "discovery",
     "model",
     "release",
+    "profile_method",
+    "calibration_method",
     "slo",
     "deadline_margin",
     "profiling",

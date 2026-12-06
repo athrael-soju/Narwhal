@@ -30,6 +30,7 @@ SETTINGS = Settings(
     decode_input_lens="128",
     decode_concurrency="",
     warmup_requests=2,
+    decode_repeats=None,
     input_tokens="128,256",
     samples=3,
     observation_timeout_s=30.0,
@@ -88,14 +89,23 @@ def test_capable_says_which_capabilities_the_fleet_backend_has(env, capability, 
 
 
 @pytest.mark.parametrize(
-    ("backend", "concurrency", "tail"),
+    ("backend", "concurrency", "repeats", "tail"),
     [
-        ("vllm", "", ["--warmup-requests", "2"]),
-        ("sglang", "4", ["--decode-concurrency", "4", "--no-router"]),
+        ("vllm", "", None, ["--warmup-requests", "2"]),
+        ("vllm", "", 2, ["--warmup-requests", "2", "--decode-repeats", "2"]),
+        (
+            "sglang",
+            "4",
+            None,
+            ["--decode-concurrency", "4", "--decode-repeats", "1", "--no-router"],
+        ),
+        ("sglang", "", 3, ["--decode-repeats", "3", "--no-router"]),
     ],
 )
-def test_profile_args_follow_the_settings_and_backend(backend, concurrency, tail):
-    values = Settings(**{**vars(SETTINGS), "decode_concurrency": concurrency})
+def test_profile_args_follow_the_settings_and_backend(backend, concurrency, repeats, tail):
+    values = Settings(
+        **{**vars(SETTINGS), "decode_concurrency": concurrency, "decode_repeats": repeats}
+    )
 
     args = target_stages.profile_args(values, "fleet.json", "limits.json", backend)
 
