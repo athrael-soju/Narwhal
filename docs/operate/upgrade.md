@@ -39,13 +39,17 @@ For the fields, see [NarwhalFleet](../reference/configuration/narwhalfleet.md).
 
 ### Preview deployment changes
 
-`narwhal deploy plan` identifies the deployment stages that must run again. Changing the release reruns `images` and the stages after it. `profile` and `calibrate` keep their results unless the new release changes the method version of `narwhal-profile` or of the first-token calibration, or the fleet file changes the engine image or the launch settings.
+`narwhal deploy plan` lists the stages that will run again and the reason for each. A new release reruns `images` and the stages after it. `profile` and `calibrate`, which measure the engines, usually keep their results. For the changes that rerun them, see [Facts](../concepts/deployment-stages.md#facts).
 
 ```bash
 narwhal deploy plan
 ```
 
 ### Run the deployment
+
+!!! warning
+
+    After you upgrade the `narwhal-inference` package, `narwhal deploy run` can restart every router, even if `spec.release` is unchanged. A fleet with one router cannot serve requests during the restart. In a pair, the lease moves to the standby and back.
 
 ```bash
 narwhal deploy run

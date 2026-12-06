@@ -258,4 +258,15 @@ It verifies the manifests against the Kubernetes API schemas of the `yannh/kuber
 
 It also checks that the API server stores the Prometheus Operator objects.
 
-The serving checks run on two llama.cpp direct engines, with the router pair and HAProxy from the controller's own builders. The routers must run on separate workers, mount no ReadWriteMany claim, and answer 401 to `POST /narwhal/engines` without the control token. Under a steady stream of completions through the Service `haproxy`, the test deletes the router pod that holds the Lease. It fails unless the other router takes the Lease, every request succeeds, and no request waits longer than the 10 seconds HAProxy holds one. It then pauses the worker the controller does not run on. It fails unless the Service `haproxy` drops that worker's HAProxy pod once the node is NotReady, every request through HAProxy succeeds once kube-proxy on the other worker drops the pod too, a new HAProxy pod starts on the other worker, and the fleet's `EngineNodesReady` condition names the paused node. The test needs Docker and about 3 GB of free memory.
+The serving checks run on two llama.cpp direct engines, with the router pair and HAProxy from the controller's own builders. The routers must run on separate workers, mount no ReadWriteMany claim and answer 401 to `POST /narwhal/engines` without the control token.
+
+The test then sends a steady stream of completions through the Service `haproxy` and deletes the router pod that holds the Lease. It passes when the other router takes the Lease, every request succeeds and no request waits longer than the 10 seconds that HAProxy holds one.
+
+Last, the test pauses the worker that does not run the controller. It passes when all of these are true:
+
+- The Service `haproxy` drops the HAProxy pod of that worker after the node becomes NotReady.
+- Every request through HAProxy succeeds after kube-proxy on the other worker drops the pod too.
+- A new HAProxy pod starts on the other worker.
+- The `EngineNodesReady` condition of the fleet names the paused node.
+
+The test needs Docker and about 3 GB of free memory.

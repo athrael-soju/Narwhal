@@ -294,5 +294,6 @@ nav:
       - Capacity trial files: reference/files/capacity-trial.md
     - Deployment stages: reference/stages.md
     - Engine backends: reference/backends.md
+    - Model layouts: reference/model-layouts.md
   - Contribute:
     - Documentation style guide: contribute/style-guide.md

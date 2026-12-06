@@ -53,11 +53,35 @@ Run `narwhal fleet status` again. The new primary should report `holds the lease
 
 A router that stops on a signal fails its readiness, stops listening, saves its state handoff and releases the lease. Its requests in flight then have the graceful timeout to finish. In a pair, the standby then takes over as in [Verify router failover](#verify-router-failover).
 
-On SSH hosts, when the installed Narwhal version changes the container mounts, the next `narwhal deploy run` restarts every router, even after an upgrade of the CLI alone: in a pair the lease moves to the standby and back, and a single router stops serving while it restarts.
+To restart a router on an SSH host:
 
-On SSH hosts, stop the router container with `docker stop` and run `narwhal deploy run`. When Docker restarts a router after a failure, `narwhal deploy status` shows `restarted and checked`. In a pair, `narwhal fleet status` confirms that the recovered router is shadowing the lease holder. It exits with 0 when every engine matches the fleet file.
+1. On the router host, stop the router container. Replace `<run id>` with the ID in the container name that `docker ps` shows.
 
-In a pair on SSH hosts, the primary's `router-start` removes a standby router that runs on other lease options before the primary's router starts. A standby router on the run's lease options that serves another fleet file or other engines is stopped instead, and the stage keeps its container. If the primary's router then fails to start and no router runs on the primary's host, the stage starts that container again, prints `router-start: <primary>'s router did not start; started <standby>'s halted router again, which takes the lease and serves when its takeover checks pass` and fails. The stage also starts it when it cannot reach the primary's host to check, and says so in the error. When a router still runs on the primary's host, the container stays stopped, and the error names the `docker start` command for it. When the container was removed or replaced, or already runs, the error says so and names the standby's host, where `docker ps -a` shows its state. Once the primary's router starts, the stage removes the container.
+    !!! warning
+
+        A fleet with one router cannot serve requests until the router starts again.
+
+    ```bash
+    docker stop narwhal-<run id>-router
+    ```
+
+    The command returns when the router has exited.
+
+2. On the management workstation, start the router again.
+
+    !!! warning
+
+        After you upgrade the `narwhal-inference` package, `narwhal deploy run` can restart every router, even if `spec.release` is unchanged. A fleet with one router cannot serve requests during the restart. In a pair, the lease moves to the standby and back.
+
+    ```bash
+    narwhal deploy run
+    ```
+
+3. Check the fleet with `narwhal fleet status`. It exits with 0 when every engine matches the fleet file. In a pair, it also confirms that the recovered router is shadowing the lease holder.
+
+When Docker restarts a router after a failure, `narwhal deploy status` shows `restarted and checked`.
+
+If `narwhal deploy run` cannot start the primary router of a pair, see [`router-start` does not start the primary router](../troubleshooting/deploy.md#router-start-does-not-start-the-primary-router).
 
 ## Resume a single router from its saved state
 

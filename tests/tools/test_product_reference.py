@@ -158,7 +158,8 @@ def test_backend_tables_mark_what_each_backend_supports(toy):
     assert "| Cache capture | Captures the cache layout of a serving engine. | No | Yes |" in tables
     assert "| `slot-file` | `toy` | Yes | sequential, staged | router |" in tables
     assert (
-        "| `toy` | Toy | `slot-file` | 3 | | `toy:1@sha256:00` | `TOY_A=1`<br>`TOY_B=2` |" in tables
+        "| `toy` | Toy | `slot-file` | 3 | 3 | `toy:1@sha256:00` | `TOY_A=1`<br>`TOY_B=2` |"
+        in tables
     )
     assert "| --- | --- | --- | :---: | :---: | --- | --- |" in tables
 

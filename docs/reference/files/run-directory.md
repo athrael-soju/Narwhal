@@ -100,7 +100,7 @@ Each host keeps the files of the run under `Narwhal-deploy/<run id>/` in the hom
 | `runs/deploy/<run id>/stages/...` | Attempt directories of the stages that run on the host, at the same relative paths as on the workstation. |
 | `witness/lease.json` | State file of the lease witness, on the witness host. See [Router state files](router-state.md#witness-state-file). |
 
-The launch directory of an engine is `runs/deploy/<run id>/stages/engine-prepare/<role>/attempt-<n>/launch` on its host. Its `credentials/` directory contains the engine API key, which the engine container mounts read-only. The router and witness containers do not see the launch directories, and a sidecar sees only its engine's. The engine commands of later stages write their records there, and each stage copies the files in the table below back to its attempt directory on the workstation.
+The launch directory of an engine is `runs/deploy/<run id>/stages/engine-prepare/<role>/attempt-<n>/launch` on its host. Its `credentials/` directory contains the engine API key, which the engine container mounts read-only. A sidecar container can read only the launch directory of its own engine. The router and witness containers can read none. The engine commands of later stages write their records in the launch directory, and each stage copies the files in the table below back to its attempt directory on the workstation.
 
 ### Files of each stage
 

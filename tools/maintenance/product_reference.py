@@ -30,6 +30,7 @@ from narwhal.deployment.pipeline.graph import Fact, Rerun, StageGraph
 from narwhal.dev.graph import DIRECT_GRAPH, LAUNCHED_GRAPH
 from narwhal.diagnostics.check import cli as check_cli
 from narwhal.engines import role_switch
+from narwhal.profiling.probe.sweep import DECODE_REPEATS
 from narwhal.types import RoleModel
 from tools.maintenance import product_reference_pages as text
 from tools.maintenance.product_reference_pages import Page
@@ -282,7 +283,7 @@ def backend_tables(found: Sequence[EngineBackend]) -> list[str]:
             backend.label,
             _code(backend.default_connector),
             str(backend.context_shortfall),
-            str(backend.decode_repeats) if backend.decode_repeats is not None else "",
+            str(backend.decode_repeats or DECODE_REPEATS),
             _code(backend.tested_image) if backend.tested_image else "",
             "<br>".join(_code(f"{name}={value}") for name, value in backend.launch_defaults),
             _yes(bool(backend.api_key_reason)),

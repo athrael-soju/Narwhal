@@ -19,11 +19,11 @@ prefill price = resident prefill seconds + prefill seconds of the request + prob
 
 The profile of the engine predicts the prefill time in seconds from the prompt length. When the engine caches a prefix of the prompt, the profile predicts the shorter time of a prefill that reuses the prefix. See [Prefix residency](prefix-residency.md) and [Profiles and cost models](profiles.md).
 
-The engine prefills the prompts queued on it in shared batches, and the constant of the prefill curve, `ttft_c` or `cached_ttft_c` for a warm prefill, is time that a batch pays once. The resident prefill seconds are therefore the predicted times of the resident prompts, each without its constant, plus the largest constant among them. The request being placed counts its full predicted time, constant included. The decode slot projection, role control and [prefill on decode engines](#prefill-on-decode-engines) use the same estimate.
+An engine prefills its queued prompts in shared batches. The prefill curve has a constant that each batch pays once: `ttft_c`, or `cached_ttft_c` for a prefill that reuses a cached prefix. To get the resident prefill seconds, the scheduler adds up the predicted times of the resident prompts without their constants, then adds the largest of those constants. The request being placed counts its full predicted time. The decode slot projection, role control and [prefill on decode engines](#prefill-on-decode-engines) use the same estimate.
 
 A price meets the budget when it is at most `slo.ttft_s`. Among the engines that meet the budget, the scheduler picks the one with the fewest resident decode tokens, then the lowest price.
 
-For example, take a prefill engine with a constant of 0.05 s and two resident prompts that the profile prices at 0.25 s and 0.2 s. The resident prefill seconds are 0.2 + 0.15 + 0.05 = 0.4 s. A request whose prompt the profile prices at 0.3 s on an engine that is not on probation has a price of 0.4 + 0.3 = 0.7 s. With `slo.ttft_s` at 2 s, the price meets the budget.
+For example, take a prefill engine with a constant of 0.05 s and two resident prompts that the profile prices at 0.25 s and 0.2 s. Without the constant, the prompts take 0.2 s and 0.15 s, so the resident prefill seconds are 0.2 + 0.15 + 0.05 = 0.4 s. The profile prices the prompt of the new request at 0.3 s. The engine is not on probation, so the price is 0.4 + 0.3 = 0.7 s. With `slo.ttft_s` at 2 s, the price meets the budget.
 
 ## Decode price
 

@@ -59,7 +59,7 @@ These targets run the checks:
 | `make versions`            | Checks that the `pyproject.toml` version has the form `MAJOR.MINOR.PATCH` and equals the `CITATION.cff` version                                |
 | `make boundary`            | Fails when a module in `src/narwhal/` outside `backends/` imports a backend package or uses an engine-specific term, or an import breaks a rule of [Source responsibilities](#source-responsibilities) |
 | `make links`               | Checks links and HTML targets in unfenced Markdown, heading anchors, and canonical Narwhal URLs                                                |
-| `make docs-lint`           | Checks the type, word count and wording of each page under `docs/`, as [Page types and writing rules](#page-types-and-writing-rules) describes |
+| `make docs-lint`           | Checks the type, word count and wording of each page under `docs/`, as the [Documentation style guide](docs/contribute/style-guide.md#checks) describes |
 | `make docs-build`          | Builds the public site in strict mode and reports navigation, asset, and rendering errors                                                      |
 | `make test`                | Runs the unit suite with the options in `TEST_ARGS`                                                                                            |
 | `make unit`                | Runs the full unit suite on `UNIT_JOBS` workers and fails when branch coverage falls below the floor in `pyproject.toml`                      |
@@ -161,7 +161,9 @@ Run `make chart-e2e` manually after a change to any of these:
 - the router or HAProxy objects
 - the router lease
 
-`make chart-e2e` needs Docker and about 3 GB of memory. The `chart-e2e` workflow runs it every night on `main`, and on a pull request that changes the workflow or `tools/maintenance/chart_e2e.py`. Before a milestone PR merges, start it on the integration branch:
+`make chart-e2e` needs Docker and about 3 GB of free memory. The `chart-e2e` workflow runs it every night on `main`, and on each pull request that changes the workflow or `tools/maintenance/chart_e2e.py`.
+
+Before a milestone PR merges, start the workflow on the integration branch. Replace `<number>` and `<slug>` with those of the branch:
 
 ```bash
 gh workflow run chart-e2e.yml --ref milestone/<number>-<slug>
@@ -180,47 +182,86 @@ The check writes `report.json`, the per-request rows and the HAProxy log to the 
 
 ### Qualification
 
-| Tier | Runs | Command | Passes when |
-| --- | --- | --- | --- |
-| Unit and contracts | On each pull request with **Run CI** ticked | `make check` | Every check and test passes and coverage holds its floor |
-| Local end to end | On those that can affect a local fleet | `make local-e2e` | The local fleet deploys, answers a request and stops |
-| Kubernetes end to end | Every night on `main`, and before a milestone PR merges | `make chart-e2e` | No [check on kind](deploy/helm/narwhal/README.md#checking-the-chart) fails |
-| Router performance | Before a milestone PR merges | `.venv/bin/python -m tools.measurement.router_benchmark.cli compare` with `--min-ratio` | The branch to `main` ratio is at least the host's threshold |
-| Fleet | Before a milestone PR merges, once per engine backend | `make fleet-qualify` | `plan`, `run` and `down` succeed, and every check in the fleet table below passes |
+A change is qualified in five tiers. CI runs the first two on pull requests. Run the other three before a milestone PR merges. Each command exits with a nonzero status when its tier fails.
 
-Each command exits non-zero when its tier fails.
+| Tier | Command | Passes when |
+| --- | --- | --- |
+| Unit and contracts | `make check` | Every check and test passes, and coverage is at or above the floor |
+| [Local fleet](#qualify-a-local-fleet) | `make local-e2e` | A local fleet deploys, answers a request and stops |
+| Kubernetes | `make chart-e2e`, as in [Chart checks](#chart-checks) | Every [check on kind](deploy/helm/narwhal/README.md#checking-the-chart) that runs passes |
+| [Router performance](#compare-router-performance) | `tools.measurement.router_benchmark.cli compare` | The router of the branch is about as efficient as the router of `main` |
+| [GPU fleet](#qualify-a-gpu-fleet) | `make fleet-qualify`, once for each engine backend | The fleet deploys, passes every check and stops |
 
-`make local-e2e` runs `narwhal deploy --target local` on CPUs: `init` with the default llama.cpp template, `plan`, `run` and `status`, one request through the router, and `down --delete`. It downloads the llama.cpp build and a small model, and fails when a command fails, a live check does not hold or the request returns no token. CI runs it on a pull request that changes `src/narwhal/` outside `gateway/` and the SGLang and TensorRT-LLM backends, `pyproject.toml`, `constraints-dev.txt`, the `Makefile`, `.github/workflows/ci.yml`, `tools/maintenance/install_pinned.py` or the check itself.
+#### Qualify a local fleet
 
-To check the router's relay efficiency, compare `src/` of `main` and of the integration branch on one quiet host:
+`make local-e2e` deploys the default llama.cpp template on CPUs, sends one request through the router and deletes the fleet. It downloads the llama.cpp build and a small model.
 
-```bash
-.venv/bin/python -m tools.measurement.router_benchmark.cli compare --base-src <main>/src --branch-src src \
-  --cpus <list> --rates <rates> --min-ratio <threshold> --out runs/router-benchmark/<commit>-<n>
-```
+CI runs it on a pull request that changes one of these:
 
-The command exits 3 when the branch's median relayed frames per router CPU-second, divided by those of `main`, is below `--min-ratio` or missing. The threshold depends on the host and the options. To set it, compare one commit with itself five times without `--min-ratio` and subtract the spread of the five ratios, the highest less the lowest, from the lowest. Keep each comparison under `runs/router-benchmark/`, named by the branch commit and a run number, with the private records.
+- `src/narwhal/`, except `gateway/` and the SGLang and TensorRT-LLM backends
+- `pyproject.toml`, `constraints-dev.txt` or the `Makefile`
+- `.github/workflows/ci.yml`
+- `tools/maintenance/install_pinned.py` or the check itself
 
-`make fleet-qualify` qualifies one engine backend on GPU hosts. Run it once for the fleet file of each backend:
+#### Compare router performance
 
-```bash
-make fleet-qualify FLEET=path/to/narwhal-fleet.yaml TRIAL=path/to/trial.json \
-  QUALIFY_ARGS="--baseline runs/qualification/<earlier run>/result.json"
-```
+The comparison measures how many frames each router relays per CPU-second. Run it on a host with no other load, because other processes change the result.
 
-Each qualification is a new run, so `profile`, `calibrate` and the trial measure the fleet again. The command runs `narwhal deploy plan`, which refuses hosts where another fleet holds the ports, then `narwhal deploy run --trial`. It makes the checks below and stops the fleet with `narwhal deploy down`, also after a failure or an interrupt. The hosts keep the run's files under their run directory. The fleet file must leave `spec.ssh.monitoring.prometheusListenAddress` and `grafanaBindAddress` unset.
+1. Find the threshold of the host. Compare one commit with itself five times, without `--min-ratio`. Subtract the difference between the highest and the lowest ratio from the lowest ratio. For example, ratios from 0.98 to 1.01 give a threshold of 0.98 - 0.03 = 0.95. Find the threshold again when you change the host or the options.
 
-| Check | Passes when |
-| --- | --- |
-| `status` | Every stage passed, every live check holds and no container is unrecorded |
-| `fleet` | Every deployed engine is active and accepts requests, every router answers and one is ready |
-| `monitoring` | Prometheus scrapes every deployed engine, sidecar, router and witness, each target is up, each rule evaluates, and only `NarwhalWatchdog` fired since the trial started. Each query of the **Narwhal Orchestrator** dashboard returns data, apart from those in `MAY_BE_EMPTY` and, without a witness, the **Lease witness** panel |
-| `trial` | The capacity trial met the thresholds of the trial file |
-| `baseline` | With `--baseline`, the median TTFT and TPOT at each rate are at most `--max-ratio` (default 1.1) times those of an earlier passing result with the same backend, engine count, GPUs, model and trial file |
+2. Compare the integration branch with `main`. Replace `<main>` with the path of a checkout of `main`, `<cpus>` and `<rates>` with the values from step 1, and `<commit>-<n>` with the branch commit and a run number.
 
-`make fleet-qualify` exits non-zero when a check fails. It writes `result.json`, a `narwhal.fleet-qualification` document, the run directory and the output of each command to a new directory under `runs/qualification/`, or to `--out`. Keep the results with the private records. `--release-manifest` and `--skip-signature-check` are passed to `narwhal deploy`. CI does not run this tier: the repository is public, and a self-hosted runner would hold SSH access to the GPU hosts.
+    ```bash
+    .venv/bin/python -m tools.measurement.router_benchmark.cli compare \
+      --base-src <main>/src --branch-src src --cpus <cpus> --rates <rates> \
+      --min-ratio <threshold> --out runs/router-benchmark/<commit>-<n>
+    ```
 
-`make fleet-qualify` stops the fleet when its checks end. To check the behavior under test in the **Narwhal Orchestrator** dashboard, deploy the fleet as in [Deploying to SSH hosts](docs/deploy/ssh.md), which starts the monitoring stack, and open Grafana with `narwhal deploy tunnel`. Keep screenshots of those panels with the private records.
+3. Check the exit status. The command exits with 3 when the ratio is missing or below the threshold.
+
+Keep the output directory with the private records.
+
+#### Qualify a GPU fleet
+
+`make fleet-qualify` deploys a fleet on SSH hosts, measures it, checks it and stops it. Eight engines take about 25 to 45 minutes. Run it on the management workstation. CI does not run this tier, because a runner of a public repository would need SSH access to the GPU hosts.
+
+Prerequisites:
+
+- A fleet file for each engine backend. Leave `spec.ssh.monitoring.prometheusListenAddress` and `spec.ssh.monitoring.grafanaBindAddress` unset.
+- A [capacity trial file](docs/reference/files/capacity-trial.md).
+- Hosts on which no other fleet uses the same ports.
+
+1. Run the qualification. Replace `<fleet>` and `<trial>` with the paths of the two files.
+
+    ```bash
+    make fleet-qualify FLEET=<fleet> TRIAL=<trial>
+    ```
+
+    To compare the latency with an earlier run, add the `result.json` of that run. It must have passed with the same backend, number of engines, GPUs, model and trial file.
+
+    ```bash
+    make fleet-qualify FLEET=<fleet> TRIAL=<trial> QUALIFY_ARGS="--baseline <result.json>"
+    ```
+
+2. Wait for the line that gives the result. The backend qualifies when `passed` is `true`.
+
+    ```text
+    {"passed": true, "result": "runs/qualification/<run>/result.json"}
+    ```
+
+3. If `passed` is `false`, open the file in `result` and find the check that failed:
+
+    | Check | Passes when |
+    | --- | --- |
+    | `status` | Every stage passed, every live check holds and every container is in the run record. |
+    | `fleet` | Every engine is active and accepts requests. Every router answers and one is ready. |
+    | `monitoring` | Prometheus scrapes every engine, sidecar, router and witness. Every rule evaluates, and no alert except `NarwhalWatchdog` fired since the trial started. Every query of the **Narwhal Orchestrator** dashboard returns data, except those in `MAY_BE_EMPTY` and, without a witness, the **Lease witness** panel. |
+    | `trial` | The capacity trial met the thresholds of the trial file. |
+    | `baseline` | The median TTFT and TPOT at each rate are at most 1.1 times those of the earlier run. `--max-ratio` changes the factor. |
+
+The directory of `result.json` also has the run directory and the output of each command. Keep it with the private records.
+
+The command stops the fleet after a failure or an interrupt too. To check a behavior in Grafana, deploy the fleet as in [Deploying to SSH hosts](docs/deploy/ssh.md) and open the **Narwhal Orchestrator** dashboard with `narwhal deploy tunnel`. Keep screenshots with the private records.
 
 ### Documentation preview
 
@@ -748,7 +789,7 @@ Before merge:
 
 - Bring the branch up to date with its PR target and run `make check`.
 - For a milestone PR, update the integration branch from `main`, repeat the required checks and run every [Qualification](#qualification) tier.
-- For documentation changes, follow the [Documentation style guide](docs/contribute/style-guide.md) and run the strict build in [Documentation preview](#documentation-preview).
+- For documentation changes, run the [checks in the Documentation style guide](docs/contribute/style-guide.md#checks).
 
 A maintainer squash-merges the PR with its title. The `main` ruleset requires a PR and the PR title check, and blocks force pushes.
 
@@ -798,7 +839,7 @@ Before the `publish` job creates the GitHub release, the same workflow publishes
 
 The jobs use no secret. Each job declares its own permissions, limited to what its steps use, and no checkout keeps the token. `release-pr-ci` is the only job that can start a workflow: it dispatches `ci.yml` and `pr-title.yml` on the release PR, since a PR created with `GITHUB_TOKEN` triggers no workflows. GHCR makes a new package private. On the first publish, while `pypi` waits for approval, set `narwhal`, `narwhal-host` and `charts/narwhal` to public in the package settings. Connect each to this repository if GHCR has not.
 
-Every Monday, `.github/workflows/digests.yml` runs `tools/maintenance/refresh_digests.py`. The script updates each image that a tracked file pins by tag and digest to the tag's current digest, in every file that contains the old digest, and keeps the tag. When a digest moved, the workflow force-pushes the change to `automation/image-digests`, opens or updates its pull request to `main`, and runs CI on it, with the `chart-e2e` workflow when `tools/maintenance/chart_e2e.py` changed. An image pinned by digest alone has no tag to follow: it is updated only when its digest equals the old digest of a tag pin, as `HAPROXY_IMAGE` in `tools/maintenance/chart_e2e.py` equals that of `haproxy:3.4-alpine`. Dependabot proposes the action pins and the Python pins weekly, except `pymdown-extensions`, which has one pin per Python version range: update both manually and regenerate their hashes with `python tools/maintenance/hash_constraints.py`.
+Every Monday, `.github/workflows/digests.yml` runs `tools/maintenance/refresh_digests.py`. The script updates each image that a tracked file pins by tag and digest to the tag's current digest, in every file that contains the old digest, and keeps the tag. When a digest moved, the workflow force-pushes the change to `automation/image-digests`, opens or updates its pull request to `main` and runs CI on it. If `tools/maintenance/chart_e2e.py` changed, the workflow also runs `chart-e2e`. An image pinned by digest alone has no tag to follow: it is updated only when its digest equals the old digest of a tag pin, as `HAPROXY_IMAGE` in `tools/maintenance/chart_e2e.py` equals that of `haproxy:3.4-alpine`. Dependabot proposes the action pins and the Python pins weekly, except `pymdown-extensions`, which has one pin per Python version range: update both manually and regenerate their hashes with `python tools/maintenance/hash_constraints.py`.
 
 `.github/workflows/scorecard.yml` runs [OpenSSF Scorecard](https://github.com/ossf/scorecard) on each push to `main`, on each change to a branch protection rule and every Monday. It publishes the score that the README badge shows and uploads the findings to code scanning. api.scorecard.dev accepts the score only from a workflow that meets the [action's workflow restrictions](https://github.com/ossf/scorecard-action#workflow-restrictions), which `tests/tools/test_workflows.py` checks, so give that workflow no other step, job or permission.
 
@@ -825,7 +866,7 @@ To check the images on another host, run `python3 tools/maintenance/release_dry_
 
 ## Documentation publishing
 
-Edit the Markdown under `docs/` through a pull request, following the [Documentation style guide](docs/contribute/style-guide.md). Add each public page to `nav` in `mkdocs.yml`. When you move or remove a page, add its old path and the page that replaces it to `redirect_maps` in `mkdocs.yml`, so that its URL keeps working.
+Change the documentation through a pull request. To add, edit, move or remove a page, follow the [Documentation style guide](docs/contribute/style-guide.md).
 
 Some chart files and layouts come from source files. After you change a source, run `make generate`, which regenerates all of them:
 
@@ -833,27 +874,3 @@ Some chart files and layouts come from source files. After you change a source, 
 - The reference layouts in `deploy/layouts` are the fleet that `narwhal deploy init` writes for the faked hosts of the SSH quick start. For the Kubernetes quick start, they contain the inputs the controller cannot default, with example values. `tools/maintenance/reference_layouts.py` defines and writes them.
 
 The unit suite fails while a page, chart or layout differs from its source.
-
-### Page types and writing rules
-
-Each hand-written page under `docs/` declares its type with a `type:` key in its front matter. `make docs-lint` fails when a page has no type or more words than its type allows. It counts the words outside the front matter and fenced code.
-
-| Type | Pages | Word limit |
-| --- | --- | --- |
-| `guide` | `index.md`, `get-started/`, `deploy/`, `measure/`, `observe/`, `operate/` and `contribute/` | 2,100 |
-| `concept` | `concepts/` | 3,000 |
-| `troubleshooting` | `troubleshooting/` | 2,800 |
-| `reference` | The pages under `reference/` that no tool generates | 2,400 |
-
-A page that `make generate` writes has a `# Generated by` comment in its front matter and no type. The check validates the declared type and its limit, not whether the type matches the page's directory. It reads the pages that Git tracks, so stage a new page with `git add` first.
-
-Split a page that outgrows its limit rather than raise the limit. Do not drop a condition or compress a sentence to fit.
-
-Write for engineers who know the codebase: direct, precise and concise, in American English and the present tense. Name the component that performs an operation, state the conditions that change the result, and use the established term for a thing every time. Each statement belongs on the page that owns its subject. Other pages link to it. `make docs-lint` also fails on:
-
-- A sentence of 12 or more words that two hand-written pages share, outside fenced code, headings and `warning` or `danger` admonitions. A sentence that only points to another page, such as "For the fields, see Run record and deployment status.", may repeat. State a warning that a procedure needs for safety in an admonition on each page that needs it. Do not reword a sentence with synonyms to avoid a match. Link to the page that owns the statement.
-- Historical wording: "previously", "formerly", "no longer", "used to" in its past-habit sense, and issue or pull request numbers. Describe the current behavior instead: "the process has exited", "the record is not current". On a compatibility or upgrade page, name the release: "a primary of an earlier release".
-- Filler: "it is important to note", "this ensures that", "in order to" and "as part of this effort".
-- Generic headings: "Outcome", "What changes", "Outstanding work" and "Key takeaways".
-
-The wording rules also apply to generated pages. Fix a violation there in the generator's source. A page that passes the check can still be inaccurate or unclear, and review decides that.

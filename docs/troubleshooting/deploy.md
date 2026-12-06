@@ -131,6 +131,8 @@ The stage fails with `<host> cannot read the lease at <witness URL>: <error>; le
 
 ## `router-start` finds no router in control
 
+If the error names a router that did not start, see [`router-start` does not start the primary router](#router-start-does-not-start-the-primary-router).
+
 The stage fails with `no router of the pair controlled the fleet within <seconds>s; read each router's /ready reason`.
 
 1. Request `/ready` on each router and read `reason`.
@@ -138,6 +140,24 @@ The stage fails with `no router of the pair controlled the fleet within <seconds
 3. Run `narwhal deploy run` again.
 
 `router-start` also fails when the router adds more latency than the fleet allows. The message ends with `; the terms are in overhead.json`, and that file is in the `Evidence` directory.
+
+## `router-start` does not start the primary router
+
+In a pair, `router-start` can stop the standby router before it starts the primary. It does so when the standby serves an earlier fleet file or other engines. If the primary then fails to start, the stage tries to start the standby again. The output shows whether a router can still serve:
+
+| Output contains | Action |
+| --- | --- |
+| `started <standby>'s halted router again` | The standby serves after its takeover checks pass. Confirm it with `narwhal fleet status`. |
+| `started <standby>'s halted router anyway` | The stage could not check the primary host. Restore access to that host, and confirm with `narwhal fleet status` that the standby serves. |
+| `a router still runs on <primary>` | The standby stays stopped. If `narwhal fleet status` shows no router that is ready, run the `docker start` command from the message on the standby host. |
+| `did not start again` | Run the `docker start` command from the message on the standby host. |
+| `was not started again` | Run `docker ps -a` on the standby host to see whether its router runs. |
+
+When a router serves, repair the primary:
+
+1. Read the file in the `Log` row for the error of the primary router.
+2. Repair the cause. For an error from `narwhal-serve`, see [Router startup failures](routers.md#router-startup-failures).
+3. Run `narwhal deploy run` again.
 
 ## `load-balancer` does not start
 
