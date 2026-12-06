@@ -161,11 +161,24 @@ Run `make chart-e2e` manually after a change to any of these:
 - the router or HAProxy objects
 - the router lease
 
-`make chart-e2e` needs Docker and about 3 GB of memory, so CI does not run it.
+`make chart-e2e` needs Docker and about 3 GB of memory. The `chart-e2e` workflow runs it every night on `main`, and on a pull request that changes the workflow or `tools/maintenance/chart_e2e.py`. Before a milestone PR, start it on the integration branch:
+
+```bash
+gh workflow run chart-e2e.yml --ref milestone/<number>-<slug>
+```
 
 `make local-e2e` runs `narwhal deploy --target local` on CPUs: `init` with the default llama.cpp template, `plan`, `run` and `status`, one request through the router, and `down --delete`. It downloads the llama.cpp build and a small model, and fails when a command fails, a live check does not hold or the request returns no token. CI runs it on a pull request that changes `src/narwhal/` outside `gateway/` and the SGLang and TensorRT-LLM backends, `pyproject.toml`, `constraints-dev.txt`, the `Makefile`, `.github/workflows/ci.yml`, `tools/maintenance/install_pinned.py` or the check itself.
 
 To measure the router's per-request bookkeeping cost, run `python tools/measurement/bookkeeping_bench.py`. It prints one JSON line per measurement with the median microseconds per call. `--calls` sets the calls per round (default 20000) and `--rounds` the rounds (default 7).
+
+To check the router's relay efficiency before a milestone PR, compare `src/` of `main` and of the integration branch on one quiet host:
+
+```bash
+python -m tools.measurement.router_benchmark.cli compare --base-src <main>/src --branch-src src \
+  --cpus <list> --rates <rates> --min-ratio <threshold> --out runs/router-benchmark/<commit>
+```
+
+The command exits 3 when the branch's median relayed frames per router CPU-second, divided by those of `main`, is below `--min-ratio` or missing. The threshold depends on the host and the options. To set it, compare one commit with itself five times and subtract the spread of the five ratios, the highest less the lowest, from the lowest. Keep each comparison under `runs/router-benchmark/`, named by the branch commit, with the private records.
 
 To count client errors through `deploy/ha/haproxy.cfg` across router takeovers, pull the HAProxy image that `DEFAULT_IMAGE` in `tools/measurement/takeover_check.py` pins by digest, and run `python tools/measurement/takeover_check.py --out runs/takeover/<name>`. The check starts two simulated engines, a router pair and HAProxy in Docker, offers 2 requests per second of open-loop load, stops the active router with SIGTERM twice, and restarts it as a standby as soon as it exits.
 
