@@ -70,6 +70,9 @@ COMPARED = ("ttft_s", "tpot_s")
 MAX_RATIO = 1.10
 TUNNEL_SECONDS = 60
 STOP_SECONDS = 600
+# The routers export the deployment's timestamps only once run ends. A scrape and Grafana's
+# rounding of a window's end then take up to 20 seconds to show them.
+SETTLE_SECONDS = 60
 SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
 
 Fetch = Callable[[str, Any], Any]
@@ -100,6 +103,21 @@ def handle(handler: Callable[[int, object], None]) -> None:
             signal.signal(signum, handler)
 
 
+@contextmanager
+def deferred() -> Iterator[None]:
+    """Hold signals until the block ends, then deliver the first one."""
+    pending: list[int] = []
+    previous = {signum: signal.getsignal(signum) for signum in SIGNALS}
+    handle(lambda signum, frame: pending.append(signum))
+    try:
+        yield
+    finally:
+        for signum, handler in previous.items():
+            signal.signal(signum, handler)
+    if pending:
+        signal.raise_signal(pending[0])
+
+
 class Narwhal:
     """Runs narwhal commands of this interpreter's environment on one fleet file and run."""
 
@@ -126,11 +144,14 @@ class Narwhal:
         """Run a command with JSON output, and return its exit status and result document."""
         output, log = self.logs / f"{name}.json", self.logs / f"{name}.log"
         with output.open("w") as stdout, log.open("w") as stderr:
-            process = self.start([*arguments, "--format", "json"], stdout, stderr)
+            process = None
             try:
+                with deferred():
+                    process = self.start([*arguments, "--format", "json"], stdout, stderr)
                 code = process.wait()
             except BaseException:
-                stop(process)
+                if process is not None:
+                    stop(process)
                 raise
         try:
             document = json.loads(output.read_text())
@@ -147,13 +168,16 @@ class Narwhal:
             *("--forward", f"{grafana}:{GRAFANA_PORT}"),
         ]
         with (self.logs / "tunnel.log").open("w") as log:
-            process = self.start(["deploy", "tunnel", *forwards], log, log)
+            process = None
             try:
+                with deferred():
+                    process = self.start(["deploy", "tunnel", *forwards], log, log)
                 for port in (prometheus, grafana):
                     await_port(port, process)
                 yield f"http://127.0.0.1:{prometheus}", f"http://127.0.0.1:{grafana}"
             finally:
-                stop(process)
+                if process is not None:
+                    stop(process)
 
 
 def stop(process: subprocess.Popen[str]) -> None:
@@ -514,10 +538,14 @@ class Qualification:
         record = read_json(self.narwhal.run / "run.json")
         since = float(record["stages"]["trial"]["started_at"])
         with self.narwhal.tunnel() as (prometheus, grafana):
-            return [
-                *prometheus_problems(prometheus, states, since, self.get),
-                *grafana_problems(grafana, since, "witness_identity" in states, self.get),
-            ]
+            problems = prometheus_problems(prometheus, states, since, self.get)
+            witness = "witness_identity" in states
+            deadline = time.monotonic() + SETTLE_SECONDS
+            while found := grafana_problems(grafana, since, witness, self.get):
+                if time.monotonic() >= deadline:
+                    break
+                time.sleep(5)
+            return problems + found
 
     def measured(self) -> list[str]:
         """Record the trial's latencies and what they were measured on."""

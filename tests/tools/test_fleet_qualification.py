@@ -148,8 +148,9 @@ class Fleet:
 
 
 @pytest.fixture
-def fleet(tmp_path: Path) -> Fleet:
+def fleet(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Fleet:
     """Fake of a healthy fleet that is not deployed yet."""
+    monkeypatch.setattr(qualify, "SETTLE_SECONDS", 0)
     return Fleet(tmp_path / "run")
 
 
@@ -261,6 +262,17 @@ def test_a_monitoring_problem_fails_the_qualification(fleet, change, problem):
 
     assert not found.run()
     assert problems(found) == {"monitoring": [problem]}
+
+
+def test_a_panel_gets_time_to_show_its_data(fleet, monkeypatch):
+    late = {"title": "Deployment age", "targets": [{"expr": "empty"}]}
+    fleet.panels.append(late)
+    monkeypatch.setattr(qualify, "SETTLE_SECONDS", 60)
+    monkeypatch.setattr(
+        qualify.time, "sleep", lambda seconds: late.update(targets=[{"expr": "age"}])
+    )
+
+    assert qualification(fleet).run()
 
 
 def test_a_panel_query_gets_every_value_of_a_dashboard_variable(fleet):
@@ -453,3 +465,23 @@ def test_an_interrupted_command_finishes_its_cleanup(tmp_path, monkeypatch):
         narwhal("run", ["deploy", "run"])
 
     assert json.loads((tmp_path / "run.json").read_text()) == {"cleaned": True}
+
+
+@pytest.mark.usefixtures("handlers")
+def test_a_signal_while_a_command_starts_still_stops_the_command(tmp_path, monkeypatch):
+    started = []
+    start = qualify.Narwhal.start
+
+    def interrupted(self, *arguments):
+        signal.raise_signal(signal.SIGINT)
+        started.append(start(self, *arguments))
+        return started[0]
+
+    monkeypatch.setattr(qualify, "COMMAND", [sys.executable, "-c", "import time; time.sleep(4)"])
+    monkeypatch.setattr(qualify.Narwhal, "start", interrupted)
+    qualify.handle(qualify.interrupt)
+
+    with pytest.raises(KeyboardInterrupt):
+        qualify.Narwhal(tmp_path / "fleet.yaml", tmp_path)("run", ["deploy", "run"])
+
+    assert started[0].returncode == -signal.SIGTERM
