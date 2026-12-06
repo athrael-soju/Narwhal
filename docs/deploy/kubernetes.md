@@ -151,7 +151,7 @@ To rotate a value, specify a new Secret. The pods read each value from a file of
 
 Skip this step to keep the defaults.
 
-The controller runs two routers, `router-0` and `router-1`, and HAProxy in front of them. Clients connect to the `haproxy` Service on port 8000 using HTTP/1.1 or HTTP/1.0. HTTP/2 connections get `HTTP/1.1 405 Method Not Allowed`.
+The controller runs two routers, `router-0` and `router-1`, and HAProxy in front of them. Point clients at the `haproxy` Service on port 8000 and use HTTP/1.1 or HTTP/1.0. HAProxy rejects HTTP/2 with `HTTP/1.1 405 Method Not Allowed`.
 
 | Field | Default | Effect |
 | --- | --- | --- |

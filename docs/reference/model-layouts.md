@@ -5,7 +5,7 @@ type: reference
 
 # Model layouts
 
-`narwhal deploy plan` and `narwhal deploy run` use a model's `config.json` to estimate how much KV a prompt needs and how long its prefill takes. [First-token budget estimate](../concepts/profiles.md#first-token-budget-estimate) explains the formula and the verdicts.
+Check whether `narwhal deploy plan` can read your model's `config.json`, and how it counts each layer. For the formula and the verdicts, see [First-token budget estimate](../concepts/profiles.md#first-token-budget-estimate).
 
 ## Layout fields
 
@@ -30,7 +30,7 @@ Each entry in a per-layer list describes one layer:
 | Linear attention or Mamba | `linear_attention`, `mamba` | `M` |
 | No KV | `mlp`, `moe` | `-`, `E` |
 
-The KV column shows what each layer stores for a prompt. The last column shows how many tokens each prompt token attends to during prefill:
+Each kind stores different KV and attends to a different number of tokens during prefill:
 
 | Kind | KV | Tokens attended to |
 | --- | --- | --- |
@@ -71,7 +71,7 @@ If the config has no layout fields, any of these also makes it unreadable:
 
 In these cases, the estimate treats every layer as full attention and includes any `index_head_dim` keys. If the config has both regular and `swa_` values for the KV heads, it uses the larger number of heads and the larger head size.
 
-The result is normally an upper bound. It might be too low for a model with recurrent layers, because it does not include their state. The command warns you about this if it finds any of the following:
+The result is an upper bound unless the model has recurrent layers, whose state it leaves out. The command prints a note if the config has any of these:
 
 - A field name that starts with `mamba`, `mb_per_layer`, `ssm_`, `linear_`, `lru` or `conv`.
 - `full_attention_interval`.

@@ -246,27 +246,4 @@ It verifies the manifests against the Kubernetes API schemas of the `yannh/kuber
 
 `python -m tools.maintenance.chart_live --kubeconfig <file> --namespace <ns> --release <name>` checks an installed release against an API server: the controller's grants, the objects it builds, the pods the admission policy must refuse and its model volume rules. With `--lifecycle <chart> <values> --upgrade-set <key>=<value>`, it also uninstalls, installs, upgrades, uninstalls and installs the release again with the admission policy in place.
 
-`make chart-e2e` installs the pinned kind and kubectl as well and runs the chart and the fleet controller on a kind cluster with a control plane and two worker nodes, which advertise fake GPU and RDMA resources. It builds the Narwhal image from the repository's `Dockerfile` and downloads the default `narwhal dev` template's model into `local/cache/chart-e2e/`. Without real GPUs the controller cannot pass `discover`, so the test checks the stages it reaches:
-
-- the fleet becomes Ready up to `access`
-- neither the fleet nor the chart drifts
-- an edit reruns only the stages its input affects
-- a restarted controller adopts the running discovery Jobs without duplicating them
-- `spec.stopped` deletes the workloads and keeps the volumes
-- the admission policy refuses a namespace editor's forged engine pod
-- deleting the fleet leaves its objects to garbage collection
-
-It also checks that the API server stores the Prometheus Operator objects.
-
-Next, the test starts two llama.cpp engines, a router pair and HAProxy. The routers must run on different nodes, work without a ReadWriteMany volume and return 401 when a `POST /narwhal/engines` request has no control token.
-
-To test router failover, it deletes the primary router's pod while clients are sending requests. The standby must take over without a single failed request, and no request can wait more than 10 seconds.
-
-To test node failure, it pauses one worker node and leaves the controller's node running. The test passes if:
-
-- Kubernetes removes the paused node's HAProxy pod from the `haproxy` Service.
-- Every request succeeds once kube-proxy on the other node has stopped routing to that pod.
-- A replacement HAProxy pod starts on the other node.
-- The fleet's `EngineNodesReady` condition names the paused node.
-
-The test needs Docker and about 3 GB of free memory.
+Run `make chart-e2e` after you change the fleet controller, the routers or HAProxy. It tests router failover and node loss on a local kind cluster. You need Docker and about 3 GB of free memory.

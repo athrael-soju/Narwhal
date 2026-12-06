@@ -182,13 +182,13 @@ The check writes `report.json`, the per-request rows and the HAProxy log to the 
 
 ### Qualification
 
-There are five tiers of tests. CI runs the first two on pull requests. Run the other three yourself before you merge a milestone PR. Every command exits with a nonzero status if its tier fails.
+CI runs the first two tiers on pull requests. Run the other three before you merge a milestone PR.
 
 | Tier | Command | Passes when |
 | --- | --- | --- |
 | Unit and contracts | `make check` | All checks and tests pass, and coverage stays above the minimum |
 | [Local fleet](#qualify-a-local-fleet) | `make local-e2e` | A local fleet deploys, answers a request and stops |
-| Kubernetes | `make chart-e2e`, as in [Chart checks](#chart-checks) | All the [kind checks](deploy/helm/narwhal/README.md#checking-the-chart) that run pass |
+| Kubernetes | `make chart-e2e`, as in [Chart checks](#chart-checks) | The chart runs on kind and survives router and node failures |
 | [Router performance](#compare-router-performance) | `tools.measurement.router_benchmark.cli compare` | The branch's router is about as efficient as the one on `main` |
 | [GPU fleet](#qualify-a-gpu-fleet) | `make fleet-qualify`, once for each engine backend | The fleet deploys, passes all its checks and stops |
 
@@ -205,7 +205,7 @@ CI runs it on pull requests that change any of these:
 
 #### Compare router performance
 
-This test compares how many frames the two routers relay per CPU-second. Run it on an idle host, because other work skews the result.
+Run the comparison on an idle host. Other work skews the result.
 
 1. Work out the threshold for your host. Compare a commit with itself five times, without `--min-ratio`. Take the lowest ratio and subtract the gap between the highest and lowest. For example, if the ratios range from 0.98 to 1.01, the threshold is 0.98 - 0.03 = 0.95. Repeat this step if you change the host or the options.
 
@@ -223,7 +223,7 @@ Keep the results with your private records.
 
 #### Qualify a GPU fleet
 
-`make fleet-qualify` deploys a fleet on SSH hosts, runs a capacity trial, checks the results and stops the fleet. With eight engines, this takes about 25 to 45 minutes. Run it from the management workstation. It does not run in CI because the repository is public, and the runner would need SSH access to the GPU hosts.
+`make fleet-qualify` deploys a fleet on SSH hosts, runs a capacity trial, checks the results and stops the fleet. Run it from the management workstation and allow 25 to 45 minutes for eight engines. Do not run it in CI. The repository is public, and the runner would need SSH access to the GPU hosts.
 
 Prerequisites:
 
@@ -237,7 +237,7 @@ Prerequisites:
     make fleet-qualify FLEET=<fleet> TRIAL=<trial>
     ```
 
-    To compare latency with an earlier run, pass that run's `result.json`. The earlier run must have passed, and must have used the same backend, number of engines, GPUs, model and trial file.
+    To compare latency with an earlier run, pass its `result.json`. Use a run that passed with the same backend, number of engines, GPUs, model and trial file.
 
     ```bash
     make fleet-qualify FLEET=<fleet> TRIAL=<trial> QUALIFY_ARGS="--baseline <result.json>"
@@ -255,13 +255,13 @@ Prerequisites:
     | --- | --- |
     | `status` | All stages passed, all live checks hold and the run record lists every container. |
     | `fleet` | All engines are active and accepting requests. All routers respond, and one is ready. |
-    | `monitoring` | Prometheus can scrape every engine, sidecar, router and witness, and all its rules evaluate. No alert other than `NarwhalWatchdog` has fired since the trial started. Every **Narwhal Orchestrator** dashboard query returns data, apart from those listed in `MAY_BE_EMPTY`. Without a witness, the **Lease witness** panel can also be empty. |
+    | `monitoring` | Prometheus scrapes every target, its rules evaluate and no alert other than `NarwhalWatchdog` has fired since the trial started. The **Narwhal Orchestrator** dashboard has data. |
     | `trial` | The capacity trial met the thresholds in the trial file. |
     | `baseline` | At each rate, the median TTFT and TPOT are no more than 1.1 times those in the earlier run. Use `--max-ratio` to change the limit. |
 
-The run directory and command output are saved next to `result.json`. Keep them all with your private records.
+Keep the directory that contains `result.json` with your private records.
 
-The fleet stops even if a check fails or you interrupt the command. If you want to look at something in Grafana, deploy the fleet yourself as described in [Deploying to SSH hosts](docs/deploy/ssh.md), then use `narwhal deploy tunnel` to open the **Narwhal Orchestrator** dashboard. Keep any screenshots with your private records.
+The command always stops the fleet. To check the dashboard yourself, deploy the fleet as in [Deploying to SSH hosts](docs/deploy/ssh.md) and open Grafana with `narwhal deploy tunnel`. Keep the screenshots with your private records.
 
 ### Documentation preview
 

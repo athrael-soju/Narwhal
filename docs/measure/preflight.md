@@ -59,7 +59,7 @@ By default, `consume` probes every directed pair of engines that their role pins
 - **`--repeats N`**: Probes each pair `N` times.
 - **`--no-kv`**: Skips `hca`, `produce` and `consume`.
 
-An engine's first handoff after a restart or a switch to the decode role can be slower than the calibrated deadline allows. To keep that from failing the gate, `consume` sends each consumer a warm-up handoff before probing it and prints the result on a `warm` line. The warm-up has no first-token deadline, and the gate ignores its result.
+Expect a `warm` line before the first probe of each consumer. It shows a warm-up handoff, which can be slow after a restart or a role switch. The warm-up does not affect the gate.
 
 For engines that share a host and whose sidecars publish HCA port counters, `consume` also checks that each handoff sent bytes through the HCA of the producer. A ring can leave such a pair without a probe. The command then reports the untested shared-host transfer path as skipped.
 
@@ -105,7 +105,7 @@ narwhal-check --fleet fleet.json --calibrate-first-token \
 
 A group is one directed pair at one input length. The command sends `--samples` handoffs for each group, 10 by default. It runs the first handoff of each group alone, then runs the others in rounds in which several pairs transfer at the same time.
 
-More groups or more samples make the calibration take longer. Eight engines have 8 × 7 = 56 directed pairs, so three input lengths make 168 groups. SGLang takes longer still, because its engines switch roles between rounds.
+Allow more time for more engines, input lengths or samples. Eight engines have 56 directed pairs, so three input lengths make 168 groups. SGLang needs extra time to switch engine roles between rounds.
 
 For each group, the candidate deadline is the larger of the slowest sample and 1.2 times the 99th percentile, plus 0.5 s. The candidate of the file, `candidate_deadline_s`, is the largest group candidate. The command prints one line for each group with its completed and failed samples, then `candidate deadline: above <seconds>s`.
 

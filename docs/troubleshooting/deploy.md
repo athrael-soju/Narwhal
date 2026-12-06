@@ -143,7 +143,7 @@ The stage fails with `no router of the pair controlled the fleet within <seconds
 
 ## `router-start` does not start the primary router
 
-If the standby is running with an old fleet file or different engines, `router-start` stops it before starting the primary. If the primary then fails to start, the stage tries to bring the standby back. Check the output to see whether it worked:
+If the primary router fails to start, `router-start` tries to bring back the standby that it stopped. Find the message in the output:
 
 | Output contains | Action |
 | --- | --- |

@@ -120,7 +120,7 @@ narwhal deploy init \
 
 `init` assigns the routers port 8000 and HAProxy port 8080, and the witness listens on port 8470. HAProxy forwards the completion routes, `/v1/models`, `/health`, `/ready` and `/narwhal/targets` to a router that passes its health checks, and returns HTTP 404 for every other request. `/narwhal/targets` needs the control token, which the monitoring stack's Prometheus sends.
 
-Clients must use HTTP/1.1 or HTTP/1.0. HAProxy rejects HTTP/2 connections with `HTTP/1.1 405 Method Not Allowed`.
+Configure clients to use HTTP/1.1 or HTTP/1.0. An HTTP/2 connection fails with `HTTP/1.1 405 Method Not Allowed`.
 
 A comment above `spec.ssh.standby` lists the host losses the fleet keeps serving through. To move a role, set the `host` of its section to another name from `spec.ssh.hosts`. `plan` prints the same survival note for the layout as edited. For how the pair elects its primary, see [Router lease and failover](../concepts/router-failover.md).
 
@@ -141,7 +141,7 @@ spec:
 
 HAProxy binds the host and port of `tls.url` with the certificate and accepts TLS 1.2 and later. The listener forwards the same routes as the HTTP one, except `/narwhal/targets`, for which it returns HTTP 404.
 
-HTTP/2 does not work over TLS either. Clients that support both versions fall back to HTTP/1.1. HTTP/2-only clients, such as gRPC, get the 405 response or close the connection.
+HTTP/2-only clients, such as gRPC, cannot use the TLS listener either.
 
 HAProxy reads the certificate when its container starts: after a renewal, restart the load balancer container, `narwhal-<run id>-load-balancer`, with `docker restart`. The `load-balancer` stage requests `/ready` at `tls.url` and verifies the certificate against the host name in the URL, so the certificate must name that host.
 

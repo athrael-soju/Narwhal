@@ -59,7 +59,7 @@ To restart a router on an SSH host:
 
     !!! warning
 
-        If the fleet has only one router, it cannot serve requests until you start the router again.
+        A fleet with one router cannot serve requests until you start it again.
 
     ```bash
     docker stop narwhal-<run id>-router
@@ -71,7 +71,7 @@ To restart a router on an SSH host:
 
     !!! warning
 
-        If you have upgraded the `narwhal-inference` package, `narwhal deploy run` might restart every router, even if `spec.release` has not changed. A single router cannot serve requests while it restarts. In a pair, the standby takes over during the restart.
+        After you upgrade the `narwhal-inference` package, `narwhal deploy run` can restart every router. A single router cannot serve requests while it restarts.
 
     ```bash
     narwhal deploy run

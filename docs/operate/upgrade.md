@@ -39,7 +39,7 @@ For the fields, see [NarwhalFleet](../reference/configuration/narwhalfleet.md).
 
 ### Preview deployment changes
 
-`narwhal deploy plan` shows which stages will run again and why. A new release reruns `images` and the stages after it, but usually keeps the `profile` and `calibrate` results. [Facts](../concepts/deployment-stages.md#facts) lists the changes that rerun those two.
+Check which stages will run again. A new release usually keeps the `profile` and `calibrate` results. See [Facts](../concepts/deployment-stages.md#facts) for the changes that rerun them.
 
 ```bash
 narwhal deploy plan
@@ -49,7 +49,7 @@ narwhal deploy plan
 
 !!! warning
 
-    If you have upgraded the `narwhal-inference` package, `narwhal deploy run` might restart every router, even if `spec.release` has not changed. A single router cannot serve requests while it restarts. In a pair, the standby takes over during the restart.
+    After you upgrade the `narwhal-inference` package, `narwhal deploy run` can restart every router. A single router cannot serve requests while it restarts.
 
 ```bash
 narwhal deploy run
