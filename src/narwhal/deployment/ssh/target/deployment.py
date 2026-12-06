@@ -28,7 +28,7 @@ from ...pipeline.deploy_graph import (
 )
 from ...pipeline.run_record import PASSED, key
 from ...pipeline.runner.context import StageContext
-from ...pipeline.runner.contract import Input, Unobserved, check_directory
+from ...pipeline.runner.contract import Input, Unobserved, check_directory, check_source
 from ...pipeline.runner.runner import Runner
 from ...provision import discovery, images
 from ...provision.reuse import Read, host_fingerprint
@@ -142,11 +142,11 @@ def pulled_engine_images(
     return found
 
 
-def earlier_runs(directory: Path, env: Mapping[str, str]) -> list[str]:
-    """Notes on sibling run directories that hold a run on the same engine hosts."""
+def _sibling_runs(directory: Path, env: Mapping[str, str]) -> list[tuple[Path, dict[str, Any]]]:
+    """Sibling run directories, with their records, that hold a run on the same engine hosts."""
     from ...pipeline import run_record
 
-    if (directory / run_record.RECORD).exists() or not directory.parent.is_dir():
+    if not directory.parent.is_dir():
         return []
     try:
         digest = Input.value(
@@ -154,7 +154,7 @@ def earlier_runs(directory: Path, env: Mapping[str, str]) -> list[str]:
         ).digest
     except (KeyError, ValueError):
         return []
-    notes = []
+    found = []
     for other in sorted(directory.parent.iterdir()):
         try:
             check_directory(other)
@@ -164,10 +164,35 @@ def earlier_runs(directory: Path, env: Mapping[str, str]) -> list[str]:
             continue
         if secret is None or record is None or record["target"] != "ssh" or other == directory:
             continue
-        if record["inputs"].get("destinations", {}).get("digest") != run_record.keyed(
+        if record["inputs"].get("destinations", {}).get("digest") == run_record.keyed(
             secret, digest
         ):
+            found.append((other, record))
+    return found
+
+
+def newest_earlier_run(directory: Path, env: Mapping[str, str]) -> Path | None:
+    """Sibling run directory on the same engine hosts whose record changed last, if any."""
+    from ...pipeline import run_record
+
+    usable = []
+    for other, _ in _sibling_runs(directory, env):
+        try:
+            check_source(other, directory)
+            usable.append(((other / run_record.RECORD).stat().st_mtime, other))
+        except (OSError, ValueError):
             continue
+    return max(usable)[1] if usable else None
+
+
+def earlier_runs(directory: Path, env: Mapping[str, str]) -> list[str]:
+    """Notes on sibling run directories that hold a run on the same engine hosts."""
+    from ...pipeline import run_record
+
+    if (directory / run_record.RECORD).exists():
+        return []
+    notes = []
+    for other, record in _sibling_runs(directory, env):
         notes.append(
             f"{other} holds run {record['run_id']} on these engine hosts. {directory} holds no "
             "run yet, as after a change of spec.ssh.monitoring.fleetName. The containers of that "

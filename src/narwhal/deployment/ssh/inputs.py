@@ -23,6 +23,8 @@ from ...observability.stack.start.services import (
     grafana_bind_host,
     parse_prometheus_listener,
 )
+from ...profiling import calibration
+from ...profiling import store as profile_store
 from ...runtime.control_token import (
     BASE64URL_CHARACTERS,
     GENERATE,
@@ -475,6 +477,8 @@ def inputs(env: Mapping[str, str], trial: capacity.Snapshot | None = None) -> di
         "deadline_margin": Input.value(_values(env, (MARGIN,)), source),
         "profiling": Input.value(_values(env, (*PROFILE, router_settings.PROFILE_ENV)), source),
         "calibration": Input.value(_values(env, CALIBRATION), source),
+        "profile_method": Input.value(profile_store.METHOD_VERSION, "narwhal-profile"),
+        "calibration_method": Input.value(calibration.METHOD_VERSION, "narwhal-check"),
         "fabric_workload": Input.value(
             _values(env, [name for _, name, _ in fabric_budget.WORKLOAD]), source
         ),

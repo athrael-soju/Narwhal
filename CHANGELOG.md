@@ -7,6 +7,13 @@ All notable changes to Narwhal are documented in this file. Releases after 0.52.
 ### Changed
 
 - `calibrate` takes 10 samples per group by default instead of 100, and a complete calibration needs at least 10. `spec.calibration.samples`, `NARWHAL_CALIBRATION_SAMPLES` and `narwhal-check --samples` accept 10 to 100000. In 18 live calibrations, the first 10 samples of each group gave the same first-token deadline within 0.04 s, because the 0.5 s pad dominates it. A fleet file that sets `samples` keeps its value. A calibration base taken with another sample count is measured again.
+- A new release no longer reruns `profile` and `calibrate` on SSH hosts. They rerun when the release raises the method version of `narwhal-profile` or of the first-token calibration (the new `profile_method` and `calibration_method` facts), or when the engine image, the launch settings, the model or the hosts change.
+- Without `--reuse-from`, `narwhal deploy run` and `plan` on SSH hosts reuse `profile` and `calibrate` from the run directory beside their own that last recorded a run on the same engine hosts, when the reuse checks pass.
+- `narwhal deploy plan` shows a stage that waits for a product of a rerunning stage as holding its result unless the run finds the product changed, instead of as running.
+
+### Fixed
+
+- `preflight` warms each consumer with one handoff before it holds the consume probes to the first-token deadline. A deployment that kept `profile` and `calibrate` failed `consume` on restarted SGLang engines, whose first handoff missed the deadline.
 
 ## [0.54.0] - 2026-12-05
 
