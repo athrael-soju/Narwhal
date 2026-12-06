@@ -485,7 +485,7 @@ FACTS = (
         "Container mounts of the installed Narwhal version",
         "The digest of the `-v`, `--volume`, `--tmpfs` and `--mount` options that the installed "
         "Narwhal version gives the router, witness and sidecar containers, with placeholder host "
-        "paths, and of the events directory prefix; `spec.release` does not change it",
+        "paths, and the events directory prefix. Independent of `spec.release`",
         _reruns("witness-start", "sidecar-start", "router-start"),
     ),
     Fact(

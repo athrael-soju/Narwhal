@@ -136,7 +136,7 @@ The estimate reads the layer layout from these `config.json` fields:
 | Sliding-window hybrid | `sliding_window` with `sliding_window_pattern` |
 | Compressed attention | `compress_ratios` with `sliding_window` |
 
-The last `num_kv_shared_layers` layers store no KV, since they attend over the KV of earlier layers. In a LongCat model, whose architecture or `model_type` starts with `Longcat` or `longcat`, each decoder layer has two attention layers, two dense MLPs of `ffn_hidden_size` and `moe_topk` experts of `expert_ffn_hidden_size`, which set its active parameters. `num_layers` counts its decoder layers, and `num_hidden_layers`, when set, its attention layers.
+The last `num_kv_shared_layers` layers store no KV, since they attend over the KV of earlier layers. For a LongCat model, the architecture or `model_type` starts with `Longcat` or `longcat`. Each decoder layer has two attention layers, two dense MLPs of `ffn_hidden_size`, and `moe_topk` experts of `expert_ffn_hidden_size`; these determine its active parameters. `num_layers` counts decoder layers. When present, `num_hidden_layers` counts attention layers.
 
 A config without the layout fields is full attention unless one of these holds:
 

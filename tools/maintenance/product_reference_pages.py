@@ -127,14 +127,14 @@ ROLE_MODELS = (
 )
 
 BACKEND_RELEASE = (
-    "The release manifest lists the tested image of each backend. On Kubernetes it is the "
-    "default of `spec.engines.image`. `deploy init` writes each launch default into "
-    "`spec.engines.launch`. It also keeps the longest first-token calibration input the context "
-    "shortfall below the model context, less the output tokens. When "
-    "`spec.profiling.decodeRepeats` is unset, the `profile` stage measures each decode point "
-    "the number of times in Decode repeats, or `narwhal-profile`'s 3 where the column is empty. "
-    "A backend that needs an engine key refuses a fleet without `engineKey` in the SSH secrets "
-    "file or `spec.engines.apiKeySecret` on Kubernetes, and `deploy init` generates the key for it."
+    "The release manifest lists the tested image for each backend. On Kubernetes, that image is the "
+    "default for `spec.engines.image`. `deploy init` writes each launch default to "
+    "`spec.engines.launch` and sets the longest first-token calibration input to the model context "
+    "minus the context shortfall and output-token count. If "
+    "`spec.profiling.decodeRepeats` is unset, `profile` uses the backend-specific Decode repeats "
+    "value from the table; a blank cell uses the `narwhal-profile` default of 3. A backend marked "
+    "as requiring an engine key needs `engineKey` in the SSH secrets file or "
+    "`spec.engines.apiKeySecret` on Kubernetes. `deploy init` generates the key."
 )
 
 COMMAND_RESULTS = Page(

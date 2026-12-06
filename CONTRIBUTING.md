@@ -182,24 +182,24 @@ The check writes `report.json`, the per-request rows and the HAProxy log to the 
 
 | Tier | Runs | Command | Passes when |
 | --- | --- | --- | --- |
-| Unit and contracts | On each pull request with **Run CI** ticked | `make check` | Every check and test passes and coverage holds its floor |
-| Local end to end | On those that can affect a local fleet | `make local-e2e` | The local fleet deploys, answers a request and stops |
-| Kubernetes end to end | Every night on `main`, and before a milestone PR merges | `make chart-e2e` | No [check on kind](deploy/helm/narwhal/README.md#checking-the-chart) fails |
-| Router performance | Before a milestone PR merges | `.venv/bin/python -m tools.measurement.router_benchmark.cli compare` with `--min-ratio` | The branch to `main` ratio is at least the host's threshold |
+| Unit and contracts | On each pull request with **Run CI** ticked | `make check` | Every check and test passes, and coverage remains above its minimum |
+| Local end to end | On pull requests that can affect a local fleet | `make local-e2e` | The local fleet deploys, answers a request and stops |
+| Kubernetes end to end | Nightly on `main` and before a milestone PR merges | `make chart-e2e` | All [checks on kind](deploy/helm/narwhal/README.md#checking-the-chart) pass |
+| Router performance | Before a milestone PR merges | `.venv/bin/python -m tools.measurement.router_benchmark.cli compare` with `--min-ratio` | The branch-to-`main` ratio meets the threshold for that host |
 | Fleet | Before a milestone PR merges, once per engine backend | `make fleet-qualify` | `plan`, `run` and `down` succeed, and every check in the fleet table below passes |
 
-Each command exits non-zero when its tier fails.
+Each command exits with a nonzero status when its tier fails.
 
 `make local-e2e` runs `narwhal deploy --target local` on CPUs: `init` with the default llama.cpp template, `plan`, `run` and `status`, one request through the router, and `down --delete`. It downloads the llama.cpp build and a small model, and fails when a command fails, a live check does not hold or the request returns no token. CI runs it on a pull request that changes `src/narwhal/` outside `gateway/` and the SGLang and TensorRT-LLM backends, `pyproject.toml`, `constraints-dev.txt`, the `Makefile`, `.github/workflows/ci.yml`, `tools/maintenance/install_pinned.py` or the check itself.
 
-To check the router's relay efficiency, compare `src/` of `main` and of the integration branch on one quiet host:
+To compare router relay efficiency, benchmark `src/` from `main` and the integration branch on a quiet host:
 
 ```bash
 .venv/bin/python -m tools.measurement.router_benchmark.cli compare --base-src <main>/src --branch-src src \
   --cpus <list> --rates <rates> --min-ratio <threshold> --out runs/router-benchmark/<commit>-<n>
 ```
 
-The command exits 3 when the branch's median relayed frames per router CPU-second, divided by those of `main`, is below `--min-ratio` or missing. The threshold depends on the host and the options. To set it, compare one commit with itself five times without `--min-ratio` and subtract the spread of the five ratios, the highest less the lowest, from the lowest. Keep each comparison under `runs/router-benchmark/`, named by the branch commit and a run number, with the private records.
+The command exits 3 if the branch-to-`main` median ratio is below `--min-ratio` or cannot be calculated. Choose a threshold for the host and benchmark options by comparing one commit with itself five times. Set `--min-ratio` to the lowest observed ratio minus the spread (the highest ratio minus the lowest). Keep each comparison under `runs/router-benchmark/`, named by the branch commit and a run number, with the private records.
 
 `make fleet-qualify` qualifies one engine backend on GPU hosts. Run it once for the fleet file of each backend:
 
@@ -208,7 +208,7 @@ make fleet-qualify FLEET=path/to/narwhal-fleet.yaml TRIAL=path/to/trial.json \
   QUALIFY_ARGS="--baseline runs/qualification/<earlier run>/result.json"
 ```
 
-Each qualification is a new run, so `profile`, `calibrate` and the trial measure the fleet again. The command runs `narwhal deploy plan`, which refuses hosts where another fleet holds the ports, then `narwhal deploy run --trial`. It makes the checks below and stops the fleet with `narwhal deploy down`, also after a failure or an interrupt. The hosts keep the run's files under their run directory. The fleet file must leave `spec.ssh.monitoring.prometheusListenAddress` and `grafanaBindAddress` unset.
+Each qualification starts a new run, so `profile`, `calibrate` and the trial measure the fleet again. It runs `narwhal deploy plan` to check that another fleet is not using the required ports, then runs `narwhal deploy run --trial`. It performs the checks below and stops the fleet with `narwhal deploy down`, even after a failure or interruption. Hosts retain the run files in their run directories. Leave `spec.ssh.monitoring.prometheusListenAddress` and `grafanaBindAddress` unset in the fleet file.
 
 | Check | Passes when |
 | --- | --- |
@@ -218,7 +218,7 @@ Each qualification is a new run, so `profile`, `calibrate` and the trial measure
 | `trial` | The capacity trial met the thresholds of the trial file |
 | `baseline` | With `--baseline`, the median TTFT and TPOT at each rate are at most `--max-ratio` (default 1.1) times those of an earlier passing result with the same backend, engine count, GPUs, model and trial file |
 
-`make fleet-qualify` exits non-zero when a check fails. It writes `result.json`, a `narwhal.fleet-qualification` document, the run directory and the output of each command to a new directory under `runs/qualification/`, or to `--out`. Keep the results with the private records. `--release-manifest` and `--skip-signature-check` are passed to `narwhal deploy`. CI does not run this tier: the repository is public, and a self-hosted runner would hold SSH access to the GPU hosts.
+`make fleet-qualify` exits with a nonzero status if a check fails. It writes `result.json` (a `narwhal.fleet-qualification` document), the run directory and command output to a new directory under `runs/qualification/`, or to `--out`. Keep the results with the private records. `--release-manifest` and `--skip-signature-check` are passed to `narwhal deploy`. CI does not run this tier: the repository is public, and a self-hosted runner would hold SSH access to the GPU hosts.
 
 `make fleet-qualify` stops the fleet when its checks end. To check the behavior under test in the **Narwhal Orchestrator** dashboard, deploy the fleet as in [Deploying to SSH hosts](docs/deploy/ssh.md), which starts the monitoring stack, and open Grafana with `narwhal deploy tunnel`. Keep screenshots of those panels with the private records.
 
