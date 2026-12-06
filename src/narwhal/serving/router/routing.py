@@ -64,7 +64,7 @@ from ..saturation import (
     RecentDelays,
     saturation_threshold,
 )
-from ..seats import InputLengths, decode_seats
+from ..seats import InputLengths
 from ..seats import snapshot as seats_snapshot
 from .membership import Membership
 from .sizing import RequestSizer
@@ -233,12 +233,7 @@ class NarwhalRouter:
         self.sizing_delays = RecentDelays(SIZING_WINDOW_S, clock, min_samples=SIZING_MIN_SAMPLES)
         self.input_lengths = InputLengths(cfg.reactive_window_s, clock)
         self.sequence_limits: dict[str, int] = {}
-        # Without an attested limit (a local fleet, or a backend that reports none) the seat
-        # projection uses the same profiled decode seats as the full-engine check, so legs
-        # queued past the engine's seats are projected as waiting, not as running.
-        self.monitor.sequence_limit = lambda iid: (
-            self.sequence_limits.get(iid) or decode_seats(self, iid)
-        )
+        self.monitor.sequence_limit = lambda iid: self.sequence_limits.get(iid, 0)
         self.kv_leases: dict[str, int] = {}
         self.launches: dict[str, dict[str, Any]] = {}
         self.unsized_offered = 0

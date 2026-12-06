@@ -210,6 +210,7 @@ def _seated_decode_engines(router: NarwhalRouter, request: Request, exclude: set
         request.input_len,
         seats=decode_seat_map(router),
         expected_output=router.controller.demand.output_estimator(),
+        queue_unattested=True,
     )
     if occupancy is None:
         return set()

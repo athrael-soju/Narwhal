@@ -204,8 +204,13 @@ def decode_occupancy(
     *,
     seats: Mapping[str, int] | None = None,
     expected_output: Callable[[Request], int] | None = None,
+    queue_unattested: bool = False,
 ) -> DecodeOccupancy | None:
-    """Projected occupancy of the live decode engines, or None when one has no request limit."""
+    """Projected occupancy of the live decode engines, or None when one has no request limit.
+
+    With `queue_unattested`, legs past the request limit of an engine with no attested sequence
+    limit wait for a seat.
+    """
     engines = tuple(scheduler.live_instances(Role.DECODE))
     if not engines:
         return None
@@ -224,7 +229,9 @@ def decode_occupancy(
         slots += limit
         tokens += float("inf") if token_limit is None else token_limit
         held[inst.iid] = inst.decode_tokens()
-        seated[inst.iid], unseated[inst.iid] = scheduler.monitor.seat_legs(inst.iid)
+        seated[inst.iid], unseated[inst.iid] = scheduler.monitor.seat_legs(
+            inst.iid, limit if queue_unattested else 0
+        )
         running = held[inst.iid] - sum(r.length for r in unseated[inst.iid])
         context = (running + input_len) / (len(seated[inst.iid]) + 1)
         batch = limit * context if token_limit is None else min(limit * context, token_limit)

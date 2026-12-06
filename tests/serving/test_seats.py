@@ -1,26 +1,36 @@
-"""Tests for the decode seat limit the router's monitor projects with."""
+"""Tests for decode placement on engines whose seats are all taken."""
 
 from __future__ import annotations
 
-from typing import Any
+import asyncio
 
-from narwhal.serving.seats import decode_seats
+import pytest
 
+from narwhal.types import Role
 
-def test_the_monitor_falls_back_to_the_profiled_decode_seats_without_an_attested_limit(
-    router: Any,
-) -> None:
-    iids = sorted(router.monitor.instances)
-    assert iids
-    assert not router.sequence_limits
-    for iid in iids:
-        # The full-engine check in _seated_decode_engines reads decode_seats; the seat
-        # projection in InstanceMonitor.seat_legs reads monitor.sequence_limit. They agree.
-        assert router.monitor.sequence_limit(iid) == decode_seats(router, iid) > 0
+from .conftest import MODEL
+
+pytestmark = pytest.mark.anyio
+
+FLEET = (("p0", Role.PREFILL), ("d0", Role.DECODE), ("d1", Role.DECODE))
 
 
-def test_an_attested_sequence_limit_wins_over_the_profile(router: Any) -> None:
-    iid = sorted(router.monitor.instances)[0]
-    router.sequence_limits[iid] = 3
+async def test_full_engines_without_an_attested_limit_share_the_overflow(
+    build, make_config, connect, engines
+):
+    app = build(make_config(FLEET, pin=True))
+    client = await connect(app)
+    finish = asyncio.Event()
+    for iid in ("d0", "d1"):
+        engines.queue(iid, *[finish] * 48)
+    body = {"model": MODEL, "prompt": "hi", "max_tokens": 16, "stream": True}
 
-    assert router.monitor.sequence_limit(iid) == 3
+    sent = [asyncio.create_task(client.post("/v1/completions", json=body)) for _ in range(48)]
+    await engines.arrived(96)
+    placed = sorted(len(engines.legs(iid)) for iid in ("d0", "d1"))
+    finish.set()
+    replies = await asyncio.gather(*sent)
+
+    assert not app.state.router.sequence_limits
+    assert placed[0] >= 20, placed
+    assert {reply.status_code for reply in replies} == {200}
