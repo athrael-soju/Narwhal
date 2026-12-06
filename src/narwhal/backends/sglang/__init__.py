@@ -47,9 +47,13 @@ def backend() -> EngineBackend:
         role_switch=SglangRoleSwitch(),
         icon=resources.files(__name__).joinpath("icon.png").read_bytes(),
         context_shortfall=6,
+        api_key_reason=(
+            "SGLang switches an engine's role only for a request with its admin key, and the "
+            "engine key is that key"
+        ),
         tested_image=(
-            "lmsysorg/sglang:v0.5.23"
-            "@sha256:f832b5c39559c9caa900b22ad37c76fcce66470676855c42052102c537812f1f"
+            "lmsysorg/sglang:v1.0.0"
+            "@sha256:02dea624d027bf1ecd8bbab4638b7c8481f8bb90a882c5b187e609c6b7110c97"
         ),
         launch_defaults=(("NARWHAL_DECODE_CUDA_GRAPH_MEMORY_GB", "2"),),
     )
