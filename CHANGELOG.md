@@ -25,7 +25,7 @@ All notable changes to Narwhal are documented in this file. Releases after 0.52.
 - On SSH hosts, `narwhal deploy run` prints the notes from the first-token budget estimate without a terminal, and records them in the `notes` field of its result data. The estimate is in `estimate`.
 - A decode stream no longer fails when SGLang sends a token's ID one chunk before its text.
 - `preflight` warms up each consumer before the `consume` probes. Restarted SGLang engines failed `consume` because their first handoff missed the deadline.
-- Admission ignores an engine's first handoff after it joins the fleet or takes the decode role. On SGLang v1.0.0, that handoff took 7 to 9 s and made the router refuse requests with HTTP 429.
+- Admission no longer counts the slow first handoffs to a new decode engine. On SGLang v1.0.0, they took 7 to 9 s and made the router refuse requests with HTTP 429.
 - The prefill price no longer overestimates queued prompts. At 20 requests per second, it was about twice the measured time and made the router refuse requests with HTTP 429. `queued_prefill_s` and `resident_prefill_s` in controller decisions are lower, and role control uses the new estimate.
 - The decode slot projection orders prompts by when the router sent them to the prefill engine, not by when it placed them.
 - On SSH hosts, `router-start` brings back the standby it stopped if the primary fails to start. See [`router-start` does not start the primary router](docs/troubleshooting/deploy.md#router-start-does-not-start-the-primary-router).
