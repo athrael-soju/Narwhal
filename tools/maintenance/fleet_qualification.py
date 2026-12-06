@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 import re
 import signal
 import socket
@@ -12,6 +13,7 @@ import subprocess
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from collections import Counter
 from collections.abc import Callable, Iterator, Sequence
@@ -21,20 +23,22 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import IO, Any
 
+import yaml
+
 DESCRIPTION = (
     "Qualify one engine backend on SSH hosts. make fleet-qualify runs this command. It deploys "
-    "the fleet file with the capacity trial, checks the deployment, the fleet, Prometheus, the "
-    "Grafana dashboard and, with --baseline, the trial's median latencies, and then stops the "
-    "fleet. It writes result.json and the output of each command to the --out directory, prints "
-    "one JSON line for each check and exits 1 when a check fails. It refuses a fleet that "
-    "already runs."
+    "the fleet file with the capacity trial as a new run, checks the deployment, the fleet, "
+    "Prometheus, the Grafana dashboard and, with --baseline, the trial's median latencies, and "
+    "then stops the fleet. It writes result.json, the run directory and the output of each "
+    "command to the --out directory, prints one JSON line for each check and exits 1 when a "
+    "check fails."
 )
 
 ROOT = Path(__file__).resolve().parents[2]
 SCHEMA = "narwhal.fleet-qualification"
 SCHEMA_VERSION = 1
+COMMAND = [sys.executable, "-c", "from narwhal.command import main; raise SystemExit(main())"]
 HOLDS = ("holds", "restarted and checked")
-NO_RUN = "holds no run record"
 WATCHDOG = "NarwhalWatchdog"
 DASHBOARD = "narwhal-router"
 PROMETHEUS_PORT, GRAFANA_PORT = 9090, 3000
@@ -45,14 +49,28 @@ SCRAPED = {
     "narwhal-router": "router_identity",
     "narwhal-witness": "witness_identity",
 }
-# Panels with no series on a healthy fleet: no stage left to pass, one engine host, no reused run.
-MAY_BE_EMPTY = frozenset({"Stage table", "Fabric edges", "Reused evidence"})
+# Queries, by panel title and refId, that return no data on a healthy fleet: no stage left to pass,
+# one engine host, no reused evidence, no alert, no second request class, prefix caching off.
+MAY_BE_EMPTY = {
+    "": "P",
+    "Engine role history": "DZ",
+    "Fleet events": "A",
+    "Request waiting time": "BC",
+    "Stage table": "A",
+    "Fabric edges": "AB",
+    "Supervisor restarts": "B",
+    "Reused evidence": "A",
+    "Lease witness": "F",
+}
 WITNESS_PANEL = "Lease witness"
+# The tunnel reaches the monitoring stack on its default addresses, where Grafana needs no login.
+MONITORING_ADDRESSES = ("prometheusListenAddress", "grafanaBindAddress")
 COMPARED = ("ttft_s", "tpot_s")
 # Medians of repeated trials on one fleet and build differ by up to 5%, and p95 TTFT by 12%.
 MAX_RATIO = 1.10
 TUNNEL_SECONDS = 60
-STOP_SECONDS = 120
+STOP_SECONDS = 600
+SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
 
 Fetch = Callable[[str, Any], Any]
 
@@ -65,40 +83,43 @@ class Failure(RuntimeError):
         self.problems = list(problems)
 
 
-class Terminated(KeyboardInterrupt):
-    """SIGTERM, handled as an interrupt so that the fleet is still stopped."""
+def hold(signum: int, frame: object) -> None:
+    """Ignore a signal. Unlike SIG_IGN, commands that start later do not inherit it."""
 
 
-def _terminated(signum: int, frame: object) -> None:
-    raise Terminated
+def interrupt(signum: int, frame: object) -> None:
+    """Interrupt the qualification once, and hold later signals while the fleet stops."""
+    handle(hold)
+    raise KeyboardInterrupt
+
+
+def handle(handler: Callable[[int, object], None]) -> None:
+    """Handle each signal that this process was not started to ignore."""
+    for signum in SIGNALS:
+        if signal.getsignal(signum) is not signal.SIG_IGN:
+            signal.signal(signum, handler)
 
 
 class Narwhal:
-    """Runs narwhal commands of this interpreter's environment beside a fleet file."""
+    """Runs narwhal commands of this interpreter's environment on one fleet file and run."""
 
-    def __init__(self, fleet: Path, logs: Path) -> None:
+    def __init__(self, fleet: Path, out: Path) -> None:
         self.fleet = fleet
-        self.logs = logs
+        self.logs = out
+        self.run = out / "run"
 
     def start(
         self, arguments: Sequence[str], stdout: IO[str], stderr: IO[str]
     ) -> subprocess.Popen[str]:
-        """Start a command in the fleet file's directory."""
-        command = [
-            sys.executable,
-            "-c",
-            "from narwhal.command import main; raise SystemExit(main())",
-            *arguments,
-            "--fleet",
-            str(self.fleet),
-        ]
+        """Start a command in a session of its own, which a terminal's Ctrl-C does not reach."""
         return subprocess.Popen(
-            command,
+            [*COMMAND, *arguments, "--fleet", str(self.fleet), "--run", str(self.run)],
             cwd=self.fleet.parent,
             stdin=subprocess.DEVNULL,
             stdout=stdout,
             stderr=stderr,
             text=True,
+            start_new_session=True,
         )
 
     def __call__(self, name: str, arguments: Sequence[str]) -> tuple[int, dict[str, Any]]:
@@ -108,9 +129,8 @@ class Narwhal:
             process = self.start([*arguments, "--format", "json"], stdout, stderr)
             try:
                 code = process.wait()
-            except BaseException as error:
-                # A terminal sends Ctrl-C to the command too; a SIGTERM reaches this process only.
-                stop(process, send=isinstance(error, Terminated))
+            except BaseException:
+                stop(process)
                 raise
         try:
             document = json.loads(output.read_text())
@@ -133,13 +153,12 @@ class Narwhal:
                     await_port(port, process)
                 yield f"http://127.0.0.1:{prometheus}", f"http://127.0.0.1:{grafana}"
             finally:
-                stop(process, send=True)
+                stop(process)
 
 
-def stop(process: subprocess.Popen[str], *, send: bool) -> None:
-    """Wait for a command to end, after a SIGTERM when asked, and kill it when it does not."""
-    if send and process.poll() is None:
-        process.terminate()
+def stop(process: subprocess.Popen[str]) -> None:
+    """Stop a command with SIGTERM and wait for its cleanup, or kill it after STOP_SECONDS."""
+    process.terminate()
     try:
         process.wait(STOP_SECONDS)
     except subprocess.TimeoutExpired:
@@ -195,17 +214,6 @@ def live_states(document: dict[str, Any]) -> dict[str, str]:
     return {str(row.get("key")): str(row.get("state")) for row in live}
 
 
-def running_problems(code: int, document: dict[str, Any]) -> list[str]:
-    """Reasons not to deploy: a process of the fleet runs, or its state is unknown."""
-    states = live_states(document)
-    up = [key for key, state in states.items() if "_identity" in key and state != "gone"]
-    if up:
-        return [f"the fleet already runs ({', '.join(up)}); stop it with narwhal deploy down"]
-    if not document.get("data") and not any(NO_RUN in text for text in messages(code, document)):
-        return ["narwhal deploy status did not report the fleet", *messages(code, document)]
-    return []
-
-
 def status_problems(code: int, document: dict[str, Any]) -> list[str]:
     """Problems of a deployed fleet: a stage not passed, a live check or an unrecorded container."""
     data = document.get("data") or {}
@@ -217,7 +225,9 @@ def status_problems(code: int, document: dict[str, Any]) -> list[str]:
         if row.get("status") != "passed"
     ]
     problems += [f"{key}: {state}" for key, state in states.items() if state not in HOLDS]
-    if data.get("unrecorded"):
+    if data.get("unrecorded") is None:
+        problems.append("the search for containers that the run did not record failed")
+    elif data["unrecorded"]:
         problems.append(f"{len(data['unrecorded'])} containers that the run did not record")
     if not states:
         problems.append("status reports no live check")
@@ -247,8 +257,8 @@ def fleet_problems(code: int, document: dict[str, Any], engines: int) -> list[st
     return problems
 
 
-def prometheus_problems(url: str, states: dict[str, str], get: Fetch) -> list[str]:
-    """Problems of the scrape targets, the rules and the alerts."""
+def prometheus_problems(url: str, states: dict[str, str], since: float, get: Fetch) -> list[str]:
+    """Problems of the scrape targets and the rules, and each alert that fired since a time."""
     problems = []
     targets = get(f"{url}/api/v1/targets?state=active", None)["data"]["activeTargets"]
     for target in targets:
@@ -267,11 +277,13 @@ def prometheus_problems(url: str, states: dict[str, str], get: Fetch) -> list[st
             for rule in group["rules"]
             if rule["health"] != "ok"
         ]
-    alerts = get(f"{url}/api/v1/alerts", None)["data"]["alerts"]
-    firing = {alert["labels"]["alertname"] for alert in alerts if alert["state"] == "firing"}
+    window = math.ceil(time.time() - since)
+    query = urllib.parse.quote(f'max_over_time(ALERTS{{alertstate="firing"}}[{window}s])')
+    alerts = get(f"{url}/api/v1/query?query={query}", None)["data"]["result"]
+    firing = {alert["metric"]["alertname"] for alert in alerts}
     if WATCHDOG not in firing:
-        problems.append(f"{WATCHDOG} does not fire")
-    problems += [f"alert {name} fires" for name in sorted(firing - {WATCHDOG})]
+        problems.append(f"{WATCHDOG} did not fire")
+    problems += [f"alert {name} fired" for name in sorted(firing - {WATCHDOG})]
     return problems
 
 
@@ -293,8 +305,8 @@ def has_data(result: dict[str, Any]) -> bool:
     return False
 
 
-def grafana_problems(url: str, started: float, witness: bool, get: Fetch) -> list[str]:
-    """Dashboard panels whose queries fail, or that have no data since a time."""
+def grafana_problems(url: str, since: float, witness: bool, get: Fetch) -> list[str]:
+    """Dashboard queries that fail, or that return no data since a time."""
     sources = [
         row["uid"] for row in get(f"{url}/api/datasources", None) if row["type"] == "prometheus"
     ]
@@ -313,8 +325,7 @@ def grafana_problems(url: str, started: float, witness: bool, get: Fetch) -> lis
             expression = re.sub(pattern, value.replace("\\", r"\\"), expression)
         return expression
 
-    empty = MAY_BE_EMPTY if witness else MAY_BE_EMPTY | {WITNESS_PANEL}
-    window = {"from": str(int(started * 1000)), "to": str(int(time.time() * 1000))}
+    window = {"from": str(int(since * 1000)), "to": str(int(time.time() * 1000))}
     problems, queried = [], 0
     for panel in panels(dashboard.get("panels") or []):
         queries = [
@@ -340,14 +351,17 @@ def grafana_problems(url: str, started: float, witness: bool, get: Fetch) -> lis
         except urllib.error.HTTPError as error:
             problems.append(f"{name}: query returned HTTP {error.code}")
             continue
-        errors = [str(row["error"]) for row in results.values() if row.get("error")]
-        problems += [f"{name}: {error}" for error in errors]
-        if (
-            not errors
-            and panel.get("title") not in empty
-            and not any(map(has_data, results.values()))
-        ):
-            problems.append(f"{name} has no data")
+        title = panel.get("title", "")
+        for query in queries:
+            row = results.get(query["refId"]) or {}
+            if row.get("error"):
+                problems.append(f"{name} query {query['refId']}: {row['error']}")
+            elif not (
+                has_data(row)
+                or query["refId"] in MAY_BE_EMPTY.get(title, "")
+                or (title == WITNESS_PANEL and not witness)
+            ):
+                problems.append(f"{name} query {query['refId']} returned no data")
     if not queried:
         problems.append(f"dashboard {DASHBOARD} has no panel with a query")
     return problems
@@ -386,12 +400,9 @@ def subject(run: Path, record: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def rates(run: Path, record: dict[str, Any], started: float) -> list[dict[str, Any]]:
-    """Attainment and latencies of each rate of the trial that ran after a time."""
-    stage = record["stages"]["trial"]
-    if stage["started_at"] < started:
-        raise Failure("the trial result is from an earlier deployment")
-    result = read_json(run / stage["directory"] / "trial-result.json")
+def rates(run: Path, record: dict[str, Any]) -> list[dict[str, Any]]:
+    """Attainment and latencies of each rate of the capacity trial."""
+    result = read_json(run / record["stages"]["trial"]["directory"] / "trial-result.json")
     if not result.get("passed"):
         raise Failure("the capacity trial did not pass")
     keys = ("rate_rps", "attainment", *COMPARED)
@@ -465,17 +476,16 @@ class Qualification:
     def run(self) -> bool:
         """Deploy, check and stop the fleet, and return whether every check passed."""
         options = ["--trial", str(self.trial), *self.release]
-        before = ["deploy", "status"]
-        if not self.check("not-running", lambda: running_problems(*self.narwhal("before", before))):
-            return False
         if not self.deploy("plan", options):
             return False
-        started = time.time()
         try:
             if self.deploy("run", options):
-                self.deployed(started)
+                self.deployed()
         finally:
-            self.deploy("down", [])
+            handle(hold)
+            # A run refused before its first stage leaves no record and nothing to stop.
+            if (self.narwhal.run / "run.json").exists():
+                self.deploy("down", [])
         return all(row["passed"] for row in self.checks)
 
     def deploy(self, action: str, options: list[str]) -> bool:
@@ -484,7 +494,7 @@ class Qualification:
             action, lambda: messages(*self.narwhal(action, ["deploy", action, *options]))
         )
 
-    def deployed(self, started: float) -> None:
+    def deployed(self) -> None:
         """Run every check of a deployed fleet, whichever of them fail."""
         code, status = self.narwhal("status", ["deploy", "status"])
         states = live_states(status)
@@ -494,27 +504,43 @@ class Qualification:
             "fleet",
             lambda: fleet_problems(*self.narwhal("fleet", ["fleet", "status"]), engines),
         )
-        self.check("monitoring", lambda: self.monitoring(states, started))
-        if self.check("trial", lambda: self.measured(status, started)) and self.baseline:
+        self.check("monitoring", lambda: self.monitoring(states))
+        if self.check("trial", self.measured) and self.baseline:
             baseline = self.baseline
             self.check("baseline", lambda: baseline_problems(self.result, baseline, self.max_ratio))
 
-    def monitoring(self, states: dict[str, str], started: float) -> list[str]:
-        """Problems that Prometheus and Grafana show."""
+    def monitoring(self, states: dict[str, str]) -> list[str]:
+        """Problems that Prometheus and Grafana show since the trial started."""
+        record = read_json(self.narwhal.run / "run.json")
+        since = float(record["stages"]["trial"]["started_at"])
         with self.narwhal.tunnel() as (prometheus, grafana):
             return [
-                *prometheus_problems(prometheus, states, self.get),
-                *grafana_problems(grafana, started, "witness_identity" in states, self.get),
+                *prometheus_problems(prometheus, states, since, self.get),
+                *grafana_problems(grafana, since, "witness_identity" in states, self.get),
             ]
 
-    def measured(self, status: dict[str, Any], started: float) -> list[str]:
+    def measured(self) -> list[str]:
         """Record the trial's latencies and what they were measured on."""
-        run = Path(status["data"]["run"])
-        record = read_json(run / "run.json")
+        record = read_json(self.narwhal.run / "run.json")
         self.result["narwhal_version"] = record["narwhal_version"]
-        self.result["rates"] = rates(run, record, started)
-        self.result["subject"] = subject(run, record)
+        self.result["rates"] = rates(self.narwhal.run, record)
+        self.result["subject"] = subject(self.narwhal.run, record)
         return []
+
+
+def monitoring_addresses(fleet: Path) -> list[str]:
+    """Monitoring address fields that a fleet file sets."""
+    spec = (yaml.safe_load(fleet.read_text()) or {}).get("spec") or {}
+    monitoring = (spec.get("ssh") or {}).get("monitoring") or {}
+    return [f"spec.ssh.monitoring.{name}" for name in MONITORING_ADDRESSES if monitoring.get(name)]
+
+
+def ratio(value: str) -> float:
+    """Parse a finite ratio of at least 1."""
+    number = float(value)
+    if not 1 <= number < math.inf:
+        raise argparse.ArgumentTypeError(f"{value} is not a number of at least 1")
+    return number
 
 
 def arguments(argv: Sequence[str] | None) -> argparse.Namespace:
@@ -536,7 +562,7 @@ def arguments(argv: Sequence[str] | None) -> argparse.Namespace:
     )
     parser.add_argument(
         "--max-ratio",
-        type=float,
+        type=ratio,
         default=MAX_RATIO,
         help="highest median TTFT and TPOT, as a multiple of the baseline's (default: %(default)s)",
     )
@@ -549,6 +575,8 @@ def arguments(argv: Sequence[str] | None) -> argparse.Namespace:
         path = getattr(args, name)
         if path is not None and not path.is_file():
             parser.error(f"--{name.replace('_', '-')}: {path} is not a file")
+    if addresses := monitoring_addresses(args.fleet):
+        parser.error(f"--fleet: remove {' and '.join(addresses)}")
     if args.out is not None and args.out.exists():
         parser.error(f"--out: {args.out} exists")
     if args.baseline is not None:
@@ -577,7 +605,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         args.baseline,
         args.max_ratio,
     )
-    signal.signal(signal.SIGTERM, _terminated)
+    handle(interrupt)
     passed = False
     try:
         passed = qualification.run()

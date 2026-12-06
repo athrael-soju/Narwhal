@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 import json
 import signal
+import sys
 import time
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
@@ -25,7 +26,6 @@ IDENTITIES = (
 )
 JOBS = ("engines", "engines", "sidecars", "sidecars", "narwhal-router", "narwhal-witness")
 TRIAL = {"schema": "narwhal.capacity-trial", "rates_rps": [2]}
-NO_RUN = {"data": {}, "errors": [{"message": "runs/x holds no run record; run narwhal deploy run"}]}
 
 
 def live(state: str) -> list[dict[str, str]]:
@@ -47,15 +47,12 @@ class Fleet:
         self.calls: list[str] = []
         self.interrupt: str | None = None
         self.median = 0.4
-        self.trial_age = 0.0
         member = {"state": "active", "accepts_new": True}
         self.answers: dict[str, tuple[int, dict[str, Any]]] = {
-            "before": (2, NO_RUN),
             "status": (
                 0,
                 {
                     "data": {
-                        "run": str(run),
                         "live": live("holds"),
                         "stages": [{"stage": "trial", "status": "passed"}],
                         "unrecorded": [],
@@ -79,7 +76,7 @@ class Fleet:
             for number, job in enumerate(JOBS)
         ]
         self.rules = [{"name": "NarwhalEngineDown", "health": "ok"}]
-        self.alerts = [{"state": "firing", "labels": {"alertname": "NarwhalWatchdog"}}]
+        self.alerts = [{"metric": {"alertname": "NarwhalWatchdog"}}]
         self.sources = [{"type": "prometheus", "uid": "prom"}]
         self.panels: list[dict[str, Any]] = [
             {"title": "Text"},
@@ -101,7 +98,7 @@ class Fleet:
         """Write the run record and the evidence that a deployment leaves."""
         stages = {
             "discover": {"directory": "discover"},
-            "trial": {"directory": "trial", "started_at": time.time() - self.trial_age},
+            "trial": {"directory": "trial", "started_at": time.time()},
         }
         write(self.run / "run.json", {"narwhal_version": "1.2.3", "stages": stages})
         write(
@@ -129,15 +126,17 @@ class Fleet:
         """Respond as Prometheus or Grafana."""
         path = url.split("/", 3)[3].split("?")[0]
         if path == "api/ds/query":
-            expressions = [query["expr"] for query in body["queries"]]
-            self.expressions += expressions
-            frame = {"data": {"values": [[1], [None if expressions == ["empty"] else 1]]}}
-            error = {"error": "bad query"} if expressions == ["broken"] else {}
-            return {"results": {"A": {"frames": [frame], **error}}}
+            results = {}
+            for query in body["queries"]:
+                self.expressions.append(query["expr"])
+                frame = {"data": {"values": [[1], [None if query["expr"] == "empty" else 1]]}}
+                error = {"error": "bad query"} if query["expr"] == "broken" else {}
+                results[query["refId"]] = {"frames": [frame], **error}
+            return {"results": results}
         return {
             "api/v1/targets": {"data": {"activeTargets": self.targets}},
             "api/v1/rules": {"data": {"groups": [{"rules": self.rules}]}},
-            "api/v1/alerts": {"data": {"alerts": self.alerts}},
+            "api/v1/query": {"data": {"result": self.alerts}},
             "api/datasources": self.sources,
             "api/dashboards/uid/narwhal-router": {
                 "dashboard": {
@@ -169,34 +168,9 @@ def test_a_healthy_fleet_passes_every_check_and_is_stopped(fleet):
 
     assert found.run(), problems(found)
 
-    assert fleet.calls == ["before", "plan", "run", "status", "fleet", "down"]
+    assert fleet.calls == ["plan", "run", "status", "fleet", "down"]
     assert found.result["subject"]["backend"] == "vllm"
     assert found.result["rates"][0]["ttft_s"]["p50"] == 0.4
-
-
-@pytest.mark.parametrize(
-    ("before", "problem"),
-    [
-        ((0, {"data": {"live": live("holds")}}), "already runs"),
-        ((3, {"data": {"live": live("unknown")}}), "already runs"),
-        ((1, {"errors": [{"message": "no route to host"}]}), "no route to host"),
-    ],
-    ids=["running", "unknown", "no-status"],
-)
-def test_a_fleet_that_may_run_is_left_alone(fleet, before, problem):
-    fleet.answers["before"] = before
-    found = qualification(fleet)
-
-    assert not found.run()
-
-    assert fleet.calls == ["before"]
-    assert problem in " ".join(problems(found)["not-running"])
-
-
-def test_a_stopped_fleet_is_deployed_again(fleet):
-    fleet.answers["before"] = (3, {"data": {"live": live("gone")}})
-
-    assert qualification(fleet).run()
 
 
 def test_a_refused_plan_starts_and_stops_nothing(fleet):
@@ -205,7 +179,7 @@ def test_a_refused_plan_starts_and_stops_nothing(fleet):
 
     assert not found.run()
 
-    assert fleet.calls == ["before", "plan"]
+    assert fleet.calls == ["plan"]
     assert problems(found) == {"plan": ["exit status 2", "unknown setting"]}
 
 
@@ -215,12 +189,20 @@ def test_a_failed_deployment_is_stopped_without_further_checks(fleet):
 
     assert not found.run()
 
-    assert fleet.calls == ["before", "plan", "run", "down"]
+    assert fleet.calls == ["plan", "run", "down"]
     assert problems(found) == {"run": ["exit status 1", "engine-start failed"]}
 
 
+def test_a_run_that_leaves_no_record_has_nothing_to_stop(fleet, monkeypatch):
+    monkeypatch.setattr(fleet, "record", lambda: None)
+    fleet.answers["run"] = (2, {})
+
+    assert not qualification(fleet).run()
+    assert fleet.calls == ["plan", "run"]
+
+
 def test_an_interrupted_deployment_is_stopped(fleet):
-    fleet.interrupt = "run"
+    fleet.interrupt = "status"
 
     with pytest.raises(KeyboardInterrupt):
         qualification(fleet).run()
@@ -251,24 +233,24 @@ def test_a_target_that_is_down_fails_monitoring_and_the_other_checks_still_run(f
     [
         (lambda fleet: fleet.targets.pop(0), "1 targets in job engines, 2 deployed"),
         (lambda fleet: fleet.rules[0].update(health="err"), "rule NarwhalEngineDown is err"),
-        (lambda fleet: fleet.alerts.clear(), "NarwhalWatchdog does not fire"),
+        (lambda fleet: fleet.alerts.clear(), "NarwhalWatchdog did not fire"),
         (
-            lambda fleet: fleet.alerts.append(
-                {"state": "firing", "labels": {"alertname": "NarwhalHostDown"}}
-            ),
-            "alert NarwhalHostDown fires",
+            lambda fleet: fleet.alerts.append({"metric": {"alertname": "NarwhalHostDown"}}),
+            "alert NarwhalHostDown fired",
         ),
         (lambda fleet: fleet.sources.clear(), "Grafana has no Prometheus data source"),
         (lambda fleet: fleet.panels.clear(), "dashboard narwhal-router has no panel with a query"),
         (
-            lambda fleet: fleet.panels.append({"title": "Latency", "targets": [{"expr": "empty"}]}),
-            "panel Latency has no data",
+            lambda fleet: fleet.panels.append(
+                {"title": "Latency", "targets": [{"expr": "slo"}, {"refId": "B", "expr": "empty"}]}
+            ),
+            "panel Latency query B returned no data",
         ),
         (
             lambda fleet: fleet.panels.append(
                 {"title": "Latency", "targets": [{"expr": "broken"}]}
             ),
-            "panel Latency: bad query",
+            "panel Latency query A: bad query",
         ),
     ],
     ids=["missing", "rule", "watchdog", "alert", "source", "dashboard", "empty", "query"],
@@ -295,6 +277,7 @@ def test_a_panel_query_gets_every_value_of_a_dashboard_variable(fleet):
         ("status", lambda data: data["live"][0].update(state="gone"), "engine_identity[engine-1]"),
         ("status", lambda data: data["stages"][0].update(status="failed"), "trial: failed"),
         ("status", lambda data: data["unrecorded"].append({}), "1 containers"),
+        ("status", lambda data: data.update(unrecorded=None), "the search for containers"),
         ("fleet", lambda data: data["membership"]["engines"].pop(), "1 engines in the membership"),
         (
             "fleet",
@@ -304,7 +287,16 @@ def test_a_panel_query_gets_every_value_of_a_dashboard_variable(fleet):
         ("fleet", lambda data: data["routers"][0].update(ready=False), "no router is ready"),
         ("fleet", lambda data: data["routers"].append({}), "router 2 did not answer"),
     ],
-    ids=["live", "stage", "unrecorded", "membership", "refusing", "not-ready", "unanswered"],
+    ids=[
+        "live",
+        "stage",
+        "unrecorded",
+        "not-searched",
+        "membership",
+        "refusing",
+        "not-ready",
+        "unanswered",
+    ],
 )
 def test_a_status_problem_fails_the_qualification(fleet, name, change, problem):
     change(fleet.answers[name][1]["data"])
@@ -313,14 +305,6 @@ def test_a_status_problem_fails_the_qualification(fleet, name, change, problem):
     assert not found.run()
     assert list(problems(found)) == [name]
     assert problem in problems(found)[name][0]
-
-
-def test_a_trial_result_of_an_earlier_deployment_fails(fleet):
-    fleet.trial_age = 60
-    found = qualification(fleet)
-
-    assert not found.run()
-    assert problems(found) == {"trial": ["the trial result is from an earlier deployment"]}
 
 
 @pytest.mark.parametrize(
@@ -337,6 +321,19 @@ def test_medians_are_held_to_the_baseline(fleet, median, passed):
     assert len(problems(found).get("baseline", [])) == (0 if passed else 2)
 
 
+def test_every_query_that_may_be_empty_is_on_the_dashboard():
+    path = qualify.ROOT / "src/narwhal/observability/stack/grafana-narwhal.json"
+    found: dict[str, set[str]] = {}
+    for element in json.loads(path.read_text())["spec"]["elements"].values():
+        rows = element["spec"].get("data", {}).get("spec", {}).get("queries", [])
+        found.setdefault(element["spec"]["title"], set()).update(
+            row["spec"]["refId"] for row in rows
+        )
+
+    for title, queries in qualify.MAY_BE_EMPTY.items():
+        assert set(queries) <= found[title], title
+
+
 def test_a_baseline_of_other_hardware_fails(fleet):
     first = qualification(fleet)
     assert first.run()
@@ -350,8 +347,8 @@ def test_a_baseline_of_other_hardware_fails(fleet):
 
 @pytest.fixture
 def files(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> list[str]:
-    """Arguments of a command whose signal handler is restored after the test."""
-    monkeypatch.setattr(signal, "signal", lambda *_: None)
+    """Arguments of a command that leaves the signal handlers alone."""
+    monkeypatch.setattr(qualify, "handle", lambda handler: None)
     for name in ("fleet.yaml", "trial.json"):
         (tmp_path / name).write_text("{}")
     return [
@@ -384,3 +381,75 @@ def test_an_unusable_baseline_is_refused_before_the_deployment(files, tmp_path, 
         qualify.main([*files, "--baseline", str(tmp_path / "baseline.json")])
 
     assert not (tmp_path / "out").exists()
+
+
+@pytest.mark.parametrize("value", ["nan", "inf", "0.9"])
+def test_a_ratio_that_holds_nothing_to_the_baseline_is_refused(files, value):
+    with pytest.raises(SystemExit, match="2"):
+        qualify.main([*files, "--max-ratio", value])
+
+
+def test_a_fleet_with_its_own_monitoring_address_is_refused(files, tmp_path, capsys):
+    monitoring = {"grafanaBindAddress": "0.0.0.0"}
+    write(tmp_path / "fleet.yaml", {"spec": {"ssh": {"monitoring": monitoring}}})
+
+    with pytest.raises(SystemExit, match="2"):
+        qualify.main(files)
+
+    assert "remove spec.ssh.monitoring.grafanaBindAddress" in capsys.readouterr().err
+
+
+@pytest.fixture
+def handlers() -> Iterator[None]:
+    """Signal handlers of the test process, restored after the test."""
+    before = {signum: signal.getsignal(signum) for signum in qualify.SIGNALS}
+    for signum in qualify.SIGNALS:
+        signal.signal(signum, signal.SIG_DFL)
+    yield
+    for signum, handler in before.items():
+        signal.signal(signum, handler)
+
+
+@pytest.mark.usefixtures("handlers")
+@pytest.mark.parametrize("signum", qualify.SIGNALS)
+def test_the_first_signal_interrupts_and_later_ones_are_held(signum):
+    qualify.handle(qualify.interrupt)
+
+    with pytest.raises(KeyboardInterrupt):
+        signal.raise_signal(signum)
+
+    for later in qualify.SIGNALS:
+        signal.raise_signal(later)
+
+
+@pytest.mark.usefixtures("handlers")
+def test_a_signal_ignored_at_the_start_stays_ignored():
+    signal.signal(signal.SIGHUP, signal.SIG_IGN)
+
+    qualify.handle(qualify.interrupt)
+
+    assert signal.getsignal(signal.SIGHUP) is signal.SIG_IGN
+
+
+# Stands in for a command that its qualification interrupts once the command can clean up.
+CHILD = """
+import os, signal, time
+def stop(signum, frame):
+    print('{"cleaned": true}', flush=True)
+    raise SystemExit(130)
+signal.signal(signal.SIGTERM, stop)
+os.kill(os.getppid(), signal.SIGTERM)
+time.sleep(4)
+"""
+
+
+@pytest.mark.usefixtures("handlers")
+def test_an_interrupted_command_finishes_its_cleanup(tmp_path, monkeypatch):
+    monkeypatch.setattr(qualify, "COMMAND", [sys.executable, "-c", CHILD])
+    narwhal = qualify.Narwhal(tmp_path / "fleet.yaml", tmp_path)
+    qualify.handle(qualify.interrupt)
+
+    with pytest.raises(KeyboardInterrupt):
+        narwhal("run", ["deploy", "run"])
+
+    assert json.loads((tmp_path / "run.json").read_text()) == {"cleaned": True}
