@@ -137,7 +137,9 @@ The command reads the attestation and the KV capacity of the new engine and refu
 
 Merge the copy into the full store as above.
 
-A copied profile holds the source engine's measurements, and nominally identical engines can perform differently, so the `profile` stage of a deployment measures every engine. In live profiles of eight engines per backend with identical hardware, images and launch settings, predicted decode intervals varied by up to 15% at concurrency 1 and 5% at the largest tested cohort. Predicted first-token time for a 512-token prompt varied by up to 23%. The 15% variation is three times the default decode fit error limit of 0.05.
+The `profile` stage measures each engine in the deployment. A copied profile carries over the source engine’s measurements, and even engines set up the same way can perform differently.
+
+In live tests with eight engines per backend, the hardware, images and launch settings were identical. Predicted decode intervals still varied by up to 15% at concurrency 1 and up to 5% in the largest cohort tested. Predicted time to first token varied by up to 23% for a 512-token prompt. The 15% spread at concurrency 1 was three times the default decode fit error limit of 0.05.
 
 ## Check the profiles
 
