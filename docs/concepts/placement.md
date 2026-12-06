@@ -5,9 +5,7 @@ type: concept
 
 # Placement
 
-The scheduler selects a prefill engine and a decode engine for each request. It estimates the cost of the request on every available engine from the engine's [profile](profiles.md) and current load, and prefers engines that can serve the request within the SLO.
-
-Cost-based placement is always enabled. Running prefill on decode engines is disabled by default.
+For each request, the scheduler picks one engine for prefill and one for decode. It does this by working out what the request would cost on every available engine, given the engine's [profile](profiles.md) and the work it already has, and choosing among those that can stay within the TTFT or TPOT target.
 
 ## Configure placement
 
@@ -18,7 +16,7 @@ Set these fields in the fleet file:
 | `spec.slo.ttftS` | Derived | TTFT target, which is the budget for prefill cost. See [Derived SLO targets](profiles.md#derived-slo-targets). |
 | `spec.slo.tpotS` | Derived | TPOT target, which determines decode capacity. |
 | `spec.serving.prefillOnDecode` | `false` | Allows decode engines to run prefill when the prefill engines cannot meet the TTFT target. |
-| `spec.serving.queueCapacity` | `0` | Enables queueing when all engines are full. See [Admission and retries](admission.md#configure-admission-control). |
+| `spec.serving.queueCapacity` | `0` | Enables queueing when all engines are full. See [Admission and retries](admission.md#concurrency-limit-and-queue). |
 | `spec.recovery.health.probationPenaltyS` | `1.5` | Cost in seconds added to an engine on [probation](engine-health.md). |
 
 ## Prefill price
@@ -64,7 +62,7 @@ For example, an engine with 6,000 active tokens and a capacity of 10,000 tokens 
 
 ### Decode correction
 
-The router adjusts decode capacity to match observed performance. It tracks the ratio of the observed token interval to the profiled interval for each engine and divides `slo.tpot_s` by that ratio when it computes `token_capacity`. An engine that decodes more slowly than its profile receives less work.
+The router adjusts decode capacity to match observed performance. It tracks the ratio of the observed token interval to the profiled interval for each engine and divides `slo.tpot_s` by that ratio when it computes `token_capacity`. So if an engine turns out to be slower than its profile says, it gets less work.
 
 These fields under `spec.controller.reactive` control the correction:
 
@@ -90,7 +88,7 @@ When other engines are available, the scheduler also avoids:
 
 A retry never uses an engine on which the same request has already failed. With router-assigned roles, if no engine is available for a role, any available engine without a pinned role can serve it.
 
-If no engine meets the budget, the scheduler still selects an engine and increments `narwhal_unserved_total`. In `predictive` mode, admission control can then reject the request. See [SLO-aware admission](admission.md#slo-aware-admission).
+If no engine meets the budget, the scheduler still selects an engine and increments `narwhal_unserved_total`. In `predictive` mode, admission control can then reject the request. See [Admission and retries](admission.md#how-ttft-is-estimated).
 
 ## Seats
 

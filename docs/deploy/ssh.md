@@ -5,7 +5,7 @@ type: guide
 
 # Deploying to SSH hosts
 
-Use this guide to deploy a disaggregated serving fleet to GPU hosts over SSH. `narwhal deploy` inspects the hosts, generates the configuration, and starts the engines, routers and monitoring stack in Docker containers.
+`narwhal deploy` can set up a fleet on any GPU hosts you can reach over SSH. It looks at the hardware on each host, writes a fleet file for you to review, and then runs the engines, routers and monitoring stack as Docker containers.
 
 ## Prerequisites
 
@@ -190,7 +190,7 @@ narwhal deploy run
 
 `model` runs only with an `hf://` or `s3://` source. `witness-start` and `load-balancer` run only with a router pair. For details, see [Deployment stages](../reference/stages.md).
 
-The deployment is complete when `run` prints a panel titled `<name> is serving` with the fleet URL, the SLO targets and the next commands. In non-interactive output, the last line is `Run <id> reached <stage>; <count> stage instances ran.`
+When everything is up, `run` prints a panel titled `<name> is serving` with the fleet URL, the SLO targets and the next commands. In non-interactive output, the last line is `Run <id> reached <stage>; <count> stage instances ran.`
 
 If a stage fails, `run` prints the failed stage, the cause, the location of its output and a link to the recovery steps. After you fix the cause, run `narwhal deploy run` again to resume from the failed stage. See [Deployment stages](../troubleshooting/deploy.md) for common failures.
 

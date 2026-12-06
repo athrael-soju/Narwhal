@@ -7,7 +7,7 @@ type: concept
 
 `narwhal deploy run` deploys a fleet in stages and records the result of each one. When you run it again, only the stages affected by a change rerun. For example, a new TTFT target restarts the routers but does not profile the engines again.
 
-On SSH hosts, a new run directory also reuses profiling and calibration results from an earlier run on the same engine hosts. This is enabled by default.
+Profiling and calibration take the longest, so on SSH hosts their results also carry over to a new run directory, provided an earlier run used the same engine hosts.
 
 ## Preview a deployment
 
@@ -17,7 +17,7 @@ Use `narwhal deploy plan` to see which stages will run and why:
 narwhal deploy plan
 ```
 
-The command starts nothing. Each stage that will run has a reason, such as `slo changed` or `attempt 2 failed`.
+Each stage that will run is listed with the reason, such as `slo changed` or `attempt 2 failed`.
 
 Some stages depend on the output of an earlier stage that will rerun. The plan shows such a stage as keeping its result and lists the output it depends on. The stage reruns only if that output changes during the run.
 

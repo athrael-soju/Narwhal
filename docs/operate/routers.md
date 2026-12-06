@@ -5,7 +5,7 @@ type: guide
 
 # Recovering a router
 
-Use this guide to verify an automatic failover, restart a router, or recover a router that has stopped serving requests. Start with `narwhal fleet status`, then choose a procedure:
+If a router is down or not serving, run `narwhal fleet status` first to see which one, then go to the matching section:
 
 | Situation | Procedure |
 | --- | --- |

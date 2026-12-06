@@ -121,7 +121,7 @@ Then [merge](#merge-profile-stores) the copy into the full store. The new engine
 - The source engine has a measured profile in `profiles.path`, and the new engine has none.
 - The source profile was not measured on shared GPUs.
 
-A copied profile is less accurate than a measured one. Across eight engines with identical hardware and settings, the predicted token interval varied by up to 15% for a single request and 5% at the highest concurrency. The predicted TTFT of a 512-token prompt varied by up to 23%. `narwhal deploy run` therefore measures every engine.
+Even identical engines don't perform identically. When we profiled eight engines with the same hardware and settings, the predicted token interval differed by up to 15% for a single request and 5% at the highest concurrency, and the TTFT of a 512-token prompt by up to 23%. This is why `narwhal deploy run` measures every engine rather than copying profiles.
 
 ## Refit the prefill curves
 

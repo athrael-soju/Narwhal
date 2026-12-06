@@ -63,7 +63,7 @@ For engines on the same host, `consume` also verifies that the transfer used the
 
 ## Calibrate the first-token deadline
 
-The first-token deadline, `engine.first_token_timeout_s`, limits the time from the end of prefill to the first decoded token. A deadline that is too short fails healthy requests. A deadline that is too long delays recovery from a failed handoff.
+`engine.first_token_timeout_s` is how long the router waits for the first decoded token after prefill before it gives up on the handoff. Calibration measures how long your engines actually take, so that the deadline can be set just above that.
 
 ### Measure every pair
 
@@ -80,7 +80,7 @@ narwhal-check --fleet fleet.json --calibrate-first-token \
 | `--samples` | Measurements per engine pair and input length. The default and minimum for a complete calibration is 10. |
 | `--calibration-out` | Output file. The file must not exist. |
 
-The command measures every pair of engines in both directions. A fleet of n engines has n(n−1) pairs, so calibration time grows quickly with fleet size. SGLang takes longer because its engines switch roles between measurements.
+The command measures every pair of engines in both directions. That is n(n−1) pairs for n engines, so expect this to take a while on a large fleet, and longer still with SGLang, where the engines have to switch roles between measurements.
 
 The result is a candidate deadline for the slowest engine pair and input length:
 

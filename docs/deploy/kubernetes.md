@@ -5,7 +5,7 @@ type: guide
 
 # Deploying to Kubernetes
 
-Use this guide to deploy a disaggregated serving fleet on Kubernetes GPU nodes. You describe the fleet in a NarwhalFleet resource and apply it with `narwhal deploy`. The Narwhal controller then starts and measures the engines, and starts two routers behind HAProxy.
+On Kubernetes, a fleet is a NarwhalFleet resource. Once you apply it, the Narwhal controller starts the engines on your GPU nodes, measures them, and then brings up two routers behind HAProxy.
 
 ## Prerequisites
 
@@ -101,7 +101,7 @@ For S3, the token format is `<access key ID>:<secret access key>`. Append `:<ses
 
 ## Customize the fleet
 
-These settings are optional. To use the defaults, continue with [Deploy the fleet](#deploy-the-fleet).
+You can skip this section and go straight to [Deploy the fleet](#deploy-the-fleet) if the defaults suit you.
 
 ### Choose the engine nodes
 

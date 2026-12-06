@@ -5,7 +5,7 @@ type: guide
 
 # Upgrading a fleet
 
-Use this guide to move a fleet to a new Narwhal release. Choose the procedure for your deployment:
+How you upgrade depends on how the fleet was deployed:
 
 - [SSH hosts](#upgrade-a-fleet-on-ssh-hosts): install the new CLI, pin the release and run the deployment.
 - [Kubernetes](#upgrade-a-fleet-on-kubernetes): apply the new CRD, upgrade the Helm chart and update the fleet.
@@ -70,7 +70,7 @@ narwhal deploy status
 narwhal fleet status
 ```
 
-The upgrade is complete when every stage shows `passed` and `narwhal fleet status` prints `Every engine matches the fleet file.`
+When the upgrade has finished, every stage shows `passed` and `narwhal fleet status` prints `Every engine matches the fleet file.`
 
 ## Upgrade a fleet on Kubernetes
 
@@ -122,7 +122,7 @@ If the pinned release and the chart use different images, the controller rejects
 narwhal deploy status --target kubernetes
 ```
 
-The upgrade is complete when `Ready` is `True` and no `Stalled:` line follows.
+When the upgrade has finished, `Ready` is `True` and there is no `Stalled:` line.
 
 For the chart values, see [Helm chart installation](../deploy/helm-chart.md).
 
