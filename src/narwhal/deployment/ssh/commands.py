@@ -905,13 +905,19 @@ def _run(args: argparse.Namespace, env: dict[str, str]) -> int:
         with progress.working(shown, "Checking each host's Docker daemon and ports"):
             checked = _host_checks(args, env, None, "run")
         stops = bool(checked.estimated.code is not None or checked.problems or checked.refused)
+        results.set_data({"estimate": checked.estimated.data})
+        if checked.estimated.code is not None:
+            results.set_data({"run": str(directory), "hosts": checked.problems, **first})
+            return checked.estimated.code
+        notes = [*checked.estimated.notes, *filter(None, [checked.unchecked])]
         if shown is not None and not stops:
             passed = [progress.checked([host.id for host in discovery.derive_hosts(env)])]
-            notes = [*checked.estimated.notes, *filter(None, [checked.unchecked])]
         if stops:
-            results.set_data({"run": str(directory), "hosts": checked.problems, **first})
-            if checked.estimated.code is not None:
-                return checked.estimated.code
+            for note in notes:
+                print(f"Note: {note}")
+            results.set_data(
+                {"run": str(directory), "hosts": checked.problems, "notes": notes, **first}
+            )
             return _host_problems(checked.problems, "run", checked.refused)
     directory.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     results.add_artifact("run_record", directory / "run.json")
@@ -930,13 +936,13 @@ def _run(args: argparse.Namespace, env: dict[str, str]) -> int:
         deployment.reporter = view
         deployment.announce = view.note
     runner = deployment.runner()
-    for note in _topology_notes(args, env):
-        if view is None:
-            print(f"Note: {note}")
-        else:
-            notes.append(note)
+    notes += _topology_notes(args, env)
     if view is not None:
         view.notes = notes
+    else:
+        for note in notes:
+            print(f"Note: {note}")
+    results.set_data({"notes": notes})
 
     def stale(found: Mapping[str, Any] | None) -> dict[str, Any]:
         if found is None:

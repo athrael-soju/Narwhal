@@ -41,6 +41,7 @@ from ..pipeline import supervision
 from ..pipeline.commands import stage_limit
 from ..pipeline.runner.contract import Input
 from ..provision import discovery
+from ..remote import mount_layout
 from ..spec import router_settings
 from ..spec.hosts import Host
 from ..spec.inputs import (
@@ -482,6 +483,7 @@ def inputs(env: Mapping[str, str], trial: capacity.Snapshot | None = None) -> di
         "calibration": Input.value(_values(env, CALIBRATION), source),
         "profile_method": Input.value(profile_store.METHOD_VERSION, "narwhal-profile"),
         "calibration_method": Input.value(calibration.METHOD_VERSION, "narwhal-check"),
+        "container_mounts": Input.value(mount_layout(), "narwhal deploy"),
         "fabric_workload": Input.value(
             _values(env, [name for _, name, _ in fabric_budget.WORKLOAD]), source
         ),

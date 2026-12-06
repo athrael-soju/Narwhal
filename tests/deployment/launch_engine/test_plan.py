@@ -6,6 +6,8 @@ import hashlib
 import json
 import os
 import stat
+import tempfile
+from pathlib import Path
 
 import pytest
 
@@ -456,11 +458,13 @@ def test_config_files_changed_names_nothing_for_a_plan_without_engine_files(prep
 
 
 @pytest.fixture
-def kv_root(tmp_path_factory, monkeypatch):
-    """Cache-event socket root in a test directory."""
-    root = tmp_path_factory.mktemp("kv")
-    monkeypatch.setattr(plan_module, "KV_EVENTS_ROOT", root)
-    return root
+def kv_root(monkeypatch):
+    """Cache-event socket root in a new directory under the launch's socket root."""
+    # A socket path holds at most 107 bytes, so the root must not follow a longer TMPDIR.
+    with tempfile.TemporaryDirectory(dir=plan_module.KV_EVENTS_ROOT, prefix="kv") as directory:
+        root = Path(directory)
+        monkeypatch.setattr(plan_module, "KV_EVENTS_ROOT", root)
+        yield root
 
 
 def test_cache_events_bind_sockets_in_a_private_directory_mounted_into_the_container(

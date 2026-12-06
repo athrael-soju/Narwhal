@@ -17,7 +17,7 @@ from narwhal import __version__
 
 from ...contracts import API_GROUP as GROUP
 from .. import credential_files
-from ..balancer import route_rules
+from ..balancer import HTTP1, route_rules
 from ..launch_engine import engine_set
 from ..launch_engine.kubernetes import ATTESTATION_KEY_VOLUME, MODEL_VOLUME_SOURCES
 from ..pipeline import supervision
@@ -794,7 +794,7 @@ def haproxy_config(namespace: str, cluster_domain: str) -> str:
     bind = f"    bind :{HAPROXY_PORT}\n"
     if config.count(bind) != 1:
         raise ValueError(f"deploy/ha/haproxy.cfg has no single line {bind.strip()!r}")
-    config = config.replace(bind, bind + route_rules())
+    config = config.replace(bind, f"    bind :{HAPROXY_PORT} {HTTP1}\n" + route_rules())
     domain = f"{ROUTER_SERVICE}.{namespace}.svc.{cluster_domain}"
     for server, pod in zip("ab", ROUTER_PODS, strict=True):
         placeholder = f"server router-{server} ROUTER_{server.upper()}_ADDRESS:{HAPROXY_PORT}"

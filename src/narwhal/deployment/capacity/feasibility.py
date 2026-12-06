@@ -27,6 +27,48 @@ HEADROOM = round(1 / (1 - MAX_PREFILL_FIT_MAPE), 6)
 CONFIGURED, DERIVED = "configured", "derived"
 SLO_EVIDENCE = "slo-targets.json"
 _DTYPE_BYTES = {"float32": 4, "float": 4, "bfloat16": 2, "float16": 2, "half": 2}
+_FULL, _WINDOW, _CHUNK, _STATE, _NO_CACHE = "full", "window", "chunk", "state", "none"
+_LISTS = ("layer_types", "layers_block_type", "hybrid_override_pattern")
+# Values of layer_types and layers_block_type, and the characters of hybrid_override_pattern.
+_LAYER_KINDS = {
+    "full_attention": _FULL,
+    "attention": _FULL,
+    "*": _FULL,
+    "sliding_attention": _WINDOW,
+    "chunked_attention": _CHUNK,
+    "linear_attention": _STATE,
+    "mamba": _STATE,
+    "M": _STATE,
+    "mlp": _NO_CACHE,
+    "moe": _NO_CACHE,
+    "-": _NO_CACHE,
+    "E": _NO_CACHE,
+}
+# Layer kinds of a list or of block_types that keep a recurrent state.
+_RECURRENT_KINDS = frozenset({"linear_attention", "mamba", "M", "conv", "recurrent", "hybrid"})
+# Field prefixes of recurrent, interleaved, chunked or windowed layouts that the estimate
+# does not read.
+_UNREAD_LAYOUT = (
+    "mamba",
+    "mb_per_layer",
+    "ssm_",
+    "linear_",
+    "lru",
+    "attn_layer_",
+    "attention_chunk",
+    "attention_window",
+    "block_types",
+    "hybrid_layer",
+    "swa_",
+)
+# Field prefixes of recurrent layers, whose state an every-layer estimate leaves out.
+_STATE_FIELDS = ("mamba", "mb_per_layer", "ssm_", "linear_", "lru", "conv")
+# Prefixes of the LongCat architectures and model types, whose decoder layers each hold two
+# attention blocks.
+_TWO_ATTENTION_BLOCKS = ("Longcat", "longcat")
+# The sparse-attention reference caches each index key in fp8 with an fp32 scale per 128
+# dimensions.
+_INDEX_SCALE_DIMS = 128
 
 
 class MissingField(ValueError):
@@ -37,16 +79,198 @@ class MissingField(ValueError):
         self.field = field
 
 
+def _positive(fields: Mapping[str, Any], *names: str) -> int | None:
+    for name in names:
+        value = fields.get(name)
+        if isinstance(value, int) and not isinstance(value, bool) and value > 0:
+            return value
+    return None
+
+
+def _layer_kinds(text: Mapping[str, Any], layers: int) -> list[str] | None:
+    """Kind of each layer, or None when the config names a layout the estimate does not read."""
+    listed = next((text[name] for name in _LISTS if text.get(name) is not None), None)
+    if listed is not None:
+        if not isinstance(listed, (list, str)) or len(listed) != layers:
+            return None
+        kinds = [_LAYER_KINDS.get(kind) if isinstance(kind, str) else None for kind in listed]
+        return None if None in kinds else [kind for kind in kinds if kind is not None]
+    if interval := _positive(text, "full_attention_interval"):
+        return [_STATE if (index + 1) % interval else _FULL for index in range(layers)]
+    if pattern := _positive(text, "sliding_window_pattern"):
+        return [_WINDOW if (index + 1) % pattern else _FULL for index in range(layers)]
+    if isinstance(linear := text.get("linear_attn_config"), Mapping):
+        full, recurrent = linear.get("full_attn_layers"), linear.get("kda_layers")
+        if not isinstance(full, list) or not isinstance(recurrent, list):
+            return None
+        numbers = full + recurrent
+        # The layer numbers count from 1.
+        if not all(isinstance(n, int) for n in numbers) or sorted(numbers) != [
+            *range(1, layers + 1)
+        ]:
+            return None
+        return [_FULL if index + 1 in full else _STATE for index in range(layers)]
+    if (
+        any(name.startswith(_UNREAD_LAYOUT) for name in text)
+        or _linear_types(text)
+        or (text.get("sliding_window") and text.get("use_sliding_window") is not False)
+    ):
+        return None
+    return [_FULL] * layers
+
+
+def _linear_types(text: Mapping[str, Any]) -> bool:
+    """Whether attn_type_list names a layer other than full attention, which it numbers 1."""
+    types = text.get("attn_type_list")
+    return isinstance(types, list) and any(kind != 1 for kind in types)
+
+
+def _has_state(text: Mapping[str, Any]) -> bool:
+    """Whether the config may name a recurrent layer, whose state an every-layer estimate omits."""
+    if (
+        any(name.startswith(_STATE_FIELDS) for name in text)
+        or _linear_types(text)
+        or _positive(text, "full_attention_interval")
+    ):
+        return True
+    for name in (*_LISTS, "block_types"):
+        listed = text.get(name)
+        if isinstance(listed, (list, str)) and any(
+            isinstance(kind, str) and kind in _RECURRENT_KINDS for kind in listed
+        ):
+            return True
+    return False
+
+
+def _state_bytes(text: Mapping[str, Any], width: int) -> int | None:
+    """Bytes of the recurrent and convolution state of one linear-attention or Mamba layer."""
+    dtype = str(text.get("mamba_ssm_cache_dtype") or text.get("mamba_ssm_dtype"))
+    state_width = _DTYPE_BYTES.get(dtype, 4)
+    if isinstance(linear := text.get("linear_attn_config"), Mapping):
+        heads, dim = _positive(linear, "num_heads"), _positive(linear, "head_dim")
+        if not heads or not dim:
+            return None
+        kernel = _positive(linear, "short_conv_kernel_size") or 4
+        return heads * dim * dim * state_width + 3 * heads * dim * (kernel - 1) * width
+    value_heads = _positive(text, "linear_num_value_heads")
+    key_heads = _positive(text, "linear_num_key_heads")
+    key_dim = _positive(text, "linear_key_head_dim")
+    value_dim = _positive(text, "linear_value_head_dim")
+    if value_heads and key_heads and key_dim and value_dim:
+        kernel = _positive(text, "linear_conv_kernel_dim") or 4
+        convolved = 2 * key_heads * key_dim + value_heads * value_dim
+        return value_heads * key_dim * value_dim * state_width + convolved * (kernel - 1) * width
+    heads = _positive(text, "mamba_num_heads", "mamba_n_heads")
+    head_dim = _positive(text, "mamba_head_dim", "mamba_d_head")
+    size = _positive(text, "ssm_state_size", "mamba_d_state", "mamba_state_dim")
+    if heads and head_dim and size:
+        groups = _positive(text, "n_groups", "mamba_n_groups", "mamba_num_groups") or 1
+        kernel = _positive(text, "conv_kernel", "mamba_d_conv") or 4
+        convolved = heads * head_dim + 2 * groups * size
+        return heads * head_dim * size * state_width + convolved * (kernel - 1) * width
+    return None
+
+
+def _index_bytes(text: Mapping[str, Any]) -> int:
+    """Bytes of the sparse-attention index key of one token in one layer."""
+    dims = _positive(text, "index_head_dim") or 0
+    return dims + dims // _INDEX_SCALE_DIMS * 4
+
+
+def _two_attention_blocks(config: Mapping[str, Any]) -> bool:
+    """Whether each decoder layer of the model holds two attention blocks."""
+    architectures = config.get("architectures")
+    names = [str(config.get("model_type"))]
+    names += map(str, architectures) if isinstance(architectures, list) else []
+    return any(name.startswith(_TWO_ATTENTION_BLOCKS) for name in names)
+
+
+@dataclass(frozen=True)
+class _LayerMap:
+    per_token: float
+    fixed: int
+    full_layers: float
+    windows: tuple[tuple[int, int], ...]
+
+
+def _compressed(
+    text: Mapping[str, Any], ratios: list[Any], layers: int, head_dim: int, width: int
+) -> _LayerMap | None:
+    """Layer map of a design that keeps a token window and one entry per ratio tokens."""
+    window = _positive(text, "sliding_window")
+    ratios = ratios[:layers]
+    if not window or len(ratios) < layers:
+        return None
+    if not all(isinstance(r, int) and not isinstance(r, bool) and r >= 0 for r in ratios):
+        return None
+    # Keys and values share one head_dim entry, and a ratio of 0 keeps only the window. The
+    # reference caches index keys at the model width, and only in the layers of ratio 4.
+    entry = head_dim * width
+    index = (_positive(text, "index_head_dim") or 0) * width
+    compressed = [ratio for ratio in ratios if ratio]
+    return _LayerMap(
+        sum((entry + (index if ratio == 4 else 0)) / ratio for ratio in compressed),
+        0,
+        sum(1 / ratio for ratio in compressed),
+        ((window, entry),) * layers,
+    )
+
+
+def _layer_map(
+    text: Mapping[str, Any], layers: int, kv_layer: int, window_kv: int, width: int, head_dim: int
+) -> _LayerMap | None:
+    """KV bytes by layer kind, or None when the config names a layout the estimate does not read."""
+    if isinstance(ratios := text.get("compress_ratios"), list):
+        return _compressed(text, ratios, layers, head_dim, width)
+    kinds = _layer_kinds(text, layers)
+    if kinds is None:
+        return None
+    spans = {
+        _WINDOW: _positive(text, "sliding_window"),
+        _CHUNK: _positive(text, "attention_chunk_size"),
+    }
+    state = _state_bytes(text, width)
+    if any(kind in kinds and not span for kind, span in spans.items()):
+        return None
+    if _STATE in kinds and state is None:
+        return None
+    # The last num_kv_shared_layers layers attend over the KV of earlier layers and store none.
+    stored = kinds[: max(0, layers - (_positive(text, "num_kv_shared_layers") or 0))]
+    index = _index_bytes(text)
+    sizes = {_WINDOW: window_kv, _CHUNK: kv_layer}
+    return _LayerMap(
+        stored.count(_FULL) * (kv_layer + index),
+        stored.count(_STATE) * (state or 0),
+        kinds.count(_FULL),
+        tuple(
+            (spans[kind] or 0, sizes[kind] if number < len(stored) else 0)
+            for number, kind in enumerate(kinds)
+            if kind in spans
+        ),
+    )
+
+
 @dataclass(frozen=True)
 class ModelShape:
-    """Model dimensions that price the prefill time and the KV bytes of each token."""
+    """Model dimensions that price the prefill time and the KV bytes of a prompt.
 
-    layers: int
+    `full_layers` counts the layers that keep every token, a compressed layer as the fraction
+    it keeps. `windows` holds the window and the KV bytes per token of each layer that keeps a
+    window. `kv_fixed_bytes` holds the recurrent states. `every_layer` is set when the config
+    names a layout the estimate does not read, so the KV counts every layer as full attention,
+    and `states_left_out` when that config may also name recurrent layers.
+    """
+
+    full_layers: float
     heads: int
     head_dim: int
-    kv_bytes_per_token: int
+    kv_bytes_per_token: float
     active_parameters: int
     context: int
+    kv_fixed_bytes: int = 0
+    windows: tuple[tuple[int, int], ...] = ()
+    every_layer: bool = False
+    states_left_out: bool = False
 
     @classmethod
     def of(cls, config: Mapping[str, Any]) -> ModelShape:
@@ -54,15 +278,21 @@ class ModelShape:
         text = config.get("text_config", config)
 
         def number(*names: str, default: int | None = None) -> int:
-            for name in names:
-                value = text.get(name)
-                if isinstance(value, int) and not isinstance(value, bool) and value > 0:
-                    return value
+            if (value := _positive(text, *names)) is not None:
+                return value
             if default is None:
                 raise MissingField(names[0])
             return default
 
         layers = number("num_hidden_layers", "n_layer", "num_layers")
+        blocks = decoders = layers
+        if two_blocks := _two_attention_blocks(config):
+            # num_hidden_layers, when set, counts the attention blocks and num_layers the
+            # decoder layers.
+            if _positive(text, "num_hidden_layers") is None:
+                blocks = 2 * layers
+            else:
+                decoders = _positive(text, "num_layers") or layers // 2
         hidden = number("hidden_size", "n_embd", "d_model")
         heads = number("num_attention_heads", "n_head")
         kv_heads = number("num_key_value_heads", default=heads)
@@ -70,31 +300,58 @@ class ModelShape:
         dtype = str(text.get("dtype") or text.get("torch_dtype") or config.get("torch_dtype"))
         width = 1 if "8" in dtype else _DTYPE_BYTES.get(dtype, 2)
         if lora := number("kv_lora_rank", default=0):
-            kv = layers * (lora + number("qk_rope_head_dim", default=0)) * width
+            kv_layer = (lora + number("qk_rope_head_dim", default=0)) * width
         else:
-            kv = 2 * layers * kv_heads * head_dim * width
+            kv_layer = 2 * kv_heads * head_dim * width
+        window_kv = kv_layer
+        if not lora:
+            swa_heads = number("swa_num_key_value_heads", default=kv_heads)
+            window_kv = 2 * swa_heads * number("swa_head_dim", default=head_dim) * width
+        found = _layer_map(text, blocks, kv_layer, window_kv, width, head_dim)
         attention = 2 * hidden * heads * head_dim + 2 * hidden * kv_heads * head_dim
         experts = number("num_experts_per_tok", default=0)
         expert_width = number("moe_intermediate_size", default=0)
-        if experts and expert_width:
+        if two_blocks:
+            # Each decoder layer has two attention blocks, two dense MLPs and one expert layer.
+            dense = number("ffn_hidden_size")
+            routed = number("moe_topk", default=0) * number("expert_ffn_hidden_size", default=0)
+            active = decoders * (2 * attention + 3 * hidden * (2 * dense + routed))
+        elif experts and expert_width:
             shared = number("shared_expert_intermediate_size", default=0)
-            mlp = 3 * hidden * (experts * expert_width + shared)
+            active = layers * (attention + 3 * hidden * (experts * expert_width + shared))
         else:
             mlp = 3 * hidden * number("intermediate_size", "n_inner", default=4 * hidden)
+            active = layers * (attention + mlp)
+        every_layer = found is None
+        if found is None:
+            if not lora:
+                # Layers of another kind may have more KV heads or wider heads.
+                most_heads = max(kv_heads, number("swa_num_key_value_heads", default=0))
+                widest = max(head_dim, number("swa_head_dim", default=0))
+                kv_layer = 2 * most_heads * widest * width
+            found = _LayerMap(blocks * (kv_layer + _index_bytes(text)), 0, blocks, ())
         return cls(
-            layers,
+            found.full_layers,
             heads,
             head_dim,
-            kv,
-            layers * (attention + mlp),
+            found.per_token,
+            active,
             min(model_context_length(dict(config)), MAX_DISCOVERED_CONTEXT),
+            found.fixed,
+            found.windows,
+            every_layer,
+            every_layer and _has_state(text),
         )
+
+    def kv_bytes(self, tokens: int) -> float:
+        """KV bytes of a prompt: its tokens, the part of each window they fill, and the states."""
+        windows = sum(min(tokens, window) * size for window, size in self.windows)
+        return tokens * self.kv_bytes_per_token + windows + self.kv_fixed_bytes
 
     def prefill_s(self, tokens: int, gpus: int) -> float:
         """Estimated prefill time of a prompt on a number of GPUs."""
-        per_token = (
-            2 * self.active_parameters + 2 * self.layers * self.heads * self.head_dim * tokens
-        )
+        attended = self.full_layers * tokens + sum(min(tokens, w) for w, _ in self.windows)
+        per_token = 2 * self.active_parameters + 2 * self.heads * self.head_dim * attended
         return tokens * per_token / (PREFILL_FLOPS_PER_GPU * gpus)
 
 
@@ -172,7 +429,7 @@ class Estimate:
 def terms(shape: ModelShape, settings: Settings, tokens: int) -> Terms:
     """First-token budget terms of a prompt length."""
     fixed, rate = settings.transfer()
-    first_token = fixed + tokens * shape.kv_bytes_per_token / rate
+    first_token = fixed + shape.kv_bytes(tokens) / rate
     deadline = P99_FACTOR * first_token + CANDIDATE_PAD_S + settings.margin_s
     return Terms(tokens, deadline, shape.prefill_s(tokens, settings.gpus), settings.overhead_s)
 

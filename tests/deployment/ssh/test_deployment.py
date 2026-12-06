@@ -2,14 +2,22 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
+import shutil
+import subprocess
+from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
+from narwhal.deployment.pipeline import run_record
 from narwhal.deployment.pipeline.deploy_graph import ENGINE, GROUP, HOST, ROUTER, ROUTER_PAIR
-from narwhal.deployment.pipeline.runner.contract import Input
+from narwhal.deployment.pipeline.graph import INPUT
+from narwhal.deployment.pipeline.runner.contract import Input, Outcome, StageFailed
 from narwhal.deployment.provision.discovery import derive_hosts
+from narwhal.deployment.provision.images import remote_dir
 from narwhal.deployment.ssh.inputs import DESTINATIONS, placed
 from narwhal.deployment.ssh.target.deployment import (
     Deployment,
@@ -22,8 +30,10 @@ from narwhal.deployment.ssh.target.deployment import (
     refused_images,
     stranded,
 )
+from narwhal.deployment.ssh.target.engines import Engines
 
 A = "deploy@host-a"
+RUN_ID = "0123456789abcdef0123456789abcdef"
 
 
 def test_the_topology_lists_hosts_engines_and_routers(paired_env, tmp_path):
@@ -188,3 +198,162 @@ def test_publish_status_warns_of_each_router_host_it_missed(rolled, answer):
 
 def test_publish_status_writes_nothing_without_a_run_record(env, tmp_path):
     assert Deployment(tmp_path, env).publish_status() == []
+
+
+@pytest.mark.parametrize("removed", [False, True], ids=["held", "removed"])
+def test_the_role_files_hold_while_the_host_keeps_each_of_them(tmp_path, removed):
+    recorded = {"host": "host-a", "files": ["runs/deployment/env/.env.router"]}
+    env_file = tmp_path / remote_dir(RUN_ID) / "runs/deployment/env/.env.router"
+    env_file.parent.mkdir(parents=True)
+    env_file.write_text("ROLE=router\n")
+    if removed:
+        env_file.unlink()
+    shell = SimpleNamespace(
+        run=lambda host, stage, operation, script: (
+            subprocess.run(
+                ["sh", "-c", script], cwd=tmp_path, capture_output=True, text=True, check=True
+            ).stdout
+        )
+    )
+    deployment = SimpleNamespace(
+        run_id=lambda: RUN_ID,
+        live_ssh=lambda instance: shell,
+        host=lambda identifier: identifier,
+    )
+
+    found = Engines(deployment).role_files_now("host-a", recorded)  # type: ignore[arg-type]
+
+    assert found == (None if removed else recorded)
+
+
+ROLE_ENV_FILE = "runs/deployment/env/.env.engine-1"
+
+
+class RolesRun:
+    """Runs of the stages up to roles, with the live role file check reading one home per host."""
+
+    def __init__(self, directory: Path) -> None:
+        self.directory = directory
+        self.home = directory / "home"
+        self.failing: set[str] = set()
+        self.ran: list[str] = []
+
+    def copied(self, host: str) -> Path:
+        """Role environment file that roles copied to a host."""
+        run_id = run_record.read(self.directory / "run")["run_id"]
+        return self.home / host / remote_dir(run_id) / ROLE_ENV_FILE
+
+    def __call__(self, env, *, fail=()):
+        """Stages that ran and the recorded stages after a run until roles."""
+        self.failing = set(fail)
+        deployment = Deployment(self.directory / "run", env)
+        deployment.announce = lambda line: None
+        deployment.live_ssh = lambda instance="": SimpleNamespace(  # type: ignore[method-assign]
+            run=self._host_shell
+        )
+        runner = deployment.runner()
+        runner.actions = {
+            "access": lambda context: None,
+            "images": lambda context: Outcome(
+                {"host_images": {"host": context.instance, "images": {}}}
+            ),
+            "model": lambda context: Outcome({"staged_model": {"hosts": {}}}),
+            "discover": lambda context: Outcome({"topology": {}}),
+            "roles": self._roles,
+        }
+        held = {"host_images": lambda instance, recorded: recorded}
+        held["staged_model"] = held["host_images"]
+        runner.probes.update(held)
+        inputs = {
+            name: Input.value(None, "test")
+            for name, fact in runner.graph.facts.items()
+            if fact.kind == INPUT
+        }
+        self.ran = []
+        with contextlib.suppress(StageFailed):
+            runner.run(inputs, until="roles")
+        return sorted(self.ran), run_record.read(self.directory / "run")["stages"]
+
+    def _host_shell(self, host, stage, operation, script):
+        (self.home / host.id).mkdir(parents=True, exist_ok=True)
+        return subprocess.run(
+            ["sh", "-c", script],
+            cwd=self.home / host.id,
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout
+
+    def _roles(self, context):
+        self.ran.append(context.instance)
+        if context.instance in self.failing:
+            raise ValueError(f"{context.instance}: the copy failed")
+        copied = self.home / context.instance / remote_dir(context.run_id) / ROLE_ENV_FILE
+        copied.parent.mkdir(parents=True, exist_ok=True)
+        copied.write_text("ROLE=engine-1\n")
+        return Outcome({"role_files": {"host": context.instance, "files": [ROLE_ENV_FILE]}})
+
+
+@pytest.fixture
+def roles_run(tmp_path):
+    """Runs of the stages up to roles in a run directory of the test."""
+    return RolesRun(tmp_path)
+
+
+def test_roles_runs_again_after_it_failed_on_the_engine_1_host(env, roles_run):
+    _, stages = roles_run(env, fail={"node-1"})
+    assert stages["roles[node-1]"]["status"] == "failed"
+    assert stages["roles[node-2]"]["status"] == "passed"
+
+    ran, stages = roles_run(env)
+
+    assert ran == ["node-1"]
+    assert {stages[f"roles[{host}]"]["status"] for host in ("node-1", "node-2")} == {"passed"}
+
+
+def test_roles_runs_on_the_new_host_of_engine_1(env, roles_run):
+    roles_run(env)
+    moved = {**env, "NARWHAL_NODE_1_SSH": "deploy@host-c"}
+
+    ran, stages = roles_run(moved)
+
+    assert ran == ["node-3"]
+    assert stages["roles[node-3]"]["status"] == "passed"
+    assert stages["roles[node-2]"]["status"] == "passed"
+
+
+def test_roles_runs_again_on_the_host_that_lost_a_role_file(env, roles_run):
+    roles_run(env)
+    roles_run.copied("node-2").unlink()
+
+    ran, _ = roles_run(env)
+
+    assert ran == ["node-2"]
+    assert roles_run.copied("node-2").is_file()
+
+
+def test_roles_runs_again_on_the_host_that_lost_its_run_directory(env, roles_run):
+    roles_run(env)
+    shutil.rmtree(roles_run.copied("node-1").parents[3])
+
+    ran, _ = roles_run(env)
+
+    assert ran == ["node-1"]
+
+
+def test_roles_runs_again_on_every_host_after_an_upgrade_from_a_record_without_role_files(
+    env, roles_run
+):
+    roles_run(env)
+    record = run_record.read(roles_run.directory / "run")
+    for host in ("node-1", "node-2"):
+        entry = record["stages"][f"roles[{host}]"]
+        del entry["products"]["role_files"]
+        entry["observed_at"].pop("role_files", None)
+        entry["definition"] = "sha256:" + "0" * 64
+    run_record.write(roles_run.directory / "run", record)
+
+    ran, stages = roles_run(env)
+
+    assert ran == ["node-1", "node-2"]
+    assert stages["roles[node-1]"]["reasons"] == ["the stage definition changed"]

@@ -13,7 +13,7 @@ import pytest
 from narwhal.deployment.ssh.target import frontends
 from narwhal.deployment.ssh.target.routers import Routers
 
-ROUTER_ENV = ". ./runs/deployment/.env.router"
+ROUTER_ENV = ". ./runs/deployment/env/.env.router"
 
 
 class Shell:
@@ -93,7 +93,13 @@ class Units:
     """Fake container supervisor of the standby host."""
 
     def __init__(self) -> None:
+        self.halted: list[str] = []
         self.discarded: list[str] = []
+
+    def halt(self, name: str) -> str:
+        """Record a halted container and return its ID."""
+        self.halted.append(name)
+        return "c" * 64
 
     def discard(self, name: str) -> bool:
         """Record a discarded container."""
@@ -123,17 +129,40 @@ def standby_context(tmp_path: Path, before: dict[str, Any]) -> SimpleNamespace:
     return SimpleNamespace(stage="router-start", run_id="run", sibling=lambda _: record)
 
 
+LEASE = ["--lease-url", "http://w:8470"]
+
+
 @pytest.mark.parametrize(
     "before",
     [
         {"fleet_sha256": "old", "engines": {"n1": "a"}},
         {"fleet_sha256": "new", "engines": {"n1": "replaced"}},
         {"fleet_sha256": "new"},
-        {},
     ],
-    ids=["another-fleet-file", "another-engine", "no-engines-recorded", "no-record-file"],
+    ids=["another-fleet-file", "another-engine", "no-engines-recorded"],
 )
-def test_the_primary_stops_a_standby_router_that_serves_an_earlier_fleet(tmp_path, before):
+def test_the_primary_halts_a_standby_router_that_serves_an_earlier_fleet(tmp_path, before):
+    deployment = PairDeployment(tmp_path)
+    state = {"fleet_sha256": "new", "engines": {"n1": "a"}}
+
+    stopped = Routers(deployment)._stop_outdated_standby(  # type: ignore[arg-type]
+        standby_context(tmp_path, {**before, "settings": {"lease": LEASE}}),  # type: ignore[arg-type]
+        Shell(),  # type: ignore[arg-type]
+        state,
+        LEASE,
+    )
+
+    assert stopped == (True, "c" * 64)
+    assert deployment.units.halted == ["router"]
+    assert deployment.units.discarded == []
+
+
+@pytest.mark.parametrize(
+    "before",
+    [{"fleet_sha256": "old", "settings": {"lease": ["--lease-url", "http://w0:8470"]}}, {}],
+    ids=["other-lease", "no-record-file"],
+)
+def test_the_primary_removes_an_outdated_standby_router_on_other_lease_options(tmp_path, before):
     deployment = PairDeployment(tmp_path)
     state = {"fleet_sha256": "new", "engines": {"n1": "a"}}
 
@@ -141,11 +170,12 @@ def test_the_primary_stops_a_standby_router_that_serves_an_earlier_fleet(tmp_pat
         standby_context(tmp_path, before),  # type: ignore[arg-type]
         Shell(),  # type: ignore[arg-type]
         state,
+        LEASE,
     )
 
-    assert stopped is not None
-    assert stopped.id == "host-b"
+    assert stopped == (True, None)
     assert deployment.units.discarded == ["router"]
+    assert deployment.units.halted == []
 
 
 def test_the_primary_keeps_a_standby_router_that_serves_the_fleet_of_the_run(tmp_path):
@@ -156,9 +186,11 @@ def test_the_primary_keeps_a_standby_router_that_serves_the_fleet_of_the_run(tmp
         standby_context(tmp_path, dict(state)),  # type: ignore[arg-type]
         Shell(),  # type: ignore[arg-type]
         state,
+        LEASE,
     )
 
-    assert stopped is None
+    assert stopped == (False, None)
+    assert deployment.units.halted == []
     assert deployment.units.discarded == []
 
 
@@ -183,3 +215,26 @@ def test_the_trusted_certificates_hold_complete_certificate_blocks_only(pem, kep
 
     assert found.count("-----END CERTIFICATE-----") == kept
     assert "SECRET" not in found
+
+
+@pytest.mark.parametrize("mounts", [None, "sha256:earlier"], ids=["unrecorded", "earlier"])
+def test_a_router_with_the_mounts_of_an_earlier_release_starts_again(tmp_path, mounts):
+    state = {"fleet_sha256": "f", "engines": {}, "settings": {"url": "u"}, "mounts": "sha256:now"}
+    before = {key: value for key, value in state.items() if key != "mounts"}
+    if mounts is not None:
+        before["mounts"] = mounts
+    (tmp_path / "attempt").mkdir()
+    (tmp_path / "attempt/router.json").write_text(json.dumps(before))
+    messages: list[str] = []
+    deployment = SimpleNamespace(directory=tmp_path, announce=messages.append)
+    previous = {"directory": "attempt", "products": {"router_identity": {"host": "host-a"}}}
+
+    kept = Routers(deployment)._readmit(  # type: ignore[arg-type]
+        SimpleNamespace(), SimpleNamespace(id="host-a"), None, previous, state, "u"
+    )
+
+    assert kept is None
+    assert messages == [
+        "router-start: host-a's router runs with the container mounts of another Narwhal "
+        "version; it starts again with the current ones"
+    ]

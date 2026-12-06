@@ -266,6 +266,8 @@ EVERY = set(DEPLOY_GRAPH.order())
         ("slo", {"fleet-limits", "preflight", "router-start", "trial"}),
         ("trial", {"trial"}),
         ("launch", {"engine-check", "engine-start"}),
+        ("role_files", {"roles"}),
+        ("container_mounts", {"witness-start", "sidecar-start", "router-start"}),
         ("cache_geometry", {"cache-groups", "fabric-budget", "fabric-edge"}),
         (
             "link",
@@ -280,6 +282,11 @@ EVERY = set(DEPLOY_GRAPH.order())
 )
 def test_deploy_graph_reruns_the_stages_its_rerun_table_lists(name, stages):
     assert {rerun.stage for rerun in DEPLOY_GRAPH.reruns(name)} == stages
+
+
+def test_the_roles_stage_records_the_role_files_that_a_live_check_finds_on_the_host():
+    assert DEPLOY_GRAPH.stages["roles"].produces == ("role_files",)
+    assert DEPLOY_GRAPH.facts["role_files"].kind == LIVE
 
 
 def test_deploy_graph_reruns_attest_capture_for_every_engine_when_a_contract_changes():

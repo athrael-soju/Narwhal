@@ -121,7 +121,7 @@ def test_a_fleet_with_its_own_attestation_key_signs_with_it():
 @pytest.mark.parametrize(
     ("name", "path"),
     [
-        (".env.engine-1", "runs/deployment/.env.engine-1"),
+        (".env.engine-1", "runs/deployment/env/.env.engine-1"),
         ("fleet.local.json", "runs/deployment/fleet.json"),
         ("profiling-limits.json", "runs/deployment/profiling-limits.json"),
         ("probe.py", "runs/deployment-tools/probe.py"),
@@ -189,8 +189,14 @@ def test_copy_sends_the_role_files_as_a_tar_of_private_files(tmp_path, shell):
     for name in role_files(ENGINE, ["probe.py"]):
         (tmp_path / name).write_text(name)
 
-    copy(shell, ENGINE, tmp_path, "Narwhal-deploy/run", ["probe.py"])
+    files = copy(shell, ENGINE, tmp_path, "Narwhal-deploy/run", ["probe.py"])
 
+    assert files == [
+        "config/engine-launch.engine-2.json",
+        "runs/deployment-tools/probe.py",
+        "runs/deployment/attestation.key",
+        "runs/deployment/env/.env.engine-2",
+    ]
     [(host, operation, payload)] = shell.calls
     assert (host, operation) == ("node-2", "copy the role files")
     with tarfile.open(fileobj=io.BytesIO(payload)) as tar:
@@ -202,7 +208,7 @@ def test_copy_sends_the_role_files_as_a_tar_of_private_files(tmp_path, shell):
 
 def test_copy_removes_the_role_files_of_the_roles_a_host_lost(tmp_path):
     host = tmp_path / "host"
-    former = ["runs/deployment/.env.router", "runs/deployment/fleet.json"]
+    former = ["runs/deployment/env/.env.router", "runs/deployment/fleet.json"]
     former += ["runs/deployment/profiling-limits.json", "runs/deployment/attestation.key"]
     former += ["config/engine-launch.engine-1.json"]
     for path in [*former, "runs/deployment/credentials/router/K"]:
@@ -218,8 +224,50 @@ def test_copy_removes_the_role_files_of_the_roles_a_host_lost(tmp_path):
     )
 
     assert [path for path in former if (host / path).exists()] == []
-    assert (host / "runs/deployment/.env.witness").read_text() == ".env.witness"
+    assert (host / "runs/deployment/env/.env.witness").read_text() == ".env.witness"
     assert (host / "runs/deployment/credentials/router/K").exists()
+
+
+@pytest.mark.parametrize(
+    ("present", "printed"),
+    [
+        (["runs/deployment/env/.env.router", "runs/deployment/fleet.json"], ""),
+        (["runs/deployment/fleet.json"], "runs/deployment/env/.env.router\n"),
+        (None, "run\n"),
+    ],
+    ids=["complete", "missing-file", "missing-directory"],
+)
+def test_missing_script_prints_each_role_file_the_host_lacks(tmp_path, present, printed):
+    for path in present or []:
+        (tmp_path / "run" / path).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / "run" / path).write_text("kept")
+    script = images.missing_script(
+        "run", ["runs/deployment/env/.env.router", "runs/deployment/fleet.json"]
+    )
+
+    found = subprocess.run(["sh", "-c", script], cwd=tmp_path, capture_output=True, text=True)
+
+    assert (found.returncode, found.stdout) == (0, printed)
+
+
+def test_copy_removes_the_environment_files_where_earlier_releases_kept_them(tmp_path):
+    host = tmp_path / "host"
+    earlier = ["runs/deployment/.env.witness", "runs/deployment/.env.router"]
+    for path in earlier:
+        (host / path).parent.mkdir(parents=True, exist_ok=True)
+        (host / path).write_text("old")
+    names = role_files(WITNESS, [])
+    for name in names:
+        (tmp_path / name).write_text(name)
+    files = {name: file_digest(tmp_path / name) for name in names}
+
+    subprocess.run(
+        ["sh", "-c", copy_script(str(host), files)], input=archive(tmp_path, names), check=True
+    )
+
+    assert [path for path in earlier if (host / path).exists()] == []
+    assert (host / "runs/deployment/env/.env.witness").read_text() == ".env.witness"
+    assert (host / "runs/deployment/env").stat().st_mode & 0o777 == 0o700
 
 
 def test_recorded_returns_the_image_id_the_images_stage_found(tmp_path):
