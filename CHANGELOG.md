@@ -19,6 +19,7 @@ All notable changes to Narwhal are documented in this file. Releases after 0.52.
 
 - `preflight` warms each consumer with one handoff before it holds the consume probes to the first-token deadline. A deployment that kept `profile` and `calibrate` failed `consume` on restarted SGLang engines, whose first handoff missed the deadline.
 - The router leaves an engine's first handoff after it joins or takes the decode role, and the handoffs that overlap it, out of the handoff delay that admission adds to the projected TTFT. On SGLang v1.0.0 those handoffs took 7 to 9 s, and the delay they set refused every request of the next interval with HTTP 429.
+- On SSH hosts, the primary's `router-start` stops a standby router that serves an earlier fleet file or other engines on the run's lease options. When the primary's router then fails to start, the stage starts the standby's router again if no router runs on the primary's host or if it cannot check that host. The standby's router takes the lease and serves when its takeover checks pass. Before, a failed start left the pair with no router until the next run.
 
 ### Security
 

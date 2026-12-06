@@ -93,7 +93,13 @@ class Units:
     """Fake container supervisor of the standby host."""
 
     def __init__(self) -> None:
+        self.halted: list[str] = []
         self.discarded: list[str] = []
+
+    def halt(self, name: str) -> str:
+        """Record a halted container and return its ID."""
+        self.halted.append(name)
+        return "c" * 64
 
     def discard(self, name: str) -> bool:
         """Record a discarded container."""
@@ -123,17 +129,40 @@ def standby_context(tmp_path: Path, before: dict[str, Any]) -> SimpleNamespace:
     return SimpleNamespace(stage="router-start", run_id="run", sibling=lambda _: record)
 
 
+LEASE = ["--lease-url", "http://w:8470"]
+
+
 @pytest.mark.parametrize(
     "before",
     [
         {"fleet_sha256": "old", "engines": {"n1": "a"}},
         {"fleet_sha256": "new", "engines": {"n1": "replaced"}},
         {"fleet_sha256": "new"},
-        {},
     ],
-    ids=["another-fleet-file", "another-engine", "no-engines-recorded", "no-record-file"],
+    ids=["another-fleet-file", "another-engine", "no-engines-recorded"],
 )
-def test_the_primary_stops_a_standby_router_that_serves_an_earlier_fleet(tmp_path, before):
+def test_the_primary_halts_a_standby_router_that_serves_an_earlier_fleet(tmp_path, before):
+    deployment = PairDeployment(tmp_path)
+    state = {"fleet_sha256": "new", "engines": {"n1": "a"}}
+
+    stopped = Routers(deployment)._stop_outdated_standby(  # type: ignore[arg-type]
+        standby_context(tmp_path, {**before, "settings": {"lease": LEASE}}),  # type: ignore[arg-type]
+        Shell(),  # type: ignore[arg-type]
+        state,
+        LEASE,
+    )
+
+    assert stopped == (True, "c" * 64)
+    assert deployment.units.halted == ["router"]
+    assert deployment.units.discarded == []
+
+
+@pytest.mark.parametrize(
+    "before",
+    [{"fleet_sha256": "old", "settings": {"lease": ["--lease-url", "http://w0:8470"]}}, {}],
+    ids=["other-lease", "no-record-file"],
+)
+def test_the_primary_removes_an_outdated_standby_router_on_other_lease_options(tmp_path, before):
     deployment = PairDeployment(tmp_path)
     state = {"fleet_sha256": "new", "engines": {"n1": "a"}}
 
@@ -141,11 +170,12 @@ def test_the_primary_stops_a_standby_router_that_serves_an_earlier_fleet(tmp_pat
         standby_context(tmp_path, before),  # type: ignore[arg-type]
         Shell(),  # type: ignore[arg-type]
         state,
+        LEASE,
     )
 
-    assert stopped is not None
-    assert stopped.id == "host-b"
+    assert stopped == (True, None)
     assert deployment.units.discarded == ["router"]
+    assert deployment.units.halted == []
 
 
 def test_the_primary_keeps_a_standby_router_that_serves_the_fleet_of_the_run(tmp_path):
@@ -156,9 +186,11 @@ def test_the_primary_keeps_a_standby_router_that_serves_the_fleet_of_the_run(tmp
         standby_context(tmp_path, dict(state)),  # type: ignore[arg-type]
         Shell(),  # type: ignore[arg-type]
         state,
+        LEASE,
     )
 
-    assert stopped is None
+    assert stopped == (False, None)
+    assert deployment.units.halted == []
     assert deployment.units.discarded == []
 
 
