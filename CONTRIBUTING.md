@@ -857,3 +857,27 @@ Write for engineers who know the codebase: direct, precise and concise, in Ameri
 - Generic headings: "Outcome", "What changes", "Outstanding work" and "Key takeaways".
 
 The wording rules also apply to generated pages. Fix a violation there in the generator's source. A page that passes the check can still be inaccurate or unclear, and review decides that.
+
+### Writing for humans
+
+Agents draft much of the text in this repository. Edit each draft until it reads like one engineer explaining something to another. These rules cover documentation, docstrings, help text, error messages, changelog entries, issues and pull requests.
+
+- **Say what it does.** Replace praise such as "seamless", "robust", "powerful" and "comprehensive" with the behavior or the measurement.
+- **Cut filler.** Delete "note that", "simply", "just", "very" and "basically".
+- **Start with the action.** Write "Run `narwhal deploy plan`", not "You can run `narwhal deploy plan`". Reword sentences that open with "There is" or "There are".
+- **Use literal verbs.** A file contains a key, an option sets a limit and a function returns a value. Keep "hold" for leases and seats, where it is the technical term.
+- **Use short words.** Write "use", "start" and "connect", not "utilize", "initiate" and "establish connectivity".
+- **Leave out difficulty.** A step that is "easy" or "straightforward" for you may not be for the reader.
+- **Skip the framing.** Begin with the content, not with "This section describes". End when the content ends, without a summary.
+- **Be specific.** Give the option, the default, the command or the limit, not "the appropriate settings". List the items that exist, not three for rhythm.
+- **Keep sentences short.** Give each sentence one idea, in the active voice and the present tense. Move a second condition into its own sentence.
+- **Avoid asides.** Make a remark between dashes its own sentence, or delete it.
+
+| Draft | Edited |
+| --- | --- |
+| The estimate does not read the layer layout that the config names. | The estimator does not support the config's layer layout. |
+| Docker cannot mount a path that holds `,` or `:`. | A mounted path must not contain `,` or `:`. |
+| Narwhal provides robust failover, ensuring seamless availability. | When the active router stops renewing the lease, the standby takes over. |
+| There are two routers that you can configure for high availability. | Configure two routers for failover. |
+
+Read the result aloud. Rewrite any sentence you would not say to a colleague, and check that the edit kept every condition, number and name.
