@@ -221,10 +221,13 @@ class InstanceMonitor:
         w.touch(self._clock())
         w.current = self.running_prefill_seconds(iid)
 
-    def seat_legs(self, iid: str) -> tuple[list[Request], list[Request]]:
-        """Decode legs of an engine that hold a sequence seat, and those that wait for one."""
+    def seat_legs(self, iid: str, unattested: int = 0) -> tuple[list[Request], list[Request]]:
+        """Decode legs of an engine that hold a sequence seat, and those that wait for one.
+
+        `unattested` is the seat count of an engine with no attested limit, or 0 for no limit.
+        """
         legs = list(self.instances[iid].decode.values())
-        limit = self.sequence_limit(iid)
+        limit = self.sequence_limit(iid) or unattested
         if limit <= 0 or len(legs) <= limit:
             return legs, []
         return legs[:limit], legs[limit:]
