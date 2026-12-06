@@ -634,6 +634,10 @@ def test_the_digest_workflow_refreshes_weekly_and_dispatches_ci():
     assert 'gh workflow run ci.yml --repo "$GITHUB_REPOSITORY" --ref "$BRANCH"' in script
     assert 'gh workflow run pr-title.yml --repo "$GITHUB_REPOSITORY" --ref "$BRANCH"' in script
     assert '-f pr_number="$number"' in script
+    assert (
+        "if ! git diff --quiet HEAD^ -- tools/maintenance/chart_e2e.py; then\n"
+        '  gh workflow run chart-e2e.yml --repo "$GITHUB_REPOSITORY" --ref "$BRANCH"\n'
+    ) in script
     assert "--base main" in script
     assert job["env"]["TITLE"].startswith("build(deps): ")
 
@@ -643,6 +647,7 @@ def test_the_kind_check_runs_nightly_and_on_a_change_to_itself():
     found = triggers(workflow)
 
     assert set(found) == {"schedule", "workflow_dispatch", "pull_request"}
+    assert re.fullmatch(r"\d+ \d+ \* \* \*", found["schedule"][0]["cron"])
     assert found["pull_request"]["paths"] == [
         ".github/workflows/chart-e2e.yml",
         "tools/maintenance/chart_e2e.py",
