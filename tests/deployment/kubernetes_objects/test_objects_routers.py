@@ -235,6 +235,9 @@ def test_haproxy_config_forwards_to_each_router_pod_by_its_cluster_name():
     assert "server router-b router-1.routers.narwhal.svc.cluster.local:8000" in config
     assert "ROUTER_A_ADDRESS" not in config
     assert "resolvers kubernetes" in config
+    assert [line.strip() for line in config.splitlines() if line.strip().startswith("bind ")] == [
+        "bind :8000 proto h1"
+    ]
 
 
 def test_haproxy_runs_its_config_and_leaves_a_lost_node_after_30_seconds(fleet):
