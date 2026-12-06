@@ -6,6 +6,7 @@ All notable changes to Narwhal are documented in this file. Releases after 0.52.
 
 ### Changed
 
+- The tested TensorRT-LLM image is `nvcr.io/nvidia/tensorrt-llm/release:1.4.0rc5`. 1.3.0, the latest stable release, has no `trtllm-serve --set`, which Narwhal uses for KV cache block reuse and for the GPU memory limit on a shared GPU.
 - `calibrate` takes 10 samples per group by default instead of 100, and a complete calibration needs at least 10. `spec.calibration.samples`, `NARWHAL_CALIBRATION_SAMPLES` and `narwhal-check --samples` accept 10 to 100000. In 18 live calibrations, the first 10 samples of each group gave the same first-token deadline within 0.04 s, because the 0.5 s pad dominates it. A fleet file that sets `samples` keeps its value. A calibration base taken with another sample count is measured again.
 - The tested SGLang image is `lmsysorg/sglang:v1.0.0`. SGLang 1.0 switches an engine's role only for a request with its admin key, so engines launch with the engine key as both `--api-key` and `--admin-api-key`, and an SGLang fleet needs `engineKey` in the secrets file on SSH or `spec.engines.apiKeySecret` on Kubernetes; `deploy init` generates it. `ENGINE_ARGS` accepts `--disable-decode-cuda-graph` and `--disable-prefill-cuda-graph` in place of `--disable-cuda-graph`, which SGLang 1.0 removed.
 
