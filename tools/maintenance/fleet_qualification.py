@@ -26,12 +26,10 @@ from typing import IO, Any
 import yaml
 
 DESCRIPTION = (
-    "Qualify one engine backend on SSH hosts. make fleet-qualify runs this command. It deploys "
-    "the fleet file with the capacity trial as a new run, checks the deployment, the fleet, "
-    "Prometheus, the Grafana dashboard and, with --baseline, the trial's median latencies, and "
-    "then stops the fleet. It writes result.json, the run directory and the output of each "
-    "command to the --out directory, prints one JSON line for each check and exits 1 when a "
-    "check fails."
+    "Qualify an engine backend on SSH GPU hosts. Deploy the fleet as a new run, check the "
+    "deployment, fleet, Prometheus and Grafana, and compare trial median latencies when "
+    "--baseline is supplied. Stop the fleet and write result.json, the run directory and "
+    "command output to --out. Print one JSON line per check. Exit 1 if any check fails."
 )
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -70,8 +68,8 @@ COMPARED = ("ttft_s", "tpot_s")
 MAX_RATIO = 1.10
 TUNNEL_SECONDS = 60
 STOP_SECONDS = 600
-# The routers export the deployment's timestamps only once run ends. A scrape and Grafana's
-# rounding of a window's end then take up to 20 seconds to show them.
+# Deployment timestamps become available after the run completes. Prometheus scrape latency and
+# Grafana window rounding can delay visibility by up to 20 s.
 SETTLE_SECONDS = 60
 SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
 
@@ -79,7 +77,7 @@ Fetch = Callable[[str, Any], Any]
 
 
 class Failure(RuntimeError):
-    """A check that failed, with its problems."""
+    """Qualification check failure with diagnostic details."""
 
     def __init__(self, *problems: str) -> None:
         super().__init__("; ".join(problems))
@@ -97,7 +95,7 @@ def interrupt(signum: int, frame: object) -> None:
 
 
 def handle(handler: Callable[[int, object], None]) -> None:
-    """Handle each signal that this process was not started to ignore."""
+    """Install the handler for signals not already ignored by the process."""
     for signum in SIGNALS:
         if signal.getsignal(signum) is not signal.SIG_IGN:
             signal.signal(signum, handler)
@@ -119,7 +117,7 @@ def deferred() -> Iterator[None]:
 
 
 class Narwhal:
-    """Runs narwhal commands of this interpreter's environment on one fleet file and run."""
+    """Run Narwhal commands in the current Python environment for one fleet and run directory."""
 
     def __init__(self, fleet: Path, out: Path) -> None:
         self.fleet = fleet
@@ -129,7 +127,7 @@ class Narwhal:
     def start(
         self, arguments: Sequence[str], stdout: IO[str], stderr: IO[str]
     ) -> subprocess.Popen[str]:
-        """Start a command in a session of its own, which a terminal's Ctrl-C does not reach."""
+        """Start a command in its own session so terminal Ctrl-C does not interrupt it directly."""
         return subprocess.Popen(
             [*COMMAND, *arguments, "--fleet", str(self.fleet), "--run", str(self.run)],
             cwd=self.fleet.parent,
@@ -191,7 +189,7 @@ def stop(process: subprocess.Popen[str]) -> None:
 
 
 def free_ports(count: int) -> list[int]:
-    """Distinct loopback ports that nothing listens on."""
+    """Allocate distinct unused loopback ports."""
     sockets = [socket.create_server(("127.0.0.1", 0)) for _ in range(count)]
     try:
         return [int(found.getsockname()[1]) for found in sockets]
@@ -215,7 +213,7 @@ def await_port(port: int, process: subprocess.Popen[str]) -> None:
 
 
 def fetch(url: str, body: Any = None) -> Any:
-    """JSON response of a forwarded service, with a POST when there is a body."""
+    """Fetch a JSON response from a forwarded service; use POST if a request body is provided."""
     data = None if body is None else json.dumps(body).encode()
     request = urllib.request.Request(url, data, {"Content-Type": "application/json"})
     # The services are on loopback, so a proxy from the environment does not apply.
@@ -239,7 +237,7 @@ def live_states(document: dict[str, Any]) -> dict[str, str]:
 
 
 def status_problems(code: int, document: dict[str, Any]) -> list[str]:
-    """Problems of a deployed fleet: a stage not passed, a live check or an unrecorded container."""
+    """Return failed stage checks, failed live checks and unrecorded-container diagnostics."""
     data = document.get("data") or {}
     states = live_states(document)
     problems = messages(code, document)
@@ -250,7 +248,7 @@ def status_problems(code: int, document: dict[str, Any]) -> list[str]:
     ]
     problems += [f"{key}: {state}" for key, state in states.items() if state not in HOLDS]
     if data.get("unrecorded") is None:
-        problems.append("the search for containers that the run did not record failed")
+        problems.append("Failed to enumerate unrecorded containers.")
     elif data["unrecorded"]:
         problems.append(f"{len(data['unrecorded'])} containers that the run did not record")
     if not states:
@@ -259,7 +257,7 @@ def status_problems(code: int, document: dict[str, Any]) -> list[str]:
 
 
 def fleet_problems(code: int, document: dict[str, Any], engines: int) -> list[str]:
-    """Problems of the routers and of the engines that they place requests on."""
+    """Return router readiness and engine membership errors."""
     data = document.get("data") or {}
     members = (data.get("membership") or {}).get("engines") or []
     problems = messages(code, document)
@@ -282,7 +280,7 @@ def fleet_problems(code: int, document: dict[str, Any], engines: int) -> list[st
 
 
 def prometheus_problems(url: str, states: dict[str, str], since: float, get: Fetch) -> list[str]:
-    """Problems of the scrape targets and the rules, and each alert that fired since a time."""
+    """Check Prometheus targets, rule health and alerts fired since the supplied timestamp."""
     problems = []
     targets = get(f"{url}/api/v1/targets?state=active", None)["data"]["activeTargets"]
     for target in targets:
@@ -312,14 +310,14 @@ def prometheus_problems(url: str, states: dict[str, str], since: float, get: Fet
 
 
 def panels(items: list[dict[str, Any]]) -> Iterator[dict[str, Any]]:
-    """Every panel of a dashboard, with the panels inside rows."""
+    """Yield dashboard panels recursively, including nested rows."""
     for item in items:
         yield item
         yield from panels(item.get("panels") or [])
 
 
 def has_data(result: dict[str, Any]) -> bool:
-    """Whether a query result holds a value."""
+    """Return whether the query result contains any non-null data value."""
     for frame in result.get("frames") or []:
         columns = (frame.get("data") or {}).get("values") or []
         # The first column of a frame with more than one is its time.
@@ -330,7 +328,7 @@ def has_data(result: dict[str, Any]) -> bool:
 
 
 def grafana_problems(url: str, since: float, witness: bool, get: Fetch) -> list[str]:
-    """Dashboard queries that fail, or that return no data since a time."""
+    """Return errors and missing data from dashboard queries over the requested time window."""
     sources = [
         row["uid"] for row in get(f"{url}/api/datasources", None) if row["type"] == "prometheus"
     ]
@@ -392,10 +390,10 @@ def grafana_problems(url: str, since: float, witness: bool, get: Fetch) -> list[
 
 
 def read_json(path: Path) -> dict[str, Any]:
-    """JSON object of a file."""
+    """Read a JSON object from a file."""
     document = json.loads(path.read_text())
     if not isinstance(document, dict):
-        raise ValueError(f"{path} holds no JSON object")
+        raise ValueError(f"{path} must contain a JSON object.")
     return document
 
 
@@ -405,7 +403,7 @@ def digest(value: Any) -> str:
 
 
 def subject(run: Path, record: dict[str, Any]) -> dict[str, Any]:
-    """What a run qualified. Two results compare only when their subjects are equal."""
+    """Return the backend, engine count, hardware, model and trial that results are compared on."""
     discover = run / record["stages"]["discover"]["directory"]
     fleet = read_json(discover / "config" / "fleet.json")
     engines = [
@@ -436,12 +434,12 @@ def rates(run: Path, record: dict[str, Any]) -> list[dict[str, Any]]:
 def baseline_problems(
     result: dict[str, Any], baseline: dict[str, Any], max_ratio: float
 ) -> list[str]:
-    """Medians that exceed the baseline's by more than a ratio, or a baseline of another subject."""
+    """Return baseline compatibility errors and median-latency regressions above max_ratio."""
     differences = [
         key for key, value in result["subject"].items() if baseline["subject"].get(key) != value
     ]
     if differences:
-        return [f"the baseline has another {', '.join(differences)}"]
+        return [f"Baseline mismatch: {', '.join(differences)}."]
     problems = []
     for now, before in zip(result["rates"], baseline["rates"], strict=True):
         for metric in COMPARED:
@@ -519,7 +517,10 @@ class Qualification:
         )
 
     def deployed(self) -> None:
-        """Run every check of a deployed fleet, whichever of them fail."""
+        """Run the deployment, fleet, monitoring and trial checks, even if an earlier check fails.
+
+        Compare the baseline only after a successful trial.
+        """
         code, status = self.narwhal("status", ["deploy", "status"])
         states = live_states(status)
         engines = sum(key.startswith("engine_identity") for key in states)
@@ -548,7 +549,7 @@ class Qualification:
             return problems + found
 
     def measured(self) -> list[str]:
-        """Record the trial's latencies and what they were measured on."""
+        """Record trial latencies and the configuration used to obtain them."""
         record = read_json(self.narwhal.run / "run.json")
         self.result["narwhal_version"] = record["narwhal_version"]
         self.result["rates"] = rates(self.narwhal.run, record)
@@ -592,7 +593,7 @@ def arguments(argv: Sequence[str] | None) -> argparse.Namespace:
         "--max-ratio",
         type=ratio,
         default=MAX_RATIO,
-        help="highest median TTFT and TPOT, as a multiple of the baseline's (default: %(default)s)",
+        help="Maximum ratio of median TTFT or TPOT to the baseline (default: %(default)s).",
     )
     parser.add_argument("--release-manifest", type=Path, help="passed to narwhal deploy")
     parser.add_argument(

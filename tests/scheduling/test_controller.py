@@ -385,7 +385,8 @@ def test_captured_queued_prefill_takes_the_engine_with_the_shortest_full_prefill
 
 
 def test_captured_queued_prefill_adds_the_constant_a_loaded_engine_lacks(captured, request_for):
-    # The warm resident runs with a 10 ms constant; a cold prompt pays 300 ms alone.
+    # The warm resident request has 10 ms of fixed overhead; the cold request has 300 ms when run
+    # alone.
     snapshot = captured(
         "PDDD",
         {"p0": {"warm": True, "ttft_c": 0.3}},
@@ -412,7 +413,8 @@ def test_captured_queued_prefill_takes_the_idle_one_of_two_identical_engines(
 
 
 def test_captured_queued_prefill_queues_waiting_requests_by_arrival(captured, request_for, clock):
-    # Warm on p0 the older request takes 0.2 s and the newer 1.2 s; cold on p1, 1.3 s and 2.3 s.
+    # On warm p0, the older and newer requests take 0.2 s and 1.2 s. On cold p1, they take 1.3 s and
+    # 2.3 s.
     engine = {"warm": True, "ttft_c": 0.3, "cached_ttft_c": 0.1}
     newer = request_for("w0", 2000, cached_tokens={"p0": 900}, arrived_at=clock() - 0.1)
     older = request_for("w1", 1000, cached_tokens={"p0": 900}, arrived_at=clock() - 0.5)

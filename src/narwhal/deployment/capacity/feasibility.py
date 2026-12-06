@@ -46,8 +46,7 @@ _LAYER_KINDS = {
 }
 # Layer kinds of a list or of block_types that keep a recurrent state.
 _RECURRENT_KINDS = frozenset({"linear_attention", "mamba", "M", "conv", "recurrent", "hybrid"})
-# Field prefixes of recurrent, interleaved, chunked or windowed layouts that the estimate
-# does not read.
+# Configuration prefixes indicating unsupported recurrent, interleaved, chunked or windowed layouts.
 _UNREAD_LAYOUT = (
     "mamba",
     "mb_per_layer",
@@ -88,7 +87,7 @@ def _positive(fields: Mapping[str, Any], *names: str) -> int | None:
 
 
 def _layer_kinds(text: Mapping[str, Any], layers: int) -> list[str] | None:
-    """Kind of each layer, or None when the config names a layout the estimate does not read."""
+    """Return the type of each layer, or None if the configuration has an unsupported layout."""
     listed = next((text[name] for name in _LISTS if text.get(name) is not None), None)
     if listed is not None:
         if not isinstance(listed, (list, str)) or len(listed) != layers:
@@ -120,13 +119,13 @@ def _layer_kinds(text: Mapping[str, Any], layers: int) -> list[str] | None:
 
 
 def _linear_types(text: Mapping[str, Any]) -> bool:
-    """Whether attn_type_list names a layer other than full attention, which it numbers 1."""
+    """Return whether attn_type_list contains a layer type other than full attention (1)."""
     types = text.get("attn_type_list")
     return isinstance(types, list) and any(kind != 1 for kind in types)
 
 
 def _has_state(text: Mapping[str, Any]) -> bool:
-    """Whether the config may name a recurrent layer, whose state an every-layer estimate omits."""
+    """Return whether the config indicates recurrent state the full-attention fallback omits."""
     if (
         any(name.startswith(_STATE_FIELDS) for name in text)
         or _linear_types(text)
@@ -196,7 +195,7 @@ class _LayerMap:
 def _compressed(
     text: Mapping[str, Any], ratios: list[Any], layers: int, head_dim: int, width: int
 ) -> _LayerMap | None:
-    """Layer map of a design that keeps a token window and one entry per ratio tokens."""
+    """Map compressed layers with a sliding window and one entry per compression-ratio tokens."""
     window = _positive(text, "sliding_window")
     ratios = ratios[:layers]
     if not window or len(ratios) < layers:
@@ -219,7 +218,7 @@ def _compressed(
 def _layer_map(
     text: Mapping[str, Any], layers: int, kv_layer: int, window_kv: int, width: int, head_dim: int
 ) -> _LayerMap | None:
-    """KV bytes by layer kind, or None when the config names a layout the estimate does not read."""
+    """Return KV bytes by layer kind, or None for unsupported layouts."""
     if isinstance(ratios := text.get("compress_ratios"), list):
         return _compressed(text, ratios, layers, head_dim, width)
     kinds = _layer_kinds(text, layers)
@@ -252,7 +251,7 @@ def _layer_map(
 
 @dataclass(frozen=True)
 class ModelShape:
-    """Model dimensions that price the prefill time and the KV bytes of a prompt.
+    """Model dimensions used to estimate prefill time and prompt KV storage.
 
     `full_layers` counts the layers that keep every token, a compressed layer as the fraction
     it keeps. `windows` holds the window and the KV bytes per token of each layer that keeps a
@@ -344,7 +343,7 @@ class ModelShape:
         )
 
     def kv_bytes(self, tokens: int) -> float:
-        """KV bytes of a prompt: its tokens, the part of each window they fill, and the states."""
+        """Return prompt KV bytes: full-context tokens, bounded windows and recurrent state."""
         windows = sum(min(tokens, window) * size for window, size in self.windows)
         return tokens * self.kv_bytes_per_token + windows + self.kv_fixed_bytes
 

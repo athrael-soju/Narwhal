@@ -394,8 +394,8 @@ def test_a_leg_that_overran_past_the_start_of_the_next_keeps_that_leg_started(
     before = slow_lending.stalled_gap("d1")
     slow_lending.first_token("d1", "b1")
 
-    # b1 was priced for [0, 1.0] and b2 for [1.0, 1.4]; b2 keeps its start and, alone in the
-    # queue, runs until 1.7 with the curve constant.
+    # Initially estimate b1 at [0, 1.0] and b2 at [1.0, 1.4]. With b2 alone, retain its start time
+    # and include the fixed overhead, extending its end to 1.7.
     assert before == pytest.approx(0.6)
     assert slow_lending.stalled_gap("d1") == pytest.approx(0.6)
     clock.advance(0.4)
@@ -426,7 +426,8 @@ def test_legs_still_running_after_the_first_finishes_late_cover_the_gap_once(
     lending.first_token("d1", "b1")
     clock.advance(0.4)
 
-    # b1 keeps [0, 0.5], b2 runs [0.5, 1.6] and b3 [1.6, 2.09]: the whole gap is priced once.
+    # b1 retains [0, 0.5]; b2 runs [0.5, 1.6] and b3 [1.6, 2.09]. Count the entire stalled interval
+    # once.
     assert lending.stalled_gap("d1") == pytest.approx(2.0 - 0.5 * 2.0)
     lending.output_token("d1", "r1")
     assert lending.current_token_interval("d1") == pytest.approx(1.0)

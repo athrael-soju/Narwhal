@@ -14,7 +14,7 @@ from ..provenance import stamp
 from ..types import Role
 from .model import _FIELD_NAMES, _REQUIRED_FIELDS, Profile, profile_row
 
-# Raise when a change alters what narwhal-profile measures, so that deployments measure again.
+# Increment METHOD_VERSION when changes invalidate existing profiles.
 METHOD_VERSION = 2
 
 

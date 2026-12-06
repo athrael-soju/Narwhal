@@ -180,7 +180,7 @@ def hidden_directories(root: str, run_id: str) -> tuple[str, ...]:
 
 
 def mount_layout() -> str:
-    """Digest of the mounts that supervised_argv gives a container, apart from their paths.
+    """Return a digest of supervised-container mount options using placeholder host paths.
 
     It covers the -v, --volume, --tmpfs and --mount options of a container with read-only and
     writable host paths and the events directory, and the prefix of the events directory. A
@@ -211,7 +211,7 @@ def mount_layout() -> str:
 
 
 def mount_options(script: str) -> list[list[str]]:
-    """Mount options, with the option name and its value, that a docker run script passes."""
+    """Extract mount flags and values from a generated docker run script."""
     head, run = script.split("exec docker run ", 1)
     found = []
     for line in [*(line for line in head.splitlines() if "set -- " in line), run]:
@@ -249,16 +249,16 @@ def supervised_argv(
     file system covers each hidden directory, such as the one that holds the credential
     directories of the host's other processes, and each exposed directory inside one is mounted
     back read-write. Docker refuses to start the container when an exposed directory is missing.
-    Raises ValueError for a mounted path that holds ',' or ':', which Docker's mount syntax
-    cannot express.
+    Raises ValueError if a mount path contains a comma or colon, which Docker mount syntax cannot
+    represent.
     """
     from .pipeline.supervision import RUN_LABEL
 
     for path in (*hidden, *exposed, credential_directory):
         if "," in path or ":" in path:
             raise ValueError(
-                f"Docker cannot mount {path}, whose path holds ',' or ':'; give the SSH user a "
-                "home directory without them"
+                f"Docker cannot mount {path}: mount paths must not contain commas or colons. "
+                "Use an SSH home directory without these characters."
             )
     covers = "".join(f"--tmpfs {shlex.quote(path + ':ro')} " for path in hidden)
     # Unlike -v, --mount does not create a missing source directory as root.

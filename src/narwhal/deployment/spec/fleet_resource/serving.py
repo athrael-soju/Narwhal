@@ -103,7 +103,8 @@ PROFILING = object_field(
         ),
         "warmupRequests": integer_field("Requests sent before measuring", 0, 100_000, default=2),
         "decodeRepeats": integer_field(
-            "Repetitions of each decode sweep point; the engine backend's own by default",
+            "Number of measurements per decode sweep point. Defaults to the backend-specific "
+            "value.",
             1,
             100,
         ),

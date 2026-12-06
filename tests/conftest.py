@@ -35,12 +35,11 @@ def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
 # group. Large fake IDs reduce collisions with real groups; tests of signal results mock killpg.
 FAKE_PIDS = 1 << 30
 
-# pytest-subprocess 1.6.0 looks up, takes and deletes a registered answer without a lock. fp.any()
-# hashes by identity, so each registration is its own key: the host thread that takes a key's last
-# answer deletes the key while another host thread iterates the keys, which fails that thread's
-# command with "dictionary changed size during iteration". Registration adds keys, so it takes the
-# same lock. Fake PIDs can still repeat across threads, because _prepare_instance reads
-# ProcessDispatcher._pid after the lock is released; no test depends on unique fake PIDs.
+# pytest-subprocess 1.6.0 mutates the response registry without locking. fp.any() hashes by
+# identity, so concurrent dispatch can remove a registration while another thread iterates the
+# registry, raising "dictionary changed size during iteration". Serialize dispatch and registration
+# with the same lock. Fake PIDs may still repeat because _prepare_instance reads
+# ProcessDispatcher._pid after the lock is released; tests do not require unique fake PIDs.
 LOCKED_SUBPROCESS_VERSION = "1.6.0"
 DISPATCH = "_ProcessDispatcher__dispatch"
 REGISTRATIONS = ("register", "register_subprocess", "pass_command")
@@ -48,7 +47,7 @@ SUBPROCESS_LOCK = threading.Lock()
 
 
 def _unlocked_dispatch() -> Callable[..., dict[str, Any] | None]:
-    """The pytest-subprocess step that finds and takes an answer, checked against its callers."""
+    """Return the verified pytest-subprocess dispatch callable."""
     installed = version("pytest-subprocess")
     if installed != LOCKED_SUBPROCESS_VERSION:
         raise RuntimeError(
@@ -74,13 +73,13 @@ UNLOCKED_DISPATCH = _unlocked_dispatch()
 
 
 def locked_dispatch(cls: type[ProcessDispatcher], command: Any) -> dict[str, Any] | None:
-    """Registered answer of a command, taken by one thread at a time."""
+    """Dispatch one registered subprocess response under the shared lock."""
     with SUBPROCESS_LOCK:
         return UNLOCKED_DISPATCH(cls, command)
 
 
 def locked(method: Callable[..., Any]) -> Callable[..., Any]:
-    """FakeProcess method that adds answers while no thread takes one."""
+    """Wrap registration methods with the shared dispatch lock."""
 
     @functools.wraps(method)
     def call(*args: Any, **kwargs: Any) -> Any:

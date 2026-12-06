@@ -72,8 +72,8 @@ class Supervised:
     ) -> supervision.DockerContainer:
         """Start a supervised container on a host and wait for its health checks.
 
-        The container sees no role environment file, no credential directory of another process
-        and no engine launch directory but the one given, relative to the run's directory.
+        Mask role environment files, other processes' credential directories and every engine launch
+        directory except `launch`, a path relative to the run directory.
         """
         env, remote_dir, _ = self.deployment.package_of(context)
         ssh = self.deployment.ssh(context, env)

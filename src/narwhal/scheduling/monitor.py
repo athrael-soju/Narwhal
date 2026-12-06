@@ -91,7 +91,7 @@ class _PriceWindow:
 def _lent_spans(
     profile: Profile, legs: list[Request], start: float, now: float
 ) -> list[tuple[float, float]]:
-    """Spans in which a decode engine runs borrowed prefills, end to end in send order.
+    """Return predicted borrowed-prefill intervals on a decode engine in dispatch order.
 
     The first leg runs from `start` until its predicted end or `now`, whichever is later.
     """
@@ -161,9 +161,9 @@ class InstanceMonitor:
         self.cold_start(instance.iid)
 
     def cold_start(self, iid: str) -> None:
-        """Leave out of an engine's handoff delay the handoffs until its next one completes."""
-        # An engine's first handoff after it starts or takes the decode role can take seconds
-        # longer than the rest; priced in, it would refuse every request of the next interval.
+        """Exclude handoff samples until the engine's next handoff completes."""
+        # Cold-start handoffs can be several seconds slower than later handoffs and would inflate
+        # the admission delay estimate.
         self._cold.add(iid)
         self._warm_at.pop(iid, None)
 
@@ -282,8 +282,8 @@ class InstanceMonitor:
 
     def prefill_sent(self, iid: str, rid: str) -> None:
         """Order a resident prefill behind those already sent to its engine."""
-        # A request holds its prefill engine from placement, but in concurrent KV mode it can
-        # wait for a decode seat before the engine receives its prompt.
+        # Placement reserves the prefill engine, but concurrent KV mode may delay dispatch until a
+        # decode slot is available.
         inst = self.instances.get(iid)
         if inst is None or rid not in inst.prefill:
             return
@@ -406,7 +406,7 @@ class InstanceMonitor:
         self.on_capacity_change()
 
     def _relend(self, iid: str) -> None:
-        """Lay out the lent spans of the borrowed prefills sent to an engine and still running."""
+        """Recompute borrowed-prefill intervals for dispatched requests that remain active."""
         now = self._clock()
         windows = self._lent.get(iid, [])
         history = [w for w in windows if w.rid is None]
@@ -414,8 +414,8 @@ class InstanceMonitor:
         sent = self._prefill_sent.get(iid, set())
         legs = [r for rid, r in self.instances[iid].prefill.items() if rid in sent and r.borrowed]
         live = {r.rid for r in legs}
-        # Only the first span of a layout has surely run; the spans behind it are estimates
-        # that the next layout replaces.
+        # Only the first interval is known to have executed; later intervals are predictions that
+        # the next calculation replaces.
         if active and active[0].rid not in live and min(active[0].end, now) > active[0].start:
             history.append(_LentWindow(None, active[0].start, min(active[0].end, now)))
         profile = self.profiles.get(iid) if self.profiles is not None else None

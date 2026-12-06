@@ -48,8 +48,8 @@ def backend() -> EngineBackend:
         icon=resources.files(__name__).joinpath("icon.png").read_bytes(),
         context_shortfall=6,
         api_key_reason=(
-            "SGLang switches an engine's role only for a request with its admin key, and the "
-            "engine key is that key"
+            "SGLang requires an admin API key for role-switch requests, and Narwhal uses the "
+            "engine API key as that key"
         ),
         decode_repeats=1,
         tested_image=(

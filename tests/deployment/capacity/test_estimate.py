@@ -31,15 +31,14 @@ def test_a_fitting_estimate_notes_its_message_and_basis(capsys):
     [
         pytest.param(
             {"sliding_window": 4096},
-            "the estimate does not read the layer layout that the model's config.json names, so "
-            "it counts every layer as full attention and gives an upper bound",
+            "Unsupported layer layout in the model's config.json. Estimated all layers as "
+            "full attention; the result is an upper bound",
             id="without-state",
         ),
         pytest.param(
             {"mamba_d_state": 128},
-            "the estimate does not read the layer layout that the model's config.json names, so "
-            "it counts every layer as full attention and leaves out any recurrent state, which "
-            "can make it low",
+            "Unsupported layer layout in the model's config.json. Estimated all layers as "
+            "full attention; recurrent state is excluded, so the result may be an underestimate",
             id="with-state",
         ),
     ],
@@ -76,7 +75,7 @@ def test_an_exceeding_estimate_records_its_notes(tmp_path, monkeypatch, capsys):
     estimate(arguments, ENV | {"NARWHAL_TTFT_S": "0.5"}, config, "no model", basis="the fleet")
 
     assert recorded["notes"][1:] == ["the fleet"]
-    assert recorded["notes"][0].endswith("gives an upper bound")
+    assert recorded["notes"][0].endswith("the result is an upper bound")
     assert f"Note: {recorded['notes'][0]}" in capsys.readouterr().out
 
 

@@ -250,7 +250,7 @@ class Routers:
         peer: str,
         fleet: Path,
     ) -> tuple[supervision.DockerContainer, dict[str, Any]]:
-        """Start the router of a pair once the lease lets it start, and return it and the lease."""
+        """Start a paired router once the lease state allows it; return it and the lease."""
         primary = self.deployment.router_role(host.id) == "router"
         url = self.deployment.router_url(host.id)
         env, remote_dir, package = self.deployment.package_of(context)
@@ -332,7 +332,7 @@ class Routers:
         halted: str,
         error: BaseException,
     ) -> None:
-        """Start the halted standby router again unless a router runs on the primary's host.
+        """Restart the retained standby unless a router is still running on the primary host.
 
         The standby shares the run's lease store, so it serves only once it holds the lease.
         """
@@ -342,8 +342,8 @@ class Routers:
         try:
             if units.running("router"):
                 error.add_note(
-                    f"a router still runs on {host.id}, so {standby.id}'s router stays halted; "
-                    f"start it on {standby.id} with `docker start {container}`"
+                    f"A router is still running on {host.id}; the standby remains stopped. "
+                    f"To start it manually on {standby.id}, run `docker start {container}`"
                 )
                 return
         except (supervision.SupervisionError, RemoteError, RemoteTimeout, OSError) as failure:
@@ -358,24 +358,24 @@ class Routers:
             failed = failure
         if unchecked:
             anyway = (
-                f"; started {standby.id}'s halted router anyway, because it serves only once it "
-                "holds the lease"
+                f"; restarted the standby on {standby.id} despite the failed primary-host check. "
+                "It cannot serve until it acquires the lease"
             )
             error.add_note(unchecked + (anyway if resumed else ""))
         if failed is not None:
             error.add_note(
-                f"{standby.id}'s halted router {container} did not start again: {failed}; start "
-                f"it on {standby.id} with `docker start {container}`"
+                f"Failed to restart standby container {container} on {standby.id}: {failed}; "
+                f"retry with `docker start {container}`"
             )
         elif not resumed:
             error.add_note(
-                f"{standby.id}'s halted router {container} was not started again, because it was "
-                f"removed, replaced or is already running; check `docker ps -a` on {standby.id}"
+                f"Standby container {container} was removed, replaced, or is already running; "
+                f"check `docker ps -a` on {standby.id}"
             )
         else:
             self.deployment.announce(
-                f"router-start: {host.id}'s router did not start; started {standby.id}'s halted "
-                "router again, which takes the lease and serves when its takeover checks pass"
+                f"router-start: primary startup failed on {host.id}; restarted the standby on "
+                f"{standby.id}. It serves after acquiring the lease and passing takeover checks"
             )
 
     def _remove_standby_router(self, context: StageContext, ssh: SSH, halted: str) -> None:
@@ -399,8 +399,8 @@ class Routers:
         units = self.deployment.supervised.supervisor(ssh, standby, context.stage, context.run_id)
         if units.discard("router"):
             self.deployment.announce(
-                f"router-start: {standby.id}'s standby router runs on other lease options; "
-                "stopped it so it cannot take over the old lease while the primary starts"
+                f"router-start: stopped standby on {standby.id} because its lease configuration "
+                "differs, preventing takeover of the old lease during primary startup"
             )
 
     def _stop_outdated_standby(
@@ -410,10 +410,10 @@ class Routers:
         state: Mapping[str, Any],
         lease_options: Sequence[str],
     ) -> tuple[bool, str | None]:
-        """Stop the standby host's router when it serves another fleet file or other engines.
+        """Stop a standby router whose fleet file or engine set differs.
 
-        Returns whether it stopped the router and, for a router on the run's lease options,
-        the ID of the container it keeps so that a failed primary start can resume it.
+        Return whether it stopped and, if the lease configuration matches, the retained
+        container ID so the standby can restart if primary startup fails.
         """
         before = self._standby_router_record(context)
         if before is None or all(before[1].get(key) == state[key] for key in OWNED_STATE):

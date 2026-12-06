@@ -46,7 +46,7 @@ class Units:
         self.refused = supervisor.refused
 
     def running(self, name: str) -> bool:
-        """Whether the host's router runs, unless SSH to the host fails."""
+        """Return whether the router is running; raise the simulated SSH failure when configured."""
         if f"ssh {self.host}" in self.refused:
             raise RemoteError(self.host, "router-start", "inspect the router", Path("ssh.log"))
         return self.routers.get(self.host) == "running"
@@ -303,8 +303,8 @@ def test_a_primary_that_fails_to_start_after_the_standby_stops_leaves_the_standb
     assert events[-2:] == ["start router on host-a", "resume router on host-b"]
     assert deployment.supervised.routers == {STANDBY.id: "running"}
     assert deployment.messages[-1].endswith(
-        "started host-b's halted router again, which takes the lease and serves when its "
-        "takeover checks pass"
+        "restarted the standby on host-b. It serves after acquiring the lease and passing "
+        "takeover checks"
     )
 
 
@@ -318,14 +318,14 @@ def test_the_standby_stays_halted_while_the_primary_host_still_runs_a_router(sta
         STANDBY.id: f"halted {CONTAINER}",
     }
     assert error.__notes__ == [
-        f"a router still runs on host-a, so host-b's router stays halted; start it on host-b "
-        f"with `docker start {CONTAINER[:12]}`"
+        f"A router is still running on host-a; the standby remains stopped. "
+        f"To start it manually on host-b, run `docker start {CONTAINER[:12]}`"
     ]
 
 
 REPLACED = (
-    f"host-b's halted router {CONTAINER[:12]} was not started again, because it was removed, "
-    "replaced or is already running; check `docker ps -a` on host-b"
+    f"Standby container {CONTAINER[:12]} was removed, replaced, or is already running; "
+    "check `docker ps -a` on host-b"
 )
 
 
@@ -337,7 +337,7 @@ def test_a_standby_that_was_replaced_is_named_for_the_operator_to_check(start):
     assert isinstance(error, SupervisionError)
     assert events[-1] == "resume router on host-b"
     assert error.__notes__ == [REPLACED]
-    assert not any("started host-b's halted router" in message for message in deployment.messages)
+    assert not any("restarted the standby on host-b" in message for message in deployment.messages)
 
 
 def test_a_standby_on_other_lease_options_is_removed_and_not_resumed(start):
@@ -384,7 +384,7 @@ def test_a_replaced_standby_keeps_the_note_that_the_primary_host_was_not_checked
 
     unchecked, replaced = error.__notes__
     assert unchecked.startswith("could not check whether a router runs on host-a (")
-    assert "anyway" not in unchecked
+    assert "restarted the standby" not in unchecked
     assert replaced == REPLACED
 
 

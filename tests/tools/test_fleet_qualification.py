@@ -95,7 +95,7 @@ class Fleet:
         return self.answers.get(name, (0, {}))
 
     def record(self) -> None:
-        """Write the run record and the evidence that a deployment leaves."""
+        """Write simulated deployment records and output files."""
         stages = {
             "discover": {"directory": "discover"},
             "trial": {"directory": "trial", "started_at": time.time()},
@@ -149,7 +149,7 @@ class Fleet:
 
 @pytest.fixture
 def fleet(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Fleet:
-    """Fake of a healthy fleet that is not deployed yet."""
+    """Return a healthy, undeployed fake fleet."""
     monkeypatch.setattr(qualify, "SETTLE_SECONDS", 0)
     return Fleet(tmp_path / "run")
 
@@ -289,7 +289,11 @@ def test_a_panel_query_gets_every_value_of_a_dashboard_variable(fleet):
         ("status", lambda data: data["live"][0].update(state="gone"), "engine_identity[engine-1]"),
         ("status", lambda data: data["stages"][0].update(status="failed"), "trial: failed"),
         ("status", lambda data: data["unrecorded"].append({}), "1 containers"),
-        ("status", lambda data: data.update(unrecorded=None), "the search for containers"),
+        (
+            "status",
+            lambda data: data.update(unrecorded=None),
+            "Failed to enumerate unrecorded containers",
+        ),
         ("fleet", lambda data: data["membership"]["engines"].pop(), "1 engines in the membership"),
         (
             "fleet",
@@ -354,12 +358,12 @@ def test_a_baseline_of_other_hardware_fails(fleet):
     found = qualification(fleet, baseline=baseline)
 
     assert not found.run()
-    assert problems(found) == {"baseline": ["the baseline has another hardware"]}
+    assert problems(found) == {"baseline": ["Baseline mismatch: hardware."]}
 
 
 @pytest.fixture
 def files(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> list[str]:
-    """Arguments of a command that leaves the signal handlers alone."""
+    """Return command arguments for a test that preserves signal handlers."""
     monkeypatch.setattr(qualify, "handle", lambda handler: None)
     for name in ("fleet.yaml", "trial.json"):
         (tmp_path / name).write_text("{}")
@@ -443,7 +447,7 @@ def test_a_signal_ignored_at_the_start_stays_ignored():
     assert signal.getsignal(signal.SIGHUP) is signal.SIG_IGN
 
 
-# Stands in for a command that its qualification interrupts once the command can clean up.
+# Simulate a child command interrupted after it is ready to clean up.
 CHILD = """
 import os, signal, time
 def stop(signum, frame):

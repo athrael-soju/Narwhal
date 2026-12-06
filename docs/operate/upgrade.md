@@ -39,7 +39,7 @@ For the fields, see [NarwhalFleet](../reference/configuration/narwhalfleet.md).
 
 ### Preview deployment changes
 
-`narwhal deploy plan` identifies the deployment stages that must run again. Changing the release reruns `images` and the stages after it. `profile` and `calibrate` keep their results unless the new release changes the method version of `narwhal-profile` or of the first-token calibration, or the fleet file changes the engine image or the launch settings.
+`narwhal deploy plan` identifies the stages that must rerun. Changing the release reruns `images` and downstream stages. Narwhal reuses `profile` and `calibrate` results unless the corresponding measurement method version, engine image, launch settings, model or hosts change.
 
 ```bash
 narwhal deploy plan
@@ -51,7 +51,7 @@ narwhal deploy plan
 narwhal deploy run
 ```
 
-`run` reads the manifest of the pinned release from its GitHub release, checks it against `spec.release.manifestSha256` and checks its signature with `cosign`. The `images` stage pulls the images of the release on each host, and the later stages start the engines and the routers from them.
+`run` retrieves the pinned release manifest from GitHub, verifies its SHA-256 against `spec.release.manifestSha256`, and verifies its signature with `cosign`. The `images` stage pulls the pinned images on each host; subsequent stages launch engines and routers.
 
 If the workstation cannot access GitHub, download the release manifest and signature bundle into one directory and specify the manifest using `--release-manifest FILE`. See [Verifying a release](../deploy/release.md).
 

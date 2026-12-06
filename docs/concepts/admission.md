@@ -61,7 +61,7 @@ The router projects the time to first token of the request on the chosen prefill
 projected TTFT = prefill price + time since arrival + mean handoff delay of the decode engines
 ```
 
-The prefill price is the one from [Placement](placement.md#prefill-price). The handoff delay is the observed time from the end of prefill to the first decoded token. It leaves out an engine's first handoff after the engine joins or takes the decode role, and the handoffs that overlap it, which can take seconds longer than the rest. The router refuses the request when the projection exceeds the budget:
+The prefill price is the one from [Placement](placement.md#prefill-price). The handoff delay is the observed time from the end of prefill to the first decoded token. The router excludes the first handoff after an engine joins or switches to the decode role, along with overlapping handoffs, from the mean handoff delay. These samples can be several seconds slower than subsequent handoffs. The router refuses the request when the projection exceeds the budget:
 
 ```text
 budget = slo.ttft_s * (1 + serving.admission_margin)

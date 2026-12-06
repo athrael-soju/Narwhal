@@ -163,12 +163,12 @@ def test_base_graph_is_valid():
         ),
         pytest.param(
             {"facts": with_fact(0, reruns=(Rerun("a", besides=("b",)),))},
-            "knob leaves out stages that do not follow a",
+            "knob: excluded stages must be downstream of a",
             id="besides-without-onward",
         ),
         pytest.param(
             {"facts": with_fact(0, reruns=(Rerun("b", onward=True, besides=("a",)),))},
-            "knob leaves out stages that do not follow b",
+            "knob: excluded stages must be downstream of b",
             id="besides-before",
         ),
         pytest.param({"stages": (*BASE_STAGES, BASE_STAGES[0])}, "every stage", id="unique"),

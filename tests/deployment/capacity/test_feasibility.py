@@ -180,8 +180,8 @@ DELTA_NET_STATE = 2048 + 576
                 "index_head_dim": 16,
                 "compress_ratios": [0, 4, 128, 4, 0],
             },
-            # Entries of 32 * 2 bytes, one per ratio tokens, with bfloat16 index keys of 16 * 2
-            # bytes in the layers of ratio 4.
+            # Each compressed entry uses 32 * 2 bytes; store one entry per compression-ratio tokens.
+            # Ratio-4 layers also store 16 * 2 bytes of index keys per entry.
             2 * (64 + 32) / 4 + 64 / 128,
             ((8, 64),) * 4,
             0,

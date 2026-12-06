@@ -292,8 +292,8 @@ def check(
         raise ValueError(f"{host.id}: " + "; ".join(problems))
 
 
-# Role files that a host keeps only while it runs the role that receives them. Releases before
-# the environment directory kept each role's environment in runs/deployment/.env.<role>.
+# Remove role files when the host no longer runs the corresponding role, including legacy
+# environment files at runs/deployment/.env.<role>.
 STALE = (
     f"runs/deployment/.env.* {ENV_DIRECTORY}/.env.* runs/deployment/fleet.json "
     f"runs/deployment/profiling-limits.json {ATTESTATION_KEY_PATH} config/engine-launch.*.json"
@@ -357,7 +357,7 @@ def copy(
 
 
 def missing_script(remote: str, paths: Sequence[str]) -> str:
-    """Shell script that prints each role file, or the run directory, missing from a host."""
+    """Return a shell script that reports missing role files or a missing run directory."""
     return (
         f"cd {shlex.quote(remote)} 2> /dev/null || {{ echo {shlex.quote(remote)}; exit 0; }}\n"
         f"for path in {' '.join(shlex.quote(path) for path in paths)}; do\n"

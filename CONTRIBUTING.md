@@ -208,17 +208,17 @@ make fleet-qualify FLEET=path/to/narwhal-fleet.yaml TRIAL=path/to/trial.json \
   QUALIFY_ARGS="--baseline runs/qualification/<earlier run>/result.json"
 ```
 
-Each qualification is a new run, so `profile`, `calibrate` and the trial measure the fleet again. The command runs `narwhal deploy plan`, which refuses hosts where another fleet holds the ports, then `narwhal deploy run --trial`. It makes the checks below and stops the fleet with `narwhal deploy down`, also after a failure or an interrupt. The hosts keep the run's files under their run directory. The fleet file must leave `spec.ssh.monitoring.prometheusListenAddress` and `grafanaBindAddress` unset.
+Each qualification uses a new run to measure profiles, calibration and capacity. The command runs `narwhal deploy plan` to check that another fleet is not using the required ports, then `narwhal deploy run --trial`. It runs the checks below and stops the fleet with `narwhal deploy down`, even after failure or interruption. Hosts retain the run files in their respective run directories. Leave `spec.ssh.monitoring.prometheusListenAddress` and `grafanaBindAddress` unset in the fleet file.
 
 | Check | Passes when |
 | --- | --- |
-| `status` | Every stage passed, every live check holds and no container is unrecorded |
+| `status` | Every stage passed, every live check reports `holds` or `restarted and checked`, and no unrecorded containers remain |
 | `fleet` | Every deployed engine is active and accepts requests, every router answers and one is ready |
-| `monitoring` | Prometheus scrapes every deployed engine, sidecar, router and witness, each target is up, each rule evaluates, and only `NarwhalWatchdog` fired since the trial started. Each query of the **Narwhal Orchestrator** dashboard returns data, apart from those in `MAY_BE_EMPTY` and, without a witness, the **Lease witness** panel |
+| `monitoring` | Prometheus scrapes every deployed engine, sidecar, router and witness. All targets are up, all rules evaluate successfully, and only `NarwhalWatchdog` fired since the trial began. All **Narwhal Orchestrator** dashboard queries return data except those listed in `MAY_BE_EMPTY` and the **Lease witness** panel when no witness is deployed |
 | `trial` | The capacity trial met the thresholds of the trial file |
 | `baseline` | With `--baseline`, the median TTFT and TPOT at each rate are at most `--max-ratio` (default 1.1) times those of an earlier passing result with the same backend, engine count, GPUs, model and trial file |
 
-`make fleet-qualify` exits non-zero when a check fails. It writes `result.json`, a `narwhal.fleet-qualification` document, the run directory and the output of each command to a new directory under `runs/qualification/`, or to `--out`. Keep the results with the private records. `--release-manifest` and `--skip-signature-check` are passed to `narwhal deploy`. CI does not run this tier: the repository is public, and a self-hosted runner would hold SSH access to the GPU hosts.
+`make fleet-qualify` exits non-zero when a check fails. It writes `result.json` (schema `narwhal.fleet-qualification`), the run directory and command outputs to a new directory under `runs/qualification/`, or to `--out`. Keep these results with the private records. `--release-manifest` and `--skip-signature-check` are passed to `narwhal deploy`. CI does not run this tier: the repository is public, and a self-hosted runner would hold SSH access to the GPU hosts.
 
 `make fleet-qualify` stops the fleet when its checks end. To check the behavior under test in the **Narwhal Orchestrator** dashboard, deploy the fleet as in [Deploying to SSH hosts](docs/deploy/ssh.md), which starts the monitoring stack, and open Grafana with `narwhal deploy tunnel`. Keep screenshots of those panels with the private records.
 

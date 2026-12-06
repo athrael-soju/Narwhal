@@ -60,7 +60,7 @@ async def test_consume_skips_when_fewer_than_two_engines_produced_a_handoff(
 
 
 class SlowFirstClient:
-    """Engine client whose consumers miss any first-token deadline on their first handoff."""
+    """Fake engine client that exceeds the first-token deadline on each consumer's first handoff."""
 
     def __init__(self) -> None:
         self.kv = type("Kv", (), {"concurrent": False})()

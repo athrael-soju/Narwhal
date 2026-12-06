@@ -21,11 +21,11 @@ def queue_prefill(
     loads: dict[str, float],
     constants: dict[str, float],
 ) -> list[tuple[float, float]]:
-    """Queue waiting prefills in turn on the engine where each would finish first.
+    """Assign waiting prefill requests in order to the earliest-completing engine.
 
-    `loads` holds the predicted prefill seconds of each engine and `constants` the largest
-    curve constant in that load; both are updated. Returns the predicted completion of each
-    row and the seconds it adds to its engine.
+    Update `loads` (estimated prefill time per engine) and `constants` (the largest
+    curve constant per engine). Return each request's predicted completion time and
+    incremental engine load.
     """
     queued: list[tuple[float, float]] = []
     for row in rows:
