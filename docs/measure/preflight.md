@@ -105,7 +105,7 @@ narwhal-check --fleet fleet.json --calibrate-first-token \
 
 A group is one directed pair at one input length. The command sends `--samples` handoffs for each group, 10 by default. It runs the first handoff of each group alone, then runs the others in rounds in which several pairs transfer at the same time.
 
-Calibration duration increases with the number of directed pairs, input lengths and samples. Each input length produces n(n−1) directed pairs for n engines. The first sample for each group runs serially; later samples run in rounds. Role-switching backends such as SGLang incur additional transition overhead.
+Calibration takes longer when you add engines, input lengths, or samples. With n engines, there are n(n−1) pairs to test at each input length, counting A → B and B → A separately. The first sample from each group runs one at a time. After that, samples run in rounds. Backends that switch roles, such as SGLang, take extra time for each switch.
 
 For each group, the candidate deadline is the larger of the slowest sample and 1.2 times the 99th percentile, plus 0.5 s. The candidate of the file, `candidate_deadline_s`, is the largest group candidate. The command prints one line for each group with its completed and failed samples, then `candidate deadline: above <seconds>s`.
 
