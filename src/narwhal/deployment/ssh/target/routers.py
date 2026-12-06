@@ -250,7 +250,7 @@ class Routers:
         peer: str,
         fleet: Path,
     ) -> tuple[supervision.DockerContainer, dict[str, Any]]:
-        """Start the router of a pair once the lease lets it start, and return it and the lease."""
+        """Start a pair's router, the primary after any lease wait; return it and the lease."""
         primary = self.deployment.router_role(host.id) == "router"
         url = self.deployment.router_url(host.id)
         env, remote_dir, package = self.deployment.package_of(context)
@@ -332,9 +332,9 @@ class Routers:
         halted: str,
         error: BaseException,
     ) -> None:
-        """Start the halted standby router again unless a router runs on the primary's host.
+        """Restart the stopped standby router unless a router is running on the primary's host.
 
-        The standby shares the run's lease store, so it serves only once it holds the lease.
+        The standby shares the run's lease store, so it cannot serve until it holds the lease.
         """
         standby = self.deployment.owner("standby-router")
         container = halted[:12]
@@ -342,12 +342,12 @@ class Routers:
         try:
             if units.running("router"):
                 error.add_note(
-                    f"a router still runs on {host.id}, so {standby.id}'s router stays halted; "
-                    f"start it on {standby.id} with `docker start {container}`"
+                    f"a router is still running on {host.id}, so the standby router on "
+                    f"{standby.id} stays stopped; start it there with `docker start {container}`"
                 )
                 return
         except (supervision.SupervisionError, RemoteError, RemoteTimeout, OSError) as failure:
-            unchecked = f"could not check whether a router runs on {host.id} ({failure})"
+            unchecked = f"could not check whether a router is running on {host.id} ({failure})"
         resumed: bool | None = None
         failed: Exception | None = None
         try:
@@ -357,25 +357,26 @@ class Routers:
         except (supervision.SupervisionError, RemoteError, RemoteTimeout, OSError) as failure:
             failed = failure
         if unchecked:
-            anyway = (
-                f"; started {standby.id}'s halted router anyway, because it serves only once it "
-                "holds the lease"
+            restarted = (
+                f"; restarted the stopped standby router on {standby.id} without that check, "
+                "because it cannot serve until it holds the lease"
             )
-            error.add_note(unchecked + (anyway if resumed else ""))
+            error.add_note(unchecked + (restarted if resumed else ""))
         if failed is not None:
             error.add_note(
-                f"{standby.id}'s halted router {container} did not start again: {failed}; start "
-                f"it on {standby.id} with `docker start {container}`"
+                f"could not restart the stopped standby router {container} on {standby.id}: "
+                f"{failed}; start it there with `docker start {container}`"
             )
         elif not resumed:
             error.add_note(
-                f"{standby.id}'s halted router {container} was not started again, because it was "
-                f"removed, replaced or is already running; check `docker ps -a` on {standby.id}"
+                f"did not restart the stopped standby router {container}: it was removed, "
+                f"replaced or is already running; check `docker ps -a` on {standby.id}"
             )
         else:
             self.deployment.announce(
-                f"router-start: {host.id}'s router did not start; started {standby.id}'s halted "
-                "router again, which takes the lease and serves when its takeover checks pass"
+                f"router-start: the router on {host.id} failed to start; restarted the stopped "
+                f"standby router on {standby.id}, which serves after it acquires the lease and its "
+                "takeover checks pass"
             )
 
     def _remove_standby_router(self, context: StageContext, ssh: SSH, halted: str) -> None:
@@ -385,7 +386,7 @@ class Routers:
             units.remove("router", halted)
         except (supervision.SupervisionError, RemoteError, RemoteTimeout, OSError) as error:
             self.deployment.announce(
-                f"router-start: could not remove the halted router container {halted[:12]} on "
+                f"router-start: could not remove the stopped router container {halted[:12]} on "
                 f"{standby.id}: {error}; remove it there with `docker rm {halted[:12]}`"
             )
 
@@ -399,8 +400,8 @@ class Routers:
         units = self.deployment.supervised.supervisor(ssh, standby, context.stage, context.run_id)
         if units.discard("router"):
             self.deployment.announce(
-                f"router-start: {standby.id}'s standby router runs on other lease options; "
-                "stopped it so it cannot take over the old lease while the primary starts"
+                f"router-start: the standby router on {standby.id} uses other lease options; "
+                "removed it so that it cannot acquire the previous lease while the primary starts"
             )
 
     def _stop_outdated_standby(
@@ -410,10 +411,10 @@ class Routers:
         state: Mapping[str, Any],
         lease_options: Sequence[str],
     ) -> tuple[bool, str | None]:
-        """Stop the standby host's router when it serves another fleet file or other engines.
+        """Stop the standby router when its fleet file or engines differ from the run's.
 
-        Returns whether it stopped the router and, for a router on the run's lease options,
-        the ID of the container it keeps so that a failed primary start can resume it.
+        Returns whether the router was stopped and, when the router uses the run's lease options,
+        the ID of its retained container, which a failed primary start restarts.
         """
         before = self._standby_router_record(context)
         if before is None or all(before[1].get(key) == state[key] for key in OWNED_STATE):
@@ -427,8 +428,8 @@ class Routers:
             halted, stopped = None, units.discard("router")
         if stopped:
             self.deployment.announce(
-                f"router-start: {standby.id}'s router serves the fleet file or engines of an "
-                "earlier run; stopped it so the primary's router can take the lease"
+                f"router-start: the standby router on {standby.id} serves another fleet file or "
+                "other engines; stopped it so that the primary's router can acquire the lease"
             )
         return stopped, halted
 

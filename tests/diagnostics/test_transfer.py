@@ -60,7 +60,7 @@ async def test_consume_skips_when_fewer_than_two_engines_produced_a_handoff(
 
 
 class SlowFirstClient:
-    """Engine client whose consumers miss any first-token deadline on their first handoff."""
+    """Fake engine client that exceeds any first-token deadline on a consumer's first handoff."""
 
     def __init__(self) -> None:
         self.kv = type("Kv", (), {"concurrent": False})()
@@ -74,7 +74,7 @@ class SlowFirstClient:
     async def decode_handoff(
         self, handoff, url, endpoint, body, headers, first_token_timeout_s=None, **_
     ):
-        """Decode leg, which misses a deadline on a consumer's first handoff."""
+        """Decode leg, which exceeds a deadline on a consumer's first handoff."""
         self.decoded.append((url, first_token_timeout_s))
         if url not in self.served and first_token_timeout_s is not None:
             raise EngineError("decode", url, 504, FIRST_OUTPUT_DETAIL)

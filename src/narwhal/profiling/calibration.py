@@ -19,7 +19,7 @@ from .generation import read_generation
 
 MIN_OUTPUT_TOKENS = 2
 MIN_SAMPLES_PER_GROUP = 10
-# Raise when a change alters what the first-token calibration measures, so that deployments
+# Increment when a change invalidates existing first-token calibrations, so that deployments
 # calibrate again.
 METHOD_VERSION = 1
 

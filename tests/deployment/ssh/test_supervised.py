@@ -128,7 +128,7 @@ def test_a_supervised_container_requires_only_the_credentials_that_have_a_value(
 
 
 def mounts(script: str) -> dict[str, str]:
-    """Source and options of each mount that a supervised start gives Docker, by container path."""
+    """Source and options of each mount in a supervised start script, by container path."""
     found = {}
     head, run = script.split("exec docker run ", 1)
     for line in [*(line for line in head.splitlines() if line.startswith("set -- ")), run]:

@@ -34,7 +34,7 @@ def prefill_seconds(profile: Profile, request: Request) -> float:
 
 
 def prefill_terms(profile: Profile, request: Request, *, warm: bool = True) -> tuple[float, float]:
-    """Predicted prefill time of a request without the curve constant, and that constant."""
+    """Predicted prefill time of a request excluding the curve constant, and the constant."""
     cached = request.cached_tokens.get(profile.iid, 0) if warm else 0
     hit = warm_prefill_time(profile, request.input_len, cached)
     if hit is not None and profile.cached_ttft_c is not None:
@@ -47,8 +47,8 @@ def prefill_terms(profile: Profile, request: Request, *, warm: bool = True) -> t
 def queued_prefill_ends(
     profile: Profile, requests: Iterable[Request], *, warm: bool = True
 ) -> list[float]:
-    """Predicted prefill end of each request queued on the engine of a profile, in queue order."""
-    # The engine prefills queued prompts in shared passes, which pay the curve's constant once.
+    """Predicted seconds until each request queued on the profiled engine ends prefill, in order."""
+    # The engine batches queued prompts, so each end includes only the largest constant so far.
     ends: list[float] = []
     total = constant = 0.0
     for request in requests:
@@ -62,7 +62,7 @@ def queued_prefill_ends(
 def queued_prefill_seconds(
     profile: Profile, requests: Iterable[Request], *, warm: bool = True
 ) -> float:
-    """Predicted time to prefill requests queued together on the engine of a profile."""
+    """Predicted time to prefill the requests queued together on the profiled engine."""
     ends = queued_prefill_ends(profile, requests, warm=warm)
     return ends[-1] if ends else 0.0
 

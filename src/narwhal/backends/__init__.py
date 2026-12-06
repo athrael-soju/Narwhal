@@ -27,7 +27,8 @@ DEFAULT_BACKEND = "vllm"
 class EngineBackend:
     """Dialect, connectors, identity reader, metrics and launcher of one engine backend.
 
-    `api_key_reason` says why a fleet of the backend needs an engine API key, when it does.
+    `api_key_reason` states why the backend requires an engine API key, and is empty when it
+    requires none.
     """
 
     name: str

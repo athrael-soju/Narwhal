@@ -65,7 +65,7 @@ A fact is one of three kinds:
 - **Product**: A value a stage returns, such as the topology from `discover` or the engine contract from `attest-capture`. The runner records the value with the stage that produced it.
 - **Live**: A product that can change outside a run, such as the identity of an engine process or the fabric route of an edge. The runner records the value and checks it again on every run.
 
-Each fact lists the stages it reruns. A fact can rerun a stage for one instance, for the instances a relation reaches, or for every instance. A workstation fact can also rerun a stage and every stage after it: a new release reruns `images` and every stage after it except `profile` and `calibrate`. Those two rerun when the new release changes the method version of `narwhal-profile` or of the first-token calibration, or when the engine image, the launch settings or the hosts change.
+Each fact names the stages that the runner reruns when the fact changes. The runner can rerun a stage for one instance, for the instances a relation reaches, or for every instance. When a workstation fact changes, the runner can also rerun a stage and every stage after it: after a release change, it reruns `images` and every later stage except `profile` and `calibrate`. The runner reruns `profile` when the release changes the method version of `narwhal-profile`, and `calibrate` when the release changes the method version of the first-token calibration. It reruns both when the engine image, the launch settings, the model or the engine hosts change.
 
 ## The run record
 
@@ -87,7 +87,7 @@ A stage instance keeps its recorded result only when its last attempt passed and
 - A live fact that the stage produced is gone.
 - The digest of a fact that reruns the stage differs from the recorded digest.
 
-`narwhal deploy plan` makes these decisions without running a stage and prints each reason, such as `discovery changed` or `attempt 2 failed`. It does not run the check of a restarted process, and it lists the live facts that only a run can observe. A decision can depend on a product of an earlier stage that is itself due to run. `plan` then lists that product with the live facts: the stage holds its result unless the run finds the product changed.
+`narwhal deploy plan` makes these decisions without running a stage and prints each reason, such as `discovery changed` or `attempt 2 failed`. It does not run the check of a restarted process, and it lists the live facts that only a run can observe. A decision can depend on a product of an earlier stage that is itself due to run. `plan` then reports that the stage keeps its result unless the run finds a change, and lists the product with the live facts that it cannot observe. `run` reruns the stage if the earlier stage returns a different product.
 
 ### Live facts
 
@@ -119,7 +119,7 @@ For the failures of each stage, see [Deployment stages](../troubleshooting/deplo
 
 ## Reuse from an earlier run
 
-A new run directory starts with no results, so every stage runs. `--reuse-from` points to an earlier run of the same target. Without it, a run on SSH hosts reuses the run directory beside its own that last recorded a run on the same engine hosts, and `narwhal deploy plan` names that run or what blocks its reuse. For each stage that the graph marks reusable, the runner copies the earlier output files into a new attempt and records the stage as passed without running it. On SSH hosts, the reusable stages are `profile` and `calibrate`. For the other targets, see [Deployment stages](../reference/stages.md).
+A new run directory has no results, so every stage is due to run. The runner can reuse the results of an earlier run of the same target instead of running a stage. `--reuse-from` names that run. Without `--reuse-from`, `run` and `plan` on SSH hosts search the sibling directories of the run directory for SSH runs on the same engine hosts and select the one whose `run.json` changed last. `narwhal deploy plan` reports the selected run for each reusable stage, or the mismatches that block the reuse. For each stage that the graph marks reusable, the runner copies the earlier output files into a new attempt and records the stage as passed without running it. On SSH hosts, the reusable stages are `profile` and `calibrate`. For the other targets, see [Deployment stages](../reference/stages.md).
 
 The runner reuses a stage instance when all of these are true:
 

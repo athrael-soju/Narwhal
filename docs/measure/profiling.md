@@ -60,7 +60,7 @@ These options set the sweep points. Each takes a comma-separated list:
 | `--decode-input-lens` | The input token counts of the decode sweep |
 | `--decode-concurrency` | The counts of simultaneous decode streams |
 
-`--decode-repeats` sets how many times the sweep measures each decode point, 3 by default. The `profile` stage of `narwhal deploy` passes `spec.profiling.decodeRepeats`, or 1 on SGLang when the field is unset. SGLang decode intervals vary little between passes, and its decode fits stayed within 0.004 of the three-repeat fit with one repeat. On vLLM and TensorRT-LLM, fewer than three repeats pushed fits past `profiles.max_decode_fit_mape`.
+`--decode-repeats` sets the number of measurements of each decode point, 3 by default. The `profile` stage of `narwhal deploy` passes `spec.profiling.decodeRepeats`. When the field is unset, the stage passes 1 on SGLang and leaves the default of 3 on the other backends. In four live SGLang profile runs, the fit from one repeat predicted a decode interval at the largest cohort within 0.4% of the three-repeat fit's. On vLLM and TensorRT-LLM, fits from fewer than three repeats exceeded `profiles.max_decode_fit_mape`.
 
 After the command drops the points above an engine's live context limit, the sweep needs at least three prefill lengths and two decode input lengths. For a model with a short context, pass shorter lengths:
 
@@ -135,7 +135,7 @@ The command reads the attestation and the KV capacity of the new engine and refu
 
 Merge the copy into the full store as above.
 
-A copied profile carries the speed of the source engine, so the `profile` stage of a deployment measures every engine. In live profiles of eight engines with the same hardware, image and launch settings on each engine backend, the predicted decode interval differed between engines by up to 15% at one running request and 5% at the largest cohort, and the predicted first-token time of a 512-token prompt by up to 23%. At one running request, that is three times the default decode fit limit of 0.05.
+A copied profile predicts the timing of the source engine, and engines with the same hardware, image and launch settings differ, so the `profile` stage of a deployment measures every engine. In live profiles of eight such engines on each engine backend, the predicted decode interval differed between engines by up to 15% at one running request and 5% at the largest cohort. The predicted first-token time of a 512-token prompt differed by up to 23%. At one running request, a copied profile's decode interval can therefore be wrong by three times the 5% mean error that the default `profiles.max_decode_fit_mape` of 0.05 allows a decode fit.
 
 ## Check the profiles
 

@@ -46,9 +46,9 @@ _LAYER_KINDS = {
 }
 # Layer kinds of a list or of block_types that keep a recurrent state.
 _RECURRENT_KINDS = frozenset({"linear_attention", "mamba", "M", "conv", "recurrent", "hybrid"})
-# Field prefixes of recurrent, interleaved, chunked or windowed layouts that the estimate
-# does not read.
-_UNREAD_LAYOUT = (
+# Field prefixes of recurrent, interleaved, chunked or windowed layouts that the estimator
+# does not support.
+_UNSUPPORTED_LAYOUT = (
     "mamba",
     "mb_per_layer",
     "ssm_",
@@ -61,7 +61,7 @@ _UNREAD_LAYOUT = (
     "hybrid_layer",
     "swa_",
 )
-# Field prefixes of recurrent layers, whose state an every-layer estimate leaves out.
+# Field prefixes of recurrent layers, whose state the full-attention fallback omits.
 _STATE_FIELDS = ("mamba", "mb_per_layer", "ssm_", "linear_", "lru", "conv")
 # Prefixes of the LongCat architectures and model types, whose decoder layers each hold two
 # attention blocks.
@@ -88,7 +88,7 @@ def _positive(fields: Mapping[str, Any], *names: str) -> int | None:
 
 
 def _layer_kinds(text: Mapping[str, Any], layers: int) -> list[str] | None:
-    """Kind of each layer, or None when the config names a layout the estimate does not read."""
+    """Kind of each layer, or None when the estimator does not support the config's layout."""
     listed = next((text[name] for name in _LISTS if text.get(name) is not None), None)
     if listed is not None:
         if not isinstance(listed, (list, str)) or len(listed) != layers:
@@ -111,7 +111,7 @@ def _layer_kinds(text: Mapping[str, Any], layers: int) -> list[str] | None:
             return None
         return [_FULL if index + 1 in full else _STATE for index in range(layers)]
     if (
-        any(name.startswith(_UNREAD_LAYOUT) for name in text)
+        any(name.startswith(_UNSUPPORTED_LAYOUT) for name in text)
         or _linear_types(text)
         or (text.get("sliding_window") and text.get("use_sliding_window") is not False)
     ):
@@ -120,13 +120,13 @@ def _layer_kinds(text: Mapping[str, Any], layers: int) -> list[str] | None:
 
 
 def _linear_types(text: Mapping[str, Any]) -> bool:
-    """Whether attn_type_list names a layer other than full attention, which it numbers 1."""
+    """Whether attn_type_list has a layer type other than 1, the value for full attention."""
     types = text.get("attn_type_list")
     return isinstance(types, list) and any(kind != 1 for kind in types)
 
 
 def _has_state(text: Mapping[str, Any]) -> bool:
-    """Whether the config may name a recurrent layer, whose state an every-layer estimate omits."""
+    """Whether the config may have recurrent state, which the full-attention fallback omits."""
     if (
         any(name.startswith(_STATE_FIELDS) for name in text)
         or _linear_types(text)
@@ -196,15 +196,15 @@ class _LayerMap:
 def _compressed(
     text: Mapping[str, Any], ratios: list[Any], layers: int, head_dim: int, width: int
 ) -> _LayerMap | None:
-    """Layer map of a design that keeps a token window and one entry per ratio tokens."""
+    """Layer map for compress_ratios: a token window per layer and one entry per `ratio` tokens."""
     window = _positive(text, "sliding_window")
     ratios = ratios[:layers]
     if not window or len(ratios) < layers:
         return None
     if not all(isinstance(r, int) and not isinstance(r, bool) and r >= 0 for r in ratios):
         return None
-    # Keys and values share one head_dim entry, and a ratio of 0 keeps only the window. The
-    # reference caches index keys at the model width, and only in the layers of ratio 4.
+    # Keys and values share one head_dim entry, and a layer of ratio 0 stores only the window.
+    # The reference caches index keys at the model width, and only in the layers of ratio 4.
     entry = head_dim * width
     index = (_positive(text, "index_head_dim") or 0) * width
     compressed = [ratio for ratio in ratios if ratio]
@@ -219,7 +219,7 @@ def _compressed(
 def _layer_map(
     text: Mapping[str, Any], layers: int, kv_layer: int, window_kv: int, width: int, head_dim: int
 ) -> _LayerMap | None:
-    """KV bytes by layer kind, or None when the config names a layout the estimate does not read."""
+    """KV bytes by layer kind, or None when the estimator does not support the config's layout."""
     if isinstance(ratios := text.get("compress_ratios"), list):
         return _compressed(text, ratios, layers, head_dim, width)
     kinds = _layer_kinds(text, layers)
@@ -252,13 +252,13 @@ def _layer_map(
 
 @dataclass(frozen=True)
 class ModelShape:
-    """Model dimensions that price the prefill time and the KV bytes of a prompt.
+    """Model dimensions used to estimate the prefill time and the KV bytes of a prompt.
 
-    `full_layers` counts the layers that keep every token, a compressed layer as the fraction
-    it keeps. `windows` holds the window and the KV bytes per token of each layer that keeps a
-    window. `kv_fixed_bytes` holds the recurrent states. `every_layer` is set when the config
-    names a layout the estimate does not read, so the KV counts every layer as full attention,
-    and `states_left_out` when that config may also name recurrent layers.
+    `full_layers` counts the layers that store every token, with a compressed layer counted as
+    the fraction it stores. `windows` lists the window size and the KV bytes per token of each
+    windowed layer. `kv_fixed_bytes` is the size of the recurrent state. `every_layer` is set
+    when the estimator does not support the config's layer layout and counts every layer as
+    full attention. `states_left_out` is set when that config may also have recurrent layers.
     """
 
     full_layers: float
@@ -344,7 +344,7 @@ class ModelShape:
         )
 
     def kv_bytes(self, tokens: int) -> float:
-        """KV bytes of a prompt: its tokens, the part of each window they fill, and the states."""
+        """KV bytes of a prompt: per-token KV, each window up to its size, and recurrent state."""
         windows = sum(min(tokens, window) * size for window, size in self.windows)
         return tokens * self.kv_bytes_per_token + windows + self.kv_fixed_bytes
 

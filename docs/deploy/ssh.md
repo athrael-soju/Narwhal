@@ -83,7 +83,7 @@ Each field of the fleet file has a comment above it with the source of its value
 
 ### Keep the secrets file private
 
-The secrets file has the routers' control token as `routerToken`, the attestation key as `attestationKey`, `engineKey` when `--engine-key` asked for it or the backend is SGLang, and `modelToken` when `--model-token-env` named it. `init` writes it at mode `0600`. Every later command refuses a secrets file that belongs to another user or whose mode grants its group or other users any access. On the hosts, the containers receive the control token and the engine key as read-only files, so `docker inspect` shows neither. See [Credentials in containers](../concepts/security.md#credentials-in-containers).
+The secrets file contains the routers' control token as `routerToken` and the attestation key as `attestationKey`. It contains `engineKey` when `init` ran with `--engine-key` or the backend is SGLang, and `modelToken` when it ran with `--model-token-env`. `init` writes it at mode `0600`. Every later command refuses a secrets file that belongs to another user or whose mode grants its group or other users any access. On the hosts, the containers receive the control token and the engine key as read-only files, so `docker inspect` shows neither. See [Credentials in containers](../concepts/security.md#credentials-in-containers).
 
 For a host that logs in with a password, add the password to the file manually. For its keys, see [SSH target](../reference/configuration/ssh.md).
 
@@ -109,7 +109,7 @@ narwhal deploy init \
   --router-pair
 ```
 
-`init` assigns the routers port 8000 and HAProxy port 8080, and the witness listens on port 8470. HAProxy forwards the completion routes, `/v1/models`, `/health`, `/ready` and `/narwhal/targets` to a router that passes its health checks, and returns HTTP 404 for every other request. `/narwhal/targets` needs the control token, which the monitoring stack's Prometheus sends. Each HAProxy listener accepts HTTP/1.1 and HTTP/1.0 only, and answers `HTTP/1.1 405 Method Not Allowed` to a connection that opens with the HTTP/2 preface.
+`init` assigns the routers port 8000 and HAProxy port 8080, and the witness listens on port 8470. HAProxy forwards the completion routes, `/v1/models`, `/health`, `/ready` and `/narwhal/targets` to a router that passes its health checks, and returns HTTP 404 for every other request. `/narwhal/targets` needs the control token, which the monitoring stack's Prometheus sends. Each HAProxy listener accepts HTTP/1.0 and HTTP/1.1 only and returns `HTTP/1.1 405 Method Not Allowed` when a connection opens with the HTTP/2 preface.
 
 A comment above `spec.ssh.standby` lists the host losses the fleet keeps serving through. To move a role, set the `host` of its section to another name from `spec.ssh.hosts`. `plan` prints the same survival note for the layout as edited. For how the pair elects its primary, see [Router lease and failover](../concepts/router-failover.md).
 
@@ -128,7 +128,7 @@ spec:
         certificate: /etc/narwhal/tls.pem
 ```
 
-HAProxy binds the host and port of `tls.url` with the certificate and accepts TLS 1.2 and later. The listener offers only `http/1.1` in ALPN. A client that offers both `h2` and `http/1.1` gets HTTP/1.1. A client that offers only `h2` gets no protocol selected, and then receives the 405 above or aborts the connection itself, as Go's HTTP/2 transport and gRPC do. The listener forwards the same routes as the HTTP one, except `/narwhal/targets`, for which it returns HTTP 404. HAProxy reads the certificate when its container starts: after a renewal, restart the load balancer container, `narwhal-<run id>-load-balancer`, with `docker restart`. The `load-balancer` stage requests `/ready` at `tls.url` and verifies the certificate against the host name in the URL, so the certificate must name that host.
+HAProxy binds the host and port of `tls.url` with the certificate and accepts TLS 1.2 and later. The listener offers only `http/1.1` in ALPN. A client that offers both `h2` and `http/1.1` negotiates HTTP/1.1. A client that offers only `h2` negotiates no protocol: it receives HTTP 405 if it sends the HTTP/2 preface, or closes the connection first, as Go's HTTP/2 transport and gRPC do. The listener forwards the same routes as the HTTP one, except `/narwhal/targets`, for which it returns HTTP 404. HAProxy reads the certificate when its container starts: after a renewal, restart the load balancer container, `narwhal-<run id>-load-balancer`, with `docker restart`. The `load-balancer` stage requests `/ready` at `tls.url` and verifies the certificate against the host name in the URL, so the certificate must name that host.
 
 When `tls.url` names a host that does not resolve to the load balancer's own address, for example behind NAT or on every interface, set `tls.bind` to the address and port HAProxy binds, such as `0.0.0.0:8443`. The stage then requests `/ready` at `tls.bind`, at the loopback address for a wildcard, and still verifies the certificate against the host in `tls.url`.
 

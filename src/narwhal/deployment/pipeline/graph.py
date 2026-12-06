@@ -255,7 +255,10 @@ class StageGraph:
         if rerun.besides and (
             not rerun.onward or not set(rerun.besides) <= set(self.downstream(rerun.stage))
         ):
-            raise ValueError(f"fact {fact.name} leaves out stages that do not follow {rerun.stage}")
+            raise ValueError(
+                f"fact {fact.name} can exclude only stages downstream of an onward rerun from "
+                f"{rerun.stage}"
+            )
         if rerun.every and (rerun.via is not None or rerun.onward):
             raise ValueError(f"fact {fact.name} reruns {rerun.stage} for every instance and more")
         if rerun.via is not None:

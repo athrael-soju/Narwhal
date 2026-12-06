@@ -230,7 +230,7 @@ ROLE_ENV_FILE = "runs/deployment/env/.env.engine-1"
 
 
 class RolesRun:
-    """Runs of the stages up to roles, with the live role file check reading one home per host."""
+    """Stage runs through roles, with a local home directory per host for the live file check."""
 
     def __init__(self, directory: Path) -> None:
         self.directory = directory
@@ -244,7 +244,7 @@ class RolesRun:
         return self.home / host / remote_dir(run_id) / ROLE_ENV_FILE
 
     def __call__(self, env, *, fail=()):
-        """Stages that ran and the recorded stages after a run until roles."""
+        """Run through roles; return the roles instances that ran and the stage records."""
         self.failing = set(fail)
         deployment = Deployment(self.directory / "run", env)
         deployment.announce = lambda line: None

@@ -39,7 +39,7 @@ Place = Callable[[StageContext, Sequence[reuse.Evidence]], None]
 
 
 def _unrecorded() -> Unobserved:
-    # A record written before the stage produced the fact holds no value to compare.
+    # A record written before the stage produced this fact has no value to compare against.
     return Unobserved(None)
 
 

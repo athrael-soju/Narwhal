@@ -759,16 +759,19 @@ class ControllerDecisionOut(BaseModel):
     )
     resident_prefill_s: float | None = Field(
         default=None,
-        description="Predicted prefill seconds resident on the prefill engines. Each engine "
-        "counts the constant of the prefill curve once for the prompts resident on it. Null "
-        "outside an urgent evaluation on projected TTFT",
+        description="Predicted time, in seconds, to prefill the prompts resident on the prefill "
+        "engines, summed over those engines. Each engine's time includes the largest "
+        "prefill-curve constant among its resident prompts once. Null outside an urgent "
+        "evaluation on projected TTFT",
     )
     queued_prefill_s: float | None = Field(
         default=None,
-        description="Predicted prefill seconds of the requests waiting for prefill. Each request "
-        "counts on the prefill engine where it would finish first, and adds the constant of the "
-        "prefill curve only by as much as it exceeds the largest constant already in the load of "
-        "that engine. Null when the decision has neither scored demand nor a TTFT projection",
+        description="Predicted prefill time, in seconds, that the requests waiting for prefill "
+        "add to the prefill engines. The estimate assigns each request to the prefill engine "
+        "where it would finish first. The request adds its prefill time without the "
+        "prefill-curve constant, plus the amount by which its constant exceeds the largest "
+        "constant already in that engine's load. Null when the decision has neither scored "
+        "demand nor a TTFT projection",
     )
     waiting_prefill: int | None = Field(
         default=None,

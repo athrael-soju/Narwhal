@@ -89,7 +89,7 @@ Each host keeps the files of the run under `Narwhal-deploy/<run id>/` in the hom
 
 | Entry on the host | Content |
 | --- | --- |
-| `runs/deployment/env/.env.<role>` | Environment of each role of the host. The router, witness and sidecar containers cannot read it. |
+| `runs/deployment/env/.env.<role>` | Environment of each role of the host. An empty read-only mount hides it from the router, witness and sidecar containers. |
 | `runs/deployment/credentials/<process>/` | Credential files of the router, witness or attestation sidecar container, one for each variable. Each container mounts only its own directory, read-only at `/narwhal-credentials`. |
 | `runs/deployment/fleet.json` | Router fleet file that the `roles` stage copied, on a router host. |
 | `runs/deployment/attestation.key` | Attestation key of the fleet, derived from `routerToken`, on an engine or router host. |
@@ -100,7 +100,7 @@ Each host keeps the files of the run under `Narwhal-deploy/<run id>/` in the hom
 | `runs/deploy/<run id>/stages/...` | Attempt directories of the stages that run on the host, at the same relative paths as on the workstation. |
 | `witness/lease.json` | State file of the lease witness, on the witness host. See [Router state files](router-state.md#witness-state-file). |
 
-The launch directory of an engine is `runs/deploy/<run id>/stages/engine-prepare/<role>/attempt-<n>/launch` on its host. Its `credentials/` directory contains the engine API key, which the engine container mounts read-only. The router and witness containers do not see the launch directories, and a sidecar sees only its engine's. The engine commands of later stages write their records there, and each stage copies the files in the table below back to its attempt directory on the workstation.
+The launch directory of an engine is `runs/deploy/<run id>/stages/engine-prepare/<role>/attempt-<n>/launch` on its host. Its `credentials/` directory contains the engine API key, which the engine container mounts read-only. An empty read-only mount hides the launch directories from the router and witness containers, and each sidecar mounts only its own engine's launch directory. The engine commands of later stages write their records there, and each stage copies the files in the table below back to its attempt directory on the workstation.
 
 ### Files of each stage
 

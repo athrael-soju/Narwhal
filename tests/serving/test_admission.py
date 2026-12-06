@@ -270,8 +270,8 @@ async def test_predictive_admission_prices_queued_prefills_with_one_curve_consta
     build, connect, make_config, engines, journal
 ):
     cfg = make_config(admission="predictive")
-    # With 0.7 s per prompt, two queued prefills and this one would price at 2.1 s against
-    # the 2 s budget; the queued pair shares one constant.
+    # At 0.7 s per prompt, the two queued prefills and this one would total 2.1 s, over the
+    # 2 s budget, if each counted the constant; the queued pair shares one constant.
     ProfileStore(cfg.profiles_path).put(dataclasses.replace(profile("p0"), ttft_c=0.7))
     client = await connect(build(cfg))
     gate = asyncio.Event()

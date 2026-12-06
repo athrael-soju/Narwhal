@@ -59,7 +59,7 @@ By default, `consume` probes every directed pair of engines that their role pins
 - **`--repeats N`**: Probes each pair `N` times.
 - **`--no-kv`**: Skips `hca`, `produce` and `consume`.
 
-Before the first probe into each consumer, `consume` sends one handoff into it without the first-token deadline and prints its first-token time on a `warm` line. A restarted engine's first handoff, or its first after it takes the decode role, can take longer than the calibrated deadline, which comes from engines already in use. The warm-up does not pass or fail a gate.
+Before the first probe of each consumer, `consume` sends it one warm-up handoff without enforcing the calibrated first-token deadline. It prints the handoff's first-token time, or its error, on a `warm` line. The first handoff of a restarted engine, or the first after an engine takes the decode role, can take longer than the calibrated deadline, which was measured on engines already in use. The warm-up result does not affect a gate's status.
 
 For engines that share a host and whose sidecars publish HCA port counters, `consume` also checks that each handoff sent bytes through the HCA of the producer. A ring can leave such a pair without a probe. The command then reports the untested shared-host transfer path as skipped.
 
@@ -105,7 +105,7 @@ narwhal-check --fleet fleet.json --calibrate-first-token \
 
 A group is one directed pair at one input length. The command sends `--samples` handoffs for each group, 10 by default. It runs the first handoff of each group alone, then runs the others in rounds in which several pairs transfer at the same time.
 
-The duration grows with the number of groups and with `--samples`: the solo handoffs run one group at a time, and the rounds repeat for each further sample. A fleet of n engines has n(n−1) directed pairs at each input length. On a backend that switches engine roles between rounds, such as SGLang, the role switches add to it.
+The calibration takes longer with more groups and more samples: the first handoffs run one group at a time, and the rounds repeat for each further sample. A fleet of n engines has n(n−1) directed pairs at each input length. A backend that switches engine roles between rounds, such as SGLang, also spends time on each role switch.
 
 For each group, the candidate deadline is the larger of the slowest sample and 1.2 times the 99th percentile, plus 0.5 s. The candidate of the file, `candidate_deadline_s`, is the largest group candidate. The command prints one line for each group with its completed and failed samples, then `candidate deadline: above <seconds>s`.
 

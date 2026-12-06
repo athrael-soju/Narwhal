@@ -86,9 +86,9 @@ def stack(make_container) -> FakeStack:
 
 
 class FakeGet:
-    """Fake HTTP GET that answers a URL from the longest route prefix that matches it.
+    """Fake HTTP GET that selects the response to a URL by its longest matching route prefix.
 
-    An answer is a status and body, an exception to raise, or a function that returns either.
+    A response is a status and body, an exception to raise, or a function that returns either.
     """
 
     def __init__(self, routes: dict[str, Any]) -> None:

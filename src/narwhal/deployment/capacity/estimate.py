@@ -75,15 +75,14 @@ def estimate(
     if shape.states_left_out:
         basis_notes.insert(
             0,
-            f"the estimate does not read the layer layout that {source} names, so it counts "
-            "every layer as full attention and leaves out any recurrent state, which can make it "
-            "low",
+            f"the estimator does not support the layer layout in {source}, so it counts every "
+            "layer as full attention and omits any recurrent state; the estimate can be too low",
         )
     elif shape.every_layer:
         basis_notes.insert(
             0,
-            f"the estimate does not read the layer layout that {source} names, so it counts "
-            "every layer as full attention and gives an upper bound",
+            f"the estimator does not support the layer layout in {source}, so it counts every "
+            "layer as full attention; the estimate is an upper bound",
         )
     if found.verdict == "exceeds":
         results.record_error("gate_failed", found.message, stage="plan", context=found.data())

@@ -29,7 +29,7 @@ TRIAL = {"schema": "narwhal.capacity-trial", "rates_rps": [2]}
 
 
 def live(state: str) -> list[dict[str, str]]:
-    """Live checks of the deployed processes in one state."""
+    """Return a live check in one state for each deployed process."""
     return [{"key": key, "state": state} for key in IDENTITIES]
 
 
@@ -95,7 +95,7 @@ class Fleet:
         return self.answers.get(name, (0, {}))
 
     def record(self) -> None:
-        """Write the run record and the evidence that a deployment leaves."""
+        """Write the run record and the stage files that the qualification reads."""
         stages = {
             "discover": {"directory": "discover"},
             "trial": {"directory": "trial", "started_at": time.time()},
@@ -149,18 +149,18 @@ class Fleet:
 
 @pytest.fixture
 def fleet(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Fleet:
-    """Fake of a healthy fleet that is not deployed yet."""
+    """Return a fake healthy fleet that is not deployed yet."""
     monkeypatch.setattr(qualify, "SETTLE_SECONDS", 0)
     return Fleet(tmp_path / "run")
 
 
 def qualification(fleet: Fleet, **options: Any) -> qualify.Qualification:
-    """Qualification of a fake fleet."""
+    """Return a qualification of the fake fleet."""
     return qualify.Qualification(fleet, Path("trial.json"), get=fleet.get, **options)  # type: ignore[arg-type]
 
 
 def problems(found: qualify.Qualification) -> dict[str, list[str]]:
-    """Problems of each check that failed."""
+    """Return the problems of each failed check."""
     return {row["check"]: row["problems"] for row in found.checks if not row["passed"]}
 
 
@@ -288,13 +288,13 @@ def test_a_panel_query_gets_every_value_of_a_dashboard_variable(fleet):
     [
         ("status", lambda data: data["live"][0].update(state="gone"), "engine_identity[engine-1]"),
         ("status", lambda data: data["stages"][0].update(status="failed"), "trial: failed"),
-        ("status", lambda data: data["unrecorded"].append({}), "1 containers"),
-        ("status", lambda data: data.update(unrecorded=None), "the search for containers"),
+        ("status", lambda data: data["unrecorded"].append({}), "1 unrecorded containers"),
+        ("status", lambda data: data.update(unrecorded=None), "search for unrecorded containers"),
         ("fleet", lambda data: data["membership"]["engines"].pop(), "1 engines in the membership"),
         (
             "fleet",
             lambda data: data["membership"]["engines"][0].update(accepts_new=False),
-            "engine n1 takes no requests",
+            "engine n1 accepts no new requests",
         ),
         ("fleet", lambda data: data["routers"][0].update(ready=False), "no router is ready"),
         ("fleet", lambda data: data["routers"].append({}), "router 2 did not answer"),
@@ -354,12 +354,12 @@ def test_a_baseline_of_other_hardware_fails(fleet):
     found = qualification(fleet, baseline=baseline)
 
     assert not found.run()
-    assert problems(found) == {"baseline": ["the baseline has another hardware"]}
+    assert problems(found) == {"baseline": ["the baseline differs in hardware"]}
 
 
 @pytest.fixture
 def files(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> list[str]:
-    """Arguments of a command that leaves the signal handlers alone."""
+    """Return command arguments, and keep the command from installing signal handlers."""
     monkeypatch.setattr(qualify, "handle", lambda handler: None)
     for name in ("fleet.yaml", "trial.json"):
         (tmp_path / name).write_text("{}")
@@ -396,7 +396,7 @@ def test_an_unusable_baseline_is_refused_before_the_deployment(files, tmp_path, 
 
 
 @pytest.mark.parametrize("value", ["nan", "inf", "0.9"])
-def test_a_ratio_that_holds_nothing_to_the_baseline_is_refused(files, value):
+def test_a_ratio_that_is_not_finite_or_is_below_1_is_refused(files, value):
     with pytest.raises(SystemExit, match="2"):
         qualify.main([*files, "--max-ratio", value])
 
@@ -413,7 +413,7 @@ def test_a_fleet_with_its_own_monitoring_address_is_refused(files, tmp_path, cap
 
 @pytest.fixture
 def handlers() -> Iterator[None]:
-    """Signal handlers of the test process, restored after the test."""
+    """Reset the signal handlers to their defaults, and restore them after the test."""
     before = {signum: signal.getsignal(signum) for signum in qualify.SIGNALS}
     for signum in qualify.SIGNALS:
         signal.signal(signum, signal.SIG_DFL)
@@ -443,7 +443,7 @@ def test_a_signal_ignored_at_the_start_stays_ignored():
     assert signal.getsignal(signal.SIGHUP) is signal.SIG_IGN
 
 
-# Stands in for a command that its qualification interrupts once the command can clean up.
+# Child command that sends SIGTERM to the qualification once it can clean up on SIGTERM itself.
 CHILD = """
 import os, signal, time
 def stop(signum, frame):

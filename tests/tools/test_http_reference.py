@@ -89,7 +89,7 @@ PAGE = Page(
 
 @pytest.fixture(scope="session")
 def documents() -> dict[str, dict[str, Any]]:
-    """OpenAPI document of each application that the pages document, built once."""
+    """OpenAPI document of each documented application, built once per session."""
     pages = {page.application: page for page in PAGES}
     return {application: load(page) for application, page in pages.items()}
 

@@ -53,11 +53,24 @@ Run `narwhal fleet status` again. The new primary should report `holds the lease
 
 A router that stops on a signal fails its readiness, stops listening, saves its state handoff and releases the lease. Its requests in flight then have the graceful timeout to finish. In a pair, the standby then takes over as in [Verify router failover](#verify-router-failover).
 
-On SSH hosts, when the installed Narwhal version changes the container mounts, the next `narwhal deploy run` restarts every router, even after an upgrade of the CLI alone: in a pair the lease moves to the standby and back, and a single router stops serving while it restarts.
+On SSH hosts, when an upgrade of the installed Narwhal changes the container mounts, the next `narwhal deploy run` restarts every router, even when only the CLI was upgraded. In a pair, the lease transfers to the standby and back. A single router is unavailable while it restarts.
 
 On SSH hosts, stop the router container with `docker stop` and run `narwhal deploy run`. When Docker restarts a router after a failure, `narwhal deploy status` shows `restarted and checked`. In a pair, `narwhal fleet status` confirms that the recovered router is shadowing the lease holder. It exits with 0 when every engine matches the fleet file.
 
-In a pair on SSH hosts, the primary's `router-start` removes a standby router that runs on other lease options before the primary's router starts. A standby router on the run's lease options that serves another fleet file or other engines is stopped instead, and the stage keeps its container. If the primary's router then fails to start and no router runs on the primary's host, the stage starts that container again, prints `router-start: <primary>'s router did not start; started <standby>'s halted router again, which takes the lease and serves when its takeover checks pass` and fails. The stage also starts it when it cannot reach the primary's host to check, and says so in the error. When a router still runs on the primary's host, the container stays stopped, and the error names the `docker start` command for it. When the container was removed or replaced, or already runs, the error says so and names the standby's host, where `docker ps -a` shows its state. Once the primary's router starts, the stage removes the container.
+For a router pair on SSH hosts, the primary's `router-start` stage stops an outdated standby router before it starts the primary's router:
+
+- When the standby router runs with other lease options, the stage removes its container.
+- When the standby router runs with the run's lease options but serves another fleet file or other engines, the stage stops it and keeps its container.
+
+Once the primary's router starts, the stage removes the kept container. If the primary's router fails to start, the stage fails after it handles the kept container as follows:
+
+| Condition | Action |
+| --- | --- |
+| No router runs on the primary's host | The stage restarts the kept container and prints `router-start: the router on <primary> failed to start; restarted the stopped standby router on <standby>, which serves after it acquires the lease and its takeover checks pass`. |
+| The stage cannot check the primary's host | The stage restarts the kept container, and the error reports the failed check. |
+| A router still runs on the primary's host | The container stays stopped, and the error gives the `docker start` command for it. |
+| The container fails to restart | The error reports the failure and gives the `docker start` command. |
+| The container was removed or replaced, or is already running | The error reports this and names the standby's host, where `docker ps -a` shows the container's state. |
 
 ## Resume a single router from its saved state
 

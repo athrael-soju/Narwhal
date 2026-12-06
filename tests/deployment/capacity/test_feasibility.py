@@ -180,8 +180,8 @@ DELTA_NET_STATE = 2048 + 576
                 "index_head_dim": 16,
                 "compress_ratios": [0, 4, 128, 4, 0],
             },
-            # Entries of 32 * 2 bytes, one per ratio tokens, with bfloat16 index keys of 16 * 2
-            # bytes in the layers of ratio 4.
+            # Each compressed entry is 32 * 2 bytes, and a layer stores one entry per `ratio`
+            # tokens. The layers of ratio 4 add 16 * 2 bytes of bfloat16 index keys per entry.
             2 * (64 + 32) / 4 + 64 / 128,
             ((8, 64),) * 4,
             0,
@@ -214,7 +214,7 @@ def test_model_shape_counts_the_kv_of_each_layer_kind(config, per_token, windows
         pytest.param({"layer_types": ["chunked_attention"] * 4}, id="chunk-without-size"),
     ],
 )
-def test_an_unread_layout_without_state_counts_every_layer_as_an_upper_bound(fields):
+def test_an_unsupported_layout_without_state_counts_every_layer_as_an_upper_bound(fields):
     shape = ModelShape.of(SMALL | fields)
 
     assert (shape.kv_bytes_per_token, shape.kv_fixed_bytes) == (4 * 512, 0)
@@ -240,7 +240,7 @@ def test_an_unread_layout_without_state_counts_every_layer_as_an_upper_bound(fie
         ),
     ],
 )
-def test_an_unread_layout_with_recurrent_layers_leaves_out_their_state(fields):
+def test_an_unsupported_layout_with_recurrent_layers_omits_their_state(fields):
     shape = ModelShape.of(SMALL | fields)
 
     assert (shape.kv_bytes_per_token, shape.kv_fixed_bytes) == (4 * 512, 0)
@@ -268,14 +268,14 @@ def test_a_full_attention_layout_is_exact(fields):
         pytest.param({"swa_num_key_value_heads": 4}, id="window-heads-only"),
     ],
 )
-def test_an_unread_layout_counts_the_most_kv_heads_of_any_layer_kind(fields):
+def test_an_unsupported_layout_counts_the_most_kv_heads_of_any_layer_kind(fields):
     shape = ModelShape.of(SMALL | fields)
 
     assert (shape.kv_bytes_per_token, shape.every_layer) == (4 * 2 * 4 * 64 * 2, True)
     assert not shape.states_left_out
 
 
-def test_an_unread_layout_counts_the_index_keys_of_every_layer():
+def test_an_unsupported_layout_counts_the_index_keys_of_every_layer():
     shape = ModelShape.of(SMALL | {"index_head_dim": 128, "attention_window_size": 4})
 
     assert (shape.kv_bytes_per_token, shape.every_layer) == (4 * (512 + 128 + 4), True)

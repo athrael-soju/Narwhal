@@ -91,12 +91,12 @@ class _PriceWindow:
 def _lent_spans(
     profile: Profile, legs: list[Request], start: float, now: float
 ) -> list[tuple[float, float]]:
-    """Spans in which a decode engine runs borrowed prefills, end to end in send order.
+    """Predicted spans of the borrowed prefills on a decode engine, contiguous in send order.
 
     The first leg runs from `start` until its predicted end or `now`, whichever is later.
     """
-    # The engine prefills queued prompts in shared passes, so each later leg adds its time
-    # without the curve constant, plus what its constant exceeds the largest one ahead of it.
+    # The engine batches queued prompts, so each later leg adds its time without the curve
+    # constant, plus the amount by which its constant exceeds the largest one ahead of it.
     spans: list[tuple[float, float]] = []
     cursor = start
     before = 0.0
@@ -161,9 +161,10 @@ class InstanceMonitor:
         self.cold_start(instance.iid)
 
     def cold_start(self, iid: str) -> None:
-        """Leave out of an engine's handoff delay the handoffs until its next one completes."""
+        """Exclude an engine's handoffs from its handoff delay until its next one completes."""
         # An engine's first handoff after it starts or takes the decode role can take seconds
-        # longer than the rest; priced in, it would refuse every request of the next interval.
+        # longer than later ones. Counted in the handoff delay, it would make admission
+        # refuse requests during the next interval.
         self._cold.add(iid)
         self._warm_at.pop(iid, None)
 
@@ -282,8 +283,8 @@ class InstanceMonitor:
 
     def prefill_sent(self, iid: str, rid: str) -> None:
         """Order a resident prefill behind those already sent to its engine."""
-        # A request holds its prefill engine from placement, but in concurrent KV mode it can
-        # wait for a decode seat before the engine receives its prompt.
+        # Placement assigns a request to its prefill engine, but in concurrent KV mode the
+        # request can wait for a decode seat before the engine receives its prompt.
         inst = self.instances.get(iid)
         if inst is None or rid not in inst.prefill:
             return
@@ -406,7 +407,7 @@ class InstanceMonitor:
         self.on_capacity_change()
 
     def _relend(self, iid: str) -> None:
-        """Lay out the lent spans of the borrowed prefills sent to an engine and still running."""
+        """Recompute the lent spans of the borrowed prefills sent to an engine and still running."""
         now = self._clock()
         windows = self._lent.get(iid, [])
         history = [w for w in windows if w.rid is None]
@@ -414,8 +415,8 @@ class InstanceMonitor:
         sent = self._prefill_sent.get(iid, set())
         legs = [r for rid, r in self.instances[iid].prefill.items() if rid in sent and r.borrowed]
         live = {r.rid for r in legs}
-        # Only the first span of a layout has surely run; the spans behind it are estimates
-        # that the next layout replaces.
+        # Only the first span is known to have started; the later spans are predictions that
+        # the next recomputation replaces.
         if active and active[0].rid not in live and min(active[0].end, now) > active[0].start:
             history.append(_LentWindow(None, active[0].start, min(active[0].end, now)))
         profile = self.profiles.get(iid) if self.profiles is not None else None

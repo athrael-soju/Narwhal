@@ -143,7 +143,7 @@ def pulled_engine_images(
 
 
 def _sibling_runs(directory: Path, env: Mapping[str, str]) -> list[tuple[Path, dict[str, Any]]]:
-    """Sibling run directories, with their records, that hold a run on the same engine hosts."""
+    """Sibling run directories, with their records, of SSH runs on the same engine hosts."""
     from ...pipeline import run_record
 
     if not directory.parent.is_dir():
@@ -172,7 +172,7 @@ def _sibling_runs(directory: Path, env: Mapping[str, str]) -> list[tuple[Path, d
 
 
 def newest_earlier_run(directory: Path, env: Mapping[str, str]) -> Path | None:
-    """Sibling run directory on the same engine hosts whose record changed last, if any."""
+    """Sibling run directory on the same engine hosts whose record was modified last, if any."""
     from ...pipeline import run_record
 
     usable = []
@@ -186,7 +186,7 @@ def newest_earlier_run(directory: Path, env: Mapping[str, str]) -> Path | None:
 
 
 def earlier_runs(directory: Path, env: Mapping[str, str]) -> list[str]:
-    """Notes on sibling run directories that hold a run on the same engine hosts."""
+    """Warnings about sibling runs on the same engine hosts, for a directory with no run."""
     from ...pipeline import run_record
 
     if (directory / run_record.RECORD).exists():

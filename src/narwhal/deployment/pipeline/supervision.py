@@ -416,7 +416,7 @@ class Containers(Supervisor[DockerContainer]):
         return True
 
     def halt(self, name: str) -> str | None:
-        """Stop the running container of a process of this run, keep it and return its ID."""
+        """Stop this run's running container of a process without removing it; return its ID."""
         container = self.name(name)
         state = self._inspect(container)
         if state is None or state.run != self.run_id or not (state.running or state.restarting):
@@ -425,7 +425,7 @@ class Containers(Supervisor[DockerContainer]):
         return state.container_id
 
     def resume(self, name: str, container_id: str) -> bool:
-        """Start a halted container again while it is still the container of the process."""
+        """Start the stopped container with this ID if it is still the process's container."""
         container = self.name(name)
         state = self._inspect(container)
         if state is None or state.container_id != container_id or state.running:
@@ -434,7 +434,7 @@ class Containers(Supervisor[DockerContainer]):
         return True
 
     def remove(self, name: str, container_id: str) -> bool:
-        """Remove a halted container while it is still the container of the process."""
+        """Stop and remove the container with this ID if it is still the process's container."""
         container = self.name(name)
         state = self._inspect(container)
         if state is None or state.container_id != container_id:
@@ -444,7 +444,7 @@ class Containers(Supervisor[DockerContainer]):
         return True
 
     def running(self, name: str) -> bool:
-        """Whether the container of a process of this run is running or restarting."""
+        """Whether this run's container of a process is running or restarting."""
         state = self._inspect(self.name(name))
         if state is None or state.run != self.run_id:
             return False

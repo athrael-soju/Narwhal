@@ -389,9 +389,9 @@ async def _warm(
     launches: Mapping[str, Any],
     body: dict[str, Any],
 ) -> str:
-    """Handoff into a consumer without the first-token deadline, as the outcome to print."""
+    """Run a handoff into a consumer with no first-token deadline and return its outcome."""
     # A consumer's first handoff after its engine starts or first takes the decode role can
-    # take longer than the calibrated deadline, which comes from engines already in use.
+    # take longer than the deadline, which is calibrated on engines already in use.
     src, dst = pair
     first: float | None = None
     try:

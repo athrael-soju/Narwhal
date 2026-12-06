@@ -250,7 +250,7 @@ def keep_mooncake_registrations() -> None:
                 return buffers[key]
 
         def initialized(self: Any, *args: Any, **kwargs: Any) -> None:
-            """Leave a kept instance as `kept` initialized it."""
+            """Skip initialization, which `kept` ran when it created the instance."""
 
         # SGLang 1.0 reads class attributes of MetadataBuffers, so the class stays in place.
         allocate.__new__ = staticmethod(kept)

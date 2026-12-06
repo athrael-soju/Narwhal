@@ -165,7 +165,7 @@ chart-e2e: $(BOOTSTRAP) chart-e2e-tools
 local-e2e: $(BOOTSTRAP)
 	$(VENV_PYTHON) tools/maintenance/local_e2e.py
 
-# Needs SSH access to the GPU hosts of FLEET. QUALIFY_ARGS adds options such as --baseline.
+# Needs SSH access to the GPU hosts in FLEET. QUALIFY_ARGS passes more options, such as --baseline.
 QUALIFY_ARGS ?=
 fleet-qualify: $(BOOTSTRAP)
 	$(VENV_PYTHON) tools/maintenance/fleet_qualification.py --fleet "$(FLEET)" --trial "$(TRIAL)" $(QUALIFY_ARGS)

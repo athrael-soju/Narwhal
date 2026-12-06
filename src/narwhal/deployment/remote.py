@@ -175,16 +175,16 @@ def launch_root(run_id: str) -> str:
 
 
 def hidden_directories(root: str, run_id: str) -> tuple[str, ...]:
-    """Directories of a host's run directory that a supervised container does not see."""
+    """Directories of a host's run directory that are hidden from a supervised container."""
     return (f"{root}/{ENV_DIRECTORY}", f"{root}/{CREDENTIAL_ROOT}", f"{root}/{launch_root(run_id)}")
 
 
 def mount_layout() -> str:
-    """Digest of the mounts that supervised_argv gives a container, apart from their paths.
+    """Digest of the mount options that supervised_argv generates, computed on placeholder paths.
 
-    It covers the -v, --volume, --tmpfs and --mount options of a container with read-only and
-    writable host paths and the events directory, and the prefix of the events directory. A
-    supervised stage records it, and starts its container again when it changes.
+    The digest covers the -v, --volume, --tmpfs and --mount options of a container with read-only
+    and writable host paths and the events directory, and the prefix of the events directory. A
+    supervised stage records the digest and restarts its container when the digest changes.
     """
     root = "/home/user/remote"
     container = Container(
@@ -211,7 +211,7 @@ def mount_layout() -> str:
 
 
 def mount_options(script: str) -> list[list[str]]:
-    """Mount options, with the option name and its value, that a docker run script passes."""
+    """Mount options of a docker run script, each as its option name and value."""
     head, run = script.split("exec docker run ", 1)
     found = []
     for line in [*(line for line in head.splitlines() if "set -- " in line), run]:
@@ -246,10 +246,10 @@ def supervised_argv(
     The container reads its environment from the environment file and loads the files of the
     credential directory, mounted read-only, into the environment of its command. The command
     exits with status 1 when a required credential file is missing or empty. An empty read-only
-    file system covers each hidden directory, such as the one that holds the credential
+    file system covers each hidden directory, such as the one that contains the credential
     directories of the host's other processes, and each exposed directory inside one is mounted
     back read-write. Docker refuses to start the container when an exposed directory is missing.
-    Raises ValueError for a mounted path that holds ',' or ':', which Docker's mount syntax
+    Raises ValueError for a mounted path that contains ',' or ':', which Docker's mount syntax
     cannot express.
     """
     from .pipeline.supervision import RUN_LABEL
@@ -257,8 +257,8 @@ def supervised_argv(
     for path in (*hidden, *exposed, credential_directory):
         if "," in path or ":" in path:
             raise ValueError(
-                f"Docker cannot mount {path}, whose path holds ',' or ':'; give the SSH user a "
-                "home directory without them"
+                f"Docker cannot mount {path}: a mounted path must not contain ',' or ':'; use an "
+                "SSH user whose home directory contains neither"
             )
     covers = "".join(f"--tmpfs {shlex.quote(path + ':ro')} " for path in hidden)
     # Unlike -v, --mount does not create a missing source directory as root.

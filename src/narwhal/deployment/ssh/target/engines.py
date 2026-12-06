@@ -57,7 +57,7 @@ class Engines:
         return Outcome({"role_files": {"host": host.id, "files": files}})
 
     def role_files_now(self, instance: str, recorded: Any) -> Any:
-        """Recorded role files when the host still holds each of them."""
+        """Recorded role files if every one still exists on the host, otherwise None."""
         missing = self.deployment.live_ssh(instance).run(
             self.deployment.host(recorded["host"]),
             "roles",
