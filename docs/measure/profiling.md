@@ -60,7 +60,7 @@ These options set the sweep points. Each takes a comma-separated list:
 | `--decode-input-lens` | The input token counts of the decode sweep |
 | `--decode-concurrency` | The counts of simultaneous decode streams |
 
-`--decode-repeats` sets how many times the sweep measures each decode point, 3 by default. The `profile` stage of `narwhal deploy` passes `spec.profiling.decodeRepeats`, or 1 on SGLang when the field is unset. SGLang decode intervals vary little between passes, and its decode fits stayed within 0.004 of the three-repeat fit with one repeat. On vLLM and TensorRT-LLM, fewer than three repeats pushed fits past `profiles.max_decode_fit_mape`.
+`--decode-repeats` sets how many times the sweep measures each decode point, 3 by default. The `profile` stage of `narwhal deploy` passes `spec.profiling.decodeRepeats`, or 1 on SGLang when the field is unset. SGLang decode intervals vary little between passes: with one repeat, the MAPE of its decode fits stayed within 0.004 of the three-repeat fits. On vLLM and TensorRT-LLM, fewer than three repeats pushed fits past `profiles.max_decode_fit_mape`.
 
 After the command drops the points above an engine's live context limit, the sweep needs at least three prefill lengths and two decode input lengths. For a model with a short context, pass shorter lengths:
 
