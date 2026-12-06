@@ -128,7 +128,11 @@ spec:
         certificate: /etc/narwhal/tls.pem
 ```
 
-HAProxy binds the host and port of `tls.url` with the certificate and accepts TLS 1.2 and later. The listener offers only `http/1.1` in ALPN. A client that offers both `h2` and `http/1.1` gets HTTP/1.1. The listener forwards the same routes as the HTTP one, except `/narwhal/targets`, for which it returns HTTP 404. HAProxy reads the certificate when its container starts: after a renewal, restart the load balancer container, `narwhal-<run id>-load-balancer`, with `docker restart`. The `load-balancer` stage requests `/ready` at `tls.url` and verifies the certificate against the host name in the URL, so the certificate must name that host.
+HAProxy listens on the host and port in `tls.url` and requires TLS 1.2 or later. The TLS listener uses the same routes as the HTTP listener, except that `/narwhal/targets` returns `404`.
+
+The only ALPN option is `http/1.1`. Clients that offer both `h2` and `http/1.1` get HTTP/1.1. Clients that offer only `h2` complete the TLS handshake without an agreed protocol. Go’s HTTP/2 transport and gRPC then close the connection. If a client goes ahead and sends the HTTP/2 preface, HAProxy responds with `405`.
+
+The `load-balancer` stage calls `/ready` at `tls.url` and checks the certificate against the hostname in that URL. HAProxy reads the certificate at startup, so run `docker restart narwhal-<run id>-load-balancer` after each renewal.
 
 When `tls.url` names a host that does not resolve to the load balancer's own address, for example behind NAT or on every interface, set `tls.bind` to the address and port HAProxy binds, such as `0.0.0.0:8443`. The stage then requests `/ready` at `tls.bind`, at the loopback address for a wildcard, and still verifies the certificate against the host in `tls.url`.
 
