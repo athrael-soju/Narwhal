@@ -2514,6 +2514,12 @@ def haproxy_pods(cluster: Cluster) -> dict[str, str]:
     }
 
 
+def routes_to(node: str, address: str) -> bool:
+    """Whether kube-proxy on a node sends Service traffic to a pod address."""
+    rules = run(["docker", "exec", node, "iptables-save", "-t", "nat"], capture=True)
+    return f"--to-destination {address}:" in rules
+
+
 def ready_endpoints(cluster: Cluster) -> set[str]:
     """HAProxy pods that the Service lists as ready endpoints."""
     slices = cluster.get("endpointslices", "-l", f"kubernetes.io/service-name={objects.HAPROXY}")
@@ -2632,6 +2638,9 @@ def node_loss(cluster: Cluster, fleet: Fleet, summary: Summary) -> None:
     if sorted(pods.values()) != sorted(cluster.workers):
         raise Failure(f"HAProxy does not run one pod on each worker: {pods}")
     [gone] = [name for name, node in pods.items() if node == lost]
+    address = cluster.get("pod", gone)["status"]["podIP"]
+    if not routes_to(held, address):
+        raise Failure(f"kube-proxy on {held} has no iptables rule for {gone}")
     url = f"http://{objects.HAPROXY}.{NAMESPACE}.svc.cluster.local:{objects.HAPROXY_PORT}/health"
     run(["docker", "pause", lost])
     paused = time.monotonic()
@@ -2645,6 +2654,13 @@ def node_loss(cluster: Cluster, fleet: Fleet, summary: Summary) -> None:
             lambda: ready_endpoints(cluster) == set(pods) - {gone},
             NODE_LOSS_S,
             2,
+        )
+        # A paused node's kernel still accepts connections, which then get no answer.
+        wait_for(
+            f"kube-proxy on {held} to drop {gone}",
+            lambda: not routes_to(held, address),
+            NODE_LOSS_S,
+            1,
         )
         dropped_s = time.monotonic() - paused
         job = pod_job(
