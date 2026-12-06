@@ -39,7 +39,7 @@ For the fields, see [NarwhalFleet](../reference/configuration/narwhalfleet.md).
 
 ### Preview deployment changes
 
-Check which stages will run again. A new release usually keeps the `profile` and `calibrate` results. See [Facts](../concepts/deployment-stages.md#facts) for the changes that rerun them.
+Check which stages will run again. A new release usually keeps the `profile` and `calibrate` results. See [Upgrades](../concepts/deployment-stages.md#upgrades) for the exceptions.
 
 ```bash
 narwhal deploy plan
