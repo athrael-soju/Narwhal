@@ -458,8 +458,8 @@ FACTS = (
         INPUT,
         WORKSTATION,
         "Profiling sweep, warmup or fit limits",
-        "The prefill and decode sweep lengths, the decode concurrency, the warmup requests and "
-        "the `profiles` fit limits",
+        "The prefill and decode sweep lengths, the decode concurrency, the decode repeats, the "
+        "warmup requests and the `profiles` fit limits",
         _reruns("profile", "fleet-limits", *_SERVING),
     ),
     Fact(
@@ -483,9 +483,8 @@ FACTS = (
         INPUT,
         WORKSTATION,
         "Container mounts of the installed Narwhal version",
-        "The digest of the `-v`, `--volume`, `--tmpfs` and `--mount` options that the installed "
-        "Narwhal version gives the router, witness and sidecar containers, with placeholder host "
-        "paths, and of the events directory prefix; `spec.release` does not change it",
+        "The mount options that the installed Narwhal CLI uses for the router, witness and sidecar "
+        "containers, and the events directory prefix. Independent of `spec.release`",
         _reruns("witness-start", "sidecar-start", "router-start"),
     ),
     Fact(

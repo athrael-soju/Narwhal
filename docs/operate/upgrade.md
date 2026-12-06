@@ -1,32 +1,39 @@
 ---
-description: Move a fleet on SSH hosts or on Kubernetes to a new release, upgrade the Helm chart and its CRD, and upgrade manually started routers.
+description: Upgrade a fleet on SSH hosts or Kubernetes, the Helm chart and its CRD, and manually started routers.
 type: guide
 ---
 
 # Upgrading a fleet
 
-On SSH hosts, pin the new release in the fleet file and run the deployment again. On Kubernetes, apply the CRD of the new release, then upgrade the chart, then update the fleet.
+How you upgrade depends on how the fleet was deployed:
 
-For how to verify a release and read its manifest digest, see [Verifying a release](../deploy/release.md). For the chart values, see [Helm chart installation](../deploy/helm-chart.md).
+- [SSH hosts](#upgrade-a-fleet-on-ssh-hosts): install the new CLI, pin the release and run the deployment.
+- [Kubernetes](#upgrade-a-fleet-on-kubernetes): apply the new CRD, upgrade the Helm chart and update the fleet.
+- [Manually started routers](#upgrade-manually-started-routers): upgrade a router pair one router at a time, or both together.
 
 ## Prerequisites
 
-- Verify the new release as [Verifying a release](../deploy/release.md) describes, and note its version and the SHA-256 of its release manifest.
-- Schedule a maintenance window. The fleet cannot serve requests while engines and routers are restarted with the new release.
+- Read the [changelog](https://github.com/athrael-soju/Narwhal/blob/main/CHANGELOG.md) for breaking changes.
+- [Verify the new release](../deploy/release.md), and note its version and the SHA-256 of its release manifest.
+- Schedule a maintenance window. The fleet is unavailable while its engines and routers restart.
 
 ## Upgrade a fleet on SSH hosts
 
 ### Install the release on the workstation
 
-Install the package of the new release in the Python environment that runs `narwhal deploy`:
+Install the new release in the Python environment that runs `narwhal deploy`:
 
 ```bash
 python -m pip install narwhal-inference==<version>
 ```
 
+!!! note
+
+    Upgrading only the CLI can also restart containers. If the new version uses different container mounts, the next `narwhal deploy run` restarts the router, witness and sidecar containers. Router pairs fail over to the standby and back. Single-router fleets are unavailable during the restart.
+
 ### Pin the release
 
-Set `spec.release` in the fleet file to the version and the manifest digest of the new release:
+Set the version and manifest digest of the new release in the fleet file:
 
 ```yaml
 spec:
@@ -35,15 +42,16 @@ spec:
     manifestSha256: "<sha256 of narwhal-release-manifest.json>"
 ```
 
-For the fields, see [NarwhalFleet](../reference/configuration/narwhalfleet.md).
-
 ### Preview deployment changes
-
-`narwhal deploy plan` identifies the deployment stages that must run again. Changing the release reruns `images` and the stages after it. `profile` and `calibrate` keep their results unless the new release changes the method version of `narwhal-profile` or of the first-token calibration, or the fleet file changes the engine image or the launch settings.
 
 ```bash
 narwhal deploy plan
 ```
+
+The plan lists each stage, whether it will run and why. A new release reruns `images` and all later stages except `profile` and `calibrate`, which take the most time. These two stages rerun only in the following cases:
+
+- The release changes the measurement method of the stage.
+- The engine image, launch settings, model or hosts change.
 
 ### Run the deployment
 
@@ -51,9 +59,9 @@ narwhal deploy plan
 narwhal deploy run
 ```
 
-`run` reads the manifest of the pinned release from its GitHub release, checks it against `spec.release.manifestSha256` and checks its signature with `cosign`. The `images` stage pulls the images of the release on each host, and the later stages start the engines and the routers from them.
+`run` downloads the release manifest from GitHub and verifies its digest and signature. It then pulls the new images and restarts the engines and routers.
 
-If the workstation cannot access GitHub, download the release manifest and signature bundle into one directory and specify the manifest using `--release-manifest FILE`. See [Verifying a release](../deploy/release.md).
+If the workstation cannot access GitHub, download the release manifest and its signature bundle into one directory and pass the manifest with `--release-manifest FILE`. See [Verifying a release](../deploy/release.md).
 
 ### Check the fleet
 
@@ -62,17 +70,11 @@ narwhal deploy status
 narwhal fleet status
 ```
 
-Every stage shows `passed`, and `narwhal fleet status` prints `Every engine matches the fleet file.`
+When the upgrade has finished, every stage shows `passed` and `narwhal fleet status` prints `Every engine matches the fleet file.`
 
 ## Upgrade a fleet on Kubernetes
 
-Upgrade in this order:
-
-1. [Apply the CRD of the new release](#apply-the-crd-of-the-new-release).
-2. [Upgrade the chart](#upgrade-the-chart).
-3. [Pin the release in the NarwhalFleet](#pin-the-release-in-the-narwhalfleet) and apply the fleet.
-
-Helm installs CRDs but does not upgrade existing CRDs. Apply the new CRD before upgrading the chart. Until the installed CRD matches the schema of the new controller, the fleet is `Stalled` with the reason `SchemaStale`.
+Complete these steps in order. Helm does not upgrade existing CRDs, so apply the new CRD before you upgrade the chart. If the CRD does not match the new controller, the fleet reports `Stalled` with the reason `SchemaStale`.
 
 ### Apply the CRD of the new release
 
@@ -87,28 +89,32 @@ helm show crds oci://ghcr.io/athrael-soju/charts/narwhal --version <version> \
 
 ### Upgrade the chart
 
-`--reset-then-reuse-values` takes the defaults of the new chart, which include the image digests of the new release, and then applies the values the release was installed with:
-
 ```bash
 helm upgrade narwhal oci://ghcr.io/athrael-soju/charts/narwhal --version <version> \
   --namespace <namespace> --reset-then-reuse-values
 ```
 
-`--reuse-values` keeps the image digests of the current installation. An upgrade with neither flag drops the settings of the installation.
+`--reset-then-reuse-values` uses the image digests of the new chart and keeps your custom values. Do not use `--reuse-values`, which keeps the old image digests. Without either flag, Helm discards your custom values.
 
-Update the chart's `releaseManifest` value when upgrading a fleet that pins `spec.release`: add `--set-file releaseManifest=narwhal-release-manifest.json` with the manifest of the new release.
+If the fleet sets `spec.release`, also pass the new release manifest with `--set-file releaseManifest=narwhal-release-manifest.json`.
 
 ### Pin the release in the NarwhalFleet
 
-When the fleet file sets `spec.release`, set its `version` and `manifestSha256` to the new release as in [Pin the release](#pin-the-release). Then apply the fleet and follow it until it is ready:
+If the fleet file sets `spec.release`, update `version` and `manifestSha256` as shown in [Pin the release](#pin-the-release). Preview the change:
+
+```bash
+narwhal deploy plan --target kubernetes
+```
+
+The plan lists every stage after `access` with `runs: release changed`. Without `spec.release`, the plan cannot detect a chart upgrade and reports the stages as held.
+
+Apply the fleet and wait until it is ready:
 
 ```bash
 narwhal deploy run --target kubernetes
 ```
 
-When `spec.release.version` differs from the release that ran the fleet's last pass, `narwhal deploy plan --target kubernetes` lists every stage after `access` with `runs: release changed`. Without `spec.release`, `plan` cannot see a chart upgrade, and reports the stages as held.
-
-The controller refuses a fleet whose pinned release lists other images than the chart runs. The `Stalled` condition then reports the image and the chart value.
+If the pinned release and the chart use different images, the controller rejects the fleet. The `Stalled` condition names the image and the chart value to correct.
 
 ### Check the fleet
 
@@ -116,45 +122,61 @@ The controller refuses a fleet whose pinned release lists other images than the 
 narwhal deploy status --target kubernetes
 ```
 
-`status` prints the conditions of the NarwhalFleet. The fleet is upgraded when `Ready` is `True` and no `Stalled:` line follows.
+When the upgrade has finished, `Ready` is `True` and there is no `Stalled:` line.
+
+For the chart values, see [Helm chart installation](../deploy/helm-chart.md).
 
 ## Upgrade across the control token on read routes
 
-A router of this release requires the control token for `GET /narwhal/targets`, and HAProxy of this release checks a router through `/ready`, which reports `controls_fleet`. HAProxy of the previous release checks `/narwhal/targets` without a token, and a router of the previous release reports no `controls_fleet`. While HAProxy and the router that controls the fleet run different releases, HAProxy takes that router out of rotation and requests wait. `narwhal deploy` upgrades both in one run; expect requests to wait until the run has replaced both.
+Releases that require the control token for `GET /narwhal/targets` also change the HAProxy health check from `/narwhal/targets` to `/ready`. When you upgrade from a release without this requirement, HAProxy cannot health-check a router of the other release, and requests wait until both are upgraded. `narwhal deploy` upgrades HAProxy and the routers in the same run.
 
 ## Give an SSH fleet its own attestation key
 
-A secrets file written by an earlier release has no `attestationKey`, and the fleet's attestation key derives from `routerToken`. Add `attestationKey`, 64 hex digits from `python -c 'import secrets; print(secrets.token_hex(32))'`, and run `narwhal deploy run`. The run starts again from `discover` and restarts the engines.
+Secrets files from earlier releases have no `attestationKey`, and the fleet derives the key from `routerToken`. To use a separate key:
+
+1. Generate a key:
+
+    ```bash
+    python -c 'import secrets; print(secrets.token_hex(32))'
+    ```
+
+2. Add the key to the secrets file as `attestationKey`.
+3. Run `narwhal deploy run`. The deployment reruns from `discover` and restarts the engines.
 
 ## Upgrade manually started routers
 
-A router of this release writes handoff version 3 and also reads version 2, the handoff version of the previous release, so it exchanges handoffs with a router of the previous release. To upgrade the two routers of a pair one at a time, upgrade the standby first:
+You can upgrade a router pair without stopping both routers if the two releases share a state handoff version. This release writes version 3 and also reads version 2, which the previous release uses.
 
-1. Stop the standby through its supervisor, install the new release on its host and start it again as the standby. Its `/ready` reports `shadowing`. While the primary writes version 2, the standby's log warns that the primary runs an earlier release.
-2. Stop the primary through its supervisor. The upgraded standby takes over as in [Verify router failover](routers.md#verify-router-failover).
-3. Install the new release on the host of the former primary and start it as the standby of the new lease holder. Its `/ready` reports `shadowing`.
+### Upgrade one router at a time
 
-Between steps 1 and 2, the routers exchange handoff version 2, which carries no nonce. For the replay protection of each combination, see [Handoff compatibility between releases](../concepts/router-failover.md#handoff-compatibility-between-releases).
+1. Stop the standby with its supervisor, install the new release and start it again as the standby. Its `/ready` response reports `shadowing`, and its log warns that the primary runs an earlier release.
+2. Stop the primary with its supervisor. The upgraded standby takes over, as described in [Verify router failover](routers.md#verify-router-failover).
+3. Install the new release on the former primary and start it as the standby. Its `/ready` response reports `shadowing`.
 
-Routers of this release send the role changes of SGLang engines through the engine sidecars, which refuse a stale lease epoch. A sidecar of the previous release has no lease fence, so the router sends those changes to the engine and logs `the sidecar <url> has no lease fence`. A router of the previous release sends its role changes to the engine. The sidecars fence the role changes once the routers and the sidecars run this release. See [Engine-side fence](../concepts/router-failover.md#engine-side-fence).
+Two protections are limited until the upgrade is complete:
 
-A standby that cannot read the handoff version of the lease holder refuses the handoff and reports `no fresh handoff: incompatible handoff version` on `/ready`, so it cannot take over. This happens when the two releases share no handoff version. Upgrade such a pair together:
+- Between steps 1 and 2, the handoff has no nonce. See [Handoff compatibility between releases](../concepts/router-failover.md#handoff-compatibility-between-releases).
+- SGLang role changes are not protected by the sidecar lease fence until the routers and sidecars all run this release. With an older sidecar, the router logs `the sidecar <url> has no lease fence`. See [Engine-side fence](../concepts/router-failover.md#engine-side-fence).
+
+### Upgrade both routers together
+
+If the releases share no handoff version, the standby cannot take over and reports `no fresh handoff: incompatible handoff version` on `/ready`. Upgrade both routers together:
 
 1. Stop the ingress of the fleet.
-2. Stop both routers through their supervisor. After a `SIGKILL`, wait `--lease-ttl` seconds for the lease to expire.
+2. Stop both routers with their supervisor. If a router was stopped with `SIGKILL`, wait `--lease-ttl` seconds for its lease to expire.
 3. Install the same release on both router hosts.
 4. Start the first router, then the second.
 5. Restore the ingress.
 
-For the state of each router after the start, see [Checking fleet state](state.md#read-the-state-of-a-router).
+To verify the pair, see [Checking fleet state](state.md#read-the-state-of-a-router).
 
 ### Attestation sidecars
 
-A router refuses an attestation that is not signed with its attestation key, and a router of the previous release refuses a signed attestation. For a fleet with `engine_contract` with manually started sidecars:
+Routers of this release accept only signed attestations, and routers of the previous release reject them. If your fleet has an `engine_contract` and manually started sidecars, upgrade the sidecars while the routers are stopped. The engines keep running.
 
 1. Stop the routers.
-2. Make sure an attestation key file exists and `engine.attestation_key_path` in the fleet file specifies it, as in [Set the credentials](../deploy/manual.md#set-the-credentials).
-3. Restart each sidecar on the new release with `--key-file` and `--attestation-url`. The sidecar loads attestation documents of schema version 1 and 2, so the engines keep running.
-4. Start the routers of the new release.
+2. Create an attestation key file and set `engine.attestation_key_path` in the fleet file, as described in [Set the credentials](../deploy/manual.md#set-the-credentials).
+3. Restart each sidecar on the new release with `--key-file` and `--attestation-url`.
+4. Start the routers on the new release.
 
-`narwhal deploy` does both on SSH hosts and on Kubernetes.
+On SSH hosts and Kubernetes, `narwhal deploy` handles the key and the sidecars.

@@ -5,9 +5,9 @@ type: reference
 
 # Engine launch settings
 
-The launch settings of an engine have two forms. The entries of `spec.engines.launch` in a [NarwhalFleet](narwhalfleet.md) are the operator's inputs. The `narwhal.engine-launch` document is the result: one launch entry for each engine, from which `narwhal-engine` builds the command line and the environment of the engine. Both are listed below. For the other fields of `spec.engines`, see [Engines and model](engines.md). For what each backend supports, see [Engine backends](../backends.md).
+Use `spec.engines.launch` in a [NarwhalFleet](narwhalfleet.md) to configure how Narwhal starts vLLM, SGLang and TensorRT-LLM engines. From these inputs, discovery generates a `narwhal.engine-launch` document with one entry for each engine. `narwhal-engine` builds the engine's command line and environment from that entry.
 
-Launch settings apply to the vLLM, SGLang and TensorRT-LLM backends. The llama.cpp backend has no launcher.
+This page lists the inputs and the fields of the generated document. llama.cpp engines do not use launch settings. For the other fields of `spec.engines`, see [Engines and model](engines.md). For backend features, see [Engine backends](../backends.md).
 
 ## Launch inputs
 
@@ -32,9 +32,9 @@ spec:
         value: "1"
 ```
 
-Discovery reads these inputs. A name in the form `NARWHAL_<input>` applies to every engine. A name in the form `NARWHAL_NODE_<n>_<input>` applies to engine `<n>`, counted from 1, and takes precedence.
+`NARWHAL_<input>` applies to all engines. `NARWHAL_NODE_<n>_<input>` overrides it for engine `<n>`, starting from 1.
 
-Discovery writes each input into the launch document. This input sets the context length of every engine:
+For example, the following input sets the context length of all engines:
 
 ```yaml
 spec:
@@ -44,7 +44,7 @@ spec:
         value: "8192"
 ```
 
-The launch entry of each engine in the generated document then has the value as a number, among its other fields:
+In the generated document, each engine's launch entry contains the value as a number:
 
 ```json
 {
@@ -81,20 +81,36 @@ The launch entry of each engine in the generated document then has the value as 
 | `TRANSFER_DEVICES` | `[]`. The verbs device of the HCA for `ucx_rdma`, when discovery finds one | All | JSON array that becomes `transfer.devices`. |
 | `MODEL_CONFIG_SHA256` | Unset | All | SHA-256 that `config.json` of the checkpoint must have. Discovery fails when the digest differs. |
 
-The number of IDs in a `GPU_IDS` entry must equal `spec.engines.gpusPerEngine` when the fleet sets that field. The GPUs of one engine must be the same product, and the engines of a host must not share a GPU.
+`GPU_IDS` has the following constraints:
 
-Discovery adds some engine arguments by itself. It adds the flag that trusts remote code when the model or tokenizer configuration uses custom code. For a GGUF model on vLLM it adds `--load-format gguf` and `--hf-config-path /model`. For SGLang 0.5.23 and later it adds `--decode-attention-backend flashinfer`. For a model with convolution or state-space layers, vLLM gets `VLLM_SSM_CONV_STATE_LAYOUT=DS` in `runtime.environment`. On SGLang before 0.5.23, the same model gets `--mamba-radix-cache-strategy no_buffer` and `--disable-overlap-schedule` unless prefix caching is off.
+- If `spec.engines.gpusPerEngine` is set, the number of IDs must match it.
+- All GPUs of an engine must be the same product.
+- Engines on the same host cannot share a GPU.
 
-The fleet refuses an entry in these cases:
+### Arguments added by discovery
 
-- Another field of the fleet sets the variable, such as `NARWHAL_ENGINE_IMAGE`, `NARWHAL_MODEL_DIR` or `NARWHAL_FABRIC_INTERFACE`. The error reports that field.
-- The name contains a credential word such as `SECRET`, `PASSWORD`, `TOKEN` or `KEY`. The engine API key belongs in `spec.engines.apiKeySecret` or in the secrets file, and the control token in `spec.controlTokenSecret` or in the secrets file.
+Discovery adds the following arguments and environment variables automatically:
 
-For the variable that each fleet field sets, see [Environment variables](environment.md).
+| Backend | Condition | Added |
+| --- | --- | --- |
+| All | The model or tokenizer configuration uses custom code | `--trust-remote-code`, or `--trust_remote_code` for TensorRT-LLM |
+| vLLM | GGUF model | `--load-format gguf` and `--hf-config-path /model` |
+| vLLM | Model with convolution or state-space layers | `VLLM_SSM_CONV_STATE_LAYOUT=DS` in `runtime.environment` |
+| SGLang 0.5.23 and later | `ENGINE_ARGS` does not set `--decode-attention-backend` | `--decode-attention-backend flashinfer` |
+| SGLang before 0.5.23 | Model with convolution or state-space layers, prefix caching enabled, and `--mamba-radix-cache-strategy` not set | `--mamba-radix-cache-strategy no_buffer` and `--disable-overlap-schedule` |
+
+### Rejected inputs
+
+Narwhal rejects a launch input in the following cases:
+
+- Another fleet field sets the variable, such as `NARWHAL_ENGINE_IMAGE`, `NARWHAL_MODEL_DIR` or `NARWHAL_FABRIC_INTERFACE`. The error message names the field.
+- The name contains a credential word, such as `SECRET`, `PASSWORD`, `TOKEN` or `KEY`. Set the engine key and the control token in the secrets file on SSH hosts, or in `spec.engines.apiKeySecret` and `spec.controlTokenSecret` on Kubernetes.
+
+For the environment variable that each fleet field sets, see [Environment variables](environment.md).
 
 ## The `narwhal.engine-launch` document
 
-On SSH hosts, the `discover` stage writes the document to `engine-launch.local.json` in the `--config` directory. The file `config/engine-launch.example.json` in the repository is a template for a document that is written by hand. For that path, see [Running a router with existing engines](../../deploy/manual.md).
+On SSH hosts, the `discover` stage writes this document to `engine-launch.local.json` in the `--config` directory. To write one manually, start from `config/engine-launch.example.json` in the repository and see [Running a router with existing engines](../../deploy/manual.md).
 
 | Field | Values | Meaning |
 | --- | --- | --- |
@@ -138,7 +154,7 @@ The launcher sets `UCX_TLS` to `tcp,sm,self,<gpu_tls>` for `ucx_tcp` and to `rc,
 
 ### Shared device
 
-`shared_device` has exactly these four fields. It needs `CUDA_VISIBLE_DEVICES`, one GPU and a tensor parallel size of 1. A Kubernetes engine cannot use it.
+`shared_device` lets several engines share one GPU. It requires `CUDA_VISIBLE_DEVICES`, a single GPU and a tensor parallel size of 1, and is not supported on Kubernetes. All four fields are required, and no others are accepted.
 
 | Field | Values | Meaning |
 | --- | --- | --- |
@@ -169,13 +185,20 @@ These fields are common to the three backends:
 | `environment` | Object of names and string values | Environment variables of the engine process. |
 | `extra_args` | Array of strings | More engine arguments, from the allowed options of the backend. |
 
-`extra_args` must not contain a flag that one of the settings above sets. A name in `environment` consists of upper-case letters, digits and underscores, and each value fits on one line. The name must start with one of the prefixes of the backend or be `LD_LIBRARY_PATH` or `PYTHONPATH`. It must not be a variable that the launcher owns, and it must not contain `PASSWORD`, `TOKEN`, `SECRET`, `API_KEY` or `SSH`.
+`extra_args` cannot contain a flag that is controlled by one of the fields above.
 
-The launcher owns these variables for every backend and refuses them in `environment`: `CUDA_VISIBLE_DEVICES`, `UCX_NET_DEVICES`, `UCX_TLS`, `UCX_SHM_DEVICES` and `UCX_TCP_PORT_RANGE`. The vLLM launcher also owns `ROCR_VISIBLE_DEVICES`.
+Variables in `environment` must meet the following requirements:
+
+- The name contains only upper-case letters, digits and underscores, and the value is a single line.
+- The name starts with a prefix that the backend allows, or is `LD_LIBRARY_PATH` or `PYTHONPATH`.
+- The name does not contain `PASSWORD`, `TOKEN`, `SECRET`, `API_KEY` or `SSH`.
+- The launcher does not set the variable itself.
+
+The launcher sets `CUDA_VISIBLE_DEVICES`, `UCX_NET_DEVICES`, `UCX_TLS`, `UCX_SHM_DEVICES` and `UCX_TCP_PORT_RANGE` for all backends. The sections below list the allowed prefixes and the other variables that each launcher sets.
 
 #### vLLM
 
-`expected_packages` needs `vllm` and one of `nixl` and `nixl-rocm`.
+`expected_packages` must include `vllm` and either `nixl` or `nixl-rocm`.
 
 | Field | Default | Values | Launch flag |
 | --- | --- | --- | --- |
@@ -193,15 +216,23 @@ The launcher owns these variables for every backend and refuses them in `environ
 | With a value | `--gpu-memory-utilization`, `--max-num-batched-tokens`, `--reasoning-parser`, `--attention-backend`, `--hf-config-path`, `--load-format` |
 | Flags | `--trust-remote-code`, `--language-model-only`, `--enforce-eager`, `--async-scheduling`, `--no-disable-hybrid-kv-cache-manager`, `--disable-hybrid-kv-cache-manager`, `--no-enable-extensible-kv-cache` |
 
-From 0.34.0, vLLM grows its KV cache after warm-up when the engine process can open an NVIDIA IMEX channel, and keeps a fixed cache under NIXL otherwise. `--no-enable-extensible-kv-cache` keeps it fixed on every host.
+vLLM 0.34.0 and later expands the KV cache after warm-up if the engine process can open an NVIDIA IMEX channel. Otherwise, the cache size is fixed when NIXL is used. To use a fixed size on all hosts, set `--no-enable-extensible-kv-cache`.
 
-Environment prefixes: `VLLM_`, `UCX_`, `NIXL_`, `ROCM_`, `HIP_`, `HSA_`, `AITER_`, `PYTORCH_` and `SAFETENSORS_`. A name that contains `SKIP_COMPAT` is refused. The launcher also owns `NIXL_HOST_IP`, `VLLM_NIXL_SIDE_CHANNEL_HOST`, `VLLM_NIXL_SIDE_CHANNEL_PORT` and `VLLM_API_KEY`.
+| Environment | Names |
+| --- | --- |
+| Allowed prefixes | `VLLM_`, `UCX_`, `NIXL_`, `ROCM_`, `HIP_`, `HSA_`, `AITER_`, `PYTORCH_`, `SAFETENSORS_` |
+| Set by the launcher | `ROCR_VISIBLE_DEVICES`, `NIXL_HOST_IP`, `VLLM_NIXL_SIDE_CHANNEL_HOST`, `VLLM_NIXL_SIDE_CHANNEL_PORT`, `VLLM_API_KEY` |
+| Rejected | Any name that contains `SKIP_COMPAT` |
 
-A model file must be a `.gguf` file, and `expected_packages` must then include `vllm-gguf-plugin`.
+vLLM engines accept a model directory or a `.gguf` model file. For a `.gguf` file, `expected_packages` must also include `vllm-gguf-plugin`.
 
 #### SGLang
 
-`connector` is `mooncake`. `expected_packages` needs `sglang` and `mooncake-transfer-engine`, whose name may end in a CUDA build suffix such as `-cuda13`. `runtime.role` is refused, because the router sets the role.
+SGLang engines use the `mooncake` connector and require a model directory. Model files are not supported.
+
+`expected_packages` must include `sglang` and `mooncake-transfer-engine`. The latter can have a CUDA build suffix, such as `-cuda13`. `runtime.role` is not accepted, because the router assigns engine roles.
+
+SGLang requires an admin key for role switching. The launcher passes the engine key as both `--api-key` and `--admin-api-key`. On SSH hosts, set `engineKey` in the secrets file. On Kubernetes, the controller generates the key unless `spec.engines.apiKeySecret` is set.
 
 | Field | Default | Values | Launch flag |
 | --- | --- | --- | --- |
@@ -218,15 +249,16 @@ A model file must be a `.gguf` file, and `expected_packages` must then include `
 | With a value | `--mem-fraction-static`, `--chunked-prefill-size`, `--max-total-tokens`, `--max-prefill-tokens`, `--reasoning-parser`, `--load-format`, `--disaggregation-ib-device`, `--mamba-ssm-dtype`, `--max-mamba-cache-size`, `--mamba-radix-cache-strategy`, `--decode-attention-backend` |
 | Flags | `--trust-remote-code`, `--disable-decode-cuda-graph`, `--disable-prefill-cuda-graph`, `--enable-mixed-chunk`, `--disable-overlap-schedule` |
 
-Each option appears at most once. Environment prefixes: `SGLANG_`, `MOONCAKE_`, `MC_`, `UCX_`, `NIXL_`, `NCCL_`, `PYTORCH_` and `SAFETENSORS_`. The launcher also owns `SGLANG_HOST_IP`, `SGLANG_DISAGGREGATION_BOOTSTRAP_TIMEOUT`, `NARWHAL_SGLANG_BOOTSTRAP_HOST`, `NARWHAL_SGLANG_BOOTSTRAP_PORT` and `NARWHAL_SGLANG_API_KEY`.
+Each option can be specified only once.
 
-An SGLang engine takes a model directory. A model file is refused.
-
-SGLang switches an engine's role only for a request with its admin key. The launcher passes the engine API key as both `--api-key` and `--admin-api-key`, so an SGLang fleet needs one: `engineKey` in the SSH secrets file or `spec.engines.apiKeySecret` on Kubernetes.
+| Environment | Names |
+| --- | --- |
+| Allowed prefixes | `SGLANG_`, `MOONCAKE_`, `MC_`, `UCX_`, `NIXL_`, `NCCL_`, `PYTORCH_`, `SAFETENSORS_` |
+| Set by the launcher | `SGLANG_HOST_IP`, `SGLANG_DISAGGREGATION_BOOTSTRAP_TIMEOUT`, `NARWHAL_SGLANG_BOOTSTRAP_HOST`, `NARWHAL_SGLANG_BOOTSTRAP_PORT`, `NARWHAL_SGLANG_API_KEY` |
 
 #### TensorRT-LLM
 
-`connector` is `ucx` or `nixl`, and the default is `ucx`. `expected_packages` needs `tensorrt_llm`.
+TensorRT-LLM engines use the `ucx` connector by default and also support `nixl`. They require a model directory. Model files are not supported. `expected_packages` must include `tensorrt_llm`.
 
 | Field | Default | Values | Launch flag or setting |
 | --- | --- | --- | --- |
@@ -245,13 +277,16 @@ SGLang switches an engine's role only for a request with its admin key. The laun
 | With a value | `--free_gpu_memory_fraction`, `--max_num_tokens`, `--reasoning_parser`, `--tool_parser`, `--chat_template` |
 | Flags | `--trust_remote_code` |
 
-The launcher passes `--max_num_tokens 8192` unless `extra_args` contains the option. Environment prefixes: `TRTLLM_`, `TLLM_`, `UCX_`, `NIXL_`, `NCCL_`, `PYTORCH_` and `SAFETENSORS_`. The launcher also owns `TRTLLM_UCX_INTERFACE`, `NARWHAL_TRTLLM_TRANSFER_HOST`, `NARWHAL_TRTLLM_TRANSFER_PORT` and `NARWHAL_TRTLLM_API_KEY`.
+The default for `--max_num_tokens` is 8192.
 
-A TensorRT-LLM engine takes a model directory. A model file is refused.
+| Environment | Names |
+| --- | --- |
+| Allowed prefixes | `TRTLLM_`, `TLLM_`, `UCX_`, `NIXL_`, `NCCL_`, `PYTORCH_`, `SAFETENSORS_` |
+| Set by the launcher | `TRTLLM_UCX_INTERFACE`, `NARWHAL_TRTLLM_TRANSFER_HOST`, `NARWHAL_TRTLLM_TRANSFER_PORT`, `NARWHAL_TRTLLM_API_KEY` |
 
 ## Launch record of one engine
 
-The launch record is output. `narwhal deploy` writes one for each engine from its entry in the document, and `narwhal-engine inspect-host` and `narwhal-engine prepare` read the record in `NARWHAL_ENGINE_LAUNCH_CONFIG`. The record has the fields of the launch entry and these additions:
+`narwhal deploy` generates a launch record for each engine from its entry in the document. `narwhal-engine inspect-host` and `narwhal-engine prepare` read the record from the path in `NARWHAL_ENGINE_LAUNCH_CONFIG`. The record contains the fields of the launch entry and the following fields:
 
 | Field | Meaning |
 | --- | --- |
@@ -261,8 +296,20 @@ The launch record is output. `narwhal deploy` writes one for each engine from it
 | `transfer.net_devices` | The device names, with `${NARWHAL_FABRIC_INTERFACE}` replaced by its value. |
 | `environment` | The variable in `gpu_visibility_env`, set to the `gpu_ids` joined by commas, and `UCX_NET_DEVICES`. |
 
-On SSH hosts, CUDA engines of one host whose `gpu_tls` is `cuda` each see the GPUs of the others in `CUDA_VISIBLE_DEVICES`, after their own. An engine with `shared_device` is the exception.
+On SSH hosts, if several CUDA engines on a host use `gpu_tls: cuda`, the `CUDA_VISIBLE_DEVICES` of each engine lists its own GPUs first, followed by those of the other engines. This does not apply to engines with `shared_device`.
 
-When every engine of an SSH fleet runs on one host with `gpu_tls` `cuda`, without `shared_device`, and lists the GPUs of the others in `nvlink_peers`, SGLang engines also get `MOONCAKE_PROTOCOL=nvlink_intra`, `SGLANG_MOONCAKE_CUSTOM_MEM_POOL=INTRA_NODE_NVLINK` and `MC_INTRANODE_NVLINK=1` in `environment`. The engines get none of these variables when `runtime.environment` of an engine sets one of them.
+### NVLink transfers with SGLang
 
-For the other variables `narwhal-engine` reads, see [Environment variables](environment.md#engine-role-environment).
+In an SSH fleet, SGLang engines transfer KV cache over NVLink when all of the following conditions are met:
+
+- All engines run on one host with `gpu_tls: cuda` and without `shared_device`.
+- Each engine lists the GPUs of the other engines in `nvlink_peers`.
+- No engine sets any of the variables below in `runtime.environment`.
+
+Narwhal then adds these variables to `environment`:
+
+- `MOONCAKE_PROTOCOL=nvlink_intra`
+- `SGLANG_MOONCAKE_CUSTOM_MEM_POOL=INTRA_NODE_NVLINK`
+- `MC_INTRANODE_NVLINK=1`
+
+For the other variables that `narwhal-engine` reads, see [Environment variables](environment.md#engine-role-environment).
