@@ -85,6 +85,45 @@ async def test_a_stream_relays_each_token_and_the_terminator(client, keep):
     assert done == "[DONE]"
 
 
+async def test_a_stream_relays_held_back_text_that_carries_no_new_token(client, engines, journal):
+    held = {"id": "cmpl-1", "choices": [{"index": 0, "text": "é", "token_ids": []}]}
+    engines.queue("d0", (200, sse(chunk("a", 1), held, chunk("b", 2))))
+
+    response = await client.post("/v1/completions", json={**PROMPT, "stream": True})
+
+    assert [f["choices"][0]["text"] for f in events(response.text)[:-1]] == ["a", "é", "b"]
+    [row] = journal()
+    assert (row["status"], row["output_len"], row["attempt_failures"]) == (200, 2, [])
+
+
+async def test_a_stream_relays_text_on_a_finish_chunk_that_carries_no_new_token(
+    client, engines, journal
+):
+    tail = {
+        "id": "cmpl-1",
+        "choices": [{"index": 0, "text": "é", "token_ids": [], "finish_reason": "length"}],
+    }
+    engines.queue("d0", (200, sse(chunk("a", 1), tail)))
+
+    response = await client.post("/v1/completions", json={**PROMPT, "stream": True})
+
+    assert [f["choices"][0]["text"] for f in events(response.text)[:-1]] == ["a", "é"]
+    [row] = journal()
+    assert (row["status"], row["output_len"]) == (200, 1)
+
+
+async def test_text_without_token_ids_before_the_first_token_fails_the_leg(
+    client, engines, journal
+):
+    bare = {"id": "cmpl-1", "choices": [{"index": 0, "text": "a", "token_ids": []}]}
+    engines.queue("d0", (200, sse(bare, bare)))
+
+    await client.post("/v1/completions", json={**PROMPT, "stream": True})
+
+    failures = [f["error_message"] for r in journal() for f in r["attempt_failures"]]
+    assert any("lacks valid token_ids" in m for m in failures)
+
+
 async def test_a_stream_holds_metadata_frames_until_the_first_token(client, engines):
     role = {"id": "cmpl-1", "choices": [{"index": 0, "text": ""}]}
     engines.queue("d0", (200, sse(role, chunk("a", 1))))
