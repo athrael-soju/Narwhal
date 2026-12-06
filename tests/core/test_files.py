@@ -64,6 +64,18 @@ def test_write_once_refuses_a_file_with_other_contents(tmp_path):
         write_once(path, "second", "record differs")
 
 
+def test_replace_private_syncs_the_file_and_then_its_directory(tmp_path, monkeypatch):
+    synced = []
+    monkeypatch.setattr(os, "fsync", lambda descriptor: synced.append(os.fstat(descriptor)))
+    path = tmp_path / "state.json"
+
+    replace_private(path, "new")
+
+    [written, directory] = synced
+    assert (written.st_ino, written.st_size) == (path.stat().st_ino, 3)
+    assert directory.st_ino == tmp_path.stat().st_ino
+
+
 def test_replace_private_replaces_a_file_and_a_link_and_leaves_no_temporary_file(tmp_path):
     path = tmp_path / "state.json"
     path.write_text("old")

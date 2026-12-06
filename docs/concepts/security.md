@@ -81,7 +81,7 @@ Narwhal mounts credentials as read-only files rather than storing their values i
 | Kubernetes | Engine and attestation sidecar | Engine key, from the Secret in `spec.engines.apiKeySecret`: in the backend's variable for the engine and in `NARWHAL_ENGINE_KEY` for the sidecar |
 | Kubernetes | Gate Job | The credentials of its gate kind, from their Secrets |
 
-On an SSH host, the directories and files are private to the SSH user. On Kubernetes, the files come from a projected volume of the Secret keys, which every container of the pod that mounts it can read.
+On an SSH host, the directories and files are private to the SSH user. The router, witness and sidecar containers mount the run's directory with an empty read-only file system over the role environment files in `runs/deployment/env/`, the credential directories in `runs/deployment/credentials/` and the engine launch directories in `runs/deploy/<run id>/stages/engine-prepare/`. Each container mounts only its own credential directory, read-only at `/narwhal-credentials`, and a sidecar also mounts its own engine's launch directory, where it reads the engine key and writes its fence state. `attestation.key` stays readable, and every container mounts the Docker socket, which gives access to the whole host. On Kubernetes, the files come from a projected volume of the Secret keys, which every container of the pod that mounts it can read.
 
 ## Secrets file
 

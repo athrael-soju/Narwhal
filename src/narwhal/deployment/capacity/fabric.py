@@ -24,6 +24,7 @@ from narwhal.files import write_private
 from ..launch_engine.backend import cache_capture, launcher, transfer_measurement
 from ..pipeline import deployment_status
 from ..pipeline.commands import Shell
+from ..remote import source_env
 from ..spec.hosts import HOST_CAUSE, PID_PATTERN, Host
 from ..spec.inputs import node_number
 from ..spec.role_env import read_environment
@@ -504,7 +505,7 @@ def measure_transfer(
     )
     script = (
         _prelude(remote_dir)
-        + f""". ./runs/deployment/.env.{role}
+        + f"""{source_env(role)}
 test "$(sha256sum "$NARWHAL_TRANSFER_MEASURE_TOOL" | cut -d' ' -f1)" = \\
   "$NARWHAL_TRANSFER_MEASURE_SHA256" ||
   fail "NARWHAL_TRANSFER_MEASURE_TOOL differs from its SHA-256; run the roles stage again"
@@ -596,7 +597,7 @@ def group_budget(fabric: Fabric, ssh: Shell, group: Group, directory: Path) -> d
     names = ["model-config.json", "engine-launch.json"]
     script = (
         _prelude(fabric.remote_dir)
-        + f""". ./runs/deployment/.env.{group.name}
+        + f"""{source_env(group.name)}
 emit model-config.json "$NARWHAL_MODEL_DIR/config.json"
 emit engine-launch.json "$NARWHAL_ENGINE_LAUNCH_CONFIG"
 """

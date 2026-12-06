@@ -324,6 +324,7 @@ async def _run_prefill(
     state: RequestLifecycle, prefill: Instance, call: Callable[[], Awaitable[T]]
 ) -> T:
     router = state.router
+    router.monitor.prefill_sent(prefill.iid, state.request.rid)
     began = router._clock()
     try:
         result = await state.wait(call)
@@ -634,7 +635,10 @@ async def _decode_attempt(
             try:
                 for event in batch:
                     ids = sse_token_ids(event) if streams_ids else None
-                    if streams_ids and ids is None:
+                    if streams_ids and (
+                        ids is None
+                        or (not ids and state.first_at is None and sse_token_count(event))
+                    ):
                         raise EngineError(
                             "decode",
                             prepared.decode.url,

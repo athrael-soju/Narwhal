@@ -21,8 +21,6 @@ from tools.maintenance.http_reference import (
     load,
     render,
     reserved_fields,
-    router_app,
-    sidecar_app,
 )
 
 
@@ -87,6 +85,13 @@ PAGE = Page(
     lead=(("Authentication", "Send a token."),),
     sections=(("Errors", "Each error has a message."),),
 )
+
+
+@pytest.fixture(scope="session")
+def documents() -> dict[str, dict[str, Any]]:
+    """OpenAPI document of each application that the pages document, built once."""
+    pages = {page.application: page for page in PAGES}
+    return {application: load(page) for application, page in pages.items()}
 
 
 @pytest.fixture
@@ -227,12 +232,8 @@ def test_pages_cover_the_layout():
 
 
 @pytest.mark.parametrize("application", ["router", "sidecar"])
-def test_every_route_of_an_application_is_on_exactly_one_page(application):
-    if application == "router":
-        with router_app() as app:
-            openapi = document(app)
-    else:
-        openapi = document(sidecar_app())
+def test_every_route_of_an_application_is_on_exactly_one_page(application, documents):
+    openapi = documents[application]
     routes = [route for page in PAGES if page.application == application for route in page.routes]
     listed = [(route.method, route.path) for route in routes if not route.summary]
     assert sorted(listed) == sorted(openapi_routes(openapi))
@@ -242,8 +243,8 @@ def test_every_route_of_an_application_is_on_exactly_one_page(application):
 
 
 @pytest.mark.parametrize("page", PAGES, ids=lambda page: Path(page.path).stem)
-def test_every_declared_status_is_explained_on_the_page(page):
-    openapi = load(page)
+def test_every_declared_status_is_explained_on_the_page(page, documents):
+    openapi = documents[page.application]
     for route in page.routes:
         if route.summary:
             continue
@@ -254,23 +255,23 @@ def test_every_declared_status_is_explained_on_the_page(page):
 
 
 @pytest.mark.parametrize("page", PAGES, ids=lambda page: Path(page.path).stem)
-def test_every_page_renders_the_same_text_twice(page, monkeypatch):
-    text = render(page, load(page))
+def test_every_page_renders_the_same_text_twice(page, documents, monkeypatch):
+    text = render(page, documents[page.application])
     monkeypatch.setenv("NARWHAL_ROUTER_TOKEN", "not-a-token")
     assert render(page, load(page)) == text
     assert "/tmp" not in text
     assert str(Path.home()) not in text
 
 
-def test_main_writes_the_page(generate, tmp_path, capsys):
+def test_main_writes_the_page(generate, tmp_path, capsys, documents):
     assert generate() == 0
     page = PAGES[2]
-    assert (tmp_path / page.path).read_text() == render(page, load(page))
+    assert (tmp_path / page.path).read_text() == render(page, documents[page.application])
     assert capsys.readouterr().out == "docs/reference/http-api/state.md\n"
 
 
 @pytest.mark.parametrize("page", PAGES, ids=lambda page: Path(page.path).stem)
-def test_the_committed_page_matches_what_the_applications_render(page):
+def test_the_committed_page_matches_what_the_applications_render(page, documents):
     committed = (http_reference.DOCS / page.path).read_text(encoding="utf-8")
 
-    assert committed == render(page, load(page))
+    assert committed == render(page, documents[page.application])

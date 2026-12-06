@@ -129,7 +129,15 @@ STAGES = (
         capability=MODEL_FETCH,
     ),
     _stage("discover", WORKSTATION, DISCOVER, _ACCESS, ("images", "model"), ("topology",)),
-    _stage("roles", HOST, INSTALL, "Copying the role files", ("discover",), concurrent=True),
+    _stage(
+        "roles",
+        HOST,
+        INSTALL,
+        "Copying the role files",
+        ("discover",),
+        ("role_files",),
+        concurrent=True,
+    ),
     _stage(
         "engine-inspect",
         ENGINE,
@@ -410,7 +418,7 @@ FACTS = (
         "Release version or manifest digest",
         "`spec.release.version` and `spec.release.manifestSha256`, whose SHA-256 each role "
         "environment records as `NARWHAL_DEPLOYMENT_REVISION`",
-        (_onward("images"),),
+        (Rerun("images", onward=True, besides=("profile", "calibrate")),),
     ),
     Fact(
         "host_images",
@@ -419,6 +427,14 @@ FACTS = (
         "Release image removed from a host",
         "The image ID of each release image the host runs",
         _reruns("images"),
+    ),
+    Fact(
+        "role_files",
+        LIVE,
+        HOST,
+        "Role file missing on a host",
+        "The path of each role file that the host received",
+        _reruns("roles"),
     ),
     Fact(
         "slo",
@@ -445,6 +461,32 @@ FACTS = (
         "The prefill and decode sweep lengths, the decode concurrency, the warmup requests and "
         "the `profiles` fit limits",
         _reruns("profile", "fleet-limits", *_SERVING),
+    ),
+    Fact(
+        "profile_method",
+        INPUT,
+        WORKSTATION,
+        "Profiling method of a new release",
+        "The method version of `narwhal-profile`",
+        _reruns("profile", "fleet-limits", *_SERVING),
+    ),
+    Fact(
+        "calibration_method",
+        INPUT,
+        WORKSTATION,
+        "Calibration method of a new release",
+        "The method version of the first-token calibration",
+        _reruns("calibrate", "fleet-limits", *_SERVING),
+    ),
+    Fact(
+        "container_mounts",
+        INPUT,
+        WORKSTATION,
+        "Container mounts of the installed Narwhal version",
+        "The digest of the `-v`, `--volume`, `--tmpfs` and `--mount` options that the installed "
+        "Narwhal version gives the router, witness and sidecar containers, with placeholder host "
+        "paths, and of the events directory prefix; `spec.release` does not change it",
+        _reruns("witness-start", "sidecar-start", "router-start"),
     ),
     Fact(
         "calibration",

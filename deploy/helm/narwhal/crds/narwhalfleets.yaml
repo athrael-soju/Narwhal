@@ -7,7 +7,7 @@ metadata:
     "app.kubernetes.io/name": "narwhal"
     "app.kubernetes.io/part-of": "narwhal"
   annotations:
-    "narwhal-inference.com/schema-sha256": "2fa68f9cba557c8671ce5f0bd2c1473b359d5cbe66ccef9e9f8573dc53e70517"
+    "narwhal-inference.com/schema-sha256": "c618200d0b2f4c56d3707602b95b1ace7a881ca1504c4673234be568259c956d"
 spec:
   group: "narwhal-inference.com"
   names:
@@ -949,6 +949,11 @@ spec:
                       minimum: 0
                       maximum: 100000
                       default: 2
+                    decodeRepeats:
+                      type: "integer"
+                      description: "Repetitions of each decode sweep point; the engine backend's own by default"
+                      minimum: 1
+                      maximum: 100
                   default: {}
                 profiles:
                   type: "object"

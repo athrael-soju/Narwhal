@@ -180,7 +180,7 @@ def test_a_projected_ttft_breach_moves_a_decode_engine_to_prefill_at_once(queued
     decision = last_decision(queued)
     assert decision["eligibility_rule"] == "projected_ttft_recovery"
     assert (decision["trigger_rid"], decision["urgent_signals"]) == ("q2", 2)
-    assert decision["projected_ttft_s"] == pytest.approx(3.53)
+    assert decision["projected_ttft_s"] == pytest.approx(3.52)
     assert queued.prefill_risk_pending is True
 
 
@@ -323,10 +323,128 @@ def test_a_risk_restores_from_a_handoff_and_closes_after_the_max_span(fleet, clo
 def test_project_prefill_projects_fifo_completion_on_the_live_prefill_pool(queued, clock):
     projection = queued.scorer.project_prefill(clock())
 
+    # q2 waits 0.5 s behind two 1,000-token prompts that share one 10 ms constant.
     assert (projection.rid, projection.waiting_prefill) == ("q2", 3)
-    assert projection.projected_ttft_s == pytest.approx(3.53)
+    assert projection.projected_ttft_s == pytest.approx(0.5 + 1.01 + 1.0 + 1.01)
+    assert projection.queued_prefill_s == pytest.approx(1.01 + 1.0 + 1.0)
     assert projection.breached is True
-    assert projection.ratio == pytest.approx(3.53)
+    assert projection.ratio == pytest.approx(3.52)
+
+
+@pytest.mark.parametrize(
+    ("resident", "queued_s"),
+    [
+        pytest.param(False, 1.01 + 1.0 + 1.0, id="idle-engine-adds-one-constant"),
+        pytest.param(True, 1.0 + 1.0 + 1.0, id="loaded-engine-adds-none"),
+    ],
+)
+def test_captured_queued_prefill_counts_the_curve_constant_once_per_engine(
+    queued, request_for, clock, resident, queued_s
+):
+    if resident:
+        queued.monitor.dispatched("p0", request_for("r", 100))
+
+    snapshot = queued.scorer.capture(
+        clock(), queued.last_demand, utilization=0.8, observed_load=(0.0, 0.0)
+    )
+
+    assert snapshot.queued_prefill_s == pytest.approx(queued_s)
+    assert snapshot.resident_prefill_s == pytest.approx(queued_s + (0.11 if resident else 0.0))
+
+
+@pytest.fixture
+def captured(fleet, offer, store, make_profile, request_for, clock):
+    """Builder for the split snapshot of a fleet with given prefill profiles and requests."""
+
+    def make(roles, profiles, *, resident=(), waiting=()):
+        controller = fleet(roles)
+        offer(controller, 10, 100, 10)
+        for iid, fields in profiles.items():
+            store.put(make_profile(iid, **fields))
+        for iid, request in resident:
+            controller.monitor.dispatched(iid, request)
+        for request in waiting:
+            controller.monitor.waiting[request.rid] = request
+        return controller.scorer.capture(
+            clock(), controller.last_demand, utilization=0.8, observed_load=(0.0, 0.0)
+        )
+
+    return make
+
+
+def test_captured_queued_prefill_takes_the_engine_with_the_shortest_full_prefill(
+    captured, request_for
+):
+    snapshot = captured(
+        "PPDD",
+        {"p0": {"ttft_b": 0.0009, "ttft_c": 0.3}},
+        waiting=[request_for("q", 100)],
+    )
+
+    assert snapshot.queued_prefill_s == pytest.approx(0.11)
+
+
+def test_captured_queued_prefill_adds_the_constant_a_loaded_engine_lacks(captured, request_for):
+    # The warm resident runs with a 10 ms constant; a cold prompt pays 300 ms alone.
+    snapshot = captured(
+        "PDDD",
+        {"p0": {"warm": True, "ttft_c": 0.3}},
+        resident=[("p0", request_for("r", 1000, cached_tokens={"p0": 900}))],
+        waiting=[request_for("q", 100)],
+    )
+
+    assert snapshot.queued_prefill_s == pytest.approx(0.1 + 0.29)
+    assert snapshot.resident_prefill_s == pytest.approx(0.11 + 0.39)
+
+
+@pytest.mark.parametrize("busy", ["p0", "p1"])
+def test_captured_queued_prefill_takes_the_idle_one_of_two_identical_engines(
+    captured, request_for, busy
+):
+    snapshot = captured(
+        "PPDD",
+        {"p0": {"ttft_c": 0.3}, "p1": {"ttft_c": 0.3}},
+        resident=[(busy, request_for("r", 100))],
+        waiting=[request_for("q", 100)],
+    )
+
+    assert snapshot.queued_prefill_s == pytest.approx(0.4)
+
+
+def test_captured_queued_prefill_queues_waiting_requests_by_arrival(captured, request_for, clock):
+    # Warm on p0 the older request takes 0.2 s and the newer 1.2 s; cold on p1, 1.3 s and 2.3 s.
+    engine = {"warm": True, "ttft_c": 0.3, "cached_ttft_c": 0.1}
+    newer = request_for("w0", 2000, cached_tokens={"p0": 900}, arrived_at=clock() - 0.1)
+    older = request_for("w1", 1000, cached_tokens={"p0": 900}, arrived_at=clock() - 0.5)
+
+    snapshot = captured("PPDD", {"p0": engine, "p1": engine}, waiting=[newer, older])
+
+    # Both go to p0, where the newer one shares the older one's constant: 0.2 + 1.1.
+    assert snapshot.queued_prefill_s == pytest.approx(1.3)
+
+
+def test_capture_reads_the_prefill_pool_from_one_engine_list(
+    fleet, offer, request_for, clock, monkeypatch
+):
+    controller = fleet("PPDD")
+    offer(controller, 10, 100, 10)
+    controller.monitor.waiting["q"] = request_for("q", 100, arrived_at=clock())
+    controller.scheduler.quarantine("p1", 5.0)
+    availability = controller.scheduler.availability
+    read = availability.live_instances
+
+    def live_instances(role=None, **kwargs):
+        instances = read(role, **kwargs)
+        clock.advance(5.0)  # p1's quarantine ends before any later read
+        return instances
+
+    monkeypatch.setattr(availability, "live_instances", live_instances)
+
+    snapshot = controller.scorer.capture(
+        clock(), controller.last_demand, utilization=0.8, observed_load=(0.0, 0.0)
+    )
+
+    assert snapshot.queued_prefill_s > 0.0
 
 
 def test_project_prefill_needs_profiles_for_the_whole_pool(fleet, request_for, clock):

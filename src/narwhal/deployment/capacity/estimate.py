@@ -72,10 +72,25 @@ def estimate(
         return Estimated(None, [f"no first-token budget estimate: {source} has no {error.field}"])
     found = feasibility.estimate(shape, feasibility.settings(env), name)
     basis_notes = [basis] if basis else []
+    if shape.states_left_out:
+        basis_notes.insert(
+            0,
+            f"the estimate does not read the layer layout that {source} names, so it counts "
+            "every layer as full attention and leaves out any recurrent state, which can make it "
+            "low",
+        )
+    elif shape.every_layer:
+        basis_notes.insert(
+            0,
+            f"the estimate does not read the layer layout that {source} names, so it counts "
+            "every layer as full attention and gives an upper bound",
+        )
     if found.verdict == "exceeds":
         results.record_error("gate_failed", found.message, stage="plan", context=found.data())
         results.set_status("failed_gate")
-        results.set_data({"run": str(args.run.resolve()), "estimate": found.data()})
+        results.set_data(
+            {"run": str(args.run.resolve()), "estimate": found.data(), "notes": basis_notes}
+        )
         print(f"narwhal: deploy {action}: {found.message}", file=sys.stderr)
         for note in basis_notes:
             print(f"Note: {note}")

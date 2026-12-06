@@ -8,13 +8,16 @@ import pytest
 
 from narwhal.deployment.capacity.feasibility import (
     HEADROOM,
+    PREFILL_FLOPS_PER_GPU,
     MissingField,
     ModelShape,
     estimate,
     named,
     settings,
     slo_targets,
+    terms,
 )
+from narwhal.profiling.calibration import CANDIDATE_PAD_S, P99_FACTOR
 from narwhal.profiling.model import nominal_profile
 from narwhal.profiling.store import ProfileStore
 
@@ -48,6 +51,347 @@ ENV = {
 )
 def test_model_shape_prices_the_kv_bytes_of_each_token(config, kv_bytes):
     assert ModelShape.of(config).kv_bytes_per_token == kv_bytes
+
+
+# Four layers of 2 KV heads of 64 dimensions in bfloat16: 512 bytes of KV per token and layer.
+SMALL = {
+    "num_hidden_layers": 4,
+    "hidden_size": 256,
+    "num_attention_heads": 4,
+    "num_key_value_heads": 2,
+    "head_dim": 64,
+    "intermediate_size": 512,
+    "max_position_embeddings": 8192,
+    "torch_dtype": "bfloat16",
+}
+LATENT = {"kv_lora_rank": 32, "qk_rope_head_dim": 16}
+DELTA_NET = {
+    "linear_num_key_heads": 2,
+    "linear_num_value_heads": 4,
+    "linear_key_head_dim": 16,
+    "linear_value_head_dim": 8,
+    "linear_conv_kernel_dim": 4,
+}
+# fp32 state 4 * 16 * 8 * 4 plus bfloat16 convolution (2 * 2 * 16 + 4 * 8) * 3 * 2.
+DELTA_NET_STATE = 2048 + 576
+
+
+@pytest.mark.parametrize(
+    ("config", "per_token", "windows", "fixed"),
+    [
+        pytest.param(SMALL, 4 * 512, (), 0, id="full-attention"),
+        pytest.param(SMALL | LATENT, 4 * 48 * 2, (), 0, id="latent"),
+        pytest.param(
+            SMALL | LATENT | {"index_head_dim": 128},
+            # fp8 index keys of 128 bytes with one fp32 scale.
+            4 * (48 * 2 + 128 + 4),
+            (),
+            0,
+            id="index-keys",
+        ),
+        pytest.param(
+            SMALL | DELTA_NET | {"full_attention_interval": 2},
+            2 * 512,
+            (),
+            2 * DELTA_NET_STATE,
+            id="linear-attention-interval",
+        ),
+        pytest.param(
+            SMALL
+            | DELTA_NET
+            | {"layer_types": ["linear_attention"] * 3 + ["full_attention"]}
+            | {"mamba_ssm_dtype": "float32"},
+            512,
+            (),
+            3 * DELTA_NET_STATE,
+            id="linear-attention-layer-types",
+        ),
+        pytest.param(
+            SMALL
+            | LATENT
+            | {
+                "linear_attn_config": {
+                    "full_attn_layers": [2, 4],
+                    "kda_layers": [1, 3],
+                    "num_heads": 2,
+                    "head_dim": 8,
+                    "short_conv_kernel_size": 4,
+                }
+            },
+            2 * 48 * 2,
+            (),
+            # fp32 state 2 * 8 * 8 * 4 plus bfloat16 convolution of q, k and v 3 * 2 * 8 * 3 * 2.
+            2 * (512 + 288),
+            id="delta-attention-config",
+        ),
+        pytest.param(
+            SMALL | {"sliding_window": 16, "sliding_window_pattern": 2},
+            2 * 512,
+            ((16, 512),) * 2,
+            0,
+            id="sliding-window-pattern",
+        ),
+        pytest.param(
+            SMALL
+            | {"sliding_window": 16, "layer_types": ["sliding_attention", "full_attention"] * 2},
+            2 * 512,
+            ((16, 512),) * 2,
+            0,
+            id="sliding-window-layer-types",
+        ),
+        pytest.param(
+            SMALL
+            | {
+                "hybrid_override_pattern": "M*-M",
+                "mamba_num_heads": 4,
+                "mamba_head_dim": 8,
+                "ssm_state_size": 16,
+                "n_groups": 2,
+                "conv_kernel": 4,
+                "mamba_ssm_cache_dtype": "float32",
+            },
+            512,
+            (),
+            # fp32 state 4 * 8 * 16 * 4 plus bfloat16 convolution (4 * 8 + 2 * 2 * 16) * 3 * 2.
+            2 * (2048 + 576),
+            id="mamba-pattern",
+        ),
+        pytest.param(
+            SMALL
+            | {
+                "layers_block_type": ["mamba", "attention", "mamba", "mamba"],
+                "mamba_n_heads": 4,
+                "mamba_d_head": 8,
+                "mamba_d_state": 16,
+                "mamba_d_conv": 4,
+            },
+            512,
+            (),
+            # fp32 state 4 * 8 * 16 * 4 plus bfloat16 convolution (4 * 8 + 2 * 16) * 3 * 2.
+            3 * (2048 + 384),
+            id="mamba-block-types",
+        ),
+        pytest.param(
+            SMALL
+            | {
+                "num_key_value_heads": 1,
+                "head_dim": 32,
+                "sliding_window": 8,
+                "index_head_dim": 16,
+                "compress_ratios": [0, 4, 128, 4, 0],
+            },
+            # Entries of 32 * 2 bytes, one per ratio tokens, with bfloat16 index keys of 16 * 2
+            # bytes in the layers of ratio 4.
+            2 * (64 + 32) / 4 + 64 / 128,
+            ((8, 64),) * 4,
+            0,
+            id="compressed",
+        ),
+    ],
+)
+def test_model_shape_counts_the_kv_of_each_layer_kind(config, per_token, windows, fixed):
+    shape = ModelShape.of(config)
+
+    assert (shape.kv_bytes_per_token, shape.windows, shape.kv_fixed_bytes) == (
+        per_token,
+        windows,
+        fixed,
+    )
+    assert not shape.every_layer
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        pytest.param({"sliding_window": 16}, id="window-without-pattern"),
+        pytest.param({"attention_chunk_size": 64}, id="chunked-attention"),
+        pytest.param({"attention_window_size": 16}, id="attention-window"),
+        pytest.param({"attn_layer_period": 2}, id="attention-layer-period"),
+        pytest.param({"layer_types": ["full_attention"] * 3}, id="short-list"),
+        pytest.param({"layer_types": ["sliding_attention"] * 4}, id="window-without-size"),
+        pytest.param({"compress_ratios": [4, 4, 4, 4]}, id="ratios-without-window"),
+        pytest.param({"layer_types": ["full_attention", "cross_attention"] * 2}, id="other-kind"),
+        pytest.param({"layer_types": ["chunked_attention"] * 4}, id="chunk-without-size"),
+    ],
+)
+def test_an_unread_layout_without_state_counts_every_layer_as_an_upper_bound(fields):
+    shape = ModelShape.of(SMALL | fields)
+
+    assert (shape.kv_bytes_per_token, shape.kv_fixed_bytes) == (4 * 512, 0)
+    assert (shape.full_layers, shape.windows) == (4, ())
+    assert (shape.every_layer, shape.states_left_out) == (True, False)
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        pytest.param({"mamba_d_state": 16, "attn_layer_indices": None}, id="parallel-mamba"),
+        pytest.param({"attn_type_list": [0, 1, 0, 1]}, id="attention-type-list"),
+        pytest.param({"layer_types": ["full_attention", "conv"] * 2}, id="convolution-kind"),
+        pytest.param({"sliding_window": 16, "mb_per_layer": 2}, id="mamba-per-layer"),
+        pytest.param({"full_attention_interval": 2}, id="interval-without-state"),
+        pytest.param(
+            {"block_types": ["recurrent", "attention"], "lru_width": 256},
+            id="recurrent-blocks",
+        ),
+        pytest.param(
+            {"linear_attn_config": {"full_attn_layers": [1, 2], "kda_layers": [3]}},
+            id="layers-missing-from-config",
+        ),
+    ],
+)
+def test_an_unread_layout_with_recurrent_layers_leaves_out_their_state(fields):
+    shape = ModelShape.of(SMALL | fields)
+
+    assert (shape.kv_bytes_per_token, shape.kv_fixed_bytes) == (4 * 512, 0)
+    assert (shape.every_layer, shape.states_left_out) == (True, True)
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        pytest.param({"sliding_window": 16, "use_sliding_window": False}, id="window-unused"),
+        pytest.param({"attn_type_list": [1, 1, 1, 1]}, id="every-type-full"),
+        pytest.param({"layer_types": ["full_attention"] * 4}, id="full-layer-types"),
+    ],
+)
+def test_a_full_attention_layout_is_exact(fields):
+    shape = ModelShape.of(SMALL | fields)
+
+    assert (shape.kv_bytes_per_token, shape.every_layer) == (4 * 512, False)
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        pytest.param({"sliding_window": 16, "swa_num_key_value_heads": 4}, id="window"),
+        pytest.param({"swa_num_key_value_heads": 4}, id="window-heads-only"),
+    ],
+)
+def test_an_unread_layout_counts_the_most_kv_heads_of_any_layer_kind(fields):
+    shape = ModelShape.of(SMALL | fields)
+
+    assert (shape.kv_bytes_per_token, shape.every_layer) == (4 * 2 * 4 * 64 * 2, True)
+    assert not shape.states_left_out
+
+
+def test_an_unread_layout_counts_the_index_keys_of_every_layer():
+    shape = ModelShape.of(SMALL | {"index_head_dim": 128, "attention_window_size": 4})
+
+    assert (shape.kv_bytes_per_token, shape.every_layer) == (4 * (512 + 128 + 4), True)
+
+
+def test_a_sliding_window_layer_has_its_own_kv_heads_and_width():
+    fields = {"sliding_window": 16, "sliding_window_pattern": 2}
+    shape = ModelShape.of(SMALL | fields | {"swa_num_key_value_heads": 4, "swa_head_dim": 32})
+
+    assert (shape.kv_bytes_per_token, shape.windows) == (2 * 512, ((16, 2 * 4 * 32 * 2),) * 2)
+
+
+@pytest.mark.parametrize(
+    ("fields", "per_token", "windows"),
+    [
+        pytest.param(
+            {
+                "attention_chunk_size": 32,
+                "layer_types": ["chunked_attention", "full_attention"] * 2,
+            },
+            2 * 512,
+            ((32, 512),) * 2,
+            id="chunked-attention",
+        ),
+        pytest.param(
+            {
+                "sliding_window": 16,
+                "layer_types": ["sliding_attention", "full_attention"] * 2,
+                "num_kv_shared_layers": 2,
+            },
+            512,
+            ((16, 512), (16, 0)),
+            id="shared-kv-layers",
+        ),
+    ],
+)
+def test_model_shape_reads_chunks_and_shared_layers(fields, per_token, windows):
+    shape = ModelShape.of(SMALL | fields)
+
+    assert (shape.kv_bytes_per_token, shape.windows, shape.full_layers) == (
+        per_token,
+        windows,
+        2,
+    )
+
+
+# Attention weights 2 * 256 * 4 * 64 + 2 * 256 * 2 * 64 of each attention block.
+ATTENTION = 196608
+LONGCAT = {"ffn_hidden_size": 8192, "moe_topk": 2, "expert_ffn_hidden_size": 32}
+# Four decoder layers, each of two attention blocks, two dense MLPs of 8192 and two experts of 32.
+LONGCAT_ACTIVE = 4 * (2 * ATTENTION + 3 * 256 * (2 * 8192 + 2 * 32))
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        pytest.param({"num_layers": 4, "architectures": ["LongcatFlashForCausalLM"]}, id="flash"),
+        pytest.param({"num_layers": 4, "architectures": ["LongcatCausalLM"]}, id="causal"),
+        pytest.param({"num_layers": 4, "model_type": "longcat_flash"}, id="model-type"),
+        pytest.param(
+            {"num_layers": 4, "num_hidden_layers": 8, "model_type": "longcat_flash"},
+            id="counted-blocks",
+        ),
+        pytest.param(
+            {"num_hidden_layers": 8, "architectures": ["LongcatFlashForCausalLM"]},
+            id="counted-blocks-only",
+        ),
+    ],
+)
+def test_a_longcat_decoder_layer_counts_two_attention_blocks(fields):
+    config = {key: value for key, value in SMALL.items() if key != "num_hidden_layers"}
+
+    shape = ModelShape.of(config | LATENT | LONGCAT | fields)
+
+    assert (shape.kv_bytes_per_token, shape.full_layers) == (8 * 48 * 2, 8)
+    assert shape.active_parameters == LONGCAT_ACTIVE
+
+
+@pytest.mark.parametrize(
+    ("tokens", "window_bytes"),
+    [pytest.param(10, 2 * 10 * 512, id="shorter"), pytest.param(100, 2 * 16 * 512, id="longer")],
+)
+def test_a_window_holds_the_tokens_of_a_prompt_up_to_its_size(tokens, window_bytes):
+    shape = ModelShape.of(SMALL | {"sliding_window": 16, "sliding_window_pattern": 2})
+
+    assert shape.kv_bytes(tokens) == tokens * 2 * 512 + window_bytes
+
+
+def test_prefill_attends_every_token_only_in_the_layers_that_keep_them():
+    shape = ModelShape.of(SMALL | {"sliding_window": 16, "sliding_window_pattern": 2})
+    every = ModelShape.of(SMALL)
+    attended = 2 * 100 + 2 * 16
+
+    assert shape.full_layers == 2
+    assert shape.prefill_s(100, 1) == pytest.approx(
+        100 * (2 * every.active_parameters + 2 * 4 * 64 * attended) / PREFILL_FLOPS_PER_GPU
+    )
+
+
+def test_prefill_of_a_recurrent_layer_has_no_attention_term():
+    shape = ModelShape.of(SMALL | DELTA_NET | {"layer_types": ["linear_attention"] * 4})
+
+    assert shape.prefill_s(100, 1) == pytest.approx(
+        100 * 2 * shape.active_parameters / PREFILL_FLOPS_PER_GPU
+    )
+
+
+def test_the_first_token_term_adds_the_fixed_bytes_to_the_bytes_of_each_token():
+    shape = ModelShape.of(SMALL | DELTA_NET | {"full_attention_interval": 2})
+    found = settings(ENV)
+    delay, rate = found.transfer()
+
+    deadline = terms(shape, found, 1000).deadline_s
+
+    first_token = delay + (1000 * 2 * 512 + 2 * DELTA_NET_STATE) / rate
+    assert deadline == pytest.approx(P99_FACTOR * first_token + CANDIDATE_PAD_S)
 
 
 def test_model_shape_names_the_field_a_configuration_lacks():

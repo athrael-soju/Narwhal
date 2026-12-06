@@ -6,6 +6,8 @@ import pytest
 
 from narwhal.diagnostics.check.report import Report
 from narwhal.diagnostics.check.transfer import gate_consume, gate_hca
+from narwhal.engines.client import FIRST_OUTPUT_DETAIL, EngineError
+from narwhal.engines.stream import SseEvent
 
 
 def hca(host: str | None = "node-a", counter: int | None = 10, **fields) -> dict:
@@ -55,3 +57,41 @@ async def test_consume_skips_when_fewer_than_two_engines_produced_a_handoff(
     await gate_consume(load_fleet(fleet), {"p0", "d0"}, {"p0": None}, engine_client, rep, mesh=True)
 
     assert rep.skipped == ["consume: fewer than two engines produced a handoff"]
+
+
+class SlowFirstClient:
+    """Engine client whose consumers miss any first-token deadline on their first handoff."""
+
+    def __init__(self) -> None:
+        self.kv = type("Kv", (), {"concurrent": False})()
+        self.decoded: list[tuple[str, float | None]] = []
+        self.served: set[str] = set()
+
+    async def start_handoff(self, url, endpoint, body, headers, producer=None):
+        """Prefill leg, which always succeeds."""
+        return object()
+
+    async def decode_handoff(
+        self, handoff, url, endpoint, body, headers, first_token_timeout_s=None, **_
+    ):
+        """Decode leg, which misses a deadline on a consumer's first handoff."""
+        self.decoded.append((url, first_token_timeout_s))
+        if url not in self.served and first_token_timeout_s is not None:
+            raise EngineError("decode", url, 504, FIRST_OUTPUT_DETAIL)
+        self.served.add(url)
+        yield [SseEvent("data: x", {"choices": [{"text": "a"}]})]
+
+
+@pytest.mark.anyio
+async def test_consume_warms_each_consumer_before_its_handoff_meets_the_deadline(load_fleet, fleet):
+    cfg = load_fleet(fleet)
+    client = SlowFirstClient()
+    rep = Report()
+
+    await gate_consume(cfg, {"p0", "d0"}, {"p0": None, "d0": None}, client, rep, mesh=True)
+
+    consumers = [url for url, timeout in client.decoded if timeout is None]
+    assert consumers
+    assert len(consumers) == len(set(consumers))
+    assert all(timeout is not None for _, timeout in client.decoded[1::2])
+    assert rep.failed == []

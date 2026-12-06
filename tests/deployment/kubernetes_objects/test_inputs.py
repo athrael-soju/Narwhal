@@ -69,6 +69,10 @@ def test_inputs_accepts_engines_placed_on_named_nodes(env, placed):
             {"NARWHAL_MODEL_SOURCE": "hf://org/m", "NARWHAL_MODEL_SOURCE_REVISION": REVISION},
             "treeSha256",
         ),
+        (
+            {"NARWHAL_ENGINE_BACKEND": "sglang", "NARWHAL_KUBERNETES_API_KEY_SECRET": None},
+            "spec.engines.apiKeySecret: SGLang",
+        ),
     ],
     ids=[
         "namespace",
@@ -94,6 +98,7 @@ def test_inputs_accepts_engines_placed_on_named_nodes(env, placed):
         "model-name",
         "fetch-from-path",
         "fetch-without-tree",
+        "sglang-without-engine-key",
     ],
 )
 def test_inputs_names_each_input_the_controller_refuses(env, change, cause):

@@ -145,6 +145,7 @@ def test_ssh_init_writes_the_backend_transport_and_engine_launch_entries(init, h
     assert env["NARWHAL_CALIBRATION_INPUT_TOKENS"] == "256,4096,8184"
     assert env["NARWHAL_NODE_1_SSH"] == env["NARWHAL_NODE_2_SSH"] == "deploy@a"
     assert any("float32" in note for note in written.notes)
+    assert "engineKey" in written.secret_names
 
 
 def test_ssh_init_places_a_router_pair_on_three_hosts(init, two_hosts, host, observation):

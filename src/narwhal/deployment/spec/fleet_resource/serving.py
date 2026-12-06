@@ -102,6 +102,11 @@ PROFILING = object_field(
             "The concurrency levels of the decode sweep; narwhal-profile's own by default"
         ),
         "warmupRequests": integer_field("Requests sent before measuring", 0, 100_000, default=2),
+        "decodeRepeats": integer_field(
+            "Repetitions of each decode sweep point; the engine backend's own by default",
+            1,
+            100,
+        ),
     },
     default={},
 )

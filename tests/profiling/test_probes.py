@@ -74,18 +74,18 @@ async def test_metric_probes_read_none_from_failed_metrics(engines, client):
 
 @pytest.mark.anyio
 @pytest.mark.parametrize(
-    ("engine", "message"),
+    ("status", "body", "message"),
     [
-        (answer(500, json={}), "tokenize probe failed on http://e0:8000 \\(500\\)"),
-        (answer(raw=b"{"), "tokenize probe returned no count"),
-        (answer(json=[1]), "invalid response"),
-        (answer(json={"tokens": []}), "returned no count"),
-        (answer(json={"count": 0}), "counted 0 tokens"),
+        (500, {"json": {}}, "tokenize probe failed on http://e0:8000 \\(500\\)"),
+        (200, {"raw": b"{"}, "tokenize probe returned no count"),
+        (200, {"json": [1]}, "invalid response"),
+        (200, {"json": {"tokens": []}}, "returned no count"),
+        (200, {"json": {"count": 0}}, "counted 0 tokens"),
     ],
     ids=["status", "not-json", "not-an-object", "no-count", "zero"],
 )
-async def test_count_tokens_rejects_an_unusable_answer(engine, message):
-    async with engine:
+async def test_count_tokens_rejects_an_unusable_answer(status, body, message):
+    async with answer(status, **body) as engine:
         with pytest.raises(RuntimeError, match=message):
             await count_tokens(engine, URL, "m", "hello", VLLM.dialect)
 
