@@ -65,6 +65,8 @@ plugins:
           - reference/http-api/*.md
           - reference/telemetry/*.md
           - reference/files/*.md
+        Contribute:
+          - contribute/*.md
   # Each URL of the documentation before its rewrite, and the page that replaces it.
   - redirects:
       redirect_maps:
@@ -292,3 +294,5 @@ nav:
       - Capacity trial files: reference/files/capacity-trial.md
     - Deployment stages: reference/stages.md
     - Engine backends: reference/backends.md
+  - Contribute:
+    - Documentation style guide: contribute/style-guide.md
