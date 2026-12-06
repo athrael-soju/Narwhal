@@ -65,9 +65,9 @@ A fact is one of three kinds:
 - **Product**: A value a stage returns, such as the topology from `discover` or the engine contract from `attest-capture`. The runner records the value with the stage that produced it.
 - **Live**: A product that can change outside a run, such as the identity of an engine process or the fabric route of an edge. The runner records the value and checks it again on every run.
 
-Each fact lists the stages it reruns. A fact can rerun a stage for one instance, for the instances a relation reaches, or for every instance. An input can also rerun a stage and everything after it.
+When a fact changes, the stages that depend on it run again. If the change affects only one engine or host, only its stages run again. See [Deployment stages](../reference/stages.md) for the stages that depend on each fact.
 
-A new release reruns `images` and every later stage except `profile` and `calibrate`. Those two rerun when you change the engine image, the launch settings, the model, the hosts or their own settings. They also rerun when a release changes how Narwhal measures.
+After you change the release, `images` and every later stage run again, except `profile` and `calibrate`. Those two run again if you change the engine image, launch settings, model, hosts, or profiling or calibration settings. They also run again if the new release measures engines differently.
 
 ## The run record
 

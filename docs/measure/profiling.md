@@ -62,7 +62,7 @@ These options set the sweep points. Each takes a comma-separated list:
 
 `--decode-repeats` sets how many times the sweep measures each decode point. The default is 3. In a deployment, set `spec.profiling.decodeRepeats`, which defaults to 1 on SGLang and 3 on other backends.
 
-Use at least 3 on vLLM and TensorRT-LLM. With fewer, live profiles exceeded the default fit error limit of 0.05. In four live SGLang profile runs, one repeat stayed within 0.004 of three.
+Use at least 3 on vLLM and TensorRT-LLM. With fewer, live profiles exceeded the default fit error limit of 0.05. On SGLang, one is enough. In four live profile runs, its fits were within 0.004 of those from three repeats.
 
 After the command drops the points above an engine's live context limit, the sweep needs at least three prefill lengths and two decode input lengths. For a model with a short context, pass shorter lengths:
 
@@ -137,7 +137,7 @@ The command reads the attestation and the KV capacity of the new engine and refu
 
 Merge the copy into the full store as above.
 
-Measure the new engine if you need accurate predictions, as the `profile` stage of a deployment does. Engines with the same hardware, image and launch settings still differ. These are the largest differences across eight such engines on each backend:
+For accurate predictions, measure the new engine instead. The `profile` stage always does. Engines with the same hardware, image and launch settings still differ. These are the largest differences across eight such engines on each backend:
 
 | Prediction | Largest difference |
 | --- | ---: |
