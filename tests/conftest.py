@@ -1,4 +1,4 @@
-"""Slow test timeout, asyncio backend, metric series, handoff signatures and attestation key."""
+"""Slow test timeout, fake subprocesses, disk syncs, asyncio backend, metrics and signing keys."""
 
 from __future__ import annotations
 
@@ -6,6 +6,7 @@ import functools
 import hashlib
 import hmac
 import json
+import os
 import threading
 from collections.abc import Callable
 from importlib.metadata import version
@@ -97,6 +98,18 @@ def fp(fp: FakeProcess, monkeypatch: pytest.MonkeyPatch) -> FakeProcess:
     for name in REGISTRATIONS:
         monkeypatch.setattr(FakeProcess, name, locked(getattr(FakeProcess, name)))
     return fp
+
+
+# A sync waits for the disk, which other processes may keep busy for seconds.
+@pytest.fixture(autouse=True)
+def no_disk_sync(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Disk syncs turned off for the test."""
+    monkeypatch.setattr(os, "fsync", checked_sync)
+
+
+def checked_sync(descriptor: Any) -> None:
+    """Fsync that skips the disk but fails on an invalid descriptor as os.fsync does."""
+    os.fstat(descriptor if isinstance(descriptor, int) else descriptor.fileno())
 
 
 @pytest.fixture
