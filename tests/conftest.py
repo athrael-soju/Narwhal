@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import hmac
 import json
+import threading
 from collections.abc import Callable
+from importlib.metadata import version
 from pathlib import Path
 from typing import Any
 
@@ -31,11 +34,68 @@ def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
 # group. Large fake IDs reduce collisions with real groups; tests of signal results mock killpg.
 FAKE_PIDS = 1 << 30
 
+# pytest-subprocess 1.6.0 looks up, takes and deletes a registered answer without a lock. fp.any()
+# hashes by identity, so each registration is its own key: the host thread that takes a key's last
+# answer deletes the key while another host thread iterates the keys, which fails that thread's
+# command with "dictionary changed size during iteration". Registration adds keys, so it takes the
+# same lock. Fake PIDs can still repeat across threads, because _prepare_instance reads
+# ProcessDispatcher._pid after the lock is released; no test depends on unique fake PIDs.
+LOCKED_SUBPROCESS_VERSION = "1.6.0"
+DISPATCH = "_ProcessDispatcher__dispatch"
+REGISTRATIONS = ("register", "register_subprocess", "pass_command")
+SUBPROCESS_LOCK = threading.Lock()
+
+
+def _unlocked_dispatch() -> Callable[..., dict[str, Any] | None]:
+    """The pytest-subprocess step that finds and takes an answer, checked against its callers."""
+    installed = version("pytest-subprocess")
+    if installed != LOCKED_SUBPROCESS_VERSION:
+        raise RuntimeError(
+            f"tests/conftest.py locks the answer dispatch of pytest-subprocess "
+            f"{LOCKED_SUBPROCESS_VERSION}, but {installed} is installed. Check that {DISPATCH} "
+            f"still finds, takes and deletes every answer and that FakeProcess adds answers only "
+            f"in {', '.join(REGISTRATIONS)}, then set LOCKED_SUBPROCESS_VERSION"
+        )
+    bypass = [
+        name
+        for name in ("dispatch", "_call_async")
+        if DISPATCH not in getattr(ProcessDispatcher, name).__func__.__code__.co_names
+    ]
+    if DISPATCH not in vars(ProcessDispatcher) or bypass:
+        raise RuntimeError(
+            f"pytest-subprocess {installed} has no {DISPATCH} for tests/conftest.py to lock, or "
+            f"ProcessDispatcher.{', '.join(bypass)} takes answers without it"
+        )
+    return vars(ProcessDispatcher)[DISPATCH].__func__
+
+
+UNLOCKED_DISPATCH = _unlocked_dispatch()
+
+
+def locked_dispatch(cls: type[ProcessDispatcher], command: Any) -> dict[str, Any] | None:
+    """Registered answer of a command, taken by one thread at a time."""
+    with SUBPROCESS_LOCK:
+        return UNLOCKED_DISPATCH(cls, command)
+
+
+def locked(method: Callable[..., Any]) -> Callable[..., Any]:
+    """FakeProcess method that adds answers while no thread takes one."""
+
+    @functools.wraps(method)
+    def call(*args: Any, **kwargs: Any) -> Any:
+        with SUBPROCESS_LOCK:
+            return method(*args, **kwargs)
+
+    return call
+
 
 @pytest.fixture
-def fp(fp: FakeProcess) -> FakeProcess:
-    """Fake subprocesses with large process IDs."""
+def fp(fp: FakeProcess, monkeypatch: pytest.MonkeyPatch) -> FakeProcess:
+    """Fake subprocesses with large process IDs, safe to start from several threads."""
     ProcessDispatcher._pid = max(ProcessDispatcher._pid, FAKE_PIDS)
+    monkeypatch.setattr(ProcessDispatcher, DISPATCH, classmethod(locked_dispatch))
+    for name in REGISTRATIONS:
+        monkeypatch.setattr(FakeProcess, name, locked(getattr(FakeProcess, name)))
     return fp
 
 
