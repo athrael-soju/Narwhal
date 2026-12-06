@@ -161,7 +161,7 @@ Run `make chart-e2e` manually after a change to any of these:
 - the router or HAProxy objects
 - the router lease
 
-`make chart-e2e` needs Docker and about 3 GB of memory. The `chart-e2e` workflow runs it every night on `main`, and on a pull request that changes the workflow or `tools/maintenance/chart_e2e.py`. Before a milestone PR, start it on the integration branch:
+`make chart-e2e` needs Docker and about 3 GB of memory. The `chart-e2e` workflow runs it every night on `main`, and on a pull request that changes the workflow or `tools/maintenance/chart_e2e.py`. Before a milestone PR merges, start it on the integration branch:
 
 ```bash
 gh workflow run chart-e2e.yml --ref milestone/<number>-<slug>
@@ -184,9 +184,9 @@ The check writes `report.json`, the per-request rows and the HAProxy log to the 
 | --- | --- | --- | --- |
 | Unit and contracts | On each pull request with **Run CI** ticked | `make check` | Every check and test passes and coverage holds its floor |
 | Local end to end | On those that can affect a local fleet | `make local-e2e` | The local fleet deploys, answers a request and stops |
-| Kubernetes end to end | Every night on `main`, and before a milestone PR | `make chart-e2e` | No [check on kind](#chart-checks) fails |
-| Router performance | Before a milestone PR | `router_benchmark compare --min-ratio` | The branch to `main` ratio is at least the host's threshold |
-| Fleet | Before a milestone PR, once per engine backend | `make fleet-qualify` | Every check in the fleet table below passes |
+| Kubernetes end to end | Every night on `main`, and before a milestone PR merges | `make chart-e2e` | No [check on kind](deploy/helm/narwhal/README.md#checking-the-chart) fails |
+| Router performance | Before a milestone PR merges | `.venv/bin/python -m tools.measurement.router_benchmark.cli compare` with `--min-ratio` | The branch to `main` ratio is at least the host's threshold |
+| Fleet | Before a milestone PR merges, once per engine backend | `make fleet-qualify` | `plan`, `run` and `down` succeed, and every check in the fleet table below passes |
 
 Each command exits non-zero when its tier fails.
 
@@ -195,7 +195,7 @@ Each command exits non-zero when its tier fails.
 To check the router's relay efficiency, compare `src/` of `main` and of the integration branch on one quiet host:
 
 ```bash
-python -m tools.measurement.router_benchmark.cli compare --base-src <main>/src --branch-src src \
+.venv/bin/python -m tools.measurement.router_benchmark.cli compare --base-src <main>/src --branch-src src \
   --cpus <list> --rates <rates> --min-ratio <threshold> --out runs/router-benchmark/<commit>-<n>
 ```
 
@@ -218,9 +218,9 @@ Each qualification is a new run, so `profile`, `calibrate` and the trial measure
 | `trial` | The capacity trial met the thresholds of the trial file |
 | `baseline` | With `--baseline`, the median TTFT and TPOT at each rate are at most `--max-ratio` (default 1.1) times those of an earlier passing result with the same backend, engine count, GPUs, model and trial file |
 
-The command exits 1 when a check fails. It writes `result.json`, a `narwhal.fleet-qualification` document, the run directory and the output of each command to a new directory under `runs/qualification/`, or to `--out`. Keep the results with the private records. `--release-manifest` and `--skip-signature-check` are passed to `narwhal deploy`. CI does not run this tier: the repository is public, and a self-hosted runner would hold SSH access to the GPU hosts.
+`make fleet-qualify` exits non-zero when a check fails. It writes `result.json`, a `narwhal.fleet-qualification` document, the run directory and the output of each command to a new directory under `runs/qualification/`, or to `--out`. Keep the results with the private records. `--release-manifest` and `--skip-signature-check` are passed to `narwhal deploy`. CI does not run this tier: the repository is public, and a self-hosted runner would hold SSH access to the GPU hosts.
 
-Fleet acceptance on GPU hosts follows [Deploying to SSH hosts](docs/deploy/ssh.md). Run the monitoring stack with `make observe` until the fleet stops, check the behavior under test in the **Narwhal Orchestrator** dashboard, and keep screenshots of those panels with the private records.
+`make fleet-qualify` stops the fleet when its checks end. To check the behavior under test in the **Narwhal Orchestrator** dashboard, deploy the fleet as in [Deploying to SSH hosts](docs/deploy/ssh.md), which starts the monitoring stack, and open Grafana with `narwhal deploy tunnel`. Keep screenshots of those panels with the private records.
 
 ### Documentation preview
 
@@ -718,7 +718,7 @@ For each newly scoped milestone:
 9. Merge the milestone PR after you check off every task and the milestone criteria pass.
 10. Close the issue and the milestone.
 
-The issue records the outcome, scope, exclusions, dependencies, tasks, acceptance criteria, integration branch, and starting commit. Each task records its prerequisites and acceptance criteria as nested checkboxes, plus its package and required checks when they differ from the issue's defaults. The issue's "How it is tested" section names the [Qualification](#qualification) tiers that the milestone runs and any check they do not cover.
+The issue records the outcome, scope, exclusions, dependencies, tasks, acceptance criteria, integration branch, and starting commit. Each task records its prerequisites and acceptance criteria as nested checkboxes, plus its package and required checks when they differ from the issue's defaults. The issue's "How it is tested" section links to [Qualification](#qualification) and lists any check that its tiers do not cover.
 
 Link cross-milestone prerequisites explicitly. Deliver shared contracts through the defining milestone's merge to `main`, then update dependent integration branches from `main` after it lands.
 
