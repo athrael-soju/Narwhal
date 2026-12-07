@@ -70,7 +70,7 @@ For the deadline and the result of the wait, see [Draining and readmitting engin
 
 !!! note
 
-    When vLLM engines on one host pass KV over CUDA IPC, the GPU memory of a stopped engine stays allocated while another engine on the host maps it. To release the memory, also stop the containers of the other engines on the host before `narwhal deploy run`.
+    When vLLM engines on one host pass KV over CUDA IPC, the GPU memory of a stopped engine stays allocated while another engine on the host maps it. If the image check attests `peer_release`, which requires UCX 1.22 or later and `UCX_CUDA_IPC_CACHE=n`, the other engines release that memory once peer release rounds evict the stopped engine. Otherwise, to release the memory, also stop the containers of the other engines on the host before `narwhal deploy run`.
 
 ### Restart the engine on Kubernetes
 
