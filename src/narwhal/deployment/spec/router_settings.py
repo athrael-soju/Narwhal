@@ -211,6 +211,12 @@ SETTINGS: tuple[Setting, ...] = (
     _s("serving.max_request_bytes", "int", 4 * 1024 * 1024, "Largest request body"),
     _s("serving.max_response_bytes", "int", 16 * 1024 * 1024, "Largest response body retained"),
     _s(
+        "serving.max_journal_bytes",
+        "int",
+        256 * 1024 * 1024,
+        "Largest size of the request journal, across the current file and the one rotated aside",
+    ),
+    _s(
         "serving.prefill_on_decode",
         "bool",
         False,

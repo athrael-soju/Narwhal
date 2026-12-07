@@ -4,6 +4,10 @@ All notable changes to Narwhal are documented in this file. Releases after 0.52.
 
 ## [Unreleased]
 
+### Fixed
+
+- The router rotates its request journal. When a row would take `journal.jsonl` past half of `serving.max_journal_bytes`, 256 MiB by default, the router renames it to `journal.jsonl.1` and starts a new file, so the journal stays within the limit and fits the 1Gi router volume on Kubernetes. The capacity trial and `narwhal diagnostics collect --include-request-content` read both files.
+
 ## [0.55.0] - 2026-12-07
 
 ### Added

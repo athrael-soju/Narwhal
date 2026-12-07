@@ -76,6 +76,13 @@ def _reachable(address: str | None) -> str:
     return "::1" if address == "::" else str(address)
 
 
+def journal_rows_command(journal: str, run_id: str) -> str:
+    """Shell command that prints the rows of a run from a journal and the file rotated aside."""
+    files = f"{shlex.quote(journal + '.1')} {shlex.quote(journal)}"
+    rows = f"grep -F -- {shlex.quote(run_id)} || test $? -eq 1"
+    return f"{{ cat -- {files} 2>/dev/null; true; }} | {{ {rows}; }}"
+
+
 class TrialRun:
     """Capacity trial offered from the workstation through SSH forwards."""
 
@@ -399,8 +406,7 @@ class TrialRun:
                 self.deployment.host(router),
                 context.stage,
                 "read the router journal",
-                f"cd {shlex.quote(remote_dir)} && "
-                f"{{ grep -F -- {shlex.quote(run_id)} {shlex.quote(journal)} || test $? -eq 1; }}",
+                f"cd {shlex.quote(remote_dir)} && {journal_rows_command(journal, run_id)}",
             )
             rows += [json.loads(line) for line in output.splitlines() if line.strip()]
         return rows

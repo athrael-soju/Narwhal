@@ -43,6 +43,7 @@ A positive `queue_capacity` requires a positive `queue_timeout_s`.
 | --- | --- | :---: | --- | --- |
 | `serving.maxRequestBytes` | `serving.max_request_bytes` | `4194304` | 1 or greater | Largest request body. |
 | `serving.maxResponseBytes` | `serving.max_response_bytes` | `16777216` | 1 or greater | Largest response body retained. |
+| `serving.maxJournalBytes` | `serving.max_journal_bytes` | `268435456` | 1 or greater | Largest size of the request journal, across the current file and the one rotated aside. |
 | `serving.requestTimeoutS` | `serving.request_timeout_s` | `600.0` | Greater than 0 | Seconds a request may take. |
 | `serving.prefillTimeoutS` | `serving.prefill_timeout_s` | `120.0` | Greater than 0, at most `request_timeout_s` | Seconds a prefill leg may take. |
 | `serving.gracefulTimeoutS` | `serving.graceful_timeout_s` | `30.0` | Whole seconds, 0 or greater | Seconds a stopping router lets requests finish. |

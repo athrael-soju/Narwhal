@@ -8,7 +8,7 @@ import threading
 
 import pytest
 
-from narwhal.observability.journal import RunJournal
+from narwhal.observability.journal import RunJournal, journal_files
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -156,3 +156,37 @@ def test_opening_an_open_journal_keeps_one_writer(tmp_path):
     assert second is not None
     assert not first.is_alive()
     assert not second.is_alive()
+
+
+@pytest.mark.parametrize("limit", [4096, 65536], ids=["4-kib", "64-kib"])
+def test_a_journal_written_past_twice_its_limit_keeps_its_files_within_the_limit(tmp_path, limit):
+    path = tmp_path / "journal.jsonl"
+    journal = RunJournal(path, run="run-a", max_bytes=limit)
+    journal.open()
+    written = 0
+    index = 0
+    while written < 2 * limit:
+        journal.write({"request": index, "pad": "x" * 100})
+        written += 150
+        index += 1
+    journal.flush()
+    journal.write({"request": "last"})
+    journal.close()
+
+    files = journal_files(path)
+    assert files == [path.with_name("journal.jsonl.1"), path]
+    assert sum(file.stat().st_size for file in files) <= limit
+    assert rows(path)[0]["meta"]["schema"] == "narwhal.journal"
+    assert rows(path)[-1]["request"] == "last"
+
+
+def test_a_journal_without_a_limit_never_rotates(tmp_path):
+    path = tmp_path / "journal.jsonl"
+    journal = RunJournal(path, run="run-a")
+    journal.open()
+    for index in range(200):
+        journal.write({"request": index, "pad": "x" * 100})
+    journal.close()
+
+    assert journal_files(path) == [path]
+    assert len(rows(path)) == 201

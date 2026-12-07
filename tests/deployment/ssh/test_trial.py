@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import json
 import re
+import subprocess
 
 import httpx
 import pytest
@@ -363,3 +365,23 @@ def test_the_load_client_gets_the_router_token_of_the_deployment(monkeypatch):
         "/usr/bin",
         False,
     )
+
+
+@pytest.mark.parametrize(
+    ("files", "found"),
+    [
+        pytest.param({"journal.jsonl.1": ["a1"], "journal.jsonl": ["a2"]}, ["a1", "a2"],
+                     id="rotated-during-the-run"),
+        pytest.param({"journal.jsonl": ["a2"]}, ["a2"], id="not-rotated"),
+        pytest.param({"journal.jsonl": ["b1"]}, [], id="no-rows-of-the-run"),
+    ],
+)  # fmt: skip
+def test_the_trial_reads_the_rows_of_its_run_across_a_rotated_journal(tmp_path, files, found):
+    for name, requests in files.items():
+        lines = [json.dumps({"run": request[0], "request": request}) for request in requests]
+        (tmp_path / name).write_text("".join(line + "\n" for line in lines))
+
+    command = trial_run.journal_rows_command(str(tmp_path / "journal.jsonl"), '"run": "a"')
+    output = subprocess.run(["sh", "-c", command], capture_output=True, text=True, check=True)
+
+    assert [json.loads(line)["request"] for line in output.stdout.splitlines()] == found

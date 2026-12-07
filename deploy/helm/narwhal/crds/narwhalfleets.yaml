@@ -7,7 +7,7 @@ metadata:
     "app.kubernetes.io/name": "narwhal"
     "app.kubernetes.io/part-of": "narwhal"
   annotations:
-    "narwhal-inference.com/schema-sha256": "fc71356f3723261e1107df3c21ef1065d2acb2bf077f5ee5c6b611dd5d2bb45c"
+    "narwhal-inference.com/schema-sha256": "72659e7e3404c02e3e60be024a75ef8658daa0b0317eaf6096da60a3363dfb04"
 spec:
   group: "narwhal-inference.com"
   names:
@@ -790,6 +790,11 @@ spec:
                     maxResponseBytes:
                       type: "integer"
                       description: "Largest response body retained. Default 16777216"
+                      minimum: 0
+                      maximum: 2147483647
+                    maxJournalBytes:
+                      type: "integer"
+                      description: "Largest size of the request journal, across the current file and the one rotated aside. Default 268435456"
                       minimum: 0
                       maximum: 2147483647
                     prefillOnDecode:
