@@ -107,23 +107,22 @@ A primary of this release responds to a standby of this release with version 3 o
 After `--standby-takeover-after` consecutive failed probes, the standby attempts a takeover on every probe:
 
 1. It requires a handoff that is at most `--standby-max-handoff-age` seconds old. With a witness or a Kubernetes Lease, it also proceeds without a handoff when the store has no lease or the lease expired longer ago than that age. This is a cold start, and the router serves the engine set of its own configuration.
-2. It claims the lease.
-3. It verifies that the claimed epoch is exactly one above the epoch of the handoff. With a Kubernetes Lease, it then waits out the serving delay of the [Kubernetes Lease](#kubernetes-lease).
-4. It restores the handoff: membership, roles, ejections, suspects, lifecycle records, counters and demand risk.
-5. It checks that the profile store covers the engine set and, when the set differs from the one checked at startup, verifies the first-token calibration again. It then confirms that its lease is still valid.
-6. It sets the lease fence of every engine sidecar to the claimed epoch, as in [Engine-side fence](#engine-side-fence).
-7. It checks the process identity of every engine when the fleet has an engine contract. See [Engine attestation](attestation.md).
-8. It confirms that its lease is still valid, then serves as the primary.
+2. It verifies that the claimed epoch is exactly one above the epoch of the handoff. With a Kubernetes Lease, it then waits out the serving delay of the [Kubernetes Lease](#kubernetes-lease).
+3. It restores the handoff: membership, roles, ejections, suspects, lifecycle records, counters and demand risk.
+4. It checks that the profile store covers the engine set and, when the set differs from the one checked at startup, verifies the first-token calibration again. It then confirms that its lease is still valid.
+5. It sets the lease fence of every engine sidecar to the claimed epoch, as in [Engine-side fence](#engine-side-fence).
+6. It checks the process identity of every engine when the fleet has an engine contract. See [Engine attestation](attestation.md).
+7. It confirms that its lease is still valid, then serves as the primary.
 
-The router logs `TAKEOVER:` or `COLD START:` with the claimed epoch and the seconds since the last probe that passed. When step 1 or step 2 fails, the standby tries again on the next probe. When a later step fails, the standby releases the lease, stays not ready and stops probing.
+The router logs `TAKEOVER:` or `COLD START:` with the claimed epoch and the seconds since the last probe that passed. When step 1 fails, the standby tries again on the next probe. When a later step fails, the standby releases the lease, stays not ready and stops probing.
 
 ### Requests after a takeover
 
 The handoff does not include resident requests, so the new primary prices placements from its own requests while the engines finish the former primary's streams.
 
-A primary that loses or releases its lease stops accepting connections and lets its admitted requests finish for up to `serving.graceful_timeout_s`, unless its process exits first. A stopping primary does not reclaim a lease it released, so the standby claims the epoch after its last handoff, as step 3 requires.
+A primary that loses or releases its lease stops accepting connections and lets its admitted requests finish for up to `serving.graceful_timeout_s`, unless its process exits first. A stopping primary does not reclaim a lease it released, so the standby claims the epoch after its last handoff, as step 2 requires.
 
-- A completion request that reaches the new primary during the identity check of step 7 waits for the check, for up to `engine.health_timeout_s`. It receives HTTP 503 `not_ready` if the router is still not ready.
+- A completion request that reaches the new primary during the identity check of step 6 waits for the check, for up to `engine.health_timeout_s`. It receives HTTP 503 `not_ready` if the router is still not ready.
 - Requests that a load balancer held during the takeover arrive together and follow the normal admission policy. In `predictive` admission mode, a request whose projected time to first token exceeds the budget receives HTTP 429 with `retry-after`. See [Admission and retries](admission.md).
 - A decode leg placed on an engine that is still decoding the former primary's streams can miss its first-token deadline, which fails the attempt. The scheduler then excludes that engine from new decode legs while one of its legs awaits a first token and another decode engine is eligible. See [Placement](placement.md#candidates).
 - If decode fails before any output, the router retries the request on another engine. The new primary starts with a full retry budget. See [Admission and retries](admission.md).
