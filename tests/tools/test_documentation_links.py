@@ -29,7 +29,7 @@ DOCS = ROOT / "docs"
 SITE = cli_support.SITE
 URL = re.compile(re.escape(SITE) + r"[A-Za-z0-9_./#-]*")
 SCANNED = ("src/narwhal", "tools", "deploy", "config", ".devcontainer")
-SCANNED_FILES = ("README.md", "CONTRIBUTING.md", "CHANGELOG.md")
+SCANNED_FILES = ("README.md", "CONTRIBUTING.md", "DEVELOPMENT.md", "CHANGELOG.md")
 SUFFIXES = {".py", ".md", ".yaml", ".yml", ".json", ".txt", ".tpl", ""}
 
 GRAPHS = {

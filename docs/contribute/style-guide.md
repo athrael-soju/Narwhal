@@ -140,4 +140,4 @@ make links docs-lint docs-build
 | Filler | `it is important to note`, `this ensures that`, `in order to` and `as part of this effort` |
 | Generic headings | `Outcome`, `What changes`, `Outstanding work` and `Key takeaways` |
 
-Before requesting review, compare each command, default and field name with the code. Run any command you changed and check that its output supports the next step. For local site instructions, see [Documentation preview](https://github.com/athrael-soju/Narwhal/blob/main/CONTRIBUTING.md#documentation-preview).
+Before requesting review, compare each command, default and field name with the code. Run any command you changed and check that its output supports the next step. For local site instructions, see [Documentation preview](https://github.com/athrael-soju/Narwhal/blob/main/DEVELOPMENT.md#documentation-preview).

@@ -31,7 +31,7 @@ ISSUE = re.compile(rf"(?<![\w/&#.-])#\d+\b|github\.com/{REPOSITORY}/issues/\d+",
 
 
 def sections(page: check_docs.Page) -> dict[str, str]:
-    """Map each level 2 heading, in lower case, to the text below it."""
+    """Text below each level 2 heading, by heading in lower case."""
     found: dict[str, list[str]] = {}
     current: list[str] = []
     headings = {
@@ -46,7 +46,7 @@ def sections(page: check_docs.Page) -> dict[str, str]:
 
 
 def problems(title: str, body: str, files: Iterable[str]) -> Iterator[str]:
-    """Yield a message for each contributing guide rule that a pull request breaks."""
+    """Messages for the contributing guide rules that a pull request breaks."""
     match = TITLE.match(title)
     kind = match[1] if match else ""
     user_facing = kind in USER_FACING or bool(match and (match[2] or match[3]))
@@ -86,7 +86,7 @@ def problems(title: str, body: str, files: Iterable[str]) -> Iterator[str]:
 
 
 def api(path: str, *arguments: str) -> Any:
-    """Return the GitHub API response for a path in the repository."""
+    """GitHub API response for a path in the repository."""
     result = subprocess.run(
         ["gh", "api", f"repos/{REPOSITORY}/{path}", *arguments],
         check=True,
@@ -97,7 +97,7 @@ def api(path: str, *arguments: str) -> Any:
 
 
 def exemption(pull: dict[str, Any]) -> str | None:
-    """Return the reason to skip a pull request, or None to check it."""
+    """Reason to skip a pull request, or None to check it."""
     if pull["user"]["type"] == "Bot":
         return "a bot opened it"
     if EXEMPT in {label["name"] for label in pull["labels"]}:
