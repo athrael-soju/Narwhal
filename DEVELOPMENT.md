@@ -106,15 +106,32 @@ Git ignores these locations:
 
 ## Milestone delivery
 
-1. Create a milestone and one issue with a numbered task list.
-2. Update `integration` from `main`.
-3. Branch each task from `integration` and open its pull request against `integration`.
-4. Check off each task when its pull request merges.
-5. Run the [milestone tests](#milestone-tests).
-6. Open a pull request from `integration` to `main`.
-7. Close the issue and the milestone.
+1. Create a milestone and a tracking issue with a numbered task list.
+2. Create an issue for each [milestone task](#milestone-tasks) and add it to the list.
+3. Update `integration` from `main`.
+4. Branch each task from `integration` and open its pull request against `integration`.
+5. When a task meets its definition of done, close its issue and check it off in the tracking issue.
+6. Run the [milestone tests](#milestone-tests).
+7. Open a pull request from `integration` to `main`.
+8. Close the tracking issue and the milestone.
 
 Leave hardware and model names out of public issues and pull requests.
+
+## Milestone tasks
+
+Use the [milestone task template](.github/ISSUE_TEMPLATE/milestone-task.md). Start the issue with its task number, the tracking issue and any issue it requires. Then fill in each section:
+
+| Section | What to write |
+| --- | --- |
+| Description | The change and the packages it affects |
+| Triage | The value of the task, the evidence for it and any main risk |
+| Definition of done | Results that a reviewer can check, including documentation and `CHANGELOG.md` |
+| Testing | Numbered steps that prove each result, including a test that fails without the change |
+| Regression tests | Existing behavior that must still work, and the command that checks it |
+| GPU fleet time | The deployments to reserve, or "None" and the reason |
+| Branch | `issue/<issue>-<name>` and its target, `integration` |
+
+Report a suspected vulnerability as described in the [security policy](SECURITY.md), and leave its details out of the task.
 
 ## Milestone tests
 
