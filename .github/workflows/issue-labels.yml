@@ -29,7 +29,7 @@ jobs:
         run: |
           set -euo pipefail
           labels=$(gh api "repos/$GH_REPO/issues/$ISSUE_NUMBER/labels?per_page=100" --jq '.[].name')
-          tests=$(grep -c '^test: ' <<< "$labels" || true)
+          tests=$(grep -cE '^(test: .*|documentation)$' <<< "$labels" || true)
           engines='all engines|vLLM|SGLang|TensorRT-LLM|llama\.cpp'
           type=$(grep -cvE "^(test: .*|triage|$engines|)\$" <<< "$labels" || true)
           if [ "$tests" -eq 0 ] || [ "$type" -eq 0 ]; then

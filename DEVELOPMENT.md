@@ -45,7 +45,8 @@ Live tests run on GPUs. Each `test:` label sets the minimum setup and the pass c
 
 | Label | Changed paths | Minimum setup | Pass criterion |
 | --- | --- | --- | --- |
-| `test: CPU only` | `serving/`, `observability/`, Markdown files and paths outside `src/`, `deploy/` and `Dockerfile` | No GPU | `make check` passes |
+| No label | Only Markdown files or files in `docs/` | No GPU | `make check` passes |
+| `test: CPU only` | `serving/`, `observability/` and paths outside `src/`, `deploy/` and `Dockerfile` | No GPU | `make check` passes |
 | `test: local fleet on 1 GPU` | `dev/` | One GPU | A local fleet completes a request |
 | `test: role switch under load` | `scheduling/` and `runtime/` | Three engines | Engines switch roles under load with no failed requests |
 | `test: deploy and split requests` | `deploy/`, `Dockerfile` and other paths in `src/` | Two engines for each backend, on SSH hosts or Kubernetes | A new deployment passes its checks and returns correct output for split requests |
@@ -85,9 +86,9 @@ To skip all live tests, a maintainer adds `test: GPU test waived`. `live-labels.
 | --- | --- | --- |
 | `live-labels.yml` | Test and engine labels on a pull request | Changed paths |
 | `issue-labels.yml` | Test and engine labels on a new issue | `Package:` or `Packages:` line |
-| `issue-labels.yml` | `triage` on an issue | No `test:` label or no type label |
+| `issue-labels.yml` | `triage` on an issue | Missing type label or `test:` label |
 
-`issue-labels.yml` adds `test: CPU only` only if the "GPU fleet time" section starts with "None".
+If the "GPU fleet time" section of an issue does not start with "None", `issue-labels.yml` does not add `test: CPU only`. Issues with the `documentation` label do not need a `test:` label.
 
 ## Docstrings and comments
 

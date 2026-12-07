@@ -54,8 +54,8 @@ def test_a_file_moved_out_of_a_package_counts_for_that_package():
 @pytest.mark.parametrize(
     ("current", "name", "add", "remove"),
     [
-        pytest.param(set(), "docs/a.md", {"test: CPU only"}, set(), id="no-live-test"),
-        pytest.param({"test: CPU only"}, "docs/a.md", set(), set(), id="unchanged"),
+        pytest.param(set(), "tools/a.py", {"test: CPU only"}, set(), id="no-live-test"),
+        pytest.param({"test: CPU only"}, "tools/a.py", set(), set(), id="unchanged"),
         pytest.param(
             {"test: CPU only"},
             "src/narwhal/dev/a.py",
@@ -64,16 +64,18 @@ def test_a_file_moved_out_of_a_package_counts_for_that_package():
             id="new-files",
         ),
         pytest.param(
-            {"test: benchmark before and after"}, "docs/a.md", set(), set(), id="maintainer-label"
+            {"test: benchmark before and after"}, "tools/a.py", set(), set(), id="maintainer-label"
         ),
         pytest.param(
             {"test: CPU only", "test: benchmark before and after"},
-            "docs/a.md",
+            "tools/a.py",
             set(),
             {"test: CPU only"},
             id="conflict",
         ),
-        pytest.param({"bug"}, "docs/a.md", {"test: CPU only"}, set(), id="other-label"),
+        pytest.param({"bug"}, "tools/a.py", {"test: CPU only"}, set(), id="other-label"),
+        pytest.param(set(), "src/README.md", set(), set(), id="documentation"),
+        pytest.param({"test: CPU only"}, "docs/a.png", set(), {"test: CPU only"}, id="image"),
         pytest.param({"test: GPU test waived"}, "src/narwhal/dev/a.py", set(), set(), id="waived"),
     ],
 )
@@ -181,7 +183,7 @@ NO_GPUS = "\r\n\r\n## GPU fleet time\r\n\r\nNone. The task changes no engine.\r\
             id="several",
         ),
         pytest.param(
-            "Package: `docs/`. See `src/narwhal/dev/`." + NO_GPUS, {"test: CPU only"}, id="none"
+            "Package: `tools/`. See `src/narwhal/dev/`." + NO_GPUS, {"test: CPU only"}, id="none"
         ),
         pytest.param(
             "Package: `src/narwhal/engines/`." + NO_GPUS,
@@ -193,6 +195,7 @@ NO_GPUS = "\r\n\r\n## GPU fleet time\r\n\r\nNone. The task changes no engine.\r\
             {"test: deploy and split requests", "vLLM"},
             id="backend",
         ),
+        pytest.param("Package: `docs/`." + NO_GPUS, set(), id="documentation"),
         pytest.param("Package: `tools/measurement/`.", set(), id="measurement-on-a-fleet"),
         pytest.param("The router stopped." + NO_GPUS, set(), id="no-package"),
     ],

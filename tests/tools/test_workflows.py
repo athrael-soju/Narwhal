@@ -673,8 +673,17 @@ def test_the_live_label_workflow_runs_only_the_code_of_main():
         ("test: CPU only\nall engines\nllama.cpp", "--add-label triage"),
         ("bug\ntest: deploy and split requests\ntriage", "--remove-label triage"),
         ("bug\ntest: deploy and split requests", ""),
+        ("documentation", ""),
     ],
-    ids=["no-labels", "no-test-label", "no-type-label", "engine-labels", "complete", "unchanged"],
+    ids=[
+        "no-labels",
+        "no-test-label",
+        "no-type-label",
+        "engine-labels",
+        "complete",
+        "unchanged",
+        "documentation",
+    ],
 )
 def test_an_issue_keeps_triage_until_it_has_a_type_and_a_test_label(tmp_path, labels, change):
     checkout, label, step = load("issue-labels.yml")["jobs"]["label"]["steps"]
