@@ -7,7 +7,7 @@ All notable changes to Narwhal are documented in this file. Releases after 0.52.
 ### Fixed
 
 - If the fabric interface of a local fleet is unavailable, the error message lists the network interfaces on the host.
-- If an engine rejects an invalid request, the client receives the engine's 400, 413 or 422 error, not a 502 error.
+- If an engine rejects an invalid request, the client receives the engine's 400, 413 or 422 error.
 
 ## [0.55.0] - 2026-12-07
 
