@@ -41,39 +41,36 @@ make docs-setup
 
 ## Live tests
 
-A live test runs your change on GPUs. The `live:` labels on an issue or pull request name the tests it needs and the smallest setup for each one. If the issue describes a larger setup, use that setup.
+Live tests run on GPUs. Each label sets the minimum setup and the pass criterion. Requirements in the issue take precedence.
 
-| Label | Applies to | Smallest setup | Expected result |
+| Label | Changed paths | Minimum setup | Pass criterion |
 | --- | --- | --- | --- |
-| `live: none` | Documentation, tests, tools, `serving/` and `observability/` | No GPU | `make check` passes |
-| `live: single-gpu` | `dev/` | One GPU | A local fleet starts and completes a request |
-| `live: role-switch` | `scheduling/` and `runtime/` | Three engines | Engines switch roles under load without failed requests |
-| `live: fleet` | All other packages, `deploy/` and `Dockerfile` | Two engines on SSH hosts or Kubernetes | A new deployment passes its checks and completes split requests with correct output |
-| `live: benchmark` | Default settings and performance | The fleet and load named in the issue | Results from the same fleet before and after the change |
+| `live: none` | `serving/`, `observability/`, Markdown files and paths outside `src/`, `deploy/` and `Dockerfile` | No GPU | `make check` passes |
+| `live: single-gpu` | `dev/` | One GPU | A local fleet completes a request |
+| `live: role-switch` | `scheduling/` and `runtime/` | Three engines | Engines switch roles under load with no failed requests |
+| `live: fleet` | `deploy/`, `Dockerfile` and other paths in `src/` | Two engines for each affected backend, on SSH hosts or Kubernetes | A new deployment passes its checks and returns correct output for split requests |
+| `live: benchmark` | Any, set by a maintainer | Fleet and load from the issue | Results from the same fleet before and after the change |
 
-For `live: fleet`, test each backend that your change affects. If you changed KV transfer between hosts, use two hosts.
+These changes have additional requirements:
 
-For `live: role-switch`, check engine recovery if you changed it. Stop an engine under load, then check that it restarts and rejoins placement.
+- **KV transfer between hosts**: Use two engine hosts.
+- **Engine recovery**: Stop an engine under load. The engine restarts and rejoins placement.
 
-### Pull request labels
+### Live test labels
 
-A workflow adds the labels that match the changed files. A maintainer adds `live: benchmark`.
+If a pull request requires a live test, the `Check PR description` check fails until the description lists the results and a maintainer adds `live: passed`. The table lists who sets each label.
 
-If your pull request needs a live test:
+| Label | Set by | Purpose |
+| --- | --- | --- |
+| Test labels on a pull request | `live-labels.yml`, from the changed paths | Specify the required tests |
+| Test labels on an issue | `issue-labels.yml`, from the `Package:` or `Packages:` line | Specify the expected tests |
+| `live: passed` | A maintainer, after CI passes | Accepts the results for the current commits |
+| `live: waived` | A maintainer | Skips all live tests |
+| `triage` | `issue-labels.yml` | Marks an issue with no `live:` label or no type label |
 
-1. Run each test.
-2. Add the results and the tested commit to the **Live test results** section of the description.
-3. Mark the pull request ready for review.
+After a push, a maintainer removes `live: passed` and adds it again to accept the new commits.
 
-After CI passes, a maintainer reads the results and adds the `live: passed` label. The `Check PR description` check fails until then. A new push invalidates the label. To accept the new commits, a maintainer removes the label and adds it again.
-
-If a change does not need the tests that its labels name, a maintainer adds the `live: waived` label. For example, a new error message in `dev/` does not need a GPU.
-
-### Issue labels
-
-When an issue is opened, a workflow adds the labels that match its `Package:` or `Packages:` line. It adds `live: none` only if the "GPU fleet time" section starts with "None". Maintainers can correct the labels.
-
-An issue keeps the `triage` label until it has a `live:` label and a type label, such as `bug`.
+For an issue, `issue-labels.yml` sets `live: none` only if "GPU fleet time" starts with "None".
 
 ## Docstrings and comments
 

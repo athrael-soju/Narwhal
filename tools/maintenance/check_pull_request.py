@@ -102,13 +102,13 @@ def live_problems(body: str, tests: set[str], passed: bool) -> Iterator[str]:
     results = sections(description(written(body))).get("live test results", "")
     if not COMMIT.search(results):
         yield (
-            f"Run the live tests for {names}. Add the results and the tested commit to the "
-            f'"## Live test results" section. For instructions, see {LIVE_TESTS}'
+            f"Add the results and commit SHA for {names} to the "
+            f'"## Live test results" section. See {LIVE_TESTS}'
         )
     elif not passed:
         yield (
-            f"The live test results for {names} are waiting for a maintainer. This check passes "
-            f"when a maintainer adds the `{live_tests.PASSED}` label."
+            f"The live test results for {names} require the `{live_tests.PASSED}` label from "
+            "a maintainer."
         )
 
 
