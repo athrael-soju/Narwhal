@@ -14,7 +14,7 @@
 
 Stage new files with `git add` before you run `make check`.
 
-Continuous integration (CI) runs on pull requests to `main` that are ready for review. To run it on another branch:
+Continuous integration (CI) runs on pull requests to `main` and `integration` that are ready for review. To run it on another branch:
 
 ```bash
 gh workflow run ci.yml --ref <branch>
@@ -38,6 +38,31 @@ make docs-setup
 - Use `pytest.mark.parametrize` for similar cases.
 - Use `monkeypatch` instead of `unittest.mock`.
 - Keep each test under 5 seconds. For up to 30 seconds, mark it `slow`.
+
+## Live tests
+
+A live test runs a change on GPUs. Unit tests and `make local-e2e` do not use GPUs, so they cannot show that engines start, transfer KV and switch roles correctly. Each `live:` label names the smallest setup that can test a change. If the issue asks for a larger setup, use that one.
+
+| Label | Changes | Smallest setup | What to show |
+| --- | --- | --- | --- |
+| `live: none` | Documentation, tests, tools, `serving/` and `observability/` | No GPUs | `make check` passes |
+| `live: single-gpu` | `dev/` | One GPU | A local fleet starts and completes a request |
+| `live: fleet` | `deploy/`, `Dockerfile` and the other packages | Two engines on SSH hosts or Kubernetes, for each backend that changes. Use two hosts if the change affects KV transfer between hosts. | A new deployment passes its checks and completes split requests with correct output |
+| `live: role-switch` | `scheduling/` and `runtime/` | Three engines | Engines switch roles under load and no requests fail. For a recovery change, an engine stops under load, restarts and rejoins placement. |
+| `live: benchmark` | Default settings and performance | The fleet and load that the issue names | Results from before and after the change, on the same fleet |
+
+A workflow checks which files a pull request changes and adds the matching labels. A maintainer adds `live: benchmark`.
+
+If a pull request needs a live test, the `Check PR description` check passes only after these steps:
+
+1. The contributor adds the results and the tested commit to the **Live test results** section.
+2. After CI passes, a maintainer reads the results and adds the `live: passed` label.
+
+The label applies to the commits that were in the pull request when the maintainer added it. After a new push, a maintainer must remove the label and add it again.
+
+Some changes do not need the test that their label names. For example, a new error message in `dev/` does not need a GPU. In that case, a maintainer adds the `live: waived` label.
+
+When an issue is opened, a workflow reads its `Package:` or `Packages:` line and adds the matching `live:` labels. It adds `live: none` only if the "GPU fleet time" section starts with "None". A maintainer can correct the labels. Each issue has the `triage` label until it has a type label, such as `bug`, and a `live:` label.
 
 ## Docstrings and comments
 

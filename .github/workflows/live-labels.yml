@@ -1,0 +1,28 @@
+name: live-labels
+# A pull request from a fork gets a read-only token, so this workflow adds the labels from main.
+on:
+  workflow_run:
+    workflows: [pr-description]
+    types: [completed]
+  schedule:
+    - cron: '23 */6 * * *'
+  workflow_dispatch: {}
+permissions: {}
+concurrency:
+  group: live-labels
+jobs:
+  label:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          persist-credentials: false
+      - name: Label open pull requests with the live tests they need
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 tools/maintenance/live_tests.py
