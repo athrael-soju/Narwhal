@@ -24,7 +24,7 @@ make check
 | [Development](DEVELOPMENT.md) | Write tests and docstrings, run the checks and deliver milestones |
 | [Source layout](src/README.md) | Find the package that owns a change |
 | [Documentation style guide](docs/contribute/style-guide.md) | Write documentation, pull requests and release notes |
-| [Releasing](.github/RELEASING.md) | Publish a release |
+| [Releasing](RELEASING.md) | Publish a release |
 
 ## Pull requests
 

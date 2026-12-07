@@ -39,7 +39,7 @@ Before the `publish` job creates the GitHub release, the same workflow publishes
     4. It attests each image's SLSA build provenance.
     5. It installs the wheel with the `constraints-dev.txt` pins into an empty environment and writes that environment's SPDX SBOM with syft. It attests the wheel's and the source archive's SLSA build provenance and that SBOM with `actions/attest`.
     6. It signs the manifest into `narwhal-release-manifest.json.sigstore.json` with `cosign sign-blob`.
-    7. It runs the `cosign verify`, `cosign verify-blob` and `gh attestation verify` checks of [Verifying a release](../docs/deploy/release.md).
+    7. It runs the `cosign verify`, `cosign verify-blob` and `gh attestation verify` checks of [Verifying a release](docs/deploy/release.md).
 
   Apart from `pypi`, `sign` is the only job that can request an OIDC token.
 - `attach` uploads the manifest and its bundle to the GitHub release. It skips an asset that is already there. It fails if the release has a manifest with other bytes, because a fleet pins its SHA-256.
@@ -73,7 +73,7 @@ To check the images on another host, run `python3 tools/maintenance/release_dry_
 
 ## Documentation publishing
 
-Edit the Markdown under `docs/` through a pull request, following the [Documentation style guide](../docs/contribute/style-guide.md). Add each public page to `nav` in `mkdocs.yml`. When you move or remove a page, add its old path and the page that replaces it to `redirect_maps` in `mkdocs.yml`, so that its URL keeps working.
+Edit the Markdown under `docs/` through a pull request, following the [Documentation style guide](docs/contribute/style-guide.md). Add each public page to `nav` in `mkdocs.yml`. When you move or remove a page, add its old path and the page that replaces it to `redirect_maps` in `mkdocs.yml`, so that its URL keeps working.
 
 Some chart files and layouts come from source files. After you change a source, run `make generate`, which regenerates all of them:
 
