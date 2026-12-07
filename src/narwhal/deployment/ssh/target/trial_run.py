@@ -77,10 +77,16 @@ def _reachable(address: str | None) -> str:
 
 
 def journal_rows_command(journal: str, run_id: str) -> str:
-    """Shell command that prints the rows of a run from a journal and the file rotated aside."""
+    """Shell command that prints the rows of a run, and a journal_rotated_out row if one is lost."""
     files = f"{shlex.quote(journal + '.1')} {shlex.quote(journal)}"
     rows = f"grep -F -- {shlex.quote(run_id)} || test $? -eq 1"
-    return f"{{ cat -- {files} 2>/dev/null; true; }} | {{ {rows}; }}"
+    marker = shlex.quote(json.dumps({"journal_rotated_out": True}))
+    oldest = (
+        f'for file in {files}; do if test -e "$file"; then '
+        f'sed -n 2p -- "$file" | grep -qF -- {shlex.quote(run_id)} && echo {marker}; '
+        "break; fi; done; true"
+    )
+    return f"{{ cat -- {files} 2>/dev/null; true; }} | {{ {rows}; }}; {{ {oldest}; }}"
 
 
 class TrialRun:
