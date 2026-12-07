@@ -122,7 +122,10 @@ def _address(interface: str) -> str:
         socket.if_nametoindex(interface)
         addresses = _ipv4_addresses(interface)
     except OSError as exc:
-        raise ValueError(f"fabric interface {interface!r} is unavailable") from exc
+        names = ", ".join(sorted(name for _, name in socket.if_nameindex())) or "none"
+        raise ValueError(
+            f"fabric interface {interface!r} is unavailable; this host has: {names}"
+        ) from exc
     if len(addresses) != 1:
         raise ValueError(f"select an interface with one IPv4 address: {interface}")
     return addresses[0]
