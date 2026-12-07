@@ -1,4 +1,4 @@
-"""Tests for the rule that test functions have no docstring."""
+"""Check test functions for docstrings."""
 
 from __future__ import annotations
 
