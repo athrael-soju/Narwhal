@@ -88,7 +88,7 @@ make test TEST_ARGS='-k failover -v'
 
 `make unit` and `make check` always run the full unit suite and ignore `TEST_ARGS`, including one set in the environment.
 
-To run the remote CI on a pull request, tick **Run CI** in its description. It runs again on each push while the box stays ticked. A Dependabot pull request runs it on each push without the box. You can also start it from GitHub Actions or with `gh workflow run ci.yml --ref <branch>`.
+The remote CI runs when a pull request to `main` is ready for review. It runs again on each push. You can also start it from GitHub Actions or with `gh workflow run ci.yml --ref <branch>`.
 
 On the GitHub-hosted runners, the suite covers:
 
@@ -182,7 +182,7 @@ The check writes `report.json`, the per-request rows and the HAProxy log to the 
 
 | Tier | Runs | Command | Passes when |
 | --- | --- | --- | --- |
-| Unit and contracts | On each pull request with **Run CI** selected | `make check` | Every check and test passes and coverage meets the required minimum |
+| Unit and contracts | On each pull request to `main` that is ready for review | `make check` | Every check and test passes and coverage meets the required minimum |
 | Local end to end | On pull requests that can affect a local fleet | `make local-e2e` | The local fleet deploys, answers a request and stops |
 | Kubernetes end to end | Nightly on `main`, on pull requests that change the workflow or `tools/maintenance/chart_e2e.py`, and before a milestone pull request merges | `make chart-e2e` | All [chart checks on kind](deploy/helm/narwhal/README.md#checking-the-chart) pass |
 | Router performance | Before a milestone PR merges | `.venv/bin/python -m tools.measurement.router_benchmark.cli compare` with `--min-ratio` | The branch's median relayed frames per router CPU-second, divided by the corresponding median on `main`, meets or exceeds the threshold for this host and these options. |
@@ -738,6 +738,18 @@ Keep each branch to one change, and open a draft while work continues.
 
 The PR description covers the problem, the resulting behavior, and how you checked it. It names the relevant issue and, for a task, its task number. For a bug fix, include reproduction steps. Note any checks that require hardware. Sanitize logs and configuration before attaching them.
 
+The `Check PR description` check runs on each pull request that is ready for review. To pass it:
+
+- Fill in the **Change** and **Checks** sections of the template. For a `fix`, also fill in **Review context**.
+- Tick the box to confirm that you read and followed both guides.
+- Use up to 400 words, plus any fenced code.
+- Avoid the filler and generic headings listed in [Page types and writing rules](#page-types-and-writing-rules).
+- For a `feat`, `fix`, `perf` or breaking change, link to a Narwhal issue. If the change affects files under `src/`, also update `CHANGELOG.md`.
+
+The check skips pull requests that a bot opens or that have the `guide-exempt` label. To run it yourself, use `python3 tools/maintenance/check_pull_request.py <number>` with the pull request number.
+
+If a pull request breaks this guide, a maintainer returns it to draft and closes it after 14 days.
+
 Use a Conventional Commit prefix in the PR title, such as `fix: preserve queued requests` or `feat: add an engine dialect`. The required PR title check tests the prefix before squash merge. The prefix sets the release impact. Use `docs:` only for documentation changes.
 
 Release Please proposes a patch release when a release contains only documentation changes.
@@ -750,7 +762,7 @@ Before merge:
 - For a milestone PR, update the integration branch from `main`, repeat the required checks and run every [Qualification](#qualification) tier.
 - For documentation changes, follow the [Documentation style guide](docs/contribute/style-guide.md) and run the strict build in [Documentation preview](#documentation-preview).
 
-A maintainer squash-merges the PR with its title. The `main` ruleset requires a PR and the PR title check, and blocks force pushes.
+A maintainer squash-merges the PR with its title. The `main` ruleset requires a PR and the `Validate PR title`, `Check PR description` and `gates` checks, and blocks force pushes.
 
 ## PyPI publishing
 
@@ -773,7 +785,7 @@ python3 tools/maintenance/release.py check --release
 
 The check fails unless the package, citation, manifest and changelog versions agree.
 
-Release Please bumps the versions in the release PR but leaves `CHANGELOG.md` alone. After each update of the release PR, the release workflow's `release-pr` job runs `python3 tools/maintenance/release.py changelog` on the release branch and commits the result. The command moves the Unreleased changes into `## [X.Y.Z] - YYYY-MM-DD`, dated today, and updates the compare links at the end of the file. The release workflow publishes that section as the GitHub release notes. Before you merge the release PR, check that its `ci` run, which `release-pr-ci` dispatches and which does not report on the PR, passed `Validate the release PR metadata`. A release commit without the section publishes nothing: the `inspect` job refuses it.
+Release Please bumps the versions in the release PR but leaves `CHANGELOG.md` alone. After each update of the release PR, the release workflow's `release-pr` job runs `python3 tools/maintenance/release.py changelog` on the release branch and commits the result. The command moves the Unreleased changes into `## [X.Y.Z] - YYYY-MM-DD`, dated today, and updates the compare links at the end of the file. The release workflow publishes that section as the GitHub release notes. Before you merge the release PR, check that its `ci` run, which `release-pr-ci` dispatches, passed `Validate the release PR metadata`. A release commit without the section publishes nothing: the `inspect` job refuses it.
 
 After the release PR merges, the release workflow builds, signs and checks the images, the chart and the release manifest. Then it publishes the reviewed wheel and source archive to GitHub and PyPI, so a failed image build leaves no published version. It publishes only from a public repository whose `NARWHAL_RELEASES_ENABLED` variable is `true`. The `pypi` job runs last, after `attach`, and the `pypi` environment requires a maintainer's approval. Approve it once the images, chart and manifest are public, since the CLI that PyPI ships pulls them. `pypi` uploads the files that `sign` attested, and trusted publishing adds PyPI's own attestation for each.
 
@@ -796,7 +808,7 @@ Before the `publish` job creates the GitHub release, the same workflow publishes
   Apart from `pypi`, `sign` is the only job that can request an OIDC token.
 - `attach` uploads the manifest and its bundle to the GitHub release. It skips an asset that is already there. It fails if the release has a manifest with other bytes, because a fleet pins its SHA-256.
 
-The jobs use no secret. Each job declares its own permissions, limited to what its steps use, and no checkout keeps the token. `release-pr-ci` is the only job that can start a workflow: it dispatches `ci.yml` and `pr-title.yml` on the release PR, since a PR created with `GITHUB_TOKEN` triggers no workflows. GHCR makes a new package private. On the first publish, while `pypi` waits for approval, set `narwhal`, `narwhal-host` and `charts/narwhal` to public in the package settings. Connect each to this repository if GHCR has not.
+The jobs use no secret. Each job declares its own permissions, limited to what its steps use, and no checkout keeps the token. `release-pr-ci` is the only job that can start a workflow: it dispatches `ci.yml`, `pr-title.yml` and `pr-description.yml` on the release PR, since a PR created with `GITHUB_TOKEN` triggers no workflows. GHCR makes a new package private. On the first publish, while `pypi` waits for approval, set `narwhal`, `narwhal-host` and `charts/narwhal` to public in the package settings. Connect each to this repository if GHCR has not.
 
 Every Monday, `.github/workflows/digests.yml` runs `tools/maintenance/refresh_digests.py`. The script updates each image that a tracked file pins by tag and digest to the tag's current digest, in every file that contains the old digest, and keeps the tag. When a digest changes, the workflow force-pushes the update to `automation/image-digests`, opens or updates the pull request against `main` and runs CI. If the update changes `tools/maintenance/chart_e2e.py`, the workflow also runs `chart-e2e`. An image pinned by digest alone has no tag to follow: it is updated only when its digest equals the old digest of a tag pin, as `HAPROXY_IMAGE` in `tools/maintenance/chart_e2e.py` equals that of `haproxy:3.4-alpine`. Dependabot proposes the action pins and the Python pins weekly, except `pymdown-extensions`, which has one pin per Python version range: update both manually and regenerate their hashes with `python tools/maintenance/hash_constraints.py`.
 

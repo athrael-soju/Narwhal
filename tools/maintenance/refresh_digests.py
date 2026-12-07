@@ -130,7 +130,7 @@ def summary(outcome: Refresh) -> str:
         lines += [
             f"- `{reference}`: {error}" for reference, error in sorted(outcome.failed.items())
         ]
-    lines += ["", "## Checks", "", "- [x] Run CI", ""]
+    lines.append("")
     return "\n".join(lines)
 
 
