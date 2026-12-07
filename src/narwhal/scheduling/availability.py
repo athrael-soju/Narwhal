@@ -54,6 +54,8 @@ EJECTION_CAUSES = (
     "profile_generation",
     "role_switch",
 )
+# Ejection causes of an engine that does not answer or does not complete requests.
+LOST_CAUSES = frozenset({LEG_CONNECTION, LIVENESS, "health_probe", "inference_probe"})
 READMISSION_EVIDENCE = (*_RECOVERY_EVIDENCE, "lifecycle")
 
 HOLD_TIMED = "timed"
@@ -76,7 +78,7 @@ class EngineAvailability:
         *,
         eject_after: int,
         on_change: Callable[[], None],
-        on_eject: Callable[[str], None],
+        on_eject: Callable[[str, str], None],
         pinned: frozenset[str] = frozenset(),
         on_event: Callable[[dict], None] | None = None,
     ) -> None:
@@ -219,8 +221,9 @@ class EngineAvailability:
         role: Role | None = None,
         *,
         exclude: set[str] | frozenset[str] = frozenset(),
+        switching: bool = False,
     ) -> list[Instance]:
-        """Engines eligible for placement, optionally in one role."""
+        """Engines eligible for placement, optionally in one role or with those switching role."""
         now = self._clock()
         self._sweep_quarantine(now)
         return [
@@ -230,7 +233,7 @@ class EngineAvailability:
             and inst.iid not in exclude
             and inst.iid not in self.ejected
             and inst.iid not in self.draining
-            and inst.iid not in self.switching
+            and (switching or inst.iid not in self.switching)
             and inst.iid not in self.unattested
             and inst.iid not in self.quarantined
         ]
@@ -244,7 +247,7 @@ class EngineAvailability:
         self.ejections[(iid, cause)] += 1
         self._event("engine_ejected", iid=iid, cause=cause)
         if self.on_eject is not None:
-            self.on_eject(iid)
+            self.on_eject(iid, cause)
         self._end_hold(iid, "ejected")
         self._release_uncovered_holds()
         self.refresh_floor_state()

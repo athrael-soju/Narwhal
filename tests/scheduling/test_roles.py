@@ -291,3 +291,30 @@ def test_the_flip_cost_of_a_prefill_engine_counts_one_curve_constant(fleet, requ
     cost = scheduler.roles.flip_cost(scheduler.monitor.instances["p0"])
 
     assert cost == (1.0, pytest.approx(0.1 + 0.2 + 0.01))
+
+
+def test_an_engine_switching_to_decode_counts_toward_the_decode_minimum(fleet):
+    scheduler = fleet("PPPD")
+    scheduler.on_flip = lambda inst, role: scheduler.availability.switching.add(inst.iid)
+    scheduler.eject("d3", "liveness")
+
+    assert scheduler.roles.restore_decode_floor().iid == "p0"
+    assert scheduler.roles.restore_decode_floor() is None
+
+    assert [flip.iid for flip in scheduler.roles.flips] == ["p0"]
+
+
+def test_a_transfer_refresh_of_the_last_decode_engine_moves_no_engine(fleet):
+    scheduler = fleet("PPD")
+    scheduler.availability.switching.add("d2")
+
+    assert scheduler.roles.restore_decode_floor() is None
+    assert scheduler.roles.flips == []
+
+
+def test_an_ejected_engine_that_switches_role_leaves_decode_below_its_minimum(fleet):
+    scheduler = fleet("PPD")
+    scheduler.availability.switching.add("d2")
+    scheduler.eject("d2", "liveness")
+
+    assert scheduler.roles.restore_decode_floor().iid == "p0"

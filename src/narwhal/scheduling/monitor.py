@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from itertools import islice
 
@@ -20,6 +20,7 @@ class _Window:
     total_s: float = 0.0
     count: int = 0
     published: float = 0.0
+    published_count: int = 0
     ratio_total: float = 0.0
     ratio_count: int = 0
     correction: float = 1.0
@@ -508,6 +509,12 @@ class InstanceMonitor:
         """Mean time from the end of prefill to the first decoded token on an engine."""
         return self._handoffs[iid].published
 
+    def mean_handoff_delay(self, iids: Iterable[str]) -> float:
+        """Mean delay of the handoffs that engines completed in the last closed interval."""
+        windows = [self._handoffs[iid] for iid in iids]
+        handoffs = sum(w.published_count for w in windows)
+        return sum(w.published * w.published_count for w in windows) / handoffs if handoffs else 0.0
+
     def stalled_gap(self, iid: str) -> float:
         """Longest time since the last token among the running streams of an engine."""
         now = self._clock()
@@ -536,6 +543,7 @@ class InstanceMonitor:
             )
         for h in self._handoffs.values():
             h.published = h.total_s / h.count if h.count else 0.0
+            h.published_count = h.count
             h.total_s, h.count = 0.0, 0
         for p in self._prices.values():
             p.roll(now)

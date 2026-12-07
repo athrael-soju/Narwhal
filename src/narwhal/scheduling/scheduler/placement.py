@@ -60,7 +60,7 @@ class GlobalScheduler:
         self.output_estimator: Callable[[], Callable[[Request], int]] = lambda: lambda r: 0
         self.on_floor_event = on_floor_event
         self.on_control_event = on_control_event
-        self.on_eject: Callable[[str], None] | None = None
+        self.on_eject: Callable[[str, str], None] | None = None
         self.switch_requires_idle = False
         self.on_flip: Callable[[Instance, Role], None] | None = None
         self.switch_holds: dict[str, float] = {}
@@ -98,9 +98,9 @@ class GlobalScheduler:
             self.health.evicted(iid)
         self.availability.forget(iid)
 
-    def _notify_eject(self, iid: str) -> None:
+    def _notify_eject(self, iid: str, cause: str) -> None:
         if self.on_eject is not None:
-            self.on_eject(iid)
+            self.on_eject(iid, cause)
 
     @property
     def pinned(self) -> frozenset[str]:
@@ -190,10 +190,14 @@ class GlobalScheduler:
         return self.availability.probe_due(after_s)
 
     def live_instances(
-        self, role: Role | None = None, *, exclude: set[str] | frozenset[str] = frozenset()
+        self,
+        role: Role | None = None,
+        *,
+        exclude: set[str] | frozenset[str] = frozenset(),
+        switching: bool = False,
     ) -> list[Instance]:
-        """Engines eligible for placement, optionally in one role."""
-        return self.availability.live_instances(role, exclude=exclude)
+        """Engines eligible for placement, optionally in one role or with those switching role."""
+        return self.availability.live_instances(role, exclude=exclude, switching=switching)
 
     def role_pool(self, role: Role, instances: list[Instance]) -> list[Instance]:
         """Engines that can take a role: its own, or any unpinned engine before roles are bound."""
@@ -264,9 +268,8 @@ class GlobalScheduler:
         return costs.meets_slo(request, cost, slo=self.slo, ttft_margin=ttft_margin)
 
     def handoff_s(self) -> float:
-        """Mean handoff delay of the decode engines."""
-        delays = [self.monitor.handoff_delay(inst.iid) for inst in self.monitor.pool(Role.DECODE)]
-        return sum(delays) / len(delays) if delays else 0.0
+        """Mean delay of the handoffs that the decode engines completed in the last interval."""
+        return self.monitor.mean_handoff_delay(inst.iid for inst in self.monitor.pool(Role.DECODE))
 
     def prefill_load(self, inst: Instance) -> float:
         """Prefill load of an engine as a fraction of the TTFT target."""
@@ -664,6 +667,8 @@ class GlobalScheduler:
         for inst in self.monitor.instances.values():
             if inst.iid in self.ejected:
                 continue
+            if inst.role is Role.PREFILL and not inst.decode:
+                self.health.end_probation(inst.iid)
             if not self.monitor.decode_profile_eligible(inst.iid):
                 self.health.pause_for_prefill(inst.iid)
                 continue

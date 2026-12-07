@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import asyncio
 
+import anyio
 import pytest
 
 from narwhal.serving.policy import ServingPolicy
 from narwhal.types import Role
+
+from .conftest import HANG
 
 pytestmark = pytest.mark.anyio
 
@@ -110,3 +113,58 @@ async def test_a_failed_producer_leg_runs_a_probe_through_a_consumer(
 
     [row] = await probed(client, router)
     assert (row["iid"], row["outcome"]) == ("p0", "passed")
+
+
+@pytest.mark.parametrize(("lost", "retried"), [("d0", "d1"), ("p0", "p1")])
+async def test_a_request_without_output_moves_off_a_lost_engine(
+    build, connect, make_config, engines, lost, retried
+):
+    fleet = [("p0", Role.PREFILL), ("p1", Role.PREFILL), *TWO_DECODES[1:]]
+    app = build(make_config(fleet))
+    client, router = await connect(app), app.state.router
+    engines.queue(lost, HANG)
+    request = asyncio.create_task(client.post("/v1/completions", json=PROMPT))
+    while not engines.legs(lost):
+        await engines.arrived(len(engines.requests) + 1)
+
+    router.scheduler.eject(lost, "liveness")
+
+    assert (await asyncio.wait_for(request, 1.0)).status_code == 200
+    assert len(engines.legs(retried)) == 1
+
+
+async def test_a_request_stays_on_an_engine_ejected_for_drift(fleet, engines):
+    client, router = fleet
+    answer = asyncio.Event()
+    engines.queue("d0", answer)
+    request = asyncio.create_task(client.post("/v1/completions", json=PROMPT))
+    while not engines.legs("d0"):
+        await engines.arrived(len(engines.requests) + 1)
+
+    router.scheduler.eject("d0", "drift")
+    answer.set()
+
+    assert (await request).status_code == 200
+    assert not engines.legs("d1")
+
+
+async def test_a_lost_decode_role_frees_the_prefill_engine_of_a_request_that_waits_for_a_seat(
+    build, connect, make_config, engines
+):
+    serving = ServingPolicy(queue_capacity=4, queue_timeout_s=60.0)
+    app = build(make_config(backend="sglang", connector="mooncake", serving=serving))
+    client, router = await connect(app), app.state.router
+    router.sequence_limits["d0"] = 1
+    engines.queue("p0", HANG)
+    engines.queue("d0", HANG)
+    requests = [asyncio.create_task(client.post("/v1/completions", json=PROMPT)) for _ in range(2)]
+    await engines.arrived(2)
+    await anyio.wait_all_tasks_blocked()
+    assert len(router.monitor.instances["p0"].prefill) == 2
+
+    router.scheduler.eject("d0", "liveness")
+    router.dispatcher.notify()
+
+    responses = await asyncio.wait_for(asyncio.gather(*requests), 1.0)
+    assert [response.status_code for response in responses] == [503, 503]
+    assert not router.monitor.instances["p0"].prefill

@@ -369,3 +369,16 @@ def test_a_drained_leaving_engine_leaves_the_membership(contract_router):
     assert router.membership.generation == 1
     assert router.lifecycle.membership_counts.leaves["left"] == 1
     assert actions(router)[-1] == "left"
+
+
+def test_a_router_replaced_during_a_whole_fleet_recovery_can_retry_it(router, replacement):
+    engines = list(router.membership.ids)
+    for iid in engines:
+        router.scheduler.eject(iid, "liveness")
+        replacement.scheduler.eject(iid, "liveness")
+    assert router.lifecycle.start_recovery_validation(engines, wave=True)
+
+    replacement.lifecycle.restore(router.lifecycle.handoff())
+
+    assert (replacement.lifecycle.wave_id, replacement.lifecycle_blocked) == ("", "")
+    assert all(replacement.lifecycle.recovery_held(iid) for iid in engines)

@@ -345,9 +345,14 @@ class RoleChanges:
         self.scheduler.refresh_floor_state()
         return chosen
 
+    def below_decode_floor(self) -> bool:
+        """Whether the decode engines, with those switching to decode, are below their minimum."""
+        decode = self.scheduler.live_instances(Role.DECODE, switching=True)
+        return len(decode) < self.scheduler.min_decode
+
     def restore_decode_floor(self) -> Instance | None:
-        """Move a prefill engine to decode when live decode is below its minimum."""
-        if self.scheduler.decode_live() >= self.scheduler.min_decode:
+        """Move a prefill engine to decode when decode is below its minimum."""
+        if not self.below_decode_floor():
             return None
         moved = self.flip(Role.DECODE, "decode_floor", bypass_cooldown=True)
         if moved is None:

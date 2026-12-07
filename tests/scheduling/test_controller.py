@@ -460,3 +460,15 @@ def test_a_split_without_an_engine_in_a_role_scores_infinite(prefill_heavy, cloc
 
     assert snapshot.score(4).objective == float("inf")
     assert snapshot.score(1, include_resident=False).ttft_ratio == 0.0
+
+
+def test_an_engine_switching_to_prefill_counts_toward_the_prefill_minimum(build, controller_for):
+    scheduler = build("PDDD")
+    scheduler.on_flip = lambda inst, role: scheduler.availability.switching.add(inst.iid)
+    controller = controller_for(scheduler)
+    scheduler.eject("p0", "liveness")
+
+    assert controller.restore_floor() == 1
+    assert controller.restore_floor() == 0
+
+    assert [flip.iid for flip in scheduler.roles.flips] == ["d1"]

@@ -37,6 +37,7 @@ from ...runtime.residency import ResidencySubscriptions
 from ...runtime.standby import lease_refused, lease_role
 from ...runtime.standby import ready as router_ready
 from ...runtime.transfer_refresh import TransferRefresh
+from ...scheduling.availability import LOST_CAUSES
 from ...scheduling.controller import ReactiveController
 from ...scheduling.health import DriftTracker
 from ...scheduling.monitor import InstanceMonitor
@@ -181,10 +182,8 @@ class NarwhalRouter:
         self.sizer = RequestSizer(self)
         self.scheduler.recheck_cache_evidence = self.sizer.recheck_cache_evidence
         self.lifecycle = LifecycleManager(self)
-        if cfg.engine_restart_policy == "whole_wave":
-            self.scheduler.on_eject = lambda iid: self.lifecycle.require_restart_wave(
-                f"engine {iid} was excluded"
-            )
+        self.scheduler.on_eject = self._ejected
+        self.first_output_waits: dict[asyncio.Timeout, str] = {}
         self.lifecycle_transport = transport
         self.residency_client = httpx.AsyncClient(timeout=cfg.health_timeout_s, transport=transport)
         self.backend = load_backend(cfg.backend)
@@ -454,6 +453,16 @@ class NarwhalRouter:
 
     def _admission_mode(self) -> dict[str, Any]:
         return {"mode": self.cfg.admission, "margin": self.cfg.admission_margin}
+
+    def _ejected(self, iid: str, cause: str) -> None:
+        if cause in LOST_CAUSES:
+            now = asyncio.get_running_loop().time() if self.first_output_waits else 0.0
+            for timer in [t for t, engine in self.first_output_waits.items() if engine == iid]:
+                del self.first_output_waits[timer]
+                if not timer.expired():
+                    timer.reschedule(now)
+        if self.cfg.engine_restart_policy == "whole_wave":
+            self.lifecycle.require_restart_wave(f"engine {iid} was excluded")
 
     def _begin_switch(self, inst: Instance, role: Role) -> None:
         self.scheduler.availability.switching.add(inst.iid)

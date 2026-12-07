@@ -198,17 +198,16 @@ async def readmit(router: NarwhalRouter, after_s: float) -> list[str]:
             router.scheduler.verifying.add(key)
             router.verifier.start(iid, "verify_inference")
     due = router.scheduler.probe_due(after_s)
-    recovery_wave = router.cfg.engine_contract is not None and not router.scheduler.live_instances()
-    if recovery_wave:
-        if not due:
-            return []
-        due = router.scheduler.probe_due(0.0)
-        if set(due) != set(router.membership.ids):
-            return []
-    elif router.cfg.engine_contract is not None:
+    if router.cfg.engine_contract is not None:
         due += [iid for iid in router.lifecycle.due_retries() if iid not in due]
     if not due:
         return []
+    recovery_wave = router.cfg.engine_contract is not None and not router.scheduler.live_instances()
+    if recovery_wave:
+        due = router.scheduler.probe_due(0.0)
+        due += [iid for iid in router.membership.ids if router.lifecycle.recovery_held(iid)]
+        if set(due) != set(router.membership.ids):
+            return []
     answers = await asyncio.gather(
         *(router.engines.healthy(router.monitor.instances[iid].url) for iid in due),
         return_exceptions=True,
@@ -262,16 +261,14 @@ async def readmit(router: NarwhalRouter, after_s: float) -> list[str]:
                 log.info("readmitted %s: recovery validation passed", ", ".join(engines))
             else:
                 router.lifecycle.validation_failed(outcome)
-                if recovery_wave:
-                    log.warning("held %s out: recovery validation failed", iid)
-                else:
-                    wait = router.lifecycle.retry_later(iid)
-                    log.warning(
-                        "held %s out: recovery validation failed: %s; trying again in %.0fs",
-                        iid,
-                        "; ".join(outcome.failures.get(iid, [])) or "no reason",
-                        wait,
-                    )
+                wait = min(router.lifecycle.retry_later(iid) for iid in engines)
+                log.warning(
+                    "held %s out: recovery validation failed: %s; trying again in %.0fs",
+                    ", ".join(engines),
+                    "; ".join(reason for iid in engines for reason in outcome.failures.get(iid, []))
+                    or "no reason",
+                    wait,
+                )
     return back
 
 
@@ -363,7 +360,7 @@ def run_controller(
     scheduled: bool = True,
 ) -> Instance | None:
     """Run one role control step and return the engine that changed role."""
-    below_floor = router.scheduler.decode_live() < router.scheduler.min_decode
+    below_floor = router.scheduler.roles.below_decode_floor()
     out: Instance | None = None
     if below_floor:
         out = router.scheduler.roles.restore_decode_floor()
@@ -376,6 +373,13 @@ def run_controller(
     return out
 
 
+def rearm_urgent_control(router: NarwhalRouter) -> None:
+    """Wake the monitoring loop for a pending risk that the role controller can evaluate."""
+    pending = router.controller.prefill_risk_pending or router.controller.decode_risk_pending
+    if pending and not router.scheduler.roles.below_decode_floor():
+        router.control_wakeup.set()
+
+
 async def urgent_control_once(router: NarwhalRouter) -> Instance | None:
     """Run a role control step between monitoring passes and publish a role change."""
     flipped: Instance | None = None
@@ -384,8 +388,7 @@ async def urgent_control_once(router: NarwhalRouter) -> Instance | None:
     if flipped is not None:
         with router.monitoring.stage("handoff"):
             await handoff_state.publish(router)
-    if router.controller.prefill_risk_pending or router.controller.decode_risk_pending:
-        router.control_wakeup.set()
+    rearm_urgent_control(router)
     router.dispatcher.notify()
     router.admission_queue.notify()
     return flipped
@@ -437,8 +440,7 @@ async def monitor_once(router: NarwhalRouter, *, urgent: bool = False) -> Instan
     with router.monitoring.stage("handoff"):
         await handoff_state.publish(router)
     router.monitoring.finish_pass(router.cfg.monitor_failure_limit)
-    if router.controller.prefill_risk_pending or router.controller.decode_risk_pending:
-        router.control_wakeup.set()
+    rearm_urgent_control(router)
     router.dispatcher.notify()
     router.admission_queue.notify()
     return flipped

@@ -165,3 +165,22 @@ def test_evicted_drops_an_engines_history(tracker, run):
         None,
         {},
     )
+
+
+@pytest.mark.parametrize(
+    ("residuals", "ejected"),
+    [
+        pytest.param({"e0": 4.0, "e1": 4.0, "e2": 4.0, "e3": 4.0}, set(), id="fleet-wide"),
+        pytest.param({"e0": 4.0, "e1": 1.0, "e2": 1.0, "e3": 1.0}, {"e0"}, id="one-engine"),
+    ],
+)
+def test_engines_with_staggered_windows_are_compared(tracker, clock, residuals, ejected):
+    verdicts = []
+    for second in range(80):
+        for n, iid in enumerate(residuals):
+            if second >= n:
+                tracker.note(iid, residuals[iid] if second >= 20 else 1.0)
+        clock.advance(1.0)
+        verdicts += tracker.tick()
+
+    assert {iid for verdict, iid in verdicts if verdict == "evict"} == ejected

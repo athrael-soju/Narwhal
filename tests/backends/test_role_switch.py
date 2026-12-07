@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import json
+from types import SimpleNamespace
 
 import httpx
 import pytest
 
+from narwhal.backends.sglang import role_switch
 from narwhal.backends.sglang.role_switch import SglangRoleSwitch
+from narwhal.backends.sglang.runtime import PENDING_RELEASES
 from narwhal.types import Role
 
 BASE = "http://e0:8000"
@@ -95,3 +98,38 @@ async def test_switch_fails_when_the_engine_refuses_it(engine_client, reply):
     async with engine_client(routes) as client:
         with pytest.raises(ValueError, match=r"switch to decode: .*busy"):
             await SglangRoleSwitch().switch(client, BASE, Role.DECODE)
+
+
+@pytest.mark.parametrize(
+    ("refusal", "held_s", "switched"),
+    [
+        pytest.param(PENDING_RELEASES, 30.0, True, id="releases-end"),
+        pytest.param(PENDING_RELEASES, 60.0, False, id="releases-stay"),
+        pytest.param("instance is not idle; drain all requests", 30.0, False, id="busy"),
+    ],
+)
+@pytest.mark.anyio
+async def test_switch_outlasts_the_kv_releases_that_an_engine_holds(
+    monkeypatch, refusal, held_s, switched
+):
+    now = 0.0
+
+    async def sleep(seconds):
+        nonlocal now
+        now += seconds
+
+    def answer(request):
+        if request.url.path == "/server_info":
+            return httpx.Response(200, json=info("decode"))
+        if now < held_s:
+            return httpx.Response(400, json={"success": False, "message": refusal})
+        return httpx.Response(200, json={"success": True})
+
+    monkeypatch.setattr(role_switch, "time", SimpleNamespace(monotonic=lambda: now))
+    monkeypatch.setattr(role_switch, "asyncio", SimpleNamespace(sleep=sleep))
+    async with httpx.AsyncClient(transport=httpx.MockTransport(answer)) as client:
+        if switched:
+            await SglangRoleSwitch().switch(client, BASE, Role.PREFILL)
+        else:
+            with pytest.raises(httpx.HTTPStatusError):
+                await SglangRoleSwitch().switch(client, BASE, Role.PREFILL)

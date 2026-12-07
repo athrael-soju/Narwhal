@@ -217,12 +217,7 @@ class LifecycleManager:
             name
             for name, rec in self.records.items()
             if rec.state != "active"
-            and not (
-                rec.state == "blocked"
-                and not rec.restart_required
-                and not rec.wave_id
-                and (name not in engines or not wave)
-            )
+            and not (rec.state == "blocked" and not rec.restart_required and not rec.wave_id)
         }
         configured = set(self.router.membership.ids)
         if wave and set(engines) != configured:
@@ -327,6 +322,19 @@ class LifecycleManager:
                 error=record.error,
                 wave_id=record.wave_id,
             )
+        self._end_recovery_wave()
+
+    def _end_recovery_wave(self) -> None:
+        """Close a failed whole-fleet recovery, so that monitoring continues and retries it."""
+        wave = [
+            rec for rec in self.records.values() if self.wave_id and rec.wave_id == self.wave_id
+        ]
+        if not wave or any(rec.restart_required for rec in wave):
+            return
+        for record in wave:
+            record.wave_id = ""
+        self.wave_id = ""
+        self.router.lifecycle_blocked = ""
 
     def readmitted(self, engines: list[str], outcome: ValidationOutcome) -> None:
         """Return validated engines to service and close the wave once all are active."""
@@ -569,6 +577,7 @@ class LifecycleManager:
                 self.router.scheduler.drain(iid)
         self.wave_id = restored_wave_id
         self.router.lifecycle_blocked = f"whole-wave drain {self.wave_id}" if self.wave_id else ""
+        self._end_recovery_wave()
         events = payload.get("events")
         self.events = (
             [dict(event) for event in events[-200:] if isinstance(event, dict)]

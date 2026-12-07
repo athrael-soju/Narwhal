@@ -2,11 +2,26 @@
 
 from __future__ import annotations
 
+import asyncio
+
+import anyio
 import httpx
 import pytest
 
-from narwhal.runtime import state
-from narwhal.runtime.monitoring import MonitoringLedger, monitor_once, readmit, sweep_liveness
+from narwhal.config import EngineSpec
+from narwhal.runtime import monitoring, state
+from narwhal.runtime.lifecycle.manager import RECOVERY_RETRY_S
+from narwhal.runtime.lifecycle.records import ValidationOutcome
+from narwhal.runtime.monitoring import (
+    MonitoringLedger,
+    monitor_loop,
+    monitor_once,
+    readmit,
+    sweep_liveness,
+)
+from narwhal.types import Request, Role
+
+ROLES = {"p0": "prefill", "d0": "decode"}
 
 
 @pytest.fixture
@@ -173,3 +188,83 @@ async def test_a_monitoring_pass_publishes_the_handoff_with_no_failed_stage(prob
     snapshot = probed_router.monitoring.snapshot()
     assert not any(stage["failures"] for stage in snapshot["stages"].values())
     assert state.load(probed_router.cfg.state_path)["engines"] == ["d0", "d1", "p0"]
+
+
+@pytest.fixture
+def validations(monkeypatch) -> list[list[str]]:
+    """Failures that each readmission validation reports for p0, one list for each attempt."""
+    outcomes: list[list[str]] = []
+
+    async def validate(router, engines, **options):
+        outcome = ValidationOutcome(starts=dict.fromkeys(engines, 2000.0))
+        for failure in outcomes.pop(0):
+            outcome.fail("p0", failure)
+        return outcome
+
+    monkeypatch.setattr(monitoring, "validate_readmission", validate)
+    return outcomes
+
+
+@pytest.fixture
+def attested_router(make_router, write_profiles, engines, contract, clock):
+    """Router with an engine contract whose engine calls reach the fake engines."""
+    write_profiles(["p0", "d0", "d1"])
+    return make_router(httpx.MockTransport(engines), clock=clock, engine_contract=contract)
+
+
+@pytest.mark.anyio
+async def test_a_failed_whole_fleet_recovery_is_tried_again(attested_router, validations, clock):
+    router = attested_router
+    validations += [["handoff failed"], []]
+    for iid in router.membership.ids:
+        router.scheduler.eject(iid, "liveness")
+
+    assert await readmit(router, 0.0) == []
+    assert (router.lifecycle.wave_id, router.lifecycle_blocked) == ("", "")
+    assert await readmit(router, 0.0) == []
+    assert len(validations) == 1
+    clock.advance(RECOVERY_RETRY_S[0])
+
+    assert set(await readmit(router, 0.0)) == {"p0", "d0", "d1"}
+    assert len(router.scheduler.live_instances()) == 3
+
+
+@pytest.mark.anyio
+async def test_a_whole_fleet_recovery_includes_an_engine_that_failed_recovery_alone(
+    attested_router, validations, clock
+):
+    router = attested_router
+    validations += [["handoff failed"], []]
+    router.scheduler.eject("p0", "liveness")
+    assert await readmit(router, 0.0) == []
+    for iid in ("d0", "d1"):
+        router.scheduler.eject(iid, "liveness")
+
+    assert set(await readmit(router, 0.0)) == {"p0", "d0", "d1"}
+
+
+@pytest.mark.anyio
+async def test_the_monitoring_loop_waits_while_decode_stays_below_its_minimum(
+    make_router, write_profiles, engines
+):
+    write_profiles(["p0", "d0"])
+    specs = [EngineSpec(iid, f"http://{iid}:8000", Role(role)) for iid, role in ROLES.items()]
+    router = make_router(httpx.MockTransport(engines), engines=specs, monitor_interval_s=60.0)
+    decisions = []
+
+    def record(event):
+        decisions.append(event)
+        if len(decisions) > 100:
+            raise asyncio.CancelledError
+
+    router.scheduler.on_control_event = record
+    router.scheduler.eject("d0", "liveness")
+    assert router.controller.note_prefill_risk(Request("r0", input_len=20_000))
+    router.control_wakeup.set()
+    loop = asyncio.create_task(monitor_loop(router))
+    await anyio.wait_all_tasks_blocked()
+
+    assert not loop.done()
+    assert [event["result"] for event in decisions] == ["blocked"]
+    assert router.controller.prefill_risk_pending
+    loop.cancel()

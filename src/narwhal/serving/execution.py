@@ -149,6 +149,14 @@ async def _place(
 ) -> Instance:
     router, req = state.router, state.request
     phase = Phase.PREFILL if prefill else Phase.DECODE
+
+    def lost_decode() -> None:
+        # The request keeps its prefill engine busy, and only an idle engine can switch to decode.
+        if router.scheduler.switch_requires_idle and not router.scheduler.live_instances(
+            Role.DECODE, switching=True
+        ):
+            raise NoEngine("no schedulable engines for the decode role")
+
     hold = placement_hold(router, phase)
     if hold:
         raise RouterHeld(hold)
@@ -170,7 +178,7 @@ async def _place(
                     claim=claim,
                     exclude=failed,
                     wait_s=wait_s,
-                    check=(lambda: price_waiting(state)) if prefill else None,
+                    check=(lambda: price_waiting(state)) if prefill else lost_decode,
                 )
             )
         except QueueExpired as exc:
@@ -331,7 +339,7 @@ async def _run_prefill(
     router.monitor.prefill_sent(prefill.iid, state.request.rid)
     began = router._clock()
     try:
-        result = await state.wait(call)
+        result = await state.wait(call, engine=prefill.iid)
     except Exception as exc:
         _failed_leg(state, prefill, exc, decode=False)
         raise
@@ -630,7 +638,10 @@ async def _decode_attempt(
     try:
         while True:
             try:
-                batch = await state.wait(lambda: anext(upstream))
+                batch = await state.wait(
+                    lambda: anext(upstream),
+                    engine=prepared.decode.iid if state.first_at is None else None,
+                )
             except StopAsyncIteration:
                 router.monitor.output_ended(state.rid)
                 break

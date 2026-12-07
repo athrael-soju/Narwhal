@@ -297,15 +297,15 @@ class ReactiveController:
         )
 
     def restore_floor(self) -> int:
-        """Move a decode engine to prefill when live prefill is below its minimum."""
-        live = self.scheduler.live_instances()
+        """Move a decode engine to prefill when prefill is below its minimum."""
+        live = self.scheduler.live_instances(switching=True)
         target = self._clamp_prefill_target(
             min(
                 self.scheduler.min_prefill,
                 max(0, len(live) - self.scheduler.min_decode),
             ),
         )
-        prefill = self.scheduler.live_instances(Role.PREFILL)
+        prefill = [inst for inst in live if inst.role is Role.PREFILL]
         moved = 0
         decode = self.scheduler.live_instances(Role.DECODE)
         pool = [inst for inst in decode if inst.iid not in self.scheduler.pinned]
