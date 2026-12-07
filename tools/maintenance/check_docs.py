@@ -33,6 +33,7 @@ DESCRIPTION = (
 
 ROOT = Path(__file__).resolve().parents[2]
 DOCS = "docs"
+GUIDES = ("AGENTS.md", "CONTRIBUTING.md", "DEVELOPMENT.md", "RELEASING.md", "src/README.md")
 LIMITS = {"guide": 2100, "concept": 3000, "troubleshooting": 2800, "reference": 2400}
 MIN_WORDS = 12
 
@@ -115,6 +116,11 @@ def tracked_pages(root: Path = ROOT) -> list[Page]:
         check=True,
     )
     return [read(root / line) for line in out.stdout.splitlines() if (root / line).is_file()]
+
+
+def guides(root: Path = ROOT) -> list[Page]:
+    """Contributor guides outside docs/."""
+    return [read(root / name) for name in GUIDES if (root / name).is_file()]
 
 
 def prose_lines(body: str) -> Iterator[tuple[int, str]]:
@@ -304,7 +310,7 @@ def check(pages: list[Page], root: Path = ROOT) -> list[str]:
 def main() -> int:
     """Print each violation and return 1 when there is one."""
     argparse.ArgumentParser(description=DESCRIPTION).parse_args()
-    errors = check(tracked_pages(ROOT), ROOT)
+    errors = check(tracked_pages(ROOT), ROOT) + wording(guides(ROOT), ROOT)
     for line in errors:
         print(line)
     if errors:

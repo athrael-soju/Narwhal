@@ -26,7 +26,7 @@ repos:
         entry: python3 tools/maintenance/check_docs.py
         language: system
         pass_filenames: false
-        files: ^docs/.*\.md$
+        files: \.md$
       - id: mypy
         name: mypy (src, tools)
         entry: make types

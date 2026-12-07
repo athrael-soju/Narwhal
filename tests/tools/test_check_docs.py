@@ -256,3 +256,4 @@ def test_main_reports_each_violation_and_exits_1(tree, monkeypatch, capsys, argv
 
 def test_the_tracked_pages_pass():
     assert check(check_docs.tracked_pages()) == []
+    assert wording(check_docs.guides()) == []

@@ -42,7 +42,7 @@ help:
 	  '  links        Check documentation paths and heading anchors' \
 	  '  docs-lint    Check documentation page types, word limits and writing rules' \
 	  '  publication  Check tracked files for private data' \
-	  '  boundary     Check engine terms and the import rules of CONTRIBUTING.md' \
+	  '  boundary     Check engine terms and the import rules of src/README.md' \
 	  '  versions     Check publication version metadata' \
 	  '  generate     Regenerate the chart files, doc tables and reference layouts from their sources' \
 	  '  docs-setup   Install constrained documentation dependencies' \

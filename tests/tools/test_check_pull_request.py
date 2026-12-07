@@ -32,7 +32,7 @@ FILES = ["src/narwhal/cli.py", "CHANGELOG.md"]
 
 
 def found(title: str = "fix: keep requests", body: str = BODY, files: list[str] = FILES) -> str:
-    """Return the problems found in a pull request, one per line."""
+    """Problems found in a pull request, one per line."""
     return "\n".join(problems(title, body, files))
 
 
