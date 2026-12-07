@@ -1,4 +1,4 @@
-"""Benchmark readers of a journal that rotation splits into two files."""
+"""Tests for benchmark readers of a journal that rotation splits into two files."""
 
 import json
 
@@ -33,7 +33,7 @@ def test_read_journal_reports_a_replaced_journal(tmp_path):
     path = tmp_path / "journal.jsonl"
     path.write_text('{"a": 1}\n')
     start = cursor(path)
-    path.unlink()
+    path.rename(tmp_path / "moved.jsonl")
     path.write_text('{"a": 2}\n')
     rows, diagnostics = read_journal(path, start, cursor(path))
     assert rows == []

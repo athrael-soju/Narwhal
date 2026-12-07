@@ -42,8 +42,6 @@ class RunJournal:
     extra: dict[str, Any] | None = None
     max_bytes: int | None = None
     _size: int = 0
-    failed_rows: int = 0
-    _reopen: bool = False
     _rows: queue.SimpleQueue[str | threading.Event | None] = field(
         default_factory=queue.SimpleQueue
     )
@@ -84,26 +82,27 @@ class RunJournal:
             self._fh.close()
             self._fh = None
 
-    def _start_file(self) -> None:
+    def _start_file(self, line: str = "") -> None:
+        stamp = stamp_line(self.extra, contract=JOURNAL)
+        if self.path.exists() and not self._fits(self.path.stat().st_size, stamp + line):
+            self.path.replace(rotated_path(self.path))
         self._fh = self.path.open("a", buffering=1)
-        self._reopen = False
         self._size = self.path.stat().st_size
-        self._put(stamp_line(self.extra, contract=JOURNAL))
+        self._put(stamp)
+
+    def _fits(self, size: int, text: str) -> bool:
+        # Each of the two files holds at most half the limit, so both fit the limit together.
+        return self.max_bytes is None or size + len(text) <= self.max_bytes // 2
 
     def _put(self, line: str) -> None:
         self._fh.write(line)
-        self._size += len(line.encode())
+        self._size += len(line)
 
     def _rotate_for(self, line: str) -> None:
-        # After a failed reopen the file is already moved aside, so the next row only reopens.
-        if not self._reopen:
-            # Each of the two files holds at most half the limit, so both fit the limit together.
-            if self.max_bytes is None or self._size + len(line.encode()) <= self.max_bytes // 2:
-                return
+        # A failed rotation leaves the file closed, and the next row opens it again.
+        if self._fh.closed or not self._fits(self._size, line):
             self._fh.close()
-            self.path.replace(rotated_path(self.path))
-            self._reopen = True
-        self._start_file()
+            self._start_file(line)
 
     def _drain(self) -> None:
         failed = False
@@ -116,7 +115,6 @@ class RunJournal:
                 self._put(item)
                 failed = False
             except OSError as error:
-                self.failed_rows += 1
                 if not failed:
                     log.warning("journal write to %s failed: %s", self.path, error)
                 failed = True

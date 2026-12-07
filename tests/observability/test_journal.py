@@ -89,6 +89,8 @@ def test_a_row_cannot_replace_the_schema_fields(tmp_path):
 class SlowFile:
     """File whose writes wait until the test releases them, as a busy disk does."""
 
+    closed = False
+
     def __init__(self) -> None:
         self.release = threading.Event()
         self.lines: list[str] = []
@@ -214,7 +216,52 @@ def test_a_failed_reopen_after_rotation_is_retried_on_the_next_row(tmp_path, mon
     assert files == [path.with_name("journal.jsonl.1"), path]
     assert sum(file.stat().st_size for file in files) <= 4096
     assert rows(path)[-1]["request"] == 59
-    assert journal.failed_rows == 1
     assert [r.getMessage() for r in caplog.records] == [
         f"journal write to {path} failed: [Errno 24] Too many open files"
     ]
+
+
+@pytest.mark.parametrize("pad", [0, 4000], ids=["small-row-next", "large-row-next"])
+def test_a_failed_rename_loses_one_row_and_keeps_the_writer(tmp_path, monkeypatch, pad):
+    path = tmp_path / "journal.jsonl"
+    journal = RunJournal(path, run="run-a", max_bytes=16384)
+    journal.open()
+    journal.write({"request": "first", "pad": "x" * 5000})
+    journal.flush()
+    real_replace = type(path).replace
+    errors = [OSError(5, "Input/output error")]
+
+    def replace_failing_once(self, target):
+        if errors:
+            raise errors.pop()
+        return real_replace(self, target)
+
+    monkeypatch.setattr(type(path), "replace", replace_failing_once)
+    journal.write({"request": "lost", "pad": "x" * 4000})
+    journal.write({"request": "next", "pad": "x" * pad})
+    journal.close()
+
+    found = [row["request"] for file in journal_files(path) for row in rows(file) if "run" in row]
+    assert found == ["first", "next"]
+
+
+def test_a_journal_deleted_while_open_starts_again_at_the_next_rotation(tmp_path):
+    path = tmp_path / "journal.jsonl"
+    journal = RunJournal(path, run="run-a", max_bytes=8192)
+    journal.open()
+    path.unlink()
+    for index in range(60):
+        journal.write({"request": index, "pad": "x" * 100})
+    journal.close()
+
+    assert rows(path)[-1]["request"] == 59
+
+
+def test_restarts_keep_a_journal_within_its_limit(tmp_path):
+    path = tmp_path / "journal.jsonl"
+    for index in range(60):
+        journal = RunJournal(path, run=f"run-{index}", max_bytes=8192)
+        journal.open()
+        journal.write({"request": index, "pad": "x" * 100})
+        journal.close()
+        assert sum(file.stat().st_size for file in journal_files(path)) <= 8192

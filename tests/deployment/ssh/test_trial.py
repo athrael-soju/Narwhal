@@ -401,6 +401,7 @@ def journal_file(path, requests):
         pytest.param({"journal.jsonl.1": ["b1", "a1"], "journal.jsonl": ["a2"]}, False,
                      id="rotated-once-during-the-run"),
         pytest.param({"journal.jsonl": ["b1", "a1"]}, False, id="not-rotated"),
+        pytest.param({"journal.jsonl": ["a1", "a2"]}, False, id="first-rows-of-a-new-journal"),
     ],
 )  # fmt: skip
 def test_the_trial_marks_a_run_whose_first_rows_were_rotated_away(tmp_path, files, rotated):
@@ -412,6 +413,12 @@ def test_the_trial_marks_a_run_whose_first_rows_were_rotated_away(tmp_path, file
 
     rows = [json.loads(line) for line in output.stdout.splitlines()]
     assert any(row.get("journal_rotated_out") for row in rows) is rotated
+
+
+def test_the_trial_fails_to_read_a_missing_journal(tmp_path):
+    command = trial_run.journal_rows_command(str(tmp_path / "journal.jsonl"), "a")
+
+    assert subprocess.run(["sh", "-c", command], check=False).returncode != 0
 
 
 def test_reconcile_names_a_journal_rotated_out_instead_of_a_count_mismatch():
