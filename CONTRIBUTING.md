@@ -4,7 +4,7 @@
 
 Use the [issue chooser](https://github.com/athrael-soju/Narwhal/issues/new/choose) to report a failure, request a feature or suggest a documentation correction. Search the open issues and pull requests first. For a feature or a milestone task, wait for a maintainer's approval on the issue.
 
-Changes to local GPU fleets, engine launch, KV transfer, placement and role switching require a [live test](DEVELOPMENT.md#live-tests). The `live:` labels on the issue specify the minimum setup. Choose an issue only if you have that setup. If the issue has no `live:` label, wait for a maintainer to add one.
+Changes to local GPU fleets, engine launch, KV transfer, placement and role switching require a [live test](DEVELOPMENT.md#live-tests). The `test:` labels on the issue specify the minimum setup, and the engine labels specify the backends. Choose an issue only if you can run its tests. If the issue has no `test:` label, wait for a maintainer to add one.
 
 Report vulnerabilities as described in the [security policy](SECURITY.md).
 

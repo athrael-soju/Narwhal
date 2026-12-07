@@ -41,36 +41,53 @@ make docs-setup
 
 ## Live tests
 
-Live tests run on GPUs. Each label sets the minimum setup and the pass criterion. Requirements in the issue take precedence.
+Live tests run on GPUs. Each `test:` label sets the minimum setup and the pass criterion. Requirements in the issue take precedence.
 
 | Label | Changed paths | Minimum setup | Pass criterion |
 | --- | --- | --- | --- |
-| `live: none` | `serving/`, `observability/`, Markdown files and paths outside `src/`, `deploy/` and `Dockerfile` | No GPU | `make check` passes |
-| `live: single-gpu` | `dev/` | One GPU | A local fleet completes a request |
-| `live: role-switch` | `scheduling/` and `runtime/` | Three engines | Engines switch roles under load with no failed requests |
-| `live: fleet` | `deploy/`, `Dockerfile` and other paths in `src/` | Two engines for each affected backend, on SSH hosts or Kubernetes | A new deployment passes its checks and returns correct output for split requests |
-| `live: benchmark` | Any, set by a maintainer | Fleet and load from the issue | Results from the same fleet before and after the change |
+| `test: CPU only` | `serving/`, `observability/`, Markdown files and paths outside `src/`, `deploy/` and `Dockerfile` | No GPU | `make check` passes |
+| `test: local fleet on 1 GPU` | `dev/` | One GPU | A local fleet completes a request |
+| `test: role switch under load` | `scheduling/` and `runtime/` | Three engines | Engines switch roles under load with no failed requests |
+| `test: deploy and split requests` | `deploy/`, `Dockerfile` and other paths in `src/` | Two engines for each backend, on SSH hosts or Kubernetes | A new deployment passes its checks and returns correct output for split requests |
+| `test: benchmark before and after` | Any, set by a maintainer | Fleet and load from the issue | Results from the same fleet before and after the change |
 
 These changes have additional requirements:
 
 - **KV transfer between hosts**: Use two engine hosts.
 - **Engine recovery**: Stop an engine under load. The engine restarts and rejoins placement.
 
-### Live test labels
+### Engine labels
 
-If a pull request requires a live test, the `Check PR description` check fails until the description lists the results and a maintainer adds `live: passed`. The table lists who sets each label.
+Engine labels specify the backends to test. If there is no engine label, test one backend of your choice.
 
-| Label | Set by | Purpose |
+| Label | Changed paths | Backends to test |
 | --- | --- | --- |
-| Test labels on a pull request | `live-labels.yml`, from the changed paths | Specify the required tests |
-| Test labels on an issue | `issue-labels.yml`, from the `Package:` or `Packages:` line | Specify the expected tests |
-| `live: passed` | A maintainer, after CI passes | Accepts the results for the current commits |
-| `live: waived` | A maintainer | Skips all live tests |
-| `triage` | `issue-labels.yml` | Marks an issue with no `live:` label or no type label |
+| `vLLM` | `backends/vllm/` | vLLM |
+| `SGLang` | `backends/sglang/` | SGLang |
+| `TensorRT-LLM` | `backends/trtllm/` | TensorRT-LLM |
+| `llama.cpp` | `backends/llamacpp/` | llama.cpp |
+| `all engines` | `backends/vllm/`, `backends/sglang/` and `backends/trtllm/` | vLLM, SGLang and TensorRT-LLM |
 
-After a push, a maintainer removes `live: passed` and adds it again to accept the new commits.
+### Accept live test results
 
-For an issue, `issue-labels.yml` sets `live: none` only if "GPU fleet time" starts with "None".
+If a pull request requires a live test, the `Check PR description` check passes only when:
+
+- The description lists the results and the commit SHA.
+- A maintainer adds `test: GPU results accepted` after the last push.
+
+After a new push, a maintainer removes the label and adds it again to accept the new commits.
+
+To skip all live tests, a maintainer adds `test: GPU test waived`. `live-labels.yml` then leaves the labels of that pull request unchanged.
+
+### Automatic labels
+
+| Workflow | Labels | Source |
+| --- | --- | --- |
+| `live-labels.yml` | Test and engine labels on a pull request | Changed paths |
+| `issue-labels.yml` | Test and engine labels on a new issue | `Package:` or `Packages:` line |
+| `issue-labels.yml` | `triage` on an issue | No `test:` label or no type label |
+
+`issue-labels.yml` adds `test: CPU only` only if the "GPU fleet time" section starts with "None".
 
 ## Docstrings and comments
 
