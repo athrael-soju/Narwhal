@@ -609,6 +609,8 @@ async def test_a_stream_past_its_deadline_after_output_ends_with_an_expired_even
         "decode-1.vllm.ns.svc.cluster.local:8000",
         "localhost:8001",
         "p0:8000",
+        "d0:8000",
+        "d0",
         "10.1.2.3:8000",
     ],
     ids=[
@@ -619,6 +621,8 @@ async def test_a_stream_past_its_deadline_after_output_ends_with_an_expired_even
         "dns-name-with-port",
         "localhost-with-port",
         "engine-host-with-port",
+        "peer-host-with-port",
+        "peer-host",
         "ipv4-with-port",
     ],
 )
@@ -691,3 +695,17 @@ async def test_a_router_field_is_detected_from_the_error_location(
     response = await client.post("/v1/completions", json=PROMPT)
 
     assert response.status_code == status
+
+
+async def test_a_long_tokenize_rejection_gives_only_the_engine_message(
+    build, connect, make_config, engines
+):
+    client = await connect(build(make_config(tokenize=True)))
+    message = "tools is not a list. " + "x" * 300
+    engines.queue("p0", (400, {"error": {"message": message}}))
+    engines.queue("d0", (400, {"error": {"message": message}}))
+
+    response = await client.post("/v1/completions", json=PROMPT)
+
+    assert response.status_code == 400
+    assert response.json()["error"]["message"] == message

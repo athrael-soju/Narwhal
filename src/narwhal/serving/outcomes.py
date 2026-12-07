@@ -146,7 +146,9 @@ def _error_location(detail: str) -> str:
     return "\n".join(parts)
 
 
-def client_rejection(exc: BaseException, router_fields: Iterable[str]) -> str | None:
+def client_rejection(
+    exc: BaseException, router_fields: Iterable[str], engine_urls: Iterable[str] = ()
+) -> str | None:
     """Reason an engine gives for rejecting the client's request, or None for any other failure."""
     if not (
         isinstance(exc, EngineError)
@@ -156,13 +158,15 @@ def client_rejection(exc: BaseException, router_fields: Iterable[str]) -> str | 
     ):
         return None
     location = _error_location(exc.detail)
-    if any(re.search(rf"\b{re.escape(name)}\b", location) for name in router_fields):
+    # SGLang writes the field bootstrap_room as "bootstrap room" in its messages.
+    names = "|".join(re.escape(name).replace("_", "[_ ]") for name in router_fields)
+    if names and re.search(rf"\b(?:{names})\b", location, re.IGNORECASE):
         return None
     reason = _ADDRESS.sub("<engine>", _engine_message(exc.detail))
-    host = urlsplit(exc.url).hostname
-    if host:
-        engine = rf"(?<![\w.-]){re.escape(host)}(?::\d{{1,5}})?(?![\w.-])"
-        reason = re.sub(engine, "<engine>", reason)
+    hosts = {urlsplit(url).hostname for url in (exc.url, *engine_urls)} - {None}
+    for host in sorted(map(str, hosts), key=len, reverse=True):
+        engine = rf"(?<![\w.-]){re.escape(host)}(?::\d{{1,5}})?(?![\w-]|\.\w)"
+        reason = re.sub(engine, "<engine>", reason, flags=re.IGNORECASE)
     return reason.strip()[:500] or "The engine rejected the request"
 
 

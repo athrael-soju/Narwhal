@@ -23,6 +23,8 @@ URL = "http://10.0.0.5:8000"
         ),
         pytest.param(502, "response has no valid token count", None, id="bad-gateway"),
         pytest.param(400, "kv_transfer_params is invalid", None, id="router-field"),
+        pytest.param(400, "Request received without KV transfer params", None, id="spaced-field"),
+        pytest.param(400, "engine at 10.0.0.5. Retry", "engine at <engine>. Retry", id="address"),
     ],
 )
 def test_tokenize_client_errors(status: int, detail: str, expected: str | None) -> None:

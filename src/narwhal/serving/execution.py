@@ -458,7 +458,11 @@ def _failure(state: RequestLifecycle, exc: Exception) -> JSONResponse:
         return deadline_response(state)
     dialect = state.router.engines.dialect
     router_fields = {name.rpartition(".")[2] for name in dialect.reserved_fields}
-    rejection = client_rejection(exc, router_fields | set(dialect.token_id_fields()))
+    rejection = client_rejection(
+        exc,
+        router_fields | set(dialect.token_id_fields()),
+        [inst.url for inst in state.router.monitor.instances.values()],
+    )
     if isinstance(exc, EngineError) and rejection is not None and not state.output_started:
         return _client_failure(state, exc, rejection, reason)
     status = _status_of(exc)
