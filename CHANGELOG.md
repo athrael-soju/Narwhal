@@ -4,51 +4,30 @@ All notable changes to Narwhal are documented in this file. Releases after 0.52.
 
 ## [Unreleased]
 
+### Added
+
+- Deployments on Secure Shell (SSH) hosts can reuse measurements from an earlier release.
+
 ### Changed
 
-- **Breaking.** Configure clients that connect through HAProxy to use HTTP/1.1. The plain listeners on SSH hosts and Kubernetes and the TLS listener on SSH hosts accept HTTP/1.0 and HTTP/1.1. A client that sends the HTTP/2 preface receives `HTTP/1.1 405 Method Not Allowed`. Over TLS, HAProxy advertises only `http/1.1` through ALPN. A client that offers only `h2` may abort when negotiation selects no protocol. Go's HTTP/2 transport and gRPC abort in this case. A client that proceeds by sending the HTTP/2 preface receives HTTP 405.
-- By default, the deployment profiles each SGLang decode point once and each decode point on other backends three times. Set `spec.profiling.decodeRepeats` to override the count for any backend.
-- `calibrate` takes 10 samples per group by default instead of 100, and a complete calibration needs at least 10. `spec.calibration.samples`, `NARWHAL_CALIBRATION_SAMPLES` and `narwhal-check --samples` accept 10 to 100000. In 18 live calibrations, the first 10 samples of each group gave the same first-token deadline within 0.04 s, because the 0.5 s pad dominates it. A fleet file that sets `samples` keeps its value. A calibration base taken with another sample count is measured again.
-- On SSH hosts, Narwhal can reuse profiling and calibration results across releases. A change to the profiling method version (`profile_method`) invalidates the profile. A change to the first-token calibration method version (`calibration_method`) invalidates the calibration. Changes to the engine image, launch settings, model or hosts can also require new measurements.
-- Without `--reuse-from`, Narwhal looks for the most recent sibling run directory with a recorded run on the same SSH engine hosts. If the reuse checks pass, `run` copies eligible profiling and calibration results. `plan` reports which run it would use.
-- If a stage depends on output from an earlier stage that will rerun, `narwhal deploy plan` reports that it can reuse its result. During deployment, the dependent stage reruns if that output changes.
-- The tested TensorRT-LLM image is `nvcr.io/nvidia/tensorrt-llm/release:1.4.0rc5`. Narwhal uses `trtllm-serve --set` to configure KV cache block reuse and the memory limit on a shared GPU. TensorRT-LLM 1.3.0 lacks that option.
-- The tested SGLang image is `lmsysorg/sglang:v1.0.0`. SGLang 1.0 requires its admin key for role changes. Narwhal passes the engine key as both `--api-key` and `--admin-api-key`. Use `engineKey` in the SSH secrets file or `spec.engines.apiKeySecret` on Kubernetes. `deploy init` generates the key.
-
-- SGLang 1.0 removed `--disable-cuda-graph`. In `ENGINE_ARGS`, use `--disable-decode-cuda-graph` or `--disable-prefill-cuda-graph` for the phase you want to disable.
-- On SSH hosts, `roles` reruns on any host missing a role file that the stage copied there. If a later step reports the following error, rerun `roles`.
-
-  ```text
-  runs/deployment/env/.env.<role> is missing; run the roles stage again
-  ```
+- **Breaking:** Configure clients that connect through HAProxy to use HTTP/1.1.
+- **Breaking:** SGLang 1.0 requires an engine key. Set `engineKey` in the SSH secrets file or `spec.engines.apiKeySecret` on Kubernetes.
+- **Breaking:** In `ENGINE_ARGS` for SGLang, replace `--disable-cuda-graph` with `--disable-decode-cuda-graph` or `--disable-prefill-cuda-graph`.
+- The tested engine images are SGLang 1.0.0 and TensorRT-LLM 1.4.0rc5. Upgrade fleets that run TensorRT-LLM 1.3.0.
+- Calibration takes 10 samples per group instead of 100.
+- SGLang profiling takes one measurement per decode point instead of three.
 
 ### Fixed
 
-- When all decode engines are full, the router distributes additional requests across them if the fleet has no attested sequence limit or if no request's output length can be estimated. Local fleets are one example of the first case.
-- The router reads the sequence limit of an attested llama.cpp engine from `--parallel`, and reports it as `sequence_limit` in `/narwhal/state`.
-- `narwhal deploy plan` and `run` use the model's layer layout when estimating the first-token budget. For affected hybrid, sliding-window and compressed models at 32K tokens, the old estimate overstated the KV term by a factor of 2 to 12. Some of these models received an `exceeds` verdict even when the revised estimate gives `fits` or `close`.
-
-  Some estimates increase. For LongCat-Flash, counting both attention blocks doubles the KV and prefill terms. For MiMo-V2-Flash, using the larger sliding-window KV dimensions doubles the KV term. These changes can move a verdict to `exceeds`. Including index keys raises the KV term by about 11.5% for DeepSeek V3.2 and GLM-5 and can move a verdict from `fits` to `close`.
-
-  For an unrecognized layout, Narwhal assumes full attention. It flags the estimate as an upper bound unless the configuration suggests recurrent layers. In that case it warns that the estimate omits recurrent state. See [Profiles and cost models](docs/concepts/profiles.md) for the layer fields and formulas.
-- On SSH hosts, `narwhal deploy run` prints first-token budget notes even without a console, including with `--format json`. In the result data, `estimate` contains the estimate and `notes` contains its notes. A plan or run that fails the budget check also records the notes.
-- The router accepts a decode chunk with text and an empty `token_ids` list when the token ID arrived in the preceding chunk. SGLang can send the ID and text separately. Affected streams could fail after returning partial output.
-- Before timing the consume probes, `preflight` sends each consumer one warm-up handoff. This avoids a spurious `consume` failure when a deployment reuses profiling and calibration results and a restarted SGLang engine takes longer on its first handoff.
-- When an engine joins or switches to decode, the router excludes its first handoff and any overlapping handoffs from the delay used for admission. In SGLang v1.0.0 tests, those handoffs took 7 to 9 seconds. Including them inflated projected TTFT, so the router returned HTTP 429 for every request in the following interval.
-- For prompts already on one engine, the router counts the fixed prefill cost once. At 20 requests/s, counting it for every prompt predicted about twice the measured prefill time. The router returned HTTP 429 against a 1.5 s TTFT budget even though measured p99 TTFT stayed below 0.75 s. The revised estimate also affects decode-slot availability, role-control load and [which engine role control moves](docs/concepts/role-control.md#guards-on-the-move). Controller decisions report the revised values in `queued_prefill_s` and `resident_prefill_s`.
-
-  When a decode engine lends capacity for prefill, the router estimates its slowdown from the time the router sends the borrowed prompt. It counts one fixed cost across borrowed prompts still in prefill. The resulting token intervals and stall time affect decode load, decode correction and health checks.
-- The decode-slot projection orders prompts by when the router sent them to the prefill engine. In concurrent KV mode, a request can hold a prefill engine while waiting for a decode slot. Using placement order could therefore put that request ahead of prompts already sent to the engine.
-- On SSH hosts, `router-start` can stop a standby that uses the same lease options but serves a different fleet file or different engines. If the primary fails to start, the stage restarts the standby when the primary host has no running router or cannot be reached for the check. The standby resumes service once its takeover checks pass.
+- Fixed HTTP 429 errors caused by the router overestimating TTFT.
+- SGLang streams complete when a token and its text arrive separately.
+- First-token estimates are more accurate for hybrid, sliding-window and compressed models. The result of `narwhal deploy plan` can change for these models.
 
 ### Security
 
-- **Breaking.** Before the first deployment after upgrading, update host scripts to read `runs/deployment/env/.env.<role>`. That deployment writes the role files at the new path and deletes `runs/deployment/.env.<role>`. The router, witness and sidecar containers cannot read the new files.
-- The first `narwhal deploy run` after the upgrade restarts the router, witness and sidecar containers on SSH hosts to apply the new mounts. This also applies after a CLI-only upgrade. In a router pair, the lease moves to the standby and back. A single router stops serving during its restart.
-
-  Each container mounts its own credential directory read-only at `/narwhal-credentials`. Empty read-only mounts hide `runs/deployment/env/`, `runs/deployment/credentials/` and the engine launch directories under `runs/deploy/<run id>/stages/engine-prepare/`. A sidecar also mounts its own engine's launch directory, including the engine key in `credentials/`. The containers can still read `attestation.key` in the run directory and access the Docker socket.
-
-  Until that deployment, running containers keep their existing mounts. The deployment reruns `roles`, `witness-start`, `sidecar-start` and `router-start` with the reason `the stage definition changed`. This includes restarting a router that would otherwise qualify for readmission.
+- **Breaking:** Before you deploy this release on SSH hosts, update your scripts to read role files from `runs/deployment/env/`.
+- The first deployment on SSH hosts restarts the routers. A fleet with one router is offline during the restart.
+- Router, witness and sidecar containers on SSH hosts have access to fewer credentials.
 
 ## [0.54.0] - 2026-12-05
 
