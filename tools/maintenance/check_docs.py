@@ -73,8 +73,8 @@ FILLER = re.compile(
     r"|as\s+part\s+of\s+this\s+effort)\b",
     re.I,
 )
-# "cancelled" is absent because documented outcomes and metrics such as `narwhal_cancelled_total`
-# spell it that way.
+# The pattern allows "cancelled" because documented outcomes and metrics use that spelling, as in
+# `narwhal_cancelled_total`.
 BRITISH = re.compile(
     r"\b(?:(?:mis)?behaviours?|(?:colour|favour|flavour|honour|labour|neighbour)\w*"
     r"|centred?|centres|fibres?|metres?|catalogues?|licences?|defences?|artefacts?|grey"
@@ -288,7 +288,7 @@ def duplicates(pages: list[Page], root: Path = ROOT) -> list[str]:
 
 
 def wording(pages: list[Page], root: Path = ROOT) -> list[str]:
-    """Wording and headings that the documentation style guide refuses."""
+    """Historical wording, issue and pull request numbers, filler and generic headings."""
     errors = []
     for page in pages:
         for run in runs(page.body):

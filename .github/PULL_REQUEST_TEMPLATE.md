@@ -1,13 +1,17 @@
 ## Change
 
-<!-- The problem and the resulting behavior. Link the issue, and name the task for milestone work. -->
+Describe the problem and the behavior this PR changes. Link the related issue, and its task number for milestone task work.
 
-## Reproduction
-
-<!-- For a bug fix, the steps that reproduce it. Delete this section for any other change. -->
+For milestone work, target the branch in [Milestone delivery](https://github.com/athrael-soju/Narwhal/blob/main/CONTRIBUTING.md#milestone-delivery).
 
 ## Checks
 
-<!-- The checks you ran and their results, then the checks still pending, such as a live fleet run. Keep hardware and model names, credentials, addresses and private paths out. -->
-
 - [ ] I have read and followed the [contributing guide](https://github.com/athrael-soju/Narwhal/blob/main/CONTRIBUTING.md) and the [documentation style guide](https://github.com/athrael-soju/Narwhal/blob/main/docs/contribute/style-guide.md).
+
+List the checks you ran, their results, live fleet checks, and pending checks.
+
+Keep hardware/model selections and raw evidence in private execution records. Include a sanitized evidence reference when applicable.
+
+## Review context
+
+For a bug fix, include reproduction steps. Remove credentials, live addresses, private paths, and hardware/model identifiers from attached logs or configuration.

@@ -88,7 +88,7 @@ make test TEST_ARGS='-k failover -v'
 
 `make unit` and `make check` always run the full unit suite and ignore `TEST_ARGS`, including one set in the environment.
 
-The remote CI runs on each push to a pull request that targets `main` and is not a draft, and when such a draft becomes ready for review. On a first contribution, it waits for a maintainer's approval. For a task PR, run `make check` locally. To run the remote CI on any branch, start it from GitHub Actions or with `gh workflow run ci.yml --ref <branch>`.
+The remote CI runs when a pull request to `main` is ready for review. It runs again on each push. You can also start it from GitHub Actions or with `gh workflow run ci.yml --ref <branch>`.
 
 On the GitHub-hosted runners, the suite covers:
 
@@ -110,7 +110,7 @@ Each package of `src/narwhal/` has its tests in `tests/<package>/`.
 
 ### Writing docstrings, comments and help text
 
-Each module and each public class, function and method has a docstring of one sentence on one line. Ruff refuses a public name without one in `src`, `tools` and `overrides`, and a module or class without one in `tests`. A test function has none, because its name states the behavior, and the unit suite fails on one that does.
+Each module and each public class, function and method has a docstring of one sentence on one line. Ruff refuses a public name without one in `src`, `tools` and `overrides`, and a module or class without one in `tests`. A test function has none, because its name states the behavior.
 
 Say what the thing is for, and leave the arguments and the steps to the code.
 
@@ -714,7 +714,7 @@ For each newly scoped milestone:
 5. Open the task PR against the integration branch.
 6. Update dependent work from the integration branch before review.
 7. Check off each task after its PR merges and its criteria pass.
-8. Open the milestone PR from the integration branch to `main` as a draft, and mark it ready for review after you check off every task.
+8. Open the milestone PR from the integration branch to `main`.
 9. Merge the milestone PR after you check off every task and the milestone criteria pass.
 10. Close the issue and the milestone.
 
@@ -738,17 +738,17 @@ Keep each branch to one change, and open a draft while work continues.
 
 The PR description covers the problem, the resulting behavior, and how you checked it. It names the relevant issue and, for a task, its task number. For a bug fix, include reproduction steps. Note any checks that require hardware. Sanitize logs and configuration before attaching them.
 
-The `Check PR description` check runs `tools/maintenance/check_pull_request.py` from `main` on each pull request that is not a draft. It fails unless the description meets these rules:
+The `Check PR description` check runs on each pull request that is not a draft. To pass it:
 
-- The **Change** and **Checks** sections of the template are filled in, and **Reproduction** too for a `fix`.
-- The box that says you read and followed both guides is ticked.
-- It has at most 400 words outside fenced code.
-- It has none of the filler or generic headings that [Page types and writing rules](#page-types-and-writing-rules) lists.
-- For a `feat`, a `fix`, a `perf` or a breaking change, it links a Narwhal issue. If the change touches `src/`, the pull request also edits `CHANGELOG.md`.
+- Fill in the **Change** and **Checks** sections of the template. For a `fix`, also fill in **Review context**.
+- Tick the box to confirm that you read and followed both guides.
+- Keep the description to 400 words or fewer, not counting fenced code.
+- Avoid the filler and generic headings listed in [Page types and writing rules](#page-types-and-writing-rules).
+- For a `feat`, `fix`, `perf` or breaking change, link to a Narwhal issue. If the change affects files under `src/`, also update `CHANGELOG.md`.
 
-The check skips pull requests that a bot opens and those that a maintainer labels `guide-exempt`, such as a milestone PR that needs a longer description. To run it yourself, use `python3 tools/maintenance/check_pull_request.py <number>` with an authenticated `gh`.
+The check skips pull requests that a bot opens or that have the `guide-exempt` label. To run it yourself, use `python3 tools/maintenance/check_pull_request.py <number>` with the pull request number.
 
-A maintainer converts a pull request that does not follow this guide to a draft, and closes it after 14 days without an update.
+Pull requests that do not follow this guide go back to draft and are closed after 14 days.
 
 Use a Conventional Commit prefix in the PR title, such as `fix: preserve queued requests` or `feat: add an engine dialect`. The required PR title check tests the prefix before squash merge. The prefix sets the release impact. Use `docs:` only for documentation changes.
 
@@ -762,7 +762,7 @@ Before merge:
 - For a milestone PR, update the integration branch from `main`, repeat the required checks and run every [Qualification](#qualification) tier.
 - For documentation changes, follow the [Documentation style guide](docs/contribute/style-guide.md) and run the strict build in [Documentation preview](#documentation-preview).
 
-A maintainer squash-merges the PR with its title. The `main` ruleset requires a PR and the `Validate PR title`, `Check PR description` and `gates` checks, and blocks force pushes. `gates` passes when every CI job passes.
+A maintainer squash-merges the PR with its title. The `main` ruleset requires a PR and the `Validate PR title`, `Check PR description` and `gates` checks, and blocks force pushes.
 
 ## PyPI publishing
 
@@ -785,7 +785,7 @@ python3 tools/maintenance/release.py check --release
 
 The check fails unless the package, citation, manifest and changelog versions agree.
 
-Release Please bumps the versions in the release PR but leaves `CHANGELOG.md` alone. After each update of the release PR, the release workflow's `release-pr` job runs `python3 tools/maintenance/release.py changelog` on the release branch and commits the result. The command moves the Unreleased changes into `## [X.Y.Z] - YYYY-MM-DD`, dated today, and updates the compare links at the end of the file. The release workflow publishes that section as the GitHub release notes. Before you merge the release PR, check that its `ci` run, which `release-pr-ci` dispatches and which reports only the `gates` status on the PR, passed `Validate the release PR metadata`. A release commit without the section publishes nothing: the `inspect` job refuses it.
+Release Please bumps the versions in the release PR but leaves `CHANGELOG.md` alone. After each update of the release PR, the release workflow's `release-pr` job runs `python3 tools/maintenance/release.py changelog` on the release branch and commits the result. The command moves the Unreleased changes into `## [X.Y.Z] - YYYY-MM-DD`, dated today, and updates the compare links at the end of the file. The release workflow publishes that section as the GitHub release notes. Before you merge the release PR, check that its `ci` run, which `release-pr-ci` dispatches, passed `Validate the release PR metadata`. A release commit without the section publishes nothing: the `inspect` job refuses it.
 
 After the release PR merges, the release workflow builds, signs and checks the images, the chart and the release manifest. Then it publishes the reviewed wheel and source archive to GitHub and PyPI, so a failed image build leaves no published version. It publishes only from a public repository whose `NARWHAL_RELEASES_ENABLED` variable is `true`. The `pypi` job runs last, after `attach`, and the `pypi` environment requires a maintainer's approval. Approve it once the images, chart and manifest are public, since the CLI that PyPI ships pulls them. `pypi` uploads the files that `sign` attested, and trusted publishing adds PyPI's own attestation for each.
 
@@ -867,6 +867,5 @@ Write for engineers who know the codebase: direct, precise and concise, in Ameri
 - Historical wording: "previously", "formerly", "no longer", "used to" in its past-habit sense, and issue or pull request numbers. Describe the current behavior instead: "the process has exited", "the record is not current". On a compatibility or upgrade page, name the release: "a primary of an earlier release".
 - Filler: "it is important to note", "this ensures that", "in order to" and "as part of this effort".
 - Generic headings: "Outcome", "What changes", "Outstanding work" and "Key takeaways".
-- Contractions and the British spellings that `BRITISH` in `tools/maintenance/check_docs.py` lists.
 
 The wording rules also apply to generated pages. Fix a violation there in the generator's source. A page that passes the check can still be inaccurate or unclear, and review decides that.

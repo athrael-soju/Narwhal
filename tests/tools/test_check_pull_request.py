@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from tools.maintenance import check_pull_request
-from tools.maintenance.check_pull_request import MAX_WORDS, exemption, problems
+from tools.maintenance.check_pull_request import CONFIRMATION, MAX_WORDS, exemption, problems
 
 ROOT = Path(__file__).resolve().parents[2]
 TEMPLATE = (ROOT / ".github" / "PULL_REQUEST_TEMPLATE.md").read_text()
@@ -18,21 +18,21 @@ BODY = f"""## Change
 
 Queued requests survive a failover. Refs #12.
 
-## Reproduction
-
-Stop the primary router under load.
-
 ## Checks
+
+{BOX}
 
 `make check` passed.
 
-{BOX}
+## Review context
+
+Stop the primary router under load.
 """
 FILES = ["src/narwhal/cli.py", "CHANGELOG.md"]
 
 
 def found(title: str = "fix: keep requests", body: str = BODY, files: list[str] = FILES) -> str:
-    """Every problem of a pull request, one per line."""
+    """Return the problems found in a pull request, one per line."""
     return "\n".join(problems(title, body, files))
 
 
@@ -46,13 +46,13 @@ def test_the_unedited_template_fails_for_each_section_and_the_box():
 
     assert len(lines) == 5
     for line, expected in zip(
-        lines, ["## Change", "## Checks", "## Reproduction", "tick", "#123"], strict=True
+        lines, ["## Change", "## Checks", "## Review context", "tick", "#123"], strict=True
     ):
         assert expected in line
 
 
 def test_the_box_of_the_template_counts_once_ticked():
-    body = BODY.replace(BOX, TEMPLATE[TEMPLATE.index("- [ ]") :].replace("[ ]", "[x]"))
+    body = BODY.replace(BOX, CONFIRMATION.search(TEMPLATE)[0].replace("[ ]", "[x]"))
 
     assert found(body=body) == ""
 
@@ -91,7 +91,7 @@ def test_a_change_users_notice_needs_a_changelog_entry_and_an_issue(title):
 
 
 @pytest.mark.parametrize("title", ["docs: add", "refactor(cli): add", "test: add", "ci: add"])
-def test_other_changes_need_no_reproduction_issue_or_changelog_entry(title):
+def test_other_changes_need_no_review_context_issue_or_changelog_entry(title):
     body = f"## Change\n\nText.\n\n## Checks\n\nNone.\n\n{BOX}\n"
 
     assert found(title, body, ["src/narwhal/cli.py"]) == ""

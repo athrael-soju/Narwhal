@@ -1,13 +1,14 @@
 name: pr-description
 on:
-  # This event runs main's copy of the check, so a pull request cannot change the check it must
-  # pass. The job never checks out or runs code of the pull request.
+  # With `pull_request_target`, GitHub uses the workflow file from `main`, so a pull request cannot
+  # change its own check. Do not check out pull request code here, because this event has access to
+  # repository secrets.
   pull_request_target:
     types: [opened, reopened, edited, synchronize, ready_for_review, labeled, unlabeled]
   workflow_dispatch:
     inputs:
       pr_number:
-        description: Pull request number for a bot-created pull request
+        description: Number of the bot-created pull request to check
         required: true
         type: number
 permissions: {}
@@ -34,7 +35,8 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number || inputs.pr_number }}
         run: python3 tools/maintenance/check_pull_request.py "$PR_NUMBER"
 
-  # The checks of a dispatched run do not count on the pull request of its branch.
+  # GitHub does not show the checks of a `workflow_dispatch` run on the pull request. This job posts
+  # the result as a commit status, which the pull request does show.
   report:
     if: always() && github.event_name == 'workflow_dispatch'
     needs: validate
@@ -43,7 +45,7 @@ jobs:
     permissions:
       statuses: write
     steps:
-      - name: Report the description status of a dispatched run
+      - name: Post the description check result as a commit status
         env:
           GH_TOKEN: ${{ github.token }}
           STATE: ${{ needs.validate.result == 'success' && 'success' || 'failure' }}
