@@ -669,13 +669,14 @@ def test_the_live_label_workflow_runs_only_the_code_of_main():
     [
         ("", "--add-label triage"),
         ("bug", "--add-label triage"),
-        ("live: fleet\ntriage", "--add-label triage"),
-        ("bug\nlive: fleet\ntriage", "--remove-label triage"),
-        ("bug\nlive: fleet", ""),
+        ("test: deploy and split requests\ntriage", "--add-label triage"),
+        ("test: CPU only\nall engines\nllama.cpp", "--add-label triage"),
+        ("bug\ntest: deploy and split requests\ntriage", "--remove-label triage"),
+        ("bug\ntest: deploy and split requests", ""),
     ],
-    ids=["no-labels", "no-live-label", "no-type-label", "complete", "unchanged"],
+    ids=["no-labels", "no-test-label", "no-type-label", "engine-labels", "complete", "unchanged"],
 )
-def test_an_issue_keeps_triage_until_it_has_a_type_and_a_live_label(tmp_path, labels, change):
+def test_an_issue_keeps_triage_until_it_has_a_type_and_a_test_label(tmp_path, labels, change):
     checkout, label, step = load("issue-labels.yml")["jobs"]["label"]["steps"]
     gh = tmp_path / "gh"
     gh.write_text('#!/bin/sh\nif [ "$1" = api ]; then printf "%s" "$LABELS"; else echo "$@"; fi\n')

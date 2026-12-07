@@ -1,4 +1,4 @@
-"""Label issues and pull requests with the live tests they need."""
+"""Label issues and pull requests with the live tests and engines they need."""
 
 from __future__ import annotations
 
@@ -6,19 +6,19 @@ import argparse
 import json
 import re
 import subprocess
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 from pathlib import PurePosixPath
 from typing import Any
 from urllib.parse import quote
 
 REPOSITORY = "athrael-soju/Narwhal"
-NONE = "live: none"
-SINGLE_GPU = "live: single-gpu"
-FLEET = "live: fleet"
-ROLE_SWITCH = "live: role-switch"
-BENCHMARK = "live: benchmark"
-PASSED = "live: passed"
-WAIVED = "live: waived"
+NONE = "test: CPU only"
+SINGLE_GPU = "test: local fleet on 1 GPU"
+FLEET = "test: deploy and split requests"
+ROLE_SWITCH = "test: role switch under load"
+BENCHMARK = "test: benchmark before and after"
+PASSED = "test: GPU results accepted"
+WAIVED = "test: GPU test waived"
 TESTS = {SINGLE_GPU, FLEET, ROLE_SWITCH, BENCHMARK}
 PATHS = (
     ("src/narwhal/serving/", NONE),
@@ -30,6 +30,14 @@ PATHS = (
     ("deploy/", FLEET),
     ("Dockerfile", FLEET),
 )
+ALL_ENGINES = "all engines"
+BACKENDS = {
+    "vllm": "vLLM",
+    "sglang": "SGLang",
+    "trtllm": "TensorRT-LLM",
+    "llamacpp": "llama.cpp",
+}
+FLEET_ENGINES = {"vLLM", "SGLang", "TensorRT-LLM"}
 PACKAGES = re.compile(r"\bPackages?: ((?:`[^`\n]+`(?:, and |, | and )?)+)")
 NO_GPU_TIME = re.compile(r"^## GPU fleet time\s+None\b", re.M)
 
@@ -71,15 +79,30 @@ def needed(names: Iterable[str]) -> set[str]:
     } - {NONE}
 
 
-def label_changes(current: set[str], names: Iterable[str]) -> tuple[set[str], set[str]]:
-    """Missing and outdated live test labels of a pull request."""
+def engines(names: Iterable[str], current: set[str]) -> set[str]:
+    """Engine labels for the changed files and the current labels."""
+    found = current & {ALL_ENGINES, *BACKENDS.values()} | {
+        label
+        for name in names
+        for folder, label in BACKENDS.items()
+        if name.startswith(f"src/narwhal/backends/{folder}/") and not name.endswith(".md")
+    }
+    if ALL_ENGINES in found or found >= FLEET_ENGINES:
+        return found - FLEET_ENGINES | {ALL_ENGINES}
+    return found
+
+
+def label_changes(current: set[str], names: Collection[str]) -> tuple[set[str], set[str]]:
+    """Missing and outdated test and engine labels of a pull request."""
+    if WAIVED in current:
+        return set(), set()
     tests = needed(names) | current & TESTS
-    wanted = tests or {NONE}
-    return wanted - current, (current & {NONE}) - wanted
+    wanted = (tests or {NONE}) | engines(names, current)
+    return wanted - current, current & {NONE, *FLEET_ENGINES} - wanted
 
 
 def passed_on_head(number: int, sha: str) -> bool:
-    """Whether a maintainer added `live: passed` after the last push."""
+    """Whether a maintainer accepted the live test results after the last push."""
     events = [event for page in pages(f"issues/{number}/timeline?per_page=100") for event in page]
     accepted = max(
         (
@@ -104,7 +127,7 @@ def passed_on_head(number: int, sha: str) -> bool:
 
 
 def issue_labels(body: str) -> set[str]:
-    """Live test labels for the packages listed in an issue."""
+    """Test and engine labels for the packages listed in an issue."""
     names = [
         name if PurePosixPath(name).suffix else name.rstrip("/") + "/"
         for line in PACKAGES.findall(body)
@@ -112,7 +135,8 @@ def issue_labels(body: str) -> set[str]:
     ]
     tests = needed(names)
     # Benchmark tasks change only files in tools/ but still need a fleet.
-    return tests or ({NONE} if names and NO_GPU_TIME.search(body) else set())
+    tests = tests or ({NONE} if names and NO_GPU_TIME.search(body) else set())
+    return tests | engines(names, set())
 
 
 def add_labels(number: int, labels: set[str]) -> None:
@@ -122,10 +146,10 @@ def add_labels(number: int, labels: set[str]) -> None:
 
 
 def label_issue(number: int) -> None:
-    """Add live test labels to an issue that has none."""
+    """Add test and engine labels to an issue that has no test label."""
     issue = api(f"issues/{number}")
     labels = issue_labels(issue["body"] or "")
-    if labels and not any(label["name"].startswith("live: ") for label in issue["labels"]):
+    if labels and not any(label["name"].startswith("test: ") for label in issue["labels"]):
         add_labels(number, labels)
         print(f"#{number}: added {sorted(labels)}")
 

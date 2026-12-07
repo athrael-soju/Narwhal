@@ -15,7 +15,7 @@ jobs:
         if: github.event.action == 'opened'
         with:
           persist-credentials: false
-      - name: Add live test labels to a new issue
+      - name: Add test and engine labels to a new issue
         if: github.event.action == 'opened'
         env:
           GH_TOKEN: ${{ github.token }}
@@ -29,9 +29,10 @@ jobs:
         run: |
           set -euo pipefail
           labels=$(gh api "repos/$GH_REPO/issues/$ISSUE_NUMBER/labels?per_page=100" --jq '.[].name')
-          live=$(grep -c '^live: ' <<< "$labels" || true)
-          type=$(grep -cvE '^(live: .*|triage|)$' <<< "$labels" || true)
-          if [ "$live" -eq 0 ] || [ "$type" -eq 0 ]; then
+          tests=$(grep -c '^test: ' <<< "$labels" || true)
+          engines='all engines|vLLM|SGLang|TensorRT-LLM|llama\.cpp'
+          type=$(grep -cvE "^(test: .*|triage|$engines|)\$" <<< "$labels" || true)
+          if [ "$tests" -eq 0 ] || [ "$type" -eq 0 ]; then
             gh issue edit "$ISSUE_NUMBER" --add-label triage
           elif grep -qx triage <<< "$labels"; then
             gh issue edit "$ISSUE_NUMBER" --remove-label triage

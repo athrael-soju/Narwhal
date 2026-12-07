@@ -122,29 +122,29 @@ def test_bots_and_the_exempt_label_skip_the_check(kind, labels, skipped):
         pytest.param(
             BODY + RESULTS.replace("13b0bbfe", "main"), True, "## Live test results", id="no-commit"
         ),
-        pytest.param(BODY + RESULTS, False, "live: passed", id="not-accepted"),
+        pytest.param(BODY + RESULTS, False, "test: GPU results accepted", id="not-accepted"),
     ],
 )
 def test_a_live_test_needs_results_and_a_maintainers_label(body, passed, problem):
-    [line] = live_problems(body, {"live: fleet"}, passed)
+    [line] = live_problems(body, {"test: deploy and split requests"}, passed)
 
     assert problem in line
-    assert "live: fleet" in line
+    assert "test: deploy and split requests" in line
 
 
 def test_accepted_results_and_changes_without_a_live_test_pass():
-    assert not list(live_problems(BODY + RESULTS, {"live: fleet"}, True))
+    assert not list(live_problems(BODY + RESULTS, {"test: deploy and split requests"}, True))
     assert not list(live_problems(BODY, set(), False))
 
 
 @pytest.mark.parametrize(
     ("body", "labels", "status"),
     [
-        pytest.param(BODY + RESULTS, ["live: passed"], 0, id="accepted"),
+        pytest.param(BODY + RESULTS, ["test: GPU results accepted"], 0, id="accepted"),
         pytest.param(BODY + RESULTS, [], 1, id="not-accepted"),
-        pytest.param(BODY, ["live: none"], 1, id="none-does-not-waive"),
-        pytest.param(BODY, ["live: waived"], 0, id="waived"),
-        pytest.param(None, ["live: waived"], 1, id="no-description"),
+        pytest.param(BODY, ["test: CPU only"], 1, id="none-does-not-waive"),
+        pytest.param(BODY, ["test: GPU test waived"], 0, id="waived"),
+        pytest.param(None, ["test: GPU test waived"], 1, id="no-description"),
     ],
 )
 def test_main_reads_the_pull_request_its_labels_and_every_page_of_its_files(
