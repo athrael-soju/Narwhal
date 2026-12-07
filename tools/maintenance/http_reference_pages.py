@@ -161,7 +161,7 @@ COMPLETIONS = Page(
             'An error response has the body `{"error": {"message": ..., "type": ...}}`. If a body '
             "check fails, the 400 response adds `param`. If the router is not ready, the 503 "
             "response adds `code` and `reason`.\n\n"
-            "If an engine rejects a client's request, `message` contains up to 500 characters of "
+            "If an engine rejects an invalid request, `message` contains up to 500 characters of "
             "the engine's error message. The router replaces engine addresses with `<engine>`.\n\n"
             "The `Retry-After` header gives the number of seconds to wait before a retry. For a "
             "`queue` refusal of [predictive admission]"
@@ -230,7 +230,7 @@ COMPLETIONS = Page(
                     "",
                 ),
                 (
-                    "An engine rejected a client's field or value with HTTP 400, 413 or 422",
+                    "An engine rejected an invalid request with HTTP 400, 413 or 422",
                     "400, 413 or 422",
                     "`invalid_request_error`, or `request_too_large` for 413",
                     "",
