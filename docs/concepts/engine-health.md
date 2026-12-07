@@ -96,13 +96,13 @@ Each engine has a baseline, which is a moving average of its scores while it is 
 limit = recovery.health.drift_band * max(baseline, 1.0)
 ```
 
-A slowdown that affects the whole fleet is no reason to remove one engine. When at least three engines have a score and half or more of the other engines are also over their band, the window does not count against the engine. The window counts again when the score of the engine exceeds `recovery.health.relative_band` times the median score of the others. A `relative_band` of zero turns this exception for fleet-wide slowdowns off.
+A slowdown that affects the whole fleet is no reason to remove one engine. When at least three engines have a score from the last two windows and half or more of the other engines are also over their band, the window does not count against the engine. The window counts again when the score of the engine exceeds `recovery.health.relative_band` times the median score of the others. A `relative_band` of zero turns this exception for fleet-wide slowdowns off.
 
 The tracker counts consecutive windows over the band:
 
 - After `recovery.health.probation_windows`, the engine goes on probation. The scheduler adds `recovery.health.probation_penalty_s` to every placement price on the engine, so other engines take new work first.
 - At `recovery.health.evict_windows`, the router ejects the engine with the cause `drift`.
-- After `recovery.health.recovery_windows` consecutive windows within the band, the engine leaves probation.
+- After `recovery.health.recovery_windows` consecutive windows within the band, the engine leaves probation. An engine in the prefill role leaves probation when its last decode stream ends.
 
 `probation` in the state lists the engines on probation. `health` reports the scored and undersampled windows of each engine.
 
@@ -111,6 +111,10 @@ The tracker counts consecutive windows over the band:
 The router does not put an engine on hold, eject it after a failed probe or eject it for drift when no other available engine can serve its role. It logs that the engine stays in service. When an ejection or a drain leaves a held engine as the only one for its role, the router ends that hold with the cause `uncovered`.
 
 Ejection for connection failures and for liveness has no such exception.
+
+## Requests on a lost engine
+
+When an engine is ejected with the cause `connection`, `liveness`, `health_probe` or `inference_probe`, the router stops waiting for the first output of its requests. It retries them on other engines within the [retry limits](../reference/configuration/serving.md). Requests with output stay on the engine.
 
 ## Readmission
 

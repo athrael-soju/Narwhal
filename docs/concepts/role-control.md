@@ -175,7 +175,7 @@ With engine-held roles, the engine must be idle. When no engine of the source ro
 
 ## Role floors
 
-`controller.min_prefill` and `controller.min_decode` set the minimum number of engines in each role. The floors count engines that are available for placement, so an ejection can break a floor.
+`controller.min_prefill` and `controller.min_decode` set the minimum number of engines in each role. The floors count engines that are available for placement or changing to the role, so an ejection can break a floor.
 
 - When the available decode engines fall below `min_decode`, the monitoring pass moves one prefill engine to decode and runs no evaluation in that pass. This move skips the cooldown and never takes prefill below `min_prefill`.
 - When the available prefill engines fall below `min_prefill`, the controller moves the unpinned decode engine with the fewest requests to prefill at the start of its next call, and ends that call. This move skips the cooldown and the dwell time and never takes decode below `min_decode`.
