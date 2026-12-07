@@ -29,6 +29,8 @@ jobs:
           python-version: '3.12'
       - name: Update image digests for the pinned tags
         run: python tools/maintenance/refresh_digests.py --summary "$RUNNER_TEMP/summary.md"
+      - run: python tools/maintenance/install_pinned.py --project . --extras dev --editable
+      - run: make generate VENV_PYTHON=python
       - name: Open or update the pull request
         env:
           GH_TOKEN: ${{ github.token }}
