@@ -459,7 +459,7 @@ def _failure(state: RequestLifecycle, exc: Exception) -> JSONResponse:
     dialect = state.router.engines.dialect
     router_fields = {name.rpartition(".")[2] for name in dialect.reserved_fields}
     rejection = client_rejection(exc, router_fields | set(dialect.token_id_fields()))
-    if isinstance(exc, EngineError) and rejection is not None:
+    if isinstance(exc, EngineError) and rejection is not None and not state.output_started:
         return _client_failure(state, exc, rejection, reason)
     status = _status_of(exc)
     expired = isinstance(exc, RequestExpired | QueueExpired | HandoffExpired)
