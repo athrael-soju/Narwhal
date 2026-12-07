@@ -57,7 +57,11 @@ def test_a_file_moved_out_of_a_package_counts_for_that_package():
         pytest.param(set(), "docs/a.md", {"live: none"}, set(), id="no-live-test"),
         pytest.param({"live: none"}, "docs/a.md", set(), set(), id="unchanged"),
         pytest.param(
-            {"live: none"}, "src/narwhal/dev/a.py", {"live: single-gpu"}, {"live: none"}, id="grown"
+            {"live: none"},
+            "src/narwhal/dev/a.py",
+            {"live: single-gpu"},
+            {"live: none"},
+            id="new-files",
         ),
         pytest.param({"live: benchmark"}, "docs/a.md", set(), set(), id="maintainer-label"),
         pytest.param(
@@ -71,12 +75,12 @@ def test_the_labels_follow_the_files_and_keep_a_maintainers_choice(current, name
 
 
 def labeled(second: int, name: str = "live: passed") -> dict:
-    """Timeline event that adds a label at a second."""
+    """Timeline event for a label added at the given second."""
     return {"event": "labeled", "label": {"name": name}, "created_at": at(second)}
 
 
 def at(second: int) -> str:
-    """Time of a GitHub event at a second."""
+    """GitHub timestamp for the given second."""
     return f"2026-01-01T00:00:{second:02}Z"
 
 

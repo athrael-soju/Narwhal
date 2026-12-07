@@ -1,4 +1,4 @@
-"""Label pull requests and issues with the live tests that they need."""
+"""Label issues and pull requests with the live tests they need."""
 
 from __future__ import annotations
 
@@ -20,7 +20,6 @@ BENCHMARK = "live: benchmark"
 PASSED = "live: passed"
 WAIVED = "live: waived"
 TESTS = {SINGLE_GPU, FLEET, ROLE_SWITCH, BENCHMARK}
-# The first matching prefix gives the label. A path that matches none of them needs no live test.
 PATHS = (
     ("src/narwhal/serving/", NONE),
     ("src/narwhal/observability/", NONE),
@@ -31,7 +30,6 @@ PATHS = (
     ("deploy/", FLEET),
     ("Dockerfile", FLEET),
 )
-# The line of an issue that lists its packages, such as "Packages: `src/a/` and `src/b/`."
 PACKAGES = re.compile(r"\bPackages?: ((?:`[^`\n]+`(?:, and |, | and )?)+)")
 NO_GPU_TIME = re.compile(r"^## GPU fleet time\s+None\b", re.M)
 
@@ -48,24 +46,24 @@ def api(path: str, *arguments: str) -> Any:
 
 
 def pages(path: str) -> list[Any]:
-    """Every page of a GitHub API response."""
+    """All pages of a GitHub API response."""
     return api(path, "--paginate", "--slurp")
 
 
 def changed_files(number: int) -> list[dict[str, Any]]:
-    """Files that a pull request changes."""
+    """Files changed by a pull request."""
     return [file for page in pages(f"pulls/{number}/files?per_page=100") for file in page]
 
 
 def paths(files: Iterable[dict[str, Any]]) -> set[str]:
-    """Paths of changed files, with the old path of each renamed file."""
+    """Current and previous paths of the changed files."""
     return {
         file[key] for file in files for key in ("filename", "previous_filename") if file.get(key)
     }
 
 
 def needed(names: Iterable[str]) -> set[str]:
-    """Labels of the live tests that changed paths need."""
+    """Live test labels for the changed files."""
     return {
         next((label for prefix, label in PATHS if name.startswith(prefix)), NONE)
         for name in names
@@ -74,14 +72,14 @@ def needed(names: Iterable[str]) -> set[str]:
 
 
 def label_changes(current: set[str], names: Iterable[str]) -> tuple[set[str], set[str]]:
-    """Labels to add to a pull request and labels to remove from it."""
+    """Missing and outdated live test labels of a pull request."""
     tests = needed(names) | current & TESTS
     wanted = tests or {NONE}
     return wanted - current, (current & {NONE}) - wanted
 
 
 def passed_on_head(number: int, sha: str) -> bool:
-    """Whether a maintainer accepted the live test results after the last push."""
+    """Whether a maintainer added `live: passed` after the last push."""
     events = [event for page in pages(f"issues/{number}/timeline?per_page=100") for event in page]
     accepted = max(
         (
@@ -96,7 +94,7 @@ def passed_on_head(number: int, sha: str) -> bool:
         for event in events
     ):
         return False
-    # Authors choose commit dates, so the commit's first workflow run dates the push.
+    # Git lets authors set any commit date, so use the time of the commit's first workflow run.
     runs = [
         run["created_at"]
         for page in pages(f"actions/runs?head_sha={sha}&event=pull_request&per_page=100")
@@ -106,14 +104,14 @@ def passed_on_head(number: int, sha: str) -> bool:
 
 
 def issue_labels(body: str) -> set[str]:
-    """Live test labels for the packages that an issue names."""
+    """Live test labels for the packages listed in an issue."""
     names = [
         name if PurePosixPath(name).suffix else name.rstrip("/") + "/"
         for line in PACKAGES.findall(body)
         for name in re.findall(r"`([^`]+)`", line)
     ]
     tests = needed(names)
-    # A measurement task can need a fleet and change only tools.
+    # Benchmark tasks change only files in tools/ but still need a fleet.
     return tests or ({NONE} if names and NO_GPU_TIME.search(body) else set())
 
 
@@ -124,7 +122,7 @@ def add_labels(number: int, labels: set[str]) -> None:
 
 
 def label_issue(number: int) -> None:
-    """Label an issue that has no live test label."""
+    """Add live test labels to an issue that has none."""
     issue = api(f"issues/{number}")
     labels = issue_labels(issue["body"] or "")
     if labels and not any(label["name"].startswith("live: ") for label in issue["labels"]):
@@ -133,7 +131,7 @@ def label_issue(number: int) -> None:
 
 
 def main() -> int:
-    """Label one issue or every open pull request."""
+    """Update the labels of one issue or all open pull requests."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--issue", type=int, help="number of the issue to label")
     issue = parser.parse_args().issue

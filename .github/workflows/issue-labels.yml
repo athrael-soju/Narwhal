@@ -15,13 +15,13 @@ jobs:
         if: github.event.action == 'opened'
         with:
           persist-credentials: false
-      - name: Label a new issue with the live tests that its packages need
+      - name: Add live test labels to a new issue
         if: github.event.action == 'opened'
         env:
           GH_TOKEN: ${{ github.token }}
           ISSUE_NUMBER: ${{ github.event.issue.number }}
         run: python3 tools/maintenance/live_tests.py --issue "$ISSUE_NUMBER"
-      - name: Keep triage on an issue until it has a type label and a live test label
+      - name: Update the triage label
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}

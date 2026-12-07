@@ -46,14 +46,14 @@ def sections(page: check_docs.Page) -> dict[str, str]:
 
 
 def written(body: str) -> str:
-    """Text that the author added to the pull request template."""
+    """Description without the instructions from the template."""
     text = CONFIRMATION.sub("", COMMENT.sub("", body.replace("\r\n", "\n")))
     instructions = {line for line in TEMPLATE.read_text().splitlines() if line[:1] not in ("", "#")}
     return "\n".join(line for line in text.splitlines() if line.rstrip() not in instructions)
 
 
 def description(text: str) -> check_docs.Page:
-    """Page that holds the text of a description."""
+    """Pull request description as a documentation page."""
     return check_docs.Page(check_docs.ROOT / "description", "", text, 0)
 
 
@@ -95,20 +95,20 @@ def problems(title: str, body: str, files: Iterable[str]) -> Iterator[str]:
 
 
 def live_problems(body: str, tests: set[str], passed: bool) -> Iterator[str]:
-    """Messages for the live test results that a pull request still needs."""
+    """Messages for live test results that are missing or not yet accepted."""
     if not tests:
         return
     names = ", ".join(f"`{name}`" for name in sorted(tests))
     results = sections(description(written(body))).get("live test results", "")
     if not COMMIT.search(results):
         yield (
-            f"This change needs a live test for each of these labels: {names}. Add the results "
-            f'and the commit you tested to the "## Live test results" section. See {LIVE_TESTS}'
+            f"Run the live tests for {names}. Add the results and the tested commit to the "
+            f'"## Live test results" section. For instructions, see {LIVE_TESTS}'
         )
     elif not passed:
         yield (
-            f"A maintainer must read the live test results for {names} and add the "
-            f"`{live_tests.PASSED}` label. You do not need to do anything."
+            f"The live test results for {names} are waiting for a maintainer. This check passes "
+            f"when a maintainer adds the `{live_tests.PASSED}` label."
         )
 
 

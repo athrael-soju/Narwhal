@@ -651,7 +651,7 @@ def test_the_description_check_runs_only_the_code_of_main():
     assert check["run"] == 'python3 tools/maintenance/check_pull_request.py "$PR_NUMBER"'
 
 
-def test_the_live_labels_come_from_the_code_of_main_after_each_description_check():
+def test_the_live_label_workflow_runs_only_the_code_of_main():
     workflow = load("live-labels.yml")
     job = workflow["jobs"]["label"]
     checkout, label = job["steps"]

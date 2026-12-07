@@ -41,28 +41,39 @@ make docs-setup
 
 ## Live tests
 
-A live test runs a change on GPUs. Unit tests and `make local-e2e` do not use GPUs, so they cannot show that engines start, transfer KV and switch roles correctly. Each `live:` label names the smallest setup that can test a change. If the issue asks for a larger setup, use that one.
+A live test runs your change on GPUs. The `live:` labels on an issue or pull request name the tests it needs and the smallest setup for each one. If the issue describes a larger setup, use that setup.
 
-| Label | Changes | Smallest setup | What to show |
+| Label | Applies to | Smallest setup | Expected result |
 | --- | --- | --- | --- |
-| `live: none` | Documentation, tests, tools, `serving/` and `observability/` | No GPUs | `make check` passes |
+| `live: none` | Documentation, tests, tools, `serving/` and `observability/` | No GPU | `make check` passes |
 | `live: single-gpu` | `dev/` | One GPU | A local fleet starts and completes a request |
-| `live: fleet` | `deploy/`, `Dockerfile` and the other packages | Two engines on SSH hosts or Kubernetes, for each backend that changes. Use two hosts if the change affects KV transfer between hosts. | A new deployment passes its checks and completes split requests with correct output |
-| `live: role-switch` | `scheduling/` and `runtime/` | Three engines | Engines switch roles under load and no requests fail. For a recovery change, an engine stops under load, restarts and rejoins placement. |
-| `live: benchmark` | Default settings and performance | The fleet and load that the issue names | Results from before and after the change, on the same fleet |
+| `live: role-switch` | `scheduling/` and `runtime/` | Three engines | Engines switch roles under load without failed requests |
+| `live: fleet` | All other packages, `deploy/` and `Dockerfile` | Two engines on SSH hosts or Kubernetes | A new deployment passes its checks and completes split requests with correct output |
+| `live: benchmark` | Default settings and performance | The fleet and load named in the issue | Results from the same fleet before and after the change |
 
-A workflow checks which files a pull request changes and adds the matching labels. A maintainer adds `live: benchmark`.
+For `live: fleet`, test each backend that your change affects. If you changed KV transfer between hosts, use two hosts.
 
-If a pull request needs a live test, the `Check PR description` check passes only after these steps:
+For `live: role-switch`, check engine recovery if you changed it. Stop an engine under load, then check that it restarts and rejoins placement.
 
-1. The contributor adds the results and the tested commit to the **Live test results** section.
-2. After CI passes, a maintainer reads the results and adds the `live: passed` label.
+### Pull request labels
 
-The label applies to the commits that were in the pull request when the maintainer added it. After a new push, a maintainer must remove the label and add it again.
+A workflow adds the labels that match the changed files. A maintainer adds `live: benchmark`.
 
-Some changes do not need the test that their label names. For example, a new error message in `dev/` does not need a GPU. In that case, a maintainer adds the `live: waived` label.
+If your pull request needs a live test:
 
-When an issue is opened, a workflow reads its `Package:` or `Packages:` line and adds the matching `live:` labels. It adds `live: none` only if the "GPU fleet time" section starts with "None". A maintainer can correct the labels. Each issue has the `triage` label until it has a type label, such as `bug`, and a `live:` label.
+1. Run each test.
+2. Add the results and the tested commit to the **Live test results** section of the description.
+3. Mark the pull request ready for review.
+
+After CI passes, a maintainer reads the results and adds the `live: passed` label. The `Check PR description` check fails until then. A new push invalidates the label. To accept the new commits, a maintainer removes the label and adds it again.
+
+If a change does not need the tests that its labels name, a maintainer adds the `live: waived` label. For example, a new error message in `dev/` does not need a GPU.
+
+### Issue labels
+
+When an issue is opened, a workflow adds the labels that match its `Package:` or `Packages:` line. It adds `live: none` only if the "GPU fleet time" section starts with "None". Maintainers can correct the labels.
+
+An issue keeps the `triage` label until it has a `live:` label and a type label, such as `bug`.
 
 ## Docstrings and comments
 
