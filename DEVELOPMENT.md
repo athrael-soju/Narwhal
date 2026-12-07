@@ -231,6 +231,25 @@ Update the docs whenever a config field, route, journal field, metric, CLI flag 
 
 To contribute a Narwhal dev template for a new small CUDA GPU, follow the checks on this page and the [contributing guide](CONTRIBUTING.md). Submit the working template with qualification evidence. The evidence records the GPU, driver, model and runtime versions, the free-memory reserve and peak startup memory, both directed KV transfers and the routed completion. A contribution for a GPU from another vendor includes a measured template. It may also include discovery, memory accounting, engine launch and a compatible transfer runtime.
 
+## Update images and packages
+
+Dependabot and a weekly job open PRs for most updates. Make these by hand:
+
+| Update | Files to change |
+| --- | --- |
+| Engine or HAProxy image tag | `src/narwhal/deployment/spec/release_manifest.py` and `deploy/helm/narwhal/values.yaml` |
+| Monitoring image tag | `start/services.py` and `compose.yml` in `src/narwhal/observability/stack/` |
+| `pymdown-extensions` | Both versions in `constraints-dev.txt`. Then run `python tools/maintenance/hash_constraints.py`. |
+
+## Generated files
+
+Run `make generate` after you change one of these files, and commit the result:
+
+| File | What it updates |
+| --- | --- |
+| `src/narwhal/deployment/spec/fleet_resource/schema.py` | The chart's custom resource definition, templates and dashboard |
+| `tools/maintenance/reference_layouts.py` | The example fleets in `deploy/layouts` |
+
 ## Working files and deployment artifacts
 
 Keep evaluation builders, deployment-specific datasets, experiment configurations, generated results and paper working files outside the tracked source tree.
