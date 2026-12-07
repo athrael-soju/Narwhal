@@ -180,6 +180,7 @@ SETTING_VALUES: dict[str, str] = {
     "serving.retry_replenish": "0 to 1",
     "serving.max_request_bytes": "1 or greater",
     "serving.max_response_bytes": "1 or greater",
+    "serving.max_journal_bytes": "1048576 (1 MiB) or greater",
     "serving.request_timeout_s": "Greater than 0",
     "serving.prefill_timeout_s": "Greater than 0, at most `request_timeout_s`",
     "serving.graceful_timeout_s": "Whole seconds, 0 or greater",
@@ -840,8 +841,8 @@ PAGES: tuple[Page, ...] = (
             ),
             Section(
                 "Size limits and timeouts",
-                "settings:serving/max_request_bytes,max_response_bytes,request_timeout_s,"
-                "prefill_timeout_s,graceful_timeout_s",
+                "settings:serving/max_request_bytes,max_response_bytes,max_journal_bytes,"
+                "request_timeout_s,prefill_timeout_s,graceful_timeout_s",
                 after="`engine.first_token_timeout_s` in the fleet file must not exceed "
                 "`request_timeout_s`.",
             ),

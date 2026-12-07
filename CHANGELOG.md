@@ -4,6 +4,14 @@ All notable changes to Narwhal are documented in this file. Releases after 0.52.
 
 ## [Unreleased]
 
+### Added
+
+- Set `serving.max_journal_bytes` to limit the size of the request journal. The default is 256 MiB.
+
+### Fixed
+
+- The router rotates its request journal to `journal.jsonl.1`, so the journal cannot fill the router volume on Kubernetes.
+
 ## [0.55.0] - 2026-12-07
 
 ### Added

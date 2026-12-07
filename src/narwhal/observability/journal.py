@@ -18,6 +18,16 @@ from ..provenance import stamp_line
 log = logging.getLogger(__name__)
 
 
+def rotated_path(path: Path) -> Path:
+    """Path of the journal file that rotation moved aside."""
+    return path.with_name(path.name + ".1")
+
+
+def journal_files(path: Path) -> list[Path]:
+    """Existing files of a journal, oldest first."""
+    return [file for file in (rotated_path(path), path) if file.exists()]
+
+
 @dataclass
 class RunJournal:
     """Journal file with the journal schema and the run ID on each row.
@@ -30,6 +40,10 @@ class RunJournal:
     started: float = field(default_factory=time.time)
     run: str = ""
     extra: dict[str, Any] | None = None
+    max_bytes: int | None = None
+    _size: int = 0
+    failed_rows: int = 0
+    _reopen: bool = False
     _rows: queue.SimpleQueue[str | threading.Event | None] = field(
         default_factory=queue.SimpleQueue
     )
@@ -42,8 +56,7 @@ class RunJournal:
         """Open the journal for appending and write the metadata row, closing it first if open."""
         self.close()
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        self._fh = self.path.open("a", buffering=1)
-        self._fh.write(stamp_line(self.extra, contract=JOURNAL))
+        self._start_file()
         self._writer = threading.Thread(target=self._drain, name="journal-writer", daemon=True)
         self._writer.start()
 
@@ -71,6 +84,27 @@ class RunJournal:
             self._fh.close()
             self._fh = None
 
+    def _start_file(self) -> None:
+        self._fh = self.path.open("a", buffering=1)
+        self._reopen = False
+        self._size = self.path.stat().st_size
+        self._put(stamp_line(self.extra, contract=JOURNAL))
+
+    def _put(self, line: str) -> None:
+        self._fh.write(line)
+        self._size += len(line.encode())
+
+    def _rotate_for(self, line: str) -> None:
+        # After a failed reopen the file is already moved aside, so the next row only reopens.
+        if not self._reopen:
+            # Each of the two files holds at most half the limit, so both fit the limit together.
+            if self.max_bytes is None or self._size + len(line.encode()) <= self.max_bytes // 2:
+                return
+            self._fh.close()
+            self.path.replace(rotated_path(self.path))
+            self._reopen = True
+        self._start_file()
+
     def _drain(self) -> None:
         failed = False
         while (item := self._rows.get()) is not None:
@@ -78,8 +112,11 @@ class RunJournal:
                 item.set()
                 continue
             try:
-                self._fh.write(item)
+                self._rotate_for(item)
+                self._put(item)
+                failed = False
             except OSError as error:
+                self.failed_rows += 1
                 if not failed:
                     log.warning("journal write to %s failed: %s", self.path, error)
                 failed = True
