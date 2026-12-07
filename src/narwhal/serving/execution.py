@@ -32,10 +32,12 @@ from .dispatch import placement_hold
 from .handoff import handoff_bound
 from .lifecycle import RequestLifecycle
 from .outcomes import (
+    CLIENT_ERROR_TYPES,
     NoEngine,
     RequestExpired,
     ResponseLimitExceeded,
     RouterHeld,
+    client_rejection,
     error_response,
     failure_reason,
 )
@@ -454,6 +456,11 @@ def _failure(state: RequestLifecycle, exc: Exception) -> JSONResponse:
     reason = failure_reason(exc, deadline_passed=state.router._clock() >= state.deadline)
     if reason == "deadline" and not state.output_started:
         return deadline_response(state)
+    dialect = state.router.engines.dialect
+    router_fields = {name.rpartition(".")[2] for name in dialect.reserved_fields}
+    rejection = client_rejection(exc, router_fields | set(dialect.token_id_fields()))
+    if isinstance(exc, EngineError) and rejection is not None:
+        return _client_failure(state, exc, rejection, reason)
     status = _status_of(exc)
     expired = isinstance(exc, RequestExpired | QueueExpired | HandoffExpired)
     detail = f"{type(exc).__name__}: {exc}".rstrip(": ")
@@ -492,6 +499,24 @@ def _failure(state: RequestLifecycle, exc: Exception) -> JSONResponse:
         error_code=error_code,
     )
     state.outcome["public_error"] = public_detail
+    return response
+
+
+def _client_failure(
+    state: RequestLifecycle, exc: EngineError, rejection: str, reason: str
+) -> JSONResponse:
+    """Error response that returns an engine's rejection of the client's request."""
+    error_type = CLIENT_ERROR_TYPES[exc.status]
+    response = error_response(exc.status, error_type, rejection)
+    state.finish(
+        "failed",
+        error=f"{type(exc).__name__}: {exc}",
+        status=exc.status,
+        reason=reason,
+        error_type=error_type,
+        error_code=error_type,
+    )
+    state.outcome["public_error"] = rejection
     return response
 
 

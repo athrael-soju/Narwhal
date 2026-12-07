@@ -159,10 +159,12 @@ COMPLETIONS = Page(
         (
             "Errors",
             'An error response has the body `{"error": {"message": ..., "type": ...}}`. A 503 '
-            "response for an unready router adds `code` and `reason`, and a 400 response adds "
-            "`param`. Responses marked with `Retry-After` carry `Retry-After: 1`, except a queue "
-            "refusal of predictive admission, which carries the seconds until the priced queue "
-            "fits the TTFT budget.\n\n"
+            "response for an unready router adds `code` and `reason`, and a 400 response to a "
+            "failed body check adds `param`. When an engine rejects the client's request, "
+            "`message` gives the engine's reason without engine addresses, and the router neither "
+            "retries the request nor counts it against the engine. Responses marked with "
+            "`Retry-After` carry `Retry-After: 1`, except a queue refusal of predictive "
+            "admission, which carries the seconds until the priced queue fits the TTFT budget.\n\n"
             + table(
                 ("Outcome", "Status", "Error type", "Retry-After"),
                 ("A body check failed", "400", "`invalid_request_error`", ""),
@@ -225,13 +227,21 @@ COMPLETIONS = Page(
                     "",
                 ),
                 (
+                    "An engine rejected the prefill or decode request with HTTP 400, 413 or 422, "
+                    "and the reason names no field that the router sets",
+                    "400, 413 or 422",
+                    "`invalid_request_error`, or `request_too_large` for 413",
+                    "",
+                ),
+                (
                     "An engine timed out, or returned HTTP 408 or 504",
                     "504",
                     "`admission`, `prefill` or `decode`",
                     "",
                 ),
                 (
-                    "Any other engine failure or invalid engine response",
+                    "Any other engine failure, including HTTP 401 and 403, or an invalid engine "
+                    "response",
                     "502",
                     "`admission`, `prefill` or `decode`",
                     "",

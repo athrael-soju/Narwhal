@@ -222,16 +222,16 @@ async def test_a_retry_with_no_engine_left_answers_backend_unavailable(
 
 
 @pytest.mark.parametrize(
-    ("serving", "reply", "why"),
+    ("serving", "reply", "status", "why"),
     [
-        ({"retry_budget": 0}, (503, "busy"), "shared_budget"),
-        ({}, (400, "bad prompt"), "non_transient"),
-        ({"max_attempts": 1}, (503, "busy"), "attempt_limit"),
+        ({"retry_budget": 0}, (503, "busy"), 502, "shared_budget"),
+        ({}, (400, "bad prompt"), 400, "non_transient"),
+        ({"max_attempts": 1}, (503, "busy"), 502, "attempt_limit"),
     ],
     ids=["no-credit", "client-error", "one-attempt"],
 )
 async def test_a_failure_that_may_not_retry_records_why(
-    build, connect, engines, journal, make_config, serving, reply, why
+    build, connect, engines, journal, make_config, serving, reply, status, why
 ):
     cfg = make_config(
         engines=[("p0", Role.PREFILL), ("p1", Role.PREFILL), ("d0", Role.DECODE)],
@@ -242,10 +242,77 @@ async def test_a_failure_that_may_not_retry_records_why(
 
     response = await client.post("/v1/completions", json=PROMPT)
 
-    assert response.status_code == 502
+    assert response.status_code == status
     [failure] = journal()[0]["attempt_failures"]
     assert failure["retry_reason"] == why
     assert not engines.legs("p1")
+
+
+@pytest.mark.parametrize(
+    ("host", "reply", "status", "error_type", "reason"),
+    [
+        ("p0", (400, {"error": {"message": "prompt is too long for http://p0:8000"}}), 400,
+         "invalid_request_error", "prompt is too long for"),
+        ("d0", (400, {"message": "temperature must be at least 0"}), 400,
+         "invalid_request_error", "temperature must be at least 0"),
+        ("p0", (413, "payload too large"), 413, "request_too_large", "payload too large"),
+        ("p0", (422, {"detail": [{"msg": "top_p must be at most 1"}]}), 422,
+         "invalid_request_error", "top_p must be at most 1"),
+    ],
+    ids=["prefill-400", "decode-400", "prefill-413", "prefill-422"],
+)  # fmt: skip
+async def test_an_engine_rejection_of_the_client_request_reaches_the_client(
+    build, connect, engines, journal, router_two_prefills, host, reply, status, error_type, reason
+):
+    client = await connect(build(router_two_prefills))
+    engines.queue(host, reply)
+
+    response = await client.post("/v1/completions", json=PROMPT)
+
+    assert response.status_code == status
+    error = response.json()["error"]
+    assert error["type"] == error_type
+    assert reason in error["message"]
+    assert "p0" not in response.text
+    assert "8000" not in response.text
+    [row] = journal()
+    assert (row["status"], row["attempts"]) == (status, 1)
+    assert [failure["retry_reason"] for failure in row["attempt_failures"]] == ["non_transient"]
+
+
+async def test_an_engine_that_rejects_a_client_request_keeps_serving(
+    build, connect, engines, journal, make_config
+):
+    client = await connect(build(make_config(serving=_serving())))
+    engines.queue("p0", (400, "bad prompt"))
+
+    rejected = await client.post("/v1/completions", json=PROMPT)
+    served = await client.post("/v1/completions", json=PROMPT)
+
+    assert (rejected.status_code, served.status_code) == (400, 200)
+    assert journal()[1]["prefill_iid"] == "p0"
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        (401, "unauthorized"),
+        (403, "forbidden"),
+        (400, {"error": {"message": "unknown field kv_transfer_params"}}),
+        (400, {"error": {"message": "return_token_ids is not supported"}}),
+    ],
+    ids=["401", "403", "reserved-field", "token-id-field"],
+)
+async def test_an_engine_rejection_the_router_caused_answers_502(
+    build, connect, make_config, engines, reply
+):
+    client = await connect(build(make_config(serving=_serving(max_attempts=1))))
+    engines.queue("p0", reply)
+
+    response = await client.post("/v1/completions", json=PROMPT)
+
+    assert response.status_code == 502
+    assert response.json()["error"]["message"] == "Upstream request failed"
 
 
 async def test_a_decode_fault_retries_without_the_failed_engines(

@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+import json
+import re
+from collections.abc import Iterable
 from typing import Any
+from urllib.parse import urlsplit
 
 import httpx
 from fastapi.responses import JSONResponse
@@ -65,6 +69,7 @@ ERROR_RESPONSES = frozenset(
     {
         (400, "invalid_request_error"),
         (404, "invalid_request_error"),
+        (422, "invalid_request_error"),
         (413, "request_too_large"),
         (429, "server_overloaded_error"),
         (503, "standby"),
@@ -78,6 +83,52 @@ ERROR_RESPONSES = frozenset(
         *((status, phase) for status in (502, 504) for phase in FAULT_PHASES),
     }
 )
+
+
+CLIENT_ERROR_TYPES = {
+    400: "invalid_request_error",
+    413: "request_too_large",
+    422: "invalid_request_error",
+}
+_ADDRESS = re.compile(
+    r"\b[a-z][a-z0-9+.-]*://\S+|\[[0-9a-f:]+\](?::\d+)?|\b\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?\b",
+    re.IGNORECASE,
+)
+
+
+def _engine_message(detail: str) -> str:
+    try:
+        payload = json.loads(detail)
+    except ValueError:
+        return detail
+    if not isinstance(payload, dict):
+        return detail
+    error = payload.get("error")
+    message = error.get("message") if isinstance(error, dict) else error
+    message = message or payload.get("message") or payload.get("detail")
+    if isinstance(message, list):
+        message = "; ".join(
+            str(item.get("msg", item)) if isinstance(item, dict) else str(item) for item in message
+        )
+    return str(message or "")
+
+
+def client_rejection(exc: BaseException, router_fields: Iterable[str]) -> str | None:
+    """Reason an engine gives for rejecting the client's request, or None for any other failure."""
+    if not (
+        isinstance(exc, EngineError)
+        and exc.leg in ("prefill", "decode")
+        and exc.status in CLIENT_ERROR_TYPES
+        and exc.__cause__ is None
+    ):
+        return None
+    if any(re.search(rf"\b{re.escape(name)}\b", exc.detail) for name in router_fields):
+        return None
+    reason = _ADDRESS.sub("<engine>", _engine_message(exc.detail))
+    host = urlsplit(exc.url).hostname
+    if host:
+        reason = re.sub(rf"\b{re.escape(host)}\b", "<engine>", reason)
+    return reason.strip()[:500] or "The engine rejected the request"
 
 
 def error_response(
