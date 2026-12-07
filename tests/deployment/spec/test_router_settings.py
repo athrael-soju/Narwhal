@@ -136,7 +136,8 @@ def test_schema_describes_each_setting_of_a_section_by_its_camel_case_field():
 
 
 def test_schema_journal_minimum_is_the_smallest_limit_the_router_accepts():
-    minimum = router_settings.schema("serving", "Serving")["properties"]["maxJournalBytes"]["minimum"]
+    schema = router_settings.schema("serving", "Serving")
+    minimum = schema["properties"]["maxJournalBytes"]["minimum"]
 
     ServingPolicy(max_journal_bytes=minimum).validate()
     with pytest.raises(ValueError, match="max_journal_bytes"):
