@@ -597,3 +597,97 @@ async def test_a_stream_past_its_deadline_after_output_ends_with_an_expired_even
     assert (last["error"]["type"], last["error"]["code"]) == ("decode", "expired")
     [row] = journal()
     assert "original request deadline expired" in row["error"]
+
+
+@pytest.mark.parametrize(
+    "address",
+    [
+        "fd00::7",
+        "[::ffff:10.1.2.3]:80",
+        "::ffff:10.1.2.3",
+        "2001:db8:0:0:0:0:0:1",
+        "decode-1.vllm.ns.svc.cluster.local:8000",
+        "localhost:8001",
+        "p0:8000",
+        "10.1.2.3:8000",
+    ],
+    ids=[
+        "bare-ipv6",
+        "bracketed-ipv4-mapped",
+        "bare-ipv4-mapped",
+        "full-ipv6",
+        "dns-name-with-port",
+        "localhost-with-port",
+        "engine-host-with-port",
+        "ipv4-with-port",
+    ],
+)
+async def test_an_engine_address_in_a_rejection_is_scrubbed(
+    build, connect, engines, router_two_prefills, address
+):
+    client = await connect(build(router_two_prefills))
+    engines.queue("p0", (400, {"error": {"message": f"cannot fetch from {address} today"}}))
+
+    response = await client.post("/v1/completions", json=PROMPT)
+
+    assert response.status_code == 400
+    assert response.json()["error"]["message"] == "cannot fetch from <engine> today"
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "requires version 1.2.3 or later",
+        "ratio 3:1 is unsupported",
+        "starts at 12:30:45",
+        "std::vector overflow",
+        "stop words must be distinct",
+    ],
+    ids=["version-number", "ratio", "clock-time", "scope-operator", "plain-words"],
+)
+async def test_text_that_is_no_address_survives_the_scrub(
+    build, connect, engines, router_two_prefills, message
+):
+    client = await connect(build(router_two_prefills))
+    engines.queue("p0", (400, {"error": {"message": message}}))
+
+    response = await client.post("/v1/completions", json=PROMPT)
+
+    assert response.status_code == 400
+    assert response.json()["error"]["message"] == message
+
+
+@pytest.mark.parametrize(
+    ("engine_status", "reply", "status"),
+    [
+        (
+            422,
+            {"detail": [{"loc": ["body", "temperature"], "msg": "Input should be a number",
+                         "input": "explain kv_transfer_params"}]},
+            422,
+        ),
+        (
+            400,
+            {"error": {"message": "temperature: input_value='explain kv_transfer_params' "
+                                  "is not a number", "param": "temperature"}},
+            400,
+        ),
+        (
+            422,
+            {"detail": [{"loc": ["body", "kv_transfer_params"], "msg": "Extra inputs are not "
+                         "permitted", "input": {}}]},
+            502,
+        ),
+        (400, {"error": {"message": "bad value", "param": "kv_transfer_params"}}, 502),
+    ],
+    ids=["echoed-input", "echoed-input-value", "router-field-loc", "router-field-param"],
+)  # fmt: skip
+async def test_a_router_field_is_detected_from_the_error_location(
+    build, connect, engines, make_config, engine_status, reply, status
+):
+    client = await connect(build(make_config(serving=_serving(max_attempts=1))))
+    engines.queue("p0", (engine_status, reply))
+
+    response = await client.post("/v1/completions", json=PROMPT)
+
+    assert response.status_code == status

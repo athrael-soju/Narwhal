@@ -91,9 +91,20 @@ CLIENT_ERROR_TYPES = {
     422: "invalid_request_error",
 }
 _ADDRESS = re.compile(
-    r"\b[a-z][a-z0-9+.-]*://\S+|\[[0-9a-f:]+\](?::\d+)?|\b\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?\b",
+    r"\b[a-z][a-z0-9+.-]*://\S+"
+    r"|\[[0-9a-f:.]+\](?::\d+)?"
+    r"|(?<![\w:.])(?=[0-9a-f:.]*[0-9a-f])(?:"
+    r"(?:[0-9a-f]{1,4}:){7}[0-9a-f]{1,4}"
+    r"|(?:[0-9a-f]{1,4}(?::[0-9a-f]{1,4})*)?::(?:[0-9a-f]{1,4}(?::[0-9a-f]{1,4})*)?"
+    r"(?::\d{1,3}(?:\.\d{1,3}){3})?"
+    r")(?![\w:.])"
+    r"|\b\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?\b"
+    r"|\b[a-z][a-z0-9-]*(?:\.[a-z0-9-]+)+:\d{1,5}\b"
+    r"|\blocalhost(?::\d{1,5})?\b",
     re.IGNORECASE,
 )
+_ECHOED_KEYS = frozenset({"input", "input_value", "ctx", "url"})
+_ECHOED_VALUE = re.compile(r"input_value=(?:'[^']*'|\"[^\"]*\"|\S+)")
 
 
 def _engine_message(detail: str) -> str:
@@ -113,6 +124,28 @@ def _engine_message(detail: str) -> str:
     return str(message or "")
 
 
+def _error_location(detail: str) -> str:
+    try:
+        payload = json.loads(detail)
+    except ValueError:
+        return _ECHOED_VALUE.sub("", detail)
+    parts: list[str] = []
+
+    def walk(value: Any) -> None:
+        if isinstance(value, dict):
+            for key, item in value.items():
+                if key not in _ECHOED_KEYS:
+                    walk(item)
+        elif isinstance(value, list):
+            for item in value:
+                walk(item)
+        elif value is not None:
+            parts.append(_ECHOED_VALUE.sub("", str(value)))
+
+    walk(payload)
+    return "\n".join(parts)
+
+
 def client_rejection(exc: BaseException, router_fields: Iterable[str]) -> str | None:
     """Reason an engine gives for rejecting the client's request, or None for any other failure."""
     if not (
@@ -122,12 +155,14 @@ def client_rejection(exc: BaseException, router_fields: Iterable[str]) -> str | 
         and exc.__cause__ is None
     ):
         return None
-    if any(re.search(rf"\b{re.escape(name)}\b", exc.detail) for name in router_fields):
+    location = _error_location(exc.detail)
+    if any(re.search(rf"\b{re.escape(name)}\b", location) for name in router_fields):
         return None
     reason = _ADDRESS.sub("<engine>", _engine_message(exc.detail))
     host = urlsplit(exc.url).hostname
     if host:
-        reason = re.sub(rf"\b{re.escape(host)}\b", "<engine>", reason)
+        engine = rf"(?<![\w.-]){re.escape(host)}(?::\d{{1,5}})?(?![\w.-])"
+        reason = re.sub(engine, "<engine>", reason)
     return reason.strip()[:500] or "The engine rejected the request"
 
 
