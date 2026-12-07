@@ -433,7 +433,7 @@ FACTS = (
         LIVE,
         HOST,
         "Role file missing on a host",
-        "The path of each role file that the host received",
+        "Paths of the role files copied to this host",
         _reruns("roles"),
     ),
     Fact(
@@ -466,7 +466,7 @@ FACTS = (
         "profile_method",
         INPUT,
         WORKSTATION,
-        "Profiling method of a new release",
+        "Profiling method version",
         "The method version of `narwhal-profile`",
         _reruns("profile", "fleet-limits", *_SERVING),
     ),
@@ -474,8 +474,8 @@ FACTS = (
         "calibration_method",
         INPUT,
         WORKSTATION,
-        "Calibration method of a new release",
-        "The method version of the first-token calibration",
+        "First-token calibration method version",
+        "The method version of first-token calibration",
         _reruns("calibrate", "fleet-limits", *_SERVING),
     ),
     Fact(
@@ -483,9 +483,10 @@ FACTS = (
         INPUT,
         WORKSTATION,
         "Container mounts of the installed Narwhal version",
-        "The digest of the `-v`, `--volume`, `--tmpfs` and `--mount` options that the installed "
-        "Narwhal version gives the router, witness and sidecar containers, with placeholder host "
-        "paths, and of the events directory prefix; `spec.release` does not change it",
+        "Narwhal hashes the container mount options (`-v`, `--volume`, `--tmpfs` and `--mount`) "
+        "for the router, witness and sidecar, together with the events directory prefix. It "
+        "substitutes placeholders for host paths. The installed Narwhal version determines "
+        "these values. Changing `spec.release` alone does not change this fact",
         _reruns("witness-start", "sidecar-start", "router-start"),
     ),
     Fact(

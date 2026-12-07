@@ -60,7 +60,7 @@ These options set the sweep points. Each takes a comma-separated list:
 | `--decode-input-lens` | The input token counts of the decode sweep |
 | `--decode-concurrency` | The counts of simultaneous decode streams |
 
-`--decode-repeats` sets how many times the sweep measures each decode point, 3 by default. The `profile` stage of `narwhal deploy` passes `spec.profiling.decodeRepeats`, or 1 on SGLang when the field is unset. SGLang decode intervals vary little between passes, and its decode fits stayed within 0.004 of the three-repeat fit with one repeat. On vLLM and TensorRT-LLM, fewer than three repeats pushed fits past `profiles.max_decode_fit_mape`.
+`--decode-repeats` sets the number of measurements per decode point. The profiler default is 3. During deployment, `spec.profiling.decodeRepeats` overrides the default. When the field is unset, the deployment uses one measurement on SGLang and three on the other backends. In the SGLang comparison, the one-repeat and three-repeat fits differed by at most 0.004. On vLLM and TensorRT-LLM, fewer than three repeats exceeded `profiles.max_decode_fit_mape`.
 
 After the command drops the points above an engine's live context limit, the sweep needs at least three prefill lengths and two decode input lengths. For a model with a short context, pass shorter lengths:
 
@@ -135,7 +135,7 @@ The command reads the attestation and the KV capacity of the new engine and refu
 
 Merge the copy into the full store as above.
 
-A copied profile carries the speed of the source engine, so the `profile` stage of a deployment measures every engine. In live profiles of eight engines with the same hardware, image and launch settings on each engine backend, the predicted decode interval differed between engines by up to 15% at one running request and 5% at the largest cohort, and the predicted first-token time of a 512-token prompt by up to 23%. At one running request, that is three times the default decode fit limit of 0.05.
+A copied profile predicts performance from the source engine's measurements. Deployment profiles each engine individually. In eight-engine tests with matching hardware, images and launch settings, predicted decode intervals varied by up to 15% at one active request and 5% at the largest tested cohort. Predicted first-token times for a 512-token prompt varied by up to 23%.
 
 ## Check the profiles
 
