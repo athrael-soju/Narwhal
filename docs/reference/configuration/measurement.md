@@ -17,7 +17,7 @@ The profiling sweep. The sweep drops the lengths that do not fit an engine's liv
 | `profiling.decodeInputLens` | `[512, 4096, 8192]` | List of 1 to 64; each 1 to 10000000 | The input lengths of the decode sweep. |
 | `profiling.decodeConcurrency` | | List of 1 to 64; each 1 to 10000000 | The concurrency levels of the decode sweep; narwhal-profile's own by default. |
 | `profiling.warmupRequests` | `2` | 0 to 100000 | Requests sent before measuring. |
-| `profiling.decodeRepeats` | | 1 to 100 | Number of measurements per decode sweep point. If unset, deployment uses 1 for SGLang and 3 for the other supported backends. |
+| `profiling.decodeRepeats` | | 1 to 100 | Number of measurements per decode sweep point. The default depends on the engine backend. |
 
 The lengths and concurrency levels are the points at which the `profile` stage measures each engine, so they set the range of load that the saved profile is fitted on.
 
