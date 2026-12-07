@@ -6,9 +6,7 @@ For milestone work, target the branch in [Milestone delivery](https://github.com
 
 ## Checks
 
-- [ ] Run CI
-
-Tick **Run CI** to start the remote CI. It runs again on each push while the box stays ticked.
+- [ ] I have read and followed the [contributing guide](https://github.com/athrael-soju/Narwhal/blob/main/CONTRIBUTING.md) and the [documentation style guide](https://github.com/athrael-soju/Narwhal/blob/main/docs/contribute/style-guide.md).
 
 List the checks you ran, their results, live fleet checks, and pending checks.
 

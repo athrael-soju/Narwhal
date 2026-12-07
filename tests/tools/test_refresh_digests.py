@@ -48,7 +48,6 @@ def test_a_moved_tag_updates_every_copy_of_its_digest(repository):
     assert STAY in (repository / "compose.yml").read_text()
     assert OLD in (repository / "tests/golden.json").read_text()
     assert outcome.digest_only == {"docker.io/library/haproxy"}
-    assert "- [x] Run CI" in refresh_digests.summary(outcome)
 
 
 def test_a_digest_only_copy_moves_with_its_tag_pin(repository):
