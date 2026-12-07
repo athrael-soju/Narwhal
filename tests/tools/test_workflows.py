@@ -602,7 +602,7 @@ def test_dependabot_updates_actions_and_python_pins_with_allowed_titles():
     assert updates["pip"]["ignore"] == [{"dependency-name": "pymdown-extensions"}]
 
 
-def test_ci_runs_every_job_on_each_pull_request_that_is_not_a_draft():
+def test_ci_runs_every_job_on_each_pull_request_to_main_that_is_not_a_draft():
     workflow = load("ci.yml")
     jobs = dict(workflow["jobs"])
     ready = "github.event_name != 'pull_request' || !github.event.pull_request.draft"
@@ -610,7 +610,8 @@ def test_ci_runs_every_job_on_each_pull_request_that_is_not_a_draft():
     gates = jobs.pop("gates")
 
     assert triggers(workflow)["pull_request"] == {
-        "types": ["opened", "synchronize", "reopened", "ready_for_review"]
+        "branches": ["main"],
+        "types": ["opened", "synchronize", "reopened", "ready_for_review"],
     }
     assert {job["if"] for job in jobs.values()} == {ready}
     assert gates["if"] == f"always() && ({ready})"

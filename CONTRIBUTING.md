@@ -88,7 +88,7 @@ make test TEST_ARGS='-k failover -v'
 
 `make unit` and `make check` always run the full unit suite and ignore `TEST_ARGS`, including one set in the environment.
 
-The remote CI runs on each push to a pull request that is not a draft, and when a draft becomes ready for review. On a first contribution, it waits for a maintainer's approval. You can also start it from GitHub Actions or with `gh workflow run ci.yml --ref <branch>`.
+The remote CI runs on each push to a pull request that targets `main` and is not a draft, and when such a draft becomes ready for review. On a first contribution, it waits for a maintainer's approval. For a task PR, run `make check` locally. To run the remote CI on any branch, start it from GitHub Actions or with `gh workflow run ci.yml --ref <branch>`.
 
 On the GitHub-hosted runners, the suite covers:
 
@@ -182,7 +182,7 @@ The check writes `report.json`, the per-request rows and the HAProxy log to the 
 
 | Tier | Runs | Command | Passes when |
 | --- | --- | --- | --- |
-| Unit and contracts | On each pull request that is not a draft | `make check` | Every check and test passes and coverage meets the required minimum |
+| Unit and contracts | On each pull request to `main` that is not a draft | `make check` | Every check and test passes and coverage meets the required minimum |
 | Local end to end | On pull requests that can affect a local fleet | `make local-e2e` | The local fleet deploys, answers a request and stops |
 | Kubernetes end to end | Nightly on `main`, on pull requests that change the workflow or `tools/maintenance/chart_e2e.py`, and before a milestone pull request merges | `make chart-e2e` | All [chart checks on kind](deploy/helm/narwhal/README.md#checking-the-chart) pass |
 | Router performance | Before a milestone PR merges | `.venv/bin/python -m tools.measurement.router_benchmark.cli compare` with `--min-ratio` | The branch's median relayed frames per router CPU-second, divided by the corresponding median on `main`, meets or exceeds the threshold for this host and these options. |
@@ -714,7 +714,7 @@ For each newly scoped milestone:
 5. Open the task PR against the integration branch.
 6. Update dependent work from the integration branch before review.
 7. Check off each task after its PR merges and its criteria pass.
-8. Open the milestone PR from the integration branch to `main`.
+8. Open the milestone PR from the integration branch to `main` as a draft, and mark it ready for review after you check off every task.
 9. Merge the milestone PR after you check off every task and the milestone criteria pass.
 10. Close the issue and the milestone.
 
