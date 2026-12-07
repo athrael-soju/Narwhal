@@ -90,7 +90,7 @@ CLIENT_ERROR_TYPES = {
     413: "request_too_large",
     422: "invalid_request_error",
 }
-# The _ADDRESS search takes quadratic time on a long word.
+# The search time for _ADDRESS grows with the square of the word length.
 _MAX_SEARCHED = 1000
 _ADDRESS = re.compile(
     r"\b[a-z][a-z0-9+.-]*://\S+"

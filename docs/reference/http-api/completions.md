@@ -55,7 +55,11 @@ Every response carries `x-request-id`, the request ID the router assigns, except
 
 ## Errors
 
-An error response has the body `{"error": {"message": ..., "type": ...}}`. A 503 response for an unready router adds `code` and `reason`, and a 400 response to a failed body check adds `param`. When an engine rejects a client's request, the router returns the engine's error message in `message` and replaces engine addresses with `<engine>`. Responses marked with `Retry-After` carry `Retry-After: 1`, except a queue refusal of predictive admission, which carries the seconds until the priced queue fits the TTFT budget.
+An error response has the body `{"error": {"message": ..., "type": ...}}`. If a body check fails, the 400 response adds `param`. If the router is not ready, the 503 response adds `code` and `reason`.
+
+If an engine rejects a client's request, `message` contains up to 500 characters of the engine's error message. The router replaces engine addresses with `<engine>`.
+
+Responses marked with `Retry-After` carry `Retry-After: 1`. A queue refusal of predictive admission instead carries the number of seconds until the priced queue fits the TTFT budget.
 
 | Outcome | Status | Error type | Retry-After |
 | --- | --- | --- | --- |
