@@ -59,7 +59,7 @@ An error response has the body `{"error": {"message": ..., "type": ...}}`. If a 
 
 If an engine rejects a client's request, `message` contains up to 500 characters of the engine's error message. The router replaces engine addresses with `<engine>`.
 
-Responses marked with `Retry-After` carry `Retry-After: 1`. A queue refusal of predictive admission instead carries the number of seconds until the priced queue fits the TTFT budget.
+The `Retry-After` header gives the number of seconds to wait before a retry. For a `queue` refusal of [predictive admission](../../concepts/admission.md#predictive-admission), the router estimates this time from the work ahead of the request. In any other response that has this header, the value is 1.
 
 | Outcome | Status | Error type | Retry-After |
 | --- | --- | --- | --- |
