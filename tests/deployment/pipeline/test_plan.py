@@ -40,19 +40,16 @@ def test_plan_after_a_run_holds_every_stage_and_writes_nothing(make_runner, flee
     assert (run_dir / run_record.RECORD).read_bytes() == before
 
 
-def test_plan_names_the_product_a_later_stage_waits_for(make_runner, inputs):
+def test_plan_holds_a_later_stage_unless_the_product_it_waits_for_changes(make_runner, inputs):
     runner = make_runner()
     runner.run(inputs)
 
     result = runner.plan({**inputs, "config": Input.value({"model": "n"}, "fleet.yaml")})
 
-    assert ran(result) == {
-        "fetch": ("config changed",),
-        "start[h1]": ("runs after fetch if plan changes",),
-        "start[h2]": ("runs after fetch if plan changes",),
-        "check[h1]": ("runs after start[h1] if process[h1] changes",),
-        "check[h2]": ("runs after start[h2] if process[h2] changes",),
-        "report": ("runs after start[h1] if process[h1] changes",),
+    assert ran(result) == {"fetch": ("config changed",)}
+    assert {d.key: d.unobserved for d in result.decisions if d.unobserved} == {
+        "start[h1]": ("plan",),
+        "start[h2]": ("plan",),
     }
 
 

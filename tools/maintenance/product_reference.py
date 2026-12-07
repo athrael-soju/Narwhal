@@ -147,6 +147,9 @@ def _reruns(graph: StageGraph, fact: Fact) -> str:
     for rerun in fact.reruns:
         suffix = f" {rerun.note}" if rerun.note else ""
         suffix += " and every stage after it" if rerun.onward else ""
+        suffix += (
+            f" except {_and([_code(name) for name in rerun.besides])}" if rerun.besides else ""
+        )
         qualifier = _qualifier(graph, fact, rerun)
         key = (qualifier, rerun.stage if suffix else "")
         groups.setdefault(key, []).append(_code(rerun.stage) + suffix)
@@ -279,8 +282,10 @@ def backend_tables(found: Sequence[EngineBackend]) -> list[str]:
             backend.label,
             _code(backend.default_connector),
             str(backend.context_shortfall),
+            str(backend.decode_repeats) if backend.decode_repeats is not None else "",
             _code(backend.tested_image) if backend.tested_image else "",
             "<br>".join(_code(f"{name}={value}") for name, value in backend.launch_defaults),
+            _yes(bool(backend.api_key_reason)),
         ]
         for backend in found
     ]
@@ -302,11 +307,13 @@ def backend_tables(found: Sequence[EngineBackend]) -> list[str]:
                 "Engine",
                 "Default connector",
                 "Context shortfall",
+                "Decode repeats",
                 "Tested image",
                 "Launch defaults",
+                "Needs an engine key",
             ],
             release,
-            {3},
+            {3, 4, 7},
         ),
         text.BACKEND_RELEASE,
     ]

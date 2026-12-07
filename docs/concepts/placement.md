@@ -19,9 +19,11 @@ prefill price = resident prefill seconds + prefill seconds of the request + prob
 
 The profile of the engine predicts the prefill time in seconds from the prompt length. When the engine caches a prefix of the prompt, the profile predicts the shorter time of a prefill that reuses the prefix. See [Prefix residency](prefix-residency.md) and [Profiles and cost models](profiles.md).
 
+An engine prefills resident prompts in shared batches. To estimate their total prefill time, subtract each prompt's constant from its predicted time, sum the results and add back the largest constant once. Use `cached_ttft_c` for a warm prefill and `ttft_c` otherwise. Add the full predicted time for the incoming request. The decode-slot projection, role control and [prefill on decode engines](#prefill-on-decode-engines) use the same estimate.
+
 A price meets the budget when it is at most `slo.ttft_s`. Among the engines that meet the budget, the scheduler picks the one with the fewest resident decode tokens, then the lowest price.
 
-For example, take a prefill engine whose resident prompts need 0.4 s and a request whose prompt the profile prices at 0.3 s. The engine is not on probation, so the price is 0.4 + 0.3 = 0.7 s. With `slo.ttft_s` at 2 s, the price meets the budget.
+Suppose two resident prompts have predicted prefill times of 0.25 s and 0.20 s, each with a 0.05 s constant. Together they account for (0.25 - 0.05) + (0.20 - 0.05) + 0.05 = 0.40 s. The incoming prompt adds 0.30 s. With no probation penalty, the total is 0.70 s, within the 2 s `slo.ttft_s` budget.
 
 ## Decode price
 

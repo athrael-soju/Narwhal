@@ -40,20 +40,31 @@ class Engines:
     def __init__(self, deployment: Deployment) -> None:
         self.deployment = deployment
 
-    def roles(self, context: StageContext) -> None:
+    def roles(self, context: StageContext) -> Outcome:
         """Write the role files of every host and copy the files of this host to it."""
         env = self.deployment.stage_env(context.outputs("discover"))
         hosts = ssh_target.load_hosts(Path(env["NARWHAL_HOSTS"]), env)
         host = next(h for h in hosts if h.id == context.instance)
         roles = context.directory / images.ROLES
         images.write_roles(hosts, env, roles, env[RELEASE[1]])
-        images.copy(
+        files = images.copy(
             self.deployment.ssh(context, env),
             host,
             roles / host.id,
             images.remote_dir(context.run_id),
             images.helper_names(env),
         )
+        return Outcome({"role_files": {"host": host.id, "files": files}})
+
+    def role_files_now(self, instance: str, recorded: Any) -> Any:
+        """Recorded role files when the host still holds each of them."""
+        missing = self.deployment.live_ssh(instance).run(
+            self.deployment.host(recorded["host"]),
+            "roles",
+            "check the role files",
+            images.missing_script(images.remote_dir(self.deployment.run_id()), recorded["files"]),
+        )
+        return None if missing.strip() else recorded
 
     def engine_inspect(self, context: StageContext) -> None:
         """Inspect the engine host after stopping the engine and sidecar of this run."""
@@ -345,6 +356,7 @@ cat {launch}/container-start.json 2> /dev/null || echo '{{}}'
             ),
             environment,
             [(url, ssh_target.HEALTH_SECONDS)],
+            launch=launch,
         )
         identity = {"host": host.id, **started.record()}
         return Outcome(

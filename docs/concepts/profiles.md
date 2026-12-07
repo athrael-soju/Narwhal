@@ -115,10 +115,56 @@ The router labels each engine `measured` when its process is the one that was ca
 For the SSH target, `narwhal deploy plan` and `narwhal deploy run` estimate the first-token budget from the model's `config.json` before any stage runs. For the Kubernetes target, `narwhal deploy plan --model` does. Without a `config.json`, or with one that lacks a dimension of the model, the command prints a note and makes no estimate. The estimate is for the longest length in `spec.calibration.inputTokens`:
 
 ```text
-first_token = fixed_delay + tokens * kv_bytes_per_token / byte_rate
-deadline    = 1.2 * first_token + 0.5 + spec.firstTokenMarginS
-budget      = deadline + prefill + router overhead
+first_token  = fixed_delay + (tokens * kv_bytes_per_token + window_bytes + kv_fixed_bytes) / byte_rate
+window_bytes = sum over window layers of min(tokens, window) * the layer's KV bytes per token
+deadline     = 1.2 * first_token + 0.5 + spec.firstTokenMarginS
+budget       = deadline + prefill + router overhead
 ```
+
+The estimate splits the KV of a prompt into three parts:
+
+- **`kv_bytes_per_token`**. Full-attention layers store KV for every token. For a compressed layer with compression ratio R, count one entry per R tokens. If the model sets `index_head_dim`, also count the index keys. In a layer that retains every token, each token adds `index_head_dim` bytes of FP8 keys plus a 4-byte scale per 128 dimensions. In a compressed layer with ratio 4, each group of four tokens adds `index_head_dim` values at the model's element width.
+- **`window_bytes`**. For each window layer, count the tokens the layer retains, up to the prompt length. The limit is `sliding_window` for sliding-window and compressed layers and `attention_chunk_size` for chunked-attention layers. When configured, a sliding-window layer uses `swa_num_key_value_heads` KV heads, each with dimension `swa_head_dim`.
+- **`kv_fixed_bytes`**: The state of each linear-attention or Mamba layer, which does not grow with the prompt.
+
+The estimate reads the layer layout from these `config.json` fields:
+
+| Layout | Fields |
+| --- | --- |
+| Per-layer list | `layer_types`, `layers_block_type` or `hybrid_override_pattern` |
+| Linear-attention hybrid | `full_attention_interval` or `linear_attn_config` |
+| Sliding-window hybrid | `sliding_window` with `sliding_window_pattern` |
+| Compressed attention | `compress_ratios` with `sliding_window` |
+
+The final `num_kv_shared_layers` layers reuse KV from earlier layers and add no KV storage.
+
+Treat a model as LongCat if its architecture or `model_type` starts with `Longcat` or `longcat`. Each decoder layer contains two attention layers, two dense MLPs of width `ffn_hidden_size` and `moe_topk` experts of width `expert_ffn_hidden_size`. The estimator uses these sizes to count active parameters. `num_layers` counts decoder layers. If present, `num_hidden_layers` counts attention layers.
+
+If `config.json` omits the layout fields listed above, the estimator assumes full attention. Any of the following settings makes the layout unrecognized instead.
+
+- It sets `sliding_window`, and `use_sliding_window` is not `false`.
+- `attn_type_list` holds a value other than 1.
+- It has a field whose name starts with `mamba`, `mb_per_layer`, `ssm_`, `linear_`, `lru`, `attn_layer_`, `attention_chunk`, `attention_window`, `block_types`, `hybrid_layer` or `swa_`.
+
+The estimator also uses the fallback below when any of the following conditions applies.
+
+- The per-layer list has a different number of entries from the layer count.
+- The list names a layer type other than `full_attention`, `attention`, `sliding_attention`, `chunked_attention`, `linear_attention`, `mamba`, `mlp` or `moe`.
+- `hybrid_override_pattern` contains a character other than `*`, `M`, `-` or `E`.
+- In `linear_attn_config`, the combined `full_attn_layers` and `kda_layers` lists omit a layer number or list one more than once. Layer numbers start at 1 and end at the layer count.
+- A `compress_ratios` list shorter than the layer count or with an entry that is not a non-negative integer.
+- A layout whose window size, chunk size or state fields are missing.
+
+For an unrecognized layout, the estimator treats every layer as full attention. It uses the larger of the two KV head counts (`num_key_value_heads`, `swa_num_key_value_heads`) and the larger of the two head dimensions (`head_dim`, `swa_head_dim`). If `index_head_dim` is set, it includes index keys in every layer. Without signs of recurrence, the command reports an upper bound. With signs of recurrence, it warns that omitting recurrent state can underestimate the total.
+
+The estimator checks for the following signs of recurrence.
+
+- A field name starts with `mamba`, `mb_per_layer`, `ssm_`, `linear_`, `lru` or `conv`.
+- The configuration contains `full_attention_interval`.
+- `attn_type_list` contains a value other than 1.
+- A layer list or `block_types` contains `linear_attention`, `mamba`, `M`, `conv`, `recurrent` or `hybrid`.
+
+The prefill estimate depends on the layer type. Full attention counts every prompt token. Sliding-window and chunked attention count at most the window or chunk size. Compressed attention counts the window contribution plus one entry per compression-ratio group of tokens. Linear-attention and Mamba layers contribute no token-attention term.
 
 The estimate assumes a prefill rate of 100 TFLOPS for each GPU of the engine with the fewest GPUs, and a KV transfer rate by transport:
 

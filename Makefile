@@ -13,7 +13,7 @@ UNIT_JOBS ?= 4
 DOCS_PORT ?= 8000
 
 .PHONY: setup sync test unit lint format types links docs-lint publication versions boundary check docs-build observe generate
-.PHONY: chart-tools chart-check chart-e2e-tools chart-e2e envtest local-e2e release-tools release-dry-run
+.PHONY: chart-tools chart-check chart-e2e-tools chart-e2e envtest local-e2e fleet-qualify release-tools release-dry-run
 .PHONY: docs-setup docs-serve
 .PHONY: help fix
 
@@ -53,6 +53,7 @@ help:
 	  '  envtest      Install the pinned kube-apiserver and etcd for the API server tests' \
 	  '  chart-e2e    Run the chart and the fleet controller on kind, and fail over its routers' \
 	  '  local-e2e    Run a fleet with narwhal deploy --target local on CPUs and send it a request' \
+	  '  fleet-qualify  Deploy FLEET on SSH hosts, check it with the capacity trial TRIAL and stop it' \
 	  '  release-tools    Install the pinned helm, cosign and syft into local/bin' \
 	  '  release-dry-run  Publish both images, the chart and the manifest to a throwaway local registry and verify them' \
 	  '  observe      Start provisioned Prometheus and Grafana services' \
@@ -163,6 +164,11 @@ chart-e2e: $(BOOTSTRAP) chart-e2e-tools
 # Downloads the llama.cpp CPU build and a small model.
 local-e2e: $(BOOTSTRAP)
 	$(VENV_PYTHON) tools/maintenance/local_e2e.py
+
+# Needs SSH access to the GPU hosts of FLEET. QUALIFY_ARGS adds options such as --baseline.
+QUALIFY_ARGS ?=
+fleet-qualify: $(BOOTSTRAP)
+	$(VENV_PYTHON) tools/maintenance/fleet_qualification.py --fleet "$(FLEET)" --trial "$(TRIAL)" $(QUALIFY_ARGS)
 
 # Needs Docker with buildx.
 RELEASE_TOOLS ?= $(CHART_TOOLS)

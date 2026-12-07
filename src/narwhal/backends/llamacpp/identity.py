@@ -30,6 +30,7 @@ class LlamacppIdentity(HostStartReader):
 
     engine_name = "llama.cpp"
     contract_fields = frozenset()
+    sequence_flag = "--parallel"
     identity_needs_key = True
 
     async def version(

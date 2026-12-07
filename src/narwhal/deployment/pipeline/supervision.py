@@ -415,6 +415,41 @@ class Containers(Supervisor[DockerContainer]):
         self._rm(state.container_id, name)
         return True
 
+    def halt(self, name: str) -> str | None:
+        """Stop the running container of a process of this run, keep it and return its ID."""
+        container = self.name(name)
+        state = self._inspect(container)
+        if state is None or state.run != self.run_id or not (state.running or state.restarting):
+            return None
+        self._stop(state.container_id, container)
+        return state.container_id
+
+    def resume(self, name: str, container_id: str) -> bool:
+        """Start a halted container again while it is still the container of the process."""
+        container = self.name(name)
+        state = self._inspect(container)
+        if state is None or state.container_id != container_id or state.running:
+            return False
+        self._run(["docker", "start", container_id], f"start {container} again")
+        return True
+
+    def remove(self, name: str, container_id: str) -> bool:
+        """Remove a halted container while it is still the container of the process."""
+        container = self.name(name)
+        state = self._inspect(container)
+        if state is None or state.container_id != container_id:
+            return False
+        self._stop(container_id, container)
+        self._rm(container_id, container)
+        return True
+
+    def running(self, name: str) -> bool:
+        """Whether the container of a process of this run is running or restarting."""
+        state = self._inspect(self.name(name))
+        if state is None or state.run != self.run_id:
+            return False
+        return state.running or state.restarting
+
     def check(self, recorded: DockerContainer) -> Observation[DockerContainer]:
         """Observe the container behind a recorded identity."""
         name = recorded.container

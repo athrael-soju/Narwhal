@@ -199,7 +199,10 @@ async def _place(
 
 
 def _seated_decode_engines(router: NarwhalRouter, request: Request, exclude: set[str]) -> set[str]:
-    """Decode engines with no free seat, less the first to free one when all are full."""
+    """Decode engines with no free seat, less the first to free one when all are full.
+
+    Engines that tie, as when no output length is known, are ordered by the legs past their seats.
+    """
     pool = router.scheduler.live_instances(Role.DECODE, exclude=exclude)
     seats = {inst.iid: decode_seats(router, inst.iid) for inst in pool}
     full = {inst.iid for inst in pool if seats[inst.iid] and len(inst.decode) >= seats[inst.iid]}
@@ -210,16 +213,17 @@ def _seated_decode_engines(router: NarwhalRouter, request: Request, exclude: set
         request.input_len,
         seats=decode_seat_map(router),
         expected_output=router.controller.demand.output_estimator(),
+        queue_unattested=True,
     )
     if occupancy is None:
         return set()
 
-    def frees(inst: Instance) -> float:
+    def frees(inst: Instance) -> tuple[float, int]:
         ends = sorted(end for (iid, _), end in occupancy.ends.items() if iid == inst.iid)
         behind = len(inst.decode) - seats[inst.iid]
-        return ends[behind] if behind < len(ends) else math.inf
+        return ends[behind] if behind < len(ends) else math.inf, behind
 
-    first = min(pool, key=lambda inst: (frees(inst), inst.iid))
+    first = min(pool, key=lambda inst: (*frees(inst), inst.iid))
     return full - {first.iid}
 
 
@@ -324,6 +328,7 @@ async def _run_prefill(
     state: RequestLifecycle, prefill: Instance, call: Callable[[], Awaitable[T]]
 ) -> T:
     router = state.router
+    router.monitor.prefill_sent(prefill.iid, state.request.rid)
     began = router._clock()
     try:
         result = await state.wait(call)
@@ -634,7 +639,10 @@ async def _decode_attempt(
             try:
                 for event in batch:
                     ids = sse_token_ids(event) if streams_ids else None
-                    if streams_ids and ids is None:
+                    if streams_ids and (
+                        ids is None
+                        or (not ids and state.first_at is None and sse_token_count(event))
+                    ):
                         raise EngineError(
                             "decode",
                             prepared.decode.url,

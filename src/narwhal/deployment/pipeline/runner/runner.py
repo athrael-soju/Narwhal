@@ -38,6 +38,11 @@ from .contract import (
 Place = Callable[[StageContext, Sequence[reuse.Evidence]], None]
 
 
+def _unrecorded() -> Unobserved:
+    # A record written before the stage produced the fact holds no value to compare.
+    return Unobserved(None)
+
+
 class Runner:
     """Stage graph bound to a run directory, with its actions, topology and probes."""
 
@@ -173,7 +178,9 @@ class Runner:
                             key(fact, entry["instance"]),
                             run.bound_probe(
                                 self.probes[fact], entry["instance"], entry["products"][fact]
-                            ),
+                            )
+                            if fact in entry["products"]
+                            else _unrecorded,
                         ),
                     )
                     for _, entry, fact, together in live
@@ -195,7 +202,8 @@ class Runner:
 
             for (name, entry, fact, _), (found, current) in zip(live, observed, strict=True):
                 fact_key = key(fact, entry["instance"])
-                if (not found or current is None) and left(entry):
+                unknown = not found or current is None or isinstance(current, Unobserved)
+                if unknown and left(entry):
                     continue
                 if not found:
                     checks.append(LiveCheck(fact_key, name, "unreadable", str(current)))

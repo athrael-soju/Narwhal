@@ -12,7 +12,7 @@ from functools import cached_property
 from typing import TYPE_CHECKING
 
 from ...types import Instance, Phase, Request, Role
-from ..prefill import prefill_seconds
+from ..prefill import prefill_seconds, queued_prefill_ends
 
 if TYPE_CHECKING:
     from .placement import GlobalScheduler
@@ -204,8 +204,13 @@ def decode_occupancy(
     *,
     seats: Mapping[str, int] | None = None,
     expected_output: Callable[[Request], int] | None = None,
+    queue_unattested: bool = False,
 ) -> DecodeOccupancy | None:
-    """Projected occupancy of the live decode engines, or None when one has no request limit."""
+    """Projected occupancy of the live decode engines, or None when one has no request limit.
+
+    With `queue_unattested`, legs past the request limit of an engine with no attested sequence
+    limit wait for a seat.
+    """
     engines = tuple(scheduler.live_instances(Role.DECODE))
     if not engines:
         return None
@@ -224,7 +229,9 @@ def decode_occupancy(
         slots += limit
         tokens += float("inf") if token_limit is None else token_limit
         held[inst.iid] = inst.decode_tokens()
-        seated[inst.iid], unseated[inst.iid] = scheduler.monitor.seat_legs(inst.iid)
+        seated[inst.iid], unseated[inst.iid] = scheduler.monitor.seat_legs(
+            inst.iid, limit if queue_unattested else 0
+        )
         running = held[inst.iid] - sum(r.length for r in unseated[inst.iid])
         context = (running + input_len) / (len(seated[inst.iid]) + 1)
         batch = limit * context if token_limit is None else min(limit * context, token_limit)
@@ -238,13 +245,20 @@ def decode_occupancy(
     own_prefill: dict[str, float] = {}
     for inst in scheduler.monitor.instances.values():
         prefill_profile = scheduler.profiles.get(inst.iid)
-        done = 0.0
+        queue: list[Request] = []
         for r in inst.prefill.values():
-            seconds = prefill_seconds(prefill_profile, r) if prefill_profile is not None else 0.0
             if r.rid in gated:
-                own_prefill[r.rid] = seconds
-                continue
-            done += seconds
+                own_prefill[r.rid] = (
+                    prefill_seconds(prefill_profile, r) if prefill_profile is not None else 0.0
+                )
+            else:
+                queue.append(r)
+        prefill_ends = (
+            queued_prefill_ends(prefill_profile, queue)
+            if prefill_profile is not None
+            else [0.0] * len(queue)
+        )
+        for done, r in zip(prefill_ends, queue, strict=True):
             prefilled[r.rid] = done
             prefilling.append((done, r))
 

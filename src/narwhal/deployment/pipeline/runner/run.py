@@ -315,11 +315,11 @@ class Run:
                     ),
                     None,
                 )
+                unobserved = tuple(self.unobserved.pop(stage_key, ()))
                 if invalidated is not None and not reasons:
                     reasons = [f"runs after {invalidated}, whose output changed"]
                 elif self.unknown and not reasons:
-                    reasons = [self._after(self.unknown[0])]
-                unobserved = tuple(self.unobserved.pop(stage_key, ()))
+                    unobserved = (*unobserved, *self.unknown)
                 check, evidence = (
                     self.reuser.reuse_check(spec, instance) if reasons else (None, None)
                 )
@@ -369,11 +369,6 @@ class Run:
         if digest not in self.keyed:
             self.keyed[digest] = run_record.keyed(self.salt, digest)
         return self.keyed[digest]
-
-    def _after(self, fact_key: str) -> str:
-        name, _, rest = fact_key.partition("[")
-        producer = key(self.graph.producer(name), rest.removesuffix("]"))
-        return f"runs after {producer} if {fact_key} changes"
 
     def _open(self) -> dict[str, Any] | None:
         now = time.time()

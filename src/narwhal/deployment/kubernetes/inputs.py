@@ -414,6 +414,12 @@ def inputs(env: Mapping[str, str], *, policy: VolumePolicy | None = None) -> dic
             f"{API_KEY_ENV} holds the engine API key; the fleet reads it from the Secret "
             f"{API_KEY_SECRET_ENV} names, so unset it"
         )
+    try:
+        reason = engine_backend(engine_backend_name(env)).api_key_reason
+    except ValueError:
+        reason = ""
+    if reason and not env.get(API_KEY_SECRET_ENV):
+        problems.append(f"set spec.engines.apiKeySecret: {reason}")
     nodes = engine_nodes(env)
     try:
         count, selector = node_choice(env)

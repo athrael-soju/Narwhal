@@ -487,6 +487,7 @@ def spec_env(
     ):
         _joined(env, name, profiling, field)
     _set(env, PROFILE[3], profiling, "warmupRequests")
+    _set(env, PROFILE[4], profiling, "decodeRepeats")
     calibration = block(spec, "calibration")
     _joined(env, CALIBRATION[0], calibration, "inputTokens")
     _set(env, CALIBRATION[1], calibration, "samples")

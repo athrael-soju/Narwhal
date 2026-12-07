@@ -86,6 +86,7 @@ def test_vllm_kv_lease_reads_the_nixl_lease_from_the_attested_launch(payload, le
         ("vllm", "--max-num-seqs"),
         ("sglang", "--max-running-requests"),
         ("trtllm", "--max_batch_size"),
+        ("llamacpp", "--parallel"),
     ],
 )
 @pytest.mark.parametrize(("value", "limit"), [("16", 16), ("0", None), ("x", None)])

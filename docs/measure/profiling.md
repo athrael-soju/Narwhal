@@ -60,6 +60,8 @@ These options set the sweep points. Each takes a comma-separated list:
 | `--decode-input-lens` | The input token counts of the decode sweep |
 | `--decode-concurrency` | The counts of simultaneous decode streams |
 
+`--decode-repeats` sets the number of measurements per decode point. The profiler default is 3. During deployment, `spec.profiling.decodeRepeats` overrides the default. When the field is unset, the deployment uses one measurement on SGLang and three on the other backends. In the SGLang comparison, the one-repeat and three-repeat fits differed by at most 0.004. On vLLM and TensorRT-LLM, fewer than three repeats exceeded `profiles.max_decode_fit_mape`.
+
 After the command drops the points above an engine's live context limit, the sweep needs at least three prefill lengths and two decode input lengths. For a model with a short context, pass shorter lengths:
 
 ```bash
@@ -132,6 +134,8 @@ The command reads the attestation and the KV capacity of the new engine and refu
 - The new engine reports the KV capacity that the source profile records.
 
 Merge the copy into the full store as above.
+
+A copied profile predicts performance from the source engine's measurements. Deployment profiles each engine individually. In eight-engine tests with matching hardware, images and launch settings, predicted decode intervals varied by up to 15% at one active request and 5% at the largest tested cohort. Predicted first-token times for a 512-token prompt varied by up to 23%.
 
 ## Check the profiles
 

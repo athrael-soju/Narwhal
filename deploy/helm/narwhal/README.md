@@ -258,4 +258,8 @@ It verifies the manifests against the Kubernetes API schemas of the `yannh/kuber
 
 It also checks that the API server stores the Prometheus Operator objects.
 
-The serving checks run on two llama.cpp direct engines, with the router pair and HAProxy from the controller's own builders. The routers must run on separate workers, mount no ReadWriteMany claim, and answer 401 to `POST /narwhal/engines` without the control token. Under a steady stream of completions through the Service `haproxy`, the test deletes the router pod that holds the Lease. It fails unless the other router takes the Lease, every request succeeds, and no request waits longer than the 10 seconds HAProxy holds one. It then pauses the worker the controller does not run on. It fails unless the Service `haproxy` drops that worker's HAProxy pod once the node is NotReady, every request through HAProxy succeeds, a new HAProxy pod starts on the other worker, and the fleet's `EngineNodesReady` condition names the paused node. The test needs Docker and about 3 GB of free memory.
+The test requires Docker and about 3 GB of free memory. It runs two llama.cpp direct engines and uses the controller's builders for the router pair and HAProxy. The routers must run on separate workers and mount no ReadWriteMany claim. A `POST /narwhal/engines` request without the control token must return HTTP 401.
+
+**Router failover.** While requests pass through `haproxy`, the test deletes the router pod that holds the Lease. The other router must acquire the Lease. Every request must succeed within HAProxy's 10-second wait limit.
+
+**Worker failure.** The test pauses the worker without the controller. When the node becomes `NotReady`, the Service must drop that worker's HAProxy pod. Once kube-proxy on the surviving worker drops the pod, every request must succeed. A replacement HAProxy pod must start on the surviving worker, and `EngineNodesReady` must name the paused node.

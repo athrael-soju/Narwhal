@@ -306,6 +306,8 @@ class RoleChanges:
         self._flip_inflight[Phase.PREFILL.value] += len(chosen.prefill)
         self._flip_inflight[Phase.DECODE.value] += len(chosen.decode)
         chosen.role = target
+        if target is Role.DECODE:
+            self.scheduler.monitor.cold_start(chosen.iid)
         self.scheduler.switch_holds.clear()
         self._last_flip[chosen.iid] = now
         if target is Role.DECODE:

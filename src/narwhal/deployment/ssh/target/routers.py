@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import contextlib
 import json
 import shlex
 import threading
@@ -188,7 +187,7 @@ class Routers:
         host = self.deployment.host(context.instance)
         primary = self.deployment.router_role(host.id) == "router"
         url = self.deployment.router_url(host.id)
-        env, remote_dir, package = self.deployment.package_of(context)
+        env, remote_dir, _ = self.deployment.package_of(context)
         ssh = self.deployment.ssh(context, env)
         units = self.deployment.supervised.supervisor(ssh, host, context.stage, context.run_id)
         if primary:
@@ -205,7 +204,12 @@ class Routers:
             role: context.product("engine_identity", role) for role in self.deployment.engines()
         }
         unit_settings = {"url": url, "standby_of": peer, "lease": lease_options}
-        state = {"fleet_sha256": file_digest(fleet), "engines": engines, "settings": unit_settings}
+        state = {
+            "fleet_sha256": file_digest(fleet),
+            "engines": engines,
+            "settings": unit_settings,
+            "mounts": remote.mount_layout(),
+        }
         if primary:
             self._stop_other_lease_standby(context, ssh, lease_options)
         previous = context.previous
@@ -215,8 +219,44 @@ class Routers:
                 self._measure(context, host, env, remote_dir, (url, peer), values)
                 return kept
         stopped = []
-        if primary and (standby := self._stop_outdated_standby(context, ssh, state)):
-            stopped.append(standby)
+        halted = None
+        if primary:
+            outdated, halted = self._stop_outdated_standby(context, ssh, state, lease_options)
+            if outdated:
+                stopped.append(self.deployment.owner("standby-router"))
+        try:
+            started, lease = self._start_paired(context, host, units, stopped, peer, fleet)
+        except BaseException as error:
+            if halted:
+                self._resume_standby_router(context, ssh, host, units, halted, error)
+            raise
+        if halted:
+            self._remove_standby_router(context, ssh, halted)
+        journal = self.deployment.remote(context) + "/journal.jsonl"
+        ssh_target.write_json(
+            context.directory / "router.json",
+            {**state, "url": url, "lease": lease, "journal": journal},
+        )
+        self._measure(context, host, env, remote_dir, (url, peer), values)
+        identity = {"host": host.id, **started.record()}
+        return Outcome({"router_identity": identity}, ({"name": "router", **identity},))
+
+    def _start_paired(
+        self,
+        context: StageContext,
+        host: Host,
+        units: supervision.Containers,
+        stopped: list[Host],
+        peer: str,
+        fleet: Path,
+    ) -> tuple[supervision.DockerContainer, dict[str, Any]]:
+        """Start the router of a pair once the lease lets it start, and return it and the lease."""
+        primary = self.deployment.router_role(host.id) == "router"
+        url = self.deployment.router_url(host.id)
+        env, remote_dir, package = self.deployment.package_of(context)
+        ssh = self.deployment.ssh(context, env)
+        routers = pair(self.deployment.env)
+        lease_options = ["--lease-url", routers.witness_url]
         lease = self._lease_state(context, ssh, host, remote_dir, routers)
         own = primary and lease["live"] and self.deployment.supervised.holds(lease, host)
         if own and self.deployment.supervised.stop_earlier(context, units, "router"):
@@ -281,48 +321,121 @@ class Routers:
             [(url + "/health", ssh_target.HEALTH_SECONDS)],
             self._router_stop_timeout(fleet),
         )
-        journal = self.deployment.remote(context) + "/journal.jsonl"
-        ssh_target.write_json(
-            context.directory / "router.json",
-            {**state, "url": url, "lease": lease, "journal": journal},
-        )
-        self._measure(context, host, env, remote_dir, (url, peer), values)
-        identity = {"host": host.id, **started.record()}
-        return Outcome({"router_identity": identity}, ({"name": "router", **identity},))
+        return started, lease
+
+    def _resume_standby_router(
+        self,
+        context: StageContext,
+        ssh: SSH,
+        host: Host,
+        units: supervision.Containers,
+        halted: str,
+        error: BaseException,
+    ) -> None:
+        """Start the halted standby router again unless a router runs on the primary's host.
+
+        The standby shares the run's lease store, so it serves only once it holds the lease.
+        """
+        standby = self.deployment.owner("standby-router")
+        container = halted[:12]
+        unchecked = ""
+        try:
+            if units.running("router"):
+                error.add_note(
+                    f"a router still runs on {host.id}, so {standby.id}'s router stays halted; "
+                    f"start it on {standby.id} with `docker start {container}`"
+                )
+                return
+        except (supervision.SupervisionError, RemoteError, RemoteTimeout, OSError) as failure:
+            unchecked = f"could not check whether a router runs on {host.id} ({failure})"
+        resumed: bool | None = None
+        failed: Exception | None = None
+        try:
+            resumed = self.deployment.supervised.supervisor(
+                ssh, standby, context.stage, context.run_id
+            ).resume("router", halted)
+        except (supervision.SupervisionError, RemoteError, RemoteTimeout, OSError) as failure:
+            failed = failure
+        if unchecked:
+            anyway = (
+                f"; started {standby.id}'s halted router anyway, because it serves only once it "
+                "holds the lease"
+            )
+            error.add_note(unchecked + (anyway if resumed else ""))
+        if failed is not None:
+            error.add_note(
+                f"{standby.id}'s halted router {container} did not start again: {failed}; start "
+                f"it on {standby.id} with `docker start {container}`"
+            )
+        elif not resumed:
+            error.add_note(
+                f"{standby.id}'s halted router {container} was not started again, because it was "
+                f"removed, replaced or is already running; check `docker ps -a` on {standby.id}"
+            )
+        else:
+            self.deployment.announce(
+                f"router-start: {host.id}'s router did not start; started {standby.id}'s halted "
+                "router again, which takes the lease and serves when its takeover checks pass"
+            )
+
+    def _remove_standby_router(self, context: StageContext, ssh: SSH, halted: str) -> None:
+        standby = self.deployment.owner("standby-router")
+        units = self.deployment.supervised.supervisor(ssh, standby, context.stage, context.run_id)
+        try:
+            units.remove("router", halted)
+        except (supervision.SupervisionError, RemoteError, RemoteTimeout, OSError) as error:
+            self.deployment.announce(
+                f"router-start: could not remove the halted router container {halted[:12]} on "
+                f"{standby.id}: {error}; remove it there with `docker rm {halted[:12]}`"
+            )
 
     def _stop_other_lease_standby(
         self, context: StageContext, ssh: SSH, lease_options: Sequence[str]
     ) -> None:
         before = self._standby_router_record(context)
-        if before is None:
+        if before is None or self._same_lease(before[1], lease_options):
             return
-        settings_before = before[1].get("settings")
-        if isinstance(settings_before, dict) and settings_before.get("lease") == list(
-            lease_options
-        ):
-            return
-        if self._stop_standby_router(context, ssh, before[0]):
+        standby = self.deployment.owner("standby-router")
+        units = self.deployment.supervised.supervisor(ssh, standby, context.stage, context.run_id)
+        if units.discard("router"):
             self.deployment.announce(
-                f"router-start: {self.deployment.owner('standby-router').id}'s standby router "
-                "runs on other lease options; stopped it so it cannot take over the old lease "
-                "while the primary starts"
+                f"router-start: {standby.id}'s standby router runs on other lease options; "
+                "stopped it so it cannot take over the old lease while the primary starts"
             )
 
     def _stop_outdated_standby(
-        self, context: StageContext, ssh: SSH, state: Mapping[str, Any]
-    ) -> Host | None:
-        """Stop the standby host's router when it serves another fleet file or other engines."""
+        self,
+        context: StageContext,
+        ssh: SSH,
+        state: Mapping[str, Any],
+        lease_options: Sequence[str],
+    ) -> tuple[bool, str | None]:
+        """Stop the standby host's router when it serves another fleet file or other engines.
+
+        Returns whether it stopped the router and, for a router on the run's lease options,
+        the ID of the container it keeps so that a failed primary start can resume it.
+        """
         before = self._standby_router_record(context)
         if before is None or all(before[1].get(key) == state[key] for key in OWNED_STATE):
-            return None
-        if not self._stop_standby_router(context, ssh, before[0]):
-            return None
+            return False, None
         standby = self.deployment.owner("standby-router")
-        self.deployment.announce(
-            f"router-start: {standby.id}'s router serves the fleet file or engines of an earlier "
-            "run; stopped it so the primary's router can take the lease"
-        )
-        return standby
+        units = self.deployment.supervised.supervisor(ssh, standby, context.stage, context.run_id)
+        if self._same_lease(before[1], lease_options):
+            halted = units.halt("router")
+            stopped = halted is not None
+        else:
+            halted, stopped = None, units.discard("router")
+        if stopped:
+            self.deployment.announce(
+                f"router-start: {standby.id}'s router serves the fleet file or engines of an "
+                "earlier run; stopped it so the primary's router can take the lease"
+            )
+        return stopped, halted
+
+    @staticmethod
+    def _same_lease(router: Mapping[str, Any], lease_options: Sequence[str]) -> bool:
+        recorded = router.get("settings")
+        return isinstance(recorded, dict) and recorded.get("lease") == list(lease_options)
 
     def _standby_router_record(
         self, context: StageContext
@@ -332,18 +445,6 @@ class Routers:
             return None
         earlier = self.deployment.directory / record["directory"] / "router.json"
         return record, ssh_target.read_json(earlier) if earlier.is_file() else {}
-
-    def _stop_standby_router(
-        self, context: StageContext, ssh: SSH, record: Mapping[str, Any]
-    ) -> bool:
-        standby = self.deployment.owner("standby-router")
-        units = self.deployment.supervised.supervisor(ssh, standby, context.stage, context.run_id)
-        stopped = False
-        for process in record.get("processes", []):
-            if process.get("name") == "router":
-                with contextlib.suppress(supervision.IdentityMismatch):
-                    stopped |= units.stop(supervision.identity_from_record(process))  # type: ignore[arg-type]
-        return units.discard("router") or stopped
 
     @staticmethod
     def _router_stop_timeout(fleet: Path) -> int:
@@ -362,7 +463,12 @@ class Routers:
         engines = {
             role: context.product("engine_identity", role) for role in self.deployment.engines()
         }
-        state = {"fleet_sha256": file_digest(fleet), "engines": engines, "settings": {"url": url}}
+        state = {
+            "fleet_sha256": file_digest(fleet),
+            "engines": engines,
+            "settings": {"url": url},
+            "mounts": remote.mount_layout(),
+        }
         previous = context.previous
         if previous is not None and previous["status"] == PASSED:
             kept = self._readmit(context, host, units, previous, state, url)
@@ -516,6 +622,12 @@ class Routers:
             self.deployment.announce(
                 f"router-start: {host.id}'s router runs with other router pair settings; it "
                 "starts again with the run's"
+            )
+            return None
+        if before.get("mounts") != state["mounts"]:
+            self.deployment.announce(
+                f"router-start: {host.id}'s router runs with the container mounts of another "
+                "Narwhal version; it starts again with the current ones"
             )
             return None
         identity = supervision.identity_from_record(recorded)
