@@ -285,7 +285,7 @@ def test_the_release_pr_job_adds_missing_release_notes_after_release_please(jobs
     assert steps[notes]["if"] == steps[proposer]["if"]
     assert steps[notes]["env"] == {"GH_TOKEN": "${{ github.token }}"}
     assert script.index("release.py check --release; then exit 0") < script.index(
-        "release.py changelog"
+        "release.py changelog; then exit 0"
     )
     assert "contents/CHANGELOG.md" in script
     assert "git push" not in script
