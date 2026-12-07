@@ -479,12 +479,12 @@ async def test_a_transient_count_failure_moves_the_count_to_another_engine(
 
 
 @pytest.mark.parametrize(
-    ("reply", "status"),
-    [((400, "too long"), 502), ((200, {"tokens": []}), 502)],
+    ("reply", "status", "kind"),
+    [((400, "too long"), 400, "invalid_request_error"), ((200, {"tokens": []}), 502, "admission")],
     ids=["rejected", "no-count"],
 )
 async def test_a_failed_count_ends_the_request_in_admission(
-    build, connect, make_config, engines, reply, status
+    build, connect, make_config, engines, reply, status, kind
 ):
     client = await connect(build(make_config(tokenize=True)))
     engines.queue("p0", reply)
@@ -493,7 +493,7 @@ async def test_a_failed_count_ends_the_request_in_admission(
     response = await client.post("/v1/completions", json=PROMPT)
 
     assert response.status_code == status
-    assert response.json()["error"]["type"] == "admission"
+    assert response.json()["error"]["type"] == kind
 
 
 async def test_a_token_id_prompt_is_sized_locally(build, connect, make_config, engines, journal):

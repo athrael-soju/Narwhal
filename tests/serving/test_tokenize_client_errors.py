@@ -1,3 +1,5 @@
+"""Tests for engine rejections of the tokenize request."""
+
 import pytest
 
 from narwhal.engines.client import EngineError
