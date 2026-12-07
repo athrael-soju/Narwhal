@@ -190,3 +190,31 @@ def test_a_journal_without_a_limit_never_rotates(tmp_path):
 
     assert journal_files(path) == [path]
     assert len(rows(path)) == 201
+
+
+def test_a_failed_reopen_after_rotation_is_retried_on_the_next_row(tmp_path, monkeypatch, caplog):
+    path = tmp_path / "journal.jsonl"
+    journal = RunJournal(path, run="run-a", max_bytes=4096)
+    journal.open()
+    real_open = type(path).open
+    errors = [OSError(24, "Too many open files")]
+
+    def open_failing_once(self, *args, **kwargs):
+        if self == path and errors:
+            raise errors.pop()
+        return real_open(self, *args, **kwargs)
+
+    monkeypatch.setattr(type(path), "open", open_failing_once)
+    with caplog.at_level(logging.WARNING):
+        for index in range(60):
+            journal.write({"request": index, "pad": "x" * 100})
+        journal.close()
+
+    files = journal_files(path)
+    assert files == [path.with_name("journal.jsonl.1"), path]
+    assert sum(file.stat().st_size for file in files) <= 4096
+    assert rows(path)[-1]["request"] == 59
+    assert journal.failed_rows == 1
+    assert [r.getMessage() for r in caplog.records] == [
+        f"journal write to {path} failed: [Errno 24] Too many open files"
+    ]
