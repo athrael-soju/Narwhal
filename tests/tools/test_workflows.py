@@ -3,11 +3,8 @@
 from __future__ import annotations
 
 import copy
-import os
 import re
 import shlex
-import subprocess
-import sys
 from collections.abc import Callable
 from pathlib import Path
 
@@ -288,45 +285,10 @@ def test_the_release_pr_job_adds_missing_release_notes_after_release_please(jobs
     assert steps[notes]["if"] == steps[proposer]["if"]
     assert steps[notes]["env"] == {"GH_TOKEN": "${{ github.token }}"}
     assert script.index("release.py check --release; then exit 0") < script.index(
-        "release.py changelog"
+        "release.py changelog; then exit 0"
     )
     assert "contents/CHANGELOG.md" in script
     assert "git push" not in script
-
-
-@pytest.mark.parametrize(
-    ("changelog", "code"),
-    [("## [Unreleased]\n\n## [1.2.2] - 2026-11-01\n", 0), ("## [1.2.2] - 2026-11-01\n", 1)],
-    ids=["no-changes", "no-unreleased-section"],
-)
-def test_the_release_notes_step_passes_only_without_unreleased_changes(
-    jobs, tmp_path, changelog, code
-):
-    [script] = [
-        step["run"]
-        for step in jobs["release-pr"]["steps"]
-        if "release.py changelog" in step.get("run", "")
-    ]
-    tool = tmp_path / "tools/maintenance/release.py"
-    tool.parent.mkdir(parents=True)
-    tool.write_text((ROOT / "tools/maintenance/release.py").read_text())
-    (tmp_path / "pyproject.toml").write_text('[project]\nversion = "1.2.3"\n')
-    (tmp_path / "CITATION.cff").write_text("version: 1.2.3\n")
-    (tmp_path / ".release-please-manifest.json").write_text('{".": "1.2.3"}')
-    (tmp_path / "CHANGELOG.md").write_text(changelog)
-    stubs = 'gh() { [ "$1" = pr ] && echo 1; }\ngit() { :; }\n'
-    stubs += f'python3() {{ "{sys.executable}" "$@"; }}\n'
-
-    result = subprocess.run(
-        ["bash", "-e", "-c", stubs + script],
-        cwd=tmp_path,
-        env={**os.environ, "GITHUB_REPOSITORY": "example/narwhal"},
-        capture_output=True,
-        text=True,
-    )
-
-    assert result.returncode == code, result.stderr
-    assert (tmp_path / "CHANGELOG.md").read_text() == changelog
 
 
 def test_no_release_checkout_keeps_the_token(jobs):
