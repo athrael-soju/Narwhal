@@ -150,7 +150,7 @@ def client_rejection(exc: BaseException, router_fields: Iterable[str]) -> str | 
     """Reason an engine gives for rejecting the client's request, or None for any other failure."""
     if not (
         isinstance(exc, EngineError)
-        and exc.leg in ("prefill", "decode")
+        and exc.leg in ("tokenize", "prefill", "decode")
         and exc.status in CLIENT_ERROR_TYPES
         and exc.__cause__ is None
     ):

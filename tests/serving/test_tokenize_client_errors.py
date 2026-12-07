@@ -1,0 +1,34 @@
+import pytest
+
+from narwhal.engines.client import EngineError
+from narwhal.serving.outcomes import client_rejection
+
+URL = "http://10.0.0.5:8000"
+
+
+@pytest.mark.parametrize(
+    ("status", "detail", "expected"),
+    [
+        pytest.param(
+            400,
+            '{"error": {"message": "chat_template_kwargs must be an object"}}',
+            "chat_template_kwargs must be an object",
+            id="bad-request",
+        ),
+        pytest.param(413, '{"detail": "prompt is too long"}', "prompt is too long", id="too-large"),
+        pytest.param(
+            422, '{"message": "tools is not a list"}', "tools is not a list", id="unprocessable"
+        ),
+        pytest.param(502, "response has no valid token count", None, id="bad-gateway"),
+        pytest.param(400, "kv_transfer_params is invalid", None, id="router-field"),
+    ],
+)
+def test_tokenize_client_errors(status: int, detail: str, expected: str | None) -> None:
+    exc = EngineError("tokenize", URL, status, detail)
+    assert client_rejection(exc, {"kv_transfer_params"}) == expected
+
+
+def test_tokenize_transport_error_is_not_client() -> None:
+    exc = EngineError("tokenize", URL, 400, "connection reset")
+    exc.__cause__ = OSError("reset")
+    assert client_rejection(exc, ()) is None
