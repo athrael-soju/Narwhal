@@ -920,8 +920,8 @@ PAGES: tuple[Page, ...] = (
                 "spec:firstTokenMarginS",
                 before="The `fleet-limits` stage sets the first-token deadline of the "
                 "routers, `engine.first_token_timeout_s` in the fleet file, to the "
-                "calibration's candidate plus this margin. The `calibration` gate of "
-                "preflight fails while the deadline is at or below the candidate.",
+                "calibration's candidate plus this margin. If the deadline is at or "
+                "below the candidate, the `calibration` gate of preflight fails.",
             ),
             Section(
                 "`spec.fabric`",

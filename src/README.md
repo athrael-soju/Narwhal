@@ -1,5 +1,7 @@
 # Source layout
 
+Use this page to find the package that owns a change.
+
 | Path           | Contents                                         |
 | -------------- | ------------------------------------------------ |
 | `src/narwhal/` | Python package and scheduling implementation     |
@@ -32,7 +34,7 @@
 | Process identity from `/proc`, owner-only file writes and file digests            | `processes.py`, `files.py`                            |
 | Serving entry point, versioned document contracts, the Kubernetes API group, the installed version and build identity, and shared types | `cli.py`, `contracts.py`, `provenance.py`, `types.py` |
 
-Paths are relative to `src/narwhal/`. Put each change in the package that implements the operation or holds the state.
+Paths are relative to `src/narwhal/`. Put each change in the package that implements the operation or stores the state.
 
 `serving/lifecycle.py` manages individual requests. `runtime/lifecycle/` handles engine drains and replacement.
 
@@ -51,6 +53,6 @@ Paths are relative to `src/narwhal/`. Put each change in the package that implem
 
 `observability/metrics/render.py` yields the metric families in a fixed order. `prometheus-client` writes and parses the exposition formats: no module writes or parses metrics text itself. Metric names, types, labels, help texts, histogram buckets and conditional emission are part of the metrics contract, and `tests/data/metric_series.json` lists the families each process exports.
 
-Type injected HTTP transports as `httpx.AsyncBaseTransport`. Each wire contract carries a document schema identifier, such as `narwhal.state`.
+Type injected HTTP transports as `httpx.AsyncBaseTransport`. Each wire contract has a document schema identifier, such as `narwhal.state`.
 
-The chart holds a rendered copy of the dashboard at `deploy/helm/narwhal/files/observability/grafana-narwhal.json`. After you change `grafana-narwhal.json` or a backend's queries, run `.venv/bin/python tools/maintenance/crd_schema.py`. The unit suite fails while the copy differs.
+The chart contains a rendered copy of the dashboard at `deploy/helm/narwhal/files/observability/grafana-narwhal.json`. After you change `grafana-narwhal.json` or a backend's queries, run `.venv/bin/python tools/maintenance/crd_schema.py`. If the copy is out of date, the unit tests fail.

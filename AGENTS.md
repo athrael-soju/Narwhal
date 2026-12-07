@@ -1,5 +1,7 @@
 # Agent instructions
 
+Follow these instructions when you change this repository.
+
 ## Before you start
 
 - Read [CONTRIBUTING.md](CONTRIBUTING.md) before you change code.

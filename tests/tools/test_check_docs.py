@@ -256,3 +256,10 @@ def test_main_reports_each_violation_and_exits_1(tree, monkeypatch, capsys, argv
 
 def test_the_tracked_pages_pass():
     assert check(check_docs.tracked_pages()) == []
+    assert wording(check_docs.guides()) == []
+
+
+def test_an_unclear_condition_fails(pages, tmp_path):
+    [error] = wording(pages(a=page("The check fails while the files differ.")), tmp_path)
+
+    assert "unclear condition 'fails while'" in error

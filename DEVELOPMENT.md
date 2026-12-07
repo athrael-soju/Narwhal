@@ -1,37 +1,12 @@
 # Development
 
-## Setting up the checkout
+Use this guide to run the checks, write tests and deliver milestones. To set up the checkout, follow the [contributing guide](CONTRIBUTING.md#set-up).
 
-Fork [Narwhal](https://github.com/athrael-soju/Narwhal) and clone your fork:
-
-```bash
-git clone git@github.com:YOUR-USERNAME/Narwhal.git
-cd Narwhal
-git remote add upstream https://github.com/athrael-soju/Narwhal.git
-git fetch upstream
-git switch -c describe-your-change upstream/main
-```
+## Checks
 
 Run all `make` commands from the repository root. `make help` lists them.
 
-`make setup` creates `.venv` if missing and installs the package with its development dependencies, pinned by `constraints-dev.txt`. Each pin includes the SHA-256 hash of every distribution PyPI publishes for it. `tools/maintenance/install_pinned.py` installs only the resolved pins in pip's hash-checking mode, then installs the package without resolving its dependencies:
-
-```bash
-make setup
-```
-
-Install the pre-commit hooks:
-
-```bash
-.venv/bin/pre-commit install
-```
-
-Run the local checks. `make check` builds the documentation, so install its tools first:
-
-```bash
-make docs-setup
-make check
-```
+`make setup` creates `.venv` if missing and installs the package with its development dependencies, pinned by `constraints-dev.txt`. Each pin includes the SHA-256 hash of every distribution PyPI publishes for it. `tools/maintenance/install_pinned.py` installs only the resolved pins in pip's hash-checking mode, then installs the package without resolving its dependencies.
 
 To add or change a pin, write it as a bare `name==version` line, with an environment marker (`; marker`) if it needs one, and regenerate the hashes with `python tools/maintenance/hash_constraints.py`. An install fails when it needs a package that the file does not pin, or a package with no wheel for the interpreter. After any change to `pyproject.toml` or `constraints-dev.txt`, reinstall against the pins with:
 
@@ -52,14 +27,14 @@ These targets run the checks:
 
 | Command                    | Action                                                                                                                                         |
 | -------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| `make check`               | Runs the checks of CI's `checks` job: publication, version metadata and boundary checks, Ruff lint and formatting, mypy, `make chart-check`, unit tests, the documentation link checker, `make docs-lint` and `make docs-build` |
+| `make check`               | Runs the `checks` job of continuous integration (CI): publication, version metadata and boundary checks, Ruff lint and formatting, mypy, `make chart-check`, unit tests, the documentation link checker, `make docs-lint` and `make docs-build` |
 | `make lint`, `make format` | Runs Ruff in check mode and reports lint and formatting errors                                                                                 |
 | `make types`               | Runs mypy on the `narwhal` package in `src/` and on `tools/`, with the settings in `pyproject.toml`, and fails on untyped function definitions |
 | `make publication`         | Scans the Git index for private files, files that `.gitignore` ignores, and private key material                                               |
 | `make versions`            | Checks that the `pyproject.toml` version has the form `MAJOR.MINOR.PATCH` and equals the `CITATION.cff` version                                |
 | `make boundary`            | Fails when a module in `src/narwhal/` outside `backends/` imports a backend package or uses an engine-specific term, or an import breaks a rule of [Source responsibilities](src/README.md#source-responsibilities) |
 | `make links`               | Checks links and HTML targets in unfenced Markdown, heading anchors and canonical Narwhal URLs                                                |
-| `make docs-lint`           | Checks the type, word count and wording of each page under `docs/`, as the [Documentation style guide](docs/contribute/style-guide.md#checks) describes |
+| `make docs-lint`           | Checks the type, word count and wording of each page under `docs/` and the wording of the contributor guides, as the [Documentation style guide](docs/contribute/style-guide.md#checks) describes |
 | `make docs-build`          | Builds the public site in strict mode and reports navigation, asset and rendering errors                                                      |
 | `make test`                | Runs the unit suite with the options in `TEST_ARGS`                                                                                            |
 | `make unit`                | Runs the full unit suite on `UNIT_JOBS` workers and fails when branch coverage falls below the floor in `pyproject.toml`                      |
@@ -104,13 +79,13 @@ Each package of `src/narwhal/` has its tests in `tests/<package>/`.
 - Shared setup lives in fixtures: a package's own in `tests/<package>/conftest.py`, those several packages use in `tests/conftest.py`.
 - A family of cases is one test with `pytest.mark.parametrize` and readable ids.
 - An error test asserts the exception and the field, engine or limit its message names, not the whole message.
-- Ruff refuses `time.sleep`, `asyncio.sleep`, `unittest.mock` and `unittest.TestCase` in tests. Use `monkeypatch` for environment variables and the working directory.
+- Ruff rejects `time.sleep`, `asyncio.sleep`, `unittest.mock` and `unittest.TestCase` in tests. Use `monkeypatch` for environment variables and the working directory.
 - A test has 5 s to run, or 30 s when marked `slow`.
 - `make unit` enforces `fail_under` in `[tool.coverage.report]`.
 
 ### Writing docstrings, comments and help text
 
-Each module and each public class, function and method has a docstring of one sentence on one line. Ruff refuses a public name without one in `src`, `tools` and `overrides`, and a module or class without one in `tests`. A test function has none, because its name states the behavior.
+Each module and each public class, function and method has a docstring of one sentence on one line. Ruff requires one on each public name in `src`, `tools` and `overrides`, and on each module and class in `tests`. Leave it out of test functions, because the name states the behavior.
 
 Say what the thing is for, and leave the arguments and the steps to the code.
 
@@ -157,7 +132,7 @@ Run `make chart-check` after a change to any of these:
 Run `make chart-e2e` manually after a change to any of these:
 
 - the fleet controller
-- the chart's controller, RBAC, admission policy or direct engines
+- the chart's controller, role-based access control (RBAC), admission policy or direct engines
 - the router or HAProxy objects
 - the router lease
 
@@ -185,12 +160,12 @@ The check writes `report.json`, the per-request rows and the HAProxy log to the 
 | Unit and contracts | On each pull request to `main` that is ready for review | `make check` | Every check and test passes and coverage meets the required minimum |
 | Local end to end | On pull requests that can affect a local fleet | `make local-e2e` | The local fleet deploys, answers a request and stops |
 | Kubernetes end to end | Nightly on `main`, on pull requests that change the workflow or `tools/maintenance/chart_e2e.py`, and before a milestone pull request merges | `make chart-e2e` | All [chart checks on kind](deploy/helm/narwhal/README.md#checking-the-chart) pass |
-| Router performance | Before a milestone PR merges | `.venv/bin/python -m tools.measurement.router_benchmark.cli compare` with `--min-ratio` | The branch's median relayed frames per router CPU-second, divided by the corresponding median on `main`, meets or exceeds the threshold for this host and these options. |
+| Router performance | Before a milestone pull request (PR) merges | `.venv/bin/python -m tools.measurement.router_benchmark.cli compare` with `--min-ratio` | The branch's median relayed frames per router CPU-second, divided by the corresponding median on `main`, meets or exceeds the threshold for this host and these options. |
 | Fleet | Before a milestone PR merges, once per engine backend | `make fleet-qualify` | `plan`, `run` and `down` succeed, and every check in the fleet table below passes |
 
 Each qualification command returns a nonzero exit status if its tier fails.
 
-`make local-e2e` runs `narwhal deploy --target local` on CPUs: `init` with the default llama.cpp template, `plan`, `run` and `status`, one request through the router, and `down --delete`. It downloads the llama.cpp build and a small model, and fails when a command fails, a live check does not hold or the request returns no token. CI runs it on a pull request that changes `src/narwhal/` outside `gateway/` and the SGLang and TensorRT-LLM backends, `pyproject.toml`, `constraints-dev.txt`, the `Makefile`, `.github/workflows/ci.yml`, `tools/maintenance/install_pinned.py` or the check itself.
+`make local-e2e` runs `narwhal deploy --target local` on CPUs: `init` with the default llama.cpp template, `plan`, `run` and `status`, one request through the router, and `down --delete`. It downloads the llama.cpp build and a small model, and fails when a command fails, a live check fails or the request returns no token. CI runs it on a pull request that changes `src/narwhal/` outside `gateway/` and the SGLang and TensorRT-LLM backends, `pyproject.toml`, `constraints-dev.txt`, the `Makefile`, `.github/workflows/ci.yml`, `tools/maintenance/install_pinned.py` or the check itself.
 
 To check the router's relay efficiency, compare `src/` of `main` and of the integration branch on one quiet host:
 
@@ -212,23 +187,17 @@ Each qualification starts a new run and repeats profiling, calibration and the t
 
 | Check | Passes when |
 | --- | --- |
-| `status` | Every stage passed, every live check holds and no container is unrecorded |
+| `status` | Every stage passed, every live check passes and no container is unrecorded |
 | `fleet` | Every deployed engine is active and accepts new requests. Every router responds and at least one router reports ready. |
 | `monitoring` | **Prometheus:** Every deployed engine, sidecar, router and witness has a scrape target that reports up. All rules evaluate successfully. Since the trial began, `NarwhalWatchdog` must have fired and no other alert may have fired. **Grafana:** Queries on the **Narwhal Orchestrator** dashboard must return data. The queries listed in `MAY_BE_EMPTY` may return no data, as may the **Lease witness** panel when the fleet has no witness. |
 | `trial` | The capacity trial met the thresholds of the trial file |
 | `baseline` | With `--baseline`, compare runs with the same backend, engine count, GPUs, model and trial file. At each request rate, compare median TTFT and median TPOT separately. Each must be at most its baseline median multiplied by `--max-ratio` (default 1.1). |
 
-Find `result.json`, the `run/` directory and each command's output in the qualification output directory. By default, the command creates that directory under `runs/qualification/`. Use `--out` to choose its path. The result document has type `narwhal.fleet-qualification`. Keep the results with the private records. `--release-manifest` and `--skip-signature-check` are passed to `narwhal deploy`. CI does not run this tier: the repository is public, and a self-hosted runner would hold SSH access to the GPU hosts.
+Find `result.json`, the `run/` directory and each command's output in the qualification output directory. By default, the command creates that directory under `runs/qualification/`. Use `--out` to choose its path. The result document has type `narwhal.fleet-qualification`. Keep the results with the private records. `--release-manifest` and `--skip-signature-check` are passed to `narwhal deploy`. CI does not run this tier: the repository is public, and a self-hosted runner would have SSH access to the GPU hosts.
 
 To inspect a running fleet in Grafana, deploy it as described in [Deploying to SSH hosts](docs/deploy/ssh.md) and run `narwhal deploy tunnel`. Open the **Narwhal Orchestrator** dashboard and save screenshots of the relevant panels with the private records. The qualification command tears down its fleet after the checks.
 
 ### Documentation preview
-
-Install the documentation tools:
-
-```bash
-make docs-setup
-```
 
 Start the local preview:
 

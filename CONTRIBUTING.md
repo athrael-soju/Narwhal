@@ -1,5 +1,7 @@
 # Contributing
 
+Follow this guide to report an issue or open a pull request.
+
 ## Before you start
 
 Use the [issue chooser](https://github.com/athrael-soju/Narwhal/issues/new/choose) to report a failure, request a feature or suggest a documentation correction. Search the open issues and pull requests first. For a feature or a milestone task, wait for a maintainer's approval on the issue.
@@ -37,7 +39,7 @@ Use a Conventional Commit prefix in the title, such as `fix: preserve queued req
 In the description:
 
 - Fill in the **Change** and **Checks** sections of the template. For a `fix`, also fill in **Review context**.
-- Tick the box to confirm that you read and followed both guides.
+- Tick the box to confirm that you read and followed this guide and the documentation style guide.
 - Use up to 400 words, plus any fenced code.
 - For a `feat`, `fix`, `perf` or breaking change, link to a Narwhal issue.
 

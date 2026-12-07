@@ -115,7 +115,7 @@ Pass `--router-url` with the URL of the active router when a router serves the f
 
 ### Set the deadline
 
-Set `engine.first_token_timeout_s` above the candidate and set `engine.first_token_calibration_path` to the calibration file. The `calibration` gate of preflight fails while the deadline is at or below the candidate. In a deployment, the `fleet-limits` stage sets the deadline to the candidate plus the margin of the fleet file. See [Profiling, calibration and fabric](../reference/configuration/measurement.md).
+Set `engine.first_token_timeout_s` above the candidate and set `engine.first_token_calibration_path` to the calibration file. If the deadline is at or below the candidate, the `calibration` gate of preflight fails. In a deployment, the `fleet-limits` stage sets the deadline to the candidate plus the margin of the fleet file. See [Profiling, calibration and fabric](../reference/configuration/measurement.md).
 
 ### Extend an earlier calibration
 
