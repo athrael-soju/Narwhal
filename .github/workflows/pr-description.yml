@@ -1,6 +1,5 @@
 name: pr-description
 on:
-  # This event has access to repository secrets. Check out only `main` in this workflow.
   pull_request_target:
     types: [opened, reopened, edited, synchronize, ready_for_review, labeled, unlabeled]
   workflow_dispatch:
@@ -33,7 +32,6 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number || inputs.pr_number }}
         run: python3 tools/maintenance/check_pull_request.py "$PR_NUMBER"
 
-  # Show the result of a manual run on the pull request.
   report:
     if: always() && github.event_name == 'workflow_dispatch'
     needs: validate
