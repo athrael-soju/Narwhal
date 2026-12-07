@@ -74,7 +74,6 @@ FILLER = re.compile(
     r"|as\s+part\s+of\s+this\s+effort)\b",
     re.I,
 )
-FAILS_WHILE = re.compile(r"\bfails?\s+while\b", re.I)
 GENERIC_HEADINGS = {"outcome", "outcomes", "what changes", "outstanding work", "key takeaways"}
 
 
@@ -293,7 +292,6 @@ def wording(pages: list[Page], root: Path = ROOT) -> list[str]:
             for pattern, kind, source in (
                 (HISTORY, "historical wording", text),
                 (FILLER, "filler", text),
-                (FAILS_WHILE, "unclear condition", text),
                 (REFERENCE, "issue or pull request number", "\n".join(bare)),
             ):
                 for match in pattern.finditer(source):

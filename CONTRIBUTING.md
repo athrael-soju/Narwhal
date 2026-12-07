@@ -1,7 +1,5 @@
 # Contributing
 
-Follow this guide to report an issue or open a pull request.
-
 ## Before you start
 
 Use the [issue chooser](https://github.com/athrael-soju/Narwhal/issues/new/choose) to report a failure, request a feature or suggest a documentation correction. Search the open issues and pull requests first. For a feature or a milestone task, wait for a maintainer's approval on the issue.
@@ -23,8 +21,8 @@ make check
 
 | Guide | Use it to |
 | --- | --- |
-| [Development](DEVELOPMENT.md) | Write tests and docstrings, run the checks and deliver milestones |
-| [Source layout](src/README.md) | Find the package that owns a change |
+| [Development](DEVELOPMENT.md) | Run checks, write tests and deliver milestones |
+| [Source layout](src/README.md) | Find your way around the code |
 | [Documentation style guide](docs/contribute/style-guide.md) | Write documentation, pull requests and release notes |
 
 ## Pull requests

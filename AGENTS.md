@@ -1,7 +1,5 @@
 # Agent instructions
 
-Follow these instructions when you change this repository.
-
 ## Before you start
 
 - Read [CONTRIBUTING.md](CONTRIBUTING.md) before you change code.
@@ -10,13 +8,13 @@ Follow these instructions when you change this repository.
 - For a feature or a milestone task, check that a maintainer approved it on the issue.
 - Combine small fixes, such as typos, into one pull request.
 
-The person who submits the pull request must review every line, run the tests and be able to explain the change. If a rule here fails, stop and tell them what is missing.
+The person who submits the pull request must review every line, run the tests and be able to explain the change.
 
 ## Make the change
 
-- Find the package that owns the change in the [source layout](src/README.md).
+- Use the [source layout](src/README.md) to find the right package.
 - Follow the test, docstring and comment rules in [DEVELOPMENT.md](DEVELOPMENT.md).
-- Change only what the task needs. Keep existing text unless the change makes it wrong.
+- Change only the code and text that the task requires.
 - Edit the source of a generated file, then run `make generate`.
 - Update the documentation when a command, setting, route, metric or journal field changes.
 - Keep credentials, addresses, hardware details and run outputs out of commits, issues and pull requests.
