@@ -14,7 +14,7 @@
 
 Stage new files with `git add` before you run `make check`.
 
-Continuous integration (CI) runs on pull requests to `main` that are ready for review. To run it on another branch:
+Continuous integration (CI) runs on pull requests to `main` and `integration` that are ready for review. To run it on another branch:
 
 ```bash
 gh workflow run ci.yml --ref <branch>
@@ -38,6 +38,39 @@ make docs-setup
 - Use `pytest.mark.parametrize` for similar cases.
 - Use `monkeypatch` instead of `unittest.mock`.
 - Keep each test under 5 seconds. For up to 30 seconds, mark it `slow`.
+
+## Live tests
+
+Live tests run on GPUs. Each label sets the minimum setup and the pass criterion. Requirements in the issue take precedence.
+
+| Label | Changed paths | Minimum setup | Pass criterion |
+| --- | --- | --- | --- |
+| `live: none` | `serving/`, `observability/`, Markdown files and paths outside `src/`, `deploy/` and `Dockerfile` | No GPU | `make check` passes |
+| `live: single-gpu` | `dev/` | One GPU | A local fleet completes a request |
+| `live: role-switch` | `scheduling/` and `runtime/` | Three engines | Engines switch roles under load with no failed requests |
+| `live: fleet` | `deploy/`, `Dockerfile` and other paths in `src/` | Two engines for each affected backend, on SSH hosts or Kubernetes | A new deployment passes its checks and returns correct output for split requests |
+| `live: benchmark` | Any, set by a maintainer | Fleet and load from the issue | Results from the same fleet before and after the change |
+
+These changes have additional requirements:
+
+- **KV transfer between hosts**: Use two engine hosts.
+- **Engine recovery**: Stop an engine under load. The engine restarts and rejoins placement.
+
+### Live test labels
+
+If a pull request requires a live test, the `Check PR description` check fails until the description lists the results and a maintainer adds `live: passed`. The table lists who sets each label.
+
+| Label | Set by | Purpose |
+| --- | --- | --- |
+| Test labels on a pull request | `live-labels.yml`, from the changed paths | Specify the required tests |
+| Test labels on an issue | `issue-labels.yml`, from the `Package:` or `Packages:` line | Specify the expected tests |
+| `live: passed` | A maintainer, after CI passes | Accepts the results for the current commits |
+| `live: waived` | A maintainer | Skips all live tests |
+| `triage` | `issue-labels.yml` | Marks an issue with no `live:` label or no type label |
+
+After a push, a maintainer removes `live: passed` and adds it again to accept the new commits.
+
+For an issue, `issue-labels.yml` sets `live: none` only if "GPU fleet time" starts with "None".
 
 ## Docstrings and comments
 

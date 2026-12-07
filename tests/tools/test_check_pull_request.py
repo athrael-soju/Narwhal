@@ -8,8 +8,14 @@ from pathlib import Path
 
 import pytest
 
-from tools.maintenance import check_pull_request
-from tools.maintenance.check_pull_request import CONFIRMATION, MAX_WORDS, exemption, problems
+from tools.maintenance import check_pull_request, live_tests
+from tools.maintenance.check_pull_request import (
+    CONFIRMATION,
+    MAX_WORDS,
+    exemption,
+    live_problems,
+    problems,
+)
 
 ROOT = Path(__file__).resolve().parents[2]
 TEMPLATE = (ROOT / ".github" / "PULL_REQUEST_TEMPLATE.md").read_text()
@@ -29,6 +35,7 @@ Queued requests survive a failover. Refs #12.
 Stop the primary router under load.
 """
 FILES = ["src/narwhal/cli.py", "CHANGELOG.md"]
+RESULTS = "\n## Live test results\n\nThe fleet completed a request on 13b0bbfe.\n"
 
 
 def found(title: str = "fix: keep requests", body: str = BODY, files: list[str] = FILES) -> str:
@@ -107,11 +114,49 @@ def test_bots_and_the_exempt_label_skip_the_check(kind, labels, skipped):
     assert (exemption(pull) is not None) is skipped
 
 
-@pytest.mark.parametrize(("body", "status"), [(BODY, 0), (None, 1)])
-def test_main_reads_the_pull_request_and_every_page_of_its_files(
-    body, status, argv, monkeypatch, capsys
+@pytest.mark.parametrize(
+    ("body", "passed", "problem"),
+    [
+        pytest.param(BODY, True, "## Live test results", id="no-section"),
+        pytest.param(TEMPLATE, True, "## Live test results", id="unedited-template"),
+        pytest.param(
+            BODY + RESULTS.replace("13b0bbfe", "main"), True, "## Live test results", id="no-commit"
+        ),
+        pytest.param(BODY + RESULTS, False, "live: passed", id="not-accepted"),
+    ],
+)
+def test_a_live_test_needs_results_and_a_maintainers_label(body, passed, problem):
+    [line] = live_problems(body, {"live: fleet"}, passed)
+
+    assert problem in line
+    assert "live: fleet" in line
+
+
+def test_accepted_results_and_changes_without_a_live_test_pass():
+    assert not list(live_problems(BODY + RESULTS, {"live: fleet"}, True))
+    assert not list(live_problems(BODY, set(), False))
+
+
+@pytest.mark.parametrize(
+    ("body", "labels", "status"),
+    [
+        pytest.param(BODY + RESULTS, ["live: passed"], 0, id="accepted"),
+        pytest.param(BODY + RESULTS, [], 1, id="not-accepted"),
+        pytest.param(BODY, ["live: none"], 1, id="none-does-not-waive"),
+        pytest.param(BODY, ["live: waived"], 0, id="waived"),
+        pytest.param(None, ["live: waived"], 1, id="no-description"),
+    ],
+)
+def test_main_reads_the_pull_request_its_labels_and_every_page_of_its_files(
+    body, labels, status, argv, monkeypatch, capsys
 ):
-    pull = {"title": "fix: a", "body": body, "user": {"type": "User"}, "labels": []}
+    pull = {
+        "title": "fix: a",
+        "body": body,
+        "user": {"type": "User"},
+        "labels": [{"name": name} for name in labels],
+        "head": {"sha": "abc"},
+    }
     pages = [[{"filename": FILES[0]}], [{"filename": FILES[1]}]]
 
     def run(command: list[str], **_: object) -> subprocess.CompletedProcess[str]:
@@ -119,6 +164,7 @@ def test_main_reads_the_pull_request_and_every_page_of_its_files(
         return subprocess.CompletedProcess(command, 0, json.dumps(reply))
 
     monkeypatch.setattr(subprocess, "run", run)
+    monkeypatch.setattr(live_tests, "passed_on_head", lambda number, sha: sha == "abc")
     argv("7")
 
     assert check_pull_request.main() == status

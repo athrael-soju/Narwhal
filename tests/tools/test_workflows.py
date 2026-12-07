@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import copy
+import os
 import re
 import shlex
+import subprocess
 from collections.abc import Callable
 from pathlib import Path
 
@@ -602,7 +604,7 @@ def test_dependabot_updates_actions_and_python_pins_with_allowed_titles():
     assert updates["pip"]["ignore"] == [{"dependency-name": "pymdown-extensions"}]
 
 
-def test_ci_runs_every_job_on_each_pull_request_to_main_that_is_ready_for_review():
+def test_ci_runs_every_job_on_each_pull_request_that_is_ready_for_review():
     workflow = load("ci.yml")
     jobs = dict(workflow["jobs"])
     ready = "github.event_name != 'pull_request' || !github.event.pull_request.draft"
@@ -610,7 +612,7 @@ def test_ci_runs_every_job_on_each_pull_request_to_main_that_is_ready_for_review
     gates = jobs.pop("gates")
 
     assert triggers(workflow)["pull_request"] == {
-        "branches": ["main"],
+        "branches": ["main", "integration"],
         "types": ["opened", "synchronize", "reopened", "ready_for_review"],
     }
     assert {job["if"] for job in jobs.values()} == {ready}
@@ -640,9 +642,58 @@ def test_the_description_check_runs_only_the_code_of_main():
     assert set(triggers(workflow)) == {"pull_request", "workflow_dispatch"}
     assert workflow["permissions"] == {}
     assert validate["name"] == "Check PR description"
-    assert validate["permissions"] == {"contents": "read", "pull-requests": "read"}
+    assert validate["permissions"] == {
+        "actions": "read",
+        "contents": "read",
+        "pull-requests": "read",
+    }
     assert checkout["with"] == {"ref": "main", "persist-credentials": False}
     assert check["run"] == 'python3 tools/maintenance/check_pull_request.py "$PR_NUMBER"'
+
+
+def test_the_live_label_workflow_runs_only_the_code_of_main():
+    workflow = load("live-labels.yml")
+    job = workflow["jobs"]["label"]
+    checkout, label = job["steps"]
+
+    assert set(triggers(workflow)) == {"workflow_run", "schedule", "workflow_dispatch"}
+    assert triggers(workflow)["workflow_run"]["workflows"] == [load("pr-description.yml")["name"]]
+    assert workflow["permissions"] == {}
+    assert job["permissions"] == {"contents": "read", "pull-requests": "write"}
+    assert checkout["with"] == {"ref": "main", "persist-credentials": False}
+    assert label["run"] == "python3 tools/maintenance/live_tests.py"
+
+
+@pytest.mark.parametrize(
+    ("labels", "change"),
+    [
+        ("", "--add-label triage"),
+        ("bug", "--add-label triage"),
+        ("live: fleet\ntriage", "--add-label triage"),
+        ("bug\nlive: fleet\ntriage", "--remove-label triage"),
+        ("bug\nlive: fleet", ""),
+    ],
+    ids=["no-labels", "no-live-label", "no-type-label", "complete", "unchanged"],
+)
+def test_an_issue_keeps_triage_until_it_has_a_type_and_a_live_label(tmp_path, labels, change):
+    checkout, label, step = load("issue-labels.yml")["jobs"]["label"]["steps"]
+    gh = tmp_path / "gh"
+    gh.write_text('#!/bin/sh\nif [ "$1" = api ]; then printf "%s" "$LABELS"; else echo "$@"; fi\n')
+    gh.chmod(0o755)
+    env = {
+        "PATH": f"{tmp_path}:{os.environ['PATH']}",
+        "LABELS": labels,
+        "GH_REPO": "example/repo",
+        "ISSUE_NUMBER": "7",
+    }
+
+    result = subprocess.run(
+        ["bash", "-c", step["run"]], env=env, capture_output=True, text=True, check=True
+    )
+
+    assert result.stdout.strip() == (f"issue edit 7 {change}" if change else "")
+    assert checkout["if"] == label["if"] == "github.event.action == 'opened'"
+    assert label["run"] == 'python3 tools/maintenance/live_tests.py --issue "$ISSUE_NUMBER"'
 
 
 @pytest.mark.parametrize("name", ["ci.yml", "pr-title.yml", "pr-description.yml"])

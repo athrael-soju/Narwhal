@@ -1,21 +1,38 @@
 name: issue-labels
 on:
   issues:
-    types: [opened, unlabeled]
+    types: [opened, labeled, unlabeled]
 permissions:
+  contents: read
   issues: write
+concurrency:
+  group: issue-labels-${{ github.event.issue.number }}
 jobs:
   label:
     runs-on: ubuntu-latest
     steps:
-      - name: Assign triage when an issue has no labels
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: github.event.action == 'opened'
+        with:
+          persist-credentials: false
+      - name: Add live test labels to a new issue
+        if: github.event.action == 'opened'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+        run: python3 tools/maintenance/live_tests.py --issue "$ISSUE_NUMBER"
+      - name: Update the triage label
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           ISSUE_NUMBER: ${{ github.event.issue.number }}
         run: |
           set -euo pipefail
-          count=$(gh api "repos/$GH_REPO/issues/$ISSUE_NUMBER/labels" --jq 'length')
-          if [ "$count" -eq 0 ]; then
-            gh issue edit "$ISSUE_NUMBER" --repo "$GH_REPO" --add-label triage
+          labels=$(gh api "repos/$GH_REPO/issues/$ISSUE_NUMBER/labels?per_page=100" --jq '.[].name')
+          live=$(grep -c '^live: ' <<< "$labels" || true)
+          type=$(grep -cvE '^(live: .*|triage|)$' <<< "$labels" || true)
+          if [ "$live" -eq 0 ] || [ "$type" -eq 0 ]; then
+            gh issue edit "$ISSUE_NUMBER" --add-label triage
+          elif grep -qx triage <<< "$labels"; then
+            gh issue edit "$ISSUE_NUMBER" --remove-label triage
           fi

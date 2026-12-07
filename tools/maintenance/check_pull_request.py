@@ -3,9 +3,7 @@
 from __future__ import annotations
 
 import argparse
-import json
 import re
-import subprocess
 import sys
 from collections.abc import Iterable, Iterator
 from pathlib import Path
@@ -14,10 +12,11 @@ from typing import Any
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from tools.maintenance import check_docs
+from tools.maintenance import check_docs, live_tests
+from tools.maintenance.live_tests import REPOSITORY, api
 
-REPOSITORY = "athrael-soju/Narwhal"
 GUIDE = f"https://github.com/{REPOSITORY}/blob/main/CONTRIBUTING.md#pull-requests"
+LIVE_TESTS = f"https://github.com/{REPOSITORY}/blob/main/DEVELOPMENT.md#live-tests"
 EXEMPT = "guide-exempt"
 MAX_WORDS = 400
 # Title types for changes that affect Narwhal users.
@@ -27,6 +26,7 @@ TEMPLATE = check_docs.ROOT / ".github" / "PULL_REQUEST_TEMPLATE.md"
 TITLE = re.compile(r"(\w+)(!?)(?:\([^)]*\))?(!?):")
 COMMENT = re.compile(r"<!--.*?(?:-->|\Z)", re.S)
 CONFIRMATION = re.compile(r"^\s*[-*] \[([ xX])\] I have read and followed the .*$", re.M)
+COMMIT = re.compile(r"\b(?=[0-9a-f]*\d)[0-9a-f]{7,40}\b")
 ISSUE = re.compile(rf"(?<![\w/&#.-])#\d+\b|github\.com/{REPOSITORY}/issues/\d+", re.I)
 
 
@@ -45,17 +45,26 @@ def sections(page: check_docs.Page) -> dict[str, str]:
     return {name: "\n".join(lines).strip() for name, lines in found.items()}
 
 
+def written(body: str) -> str:
+    """Description without the instructions from the template."""
+    text = CONFIRMATION.sub("", COMMENT.sub("", body.replace("\r\n", "\n")))
+    instructions = {line for line in TEMPLATE.read_text().splitlines() if line[:1] not in ("", "#")}
+    return "\n".join(line for line in text.splitlines() if line.rstrip() not in instructions)
+
+
+def description(text: str) -> check_docs.Page:
+    """Pull request description as a documentation page."""
+    return check_docs.Page(check_docs.ROOT / "description", "", text, 0)
+
+
 def problems(title: str, body: str, files: Iterable[str]) -> Iterator[str]:
     """Messages for the contributing guide rules that a pull request breaks."""
     match = TITLE.match(title)
     kind = match[1] if match else ""
     user_facing = kind in USER_FACING or bool(match and (match[2] or match[3]))
-    text = COMMENT.sub("", body.replace("\r\n", "\n"))
-    confirmation = CONFIRMATION.search(text)
-    text = CONFIRMATION.sub("", text)
-    instructions = {line for line in TEMPLATE.read_text().splitlines() if line[:1] not in ("", "#")}
-    text = "\n".join(line for line in text.splitlines() if line.rstrip() not in instructions)
-    page = check_docs.Page(check_docs.ROOT / "description", "", text, 0)
+    confirmation = CONFIRMATION.search(COMMENT.sub("", body.replace("\r\n", "\n")))
+    text = written(body)
+    page = description(text)
     found = sections(page)
 
     for name in ("Change", "Checks", *(["Review context"] if kind == "fix" else [])):
@@ -85,15 +94,22 @@ def problems(title: str, body: str, files: Iterable[str]) -> Iterator[str]:
         yield 'Describe the change under "## [Unreleased]" in CHANGELOG.md.'
 
 
-def api(path: str, *arguments: str) -> Any:
-    """GitHub API response for a path in the repository."""
-    result = subprocess.run(
-        ["gh", "api", f"repos/{REPOSITORY}/{path}", *arguments],
-        check=True,
-        stdout=subprocess.PIPE,
-        text=True,
-    )
-    return json.loads(result.stdout)
+def live_problems(body: str, tests: set[str], passed: bool) -> Iterator[str]:
+    """Messages for live test results that are missing or not yet accepted."""
+    if not tests:
+        return
+    names = ", ".join(f"`{name}`" for name in sorted(tests))
+    results = sections(description(written(body))).get("live test results", "")
+    if not COMMIT.search(results):
+        yield (
+            f"Add the results and commit SHA for {names} to the "
+            f'"## Live test results" section. See {LIVE_TESTS}'
+        )
+    elif not passed:
+        yield (
+            f"The live test results for {names} require the `{live_tests.PASSED}` label from "
+            "a maintainer."
+        )
 
 
 def exemption(pull: dict[str, Any]) -> str | None:
@@ -115,9 +131,16 @@ def main() -> int:
     if reason:
         print(f"Skipped #{number}: {reason}.")
         return 0
-    pages = api(f"pulls/{number}/files?per_page=100", "--paginate", "--slurp")
-    files = [file["filename"] for page in pages for file in page]
-    found = list(problems(pull["title"], pull["body"] or "", files))
+    body = pull["body"] or ""
+    files = live_tests.changed_files(number)
+    found = list(problems(pull["title"], body, [file["filename"] for file in files]))
+    labels = {label["name"] for label in pull["labels"]}
+    if live_tests.WAIVED not in labels:
+        tests = live_tests.needed(live_tests.paths(files)) | labels & live_tests.TESTS
+        passed = live_tests.PASSED in labels and live_tests.passed_on_head(
+            number, pull["head"]["sha"]
+        )
+        found += live_problems(body, tests, passed)
     for line in found:
         print(f"- {line}")
     if found:

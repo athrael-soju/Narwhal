@@ -1,0 +1,29 @@
+name: live-labels
+# GitHub gives pull request workflows from forks a read-only token. This workflow runs from main,
+# where its token can add labels.
+on:
+  workflow_run:
+    workflows: [pr-description]
+    types: [completed]
+  schedule:
+    - cron: '23 */6 * * *'
+  workflow_dispatch: {}
+permissions: {}
+concurrency:
+  group: live-labels
+jobs:
+  label:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          persist-credentials: false
+      - name: Update the live test labels of open pull requests
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 tools/maintenance/live_tests.py

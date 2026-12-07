@@ -4,6 +4,8 @@
 
 Use the [issue chooser](https://github.com/athrael-soju/Narwhal/issues/new/choose) to report a failure, request a feature or suggest a documentation correction. Search the open issues and pull requests first. For a feature or a milestone task, wait for a maintainer's approval on the issue.
 
+Changes to local GPU fleets, engine launch, KV transfer, placement and role switching require a [live test](DEVELOPMENT.md#live-tests). The `live:` labels on the issue specify the minimum setup. Choose an issue only if you have that setup. If the issue has no `live:` label, wait for a maintainer to add one.
+
 Report vulnerabilities as described in the [security policy](SECURITY.md).
 
 ## Set up
@@ -29,13 +31,13 @@ make check
 
 A milestone task targets `integration`. Any other change targets `main`.
 
-Keep each branch to one change, and open a draft while work continues. Run `make check` before you mark it ready for review.
+Keep each branch to one change, and open a draft while work continues. Before you mark it ready for review, run `make check` and the tests listed in the issue.
 
 Use a Conventional Commit prefix in the title, such as `fix: preserve queued requests`.
 
 In the description:
 
-- Fill in the **Change** and **Checks** sections of the template. For a `fix`, also fill in **Review context**.
+- Fill in the **Change** and **Checks** sections of the template. For a `fix`, also fill in **Review context**. If the change requires a live test, also fill in **Live test results**.
 - Tick the box to confirm that you read and followed this guide and the documentation style guide.
 - Use up to 400 words, plus any fenced code.
 - For a `feat`, `fix`, `perf` or breaking change, link to a Narwhal issue.
