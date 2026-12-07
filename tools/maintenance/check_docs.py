@@ -73,6 +73,22 @@ FILLER = re.compile(
     r"|as\s+part\s+of\s+this\s+effort)\b",
     re.I,
 )
+# "cancelled" is absent because documented outcomes and metrics such as `narwhal_cancelled_total`
+# spell it that way.
+BRITISH = re.compile(
+    r"\b(?:(?:mis)?behaviours?|(?:colour|favour|flavour|honour|labour|neighbour)\w*"
+    r"|centred?|centres|fibres?|metres?|catalogues?|licences?|defences?|artefacts?|grey"
+    r"|whilst|amongst|analys(?:ed?|ing)|(?:label|model|signal|travel)l(?:ed|ing)"
+    r"|(?:author|categor|custom|emphas|final|general|initial|maxim|minim|normal|optim|organ"
+    r"|parallel|priorit|quant|random|real|recogn|sanit|serial|special|stabil|standard|summar"
+    r"|synchron|token|util|virtual|visual)is(?:e[ds]?|ers?|ing|ations?))\b",
+    re.I,
+)
+CONTRACTION = re.compile(
+    r"\b(?:\w+n['\u2019]t|\w+['\u2019](?:re|ve|ll)|i['\u2019]m|(?:i|you|he|she|it|we|they)['\u2019]d"
+    r"|(?:it|that|there|here|what|who|let|he|she)['\u2019]s)\b",
+    re.I,
+)
 GENERIC_HEADINGS = {"outcome", "outcomes", "what changes", "outstanding work", "key takeaways"}
 
 
@@ -272,7 +288,7 @@ def duplicates(pages: list[Page], root: Path = ROOT) -> list[str]:
 
 
 def wording(pages: list[Page], root: Path = ROOT) -> list[str]:
-    """Historical wording, issue and pull request numbers, filler and generic headings."""
+    """Wording and headings that the documentation style guide refuses."""
     errors = []
     for page in pages:
         for run in runs(page.body):
@@ -286,6 +302,8 @@ def wording(pages: list[Page], root: Path = ROOT) -> list[str]:
             for pattern, kind, source in (
                 (HISTORY, "historical wording", text),
                 (FILLER, "filler", text),
+                (BRITISH, "British spelling", text),
+                (CONTRACTION, "contraction", text),
                 (REFERENCE, "issue or pull request number", "\n".join(bare)),
             ):
                 for match in pattern.finditer(source):

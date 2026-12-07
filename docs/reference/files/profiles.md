@@ -65,7 +65,7 @@ A reader rejects any other top-level field, a non-finite number, an unknown row 
 | `colocated_group` | string | Shared-device group of the engine. |
 | `colocated_target_role` | string | Role of the engine in this row: `prefill` or `decode`. |
 | `colocated_prefill_engines`, `colocated_decode_engines` | integer | Role mix of the group in this row. The two add up to at least 2. |
-| `colocated_prefill_rps`, `colocated_decode_rps` | float | Request rates of the neighbour load during the measurement. |
+| `colocated_prefill_rps`, `colocated_decode_rps` | float | Request rates of the neighbor load during the measurement. |
 
 The nine `cached_*` fields are set together. The six `colocated_*` fields are set together.
 
@@ -111,7 +111,7 @@ Each entry of `engines` has these fields:
 | `prefix_cache_hit_tokens` | integer or null | Prompt tokens served from the prefix cache during the cold sweep. Null when the engine exports no hit counter. |
 | `prefill_share` | object | `samples` with `slowdown` and `max_share`, or with the `reason` the share was left unfitted. |
 | `cached_prefill` | object | `samples` with the cached fit, or with the `reason` the engine kept a cold fit. |
-| `colocated_load` | object | Neighbour load of a shared-device measurement. |
+| `colocated_load` | object | Neighbor load of a shared-device measurement. |
 | `kept_prefill` | boolean | True when the prefill and cached prefill samples come from the rejected measurement before this one. |
 | `rejected_measurements` | list of strings | Rejection message of each earlier measurement of the engine in this run. Written when a decode fit was rejected. |
 | `seconds` | object | Elapsed seconds for each phase that ran: `warmup`, `prefill`, `decode`, `cached_prefill`, `fits`, `prefill_share` and `role_switch`; `engine` is the whole per-engine measurement. Phase values are per engine and do not add across concurrently measured engines. The `engine` value includes orchestration and role switching. |

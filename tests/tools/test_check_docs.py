@@ -235,6 +235,35 @@ def test_present_tense_participles_code_and_anchors_pass(pages, tmp_path, text):
     assert wording(pages(a=page(text)), tmp_path) == []
 
 
+@pytest.mark.parametrize(
+    ("text", "error"),
+    [
+        ("The behaviour differs.", "British spelling 'behaviour'"),
+        ("Neighbouring engines.", "British spelling 'Neighbouring'"),
+        ("It normalises the URL.", "British spelling 'normalises'"),
+        ("The engine doesn't start.", "contraction 'doesn't'"),
+        ("It\u2019s ready.", "contraction 'It\u2019s'"),
+        ("You'll see it.", "contraction 'You'll'"),
+    ],
+)
+def test_british_spelling_and_contractions_fail(pages, tmp_path, text, error):
+    [found] = wording(pages(a=page(text)), tmp_path)
+
+    assert found.replace('"', "'").endswith(error)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Set `--neighbour-decode-rps`.",
+        "The router's lease and the engines' ports.",
+        "A cancelled request raises otherwise realistic analyses with emphasis.",
+    ],
+)
+def test_code_possessives_and_american_words_pass(pages, tmp_path, text):
+    assert wording(pages(a=page(text)), tmp_path) == []
+
+
 def test_generated_pages_get_the_wording_check(pages, tmp_path):
     errors = wording(pages(a=GENERATED + "The stage no longer runs.\n"), tmp_path)
 

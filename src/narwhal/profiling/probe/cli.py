@@ -283,28 +283,28 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument(
         "--neighbour-prefill-rps",
         type=float,
-        help="requests per second to each prefill neighbour. Required with --colocated",
+        help="requests per second to each prefill neighbor. Required with --colocated",
     )
     ap.add_argument(
         "--neighbour-decode-rps",
         type=float,
-        help="requests per second to each decode neighbour. Required with --colocated",
+        help="requests per second to each decode neighbor. Required with --colocated",
     )
     ap.add_argument(
         "--neighbour-prefill-tokens",
         type=int,
-        help="input tokens of each request to a prefill neighbour. Required with --colocated",
+        help="input tokens of each request to a prefill neighbor. Required with --colocated",
     )
     ap.add_argument(
         "--neighbour-decode-input-tokens",
         type=int,
-        help="input tokens of each request to a decode neighbour. Required with --colocated",
+        help="input tokens of each request to a decode neighbor. Required with --colocated",
     )
     ap.add_argument(
         "--neighbour-decode-output-tokens",
         type=int,
-        help="output tokens of each request to a decode neighbour. Input plus output tokens fit "
-        "the live max_model_len of the neighbour. Required with --colocated",
+        help="output tokens of each request to a decode neighbor. Input plus output tokens fit "
+        "the live max_model_len of the neighbor. Required with --colocated",
     )
     return ap
 

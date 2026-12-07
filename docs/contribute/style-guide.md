@@ -139,5 +139,7 @@ make links docs-lint docs-build
 | Tracker references | Issue and pull request numbers |
 | Filler | `it is important to note`, `this ensures that`, `in order to` and `as part of this effort` |
 | Generic headings | `Outcome`, `What changes`, `Outstanding work` and `Key takeaways` |
+| British spelling | Common words such as `behaviour`, `colour` and `normalise` |
+| Contractions | `don't`, `it's`, `you'll` |
 
 Before requesting review, compare each command, default and field name with the code. Run any command you changed and check that its output supports the next step. For local site instructions, see [Documentation preview](https://github.com/athrael-soju/Narwhal/blob/main/CONTRIBUTING.md#documentation-preview).

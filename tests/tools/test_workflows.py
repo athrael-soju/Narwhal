@@ -602,17 +602,54 @@ def test_dependabot_updates_actions_and_python_pins_with_allowed_titles():
     assert updates["pip"]["ignore"] == [{"dependency-name": "pymdown-extensions"}]
 
 
-def test_ci_runs_on_a_dependabot_pull_request_without_the_box():
-    text = (WORKFLOWS / "ci.yml").read_text()
-    gate = (
-        "(github.event.pull_request.user.login == 'dependabot[bot]'"
-        " && github.event.action != 'edited')"
-    )
+def test_ci_runs_every_job_on_each_pull_request_that_is_not_a_draft():
+    workflow = load("ci.yml")
+    jobs = dict(workflow["jobs"])
+    ready = "github.event_name != 'pull_request' || !github.event.pull_request.draft"
+    report = jobs.pop("report")
+    gates = jobs.pop("gates")
 
-    assert text.count(gate) == 7
-    assert text.count(gate) == text.count(
-        "contains(github.event.pull_request.body, '- [x] Run CI')"
-    )
+    assert triggers(workflow)["pull_request"] == {
+        "types": ["opened", "synchronize", "reopened", "ready_for_review"]
+    }
+    assert {job["if"] for job in jobs.values()} == {ready}
+    assert gates["if"] == f"always() && ({ready})"
+    assert set(needs(gates)) == set(jobs)
+    assert needs(report) == ["gates"]
+
+
+@pytest.mark.parametrize(
+    ("name", "context"),
+    [("ci.yml", "context=gates"), ("pr-description.yml", "context='Check PR description'")],
+)
+def test_a_dispatched_check_reports_its_status_on_the_commit(name, context):
+    report = load(name)["jobs"]["report"]
+
+    assert report["if"] == "always() && github.event_name == 'workflow_dispatch'"
+    assert report["permissions"] == {"statuses": "write"}
+    assert "statuses/$GITHUB_SHA" in script(report)
+    assert context in script(report)
+
+
+def test_the_description_check_runs_only_the_code_of_main():
+    workflow = load("pr-description.yml")
+    validate = workflow["jobs"]["validate"]
+    checkout, check = validate["steps"]
+
+    assert set(triggers(workflow)) == {"pull_request_target", "workflow_dispatch"}
+    assert workflow["permissions"] == {}
+    assert validate["name"] == "Check PR description"
+    assert validate["permissions"] == {"contents": "read", "pull-requests": "read"}
+    assert checkout["with"] == {"ref": "main", "persist-credentials": False}
+    assert check["run"] == 'python3 tools/maintenance/check_pull_request.py "$PR_NUMBER"'
+
+
+@pytest.mark.parametrize("name", ["ci.yml", "pr-title.yml", "pr-description.yml"])
+def test_each_bot_pull_request_gets_every_required_check(name, jobs):
+    digests = load("digests.yml")["jobs"]["refresh"]
+
+    assert f"gh workflow run {name} " in script(digests)
+    assert f"gh workflow run {name} " in script(jobs["release-pr-ci"])
 
 
 def test_the_digest_workflow_refreshes_weekly_and_dispatches_ci():

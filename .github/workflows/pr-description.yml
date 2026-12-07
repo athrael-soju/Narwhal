@@ -1,0 +1,52 @@
+name: pr-description
+on:
+  # This event runs main's copy of the check, so a pull request cannot change the check it must
+  # pass. The job never checks out or runs code of the pull request.
+  pull_request_target:
+    types: [opened, reopened, edited, synchronize, ready_for_review, labeled, unlabeled]
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: Pull request number for a bot-created pull request
+        required: true
+        type: number
+permissions: {}
+concurrency:
+  group: pr-description-${{ github.event.pull_request.number || inputs.pr_number }}
+  cancel-in-progress: true
+jobs:
+  validate:
+    name: Check PR description
+    if: github.event_name == 'workflow_dispatch' || !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          persist-credentials: false
+      - name: Check the description against the contributing guide
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number || inputs.pr_number }}
+        run: python3 tools/maintenance/check_pull_request.py "$PR_NUMBER"
+
+  # The checks of a dispatched run do not count on the pull request of its branch.
+  report:
+    if: always() && github.event_name == 'workflow_dispatch'
+    needs: validate
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
+    permissions:
+      statuses: write
+    steps:
+      - name: Report the description status of a dispatched run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          STATE: ${{ needs.validate.result == 'success' && 'success' || 'failure' }}
+        run: |
+          gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" \
+            -f state="$STATE" -f context='Check PR description' -f description="Dispatched check: $STATE"
