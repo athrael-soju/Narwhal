@@ -162,8 +162,7 @@ jobs:
           LOCAL_E2E_RESULT: ${{ needs.local-e2e.result }}
         run: test "$CHECKS_RESULT" = success && test "$UNIT_RESULT" = success && test "$PACKAGE_RESULT" = success && test "$IMAGE_RESULT" = success && test "$LOCAL_E2E_RESULT" = success
 
-  # GitHub does not show the checks of a `workflow_dispatch` run on the pull request. This job posts
-  # the result as a commit status, which the pull request does show.
+  # Manual runs do not appear on the pull request, so this job posts the result there.
   report:
     if: always() && github.event_name == 'workflow_dispatch'
     needs: gates
