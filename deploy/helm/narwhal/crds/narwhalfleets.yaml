@@ -7,7 +7,7 @@ metadata:
     "app.kubernetes.io/name": "narwhal"
     "app.kubernetes.io/part-of": "narwhal"
   annotations:
-    "narwhal-inference.com/schema-sha256": "7ea61277852fdc2e572259d49fff3545761b7578bbbcc53345a9b8d3a8490a1a"
+    "narwhal-inference.com/schema-sha256": "fc71356f3723261e1107df3c21ef1065d2acb2bf077f5ee5c6b611dd5d2bb45c"
 spec:
   group: "narwhal-inference.com"
   names:
@@ -951,7 +951,7 @@ spec:
                       default: 2
                     decodeRepeats:
                       type: "integer"
-                      description: "Number of measurements per decode sweep point. The default depends on the engine backend"
+                      description: "Number of measurements per decode sweep point. If unset, deployment uses 1 for SGLang and 3 for the other supported backends"
                       minimum: 1
                       maximum: 100
                   default: {}

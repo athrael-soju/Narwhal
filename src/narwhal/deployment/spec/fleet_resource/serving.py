@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from ....backends import DECODE_REPEATS_SUMMARY
 from ....profiling.calibration import MIN_SAMPLES_PER_GROUP
 from .identity import (
     HAPROXY_REPLICAS,
@@ -103,8 +104,8 @@ PROFILING = object_field(
         ),
         "warmupRequests": integer_field("Requests sent before measuring", 0, 100_000, default=2),
         "decodeRepeats": integer_field(
-            "Number of measurements per decode sweep point. The default depends on the engine "
-            "backend",
+            "Number of measurements per decode sweep point. If unset, deployment uses "
+            f"{DECODE_REPEATS_SUMMARY}",
             1,
             100,
         ),
