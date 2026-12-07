@@ -61,11 +61,11 @@ narwhal-profile [-h] [--version] [--metrics-url METRICS_URL] [--format {text,jso
 | `--warmup-requests` | integer | `0` | Discarded requests that each engine serves in each role before its sweep, at least 0. |
 | `--prefill-repeats` | integer | `3` | Repetitions of each prefill length, at least 3. The fit uses their median. |
 | `--colocated` | flag | | Send load to the other engines of the shared_device group of each profiled engine during the live sweep. Requires the five `--neighbour-`* options. |
-| `--neighbour-prefill-rps` | float | | Requests per second to each prefill neighbor. Required with `--colocated`. |
-| `--neighbour-decode-rps` | float | | Requests per second to each decode neighbor. Required with `--colocated`. |
-| `--neighbour-prefill-tokens` | integer | | Input tokens of each request to a prefill neighbor. Required with `--colocated`. |
-| `--neighbour-decode-input-tokens` | integer | | Input tokens of each request to a decode neighbor. Required with `--colocated`. |
-| `--neighbour-decode-output-tokens` | integer | | Output tokens of each request to a decode neighbor. Input plus output tokens fit the live max_model_len of the neighbor. Required with `--colocated`. |
+| `--neighbour-prefill-rps` | float | | Requests per second to each prefill neighbour. Required with `--colocated`. |
+| `--neighbour-decode-rps` | float | | Requests per second to each decode neighbour. Required with `--colocated`. |
+| `--neighbour-prefill-tokens` | integer | | Input tokens of each request to a prefill neighbour. Required with `--colocated`. |
+| `--neighbour-decode-input-tokens` | integer | | Input tokens of each request to a decode neighbour. Required with `--colocated`. |
+| `--neighbour-decode-output-tokens` | integer | | Output tokens of each request to a decode neighbour. Input plus output tokens fit the live max_model_len of the neighbour. Required with `--colocated`. |
 
 - A live sweep is a run without `--merge`, `--refit-samples` and `--copy-from`. The other modes reject `--observation-timeout-s`, `--router-url`, `--no-router` and `--metrics-url`.
 - `--router-url` and `--no-router` exclude each other. `--router-url` is an `http://` or `https://` URL.
