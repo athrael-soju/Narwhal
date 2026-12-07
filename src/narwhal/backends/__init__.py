@@ -21,6 +21,7 @@ if TYPE_CHECKING:
 
 GROUP = "narwhal.backends"
 DEFAULT_BACKEND = "vllm"
+DECODE_REPEATS_SUMMARY = "1 for SGLang and 3 for the other supported backends"
 
 
 @dataclass(frozen=True)
