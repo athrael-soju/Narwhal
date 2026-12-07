@@ -123,8 +123,8 @@ budget       = deadline + prefill + router overhead
 
 The estimate splits the KV of a prompt into three parts:
 
-- **`kv_bytes_per_token`**: The KV of the layers that keep every token. A compressed layer adds one entry per ratio tokens. A model with `index_head_dim` adds index keys: `index_head_dim` fp8 bytes plus a 4-byte scale per 128 dimensions in each layer that keeps every token, or `index_head_dim` values at the model's width per 4 tokens in a compressed layer of ratio 4.
-- **`window_bytes`**: The last tokens of the prompt that a window layer holds: `sliding_window` tokens in a sliding-window or compressed layer, and `attention_chunk_size` tokens in a chunked-attention layer. A sliding-window layer has `swa_num_key_value_heads` KV heads of `swa_head_dim` when the config sets them.
+- **`kv_bytes_per_token`**. Full-attention layers store KV for every token. For a compressed layer with compression ratio R, count one entry per R tokens. If the model sets `index_head_dim`, also count the index keys. In a layer that retains every token, each token adds `index_head_dim` bytes of FP8 keys plus a 4-byte scale per 128 dimensions. In a compressed layer with ratio 4, each group of four tokens adds `index_head_dim` values at the model's element width.
+- **`window_bytes`**. For each window layer, count the tokens the layer retains, up to the prompt length. The limit is `sliding_window` for sliding-window and compressed layers and `attention_chunk_size` for chunked-attention layers. When configured, a sliding-window layer uses `swa_num_key_value_heads` KV heads, each with dimension `swa_head_dim`.
 - **`kv_fixed_bytes`**: The state of each linear-attention or Mamba layer, which does not grow with the prompt.
 
 The estimate reads the layer layout from these `config.json` fields:
@@ -136,24 +136,35 @@ The estimate reads the layer layout from these `config.json` fields:
 | Sliding-window hybrid | `sliding_window` with `sliding_window_pattern` |
 | Compressed attention | `compress_ratios` with `sliding_window` |
 
-The last `num_kv_shared_layers` layers store no KV, since they attend over the KV of earlier layers. In a LongCat model, whose architecture or `model_type` starts with `Longcat` or `longcat`, each decoder layer has two attention layers, two dense MLPs of `ffn_hidden_size` and `moe_topk` experts of `expert_ffn_hidden_size`, which set its active parameters. `num_layers` counts its decoder layers, and `num_hidden_layers`, when set, its attention layers.
+The final `num_kv_shared_layers` layers reuse KV from earlier layers and add no KV storage.
 
-A config without the layout fields is full attention unless one of these holds:
+Treat a model as LongCat if its architecture or `model_type` starts with `Longcat` or `longcat`. Each decoder layer contains two attention layers, two dense MLPs of width `ffn_hidden_size` and `moe_topk` experts of width `expert_ffn_hidden_size`. The estimator uses these sizes to count active parameters. `num_layers` counts decoder layers. If present, `num_hidden_layers` counts attention layers.
+
+If `config.json` omits the layout fields listed above, the estimator assumes full attention. Any of the following settings makes the layout unrecognized instead.
 
 - It sets `sliding_window`, and `use_sliding_window` is not `false`.
 - `attn_type_list` holds a value other than 1.
 - It has a field whose name starts with `mamba`, `mb_per_layer`, `ssm_`, `linear_`, `lru`, `attn_layer_`, `attention_chunk`, `attention_window`, `block_types`, `hybrid_layer` or `swa_`.
 
-The estimate then does not read the layout. It also does not read these layouts:
+The estimator also uses the fallback below when any of the following conditions applies.
 
-- A per-layer list whose length differs from the layer count, or that names a kind other than `full_attention`, `attention`, `sliding_attention`, `chunked_attention`, `linear_attention`, `mamba`, `mlp` or `moe`, or a `hybrid_override_pattern` character other than `*`, `M`, `-` or `E`.
-- A `linear_attn_config` whose `full_attn_layers` and `kda_layers` do not number every layer exactly once, counting from 1.
+- The per-layer list has a different number of entries from the layer count.
+- The list names a layer type other than `full_attention`, `attention`, `sliding_attention`, `chunked_attention`, `linear_attention`, `mamba`, `mlp` or `moe`.
+- `hybrid_override_pattern` contains a character other than `*`, `M`, `-` or `E`.
+- In `linear_attn_config`, the combined `full_attn_layers` and `kda_layers` lists omit a layer number or list one more than once. Layer numbers start at 1 and end at the layer count.
 - A `compress_ratios` list shorter than the layer count or with an entry that is not a non-negative integer.
 - A layout whose window size, chunk size or state fields are missing.
 
-For a layout it does not read, the estimate counts every layer as full attention, with the larger of `num_key_value_heads` and `swa_num_key_value_heads` and of `head_dim` and `swa_head_dim`, plus the index keys of `index_head_dim` in each layer. If the config has no sign of a recurrent layer, the command notes that the estimate is an upper bound. Otherwise it notes that the estimate leaves out any recurrent state, so it can be low. A sign of a recurrent layer is a field whose name starts with `mamba`, `mb_per_layer`, `ssm_`, `linear_`, `lru` or `conv`, `full_attention_interval`, an `attn_type_list` value other than 1, or a `linear_attention`, `mamba`, `M`, `conv`, `recurrent` or `hybrid` entry in a layer list or `block_types`.
+For an unrecognized layout, the estimator treats every layer as full attention. It uses the larger of the two KV head counts (`num_key_value_heads`, `swa_num_key_value_heads`) and the larger of the two head dimensions (`head_dim`, `swa_head_dim`). If `index_head_dim` is set, it includes index keys in every layer. Without signs of recurrence, the command reports an upper bound. With signs of recurrence, it warns that omitting recurrent state can underestimate the total.
 
-The prefill term attends over every token of the prompt in a layer that keeps every token, over at most the window in a sliding-window or chunked-attention layer, over that plus one entry per ratio tokens in a compressed layer, and over nothing in a linear-attention or Mamba layer.
+The estimator checks for the following signs of recurrence.
+
+- A field name starts with `mamba`, `mb_per_layer`, `ssm_`, `linear_`, `lru` or `conv`.
+- The configuration contains `full_attention_interval`.
+- `attn_type_list` contains a value other than 1.
+- A layer list or `block_types` contains `linear_attention`, `mamba`, `M`, `conv`, `recurrent` or `hybrid`.
+
+The prefill estimate depends on the layer type. Full attention counts every prompt token. Sliding-window and chunked attention count at most the window or chunk size. Compressed attention counts the window contribution plus one entry per compression-ratio group of tokens. Linear-attention and Mamba layers contribute no token-attention term.
 
 The estimate assumes a prefill rate of 100 TFLOPS for each GPU of the engine with the fewest GPUs, and a KV transfer rate by transport:
 
