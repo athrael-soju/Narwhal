@@ -637,7 +637,7 @@ def test_the_description_check_runs_only_the_code_of_main():
     validate = workflow["jobs"]["validate"]
     checkout, check = validate["steps"]
 
-    assert set(triggers(workflow)) == {"pull_request_target", "workflow_dispatch"}
+    assert set(triggers(workflow)) == {"pull_request", "workflow_dispatch"}
     assert workflow["permissions"] == {}
     assert validate["name"] == "Check PR description"
     assert validate["permissions"] == {"contents": "read", "pull-requests": "read"}
