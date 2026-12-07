@@ -36,7 +36,7 @@ Add any of these options to change the fleet:
 | `--name NAME` | Names the fleet and its run directory. The default is `first-fleet`. |
 | `--jump DESTINATION` | Connects to the deployment hosts through an SSH jump host. |
 | `--router-pair` | Adds a standby router, HAProxy and the lease witness. Optional. See [Add a router pair](#add-a-router-pair). |
-| `--engine-key` | Generates an engine API key in the secrets file. Without it, the engines run without an API key. |
+| `--engine-key` | Generates an engine API key in the secrets file. `init` always generates one for SGLang. Other engines run without a key unless you pass this option. |
 | `--gpus-per-engine N` | Assigns each engine `N` GPUs and places as many engines on a host as its GPUs allow. |
 | `--interface NAME` | Specifies the network interface used on each host. The default is the interface of the default route. |
 | `--backend NAME` | Chooses the engine backend. See [Engine backends](../reference/backends.md). |
