@@ -1,5 +1,7 @@
 """Tests for engine rejections of the tokenize request."""
 
+import time
+
 import pytest
 
 from narwhal.engines.client import EngineError
@@ -36,3 +38,15 @@ def test_tokenize_transport_error_is_not_client() -> None:
     exc = EngineError("tokenize", URL, 400, "connection reset")
     exc.__cause__ = OSError("reset")
     assert client_rejection(exc, ()) is None
+
+
+@pytest.mark.parametrize("text", ["a-", "a."])
+def test_a_long_rejection_does_not_block_the_router(text: str) -> None:
+    exc = EngineError("prefill", URL, 400, f"Tool '{text * 20_000}' not found")
+    start = time.perf_counter()
+
+    reason = client_rejection(exc, {"kv_transfer_params"})
+
+    assert reason is not None
+    assert len(reason) <= 500
+    assert time.perf_counter() - start < 1

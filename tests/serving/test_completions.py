@@ -280,6 +280,21 @@ async def test_an_engine_rejection_of_the_client_request_reaches_the_client(
     assert [failure["retry_reason"] for failure in row["attempt_failures"]] == ["non_transient"]
 
 
+@pytest.mark.parametrize("stream", [False, True], ids=["buffered", "streamed"])
+@pytest.mark.parametrize("status", [400, 413, 422])
+@pytest.mark.parametrize("host", ["p0", "d0"], ids=["prefill", "decode"])
+async def test_a_rejection_before_output_has_the_same_status_on_both_legs(
+    build, connect, engines, make_config, host, status, stream
+):
+    client = await connect(build(make_config(serving=_serving())))
+    engines.queue(host, (status, {"error": {"message": "bad value"}}))
+
+    response = await client.post("/v1/completions", json={**PROMPT, "stream": stream})
+
+    assert response.status_code == status
+    assert response.json()["error"]["message"] == "bad value"
+
+
 async def test_an_engine_that_rejects_a_client_request_keeps_serving(
     build, connect, engines, journal, make_config
 ):

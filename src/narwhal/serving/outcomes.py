@@ -90,6 +90,8 @@ CLIENT_ERROR_TYPES = {
     413: "request_too_large",
     422: "invalid_request_error",
 }
+# The _ADDRESS search takes quadratic time on a long word.
+_MAX_SEARCHED = 1000
 _ADDRESS = re.compile(
     r"\b[a-z][a-z0-9+.-]*://\S+"
     r"|\[[0-9a-f:.]+\](?::\d+)?"
@@ -162,7 +164,7 @@ def client_rejection(
     names = "|".join(re.escape(name).replace("_", "[_ ]") for name in router_fields)
     if names and re.search(rf"\b(?:{names})\b", location, re.IGNORECASE):
         return None
-    reason = _ADDRESS.sub("<engine>", _engine_message(exc.detail))
+    reason = _ADDRESS.sub("<engine>", _engine_message(exc.detail)[:_MAX_SEARCHED])
     hosts = {urlsplit(url).hostname for url in (exc.url, *engine_urls)} - {None}
     for host in sorted(map(str, hosts), key=len, reverse=True):
         engine = rf"(?<![\w.-]){re.escape(host)}(?::\d{{1,5}})?(?![\w-]|\.\w)"
