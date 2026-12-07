@@ -79,6 +79,11 @@ def needed(names: Iterable[str]) -> set[str]:
     } - {NONE}
 
 
+def documentation(names: Iterable[str]) -> bool:
+    """Whether every path is documentation."""
+    return all(name.endswith(".md") or name.startswith("docs/") for name in names)
+
+
 def engines(names: Iterable[str], current: set[str]) -> set[str]:
     """Engine labels for the changed files and the current labels."""
     found = current & {ALL_ENGINES, *BACKENDS.values()} | {
@@ -97,7 +102,9 @@ def label_changes(current: set[str], names: Collection[str]) -> tuple[set[str], 
     if WAIVED in current:
         return set(), set()
     tests = needed(names) | current & TESTS
-    wanted = (tests or {NONE}) | engines(names, current)
+    if not tests and not documentation(names):
+        tests = {NONE}
+    wanted = tests | engines(names, current)
     return wanted - current, current & {NONE, *FLEET_ENGINES} - wanted
 
 
@@ -135,7 +142,8 @@ def issue_labels(body: str) -> set[str]:
     ]
     tests = needed(names)
     # Benchmark tasks change only files in tools/ but still need a fleet.
-    tests = tests or ({NONE} if names and NO_GPU_TIME.search(body) else set())
+    if not tests and not documentation(names) and NO_GPU_TIME.search(body):
+        tests = {NONE}
     return tests | engines(names, set())
 
 
