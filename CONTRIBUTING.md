@@ -182,7 +182,7 @@ The check writes `report.json`, the per-request rows and the HAProxy log to the 
 
 | Tier | Runs | Command | Passes when |
 | --- | --- | --- | --- |
-| Unit and contracts | On each pull request to `main` that is not a draft | `make check` | Every check and test passes and coverage meets the required minimum |
+| Unit and contracts | On each pull request to `main` that is ready for review | `make check` | Every check and test passes and coverage meets the required minimum |
 | Local end to end | On pull requests that can affect a local fleet | `make local-e2e` | The local fleet deploys, answers a request and stops |
 | Kubernetes end to end | Nightly on `main`, on pull requests that change the workflow or `tools/maintenance/chart_e2e.py`, and before a milestone pull request merges | `make chart-e2e` | All [chart checks on kind](deploy/helm/narwhal/README.md#checking-the-chart) pass |
 | Router performance | Before a milestone PR merges | `.venv/bin/python -m tools.measurement.router_benchmark.cli compare` with `--min-ratio` | The branch's median relayed frames per router CPU-second, divided by the corresponding median on `main`, meets or exceeds the threshold for this host and these options. |
@@ -738,17 +738,17 @@ Keep each branch to one change, and open a draft while work continues.
 
 The PR description covers the problem, the resulting behavior, and how you checked it. It names the relevant issue and, for a task, its task number. For a bug fix, include reproduction steps. Note any checks that require hardware. Sanitize logs and configuration before attaching them.
 
-The `Check PR description` check runs on each pull request that is not a draft. To pass it:
+The `Check PR description` check runs on each pull request that is ready for review. To pass it:
 
 - Fill in the **Change** and **Checks** sections of the template. For a `fix`, also fill in **Review context**.
 - Tick the box to confirm that you read and followed both guides.
-- Keep the description to 400 words or fewer, not counting fenced code.
+- Use up to 400 words, plus any fenced code.
 - Avoid the filler and generic headings listed in [Page types and writing rules](#page-types-and-writing-rules).
 - For a `feat`, `fix`, `perf` or breaking change, link to a Narwhal issue. If the change affects files under `src/`, also update `CHANGELOG.md`.
 
 The check skips pull requests that a bot opens or that have the `guide-exempt` label. To run it yourself, use `python3 tools/maintenance/check_pull_request.py <number>` with the pull request number.
 
-Pull requests that do not follow this guide go back to draft and are closed after 14 days.
+If a pull request breaks this guide, a maintainer returns it to draft and closes it after 14 days.
 
 Use a Conventional Commit prefix in the PR title, such as `fix: preserve queued requests` or `feat: add an engine dialect`. The required PR title check tests the prefix before squash merge. The prefix sets the release impact. Use `docs:` only for documentation changes.
 

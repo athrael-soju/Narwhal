@@ -76,7 +76,7 @@ def test_each_broken_rule_is_reported(change, problem):
     assert problem in line
 
 
-def test_fenced_code_does_not_count_toward_the_length():
+def test_fenced_code_is_excluded_from_the_length():
     code = "```text\n" + "word " * MAX_WORDS + "\n```"
 
     assert found(body=BODY.replace("`make check` passed.", code)) == ""

@@ -602,7 +602,7 @@ def test_dependabot_updates_actions_and_python_pins_with_allowed_titles():
     assert updates["pip"]["ignore"] == [{"dependency-name": "pymdown-extensions"}]
 
 
-def test_ci_runs_every_job_on_each_pull_request_to_main_that_is_not_a_draft():
+def test_ci_runs_every_job_on_each_pull_request_to_main_that_is_ready_for_review():
     workflow = load("ci.yml")
     jobs = dict(workflow["jobs"])
     ready = "github.event_name != 'pull_request' || !github.event.pull_request.draft"

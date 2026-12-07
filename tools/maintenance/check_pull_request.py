@@ -69,10 +69,7 @@ def problems(title: str, body: str, files: Iterable[str]) -> Iterator[str]:
         yield "Link to the Narwhal issue for this change, such as #123."
     count = check_docs.words(page)
     if count > MAX_WORDS:
-        yield (
-            f"Shorten the description from {count} words to {MAX_WORDS} or fewer, "
-            "not counting fenced code."
-        )
+        yield f"Shorten the description from {count} to {MAX_WORDS} words, excluding fenced code."
     for phrase in check_docs.FILLER.finditer(prose):
         yield f"Remove the filler phrase {' '.join(phrase[0].split())!r}."
     for line in lines:
@@ -124,7 +121,7 @@ def main() -> int:
     for line in found:
         print(f"- {line}")
     if found:
-        print(f"#{number} does not follow the contributing guide: {GUIDE}")
+        print(f"Update #{number} to follow the contributing guide: {GUIDE}")
     return 1 if found else 0
 
 
