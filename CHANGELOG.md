@@ -4,6 +4,10 @@ All notable changes to Narwhal are documented in this file. Releases after 0.52.
 
 ## [Unreleased]
 
+### Fixed
+
+- If the fabric interface of a local fleet is unavailable, the error message lists the network interfaces on the host.
+
 ## [0.55.0] - 2026-12-07
 
 ### Added
