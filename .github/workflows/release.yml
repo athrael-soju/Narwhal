@@ -589,7 +589,12 @@ jobs:
           git fetch --no-tags --depth=1 origin "$branch"
           git switch --detach FETCH_HEAD
           if python3 tools/maintenance/release.py check --release; then exit 0; fi
-          python3 tools/maintenance/release.py changelog
+          if ! message=$(python3 tools/maintenance/release.py changelog 2>&1); then
+            echo "$message"
+            # CI on the release PR fails until the changelog has notes for the version.
+            if [ "$message" = "The Unreleased section lists no changes" ]; then exit 0; fi
+            exit 1
+          fi
           version=$(python3 -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')
           blob=$(gh api "repos/$GITHUB_REPOSITORY/contents/CHANGELOG.md?ref=$branch" --jq .sha)
           gh api -X PUT "repos/$GITHUB_REPOSITORY/contents/CHANGELOG.md" \
