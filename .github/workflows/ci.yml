@@ -162,7 +162,7 @@ jobs:
           LOCAL_E2E_RESULT: ${{ needs.local-e2e.result }}
         run: test "$CHECKS_RESULT" = success && test "$UNIT_RESULT" = success && test "$PACKAGE_RESULT" = success && test "$IMAGE_RESULT" = success && test "$LOCAL_E2E_RESULT" = success
 
-  # Manual runs do not appear on the pull request, so this job posts the result there.
+  # Show the result of a manual run on the pull request.
   report:
     if: always() && github.event_name == 'workflow_dispatch'
     needs: gates

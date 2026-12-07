@@ -1,8 +1,6 @@
 name: pr-description
 on:
-  # With `pull_request_target`, GitHub uses the workflow file from `main`, so a pull request cannot
-  # change its own check. Do not check out pull request code here, because this event has access to
-  # repository secrets.
+  # This event has access to repository secrets. Check out only `main` in this workflow.
   pull_request_target:
     types: [opened, reopened, edited, synchronize, ready_for_review, labeled, unlabeled]
   workflow_dispatch:
@@ -35,7 +33,7 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number || inputs.pr_number }}
         run: python3 tools/maintenance/check_pull_request.py "$PR_NUMBER"
 
-  # Manual runs do not appear on the pull request, so this job posts the result there.
+  # Show the result of a manual run on the pull request.
   report:
     if: always() && github.event_name == 'workflow_dispatch'
     needs: validate
