@@ -6,7 +6,7 @@ All notable changes to Narwhal are documented in this file. Releases after 0.52.
 
 ### Fixed
 
-- When an engine rejects a client's request with HTTP 400, 413 or 422, the router returns the same status with the engine's reason, instead of HTTP 502. Clients that retry 5xx responses no longer resend a request that cannot succeed. Engine 401 and 403 responses, and rejections that name a field the router sets, still return 502.
+- When an engine rejects a client's request with HTTP 400, 413 or 422, the router returns the same status code and error message. The router returns 502 for engine 401 and 403 responses and for rejections of fields that the router sets.
 
 ## [0.55.0] - 2026-12-07
 
