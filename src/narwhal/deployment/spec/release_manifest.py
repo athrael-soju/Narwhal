@@ -38,7 +38,7 @@ COSIGN_TIMEOUT = 120.0
 NARWHAL = "narwhal"
 HOST = "narwhal-host"
 HAPROXY_IMAGE = (
-    "haproxy:3.4-alpine@sha256:8aa6458a9d22a8364a2d2ee9ce93de0cc4a2789e3cf63f0b44adc972863724d7"
+    "haproxy:3.4-alpine@sha256:ffa84b4c5b27c1d120340a90d2c1f4aa67c0fe4751903863d7253ef6249d4947"
 )
 UPSTREAM: dict[str, str] = {
     "haproxy": HAPROXY_IMAGE,
