@@ -180,7 +180,7 @@ SETTING_VALUES: dict[str, str] = {
     "serving.retry_replenish": "0 to 1",
     "serving.max_request_bytes": "1 or greater",
     "serving.max_response_bytes": "1 or greater",
-    "serving.max_journal_bytes": "1 or greater",
+    "serving.max_journal_bytes": "1048576 (1 MiB) or greater",
     "serving.request_timeout_s": "Greater than 0",
     "serving.prefill_timeout_s": "Greater than 0, at most `request_timeout_s`",
     "serving.graceful_timeout_s": "Whole seconds, 0 or greater",

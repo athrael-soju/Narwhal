@@ -7,6 +7,8 @@ from dataclasses import dataclass
 
 from .retry import RetryPolicy
 
+MIN_JOURNAL_BYTES = 1024 * 1024
+
 
 @dataclass(frozen=True)
 class ServingPolicy:
@@ -36,6 +38,8 @@ class ServingPolicy:
             value = getattr(self, name)
             if type(value) is not int or value < 1:
                 raise ValueError(f"serving.{name} must be a positive integer")
+        if self.max_journal_bytes < MIN_JOURNAL_BYTES:
+            raise ValueError(f"serving.max_journal_bytes must be at least {MIN_JOURNAL_BYTES}")
         for name in (
             "queue_timeout_s",
             "retry_base_s",

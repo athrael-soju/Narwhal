@@ -7,7 +7,7 @@ metadata:
     "app.kubernetes.io/name": "narwhal"
     "app.kubernetes.io/part-of": "narwhal"
   annotations:
-    "narwhal-inference.com/schema-sha256": "72659e7e3404c02e3e60be024a75ef8658daa0b0317eaf6096da60a3363dfb04"
+    "narwhal-inference.com/schema-sha256": "362ab93f23a5529be30562840d80db8b0718d528c833a5ba7de1cba8635684ce"
 spec:
   group: "narwhal-inference.com"
   names:
@@ -795,7 +795,7 @@ spec:
                     maxJournalBytes:
                       type: "integer"
                       description: "Largest size of the request journal, across the current file and the one rotated aside. Default 268435456"
-                      minimum: 0
+                      minimum: 1048576
                       maximum: 2147483647
                     prefillOnDecode:
                       type: "boolean"
