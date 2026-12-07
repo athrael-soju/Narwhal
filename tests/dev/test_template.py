@@ -244,6 +244,54 @@ def test_materialize_refuses_a_directory_that_holds_an_instance(materialize, tmp
         materialize()
 
 
+@pytest.fixture
+def torch_build(tmp_path, monkeypatch, launched_template):
+    """Function that installs a torch build beside pinned vLLM and NIXL releases and pins torch."""
+    site = tmp_path / "site"
+    monkeypatch.syspath_prepend(str(site))
+
+    def install(pin, version):
+        pins = {"torch": pin, "vllm": "0.30.0", "nixl": "1.4.1"}
+        launched_template["runtime"]["expected_packages"] = pins
+        for name, installed in {**pins, "torch": version}.items():
+            info = site / f"{name}-{installed}.dist-info"
+            info.mkdir(parents=True)
+            (info / "METADATA").write_text(
+                f"Metadata-Version: 2.1\nName: {name}\nVersion: {installed}\n"
+            )
+
+    return install
+
+
+@pytest.mark.parametrize(
+    ("pin", "installed"),
+    [("2.13.0", "2.13.0+cu130"), ("2.13.0", "2.13.0"), ("2.13.0+cu130", "2.13.0+cu130")],
+    ids=["local-label", "release", "labelled-pin"],
+)
+def test_materialize_matches_the_local_version_label_of_a_pin(
+    gpus, materialize, torch_build, pin, installed
+):
+    gpus(CARD)
+    torch_build(pin, installed)
+
+    assert materialize()
+
+
+@pytest.mark.parametrize(
+    ("pin", "installed"),
+    [("2.13.0", "2.14.0+cu130"), ("2.13.0+cu130", "2.13.0+cu129")],
+    ids=["other-release", "other-label"],
+)
+def test_materialize_refuses_a_build_that_differs_from_the_pin(
+    gpus, materialize, torch_build, pin, installed
+):
+    gpus(CARD)
+    torch_build(pin, installed)
+
+    with pytest.raises(ValueError, match=rf"torch=={re.escape(pin)}; found {re.escape(installed)}"):
+        materialize()
+
+
 @pytest.mark.parametrize(
     ("packages", "named"),
     [

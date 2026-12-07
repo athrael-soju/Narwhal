@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import subprocess
 import sys
 
 import pytest
@@ -14,6 +15,16 @@ from narwhal.deployment.launch_engine.check import CheckContext
 
 TAG = "NARWHAL_IMAGE_RUNTIME="
 SERVE_ARGS = ["-m", "api", "--model", "/m", "--host", "h", "--port", "1", "--block-size", "16"]
+TORCH_BUILDS = pytest.mark.parametrize(
+    ("pin", "installed", "accepted"),
+    [
+        ("2.13.0", "2.13.0+cu130", True),
+        ("2.13.0", "2.14.0+cu130", False),
+        ("2.13.0+cu130", "2.13.0+cu130", True),
+        ("2.13.0+cu130", "2.13.0+cu129", False),
+    ],
+    ids=["local-label", "other-release", "labelled-pin", "other-label"],
+)
 
 
 def reader(name):
@@ -97,14 +108,14 @@ def test_launcher_probe_result_rejects_any_other_number_of_records(name, count):
         reader(name).probe_result({}, {}, "\n".join([TAG + "{}"] * count))
 
 
-def vllm_context(tmp_path, model, environment=None):
+def vllm_context(tmp_path, model, environment=None, packages=None):
     """Check context of a vLLM plan for a model configuration."""
     model_dir = tmp_path / "model"
     model_dir.mkdir()
     (model_dir / "config.json").write_text(json.dumps(model))
     plan = {
         "model_dir": str(model_dir),
-        "expected_packages": {"vllm": "0.30.0"},
+        "expected_packages": packages or {"vllm": "0.30.0"},
         "connector": {"kv_connector": "NixlConnector"},
         "args": SERVE_ARGS,
     }
@@ -190,6 +201,52 @@ def test_trtllm_check_fails_for_an_image_that_differs_from_the_plan(
 
     assert stop.value.code == 1
     assert problem in capsys.readouterr().err
+
+
+@TORCH_BUILDS
+def test_trtllm_check_matches_the_local_version_label_of_a_pin(
+    trtllm_image, distribution, capsys, pin, installed, accepted
+):
+    distribution("torch", installed)
+    expected = {"tensorrt_llm": "1.4.0", "torch": pin}
+    config = trtllm_image / "engine.json"
+    config.write_text("{}")
+    arguments = ["serve", "/model", "--config", str(config)]
+
+    if accepted:
+        assert trtllm_main(["_check", json.dumps(expected), json.dumps(arguments)]) == 0
+    else:
+        with pytest.raises(SystemExit):
+            trtllm_main(["_check", json.dumps(expected), json.dumps(arguments)])
+        assert "package versions differ" in capsys.readouterr().err
+
+
+@TORCH_BUILDS
+def test_sglang_check_matches_the_local_version_label_of_a_pin(
+    distribution, capsys, pin, installed, accepted
+):
+    distribution("torch", installed)
+
+    with pytest.raises(SystemExit):
+        sglang_main(["_check", json.dumps({"torch": pin}), "[]"])
+
+    assert ("package versions differ" in capsys.readouterr().err) is not accepted
+
+
+@TORCH_BUILDS
+def test_vllm_runtime_probe_matches_the_local_version_label_of_a_pin(
+    tmp_path, distribution, pin, installed, accepted
+):
+    site = distribution("torch", installed)
+    context = vllm_context(tmp_path, {"layer_types": ["attention"]}, packages={"torch": pin})
+    argv = load("vllm").engine_launcher().runtime_probe(context)
+
+    result = subprocess.run(
+        [sys.executable, *argv], capture_output=True, text=True, env={"PYTHONPATH": str(site)}
+    )
+
+    assert result.returncode != 0
+    assert ("image package versions differ" in result.stderr) is not accepted
 
 
 def test_trtllm_check_fails_without_trtllm_serve(trtllm_image, monkeypatch, capsys):
