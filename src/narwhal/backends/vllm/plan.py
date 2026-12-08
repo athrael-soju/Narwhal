@@ -19,12 +19,14 @@ VALUE_OPTIONS = {
     "--gpu-memory-utilization",
     "--max-num-batched-tokens",
     "--reasoning-parser",
+    "--tool-call-parser",
     "--attention-backend",
     "--hf-config-path",
     "--load-format",
 }
 FLAG_OPTIONS = {
     "--trust-remote-code",
+    "--enable-auto-tool-choice",
     "--language-model-only",
     "--enforce-eager",
     "--async-scheduling",

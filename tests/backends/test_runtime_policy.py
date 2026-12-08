@@ -99,6 +99,18 @@ def test_validate_runtime_rejects_an_extra_argument_a_runtime_field_sets(
 
 
 @pytest.mark.parametrize(
+    ("name", "args"),
+    [
+        ("vllm", ["--tool-call-parser", "hermes", "--enable-auto-tool-choice"]),
+        ("sglang", ["--tool-call-parser", "qwen"]),
+        ("trtllm", ["--tool_parser", "qwen3"]),
+    ],
+)
+def test_a_launcher_accepts_the_tool_call_options_of_its_engine(runtime, name, args):
+    validate(name, runtime(name, extra_args=args))
+
+
+@pytest.mark.parametrize(
     ("fields", "problem"),
     [
         pytest.param({"expected_packages": {"vllm": "0.30.0"}}, "NIXL", id="no-nixl"),

@@ -190,8 +190,8 @@ The launcher owns these variables for every backend and refuses them in `environ
 
 | `extra_args` | Options |
 | --- | --- |
-| With a value | `--gpu-memory-utilization`, `--max-num-batched-tokens`, `--reasoning-parser`, `--attention-backend`, `--hf-config-path`, `--load-format` |
-| Flags | `--trust-remote-code`, `--language-model-only`, `--enforce-eager`, `--async-scheduling`, `--no-disable-hybrid-kv-cache-manager`, `--disable-hybrid-kv-cache-manager`, `--no-enable-extensible-kv-cache` |
+| With a value | `--gpu-memory-utilization`, `--max-num-batched-tokens`, `--reasoning-parser`, `--tool-call-parser`, `--attention-backend`, `--hf-config-path`, `--load-format` |
+| Flags | `--trust-remote-code`, `--enable-auto-tool-choice`, `--language-model-only`, `--enforce-eager`, `--async-scheduling`, `--no-disable-hybrid-kv-cache-manager`, `--disable-hybrid-kv-cache-manager`, `--no-enable-extensible-kv-cache` |
 
 From 0.34.0, vLLM grows its KV cache after warm-up when the engine process can open an NVIDIA IMEX channel, and keeps a fixed cache under NIXL otherwise. `--no-enable-extensible-kv-cache` keeps it fixed on every host.
 
@@ -215,7 +215,7 @@ A model file must be a `.gguf` file, and `expected_packages` must then include `
 
 | `extra_args` | Options |
 | --- | --- |
-| With a value | `--mem-fraction-static`, `--chunked-prefill-size`, `--max-total-tokens`, `--max-prefill-tokens`, `--reasoning-parser`, `--load-format`, `--disaggregation-ib-device`, `--mamba-ssm-dtype`, `--max-mamba-cache-size`, `--mamba-radix-cache-strategy`, `--decode-attention-backend` |
+| With a value | `--mem-fraction-static`, `--chunked-prefill-size`, `--max-total-tokens`, `--max-prefill-tokens`, `--reasoning-parser`, `--tool-call-parser`, `--load-format`, `--disaggregation-ib-device`, `--mamba-ssm-dtype`, `--max-mamba-cache-size`, `--mamba-radix-cache-strategy`, `--decode-attention-backend` |
 | Flags | `--trust-remote-code`, `--disable-decode-cuda-graph`, `--disable-prefill-cuda-graph`, `--enable-mixed-chunk`, `--disable-overlap-schedule` |
 
 Each option appears at most once. Environment prefixes: `SGLANG_`, `MOONCAKE_`, `MC_`, `UCX_`, `NIXL_`, `NCCL_`, `PYTORCH_` and `SAFETENSORS_`. The launcher also owns `SGLANG_HOST_IP`, `SGLANG_DISAGGREGATION_BOOTSTRAP_TIMEOUT`, `NARWHAL_SGLANG_BOOTSTRAP_HOST`, `NARWHAL_SGLANG_BOOTSTRAP_PORT` and `NARWHAL_SGLANG_API_KEY`.
