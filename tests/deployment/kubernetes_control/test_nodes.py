@@ -12,6 +12,7 @@ from narwhal.deployment.kubernetes.target.deployment import FLEET
 from narwhal.deployment.kubernetes.target.nodes import TREE_PIN_FILE
 from narwhal.deployment.pipeline import run_record
 from narwhal.deployment.pipeline.runner.contract import Interrupted, StageFailed
+from narwhal.deployment.spec import router_settings
 from narwhal.runtime.kubernetes_api import NODE, STATEFUL_SET, KubernetesError
 
 from .conftest import GPU, KEY_REPORT, OWNER, condition, gate_log, status
@@ -44,6 +45,13 @@ def test_discover_records_an_engine_node_gone_from_the_cluster(accessed, api, st
 
     assert "gpu-b is gone from the cluster" in discover_failure(accessed, stage_inputs)
     assert placement.stale_inventory(accessed.directory)["gone"] == ["gpu-b"]
+
+
+def test_discover_refuses_role_minimums_above_the_number_of_engines(accessed, api, stage_inputs):
+    accessed.env.update(router_settings.env({"controller": {"minPrefill": 9}}))
+
+    assert "spec.controller.minPrefill 9 permits zero" in discover_failure(accessed, stage_inputs)
+    assert api.deleted("StatefulSet") == []
 
 
 def test_a_failed_discover_after_stopping_the_engines_leaves_the_fleet_down(controller, api, fleet):

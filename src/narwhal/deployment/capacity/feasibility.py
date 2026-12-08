@@ -13,6 +13,7 @@ from ...profiling.calibration import CANDIDATE_PAD_S, MIN_OUTPUT_TOKENS, P99_FAC
 from ...profiling.fitting import MAX_PREFILL_FIT_MAPE
 from ...profiling.store import ProfileStore
 from ..launch_engine.plan import MAX_DISCOVERED_CONTEXT, model_context_length
+from ..spec import topology
 
 # Fixed delay in seconds and bytes per second of a KV transfer over each transport.
 TRANSFER: dict[str, tuple[float, float]] = {
@@ -528,15 +529,18 @@ def settings(env: Mapping[str, str]) -> Settings:
     hosts = {_value(env, n, "SSH") or _value(env, n, "KUBERNETES_NODE") for n in numbers}
     ssh = bool(numbers) and all(_value(env, n, "SSH") for n in numbers)
     default = "ucx_rdma" if len(hosts) > 1 else "ucx_tcp"
-    transports = {_value(env, n, "TRANSFER_TRANSPORT") or default for n in numbers} or {default}
+    # Node 0 has no variables of its own, so it reads the values for all engines.
+    priced = numbers or [0]
+    transports = {_value(env, n, "TRANSFER_TRANSPORT") or default for n in priced}
     transport = (
         "ucx_tcp" if "ucx_tcp" in transports or not transports <= set(TRANSFER) else ("ucx_rdma")
     )
+    per_engine = topology.gpus_per_engine(env) or 1
     counts = []
-    for n in numbers:
+    for n in priced:
         ids = _value(env, n, "GPU_IDS")
         tp = _value(env, n, "TENSOR_PARALLEL_SIZE")
-        counts.append(int(tp) if tp.isdigit() else len(ids.split(",")) if ids else 1)
+        counts.append(int(tp) if tp.isdigit() else len(ids.split(",")) if ids else per_engine)
     context = env.get("NARWHAL_CONTEXT_LENGTH", "")
     ttft = env.get("NARWHAL_TTFT_S")
     return Settings(
@@ -545,7 +549,7 @@ def settings(env: Mapping[str, str]) -> Settings:
         float(env.get("NARWHAL_FIRST_TOKEN_MARGIN_S") or 0),
         tuple(int(part) for part in env["NARWHAL_CALIBRATION_INPUT_TOKENS"].split(",")),
         transport,
-        max(1, min(counts, default=1)),
+        max(1, min(counts)),
         int(context) if context.isdigit() else None,
         ONE_HOST if ssh and len(hosts) == 1 else NETWORK,
     )

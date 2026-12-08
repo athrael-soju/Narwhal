@@ -7,7 +7,7 @@ metadata:
     "app.kubernetes.io/name": "narwhal"
     "app.kubernetes.io/part-of": "narwhal"
   annotations:
-    "narwhal-inference.com/schema-sha256": "fc71356f3723261e1107df3c21ef1065d2acb2bf077f5ee5c6b611dd5d2bb45c"
+    "narwhal-inference.com/schema-sha256": "f128909d16e3cff6af2e6d9a5ae38a4605b0717a03dfc50f8e883e00d42ece25"
 spec:
   group: "narwhal-inference.com"
   names:
@@ -310,7 +310,7 @@ spec:
                       properties:
                         gidIndex:
                           type: "integer"
-                          description: "The GID index of the HCA port"
+                          description: "The GID index of the HCA port. By default, discover selects the RoCE v2 GID that matches the fabric address, or GID 0 of an InfiniBand port"
                           minimum: 0
                           maximum: 255
                         roceMode:
@@ -373,7 +373,7 @@ spec:
                             properties:
                               gidIndex:
                                 type: "integer"
-                                description: "The GID index of the HCA port"
+                                description: "The GID index of the HCA port. By default, discover selects the RoCE v2 GID that matches the fabric address, or GID 0 of an InfiniBand port"
                                 minimum: 0
                                 maximum: 255
                               roceMode:
@@ -1424,7 +1424,7 @@ spec:
                           pattern: "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"
                     modelDir:
                       type: "string"
-                      description: "The checkpoint directory on each engine host, which the engine mounts read-only. Required unless every engine sets its own in spec.ssh.engines"
+                      description: "The checkpoint directory on each engine host, which the engine mounts read-only. Required unless every engine sets its own in spec.ssh.engines. With spec.engines.model.fetch, at least two levels below /, such as /data/model"
                       maxLength: 4096
                       minLength: 1
                       pattern: "^[^\\x00-\\x1f\\x7f-\\x9f]+$"
@@ -1454,7 +1454,7 @@ spec:
                             maximum: 64
                           modelDir:
                             type: "string"
-                            description: "The checkpoint directory on this engine's host"
+                            description: "The checkpoint directory on this engine's host. With spec.engines.model.fetch, at least two levels below /"
                             maxLength: 4096
                             minLength: 1
                             pattern: "^[^\\x00-\\x1f\\x7f-\\x9f]+$"

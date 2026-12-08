@@ -177,6 +177,16 @@ def write_yaml(tmp_path: Path) -> Callable[[object], Path]:
     return write
 
 
+def roce_gids(address: str, interface: str = "ib0") -> list[dict[str, Any]]:
+    """GID table of a RoCE port with link-local and IPv4 entries of both versions."""
+    gids = ("fe80::1", "fe80::1", f"::ffff:{address}", f"::ffff:{address}")
+    types = ("IB/RoCE v1", "RoCE v2") * 2
+    return [
+        {"index": index, "type": kind, "ndev": interface, "gid": gid}
+        for index, (kind, gid) in enumerate(zip(types, gids, strict=True))
+    ]
+
+
 def observed(
     address: str = "10.0.0.1",
     *,
@@ -209,10 +219,16 @@ def observed(
                 "link_layer": "Ethernet",
                 "verbs": "/dev/infiniband/uverbs0",
                 "netdevs": ["ib0"],
-                "gids": [{"index": 3, "type": "RoCE v2", "ndev": "ib0"}],
+                "gids": roce_gids(fabric),
             }
         ]
     return found
+
+
+@pytest.fixture
+def gid_table() -> Callable[..., list[dict[str, Any]]]:
+    """Function that makes the GID table of a RoCE port."""
+    return roce_gids
 
 
 @pytest.fixture
