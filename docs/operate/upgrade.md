@@ -49,6 +49,10 @@ narwhal deploy plan
 
 ### Run the deployment
 
+!!! warning
+
+    The fleet does not serve while the routers and engines restart.
+
 ```bash
 narwhal deploy run
 ```
