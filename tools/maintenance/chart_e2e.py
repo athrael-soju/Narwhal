@@ -2368,6 +2368,12 @@ def router_drain(cluster: Cluster, model: dict, summary: Summary) -> None:
     """Check that one router stays ready while the nodes of both routers drain."""
     both = set(objects.ROUTER_PODS)
     wait_for("both routers to be ready", lambda: live_routers(cluster) == both, 180)
+    budget = f"{RELEASE}-routers"
+    wait_for(
+        "the router budget to allow a disruption",
+        lambda: cluster.get("poddisruptionbudget", budget)["status"].get("disruptionsAllowed") == 1,
+        60,
+    )
     image = cluster.get("pod", objects.ROUTER_PODS[0])["spec"]["containers"][0]["image"]
     selector = f"{objects.COMPONENT_LABEL}={objects.ROUTER}"
     drains = [
@@ -2398,8 +2404,12 @@ def router_drain(cluster: Cluster, model: dict, summary: Summary) -> None:
             drain.wait()
         cluster.kubectl("uncordon", *cluster.workers)
     refused = [output for output in outputs if "disruption budget" in output]
-    if fewest != 1 or len(refused) != 1 or sorted(d.returncode for d in drains) != [0, 1]:
-        raise Failure(f"{fewest} routers stayed ready while both nodes drained: {outputs}")
+    codes = [drain.returncode for drain in drains]
+    if fewest != 1 or len(refused) != 1 or sorted(codes) != [0, 1]:
+        raise Failure(
+            f"while both nodes drained, at least {fewest} routers were ready and kubectl exited "
+            f"{codes}: {outputs}"
+        )
     wait_for("both routers to be ready again", lambda: live_routers(cluster) == both, 180)
     url = f"http://{objects.HAPROXY}.{NAMESPACE}.svc.cluster.local:{objects.HAPROXY_PORT}/v1/completions"
     command = ["python3", "-I", "-c", CLIENT_SCRIPT, url, model["served_name"], "120", "0", "0"]

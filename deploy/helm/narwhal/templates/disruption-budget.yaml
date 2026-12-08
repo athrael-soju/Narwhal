@@ -12,7 +12,8 @@ spec:
       app.kubernetes.io/name: narwhal
       app.kubernetes.io/component: haproxy
 {{- end }}
-{{- if .Values.routers.disruptionBudget.enabled }}
+{{- /* helm upgrade --reuse-values keeps the values of a release without this setting. */}}
+{{- if dig "disruptionBudget" "enabled" true (.Values.routers | default dict) }}
 ---
 apiVersion: policy/v1
 kind: PodDisruptionBudget

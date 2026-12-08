@@ -94,3 +94,10 @@ def test_the_router_budget_selects_the_router_pods_only(tmp_path):
     budget = rendered["PodDisruptionBudget", "narwhal-routers"]["spec"]
     assert budget["maxUnavailable"] == 1
     assert budget["selector"] == {"matchLabels": labels(ROUTER)}
+
+
+@pytest.mark.slow
+def test_the_router_budget_renders_with_the_values_of_an_earlier_release(tmp_path):
+    rendered = render({**chart_check.values(), "routers": None}, tmp_path)
+
+    assert ("PodDisruptionBudget", "narwhal-routers") in rendered
