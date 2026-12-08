@@ -75,6 +75,10 @@ def test_a_stage_time_limit_changes_no_input_digest(env):
         ({"NARWHAL_ENGINE_IMAGE": "ghcr.io/example/engine:latest"}, "engine-1: pin"),
         ({"NARWHAL_MODEL_DIR": None}, "engine-1: set NARWHAL_MODEL_DIR"),
         ({"NARWHAL_MODEL_DIR": "srv/models"}, "engine-1: NARWHAL_MODEL_DIR 'srv/models'"),
+        (
+            {"NARWHAL_MODEL_SOURCE": "host:/srv/model", "NARWHAL_MODEL_DIR": "/models/"},
+            "engine-1: NARWHAL_MODEL_DIR '/models/' must be at least two levels below /",
+        ),
         ({"NARWHAL_NODE_2_RUN_DIR": "/runs:x"}, "engine-2: NARWHAL_NODE_2_RUN_DIR"),
         ({"NARWHAL_MODEL_TREE_SHA256": "abc"}, "NARWHAL_MODEL_TREE_SHA256"),
         ({"NARWHAL_NODE_1_URL": "http://192.0.2.10:8001/v1"}, "NARWHAL_NODE_1_URL"),

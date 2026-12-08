@@ -91,7 +91,7 @@ jobs:
           git add -A
           git -c user.name='Narwhal CI' -c user.email='ci@narwhal.invalid' commit -qm 'test: stage source archive for deployment bundle checks'
           python tools/maintenance/install_pinned.py --project . --extras dev,docs
-          make docs-build VENV_PYTHON=python
+          make links docs-build VENV_PYTHON=python
           make unit VENV_PYTHON=python
 
   image:
@@ -148,7 +148,8 @@ jobs:
         run: make local-e2e VENV_PYTHON=python
 
   gates:
-    if: always() && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
+    # GitHub counts a skipped required check as passed, so this job fails on a draft.
+    if: always()
     needs: [checks, unit, package, image, local-e2e]
     runs-on: ubuntu-latest
     timeout-minutes: 1

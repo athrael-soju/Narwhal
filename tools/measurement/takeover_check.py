@@ -27,8 +27,8 @@ DESCRIPTION = (
     "as soon as it exits or --restart-after seconds after the new holder is ready. With --both, "
     "also stop the standby with SIGTERM and restart both routers at once, each a standby of the "
     "other. Print one JSON report. Exit 1 when a client request got a status other than 200 or "
-    "429, when a stream did not complete, or when both routers reported ready at once. A stream "
-    "that started before a SIGKILL may fail."
+    "429, when a stream did not complete, when both routers reported ready at once, or when a "
+    "takeover had no request in its --interval. A stream that started before a SIGKILL may fail."
 )
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -217,26 +217,28 @@ async def wait_exit(process: subprocess.Popen, timeout: float) -> None:
 
 
 async def offer(
-    http: httpx.AsyncClient, base: str, rate: float, duration: float, seed: int
+    http: httpx.AsyncClient, base: str, rate: float, stop: asyncio.Event, seed: int
 ) -> list[dict]:
-    """Send open-loop Poisson load and return one row for each request."""
-    requests = max(1, round(rate * duration))
-    bodies = client_bodies(SHAPE.input_tokens, SHAPE.output_tokens, requests, 1, 0)
+    """Send open-loop Poisson load until the stop event and return one row for each request."""
     arrivals = random.Random(seed)
-    start = time.monotonic()
-    moment = 0.0
+    moment = time.monotonic()
     rows: list[dict] = []
 
-    async def send(sequence: int, body: dict, scheduled: float) -> None:
-        await asyncio.sleep(max(0.0, scheduled - time.monotonic()))
+    async def send(sequence: int, scheduled: float) -> None:
+        [(_, body)] = client_bodies(
+            SHAPE.input_tokens, SHAPE.output_tokens, sequence + 1, sequence + 1, sequence
+        )
         row = await trial.request_one(http, base, body, f"t-{sequence}", scheduled, 60.0)
         row["ended_at"] = time.time()
         rows.append(row)
 
-    tasks = []
-    for sequence, body in bodies:
+    tasks: list[asyncio.Task[None]] = []
+    while True:
         moment += arrivals.expovariate(rate)
-        tasks.append(asyncio.create_task(send(sequence, body, start + moment)))
+        await asyncio.sleep(max(0.0, moment - time.monotonic()))
+        if stop.is_set():
+            break
+        tasks.append(asyncio.create_task(send(len(tasks), moment)))
     await asyncio.gather(*tasks)
     return rows
 
@@ -355,8 +357,17 @@ def window_of(row: dict, records: list[dict], span: float) -> int | None:
     return None
 
 
+def idle_takeovers(rows: list[dict], records: list[dict], span: float) -> list[int]:
+    """Indexes of the takeovers without a request in the interval after the signal."""
+    return [
+        index
+        for index, record in enumerate(records)
+        if not any(0 <= row["started_at"] - record["signaled_at"] <= span for row in rows)
+    ]
+
+
 async def run(args: argparse.Namespace) -> int:
-    """Run the check, write the report and return 1 for a client error or two ready routers."""
+    """Run the check, write the report and return 1 for a failed or untested takeover."""
     out = args.out.resolve()
     out.mkdir(mode=0o700, parents=True)
     engine_processes: list[subprocess.Popen] = []
@@ -417,17 +428,12 @@ async def run(args: argparse.Namespace) -> int:
             timeline = Timeline(routers)
             stop = asyncio.Event()
             poller = asyncio.create_task(timeline.poll(http, stop))
-            each = (
-                args.interval
-                + 3.0
-                + (args.restart_after or 0.0)
-                + (args.lease_ttl if args.both else 0.0)
-            )
-            duration = args.warmup + args.takeovers * each + 2.0
+            finished = asyncio.Event()
             load = asyncio.create_task(
-                offer(http, f"http://127.0.0.1:{lb_port}", args.rate, duration, args.seed)
+                offer(http, f"http://127.0.0.1:{lb_port}", args.rate, finished, args.seed)
             )
             records = await takeovers(args, http, routers, timeline)
+            finished.set()
             rows = await load
             stop.set()
             await poller
@@ -447,6 +453,7 @@ async def run(args: argparse.Namespace) -> int:
                 process.wait()
             if process.stdout is not None:
                 process.stdout.close()
+    idle = idle_takeovers(rows, records, args.interval)
     errors = []
     statuses: Counter[str] = Counter()
     for row in rows:
@@ -475,6 +482,7 @@ async def run(args: argparse.Namespace) -> int:
         "requests": len(rows),
         "statuses": dict(statuses),
         "takeovers": records,
+        "takeovers_without_requests": idle,
         "errors": errors,
         "both_ready": [
             round(moment - records[0]["signaled_at"], 3) for moment in timeline.both_ready()
@@ -494,7 +502,8 @@ async def run(args: argparse.Namespace) -> int:
         for row in rows:
             stream.write(json.dumps(row) + "\n")
     print(json.dumps({key: report[key] for key in report if key != "timeline"}, indent=2))
-    return 1 if any(not error["cut"] for error in errors) or report["both_ready"] else 0
+    failed = any(not error["cut"] for error in errors) or report["both_ready"] or idle
+    return 1 if failed else 0
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
