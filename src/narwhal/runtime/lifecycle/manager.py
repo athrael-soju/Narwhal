@@ -45,6 +45,7 @@ class LifecycleManager:
 
         self.retries: dict[str, RecoveryRetry] = {}
         self.relaunch: set[str] = set()
+        self.failed_wave: frozenset[str] = frozenset()
 
     def begin(
         self, engines: list[str], *, wave: bool, deadline_s: float, restart: bool = True
@@ -227,9 +228,6 @@ class LifecycleManager:
             for name, rec in self.records.items()
             if rec.state != "active" and not (rec.state == "blocked" and not rec.restart_required)
         }
-        configured = set(self.router.membership.ids)
-        if wave and set(engines) != configured:
-            raise LifecycleError("whole-wave recovery must name every configured engine")
         if not wave and len(engines) != 1:
             raise LifecycleError("individual recovery must name exactly one engine")
         if held or not set(engines).issubset(self.router.scheduler.ejected):
@@ -249,6 +247,9 @@ class LifecycleManager:
             )
             self._emit("recovery_validation_started", iid=iid, wave_id=wave_id)
         if wave:
+            for record in self.records.values():
+                if record.wave_id != wave_id:
+                    record.wave_id = ""
             self.wave_id = wave_id
             self.router.lifecycle_blocked = f"whole-wave recovery {wave_id}"
             self._wave_stop_ready_emitted = False
@@ -313,6 +314,8 @@ class LifecycleManager:
 
     def validation_failed(self, outcome: ValidationOutcome) -> None:
         """Block the validating engines with the failures of the outcome."""
+        if self.wave_id:
+            self.failed_wave = frozenset(outcome.failures)
         for iid, record in self.records.items():
             if record.state != "validating":
                 continue
@@ -334,7 +337,11 @@ class LifecycleManager:
 
     def _resume_monitoring(self) -> None:
         """Let monitoring retry a failed whole-fleet recovery."""
-        if self.wave_id and all(self.recovery_held(iid) for iid in self.router.membership.ids):
+        if self.wave_id and all(
+            self.recovery_held(iid)
+            for iid, record in self.records.items()
+            if record.wave_id == self.wave_id
+        ):
             self.router.lifecycle_blocked = ""
 
     def readmitted(self, engines: list[str], outcome: ValidationOutcome) -> None:
@@ -350,6 +357,7 @@ class LifecycleManager:
             self.process_starts[iid] = outcome.starts[iid]
             record.checks = list(outcome.checks.get(iid, []))
             record.error = ""
+        self.failed_wave -= set(engines)
         for iid in engines:
             self.router.scheduler.finish_drain(iid)
             self._emit(
@@ -565,7 +573,12 @@ class LifecycleManager:
             members = {
                 iid for iid, record in restored.items() if record.wave_id == restored_wave_id
             }
-            if members != configured or record_waves != {restored_wave_id}:
+            restart = any(restored[iid].restart_required for iid in members)
+            if (
+                not members
+                or (restart and members != configured)
+                or record_waves != {restored_wave_id}
+            ):
                 raise LifecycleError("whole-wave handoff must hold every configured engine")
         elif record_waves:
             raise LifecycleError("lifecycle record has a wave_id without an active wave")

@@ -216,18 +216,109 @@ def attested_router(make_router, write_profiles, engines, contract, clock):
 @pytest.mark.anyio
 async def test_a_failed_whole_fleet_recovery_is_tried_again(attested_router, validations, clock):
     router = attested_router
-    validations += [["handoff failed"], []]
+    validations += [["handoff failed"], [], []]
     for iid in router.membership.ids:
         router.scheduler.eject(iid, "liveness")
 
     assert await readmit(router, 0.0) == []
     assert router.lifecycle_blocked == ""
     assert await readmit(router, 0.0) == []
-    assert len(validations) == 1
+    assert len(validations) == 2
+    clock.advance(RECOVERY_RETRY_S[0])
+
+    assert set(await readmit(router, 0.0)) == {"d0", "d1"}
+    clock.advance(RECOVERY_RETRY_S[1])
+    assert await readmit(router, 0.0) == ["p0"]
+    assert (router.lifecycle.wave_id, router.lifecycle.failed_wave) == ("", set())
+    assert len(router.scheduler.live_instances()) == 3
+
+
+@pytest.mark.parametrize("failed_before", [False, True], ids=["first", "after-a-failure"])
+@pytest.mark.anyio
+async def test_healthy_engines_return_while_another_engine_is_down(
+    attested_router, validations, engines, clock, failed_before
+):
+    router = attested_router
+    for iid in router.membership.ids:
+        router.scheduler.eject(iid, "liveness")
+    if failed_before:
+        validations += [["handoff failed"]]
+        assert await readmit(router, 0.0) == []
+        clock.advance(RECOVERY_RETRY_S[0])
+    validations += [[]]
+    engines.silent.add("p0")
+
+    assert set(await readmit(router, 0.0)) == {"d0", "d1"}
+
+    assert (router.lifecycle_blocked, router.lifecycle.wave_id) == ("", "")
+    assert {inst.iid for inst in router.scheduler.live_instances()} == {"d0", "d1"}
+    assert not any(record.wave_id for record in router.lifecycle.records.values())
+
+
+@pytest.mark.anyio
+async def test_one_healthy_engine_waits_for_a_second_one(attested_router, validations, engines):
+    router = attested_router
+    for iid in router.membership.ids:
+        router.scheduler.eject(iid, "liveness")
+    engines.silent.update({"p0", "d0"})
+
+    assert await readmit(router, 0.0) == []
+    assert not router.lifecycle.records
+
+
+@pytest.mark.parametrize(
+    ("pinned", "back", "roles"),
+    [
+        ((), {"d0", "d1"}, {"prefill", "decode"}),
+        (("d0",), {"d0", "d1"}, {"prefill", "decode"}),
+        (("d0", "d1"), set(), {"decode"}),
+    ],
+    ids=["unpinned", "one-pinned", "all-pinned"],
+)
+@pytest.mark.anyio
+async def test_a_recovering_sglang_engine_takes_the_role_of_the_engine_that_is_down(
+    make_router, write_profiles, validations, engines, contract, pinned, back, roles
+):
+    write_profiles(["p0", "d0", "d1"])
+    router = make_router(
+        httpx.MockTransport(engines),
+        backend="sglang",
+        connector="mooncake",
+        engine_contract=contract,
+    )
+    router.scheduler.pinned = frozenset(pinned)
+    validations += [[]]
+    for iid in router.membership.ids:
+        router.scheduler.eject(iid, "liveness")
+    engines.silent.add("p0")
+
+    assert set(await readmit(router, 0.0)) == back
+
+    instances = router.monitor.instances
+    assert {instances[iid].role.value for iid in ("d0", "d1")} == roles
+    assert all(instances[iid].role is Role.DECODE for iid in pinned)
+
+
+@pytest.mark.anyio
+async def test_a_retry_includes_a_failed_engine_that_alone_has_its_role(
+    make_router, write_profiles, validations, engines, contract, clock
+):
+    write_profiles(["p0", "d0", "d1"])
+    router = make_router(
+        httpx.MockTransport(engines),
+        clock=clock,
+        backend="sglang",
+        connector="mooncake",
+        engine_contract=contract,
+    )
+    router.scheduler.pinned = frozenset(router.membership.ids)
+    validations += [["handoff failed"], []]
+    for iid in router.membership.ids:
+        router.scheduler.eject(iid, "liveness")
+    assert await readmit(router, 0.0) == []
     clock.advance(RECOVERY_RETRY_S[0])
 
     assert set(await readmit(router, 0.0)) == {"p0", "d0", "d1"}
-    assert len(router.scheduler.live_instances()) == 3
 
 
 @pytest.mark.anyio

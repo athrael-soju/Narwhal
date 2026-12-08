@@ -163,7 +163,7 @@ class _Readmission:
             by_id[candidate.iid] = candidate
         targets = self.targets = [by_id[iid] for iid in engines]
         if self.wave:
-            self.participants = list(router.membership)
+            self.participants = targets
             self.pairs = validation_pairs(self.participants)
         else:
             live = router.scheduler.live_instances(exclude=set(engines))

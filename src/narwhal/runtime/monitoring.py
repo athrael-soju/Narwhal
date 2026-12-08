@@ -217,8 +217,20 @@ async def readmit(router: NarwhalRouter, after_s: float) -> list[str]:
     if router.cfg.engine_contract is not None:
         healthy = await attested(router, healthy)
     back: list[str] = []
-    if recovery_wave and set(healthy) != set(router.membership.ids):
-        return []
+    if recovery_wave:
+        # A retry leaves out the engines that failed, so one broken engine cannot block the rest.
+        passed = [iid for iid in healthy if iid not in router.lifecycle.failed_wave]
+        fewest = min(2, len(router.membership))
+        healthy = next(
+            (
+                group
+                for group in (passed, healthy)
+                if len(group) >= fewest and cover_roles(router, group)
+            ),
+            [],
+        )
+        if not healthy:
+            return []
     groups = [healthy] if recovery_wave else [[iid] for iid in healthy]
     for engines in groups:
         iid = engines[0]
@@ -271,6 +283,16 @@ async def readmit(router: NarwhalRouter, after_s: float) -> list[str]:
                     wait,
                 )
     return back
+
+
+def cover_roles(router: NarwhalRouter, engines: list[str]) -> bool:
+    """Whether the recovering engines can serve both roles, after a role change if necessary."""
+    scheduler = router.scheduler
+    if not scheduler.availability.roles_bound or len(engines) < 2:
+        return True
+    instances = [router.monitor.instances[iid] for iid in engines]
+    missing = {Role.PREFILL, Role.DECODE} - {inst.role for inst in instances}
+    return not missing or scheduler.roles.reassign(missing.pop(), instances)
 
 
 async def attested(router: NarwhalRouter, engines: list[str]) -> list[str]:

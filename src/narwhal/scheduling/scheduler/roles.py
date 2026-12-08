@@ -345,6 +345,19 @@ class RoleChanges:
         self.scheduler.refresh_floor_state()
         return chosen
 
+    def reassign(self, target: Role, ejected: list[Instance]) -> bool:
+        """Give the least busy unpinned ejected engine a role, and return whether one took it."""
+        pool = [inst for inst in ejected if inst.iid not in self.scheduler.pinned]
+        if not pool or self.scheduler.advisory:
+            return False
+        chosen = min(pool, key=lambda inst: len(inst.prefill) + len(inst.decode))
+        chosen.role = target
+        if target is Role.DECODE:
+            self.scheduler.monitor.cold_start(chosen.iid)
+        self._last_flip[chosen.iid] = self.scheduler._clock()
+        log.info("%s takes the %s role for a whole-fleet recovery", chosen.iid, target.value)
+        return True
+
     def below_decode_floor(self) -> bool:
         """Whether too few engines serve decode or are switching to it."""
         decode = self.scheduler.live_instances(Role.DECODE, switching=True)
