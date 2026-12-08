@@ -7,7 +7,7 @@ metadata:
     "app.kubernetes.io/name": "narwhal"
     "app.kubernetes.io/part-of": "narwhal"
   annotations:
-    "narwhal-inference.com/schema-sha256": "1c51dc3ddf7e6acde81b28dda44f08ef6a2bb2a5d9c4b6939e1534d1678b0a77"
+    "narwhal-inference.com/schema-sha256": "a7206cfce2ea8ac7b1a38da0469eb047472745bc1f721d7644e763146ce18139"
 spec:
   group: "narwhal-inference.com"
   names:
@@ -1077,7 +1077,7 @@ spec:
                       type: "string"
                       description: "The size of each router's volume: the claim's request, or the emptyDir's size limit, by default 1Gi"
                       maxLength: 32
-                      pattern: "^[0-9]+(\\.[0-9]+)?([KMGTPE]i?)?$"
+                      pattern: "^[0-9]+(\\.[0-9]+)?(k|[MGTPE]|[KMGTPE]i)?$"
                     args:
                       type: "array"
                       description: "More narwhal-serve options, such as --lease-ttl 6"
@@ -1101,7 +1101,7 @@ spec:
                           type: "string"
                           description: "The memory request, by default 512Mi"
                           maxLength: 32
-                          pattern: "^[0-9]+(\\.[0-9]+)?([KMGTPE]i?)?$"
+                          pattern: "^[0-9]+(\\.[0-9]+)?(k|[MGTPE]|[KMGTPE]i)?$"
                   x-kubernetes-validations:
                     - rule: "!has(self.storageClassName) || has(self.size)"
                       message: "spec.routers.size is required with spec.routers.storageClassName"
@@ -1150,7 +1150,7 @@ spec:
                           type: "string"
                           description: "The memory request, by default 256Mi"
                           maxLength: 32
-                          pattern: "^[0-9]+(\\.[0-9]+)?([KMGTPE]i?)?$"
+                          pattern: "^[0-9]+(\\.[0-9]+)?(k|[MGTPE]|[KMGTPE]i)?$"
                 timeouts:
                   type: "object"
                   description: "Seconds a stage may run. On Kubernetes the limit covers a whole stage attempt, with its Jobs and waits. On SSH hosts it covers each command a stage runs, on a host or on the workstation"

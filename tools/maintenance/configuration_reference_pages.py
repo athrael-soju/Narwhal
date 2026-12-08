@@ -121,7 +121,7 @@ PATTERNS: dict[str, str] = {
     r"^GPU-[0-9A-Za-z-]+$": "GPU UUID, `GPU-...`",
     r"^[^\s@]+@sha256:[0-9a-f]{64}$": "`<repository>@sha256:<hex>`",
     r"^(|[^\s@]+@sha256:[0-9a-f]{64})$": "Empty, or `<repository>@sha256:<hex>`",
-    r"^[0-9]+(\.[0-9]+)?([KMGTPE]i?|m)?$": "Kubernetes quantity",
+    r"^[0-9]+(\.[0-9]+)?(k|[MGTPE]|[KMGTPE]i|m)?$": "Kubernetes quantity",
     (
         r"^([a-z0-9]([-a-z0-9.]*[a-z0-9])?/)?[A-Za-z0-9]([-A-Za-z0-9_.]*[A-Za-z0-9])?$"
     ): "Resource name",

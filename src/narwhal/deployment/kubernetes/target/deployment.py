@@ -751,6 +751,8 @@ class Topology:
     def related(self, relation: str, instance: str) -> Sequence[str]:
         """Group representative of an engine, or the fabric edges that leave its group."""
         group = cache_groups.group_of(self.deployment.recorded("cache-groups"), instance)
+        if group is None:
+            return []
         if relation == "group":
             return [group["representative"]]
         if relation == "group_edges":
