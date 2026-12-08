@@ -247,7 +247,9 @@ class RequestLifecycle:
     @property
     def measured_tokens(self) -> int | None:
         """Output tokens of the request, counted by the router or reported by the engine."""
-        return self.tokens if self.router.engines.dialect.token_ids else self.reported_tokens
+        if self.reported_tokens is None and self.router.engines.dialect.token_ids:
+            return self.tokens
+        return self.reported_tokens
 
     def finish(
         self,

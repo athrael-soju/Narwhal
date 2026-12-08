@@ -10,10 +10,12 @@ All notable changes to Narwhal are documented in this file. Releases after 0.52.
 - The Helm chart installs a PodDisruptionBudget for the routers. A drain evicts one router at a time.
 - On Kubernetes, the router and HAProxy containers request CPU and memory. `spec.routers.requests` and `spec.haproxy.requests` set the amounts.
 - `extra_args` accepts `--tool-call-parser` on vLLM and SGLang, and `--enable-auto-tool-choice` on vLLM.
-- On TensorRT-LLM, responses follow the `json_schema` in `response_format`.
+- On TensorRT-LLM, responses follow the `json_schema` in `response_format`. `NARWHAL_GUIDED_DECODING` turns this off.
 
 ### Changed
 
+- **Breaking:** On vLLM, a request with `include_reasoning: false` receives a 400 error.
+- On SGLang, the token count of a chat response is the count that the engine reports.
 - **Breaking:** In predictive admission, if no engine in the fleet can prefill a prompt within the TTFT budget, the client receives a 400 error. Shorten the prompt, or raise `slo.ttft_s`. If a retry can succeed, the client receives a 429 error with `Retry-After`.
 
 ### Fixed

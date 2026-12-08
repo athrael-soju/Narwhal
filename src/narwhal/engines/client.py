@@ -37,6 +37,7 @@ from .stream import (
     sse_error,
     sse_events,
     sse_finish_reason,
+    sse_role_chunk,
     sse_token_bearing,
 )
 from .trust import EngineTrust, ProcessRead, Trace, check_process, endpoint, on_connect
@@ -804,6 +805,7 @@ class EngineClient:
                 raise EngineError("decode", url, r.status_code, reply=detail)
             batches = await stack.enter_async_context(aclosing(sse_batches(r.aiter_bytes())))
             metadata = 0
+            started = False
             ended: tuple[str, str] | None = None
             while True:
                 try:
@@ -813,7 +815,7 @@ class EngineClient:
                         try:
                             batch = await anext(batches)
                         except httpx.ReadTimeout as exc:
-                            if first:
+                            if first and not started:
                                 raise
                             detail = STREAM_SILENCE_DETAIL
                             if self._read_timeout is not None:
@@ -862,6 +864,9 @@ class EngineClient:
                         else:
                             metadata += 1
                             ended = sse_finish_reason(event) or ended
+                            # A tool parser of SGLang can hold back the text after this chunk.
+                            if self.dialect.role_chunk_with_output and sse_role_chunk(event):
+                                started, waiting, deadline = True, False, None
                     relayed.append(event)
                 yield relayed
 

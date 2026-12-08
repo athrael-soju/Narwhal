@@ -222,6 +222,14 @@ def test_trtllm_config_file_sets_the_transceiver_and_cache(runtime, fields, tran
     assert config["guided_decoding_backend"] == "xgrammar"
 
 
+def test_a_trtllm_launch_can_turn_guided_decoding_off(runtime):
+    record = {"runtime": runtime("trtllm", guided_decoding=False)}
+
+    files, _ = launcher("trtllm").config_files(record, "/hook")
+
+    assert "guided_decoding_backend" not in json.loads(files["engine.json"])
+
+
 def test_trtllm_attested_configuration_gives_the_router_its_lease(runtime):
     record = {"runtime": runtime("trtllm", kv_lease_s=20)}
     files, args = launcher("trtllm").config_files(record, "/hook")

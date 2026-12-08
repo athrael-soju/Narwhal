@@ -11,6 +11,7 @@ import httpx
 import pytest
 
 from narwhal.backends.sglang.connector import MooncakeConnector
+from narwhal.backends.sglang.dialect import SglangDialect
 from narwhal.backends.vllm.connector import NixlConnector
 from narwhal.engines.client import (
     EngineError,
@@ -268,6 +269,29 @@ async def test_a_decode_without_a_first_token_in_time_fails_with_504(
         await events(make_client().decode(URL, "/v1/completions", {}, {}, None, 0.05))
 
     assert first_output_timeout(raised.value)
+
+
+async def test_an_sglang_role_chunk_ends_the_first_token_limit(make_client, engine):
+    engine.reply(
+        http(200, chunks=[sse({"choices": [{"delta": {"role": "assistant"}}]})], end=False)
+    )
+    client = make_client(dialect=SglangDialect(), read_timeout_s=0.1)
+
+    with pytest.raises(EngineError, match="engine went silent") as raised:
+        await events(client.decode(URL, "/v1/chat/completions", {}, {}, None, 0.05))
+
+    assert not first_output_timeout(raised.value)
+
+
+async def test_an_aborted_sglang_stream_without_text_fails(make_client, engine):
+    role = {"choices": [{"delta": {"role": "assistant"}}]}
+    abort = {"choices": [{"delta": {}, "finish_reason": "abort"}]}
+    engine.reply(http(200, chunks=[sse(role, abort, "[DONE]")]))
+
+    client = make_client(dialect=SglangDialect())
+
+    with pytest.raises(EngineError, match="finish_reason abort"):
+        await events(client.decode(URL, "/v1/chat/completions", {}, {}, None, 0.05))
 
 
 async def test_a_decode_that_goes_silent_after_its_first_token_fails(make_client, engine):

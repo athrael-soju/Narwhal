@@ -159,3 +159,12 @@ def test_trtllm_discovery_records_the_backend_and_connector(setting):
     assert (record["backend"], record["connector"]) == ("trtllm", "ucx")
     assert record["prefix_caching"] is False
     assert "kv_events" not in record
+
+
+def test_trtllm_discovery_reads_the_guided_decoding_input(setting):
+    record = discover("trtllm", setting, {"GUIDED_DECODING": "false"})
+
+    assert record["guided_decoding"] is False
+    load("trtllm").engine_launcher().validate_runtime(record)
+    with pytest.raises(ValueError, match="NARWHAL_GUIDED_DECODING"):
+        discover("trtllm", setting, {"GUIDED_DECODING": "no"})

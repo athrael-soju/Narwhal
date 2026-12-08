@@ -643,7 +643,7 @@ async def _decode_attempt(
     asked_usage = bool(
         body.get("stream") and isinstance(options, dict) and options.get("include_usage")
     )
-    added_usage = dialect.usage_frame_counts and not asked_usage
+    added_usage = dialect.counts_by_usage(endpoint) and not asked_usage
     if added_usage:
         engine_body = {
             **engine_body,

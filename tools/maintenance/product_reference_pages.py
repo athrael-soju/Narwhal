@@ -91,6 +91,14 @@ BACKEND_CHOICES = (
     "change column of [Connectors](#connectors) shows."
 )
 
+REQUEST_LIMITS = (
+    "The router returns HTTP 400 for these requests:\n\n"
+    "| Backend | Request |\n"
+    "| --- | --- |\n"
+    "| `trtllm` | `tool_choice` names a function |\n"
+    "| `vllm` | `include_reasoning` is `false` |"
+)
+
 # Capabilities that no launcher interface class describes.
 CAPABILITIES = {
     "cache events": (

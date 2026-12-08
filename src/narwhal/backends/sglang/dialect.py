@@ -25,6 +25,8 @@ class SglangDialect(EngineDialect):
         "add_special_tokens",
     )
     decode_reserved_tokens = 512
+    reports_output_tokens = True
+    role_chunk_with_output = True
 
     def request_id(self, rid: str) -> tuple[dict[str, str], dict[str, Any]]:
         """Headers and body fields that carry a request ID to the engine."""
@@ -51,6 +53,14 @@ class SglangDialect(EngineDialect):
     def streams_token_ids(self, endpoint: str) -> bool:
         """Whether the engine streams token IDs on an endpoint."""
         return endpoint != "/v1/chat/completions"
+
+    def counts_by_usage(self, endpoint: str) -> bool:
+        """Whether only the usage frame gives the output token count on an endpoint."""
+        return not self.streams_token_ids(endpoint)
+
+    def stream_output_tokens(self, payload: dict[str, Any]) -> int | None:
+        """Output token count in the usage of a stream frame."""
+        return self.usage_output_tokens(payload)
 
     def context_limit(self, payload: dict[str, Any], model: str) -> int | None:
         """Input limit of a model in the server information."""

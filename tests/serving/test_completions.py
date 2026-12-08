@@ -102,9 +102,79 @@ async def test_both_engines_receive_the_tools_and_the_response_format(client, en
 
     await client.post("/v1/chat/completions", json={**TOOL_CHAT, **extra})
 
-    for leg in (*engines.legs("p0"), *engines.legs("d0")):
+    [prefill], [decode] = engines.legs("p0"), engines.legs("d0")
+    for leg in (prefill, decode):
         assert leg["response_format"] == extra["response_format"]
         assert (leg["tools"], leg["tool_choice"]) == (TOOL_CHAT["tools"], "auto")
+
+
+def tool_call(finish: str | None = None) -> dict[str, object]:
+    """Chat chunk with a complete tool call."""
+    function = {"name": "weather", "arguments": '{"city": "Oslo"}'}
+    call = {"index": 0, "id": "call-1", "type": "function", "function": function}
+    return {"choices": [{"index": 0, "delta": {"tool_calls": [call]}, "finish_reason": finish}]}
+
+
+ROLE = {"choices": [{"index": 0, "delta": {"role": "assistant"}}]}
+USAGE = {"choices": [], "usage": {"prompt_tokens": 1, "completion_tokens": 80, "total_tokens": 81}}
+
+
+@pytest.mark.parametrize("stream", [False, True], ids=["buffered", "streamed"])
+async def test_trtllm_chunks_held_back_by_a_tool_parser_count_as_output(
+    build, connect, make_config, engines, journal, stream
+):
+    held = [{"choices": [{"index": 0, "delta": {"content": None}}]}] * 80
+    params = {"ctx_request_id": 11, "first_gen_tokens": [5]}
+    prefilled = {"choices": [{"index": 0, "disaggregated_params": params}], "prompt_token_ids": [1]}
+    engines.queue("p0", (200, prefilled))
+    engines.queue("d0", (200, sse(ROLE, *held, tool_call("tool_calls"), USAGE)))
+    client = await connect(build(make_config(backend="trtllm", connector="ucx")))
+
+    response = await client.post("/v1/chat/completions", json={**TOOL_CHAT, "stream": stream})
+
+    assert response.status_code == 200
+    assert "Oslo" in response.text
+    [row] = journal()
+    assert (row["terminal"], row["attempts"], row["output_len"]) == ("completed", 1, 80)
+
+
+async def test_an_sglang_tool_call_reports_the_token_count_of_the_engine(
+    build, connect, make_config, engines, journal
+):
+    engines.queue("d0", (200, sse(ROLE, tool_call("tool_calls"), USAGE)))
+    client = await connect(build(make_config(backend="sglang", connector="mooncake")))
+
+    response = await client.post("/v1/chat/completions", json=TOOL_CHAT)
+
+    assert response.json()["usage"]["completion_tokens"] == 80
+    [decode] = engines.legs("d0")
+    assert decode["stream_options"] == {"include_usage": True}
+    [row] = journal()
+    assert row["output_len"] == 80
+
+
+@pytest.mark.parametrize(
+    ("fleet", "field", "value"),
+    [
+        (
+            {"backend": "trtllm", "connector": "ucx"},
+            "tool_choice",
+            {"type": "function", "function": {"name": "weather"}},
+        ),
+        ({}, "include_reasoning", False),
+    ],
+    ids=["trtllm-named-function", "vllm-hidden-reasoning"],
+)
+async def test_a_request_that_the_backend_cannot_split_returns_400(
+    build, connect, make_config, engines, fleet, field, value
+):
+    client = await connect(build(make_config(**fleet)))
+
+    response = await client.post("/v1/chat/completions", json={**TOOL_CHAT, field: value})
+
+    assert response.status_code == 400
+    assert response.json()["error"]["param"] == field
+    assert not engines.requests
 
 
 async def test_the_prefill_leg_asks_one_token_and_decode_receives_its_descriptor(client, engines):

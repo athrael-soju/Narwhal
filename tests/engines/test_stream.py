@@ -105,9 +105,19 @@ def test_token_ids_collects_the_ids_of_every_choice_with_output(choices, ids):
         ({"usage": {}}, VllmDialect(), False),
         ({"choices": [{"delta": {"content": "a"}}]}, TrtllmDialect(), True),
         ({"choices": [{"delta": {}, "finish_reason": "stop"}]}, TrtllmDialect(), True),
-        ({"choices": [{"delta": {}}]}, TrtllmDialect(), False),
+        ({"choices": [{"delta": {"role": "assistant"}}]}, TrtllmDialect(), False),
+        ({"choices": [{"delta": {"content": None}}]}, TrtllmDialect(), True),
     ],
-    ids=["ids", "empty-ids", "unreadable-ids", "usage", "text", "finish", "role-frame"],
+    ids=[
+        "ids",
+        "empty-ids",
+        "unreadable-ids",
+        "usage",
+        "text",
+        "finish",
+        "role-frame",
+        "held-back",
+    ],
 )
 def test_sse_token_bearing_detects_a_frame_with_output(data, dialect, bearing):
     assert sse_token_bearing(SseEvent("", data), dialect) is bearing

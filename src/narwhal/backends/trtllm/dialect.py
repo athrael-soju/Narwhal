@@ -21,7 +21,7 @@ class TrtllmDialect(EngineDialect):
     token_ids = False
     one_token_chunks = True
     reports_output_tokens = True
-    usage_frame_counts = True
+    empty_chat_chunks = True
     transfer_report_headers: ClassVar[Mapping[str, str]] = MappingProxyType(
         {"X-TRTLLM-return-metrics": "1"}
     )
@@ -42,9 +42,17 @@ class TrtllmDialect(EngineDialect):
 
     def stream_output_tokens(self, payload: dict[str, Any]) -> int | None:
         """Output token count in the usage of a stream frame."""
-        usage = payload.get("usage")
-        count = usage.get("completion_tokens") if isinstance(usage, dict) else None
-        return count if type(count) is int and count >= 0 else None
+        return self.usage_output_tokens(payload)
+
+    def counts_by_usage(self, endpoint: str) -> bool:
+        """Whether only the usage frame gives the output token count on an endpoint."""
+        return True
+
+    def refused_request(self, body: dict[str, Any]) -> tuple[str, str] | None:
+        """Message and parameter of a request that names a function to call, or None."""
+        if isinstance(body.get("tool_choice"), dict):
+            return "trtllm does not support a named function in tool_choice", "tool_choice"
+        return None
 
     def leg_transfer_seconds(self, payloads: list[dict[str, Any]]) -> float | None:
         """KV transfer time in the Server-Timing header of a leg."""

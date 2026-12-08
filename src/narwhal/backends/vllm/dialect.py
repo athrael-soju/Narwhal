@@ -31,6 +31,12 @@ class VllmDialect(EngineDialect):
         """Headers and body fields that carry a request ID to the engine."""
         return {"x-request-id": rid}, {}
 
+    def refused_request(self, body: dict[str, Any]) -> tuple[str, str] | None:
+        """Message and parameter of a request that hides the token IDs, or None."""
+        if body.get("include_reasoning") is False:
+            return "vllm does not support include_reasoning: false", "include_reasoning"
+        return None
+
     def token_id_fields(self) -> dict[str, Any]:
         """Body fields that make the engine return token IDs with each token."""
         return {"return_token_ids": True, "stream_interval": 1}

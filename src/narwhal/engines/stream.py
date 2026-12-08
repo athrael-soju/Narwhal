@@ -164,6 +164,16 @@ def _text_parts(event: SseEvent) -> list[str]:
     return parts
 
 
+def _chat_deltas(event: SseEvent, *, role: bool) -> bool:
+    choices = (event.data or {}).get("choices")
+    return isinstance(choices, list) and any(
+        isinstance(choice, dict)
+        and isinstance(choice.get("delta"), dict)
+        and (choice["delta"].get("role") is not None) is role
+        for choice in choices
+    )
+
+
 def sse_token_count(event: SseEvent) -> int:
     """Number of choices in an event that carry output."""
     return len(_text_parts(event))
@@ -221,8 +231,16 @@ def sse_token_bearing(event: SseEvent, dialect: EngineDialect, endpoint: str | N
         return ids is None or bool(ids)
     if sse_token_count(event) > 0:
         return True
+    # A tool parser of TensorRT-LLM sends an empty chunk for each token that it holds back.
+    if dialect.empty_chat_chunks and _chat_deltas(event, role=False):
+        return True
     # SGLang ends an aborted chat stream with a finish reason and no text.
     return sse_finished(event) and (not dialect.token_ids or not _aborted(event))
+
+
+def sse_role_chunk(event: SseEvent) -> bool:
+    """Whether an event starts an assistant message."""
+    return _chat_deltas(event, role=True)
 
 
 def rewrite_sse(event: SseEvent, *, strip: tuple[str, ...]) -> str:
