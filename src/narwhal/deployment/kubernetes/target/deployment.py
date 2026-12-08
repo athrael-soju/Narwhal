@@ -185,7 +185,7 @@ class _Action:
             deployment.gates.begin(context)
             deployment.credentials.save_credential()
             if context.resumed:
-                jobs.empty(context.directory)
+                jobs.empty(context.directory, keep=placement.ENGINES_STOPPED_FILE)
             else:
                 deployment.gates.remove_stale(context)
             try:

@@ -382,7 +382,9 @@ class Run:
                 raise ValueError(f"{self.directory} holds a {record['target']} run")
             if record["lock"] is not None:
                 stale = record["lock"]["owner"]
-                if run_record.owner_running(stale):
+                # This process holds run.lock, so its own recorded lock is from an earlier run
+                # whose last record write failed.
+                if run_record.owner_running(stale) and not run_record.owned_here(stale):
                     raise RunLocked(
                         self.directory, stale, "the recorded owner runs without holding run.lock"
                     )
@@ -505,8 +507,26 @@ class Run:
         """Instances of the stage that produces a fact."""
         return self.instances_of(self.graph.stages[self.graph.producer(fact.name)])
 
+    def _retire(self, spec: Stage, instances: Sequence[str]) -> None:
+        """Invalidate the failed or unfinished entries of instances that left the fleet."""
+        left = [
+            entry
+            for entry in self.record["stages"].values()
+            if entry["stage"] == spec.name
+            and entry["instance"] not in instances
+            and entry["status"] != PASSED
+            and not run_record.departed(entry)
+        ]
+        if not left:
+            return
+        with self.writing():
+            for entry in left:
+                entry.update(status=INVALIDATED, failure=None, invalidation=run_record.LEFT_FLEET)
+            run_record.write(self.directory, self.record)
+
     def _sweep(self, spec: Stage) -> None:
         instances = self.instances_of(spec)
+        self._retire(spec, instances)
         self.runner.observer.stage(spec.name, instances)
         if self._concurrent(spec, instances):
             self.scheduler.together(spec, instances, first=True)

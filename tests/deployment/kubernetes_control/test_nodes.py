@@ -11,7 +11,7 @@ from narwhal.deployment.kubernetes.controller import reconcile
 from narwhal.deployment.kubernetes.target.deployment import FLEET
 from narwhal.deployment.kubernetes.target.nodes import TREE_PIN_FILE
 from narwhal.deployment.pipeline import run_record
-from narwhal.deployment.pipeline.runner.contract import StageFailed
+from narwhal.deployment.pipeline.runner.contract import Interrupted, StageFailed
 from narwhal.runtime.kubernetes_api import NODE, STATEFUL_SET
 
 from .conftest import GPU, KEY_REPORT, OWNER, condition, gate_log, status
@@ -75,6 +75,31 @@ def test_a_failed_discover_after_stopping_the_engines_leaves_the_fleet_down(cont
     assert "the GPU driver is missing" in message
     assert condition(api, "Stalled")[1] == reconcile.STAGE_FAILED
     assert status(api)["serving"] is False
+
+
+def test_a_resumed_discover_keeps_the_record_of_the_stopped_engines(accessed, stage_inputs):
+    resumed = []
+
+    def discover(context):
+        marker = context.directory / placement.ENGINES_STOPPED_FILE
+        if not context.resumed:
+            marker.write_text('{"wall": 50.5}')
+            context.record_jobs(["probe"])
+            raise Interrupted("the pod log could not be read")
+        resumed.append(placement.engines_stopped_at(accessed.directory))
+        raise RuntimeError("stop here")
+
+    runner = accessed.runner()
+    action = runner.actions["discover"]
+    action.action = discover
+    action.adopt = lambda previous: True
+    with pytest.raises(StageFailed):
+        runner.run(stage_inputs, until="discover")
+
+    with pytest.raises(StageFailed):
+        runner.run(stage_inputs, until="discover")
+
+    assert resumed == [50.5]
 
 
 def test_inventory_lists_the_nodes_access_recorded(accessed):

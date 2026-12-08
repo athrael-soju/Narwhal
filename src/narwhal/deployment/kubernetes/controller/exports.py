@@ -87,7 +87,11 @@ class Exports:
                 if self._export(fleet):
                     self._export_last[uid] = self.controller.monotonic()
             except Exception:
-                log.log.exception("export request of %s failed", object_key)
+                log.log.exception("export request of %s failed; trying again", object_key)
+                self._export_last[uid] = self.controller.monotonic()
+                with self.controller.lock:
+                    if object_key in self._export_seen:
+                        self._export_pending.setdefault(object_key, fleet)
         for fleet in self.controller.informer.items():
             try:
                 self._follow_exports(fleet)

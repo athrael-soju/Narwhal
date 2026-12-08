@@ -192,6 +192,19 @@ def test_an_export_job_the_api_refuses_ends_in_an_error(ran, api):
     assert "quota" in exports(api)[NONCE]["error"]
 
 
+def test_an_export_request_that_meets_an_api_error_is_tried_again(ran, api, clock):
+    api.fail("list", "Job", KubernetesError(503, "ServiceUnavailable", "restarting"))
+    request_export(api, ran, kubernetes_export.Request(NONCE).value())
+    ran.exports.export_once()
+    assert NONCE not in exports(api)
+    api.failures.clear()
+    clock.now += kubernetes_export.EXPORT_INTERVAL_SECONDS
+
+    assert ran.exports.export_once() == 1
+
+    assert exports(api)[NONCE]["job"] == kubernetes_export.job_name(FLEET_UID, NONCE)
+
+
 def test_export_once_waits_for_a_valid_lease(ran, api, lease):
     request_export(api, ran, kubernetes_export.Request(NONCE).value())
     lease.is_valid = False

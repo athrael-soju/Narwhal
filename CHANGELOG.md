@@ -8,6 +8,10 @@ All notable changes to Narwhal are documented in this file. Releases after 0.52.
 
 - If the fabric interface of a local fleet is unavailable, the error message lists the network interfaces on the host.
 - If an engine rejects an invalid request, the client receives the engine's 400, 413 or 422 error.
+- A NarwhalFleet whose `discover` stage was interrupted and resumed reports that its engines are stopped.
+- A failed check of an engine, host or network path that left the fleet does not affect `Ready` or `narwhal deploy status`.
+- The controller retries an export request that failed with an unexpected error.
+- After a failed write of the run record, the controller continues without a restart of its pod.
 
 ## [0.55.0] - 2026-12-07
 
