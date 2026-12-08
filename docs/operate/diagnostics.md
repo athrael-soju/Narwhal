@@ -14,8 +14,8 @@ For the options, see [`narwhal`](../reference/cli/narwhal.md) and [`narwhal depl
 
 ## Prerequisites
 
-- The workstation reaches the router over HTTP. On SSH hosts, [forward the router port](#forward-a-router-port) first.
-- `NARWHAL_ROUTER_TOKEN` is set to the control token of the fleet. Without it, `collect` exits with status 2.
+- For `collect`, the workstation reaches the router over HTTP. On SSH hosts, [forward the router port](#forward-a-router-port) first.
+- For `collect`, `NARWHAL_ROUTER_TOKEN` is set to the control token of the fleet. Without it, `collect` exits with status 2.
 
 ## Collect a bundle
 
@@ -59,7 +59,7 @@ The default timeout is 5 seconds per source and 30 seconds for the complete coll
 
 ### Check the bundle before you share it
 
-`collect` redacts each source before it writes it. It replaces the values of credential fields, bearer and basic credentials, credentials in URLs and the values of credential variables of its environment with `[REDACTED]`. For non-JSON files, the command drops the rest of the file at the first detected credential or request content. To find such a file, compare `source_bytes` with `bytes` in `manifest.json`. Keep the original logs. It omits credential files such as a secrets file, an `.env` file or a private key. It also removes prompts, messages and completions, and omits `journal.jsonl`, `journal.jsonl.1` and `completion.json`.
+`collect` redacts each source before it writes it. It replaces the values of credential fields, bearer and basic credentials, credentials in URLs and the values of credential variables of its environment with `[REDACTED]`. For non-JSON files, the command drops the rest of the file at the first detected credential or request content. To find such a file, compare `source_bytes` with `bytes` in `manifest.json`. Keep the original logs. `collect` omits credential files such as a secrets file, an `.env` file or a private key. `collect` also removes prompts, messages and completions, and omits `journal.jsonl`, `journal.jsonl.1` and `completion.json`.
 
 !!! warning
 

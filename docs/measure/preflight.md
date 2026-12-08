@@ -113,7 +113,7 @@ The calibration is `complete` when `--samples` is at least 10, every sample of e
 
 Pass `--router-url` with the URL of the active router when a router serves the fleet, and set `NARWHAL_ROUTER_TOKEN` to its control token. The command then fails unless the router reports every engine that it measures as drained or outside the fleet. Every pair includes two engines, and the router drains one engine at a time, so take the engines out with a [whole-wave drain](../operate/restart-engines.md#request-the-wave-drain). The fleet cannot serve requests until the wave is readmitted.
 
-For engines that you start by hand, request the drain, restart the engines, calibrate, then readmit the wave. The router readmits only engines that restarted after the drain, and a restart after the calibration makes the calibration stale.
+For engines that you start by hand, request the drain, restart the engines with the same launch, calibrate, then readmit the wave. The router readmits only engines that restarted after the drain. Each attestation needs a launch record. Without one, a restart also invalidates the profiles, and the router refuses the readmission.
 
 ### Set the deadline
 

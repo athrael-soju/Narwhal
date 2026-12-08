@@ -18,7 +18,7 @@ For the options of each command, see [`narwhal fleet`](../reference/cli/fleet.md
 ## Prerequisites
 
 - Run the commands from the directory that contains the fleet file, `narwhal-fleet.yaml`. For another file, add `--fleet FILE`.
-- On Kubernetes, add `--target kubernetes` to every command on this page.
+- On Kubernetes, add `--target kubernetes` to every `narwhal` command on this page.
 
 ## Check the routers and the engines
 
@@ -159,7 +159,7 @@ For an IPv6 pod address, put the address in brackets.
 | `standby` | The router is the standby. |
 | `degraded` | The router controls the fleet and cannot serve. |
 
-`/health` returns HTTP 503 after the router failed to renew its lease or an engine sidecar refused its lease epoch, and HTTP 200 otherwise.
+`/health` returns HTTP 503 after the router failed to renew its lease or an engine sidecar refused its role change for a stale lease epoch, and HTTP 200 otherwise.
 
 ### `/ready`
 
@@ -179,3 +179,24 @@ A load balancer sends traffic to a router while `/ready` returns HTTP 200. Any o
 `control_ready` is true while the router controls the fleet and its monitoring loop is healthy, also when no engine is available. `epoch` and `holder` name the lease that the router last held.
 
 While a router is not ready, it returns HTTP 503 for completion requests. For the error codes, see [Completion routes](../reference/http-api/completions.md).
+
+## Call a control route on Kubernetes
+
+The control routes need the control token, which the router pod has in a file. This command reads the lifecycle document from the router that holds the lease:
+
+```bash
+kubectl exec --namespace <namespace> <router pod> -c router -- python3 -c '
+import os, sys, httpx
+token = open("/narwhal-credentials/NARWHAL_ROUTER_TOKEN").read().strip()
+response = httpx.request(
+    sys.argv[1],
+    "http://" + os.environ["NARWHAL_POD_IP"] + ":8000" + sys.argv[2],
+    headers={"Authorization": "Bearer " + token, "Content-Type": "application/json"},
+    content=sys.argv[3] if len(sys.argv) > 3 else None,
+    timeout=600,
+)
+print(response.status_code, response.text)
+' GET /narwhal/lifecycle
+```
+
+For another request, replace the method and the route. Add a JSON body as the last argument.

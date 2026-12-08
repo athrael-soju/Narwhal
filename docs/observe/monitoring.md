@@ -217,10 +217,11 @@ For the options, see [Module commands](../reference/cli/modules.md). For the var
 
 `narwhal-check` and `narwhal-profile` serve their progress as metrics while a preflight, a first-token calibration or a live sweep runs. The dashboard uses them to show an engine as Preflight, Calibrating or Profiling.
 
-Set `NARWHAL_TOOL_METRICS_URL` to an `http://host:port` address when you start the stack. The `narwhal-tools` scrape job then scrapes that address. With `NARWHAL_ROUTER_TOKEN` set as in [Start the stack](#start-the-stack), run:
+Set `NARWHAL_TOOL_METRICS_URL` to an `http://host:port` address when you start the stack. The `narwhal-tools` scrape job then scrapes that address:
 
 ```bash
-NARWHAL_ROUTER_URL=http://127.0.0.1:8000 NARWHAL_TOOL_METRICS_URL=http://127.0.0.1:9108 make observe
+NARWHAL_ROUTER_TOKEN=<control token> NARWHAL_ROUTER_URL=http://127.0.0.1:8000 \
+  NARWHAL_TOOL_METRICS_URL=http://127.0.0.1:9108 make observe
 ```
 
 Run the tool with the same address in `--metrics-url` or in the same variable:
