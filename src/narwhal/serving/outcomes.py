@@ -159,12 +159,19 @@ def client_rejection(
         and exc.__cause__ is None
     ):
         return None
-    location = _error_location(exc.reply)
+    try:
+        location, message = _error_location(exc.reply), _engine_message(exc.reply)
+    except RecursionError:
+        # An escaped line break before a field name hides its word boundary.
+        unescaped = re.sub(r"\\[bfnrt]", " ", exc.reply)
+        location, message = _ECHOED_VALUE.sub("", unescaped), ""
+    # JSON escapes can hold unpaired surrogates, which a response cannot encode.
+    message = message[:_MAX_SEARCHED].encode(errors="replace").decode()
     # SGLang writes the field bootstrap_room as "bootstrap room" in its messages.
     names = "|".join(re.escape(name).replace("_", "[_ ]") for name in router_fields)
     if names and re.search(rf"\b(?:{names})\b", location, re.IGNORECASE):
         return None
-    reason = _ADDRESS.sub("<engine>", _engine_message(exc.reply)[:_MAX_SEARCHED])
+    reason = _ADDRESS.sub("<engine>", message)
     hosts = {urlsplit(url).hostname for url in (exc.url, *engine_urls)} - {None}
     for host in sorted(map(str, hosts), key=len, reverse=True):
         engine = rf"(?<![\w.-]){re.escape(host)}(?::\d{{1,5}})?(?![\w-]|\.\w)"

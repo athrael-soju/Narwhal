@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import re
 import secrets
 import stat
 from pathlib import Path
@@ -33,6 +34,11 @@ def write_once(path: Path, data: bytes | str, mismatch: str) -> None:
     except FileExistsError:
         if path.read_bytes() != _encoded(data):
             raise ValueError(mismatch) from None
+
+
+def pending_names(name: str) -> re.Pattern[str]:
+    """Pattern of the temporary files that `replace_private` writes for a file."""
+    return re.compile(rf"\.{re.escape(name)}\.\d+\.[0-9a-f]{{16}}")
 
 
 def replace_private(path: Path, data: bytes | str) -> None:

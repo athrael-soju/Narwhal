@@ -228,6 +228,12 @@ def mount_options(script: str) -> list[list[str]]:
     return found
 
 
+REQUIRE_DOCKER = (
+    "docker version > /dev/null 2>&1 || "
+    f"{{ echo '{HOST_CAUSE}the SSH user cannot reach the Docker daemon' >&2; exit 4; }}"
+)
+
+
 def supervised_argv(
     container: Container,
     name: str,

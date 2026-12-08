@@ -88,13 +88,18 @@ _HOST_NAME = re.compile(
 )
 
 
-def bindable(host: str) -> bool:
-    """Whether a host is an IP address or a valid host name."""
+def is_address(host: str) -> bool:
+    """Whether a host is an IP address."""
     try:
         ipaddress.ip_address(host)
     except ValueError:
-        return _HOST_NAME.fullmatch(host) is not None
+        return False
     return True
+
+
+def bindable(host: str) -> bool:
+    """Whether a host is an IP address or a valid host name."""
+    return is_address(host) or _HOST_NAME.fullmatch(host) is not None
 
 
 def loopback(host: str) -> bool:

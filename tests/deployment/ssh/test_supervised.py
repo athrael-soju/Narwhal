@@ -87,9 +87,11 @@ def start(tmp_path, monkeypatch):
     context = SimpleNamespace(stage="router-start", run_id=RUN_ID)
     units = supervised.Supervised(Deployment(fleet))  # type: ignore[arg-type]
 
-    def run(environment, name="router", launch=""):
-        units.supervise(context, HOST, name, ["narwhal-serve"], environment, [], launch=launch)
+    def run(environment, name="router", launch="", checks=()):
+        units.supervise(context, HOST, name, ["narwhal-serve"], environment, checks, launch=launch)
         return docker.calls
+
+    run.docker = docker
 
     return run
 
@@ -125,6 +127,23 @@ def test_a_supervised_container_requires_only_the_credentials_that_have_a_value(
     run = shlex.split(script.rsplit("exec docker run ", 1)[1])
     prefix = list(credential_files.prefix(["NARWHAL_ROUTER_TOKEN"]))
     assert run[run.index(IMAGE) + 1 :][: len(prefix)] == prefix
+
+
+def test_a_router_that_fails_its_health_check_stops_and_keeps_its_logs(start, monkeypatch):
+    def fail(*_args):
+        raise ValueError("no answer from /health")
+
+    monkeypatch.setattr(supervised.Supervised, "wait", staticmethod(fail))
+
+    with pytest.raises(ValueError, match="no answer") as failure:
+        start(ROLE_ENV, checks=[("http://192.0.2.10:8000/health", 1)])
+
+    commands = [argv[:2] for argv, _ in start.docker.calls]
+    assert ["docker", "stop"] in commands
+    assert ["docker", "rm"] not in commands
+    assert failure.value.__notes__ == [
+        f"router output on router-a: docker logs narwhal-{RUN_ID}-router"
+    ]
 
 
 def mounts(script: str) -> dict[str, str]:
@@ -247,7 +266,7 @@ def test_a_process_moved_off_a_host_leaves_no_credential_directory_there(tmp_pat
         context, SimpleNamespace(run=run), owner
     )
 
-    directory = "/home/u/Narwhal-deploy/run/runs/deployment/credentials/router"
+    directory = f"/home/u/Narwhal-deploy/{RUN_ID}/runs/deployment/credentials/router"
     assert ("router-a", f"rm -rf -- {directory}") in commands
 
 

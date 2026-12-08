@@ -79,3 +79,12 @@ def test_a_native_clock_adds_the_process_start_ticks_to_the_boot_time(records):
 
     assert native_start(os.getpid()) == 1000 + ticks / os.sysconf("SC_CLK_TCK")
     assert process_clock(pid=os.getpid())() == native_start(os.getpid())
+
+
+def test_a_native_start_on_macos_ignores_the_boot_time(records, monkeypatch):
+    (records / "boot-b1").write_text("1000")
+    started = processes.Stat("S", 1, 7, 7, 1_800_000_000 * processes.CLOCK_TICKS)
+    monkeypatch.setattr(processes, "DARWIN", True)
+    monkeypatch.setattr(processes, "stat", lambda pid: started)
+
+    assert native_start(7) == 1_800_000_000
