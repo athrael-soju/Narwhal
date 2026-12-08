@@ -343,7 +343,11 @@ def test_the_fleet_may_prefill_a_prompt_from_an_unknown_cache(
     build, make_profile, request_for, pinned, warm, unknown_caches, expected
 ):
     scheduler = build("PD")
-    fit = {"cached_ttft_a": 0.0} if warm else {}
+    coefficients = ("ttft_a", "ttft_b", "ttft_c", "ttft_d", "cv_mape")
+    limits = {"min_prefix": 1, "max_prefix": 99, "min_suffix": 1, "max_suffix": 99}
+    fit = {f"cached_{name}": 0.0 for name in coefficients} if warm else {}
+    if warm:
+        fit |= {f"cached_{name}_tokens": limit for name, limit in limits.items()}
     for iid in ("p0", "d1"):
         scheduler.profiles.put(dataclasses.replace(make_profile(iid), **fit))
     scheduler.pinned = frozenset(pinned)
