@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, Any, TypeVar
 
 from ..runtime.standby import refusals_retried
 from ..types import Instance, Phase, Request
-from .outcomes import DEADLINE_MESSAGE, RequestExpired, failure_reason, recorded_error
+from .outcomes import DEADLINE_MESSAGE, RequestExpired, failure_reason
 from .retry import transient
 
 if TYPE_CHECKING:
@@ -189,7 +189,7 @@ class RequestLifecycle:
             "prefill_iid": self.prefill_iid,
             "decode_iid": self.decode_iid,
             "error_type": type(exc).__name__,
-            "error_message": recorded_error(exc)[:240],
+            "error_message": str(exc)[:240],
             "status": getattr(exc, "status", None),
             "transient": retryable,
             "output_started": self.output_started,

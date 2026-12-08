@@ -109,11 +109,6 @@ _ECHOED_KEYS = frozenset({"input", "input_value", "ctx", "url"})
 _ECHOED_VALUE = re.compile(r"input_value=(?:'[^']*'|\"[^\"]*\"|\S+)")
 
 
-def recorded_error(exc: BaseException) -> str:
-    """Error text for the journal, without the engine text that can repeat the request."""
-    return exc.summary if isinstance(exc, EngineError) else str(exc)
-
-
 def _engine_message(detail: str) -> str:
     try:
         payload = json.loads(detail)
@@ -164,12 +159,12 @@ def client_rejection(
         and exc.__cause__ is None
     ):
         return None
-    location = _error_location(exc.detail)
+    location = _error_location(exc.reply)
     # SGLang writes the field bootstrap_room as "bootstrap room" in its messages.
     names = "|".join(re.escape(name).replace("_", "[_ ]") for name in router_fields)
     if names and re.search(rf"\b(?:{names})\b", location, re.IGNORECASE):
         return None
-    reason = _ADDRESS.sub("<engine>", _engine_message(exc.detail)[:_MAX_SEARCHED])
+    reason = _ADDRESS.sub("<engine>", _engine_message(exc.reply)[:_MAX_SEARCHED])
     hosts = {urlsplit(url).hostname for url in (exc.url, *engine_urls)} - {None}
     for host in sorted(map(str, hosts), key=len, reverse=True):
         engine = rf"(?<![\w.-]){re.escape(host)}(?::\d{{1,5}})?(?![\w-]|\.\w)"

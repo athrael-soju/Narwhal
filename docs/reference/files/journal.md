@@ -93,7 +93,7 @@ The router writes one request row when a client request ends, whatever its outco
 | `cached_tokens` | object | Prompt tokens that each engine held as a resident prefix, by engine ID. |
 | `cache_placement` | object or null | Record of a cache-aware placement. See [Cache placement](#cache-placement). |
 | `token_accounting` | string | Source of `output_len`: `token_ids`, `reported` or `unavailable`. |
-| `error` | string or null | Error text. For an error response from an engine, it contains the phase, the engine URL and the HTTP status. The log of the engine has the message. |
+| `error` | string or null | Error text. For an error response from an engine, it contains the phase, the engine URL and the status of the error. |
 | `status` | integer or null | HTTP status. `200` once output started. Null for a request cancelled before output. |
 | `error_type` | string or null | Error type sent to the client. Null on a completed request. |
 | `error_code` | string or null | Error code sent to the client. |
