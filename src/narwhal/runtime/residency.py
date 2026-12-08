@@ -21,6 +21,7 @@ class EngineResidency:
     iid: str
     known: bool = False
     reason: str = "not yet synchronized"
+    supported: bool = True
     epoch: str | None = None
     process_start_time_seconds: float | None = None
     sequence: int | None = None
@@ -34,9 +35,10 @@ class EngineResidency:
             return 0
         return cached_prefix_blocks(self.groups.values(), identities, self.block_size)
 
-    def forget(self, reason: str) -> None:
+    def forget(self, reason: str, *, supported: bool = True) -> None:
         """Mark the cache contents of the engine as unknown, with the reason."""
         self.known = False
+        self.supported = supported
         self.reason = reason
         self.epoch = None
         self.sequence = None
@@ -133,7 +135,7 @@ class ResidencySubscriptions:
             return
         base = _sidecar_base(spec)
         if base is None:
-            view.forget("engine has no attestation sidecar")
+            view.forget("engine has no attestation sidecar", supported=False)
             return
         try:
             following = view.known and view.epoch is not None and view.sequence is not None
@@ -168,11 +170,12 @@ class ResidencySubscriptions:
         """Replace a view with the full snapshot of its sidecar."""
         response = await client.get(base + RESIDENCY_PATH)
         if response.status_code == 404:
-            view.forget("engine publishes no cache events")
+            view.forget("engine publishes no cache events", supported=False)
             return
         response.raise_for_status()
         snapshot: dict[str, Any] = response.json()
         view.resyncs += 1
+        view.supported = True
         view.epoch = snapshot["epoch"]
         view.process_start_time_seconds = snapshot["process_start_time_seconds"]
         view.sequence = snapshot["sequence"]
