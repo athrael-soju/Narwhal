@@ -173,7 +173,15 @@ class _Readmission:
                     if candidate is not None
                     else router.monitor.instances[targets[0].iid].role
                 )
-                self.pairs = role_bound_pairs(targets[0].iid, role, live)
+                target = targets[0].iid
+                live.sort(
+                    key=lambda peer: (
+                        router.stale_handoff(target, peer.iid)
+                        if role is Role.PREFILL
+                        else router.stale_handoff(peer.iid, target)
+                    )
+                )
+                self.pairs = role_bound_pairs(target, role, live)
                 if not self.pairs:
                     return self._fail_all("fabric validation requires a peer in the opposite role")
             else:
@@ -405,6 +413,16 @@ class _Readmission:
         router, cfg, outcome, by_id = self.router, self.cfg, self.outcome, self.by_id
         if not await self._identities_unchanged():
             return False
+        if router.stale_handoff(source, target):
+            consumer = router.monitor.instances[target]
+            busy = consumer.prefill or consumer.decode
+            error = "requests are running" if busy else await router.refresh_transfer_state(target)
+            if error is not None:
+                detail = f"transfer state refresh of {target} failed: {error}"
+                outcome.fail(source, detail)
+                outcome.fail(target, detail)
+                return False
+        router.note_handoff(source, target)
         try:
             router.monitor.sent(source, target)
             handoff = await router.engines.start_handoff(

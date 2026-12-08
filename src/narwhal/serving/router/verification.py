@@ -197,7 +197,11 @@ class SuspectVerifier:
         order = [recorded] if any(inst.iid == recorded for inst in live) else []
         others = sorted(
             (inst for inst in live if inst.iid != recorded),
-            key=lambda inst: (len(inst.prefill), inst.iid),
+            key=lambda inst: (
+                self.router.stale_handoff(inst.iid, iid),
+                len(inst.prefill),
+                inst.iid,
+            ),
         )
         if others:
             order.append(others[0].iid)
@@ -212,10 +216,13 @@ class SuspectVerifier:
             if inst is not None and inst.role is Role.PREFILL:
                 return await self._verify_producer(iid, url)
         for producer in self.producers(iid, recorded):
+            if iid in scheduler.availability.switching:
+                return self._switching(iid)
             if not producer and scheduler.availability.roles_bound:
                 return self._no_peer(iid, "producer", recorded_producer=recorded or None)
             inst = self.router.monitor.instances.get(producer) if producer else None
             self.router.monitor.sent(iid, *([producer] if producer else []))
+            self.router.note_handoff(producer, iid)
             probe = await self.router.engines.probe_inference(
                 url,
                 prefill_url=inst.url if inst is not None else None,
@@ -238,10 +245,17 @@ class SuspectVerifier:
         scheduler = self.router.scheduler
         consumers = sorted(
             scheduler.role_pool(Role.DECODE, scheduler.live_instances(exclude={iid})),
-            key=lambda inst: (len(inst.decode), inst.iid),
+            key=lambda inst: (
+                self.router.stale_handoff(iid, inst.iid),
+                len(inst.decode),
+                inst.iid,
+            ),
         )
         for consumer in consumers:
+            if iid in scheduler.availability.switching:
+                return self._switching(iid)
             self.router.monitor.sent(iid, consumer.iid)
+            self.router.note_handoff(iid, consumer.iid)
             probe = await self.router.engines.probe_inference(
                 consumer.url,
                 prefill_url=url,
@@ -261,6 +275,11 @@ class SuspectVerifier:
             )
             return self._resolve_inference_probe(iid, own, **fields)
         return self._no_peer(iid, "consumer")
+
+    def _switching(self, iid: str, **fields: Any) -> bool:
+        self._probe_outcome(iid, "verify_inference", "inconclusive", reason="switching", **fields)
+        log.info("suspect %s is changing roles; inference verdict deferred", iid)
+        return False
 
     def _no_peer(self, iid: str, peer: str, **fields: Any) -> bool:
         self._probe_outcome(iid, "verify_inference", "inconclusive", reason=f"no_{peer}", **fields)
@@ -307,6 +326,8 @@ class SuspectVerifier:
         if not failed:
             self._probe_outcome(iid, "verify_inference", "passed", **fields)
             return True
+        if iid in self.router.scheduler.availability.switching:
+            return self._switching(iid, **fields)
         self._probe_outcome(
             iid,
             "verify_inference",
