@@ -392,6 +392,8 @@ class InstanceMonitor:
     def output_ended(self, rid: str) -> None:
         """Mark the output stream of a request as ended."""
         self._decode_ended.add(rid)
+        if rid in self._untimed:
+            self._last_token[rid] = self._clock()
 
     def finished(self, iid: str, rid: str) -> None:
         """Remove a finished request from an engine."""

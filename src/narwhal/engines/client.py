@@ -692,6 +692,7 @@ class EngineClient:
         rendezvous: dict[str, Any] | None = None,
         trailer: bool = False,
         prefill: asyncio.Future[Any] | None = None,
+        alive: Callable[[], Awaitable[bool]] | None = None,
     ) -> AsyncGenerator[list[SseEvent], None]:
         """Stream the decode leg as batches of SSE events, within its first-token limit."""
         try:
@@ -744,12 +745,28 @@ class EngineClient:
                         await pending
 
         started = False
-        silent_tools = self.dialect.silent_tools(leg)
+        silent_tools = alive is not None and self.dialect.silent_tools(endpoint, leg)
 
         def gap() -> float | None:
             if (first and deadline is not None) or (silent_tools and (started or not first)):
                 return None
             return self._read_timeout
+
+        async def tool_batch(batches: AsyncIterator[list[SseEvent]]) -> list[SseEvent]:
+            pending = asyncio.ensure_future(anext(batches))
+            try:
+                while True:
+                    await asyncio.wait({pending}, timeout=self._read_timeout)
+                    if pending.done():
+                        return pending.result()
+                    if alive is not None and not await alive() and not pending.done():
+                        detail = f"{STREAM_SILENCE_DETAIL} and is ejected or fails its health check"
+                        raise EngineError("decode", url, 504, detail)
+            finally:
+                if not pending.done():
+                    pending.cancel()
+                    with suppress(asyncio.CancelledError, StopAsyncIteration, httpx.HTTPError):
+                        await pending
 
         async with AsyncExitStack() as stack:
             if self.kv.staged:
@@ -815,6 +832,8 @@ class EngineClient:
                 try:
                     if first and (deadline is not None or waiting):
                         batch = await first_batch(batches)
+                    elif silent_tools and (started or not first):
+                        batch = await tool_batch(batches)
                     else:
                         try:
                             batch = await anext(batches)

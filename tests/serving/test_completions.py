@@ -199,6 +199,33 @@ async def test_held_back_tool_call_is_not_a_stall(
     assert monitor.current_token_interval("d0") == pytest.approx(gap / gaps)
 
 
+@pytest.mark.parametrize("ejected", [True, False], ids=["ejected", "unhealthy"])
+async def test_silent_tool_call_retries_after_engine_loss(
+    build, connect, make_config, engines, monkeypatch, ejected
+):
+    fleet = [(f"p{i}", Role.PREFILL) for i in (0, 1)] + [(f"d{i}", Role.DECODE) for i in (0, 1)]
+    fields = {"backend": "sglang", "connector": "mooncake", "decode_read_timeout_s": 0.05}
+    app = build(make_config(fleet, **fields))
+    router = app.state.router
+
+    async def healthy(url: str) -> bool:
+        return ejected
+
+    monkeypatch.setattr(router.engines, "healthy", healthy)
+    if ejected:
+        monkeypatch.setattr(
+            router.monitor, "output_started", lambda iid, rid: router.scheduler.eject(iid, "x")
+        )
+    engines.queue("d0", (200, [sse(ROLE, done=False), "hang"]))
+    engines.queue("d1", (200, sse(ROLE, tool_call("tool_calls"), USAGE)))
+    client = await connect(app)
+
+    response = await asyncio.wait_for(client.post("/v1/chat/completions", json=TOOL_CHAT), 2)
+
+    assert response.status_code == 200
+    assert "Oslo" in response.text
+
+
 async def test_sglang_completion_counts_token_ids(build, connect, make_config, engines, journal):
     engines.queue("d0", (200, sse(chunk("a", 1), chunk("b", 2, finish_reason="stop"), USAGE)))
     client = await connect(build(make_config(backend="sglang", connector="mooncake")))

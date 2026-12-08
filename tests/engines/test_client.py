@@ -284,15 +284,20 @@ async def test_sglang_role_chunk_ends_first_token_limit(make_client, engine):
 
 
 @pytest.mark.parametrize("text", [[], [{"choices": [{"delta": {"content": "a"}}]}]])
-async def test_silent_sglang_tool_call_outlasts_read_timeout(make_client, engine, text):
+async def test_silent_sglang_tool_call_fails_only_when_engine_is_lost(make_client, engine, text):
     role = {"choices": [{"delta": {"role": "assistant"}}]}
     engine.reply(http(200, chunks=[sse(role, *text)], end=False))
     client = make_client(dialect=SglangDialect(), read_timeout_s=0.05)
     body = {"tools": [{"type": "function"}]}
-    stream = client.decode(URL, "/v1/chat/completions", body, {}, None, 0.05)
+    checks = iter([True, True, False])
 
-    with pytest.raises(TimeoutError):
-        await asyncio.wait_for(events(stream), 0.3)
+    async def alive() -> bool:
+        return next(checks)
+
+    with pytest.raises(EngineError, match="fails its health check"):
+        await events(client.decode(URL, "/v1/chat/completions", body, {}, None, 0.05, alive=alive))
+
+    assert list(checks) == []
 
 
 async def test_aborted_sglang_stream_without_text_fails(make_client, engine):

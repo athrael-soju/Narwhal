@@ -54,9 +54,10 @@ class SglangDialect(EngineDialect):
         """Whether the engine streams token IDs on an endpoint."""
         return endpoint != "/v1/chat/completions"
 
-    def silent_tools(self, body: dict[str, Any]) -> bool:
+    def silent_tools(self, endpoint: str, body: dict[str, Any]) -> bool:
         """Whether the engine can send nothing while it generates a tool call for a request."""
-        return bool(body.get("tools")) and body.get("tool_choice") != "none"
+        chat = endpoint == "/v1/chat/completions"
+        return chat and bool(body.get("tools")) and body.get("tool_choice") != "none"
 
     def counts_by_usage(self, endpoint: str) -> bool:
         """Whether output tokens can only be counted from the usage frame."""

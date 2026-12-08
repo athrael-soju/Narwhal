@@ -645,7 +645,13 @@ async def _decode_attempt(
         body.get("stream") and isinstance(options, dict) and options.get("include_usage")
     )
     added_usage = dialect.counts_by_usage(endpoint) and not asked_usage
-    silent_tools = dialect.silent_tools(body)
+    silent_tools = dialect.silent_tools(endpoint, body)
+
+    async def alive() -> bool:
+        if prepared.decode.iid in router.scheduler.ejected:
+            return False
+        return await router.engines.healthy(prepared.decode.url) is not False
+
     if added_usage:
         engine_body = {
             **engine_body,
@@ -665,6 +671,7 @@ async def _decode_attempt(
         request_id=state.leg_id("decode"),
         rendezvous=handoff.rendezvous,
         prefill=handoff.task,
+        alive=alive,
     )
     metadata: list[str] = []
     held: list[SseEvent] = []

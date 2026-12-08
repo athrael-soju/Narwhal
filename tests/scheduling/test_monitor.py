@@ -195,8 +195,9 @@ def test_held_back_stream_is_timed_when_it_ends(monitor, stream, clock):
     monitor.output_token("d1", "r1")
     monitor.output_counted("d1", "r1", 2)
     assert monitor.current_token_interval("d1") == 0.0
+    clock.advance(1.0)
     monitor.output_ended("r1")
-    monitor.output_counted("d1", "r1", 31)
+    monitor.output_counted("d1", "r1", 41)
     assert monitor.current_token_interval("d1") == 0.1
     monitor.roll_interval()
     assert monitor.handoff_delay("d1") == 0.5
