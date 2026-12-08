@@ -148,18 +148,7 @@ The operation `start HAProxy` fails with one of these causes:
 
 ## `status` reports a degraded fleet
 
-`narwhal deploy status` exits with status 3 when no stage is `failed` or `timeout` and a live check of a stage's recorded process reports a state other than `holds`, `restarted and checked` or `not recorded`:
-
-| State | Meaning |
-| --- | --- |
-| `holds` | The process runs as recorded. |
-| `restarted and checked` | The process restarted and passed its check. |
-| `restarted, not checked` | The process restarted and its check has not passed. |
-| `changed` | The process differs from the record. |
-| `gone` | The process does not exist. |
-| `unreadable` | The check itself failed, for example because the Docker daemon did not respond. |
-| `not observed` | Another runner owns the run, so `status` did not check the process. |
-| `not recorded` | An earlier Narwhal release deployed the process and did not record this fact. |
+`narwhal deploy status` exits with status 3 when no stage is `failed` or `timeout` and a live check of a stage's recorded process reports a state other than `holds`, `restarted and checked` or `not recorded`. For the meaning of each state, see [Checking fleet state](../operate/state.md).
 
 Run `narwhal deploy run` again. It runs the stages whose recorded facts are not current. See [Rerunning a deployment](../deploy/rerun.md).
 

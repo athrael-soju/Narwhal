@@ -12,6 +12,8 @@ For how to verify a release and read its manifest digest, see [Verifying a relea
 ## Prerequisites
 
 - Verify the new release as [Verifying a release](../deploy/release.md) describes, and note its version and the SHA-256 of its release manifest.
+- On SSH hosts, install cosign v3 on the workstation.
+- On Kubernetes, use an identity that can update the CRD with `kubectl` and the chart release with `helm`.
 - Schedule a maintenance window. The fleet cannot serve requests while engines and routers are restarted with the new release.
 
 ## Upgrade a fleet on SSH hosts

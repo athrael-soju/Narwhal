@@ -80,7 +80,9 @@ For the complete option reference, see [`narwhal-serve`](../reference/cli/narwha
 
 ## The router is fenced
 
-`/health` returns HTTP 503 with `"status": "fenced"`, and `narwhal_router_role{role="fenced"}` is 1. The router's log has this line:
+`/health` reports `"status": "fenced"`. If it returns HTTP 503, the router lost its lease or a sidecar refused its lease epoch, and this section applies. If it returns HTTP 200, a problem blocks a takeover or a start. Read `reason` in `/ready` and follow [`/ready` returns HTTP 503](#ready-returns-http-503).
+
+`narwhal_router_role{role="fenced"}` is 1. The router's log has this line:
 
 ```text
 router fenced: lease renewal failed for epoch <epoch>
@@ -141,10 +143,9 @@ The standby attempts a takeover after `--standby-takeover-after` consecutive fai
     | `reason` | Cause | Action |
     | --- | --- | --- |
     | `shadowing` | The standby still receives a valid handoff from the primary. | Check that the primary process stopped. |
-    | `no fresh handoff` | The newest handoff that the standby accepted is older than `--standby-max-handoff-age`. With a witness or a Kubernetes Lease, the lease also expired less than that time ago. | Restart the standby with `--resume` as in [Recovering a router](../operate/routers.md). |
+    | `no fresh handoff` | The newest handoff that the standby accepted is older than `--standby-max-handoff-age`. With a witness or a Kubernetes Lease, the lease also expired less than that time ago. | With a witness or a Kubernetes Lease, wait. The standby starts cold when the lease has been expired for `--standby-max-handoff-age`. With a lease file, confirm that the primary stopped, then start this router with `--resume` and without `--standby-of`. |
     | `no fresh handoff: <problem>` | The standby refused every handoff of the primary because it cannot read the handoff version. | Run both routers from the same release. |
     | `lease unavailable: <error>` | The lease store did not respond to the claim. | Repair the lease store as in [The lease store refuses or fails](#the-lease-store-refuses-or-fails). |
-    | `no handoff after lease claim` | The standby claimed a lease file and has no handoff. | Restart the standby with `--resume`. |
     | `handoff epoch <epoch> cannot precede claimed epoch <epoch>` | Another router held the lease between the handoff and the claim. | Run `narwhal fleet status` and find the lease holder. |
     | `handoff names <engines>, this fleet is <engines>` | The two routers load different engine sets. | Give both routers the same router fleet file. |
     | `handoff engine restart policy mismatch` | The two routers load different values of `engine_restart_policy`. | Give both routers the same router fleet file. |

@@ -15,6 +15,11 @@ Narwhal provides a monitoring stack consisting of Prometheus, Grafana, scrape co
 
 For the panels, see [Reading the dashboard](dashboard.md). For the alerts, see [Alert rules](../reference/telemetry/alerts.md).
 
+## Prerequisites
+
+- On SSH hosts, a deployed fleet and its run directory.
+- On Kubernetes, `kubectl` and `helm` access to the namespace of the fleet.
+
 ## Monitor a fleet on SSH hosts
 
 The `monitoring` stage of `narwhal deploy run` starts Prometheus, Grafana and the Grafana image renderer using Docker Compose on the primary router host. Prometheus scrapes both routers of a pair, the engines that the router lists at `/narwhal/targets`, each attestation sidecar and the lease witness of a router pair. Prometheus retains metrics for 30 days.
@@ -82,14 +87,19 @@ kubectl get secret grafana-admin --namespace <namespace> -o jsonpath='{.data.pas
 
 ### Check the scrape
 
-Forward the chart's Prometheus to the workstation and list its scrape targets:
+Forward the chart's Prometheus to the workstation:
 
 ```bash
 kubectl port-forward --address 127.0.0.1 --namespace <namespace> svc/prometheus 19090:9090
+```
+
+In a second terminal, list the targets:
+
+```bash
 curl -fsS http://127.0.0.1:19090/api/v1/targets
 ```
 
-Run `curl` in a second terminal. After a successful scrape, each entry in `activeTargets` has `health: "up"` and names its scrape job in `scrapePool`.
+After a successful scrape, each entry in `activeTargets` has `health: "up"` and names its scrape job in `scrapePool`.
 
 ### Give Prometheus the control token
 
@@ -207,7 +217,7 @@ For the options, see [Module commands](../reference/cli/modules.md). For the var
 
 `narwhal-check` and `narwhal-profile` serve their progress as metrics while a preflight, a first-token calibration or a live sweep runs. The dashboard uses them to show an engine as Preflight, Calibrating or Profiling.
 
-Set `NARWHAL_TOOL_METRICS_URL` to an `http://host:port` address when you start the stack. The `narwhal-tools` scrape job then scrapes that address:
+Set `NARWHAL_TOOL_METRICS_URL` to an `http://host:port` address when you start the stack. The `narwhal-tools` scrape job then scrapes that address. With `NARWHAL_ROUTER_TOKEN` set as in [Start the stack](#start-the-stack), run:
 
 ```bash
 NARWHAL_ROUTER_URL=http://127.0.0.1:8000 NARWHAL_TOOL_METRICS_URL=http://127.0.0.1:9108 make observe

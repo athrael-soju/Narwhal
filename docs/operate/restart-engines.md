@@ -20,6 +20,7 @@ See [Engine recovery](../reference/configuration/recovery.md) for the setting, a
 
 - Know the engine IDs and the router that holds the lease from `narwhal fleet status`. See [Checking fleet state](state.md).
 - Run the commands where `narwhal fleet` finds the fleet file. See [Commands and routes](index.md#commands-and-routes).
+- For the requests to the router, install `curl` and set `NARWHAL_ROUTER_TOKEN` to `routerToken` of the secrets file.
 - On Kubernetes, add `--target kubernetes` to each `narwhal fleet` command and omit `--wait`.
 
 ## Restart one engine
@@ -34,11 +35,20 @@ Drain the engine and wait until its requests finish:
 narwhal fleet drain n1 --wait
 ```
 
+Other engines can still pull KV from a drained engine. Before you stop it, read [`/narwhal/lifecycle`](#wait-until-the-wave-can-stop) until `engines.n1.ready_to_stop` is `true`.
+
 For the deadline and the result of the wait, see [Draining and readmitting engines](drain.md).
 
 ### Restart the engine on SSH hosts
 
-Stop the container of the engine on its host with `docker stop`. Then run the deployment again:
+On the host of the engine, find its container and stop it. Replace `<role>` with the name of the engine in the deployment, such as `engine-1`:
+
+```bash
+docker ps --filter name=narwhal-<role>-
+docker stop <container>
+```
+
+Then run the deployment again:
 
 ```bash
 narwhal deploy run
@@ -78,7 +88,7 @@ When `status` reports that the engine needs a relaunch, the KV transfers of its 
 
 ## Restart the entire fleet under `whole_wave`
 
-Under the `whole_wave` policy, the router changes engines only as one wave. A wave starts in one of two ways:
+This procedure applies to SSH hosts and to engines under a site supervisor. Under the `whole_wave` policy, the router changes engines only as one wave. A wave starts in one of two ways:
 
 - The operator requests a whole-wave drain.
 - The router ejects an engine, or finds that an engine process changed. It then takes every engine out of placement, marks each `blocked`, and reports `whole-wave restart required: <reason>` in the `/ready` reason.
@@ -115,7 +125,7 @@ curl -s http://127.0.0.1:18000/narwhal/lifecycle \
 
 ### Restart every engine
 
-On SSH hosts, stop the container of every engine with `docker stop`, then run `narwhal deploy run`. `run` starts the engines and asks the router to readmit the wave.
+On SSH hosts, stop the container of every engine as in [Restart the engine on SSH hosts](#restart-the-engine-on-ssh-hosts), then run `narwhal deploy run`. `run` starts the engines and asks the router to readmit the wave.
 
 For engines under a site supervisor, stop every engine process tree through the supervisor, and check that only the intended processes use accelerator memory. Launch every engine from the same immutable image, and start a new attestation sidecar for each engine.
 

@@ -16,7 +16,7 @@ For the request and response fields, see [Control routes](../reference/http-api/
 - The fleet runs with `recovery.engine_restart_policy` set to `individual` and has a complete engine contract. A router with the `whole_wave` policy refuses every join and leave.
 - No engine is draining, drained, past its drain deadline, validating or blocked. The router refuses a join while any engine is out of service, and a leave while another engine is out of service.
 - The workstation has `curl`, and `NARWHAL_ROUTER_TOKEN` is set to the fleet's control token.
-- The router that holds the lease is reachable. On SSH hosts, forward its port as [Collecting diagnostics](diagnostics.md#forward-a-router-port) shows. The examples use `http://127.0.0.1:18000`.
+- The router that holds the lease is reachable. On SSH hosts, forward its port as [Collecting diagnostics](diagnostics.md#forward-a-router-port) shows. On Kubernetes, send the request from inside the router pod that holds the lease, as [Read the state of a router](state.md#read-the-state-of-a-router) shows. The examples use `http://127.0.0.1:18000`.
 
 ## Add an engine
 
