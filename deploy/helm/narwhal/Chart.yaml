@@ -7,6 +7,6 @@ description: >-
 sources:
   - https://github.com/athrael-soju/Narwhal
 type: application
-version: 0.55.1
-appVersion: 0.55.1
+version: 0.55.2
+appVersion: 0.55.2
 kubeVersion: '>=1.35.0-0'
