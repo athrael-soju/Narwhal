@@ -76,6 +76,19 @@ def _reachable(address: str | None) -> str:
     return "::1" if address == "::" else str(address)
 
 
+def journal_rows_command(journal: str, run_id: str) -> str:
+    """Shell command for the rows of a run, and a journal_rotated_out row if rows may be lost."""
+    current, rotated, run = (shlex.quote(text) for text in (journal, journal + ".1", run_id))
+    marker = shlex.quote(json.dumps({"journal_rotated_out": True}))
+    # Rows may be lost when the first row after the metadata of the rotated file has the run ID.
+    return (
+        f"test -r {current} && {{ ! test -e {rotated} || test -r {rotated}; }} "
+        f"&& {{ ! test -e {rotated} || cat -- {rotated}; cat -- {current}; }} "
+        f"| {{ grep -F -- {run} || test $? -eq 1; }} "
+        f"&& {{ ! sed -n 2p -- {rotated} 2>/dev/null | grep -qF -- {run} || echo {marker}; }}"
+    )
+
+
 class TrialRun:
     """Capacity trial offered from the workstation through SSH forwards."""
 
@@ -399,8 +412,7 @@ class TrialRun:
                 self.deployment.host(router),
                 context.stage,
                 "read the router journal",
-                f"cd {shlex.quote(remote_dir)} && "
-                f"{{ grep -F -- {shlex.quote(run_id)} {shlex.quote(journal)} || test $? -eq 1; }}",
+                f"cd {shlex.quote(remote_dir)} && {journal_rows_command(journal, run_id)}",
             )
             rows += [json.loads(line) for line in output.splitlines() if line.strip()]
         return rows

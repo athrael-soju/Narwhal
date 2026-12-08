@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import json
 import re
+import subprocess
 
 import httpx
 import pytest
@@ -363,3 +365,75 @@ def test_the_load_client_gets_the_router_token_of_the_deployment(monkeypatch):
         "/usr/bin",
         False,
     )
+
+
+@pytest.mark.parametrize(
+    ("files", "found"),
+    [
+        pytest.param({"journal.jsonl.1": ["a1"], "journal.jsonl": ["a2"]}, ["a1", "a2"],
+                     id="rotated-during-the-run"),
+        pytest.param({"journal.jsonl": ["a2"]}, ["a2"], id="not-rotated"),
+        pytest.param({"journal.jsonl": ["b1"]}, [], id="no-rows-of-the-run"),
+    ],
+)  # fmt: skip
+def test_the_trial_reads_the_rows_of_its_run_across_a_rotated_journal(tmp_path, files, found):
+    for name, requests in files.items():
+        lines = [json.dumps({"run": request[0], "request": request}) for request in requests]
+        (tmp_path / name).write_text("".join(line + "\n" for line in lines))
+
+    command = trial_run.journal_rows_command(str(tmp_path / "journal.jsonl"), '"run": "a"')
+    output = subprocess.run(["sh", "-c", command], capture_output=True, text=True, check=True)
+
+    assert [json.loads(line)["request"] for line in output.stdout.splitlines()] == found
+
+
+def journal_file(path, requests):
+    lines = [json.dumps({"schema": "meta"})]
+    lines += [json.dumps({"run": request[0], "request": request}) for request in requests]
+    path.write_text("".join(line + "\n" for line in lines))
+
+
+@pytest.mark.parametrize(
+    ("files", "rotated"),
+    [
+        pytest.param({"journal.jsonl.1": ["a3"], "journal.jsonl": ["a4"]}, True,
+                     id="rotated-twice-during-the-run"),
+        pytest.param({"journal.jsonl.1": ["b1", "a1"], "journal.jsonl": ["a2"]}, False,
+                     id="rotated-once-during-the-run"),
+        pytest.param({"journal.jsonl": ["b1", "a1"]}, False, id="not-rotated"),
+        pytest.param({"journal.jsonl": ["a1", "a2"]}, False, id="first-rows-of-a-new-journal"),
+    ],
+)  # fmt: skip
+def test_the_trial_marks_a_run_whose_first_rows_were_rotated_away(tmp_path, files, rotated):
+    for name, requests in files.items():
+        journal_file(tmp_path / name, requests)
+
+    command = trial_run.journal_rows_command(str(tmp_path / "journal.jsonl"), '"run": "a"')
+    output = subprocess.run(["sh", "-c", command], capture_output=True, text=True, check=True)
+
+    rows = [json.loads(line) for line in output.stdout.splitlines()]
+    assert any(row.get("journal_rotated_out") for row in rows) is rotated
+
+
+@pytest.mark.parametrize("missing", ["journal.jsonl", "journal.jsonl.1"])
+def test_the_trial_fails_to_read_an_unreadable_journal_file(tmp_path, missing):
+    for name in {"journal.jsonl", "journal.jsonl.1"} - {missing}:
+        journal_file(tmp_path / name, ["a1"])
+    if missing == "journal.jsonl.1":
+        journal_file(tmp_path / missing, ["a1"])
+        (tmp_path / missing).chmod(0)
+    command = trial_run.journal_rows_command(str(tmp_path / "journal.jsonl"), "a")
+
+    assert subprocess.run(["sh", "-c", command], check=False).returncode != 0
+
+
+def test_reconcile_names_a_journal_rotated_out_instead_of_a_count_mismatch():
+    client = [{"client_rid": f"r{index}", "outcome": "completed"} for index in range(3)]
+    journal = [
+        {"client_rid": "r2", "terminal": "completed", "run": "x"},
+        {"journal_rotated_out": True},
+    ]
+
+    found = trial_run.reconcile("p", client, journal, [], 1.0)
+
+    assert [item["kind"] for item in found["diagnostics"]] == ["journal_rotated_out"]

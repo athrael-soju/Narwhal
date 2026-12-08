@@ -146,7 +146,8 @@ def create_app(
     )
     lease = router_lease(lease, options, standby, router_id, control_token)
     journal = RunJournal(
-        path=Path(journal_path) if journal_path else cfg.profiles_path.parent / "journal.jsonl"
+        path=Path(journal_path) if journal_path else cfg.profiles_path.parent / "journal.jsonl",
+        max_bytes=cfg.serving.max_journal_bytes,
     )
     router = NarwhalRouter(cfg, journal, max_concurrent=max_concurrent)
     router.lifecycle_transport = lifecycle_transport

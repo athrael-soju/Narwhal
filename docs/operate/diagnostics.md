@@ -56,7 +56,7 @@ The default timeout is 5 seconds per source and 30 seconds for the complete coll
 
 ### Check the bundle before you share it
 
-`collect` redacts each source before it writes it. It replaces the values of credential fields, bearer and basic credentials, credentials in URLs and the values of credential variables of its environment with `[REDACTED]`. For non-JSON files, the command truncates the file at the first detected credential. It omits credential files such as a secrets file, an `.env` file or a private key. It also removes prompts, messages and completions, and omits `journal.jsonl` and `completion.json`.
+`collect` redacts each source before it writes it. It replaces the values of credential fields, bearer and basic credentials, credentials in URLs and the values of credential variables of its environment with `[REDACTED]`. For non-JSON files, the command truncates the file at the first detected credential. It omits credential files such as a secrets file, an `.env` file or a private key. It also removes prompts, messages and completions, and omits `journal.jsonl`, `journal.jsonl.1` and `completion.json`.
 
 !!! warning
 
