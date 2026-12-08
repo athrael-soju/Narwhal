@@ -183,6 +183,26 @@ def test_stalled_gap_is_the_longest_open_gap_of_a_running_stream(monitor, stream
     assert monitor.stalled_gap("d1") == 0.0
 
 
+def test_held_back_stream_is_timed_when_it_ends(monitor, stream, clock):
+    stream("r0", [0.1])
+    stream("r1", [])
+    clock.advance(0.5)
+    monitor.output_started("d1", "r1")
+    monitor.finished("d1", "r0")
+    clock.advance(3.0)
+
+    assert monitor.stalled_gap("d1") == 0.0
+    monitor.output_token("d1", "r1")
+    monitor.output_counted("d1", "r1", 2)
+    assert monitor.current_token_interval("d1") == 0.0
+    clock.advance(1.0)
+    monitor.output_ended("r1")
+    monitor.output_counted("d1", "r1", 41)
+    assert monitor.current_token_interval("d1") == 0.1
+    monitor.roll_interval()
+    assert monitor.handoff_delay("d1") == 0.5
+
+
 def test_decode_elapsed_counts_from_the_first_token(monitor, stream, clock):
     stream("r1", [0.5])
     clock.advance(1.0)

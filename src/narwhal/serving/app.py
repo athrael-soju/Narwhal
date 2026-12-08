@@ -436,6 +436,9 @@ async def _completion_body(
     problem = completion_body_error(raw, dialect.reserved_fields)
     if problem is not None:
         return _invalid_refusal(state, *problem)
+    problem = dialect.refused_request(request.url.path, raw)
+    if problem is not None:
+        return _invalid_refusal(state, *problem)
     for name in dialect.stream_refused_fields(request.url.path):
         if raw.get(name):
             return _invalid_refusal(

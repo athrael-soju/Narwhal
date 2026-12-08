@@ -127,10 +127,16 @@ class Engines:
                     return
                 status, payload = reply
                 parts = payload if isinstance(payload, list) else [payload]
-                raw = [p if isinstance(p, bytes | str) else json.dumps(p).encode() for p in parts]
-                size = sum(len(p) for p in raw if p != HANG) + (HANG in raw)
+                kept = bytes | str | asyncio.Event
+                raw = [p if isinstance(p, kept) else json.dumps(p).encode() for p in parts]
+                sent = [p for p in raw if p != HANG and not isinstance(p, asyncio.Event)]
+                size = sum(len(p) for p in sent) + (HANG in raw)
                 writer.write(f"HTTP/1.1 {status} X\r\ncontent-length: {size}\r\n\r\n".encode())
                 for part in raw:
+                    if isinstance(part, asyncio.Event):
+                        await writer.drain()
+                        await part.wait()
+                        continue
                     if part == HANG:
                         await writer.drain()
                         await asyncio.Event().wait()

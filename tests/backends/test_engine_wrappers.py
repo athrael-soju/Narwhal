@@ -294,6 +294,14 @@ def test_vllm_engine_arguments_leave_out_the_entrypoint_and_http_listener():
     assert vllm.engine_arguments(plan) == ["--model", "/m", "--block-size", "16"]
 
 
+def test_vllm_engine_arguments_leave_out_tool_options():
+    tools = ["--tool-call-parser", "hermes", "--enable-auto-tool-choice"]
+    listener = ["--host", "127.0.0.1", "--port", "8000"]
+    plan = {"args": ["-m", "server", *listener, *tools, "--enforce-eager", *tools]}
+
+    assert vllm.engine_arguments(plan) == ["--enforce-eager"]
+
+
 def spec(kind, **fields):
     """Fake cache spec of a layer kind."""
     return type(kind, (), {"block_size": 16, "page_size_bytes": 4096, **fields})()

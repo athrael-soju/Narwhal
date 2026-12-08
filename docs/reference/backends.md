@@ -47,6 +47,15 @@ A sequential connector runs the decode leg after the prefill leg, and a concurre
 
 With engine-held roles on idle engines only, the role controller changes an engine only when it serves no request.
 
+## Request limits
+
+The router returns HTTP 400 for these chat requests:
+
+| Backend | Request |
+| --- | --- |
+| `trtllm` | `tool_choice` names a function |
+| `vllm` | `include_reasoning` is `false` |
+
 ## Engines and images
 
 | Backend | Engine | Default connector | Context shortfall | Decode repeats | Tested image | Launch defaults | Needs an engine key |

@@ -29,6 +29,7 @@ VALUE_OPTIONS = {
     "--max-total-tokens",
     "--max-prefill-tokens",
     "--reasoning-parser",
+    "--tool-call-parser",
     "--load-format",
     "--disaggregation-ib-device",
     "--mamba-ssm-dtype",

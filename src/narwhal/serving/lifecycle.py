@@ -247,7 +247,9 @@ class RequestLifecycle:
     @property
     def measured_tokens(self) -> int | None:
         """Output tokens counted by the router or reported by the engine."""
-        return self.tokens if self.router.engines.dialect.token_ids else self.reported_tokens
+        if self.reported_tokens is None and self.router.engines.dialect.token_ids:
+            return self.tokens
+        return self.reported_tokens
 
     def finish(
         self,
@@ -371,7 +373,9 @@ class RequestLifecycle:
             "attempt_failures": self.attempt_failures.copy(),
             "decode_tokens_observed": (
                 self.decode_tokens_observed
-                if measured is not None and router.engines.dialect.token_ids
+                if measured is not None
+                and self.reported_tokens is None
+                and router.engines.dialect.token_ids
                 else None
             ),
             "upstream_seconds": self.upstream_seconds.copy(),
@@ -381,7 +385,9 @@ class RequestLifecycle:
             "crossed": self.decode_iid is not None and self.decode_iid != self.prefill_iid,
             "cached_tokens": dict(req.cached_tokens),
             "cache_placement": req.cache_placement,
-            "token_accounting": router._token_accounting(),
+            "token_accounting": (
+                "reported" if self.reported_tokens is not None else router._token_accounting()
+            ),
             "error": error,
             "status": 200 if self.output_started else (None if terminal == "cancelled" else status),
             "error_type": error_type,

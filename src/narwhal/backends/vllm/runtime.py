@@ -10,6 +10,9 @@ from pathlib import Path
 from typing import Any
 
 LAUNCHER = Path(__file__)
+# EngineArgs rejects these options because only the vLLM API server defines them.
+SERVER_VALUE_OPTIONS = {"--host", "--port", "--tool-call-parser"}
+SERVER_FLAGS = {"--enable-auto-tool-choice"}
 
 
 def digest(path: Path) -> str:
@@ -67,12 +70,15 @@ def cache_groups(groups: list) -> list[dict]:
 
 
 def engine_arguments(plan: dict) -> list[str]:
-    """Engine arguments of a plan without the entrypoint, host and port."""
-    arguments = list(plan["args"][2:])
-    for option in ("--host", "--port"):
-        index = arguments.index(option)
-        del arguments[index : index + 2]
-    return arguments
+    """Engine arguments of a plan without the entrypoint and API server options."""
+    arguments = iter(plan["args"][2:])
+    result = []
+    for argument in arguments:
+        if argument in SERVER_VALUE_OPTIONS:
+            next(arguments)
+        elif argument not in SERVER_FLAGS:
+            result.append(argument)
+    return result
 
 
 def runtime_config(plan: dict) -> Any:
