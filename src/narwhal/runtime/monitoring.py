@@ -386,7 +386,7 @@ def run_controller(
 
 
 def rearm_urgent_control(router: NarwhalRouter) -> None:
-    """Wake the monitoring loop for a pending risk that the role controller can evaluate."""
+    """Wake the monitoring loop."""
     pending = router.controller.prefill_risk_pending or router.controller.decode_risk_pending
     if pending and not router.scheduler.roles.below_decode_floor():
         router.control_wakeup.set()

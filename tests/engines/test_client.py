@@ -352,7 +352,7 @@ async def test_a_concurrent_prefill_failure_fails_the_decode_with_its_error(make
 
 @pytest.fixture
 async def unopened(make_client, engine):
-    """Decode leg without response headers, and the future of its prefill leg."""
+    """Pending decode request and its prefill future."""
     prefill = asyncio.get_running_loop().create_future()
     client = make_client(kv=MooncakeConnector())
     stream = client.decode(URL, "/v1/completions", {}, {}, None, 0.05, prefill=prefill)

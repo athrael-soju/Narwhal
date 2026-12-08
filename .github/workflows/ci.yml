@@ -148,7 +148,6 @@ jobs:
         run: make local-e2e VENV_PYTHON=python
 
   gates:
-    # GitHub counts a skipped required check as passed, so this job fails on a draft.
     if: always()
     needs: [checks, unit, package, image, local-e2e]
     runs-on: ubuntu-latest

@@ -163,7 +163,7 @@ def test_pinned_tree_refuses_a_pin_file_with_no_digest(deployment):
 
 @pytest.fixture
 def engine_set(api):
-    """StatefulSet of the engines in the fake API."""
+    """Engine StatefulSet in the fake API."""
     labels = {"app.kubernetes.io/component": "engine"}
     metadata = {"name": "engines", "labels": labels, "ownerReferences": [OWNER]}
     return api.put(STATEFUL_SET, {"metadata": metadata})

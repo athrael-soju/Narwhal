@@ -421,7 +421,7 @@ class _Readmission:
             waiting.add(source)
             return f"{target} must refresh its transfer state for {source}"
         error = await router.refresh_transfer_state(target)
-        return None if error is None else f"transfer state refresh of {target} failed: {error}"
+        return None if error is None else f"transfer state refresh for {target} failed: {error}"
 
     async def _handoff(self, source: str, target: str, body: dict[str, Any]) -> bool:
         router, cfg, outcome, by_id = self.router, self.cfg, self.outcome, self.by_id

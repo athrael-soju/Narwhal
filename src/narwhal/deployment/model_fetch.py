@@ -288,7 +288,6 @@ def _listed(remote: _Remote, sha256: str, git_sha1: str) -> bool:
 
 
 def _sent_host(url: str) -> str:
-    """Host header that http.client sends for a URL, without the default port."""
     parts = urlsplit(url)
     return parts.netloc.removesuffix(":443" if parts.scheme == "https" else ":80")
 
@@ -817,7 +816,6 @@ def volume(spec: Mapping[str, Any], root: Path, token: str | None) -> dict[str, 
     source = Source(**fields)
     cache = root / ".cache" / "huggingface" / "narwhal"
     cache.mkdir(parents=True, exist_ok=True)
-    # A mode change during the inspection of another Job makes that Job fetch the tree again.
     model_host.share(root)
     if (status := model_host.staged(checkpoint, root, expected)) is not None:
         return {"tree_sha256": expected, "status_sha256": status, "action": "kept"}

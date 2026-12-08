@@ -178,15 +178,15 @@ FABRIC = object_field(
 
 
 def requests_field(container: str, defaults: Mapping[str, str]) -> dict:
-    """Schema of the CPU and memory requests of a container."""
+    """Schema for a container's CPU and memory requests."""
     return object_field(
-        f"The CPU and memory requests of each {container} container",
+        f"CPU and memory requests for each {container} container",
         {
             "cpu": string_field(
-                f"The CPU request, by default {defaults['cpu']}", 32, pattern=CPU_QUANTITY
+                f"CPU request (default {defaults['cpu']})", 32, pattern=CPU_QUANTITY
             ),
             "memory": string_field(
-                f"The memory request, by default {defaults['memory']}", 32, pattern=QUANTITY
+                f"Memory request (default {defaults['memory']})", 32, pattern=QUANTITY
             ),
         },
     )

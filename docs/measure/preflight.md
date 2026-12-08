@@ -105,13 +105,26 @@ narwhal-check --fleet fleet.json --calibrate-first-token \
 
 A group is one directed pair at one input length. The command sends `--samples` handoffs for each group, 10 by default. It runs the first handoff of each group alone, then runs the others in rounds in which several pairs transfer at the same time.
 
-Preflight takes longer as you add groups or increase `--samples`. Solo handoffs run one group at a time, and each additional sample requires another set of rounds. At each input length, a fleet of n engines has n(n - 1) directed engine pairs. Backends such as SGLang also spend time switching engine roles between rounds.
+Calibration takes longer as you add groups or increase `--samples`. Solo handoffs run one group at a time, and each additional sample requires another set of rounds. At each input length, a fleet of n engines has n(n - 1) directed engine pairs. Backends such as SGLang also spend time switching engine roles between rounds.
 
 For each group, the candidate deadline is the larger of the slowest sample and 1.2 times the 99th percentile, plus 0.5 s. The candidate of the file, `candidate_deadline_s`, is the largest group candidate. The command prints one line for each group with its completed and failed samples, then `candidate deadline: above <seconds>s`.
 
 The calibration is `complete` when `--samples` is at least 10, every sample of every group completed, every group was measured, no engine process changed during the run, and the candidate is below `serving.request_timeout_s`. Otherwise the file has the status `incomplete` and the command exits with status 1. The command also exits with status 1 when it cannot restore the engine roles.
 
-Pass `--router-url` with the URL of the active router when a router serves the fleet, and set `NARWHAL_ROUTER_TOKEN` to its control token. The command then fails unless the router reports every engine that it measures as drained or outside the fleet. Every pair includes two engines, and the router drains one engine at a time, so take the engines out with a [whole-wave drain](../operate/restart-engines.md#request-the-wave-drain). The wave ends only when every engine has restarted. This drain takes every engine out of placement until validation and readmission finish, so the fleet cannot serve requests during the restart.
+### Calibrate a running fleet
+
+!!! warning
+
+    The fleet stops serving requests during this procedure.
+
+This procedure applies to manually started engines with a launch record in each attestation.
+
+1. Set `NARWHAL_ROUTER_TOKEN` to the router control token.
+2. Start a [whole-wave drain](../operate/restart-engines.md#request-the-wave-drain).
+3. Wait until `wave.ready_to_stop` is `true` in `/narwhal/lifecycle`.
+4. Restart all engines with the same launch settings.
+5. Run calibration with `--router-url <router URL>`, using the active router's address.
+6. [Readmit the wave](../operate/restart-engines.md#readmit-the-wave).
 
 ### Set the deadline
 

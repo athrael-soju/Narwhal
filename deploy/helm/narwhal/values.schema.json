@@ -365,7 +365,7 @@
               "description": "Render the HAProxy pods' PodDisruptionBudget"
             }
           },
-          "description": "The PodDisruptionBudget that lets an eviction take one HAProxy pod at a time"
+          "description": "PodDisruptionBudget settings for the HAProxy pods"
         }
       },
       "required": [
@@ -383,10 +383,10 @@
           "properties": {
             "enabled": {
               "type": "boolean",
-              "description": "Render the router pods' PodDisruptionBudget"
+              "description": "Limit voluntary evictions to one router pod at a time"
             }
           },
-          "description": "The PodDisruptionBudget that lets an eviction take one router pod at a time"
+          "description": "PodDisruptionBudget settings for the router pods"
         }
       }
     },

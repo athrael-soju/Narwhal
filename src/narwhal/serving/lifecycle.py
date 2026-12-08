@@ -105,7 +105,7 @@ class RequestLifecycle:
             self.router.controller.demand.resolve_unsized(at=self.arrived, retain=retain_unsized)
 
     async def wait(self, operation: Callable[[], Awaitable[T]], *, engine: str | None = None) -> T:
-        """Await an operation within the request deadline, or until its engine is lost."""
+        """Await an operation until the request deadline or engine loss."""
         remaining = self.deadline - self.router._clock()
         if remaining <= 0:
             raise RequestExpired(DEADLINE_MESSAGE)
@@ -246,7 +246,7 @@ class RequestLifecycle:
 
     @property
     def measured_tokens(self) -> int | None:
-        """Output tokens of the request, counted by the router or reported by the engine."""
+        """Output tokens counted by the router or reported by the engine."""
         if self.reported_tokens is None and self.router.engines.dialect.token_ids:
             return self.tokens
         return self.reported_tokens

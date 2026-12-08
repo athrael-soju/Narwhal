@@ -1,4 +1,4 @@
-"""Tests for benchmark readers of a journal that rotation splits into two files."""
+"""Tests for benchmark readers of rotated journals."""
 
 import json
 

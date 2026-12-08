@@ -20,17 +20,16 @@ log = logging.getLogger(__name__)
 
 
 def rotated_path(path: Path) -> Path:
-    """Path of the journal file that rotation moved aside."""
+    """Path of the rotated journal file."""
     return path.with_name(path.name + ".1")
 
 
 def journal_files(path: Path) -> list[Path]:
-    """Existing files of a journal, oldest first."""
+    """Existing journal files, oldest first."""
     return [file for file in (rotated_path(path), path) if file.exists()]
 
 
 def _trim(path: Path, size: int) -> None:
-    """Keep the newest whole rows of a file, within a size, without using more disk space."""
     with path.open("r+b") as source, path.open("r+b") as target:
         source.seek(-size, os.SEEK_END)
         source.readline()
@@ -106,7 +105,6 @@ class RunJournal:
         self._put(stamp)
 
     def _fits(self, size: int, text: str) -> bool:
-        # Each of the two files holds at most half the limit, so both fit the limit together.
         return self.max_bytes is None or size + len(text) <= self.max_bytes // 2
 
     def _put(self, line: str) -> None:
@@ -114,7 +112,6 @@ class RunJournal:
         self._size += len(line)
 
     def _rotate_for(self, line: str) -> None:
-        # A failed rotation leaves the file closed, and the next row opens it again.
         if self._fh.closed or not self._fits(self._size, line):
             self._fh.close()
             self._start_file(line)

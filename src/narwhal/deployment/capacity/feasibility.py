@@ -529,7 +529,7 @@ def settings(env: Mapping[str, str]) -> Settings:
     hosts = {_value(env, n, "SSH") or _value(env, n, "KUBERNETES_NODE") for n in numbers}
     ssh = bool(numbers) and all(_value(env, n, "SSH") for n in numbers)
     default = "ucx_rdma" if len(hosts) > 1 else "ucx_tcp"
-    # Node 0 has no variables of its own, so it reads the values for all engines.
+    # Index 0 selects the fleet-wide values.
     priced = numbers or [0]
     transports = {_value(env, n, "TRANSFER_TRANSPORT") or default for n in priced}
     transport = (

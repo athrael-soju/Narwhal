@@ -90,7 +90,7 @@ CLIENT_ERROR_TYPES = {
     413: "request_too_large",
     422: "invalid_request_error",
 }
-# The search time for _ADDRESS grows with the square of the word length.
+# _ADDRESS is slow on long text.
 _MAX_SEARCHED = 1000
 _ADDRESS = re.compile(
     r"\b[a-z][a-z0-9+.-]*://\S+"
@@ -151,7 +151,7 @@ def _error_location(detail: str) -> str:
 def client_rejection(
     exc: BaseException, router_fields: Iterable[str], engine_urls: Iterable[str] = ()
 ) -> str | None:
-    """Reason an engine gives for rejecting the client's request, or None for any other failure."""
+    """Engine message for a rejected request, or None."""
     if not (
         isinstance(exc, EngineError)
         and exc.leg in ("tokenize", "prefill", "decode")
@@ -162,12 +162,11 @@ def client_rejection(
     try:
         location, message = _error_location(exc.reply), _engine_message(exc.reply)
     except RecursionError:
-        # An escaped line break before a field name hides its word boundary.
         unescaped = re.sub(r"\\[bfnrt]", " ", exc.reply)
         location, message = _ECHOED_VALUE.sub("", unescaped), ""
-    # JSON escapes can hold unpaired surrogates, which a response cannot encode.
+    # UTF-8 cannot encode unpaired surrogates.
     message = message[:_MAX_SEARCHED].encode(errors="replace").decode()
-    # SGLang writes the field bootstrap_room as "bootstrap room" in its messages.
+    # SGLang messages use "bootstrap room" for bootstrap_room.
     names = "|".join(re.escape(name).replace("_", "[_ ]") for name in router_fields)
     if names and re.search(rf"\b(?:{names})\b", location, re.IGNORECASE):
         return None

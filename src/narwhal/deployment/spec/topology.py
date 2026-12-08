@@ -275,7 +275,7 @@ def _gid_holds(gid: str, address: str) -> bool:
 
 
 def roce(port: Mapping[str, Any], interface: str, address: str) -> tuple[str, int] | None:
-    """RDMA mode and GID index of an HCA port for a fabric address, when the port offers one."""
+    """RDMA mode and GID index of an HCA port for a fabric address, or None."""
     if port.get("link_layer") == "InfiniBand":
         return "infiniband", 0
     for gid in port.get("gids", []):

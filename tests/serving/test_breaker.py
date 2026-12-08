@@ -123,7 +123,7 @@ async def test_a_failed_producer_leg_runs_a_probe_through_a_consumer(
 
 @pytest.fixture
 def sglang(build, connect, make_config):
-    """Return a function that connects to an SGLang fleet with the given roles."""
+    """Factory for clients of an SGLang fleet."""
 
     async def start(roles, **options):
         specs = [(iid, Role(role)) for iid, role in roles.items()]
@@ -134,7 +134,7 @@ def sglang(build, connect, make_config):
 
 
 async def occupy(client, router, donors, settled):
-    """Start one request on each donor and return the requests."""
+    """Start a request on each donor engine."""
     switching = router.scheduler.availability.switching
     requests = []
     for donor in donors:
@@ -274,7 +274,7 @@ async def test_a_probe_that_overlaps_a_role_change_keeps_the_engine(sglang, engi
 
 @pytest.fixture
 def recover(monkeypatch):
-    """Return a function that runs the test handoff of a readmission validation."""
+    """Function that runs a readmission handoff."""
 
     async def unchanged(*args):
         return True
@@ -293,7 +293,7 @@ def recover(monkeypatch):
 
 
 async def probe_then_restart_role(router, engines, consumers):
-    """Open a path from p1 to each consumer with a probe, then give p1 a new prefill generation."""
+    """Make the transfer path from p1 to each consumer stale."""
     router.lifecycle_transport = httpx.MockTransport(engines.http)
     for iid in consumers:
         engines.queue(f"{iid}/pd_role_switch", *[(200, {"success": True})] * 2)

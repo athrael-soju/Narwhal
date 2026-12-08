@@ -129,7 +129,6 @@ class Runner:
         return reuse.Source(directory, self.target)
 
     def _left(self) -> Callable[[Mapping[str, Any]], bool]:
-        """Predicate for the entries of instances that left the fleet."""
         present: dict[str, set[str]] = {}
 
         def left(entry: Mapping[str, Any]) -> bool:
@@ -141,7 +140,7 @@ class Runner:
                     present[scope] = set(self.topology.instances(scope))
                 except (ValueError, OSError, LookupError):
                     present[scope] = set()
-            # A Kubernetes fleet lists its engines only after discover passes.
+            # The engines of a Kubernetes fleet are unknown until discover passes.
             return bool(present[scope]) and entry["instance"] not in present[scope]
 
         return left
@@ -151,7 +150,7 @@ class Runner:
         record: Mapping[str, Any],
         left: Callable[[Mapping[str, Any]], bool] | None = None,
     ) -> dict[str, Any]:
-        """Recorded stages in graph order, without failures of instances that left the fleet."""
+        """Recorded stages in graph order."""
         left = left or self._left()
         rank = {name: index for index, name in enumerate(self.graph.order())}
         return {

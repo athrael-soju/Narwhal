@@ -2,17 +2,17 @@
 
 ## Before you start
 
-Use the [issue chooser](https://github.com/athrael-soju/Narwhal/issues/new/choose) to report a failure, request a feature or suggest a documentation correction. Search the open issues and pull requests first. For a feature or a milestone task, wait for a maintainer's approval on the issue.
+Use the [issue chooser](https://github.com/athrael-soju/Narwhal/issues/new/choose) to report a bug, request a feature, or suggest a documentation fix. Search open issues and pull requests first to avoid duplicates. For a feature or milestone task, wait for maintainer approval on the issue before starting work.
 
-Changes to local GPU fleets, engine launch, KV transfer, placement and role switching require a [live test](DEVELOPMENT.md#live-tests). On each issue, the `test:` labels specify the minimum setup and the engine labels specify the backends. Choose an issue only if you can run its tests.
+Changes to local GPU fleets, engine launch, KV transfer, placement, and role switching require a [live test](DEVELOPMENT.md#live-tests). Each issue uses `test:` labels for the minimum setup and engine labels for the backends to test. Only pick up an issue if you can run its required tests.
 
-If an issue has no `test:` label, wait for a maintainer to add one. Documentation issues do not need this label.
+If an issue doesn't have a `test:` label yet, wait for a maintainer to add one. Documentation issues don't need this label.
 
-Report vulnerabilities as described in the [security policy](SECURITY.md).
+To report a security vulnerability, follow the [security policy](SECURITY.md).
 
-## Set up
+## Getting set up
 
-Fork [Narwhal](https://github.com/athrael-soju/Narwhal), clone your fork and run:
+Fork [Narwhal](https://github.com/athrael-soju/Narwhal), clone your fork, and run:
 
 ```bash
 make setup
@@ -23,31 +23,31 @@ make check
 
 ## Guides
 
-| Guide | Use it to |
+| Guide | What it covers |
 | --- | --- |
-| [Development](DEVELOPMENT.md) | Run checks, write tests and deliver milestones |
-| [Source layout](src/README.md) | Find your way around the code |
-| [Documentation style guide](docs/contribute/style-guide.md) | Write documentation, pull requests and release notes |
+| [Development](DEVELOPMENT.md) | Running checks, writing tests, and delivering milestones |
+| [Source layout](src/README.md) | Navigating the codebase |
+| [Documentation style guide](docs/contribute/style-guide.md) | Writing documentation, pull requests, and release notes |
 
 ## Pull requests
 
-A milestone task targets `integration`. Any other change targets `main`.
+Target `integration` for milestone tasks, and `main` for everything else.
 
-Keep each branch to one change, and open a draft while work continues. Before you mark it ready for review, run `make check` and the tests listed in the issue.
+Keep each branch focused on one change, and open a draft pull request while work is still in progress. Before marking it ready for review, run `make check` and the tests listed in the issue.
 
-Use a Conventional Commit prefix in the title, such as `fix: preserve queued requests`.
+Use a Conventional Commit prefix in the PR title, such as `fix: preserve queued requests`.
 
-In the description:
+In the PR description:
 
-- Fill in the **Change** and **Checks** sections of the template. For a `fix`, also fill in **Review context**. If the change requires a live test, also fill in **Live test results**.
-- Tick the box to confirm that you read and followed this guide and the documentation style guide.
-- Use up to 400 words, plus any fenced code.
-- For a `feat`, `fix`, `perf` or breaking change, link to a Narwhal issue.
+- Fill out the **Change** and **Checks** sections of the template. For bug fixes, also fill out **Review context**. If the change requires a live test, fill out **Live test results** as well.
+- Check the box confirming that you read and followed this guide and the documentation style guide.
+- Keep the description under 400 words, excluding fenced code blocks.
+- Link to a Narwhal issue for any `feat`, `fix`, `perf`, or breaking change.
 
-Add each change that users of Narwhal can notice to `## [Unreleased]` in `CHANGELOG.md`. Write one line per change, and start a breaking change with **Breaking:**.
+Add every user-visible change under `## [Unreleased]` in `CHANGELOG.md`. Write one line per change, and prefix breaking changes with **Breaking:**.
 
-Remove credentials, addresses, private paths and hardware or model names from logs and configuration.
+Strip credentials, network addresses, private paths, and hardware or model names from any logs or configuration you share.
 
-If you use an AI agent, review every line yourself and be ready to explain it. Agents follow [AGENTS.md](AGENTS.md).
+If you use an AI agent, review every line yourself and be ready to explain it. Agents should follow [AGENTS.md](AGENTS.md).
 
-A maintainer squash-merges the pull request after its checks pass. If a pull request breaks this guide, a maintainer returns it to draft and closes it after 14 days.
+Maintainers squash-merge pull requests once checks pass. If a pull request does not follow this guide, a maintainer will return it to draft and close it after 14 days.

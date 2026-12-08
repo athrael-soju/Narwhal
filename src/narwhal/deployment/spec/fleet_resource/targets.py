@@ -90,8 +90,8 @@ _SSH_ENGINE = object_field(
             "The engine's number, from 1, as discover or engines.nodes numbers them", 1, 64
         ),
         "modelDir": _path(
-            "The checkpoint directory on this engine's host. With spec.engines.model.fetch, at "
-            "least two levels below /"
+            "The checkpoint directory on this engine's host. Model downloads require a "
+            "subdirectory, such as /data/model"
         ),
         "runDir": _path("An existing directory on this engine's host"),
         "address": string_field(
@@ -191,8 +191,8 @@ SSH = object_field(
         ),
         "modelDir": _path(
             "The checkpoint directory on each engine host, which the engine mounts read-only. "
-            "Required unless every engine sets its own in spec.ssh.engines. With "
-            "spec.engines.model.fetch, at least two levels below /, such as /data/model"
+            "Required unless every engine sets its own in spec.ssh.engines. Model downloads "
+            "require a subdirectory, such as /data/model"
         ),
         "runDir": _path(
             "An existing directory on each engine host. Required unless every engine sets its "

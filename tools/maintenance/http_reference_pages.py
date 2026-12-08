@@ -124,9 +124,10 @@ COMPLETIONS = Page(
                     "most 500 levels deep.",
                     "`model` is a string, `stream` is a boolean, and `n`, `best_of`, "
                     "`max_tokens` and `max_completion_tokens` are 64-bit integers.",
-                    "`prompt` contains one prompt: a string, an array of token IDs or an array "
-                    "with one of these.",
-                    "`prompt_embeds` contains one prompt, and `prompt` is then absent or empty.",
+                    "`prompt` contains one prompt: a string, an array of token IDs, or a "
+                    "single-element array wrapping one of those.",
+                    "`prompt_embeds` contains one prompt; when set, `prompt` must be absent or "
+                    "empty.",
                     "`messages` is an array of objects.",
                     "`n` and `best_of` are at most 1: the prefill leg runs with "
                     "`max_tokens=1`, and the two legs would sample differently.",
@@ -165,16 +166,15 @@ COMPLETIONS = Page(
         ),
         (
             "Errors",
-            'An error response has the body `{"error": {"message": ..., "type": ...}}`. If a body '
-            "check fails, the 400 response adds `param`. If the router is not ready, the 503 "
-            "response adds `code` and `reason`.\n\n"
-            "If an engine rejects an invalid request, `message` contains up to 500 characters of "
-            "the engine's error message. The router replaces engine addresses with `<engine>`.\n\n"
-            "The `Retry-After` header gives the number of seconds to wait before a retry. For a "
-            "`queue` refusal of [predictive admission]"
-            "(../../concepts/admission.md#predictive-admission), the router estimates this time "
-            "from the work ahead of the request. In any other response that has this header, "
-            "the value is 1.\n\n"
+            'Error responses use the body `{"error": {"message": ..., "type": ...}}`. Failed body '
+            "checks add `param` to the 400 response, and unready routers add `code` and `reason` "
+            "to the 503 response.\n\n"
+            "When an engine rejects an invalid request, `message` includes up to 500 characters "
+            "of the engine error, with engine addresses replaced by `<engine>`.\n\n"
+            "The `Retry-After` header tells clients how many seconds to wait before retrying. For "
+            "a [predictive admission](../../concepts/admission.md#predictive-admission) `queue` "
+            "refusal, the router estimates this delay from queued work ahead of the request. All "
+            "other responses with this header set it to 1.\n\n"
             + table(
                 ("Outcome", "Status", "Error type", "Retry-After"),
                 ("A body check failed", "400", "`invalid_request_error`", ""),
@@ -200,7 +200,7 @@ COMPLETIONS = Page(
                     "",
                 ),
                 (
-                    "Any other refusal of predictive admission",
+                    "Any other predictive admission refusal",
                     "429",
                     "`server_overloaded_error`",
                     "yes",
@@ -244,8 +244,8 @@ COMPLETIONS = Page(
                     "",
                 ),
                 (
-                    "An engine rejected an invalid request with HTTP 400, 413 or 422",
-                    "400, 413 or 422",
+                    "An engine rejected an invalid request with HTTP 400, 413, or 422",
+                    "400, 413, or 422",
                     "`invalid_request_error`, or `request_too_large` for 413",
                     "",
                 ),
