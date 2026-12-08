@@ -14,7 +14,7 @@
 
 Stage new files with `git add` before you run `make check`.
 
-Continuous integration (CI) runs on pull requests to `main` and `integration` that are ready for review. On a draft, only the `gates` job runs, and it fails to block the merge. If a pull request from a fork changes its base branch, close and reopen it to run CI. To run CI on another branch:
+Continuous integration (CI) runs on pull requests to `main` and `integration` that are ready for review. On a draft, only the `gates` job runs. The job fails, which blocks the merge. If a pull request from a fork changes its base branch, close and reopen it to run CI. To run CI on another branch:
 
 ```bash
 gh workflow run ci.yml --ref <branch>
