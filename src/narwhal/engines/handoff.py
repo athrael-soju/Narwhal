@@ -6,7 +6,6 @@ import asyncio
 import json
 import time
 from collections.abc import Awaitable, Callable, Mapping
-from contextlib import suppress
 from typing import Any
 
 from .connector import KvHandoff, PrefillResult
@@ -80,8 +79,8 @@ class HandoffLegs:
             return None
         if cancel and not task.done():
             task.cancel()
-        with suppress(Exception, asyncio.CancelledError):
-            await task
+        if not task.done():
+            await asyncio.wait({task})
         return None if task.cancelled() else task.exception()
 
     @property

@@ -190,6 +190,15 @@ def sse_finished(event: SseEvent) -> bool:
     )
 
 
+def _aborted(event: SseEvent) -> bool:
+    return any(
+        choice.get("finish_reason") is not None
+        and (not isinstance(choice["finish_reason"], str) or choice["finish_reason"] == "abort")
+        for choice in (event.data or {})["choices"]
+        if isinstance(choice, dict)
+    )
+
+
 def sse_finish_reason(event: SseEvent) -> str | None:
     """Finish reason of the first choice that has one, with its message when it carries one."""
     obj = event.data
@@ -211,7 +220,10 @@ def sse_token_bearing(event: SseEvent, dialect: EngineDialect, endpoint: str | N
     if dialect.token_ids if endpoint is None else dialect.streams_token_ids(endpoint):
         ids = sse_token_ids(event)
         return ids is None or bool(ids)
-    return sse_token_count(event) > 0 or (not dialect.token_ids and sse_finished(event))
+    if sse_token_count(event) > 0:
+        return True
+    # SGLang ends an aborted chat stream with a finish reason and no text.
+    return sse_finished(event) and (not dialect.token_ids or not _aborted(event))
 
 
 def rewrite_sse(event: SseEvent, *, strip: tuple[str, ...]) -> str:

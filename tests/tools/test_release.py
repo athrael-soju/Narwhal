@@ -396,9 +396,20 @@ def test_publish_tags_the_commit_creates_the_release_and_uploads_both_files(
     assert "Published v1.2.3" in capsys.readouterr().out
 
 
-def test_publish_keeps_an_existing_tag_and_release_on_the_commit(root, dist, publishing, fp):
+@pytest.mark.parametrize(
+    "attached",
+    [[], ["narwhal-release-manifest.json", "narwhal-release-manifest.json.sigstore.json"]],
+    ids=["distributions", "manifest"],
+)
+def test_publish_keeps_an_existing_tag_and_release_on_the_commit(
+    root, dist, publishing, fp, attached
+):
     held = {"id": 9, "tag_name": "v1.2.3", "body": NOTES, "draft": False}
-    held["assets"] = [asset(WHEEL, b"wheel", 1), asset(SDIST, b"sdist", 2)]
+    held["assets"] = [
+        asset(WHEEL, b"wheel", 1),
+        asset(SDIST, b"sdist", 2),
+        *(asset(name, b"{}", 3) for name in attached),
+    ]
     publishing(tag=f"{'c' * 40}\trefs/tags/v1.2.3\n{SHA}\trefs/tags/v1.2.3^{{}}\n", releases=[held])
     fp.register(["gh", "api", f"{API}/releases/9"], stdout=json.dumps(held))
     fp.register(["gh", "pr", "edit", "42", fp.any()])

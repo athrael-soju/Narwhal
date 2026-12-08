@@ -1,6 +1,6 @@
 # deploy/ is listed file by file because an untracked values file there would match a pattern.
 include LICENSE NOTICE CITATION.cff CHANGELOG.md CONTRIBUTING.md
-include AGENTS.md CLAUDE.md DEVELOPMENT.md RELEASING.md SECURITY.md src/README.md
+include AGENTS.md CLAUDE.md CODE_OF_CONDUCT.md DEVELOPMENT.md RELEASING.md SECURITY.md src/README.md
 include Makefile .gitignore .pre-commit-config.yaml
 include .release-please-manifest.json release-please-config.json
 include constraints-dev.txt
@@ -8,9 +8,8 @@ include mkdocs.yml
 include config/engine-attestation.example.json config/engine-launch.example.json
 include config/fleet.example.json config/hosts.example.json
 include config/fleet.example.yaml config/fleet-secrets.example.yaml
-recursive-include .github *.yml
-include .github/PULL_REQUEST_TEMPLATE.md
-recursive-include docs *.md *.svg *.png *.css
+recursive-include .github *.yml *.md
+recursive-include docs *.md *.svg *.png *.gif *.css
 recursive-include docs/assets *.html *.js
 recursive-include overrides *.html *.py
 include deploy/ha/haproxy.cfg

@@ -38,6 +38,15 @@ jobs:
         with:
           ref: main
           persist-credentials: false
+      - name: Check that the dispatched commit is the head of the pull request
+        id: head
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ inputs.pr_number }}
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" --jq '.head.sha')" = "$GITHUB_SHA"
       - name: Validate bot-created release PR title
         id: bot_title
         if: github.event_name == 'workflow_dispatch'
@@ -46,12 +55,10 @@ jobs:
           PR_NUMBER: ${{ inputs.pr_number }}
         run: |
           set -euo pipefail
-          pr="repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER"
-          test "$(gh api "$pr" --jq '.head.sha')" = "$GITHUB_SHA"
-          title=$(gh api "$pr" --jq '.title')
+          title=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" --jq '.title')
           PR_TITLE="$title" python tools/maintenance/release.py title
       - name: Report release PR title status
-        if: always() && github.event_name == 'workflow_dispatch'
+        if: always() && steps.head.outcome == 'success'
         env:
           GH_TOKEN: ${{ github.token }}
           TITLE_OUTCOME: ${{ steps.bot_title.outcome }}

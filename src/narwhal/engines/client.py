@@ -767,8 +767,14 @@ class EngineClient:
                 remaining = (
                     max(0.0, deadline - asyncio.get_running_loop().time()) if deadline else None
                 )
+
+                # On Python 3.11, asyncio.wait_for can suppress a cancellation.
+                async def connect() -> WireResponse:
+                    async with asyncio.timeout(remaining):
+                        return await opening
+
                 with self._watched(url):
-                    opened = asyncio.ensure_future(asyncio.wait_for(opening, timeout=remaining))
+                    opened = asyncio.ensure_future(connect())
                     try:
                         if waiting and prefill is not None:
                             await asyncio.wait(
@@ -894,10 +900,10 @@ class EngineClient:
                 handoff.first_token_bound(deadline_s),
                 LEG_STREAM,
             )
+            await handoff.settle(cancel=False)
         except BaseException:
             await handoff.settle(cancel=True)
             raise
-        await handoff.settle(cancel=False)
         prefill = prefills[0]
         if prefill.failed or prefill.inconclusive:
             decode = ProbeLeg(inconclusive=True)
