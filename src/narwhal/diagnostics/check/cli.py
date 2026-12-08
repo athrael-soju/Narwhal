@@ -37,8 +37,8 @@ def build_parser() -> argparse.ArgumentParser:
         "pair. With --evidence-out, write those pair results as directed KV evidence. With "
         "--verify-evidence, check saved evidence against the current fleet, profiles and engine "
         "processes. With --calibrate-first-token, measure the first-token time of every "
-        "directed pair. With --check-output, check the content of responses that two engines "
-        "produce together.",
+        "directed pair. With --check-output, check responses from requests split between two "
+        "engines.",
     )
     add_version_argument(ap)
     results.add_format(ap)
@@ -111,8 +111,8 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument(
         "--journal",
         type=Path,
-        help="request journal of the active router. --check-output reads the engines of each "
-        "request from it",
+        help="request journal of the active router. --check-output uses it to find "
+        "the engines that served each request",
     )
     ap.add_argument(
         "--repeats",

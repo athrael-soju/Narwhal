@@ -1,11 +1,11 @@
 ---
-description: Run the preflight gates with narwhal-check, save and verify directed KV evidence, calibrate the first-token deadline and check the output of split requests.
+description: Run the preflight gates with narwhal-check, save and verify directed KV evidence, calibrate the first-token deadline, and check the output of split requests.
 type: guide
 ---
 
 # Running preflight and calibration
 
-`narwhal-check` supports preflight checks, directed KV transfer evidence collection, first-token calibration and an output check. All four operations require a router fleet file and running engines:
+`narwhal-check` supports preflight checks, directed KV transfer evidence collection, first-token calibration, and output checks. All four operations require a router fleet file and running engines:
 
 | Operation | Options besides `--fleet` | Result | Run it again when |
 | --- | --- | --- | --- |
@@ -135,17 +135,19 @@ narwhal-check --fleet fleet.json --calibrate-first-token \
 
 ## Check the output of split requests
 
-`--check-output` checks that a request with prefill on one engine and decode on another returns the right content. Each prompt contains a random code, and the response must repeat it. Run the command on the host of the active router, and set `NARWHAL_ROUTER_TOKEN` to its control token. The fleet file must set `engine.first_token_calibration_path`. The check supports vLLM, SGLang and TensorRT-LLM.
+Use `--check-output` to verify that responses are still correct when prefill and decode run on different engines. Each prompt contains a random code that the response must repeat. The check supports vLLM, SGLang, and TensorRT-LLM.
+
+Set `engine.first_token_calibration_path` in the fleet file and `NARWHAL_ROUTER_TOKEN` to the router's control token, then run the command on the active router's host:
 
 ```bash
 narwhal-check --fleet fleet.json --check-output \
   --router-url http://127.0.0.1:8000 --journal journal.jsonl
 ```
 
-1. The command sends 300 prompts to one prefill engine. If a response does not contain its code, the command reports an invalid run, because the model or the engine itself gives wrong answers. On SGLang, this step can take several minutes, because a prefill engine returns one token for each request.
-2. It sends 300 prompts through the router. The journal shows which engines served each request. The command counts a request only if two engines served it without a retry. It sends new prompts in place of the others, up to three times.
+1. The command sends 300 prompts to a single prefill engine. If any code is missing, it reports an invalid run, since the model or engine gets the answer wrong even without a KV transfer. This step can take several minutes on SGLang, where a prefill engine returns one token per request.
+2. The command sends 300 prompts through the router and checks the journal to see which engines served them. Only requests that used two engines without a retry count. The command replaces the rest with new prompts, up to three times.
 
-The prompts have four lengths: one token below, at and one token above a KV block boundary, and the longest length that leaves room for the response within the calibrated length. If the router refuses a request with a 429 or 503 error, the command repeats it. The command exits with status 1 if a response does not contain its code or if fewer than 300 requests count.
+Prompts come in four lengths: one token below a KV block boundary, exactly on it, one token above it, and the longest that still leaves room for the response within the calibrated length. The command retries requests that return HTTP 429 or 503. It exits with status 1 if a code is missing or fewer than 300 requests count.
 
 ## Check the result
 

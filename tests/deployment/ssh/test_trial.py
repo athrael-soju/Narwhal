@@ -443,7 +443,7 @@ def test_reconcile_names_a_journal_rotated_out_instead_of_a_count_mismatch():
     assert [item["kind"] for item in found["diagnostics"]] == ["journal_rotated_out"]
 
 
-def test_the_output_check_accepts_the_options_of_the_trial():
+def test_output_check_accepts_trial_options():
     command = trial_run.output_check_command("runs/my fleet.json", "http://r:8000", "runs/j.jsonl")
 
     program, *options = shlex.split(command)
@@ -459,9 +459,9 @@ def test_the_output_check_accepts_the_options_of_the_trial():
 
 
 @pytest.mark.parametrize("started", [{}, {"journal": None}])
-def test_the_trial_names_a_router_without_a_journal_path(tmp_path, started):
+def test_trial_reports_missing_journal_path(tmp_path, started):
     (tmp_path / "router.json").write_text(json.dumps(started))
     context = SimpleNamespace(outputs=lambda stage, router: tmp_path)
 
-    with pytest.raises(ValueError, match=r"router-start\[node-3\] recorded no journal path"):
+    with pytest.raises(ValueError, match=r"router-start\[node-3\] didn't record a journal path"):
         trial_run.journal_path(context, "node-3")  # type: ignore[arg-type]

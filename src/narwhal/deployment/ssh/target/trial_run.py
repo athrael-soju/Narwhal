@@ -90,7 +90,7 @@ def journal_rows_command(journal: str, run_id: str) -> str:
 
 
 def output_check_command(fleet_file: str, router_url: str, journal: str) -> str:
-    """Shell command for the output check on the host of a router."""
+    """Shell command that runs the output check on a router host."""
     options = ["--fleet", fleet_file, "--router-url", router_url, "--journal", journal]
     return shlex.join(["narwhal-check", "--check-output", *options, "--format", "json"])
 
@@ -100,7 +100,7 @@ def journal_path(context: StageContext, router: str) -> str:
     started = ssh_target.read_json(context.outputs("router-start", router) / "router.json")
     journal = started.get("journal")
     if not isinstance(journal, str):
-        raise ValueError(f"router-start[{router}] recorded no journal path; start its router again")
+        raise ValueError(f"router-start[{router}] didn't record a journal path; restart the router")
     return journal
 
 
@@ -243,7 +243,7 @@ class TrialRun:
         self.deployment.routers.router_step(
             context,
             "check the output of split requests",
-            # The first step already fetched ring.json, and a step fetches the whole directory.
+            # Each step fetches the whole directory, and the first one already fetched ring.json.
             f"rm -f {work}/ring.json && "
             f"{output_check_command(fleet_file, url, journal_path(context, router))} "
             f"> {work}/output.json",

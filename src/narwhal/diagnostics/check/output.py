@@ -62,7 +62,7 @@ def prompt_lengths(block: int, longest: int) -> tuple[int, ...]:
 
 
 class PromptMaker:
-    """Maker of prompts with an exact length and a code at a random position."""
+    """Generator for exact-length prompts with a code at a random position."""
 
     def __init__(self, tokenize: Callable[..., Awaitable[list[int]]]) -> None:
         self.tokenize = tokenize
@@ -82,7 +82,7 @@ class PromptMaker:
         sentence = await self.tokenize(f"\nThe secret code is {code}.\n")
         room = length - len(self.start) - len(sentence) - len(self.question)
         if room < 0:
-            raise ValueError(f"a prompt of {length} tokens has no room for a code")
+            raise ValueError(f"a prompt of {length} tokens is too short for a code")
         filler = (self.filler * (room // len(self.filler) + 1))[:room]
         at = secrets.randbelow(room + 1)
         tokens = [*self.start, *filler[:at], *sentence, *filler[at:], *self.question]
@@ -119,7 +119,7 @@ def journal_rows(journal: Path, wanted: set[str]) -> dict[str, dict[str, Any]]:
 
 
 async def await_rows(journal: Path, wanted: set[str]) -> dict[str, dict[str, Any]]:
-    """Journal rows of requests, once the router wrote all of them or the wait ended."""
+    """Journal rows for the requests, read until all are written or the wait ends."""
     deadline = time.monotonic() + JOURNAL_WAIT_S
     while len(rows := journal_rows(journal, wanted)) < len(wanted):
         if time.monotonic() >= deadline:
@@ -223,7 +223,7 @@ class OutputCheck:
             state = response.json()
             held, ejected = state["pools"][Role.PREFILL.value], state["ejected"]
         except (ValueError, LookupError, TypeError) as error:
-            raise ValueError(f"{url} returned no pools") from error
+            raise ValueError(f"{url} didn't return engine pools") from error
         return [iid for iid in held if iid not in ejected]
 
     async def prefill_engine(self) -> EngineSpec:
@@ -232,13 +232,13 @@ class OutputCheck:
         for spec in self.cfg.engines:
             if spec.iid in held and can_produce(spec):
                 return spec
-        raise ValueError("the router has no prefill engine of the fleet file in service")
+        raise ValueError("none of the prefill engines in the fleet file are in service")
 
     async def lengths(self, key: EngineKey) -> tuple[int, ...]:
         """Prompt lengths for the engine's KV block size and the fleet's calibration."""
         block = await cache_block_tokens(self.engines, self.engine.url, self.backend.metrics)
         if block is None:
-            raise ValueError(f"{self.engine.iid} reports no KV block size")
+            raise ValueError(f"{self.engine.iid} didn't report a KV block size")
         calibration = await verify_calibration(self.cfg, key=key, transport=self.transport)
         if calibration.longest_input_tokens is None:
             problems = "; ".join(calibration.problems) or calibration.status
@@ -261,11 +261,11 @@ class OutputCheck:
         payload = response.json()
         found = dialect.tokenize_token_ids(payload) if isinstance(payload, dict) else None
         if found is None:
-            raise ValueError(f"{self.engine.iid} returned no token IDs")
+            raise ValueError(f"{self.engine.iid} didn't return token IDs")
         return found
 
     async def missing(self, prompts: Iterable[Prompt], ask: Ask) -> list[str]:
-        """Description of each response without the code of its prompt."""
+        """Description of each response that is missing its code."""
         slots = asyncio.Semaphore(CONCURRENCY)
 
         async def one(prompt: Prompt) -> str | None:
@@ -282,14 +282,14 @@ class OutputCheck:
         return [answer for answer in answers if answer is not None]
 
     async def ask_engine(self, prompt: Prompt) -> str:
-        """Response of one engine, without a KV transfer."""
+        """Response from one engine without a KV transfer."""
         dialect = self.backend.dialect
         url = self.engine.url + COMPLETIONS
         alone = dialect.peerless_fields()
         if alone is None:
             body = {**self.body(prompt.tokens, OUTPUT_TOKENS), **dialect.cold_probe_extras()}
             return output_text(await self.engines.post(url, json=body))
-        # A prefill engine of this backend returns one token for each request.
+        # SGLang prefill engines return one token per request.
         tokens = list(prompt.tokens)
         text = ""
         while len(tokens) < len(prompt.tokens) + OUTPUT_TOKENS and not has_code(text, prompt.code):
@@ -297,12 +297,12 @@ class OutputCheck:
             response = await self.engines.post(url, json=body)
             text += output_text(response)
             if not (written := response.json()["choices"][0].get("token_ids")):
-                raise ValueError(f"{self.engine.iid} returned no token IDs")
+                raise ValueError(f"{self.engine.iid} didn't return token IDs")
             tokens += written
         return text
 
     async def ask_router(self, prompt: Prompt, served: set[str]) -> str:
-        """Response of the router, which can refuse a request under load."""
+        """Response from the router, retried while it is overloaded."""
         body = self.body(prompt.tokens, OUTPUT_TOKENS)
         deadline = time.monotonic() + self.cfg.request_timeout_s
         while True:

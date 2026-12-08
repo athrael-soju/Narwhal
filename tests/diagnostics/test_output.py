@@ -1,4 +1,4 @@
-"""Tests for the check of the responses that two engines produce together."""
+"""Tests for the output check on split requests."""
 
 from __future__ import annotations
 
@@ -109,12 +109,12 @@ def check(load_fleet, fleet, fake, monkeypatch):
     ("block", "lengths"),
     [(16, (255, 256, 257)), (1, (255, 256, 257)), (512, (511, 512, 513)), (48, (287, 288, 289))],
 )
-def test_prompt_lengths_surround_a_block_boundary(block, lengths):
+def test_prompt_lengths_surround_block_boundary(block, lengths):
     assert prompt_lengths(block, 8000) == (*lengths, 7938)
 
 
 @pytest.mark.anyio
-async def test_a_prompt_has_the_exact_length_and_its_own_code():
+async def test_prompt_has_exact_length_and_unique_code():
     maker = PromptMaker(tokenize)
 
     prompts = [await maker.make(400) for _ in range(20)]
@@ -127,7 +127,7 @@ async def test_a_prompt_has_the_exact_length_and_its_own_code():
 
 
 @pytest.mark.anyio
-async def test_the_check_passes_when_every_split_response_has_its_code(check, fake, capsys):
+async def test_check_passes_when_codes_match(check, fake, capsys):
     assert await check.run() == 0
 
     assert "8 of 8 split requests returned their codes" in capsys.readouterr().out
@@ -135,7 +135,7 @@ async def test_the_check_passes_when_every_split_response_has_its_code(check, fa
 
 
 @pytest.mark.anyio
-async def test_the_check_reads_one_token_at_a_time_from_an_sglang_prefill_engine(
+async def test_sglang_prefill_engine_is_read_token_by_token(
     load_fleet, fleet, fake, check, monkeypatch
 ):
     async def block(*args):
@@ -150,7 +150,7 @@ async def test_the_check_reads_one_token_at_a_time_from_an_sglang_prefill_engine
 
 
 @pytest.mark.anyio
-async def test_the_check_repeats_requests_that_the_router_refuses(check, fake):
+async def test_check_retries_refused_requests(check, fake):
     fake.refusals = 3
 
     assert await check.run() == 0
@@ -167,9 +167,7 @@ def test_has_code_ignores_separators(text, found):
 
 
 @pytest.mark.anyio
-async def test_the_check_fails_when_a_split_response_has_the_code_of_another_prompt(
-    check, fake, capsys
-):
+async def test_check_fails_on_wrong_code(check, fake, capsys):
     fake.split = lambda body: "00000000"
 
     assert await check.run() == 1
@@ -178,7 +176,7 @@ async def test_the_check_fails_when_a_split_response_has_the_code_of_another_pro
 
 
 @pytest.mark.anyio
-async def test_the_run_is_invalid_when_one_engine_misses_a_code(check, fake, capsys):
+async def test_missing_code_on_one_engine_is_invalid(check, fake, capsys):
     fake.alone = lambda body: "unknown"
 
     assert await check.run() == 1
@@ -200,9 +198,7 @@ async def test_the_run_is_invalid_when_one_engine_misses_a_code(check, fake, cap
     ids=["one-engine", "retried", "no-rows"],
 )
 @pytest.mark.anyio
-async def test_the_check_counts_only_requests_that_the_journal_shows_as_split(
-    check, fake, capsys, row, problem
-):
+async def test_check_counts_only_split_requests(check, fake, capsys, row, problem):
     fake.row = row
 
     assert await check.run() == 1
@@ -211,7 +207,7 @@ async def test_the_check_counts_only_requests_that_the_journal_shows_as_split(
 
 
 @pytest.mark.anyio
-async def test_the_check_requires_a_journal_file(check, fake):
+async def test_check_requires_journal_file(check, fake):
     fake.journal.unlink()
 
     with pytest.raises(ValueError, match="is not a journal file"):
