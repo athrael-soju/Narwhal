@@ -12,7 +12,7 @@ After a network change, qualify the KV transfers between the engine hosts of an 
 ## Prerequisites
 
 - A run directory of an SSH fleet whose `roles` stage passed on every host, as in [Deploying to SSH hosts](ssh.md), with its engines still running.
-- The fleet file and the secrets file of that run. Run the commands on this page from the directory that contains them, or pass `--fleet`. `narwhal deploy cache-groups` reads only the run directory and has no `--fleet` option.
+- The fleet file and the secrets file of that run. Run the commands on this page from the directory that contains them, or pass `--fleet`. `narwhal deploy cache-groups` reads neither file and has no `--fleet` option.
 - The fabric test port, `spec.fabric.testPort`, open between the fabric addresses of the engine hosts. See [SSH host preparation](ssh-hosts.md).
 
 Run the three commands in this order. Each writes only to the `--out` directory and leaves the run record as it is:

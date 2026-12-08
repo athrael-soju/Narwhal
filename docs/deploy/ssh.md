@@ -13,7 +13,7 @@ For the complete option reference, see [`narwhal deploy`](../reference/cli/deplo
 
 - Complete [Get started](../get-started/index.md) on the workstation, with OpenSSH 8.5 or later.
 - Complete [SSH host preparation](ssh-hosts.md) on every host.
-- Install cosign v3 on the workstation, with HTTPS access to `github.com`. `narwhal deploy` checks the release manifest with it.
+- Install cosign v3 on the workstation to check the release manifest. Allow HTTPS access to GitHub and Sigstore.
 - Run every command on this page from one directory. The fleet file, the secrets file and the run directory are relative to it.
 
 ## Write the fleet file
@@ -86,7 +86,7 @@ Each field of the fleet file has a comment above it with the source of its value
 
 The secrets file contains `routerToken` for router control and `attestationKey` for attestation. It also contains `engineKey` if you select SGLang or pass `--engine-key`, and `modelToken` if you pass `--model-token-env`. `init` writes it at mode `0600`. Every later command refuses a secrets file that belongs to another user or whose mode grants its group or other users any access. On the hosts, the containers receive the control token and the engine key as read-only files, so `docker inspect` shows neither. See [Credentials in containers](../concepts/security.md#credentials-in-containers).
 
-`init` and a first `run --hosts` log in only with a key or an SSH agent. For a host that accepts only a password, see [SSH host preparation](ssh-hosts.md). For the keys of the file, see [SSH target](../reference/configuration/ssh.md).
+`init` and a first `run --hosts` log in only with a key or an SSH agent. For a host that accepts only a password, see [SSH host preparation](ssh-hosts.md#record-the-host-keys). For the keys of the file, see [SSH target](../reference/configuration/ssh.md).
 
 ## Add a router pair
 

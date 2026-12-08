@@ -12,7 +12,7 @@ For how a stage decides to run again, see [Deployment stages and reuse](../conce
 ## Prerequisites
 
 - A run directory from an earlier `narwhal deploy run`, as in [Deploying to SSH hosts](ssh.md), [Deploying to Kubernetes](kubernetes.md) or [Running a local fleet](local.md).
-- The fleet file of that run. Pass the same `--target`, `--fleet` and `--run` as the first run to every command on this page, except in [Reuse the profiles of an earlier run](#reuse-the-profiles-of-an-earlier-run), which needs a new run directory.
+- The fleet file of that run. Pass the same `--target`, `--fleet` and `--run` as the first run to every command on this page. [Reuse the profiles of an earlier run](#reuse-the-profiles-of-an-earlier-run) needs a new `--run`.
 
 `--until` and `--reuse-from` apply on SSH hosts and with `--target kubernetes`. With `--target local`, `narwhal deploy` refuses both.
 
@@ -109,7 +109,7 @@ The `profile` and `calibrate` stages can copy their evidence from an earlier run
 
 ### Reuse on SSH hosts
 
-`--reuse-from` takes the run directory of the earlier run. It must be a different directory from `--run`, owned by the current user and closed to other users. Without the option, the command uses the newest earlier run on the same engine hosts in the same parent directory.
+`--reuse-from` takes the run directory of the earlier run. It must be a different directory from `--run`, owned by the current user and closed to other users. Without the option, `plan` and `run` use the newest earlier run on the same engine hosts in the parent directory of `--run`.
 
 Stop the fleet of the earlier run, because its containers use the ports of the new run:
 
@@ -141,7 +141,7 @@ Run with the same options:
 narwhal deploy run --run .narwhal/runs/second --reuse-from .narwhal/runs/first-fleet
 ```
 
-`run` prints the same phrase for each stage after the run. `narwhal deploy status` then shows the stage as `passed, reused from run <id>`.
+`run` prints the same phrase for each stage after the run. Pass the new `--run` to every later command. `narwhal deploy status --run .narwhal/runs/second` shows the stage as `passed, reused from run <id>`.
 
 ### Reuse on Kubernetes
 
@@ -153,7 +153,7 @@ Read the UIDs from the live fleet:
 kubectl get narwhalfleets fleet --namespace <namespace> -o jsonpath='{.status.previousRuns}'
 ```
 
-The run directory on the workstation follows the deleted fleet. Choose a new directory and pass it with `--run` to this command and every later one. `run` writes the UID as `spec.reuseFrom` of the NarwhalFleet that it applies:
+A run directory on the workstation follows one NarwhalFleet. If yours follows the deleted fleet, choose a new directory. Pass it with `--run` to this command and every later one. `run` writes the UID as `spec.reuseFrom` of the NarwhalFleet that it applies:
 
 ```bash
 narwhal deploy run --target kubernetes --run .narwhal/runs/<new-name> --reuse-from <uid>

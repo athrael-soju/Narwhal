@@ -146,7 +146,7 @@ spec:
       key: <key>
 ```
 
-Set the chart value `monitoring.controlTokenSecret` to the Secret and key of `spec.controlTokenSecret`, or Prometheus cannot read the routers. Add the usual arguments of the release to this command:
+Set the chart value `monitoring.controlTokenSecret` to the Secret and key of `spec.controlTokenSecret`, or Prometheus cannot read the routers. For `<version>`, use the chart version that the release already runs:
 
 ```bash
 helm upgrade narwhal oci://ghcr.io/athrael-soju/charts/narwhal --version <version> \
@@ -259,4 +259,4 @@ narwhal deploy down --target kubernetes --fleet narwhal-fleet.yaml
 narwhal deploy down --target kubernetes --fleet narwhal-fleet.yaml --delete
 ```
 
-The state claim and the model volume stay. To deploy a new fleet, pass a new run directory with `--run`, because the current one follows the deleted fleet. To remove the controller as well, see [Uninstall the chart](helm-chart.md#uninstall-the-chart).
+The state claim and the model volume stay. To deploy a new fleet, pass a new run directory with `--run` to every command, because the current one follows the deleted fleet. To remove the controller as well, see [Uninstall the chart](helm-chart.md#uninstall-the-chart).

@@ -54,7 +54,7 @@ narwhal deploy down --target local --delete
 
 `ask` prints a reply and the engines that served its prefill and decode. `down --delete` stops the fleet and deletes the downloads. To drive the fleet yourself, run `narwhal dev watch` in one terminal and `narwhal dev ask --repeat 200 --concurrency 8` in another.
 
-To run two vLLM engines on one NVIDIA GPU instead, install the engine packages that the template pins. Then run `narwhal deploy init --target local --template small-cuda-v1.json` and `narwhal deploy run --target local`. For SGLang, use `small-cuda-sglang-v1.json`. For TensorRT-LLM, use `small-cuda-trtllm-v1.json`. See [Installed templates](https://athrael-soju.github.io/Narwhal/reference/configuration/local/#installed-templates).
+To run two vLLM engines on one NVIDIA GPU instead, install the packages that `runtime.expected_packages` lists in [`small-cuda-v1.json`](https://github.com/athrael-soju/Narwhal/blob/main/src/narwhal/dev/small-cuda-v1.json). Then run `narwhal deploy init --target local --template small-cuda-v1.json` and `narwhal deploy run --target local`. For SGLang, use `small-cuda-sglang-v1.json` and its packages. For TensorRT-LLM, use `small-cuda-trtllm-v1.json` and its packages. See [Installed templates](https://athrael-soju.github.io/Narwhal/reference/configuration/local/#installed-templates).
 
 <p align="center">
   <a href="https://athrael-soju.github.io/Narwhal/get-started/local-quick-start/"><img src="https://img.shields.io/badge/docs-Quick%20start-0f766e" alt="Quick start documentation"></a>

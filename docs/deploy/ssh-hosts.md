@@ -113,13 +113,13 @@ To move a port, see [Engines and model](../reference/configuration/engines.md) a
 
 ### Keep the UCX ports out of the ephemeral range
 
-`plan` refuses a UCX TCP port range that shares ports with `net.ipv4.ip_local_port_range` of its host. Outgoing connections take their source ports from that range and keep them in TIME-WAIT for about one minute after an engine stops. Reserve the UCX ports as root on each engine host that keeps them inside the range:
+`plan` refuses a UCX TCP port range that shares ports with `net.ipv4.ip_local_port_range` of its host. Outgoing connections take their source ports from that range and keep them in TIME-WAIT for about one minute after an engine stops. Reserve the UCX ports as root on each engine host that keeps them inside the range. The command replaces the reserved list, so include the ports that `sysctl net.ipv4.ip_local_reserved_ports` prints:
 
 ```bash
 sudo sysctl -w net.ipv4.ip_local_reserved_ports=20000-20199
 ```
 
-The example covers engines 1 and 2 with the default ranges. The command replaces the reserved list and lasts until the next boot. Include the ports that the host already reserves, which `sysctl net.ipv4.ip_local_reserved_ports` prints. To keep the list after a reboot, write the same setting to a file in `/etc/sysctl.d/`.
+The example covers engines 1 and 2 with the default ranges. The setting lasts until the next boot. To keep it, write it to a file in `/etc/sysctl.d/`.
 
 ### Open the firewall
 
@@ -197,4 +197,4 @@ Print the fingerprint of each key and compare it with a trusted source, such as 
 ssh-keygen -lf ssh.known_hosts
 ```
 
-A host that logs in with a key needs the key in the SSH agent of the workstation when the key has a passphrase. For a host that accepts only a password, write the fleet file and the secrets file by hand and put the password in `sshPasswords`. See [SSH target](../reference/configuration/ssh.md).
+A host that logs in with a key needs the key in the SSH agent of the workstation when the key has a passphrase. `init` and a first `run --hosts` cannot log in with a password. For a host that accepts only a password, write the fleet file and the secrets file by hand and put the password in `sshPasswords`. See [SSH target](../reference/configuration/ssh.md).
