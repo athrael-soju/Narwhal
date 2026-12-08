@@ -181,7 +181,7 @@ Use the [milestone task template](.github/ISSUE_TEMPLATE/milestone-task.md). At 
 | --- | --- |
 | Description | What's changing and which packages are affected |
 | Triage | Why the task matters, the evidence supporting it, and any major risks |
-| Definition of done | Concrete results a reviewer can verify, including docs updates and `CHANGELOG.md` |
+| Definition of done | Concrete results a reviewer can verify, including docs updates and a `changelog.d/` fragment |
 | Testing | Numbered steps that verify each result, including a test that fails without the change |
 | Regression tests | Existing behavior that still needs to work, along with the command to verify it |
 | GPU fleet time | Which deployments need to be reserved, or "None" with a short explanation |

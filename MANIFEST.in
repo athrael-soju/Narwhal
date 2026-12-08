@@ -9,6 +9,7 @@ include config/engine-attestation.example.json config/engine-launch.example.json
 include config/fleet.example.json config/hosts.example.json
 include config/fleet.example.yaml config/fleet-secrets.example.yaml
 recursive-include .github *.yml *.md
+recursive-include changelog.d *.md *.jinja
 recursive-include docs *.md *.svg *.png *.gif *.css
 recursive-include docs/assets *.html *.js
 recursive-include overrides *.html *.py

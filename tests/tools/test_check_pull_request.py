@@ -34,7 +34,7 @@ Queued requests survive a failover. Refs #12.
 
 Stop the primary router under load.
 """
-FILES = ["src/narwhal/cli.py", "CHANGELOG.md"]
+FILES = ["src/narwhal/cli.py", "changelog.d/12.fixed.md"]
 RESULTS = "\n## Live test results\n\nThe fleet completed a request on 13b0bbfe.\n"
 
 
@@ -90,11 +90,59 @@ def test_fenced_code_is_excluded_from_the_length():
 
 
 @pytest.mark.parametrize("title", ["feat: add", "perf(router): add", "refactor!: add", "ci!(x): a"])
-def test_a_change_users_notice_needs_a_changelog_entry_and_an_issue(title):
+def test_a_change_users_notice_needs_a_changelog_fragment_and_an_issue(title):
     lines = found(title, BODY.replace("Refs #12.", ""), ["src/narwhal/cli.py"])
 
-    assert "CHANGELOG.md" in lines
+    assert "changelog.d/" in lines
     assert "#123" in lines
+
+
+def test_ignored_changelog_files_do_not_satisfy_the_fragment_check():
+    lines = found(
+        "fix: keep requests",
+        BODY,
+        ["src/narwhal/cli.py", "changelog.d/README.md", "changelog.d/_template.md.jinja"],
+    )
+
+    assert "changelog.d/" in lines
+
+
+@pytest.mark.parametrize("bad", ["changelog.d/12.bugfix.md", "changelog.d/sub/12.fixed.md"])
+def test_invalid_changelog_fragment_names_are_reported(bad):
+    lines = found("fix: keep requests", BODY, ["src/narwhal/cli.py", bad])
+
+    assert f"Rename {bad}" in lines
+
+
+@pytest.mark.parametrize(
+    ("title", "fragment", "expected"),
+    [
+        ("fix: drop flag", "changelog.d/12.breaking.md", 'Add "!"'),
+        ("feat: drop flag", "changelog.d/12.breaking.md", 'Add "!"'),
+        ("fix: add flag", "changelog.d/12.added.md", 'Use a "feat:"'),
+    ],
+)
+def test_fragment_types_must_match_the_pr_title_bump(title, fragment, expected):
+    body = (
+        BODY
+        if title.startswith("fix")
+        else BODY.replace("## Review context\n\nStop the primary router under load.\n", "")
+    )
+    lines = found(title, body, ["src/narwhal/cli.py", fragment])
+
+    assert expected in lines
+
+
+@pytest.mark.parametrize(
+    ("title", "fragment"),
+    [
+        ("feat!: drop flag", "changelog.d/12.breaking.md"),
+        ("fix!: drop flag", "changelog.d/12.breaking.md"),
+        ("feat: add flag", "changelog.d/12.added.md"),
+    ],
+)
+def test_matching_fragment_types_and_pr_titles_pass(title, fragment):
+    assert found(title, BODY, ["src/narwhal/cli.py", fragment]) == ""
 
 
 @pytest.mark.parametrize("title", ["docs: add", "refactor(cli): add", "test: add", "ci: add"])
