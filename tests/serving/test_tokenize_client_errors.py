@@ -1,4 +1,4 @@
-"""Tests for engine rejections of the tokenize request."""
+"""Tests for tokenize request errors."""
 
 import time
 

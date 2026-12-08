@@ -1,28 +1,30 @@
 # Development
 
-## Commands
+## Common commands
 
-| Command | Use it to |
+| Command | What it does |
 | --- | --- |
-| `make check` | Run every check before you open a pull request |
-| `make test TEST_ARGS='-k failover'` | Run selected tests |
-| `make fix` | Fix lint and formatting |
-| `make generate` | Update generated files |
-| `make chart-e2e` | Test the Helm chart on a local Kubernetes cluster |
-| `make local-e2e` | Test a local fleet on CPUs |
-| `make fleet-qualify` | Test a fleet on Secure Shell (SSH) hosts |
+| `make check` | Runs all checks before you open a pull request |
+| `make test TEST_ARGS='-k failover'` | Runs a specific subset of tests |
+| `make fix` | Fixes lint and formatting issues |
+| `make generate` | Updates generated files |
+| `make chart-e2e` | Tests the Helm chart on a local Kubernetes cluster |
+| `make local-e2e` | Runs end-to-end tests for a local CPU fleet |
+| `make fleet-qualify` | Runs qualification tests on a fleet over SSH |
 
-Stage new files with `git add` before you run `make check`.
+If you've added new files, stage them with `git add` before running `make check`.
 
-Continuous integration (CI) runs on pull requests to `main` and `integration` that are ready for review. On a draft, only the `gates` job runs. The job fails, which blocks the merge. If a pull request from a fork changes its base branch, close and reopen it to run CI. To run CI on another branch:
+CI runs automatically on pull requests targeting `main` and `integration` once they're marked ready for review. If you change the base branch of a pull request from a fork, close and reopen it to trigger CI.
+
+To trigger CI manually on another branch, run:
 
 ```bash
 gh workflow run ci.yml --ref <branch>
 ```
 
-## Dependencies
+## Updating dependencies
 
-Edit `constraints-dev.txt`, then run:
+To add or change development dependencies, edit `constraints-dev.txt` and then run:
 
 ```bash
 python tools/maintenance/hash_constraints.py
@@ -30,36 +32,37 @@ make sync
 make docs-setup
 ```
 
-## Tests
+## Writing tests
 
-- Put tests for `src/narwhal/<package>/` in `tests/<package>/`.
-- Test the public interface with real objects and files.
-- Put shared setup in `conftest.py` fixtures.
-- Use `pytest.mark.parametrize` for similar cases.
-- Use `monkeypatch` instead of `unittest.mock`.
-- Keep each test under 5 seconds. For up to 30 seconds, mark it `slow`.
+- Place tests for `src/narwhal/<package>/` in `tests/<package>/`.
+- Test through the public interface using real objects and files instead of internal implementation details.
+- Put shared setup logic into fixtures in `conftest.py`.
+- Use `pytest.mark.parametrize` when testing similar scenarios.
+- Prefer `monkeypatch` over `unittest.mock`.
+- Keep test names short and direct (for example, `test_empty_chat_completion_returns_200` rather than long sentences with extra articles or `of_the` chains).
+- Keep individual tests under 5 seconds. If a test takes longer (up to 30 seconds), mark it as `slow`.
 
 ## Live tests
 
-Live tests run on GPUs. Each `test:` label sets the minimum setup and the pass criterion. Requirements in the issue take precedence.
+Live tests run on GPUs. Each `test:` label defines the minimum setup and pass criteria, though any specific requirements in the issue take precedence.
 
 | Label | Changed paths | Minimum setup | Pass criterion |
 | --- | --- | --- | --- |
 | No label | Only Markdown files or files in `docs/` | No GPU | `make check` passes |
-| `test: CPU only` | `serving/`, `observability/` and paths outside `src/`, `deploy/` and `Dockerfile` | No GPU | `make check` passes |
+| `test: CPU only` | `serving/`, `observability/`, and paths outside `src/`, `deploy/`, and `Dockerfile` | No GPU | `make check` passes |
 | `test: local fleet on 1 GPU` | `dev/` | One GPU | A local fleet completes a request |
-| `test: role switch under load` | `scheduling/` and `runtime/` | Three engines | Engines switch roles under load with no failed requests |
-| `test: deploy and split requests` | `deploy/`, `Dockerfile` and other paths in `src/` | Two engines for each backend, on SSH hosts or Kubernetes | A new deployment passes its checks and returns correct output for split requests |
-| `test: benchmark before and after` | Any, set by a maintainer | Fleet and load from the issue | Results from the same fleet before and after the change |
+| `test: role switch under load` | `scheduling/` and `runtime/` | Three engines | Engines switch roles under load with zero failed requests |
+| `test: deploy and split requests` | `deploy/`, `Dockerfile`, and other paths in `src/` | Two engines per backend, on SSH hosts or Kubernetes | A fresh deployment passes its checks and returns valid output for split requests |
+| `test: benchmark before and after` | Any, set by a maintainer | Fleet and load from the issue | Before-and-after results from the same fleet |
 
-These changes have additional requirements:
+Additional requirements apply for these areas:
 
 - **KV transfer between hosts**: Use two engine hosts.
-- **Engine recovery**: Stop an engine under load. The engine restarts and rejoins placement.
+- **Engine recovery**: Stop an engine under load and confirm it restarts and rejoins placement.
 
 ### Engine labels
 
-Engine labels specify the backends to test. If there is no engine label, test one backend of your choice.
+Engine labels specify which backends to test. If an issue has no engine label, test any one backend you choose.
 
 | Label | Changed paths | Backends to test |
 | --- | --- | --- |
@@ -67,18 +70,18 @@ Engine labels specify the backends to test. If there is no engine label, test on
 | `SGLang` | `backends/sglang/` | SGLang |
 | `TensorRT-LLM` | `backends/trtllm/` | TensorRT-LLM |
 | `llama.cpp` | `backends/llamacpp/` | llama.cpp |
-| `all engines` | `backends/vllm/`, `backends/sglang/` and `backends/trtllm/` | vLLM, SGLang and TensorRT-LLM |
+| `all engines` | `backends/vllm/`, `backends/sglang/`, and `backends/trtllm/` | vLLM, SGLang, and TensorRT-LLM |
 
 ### Accept live test results
 
-If a pull request requires a live test, the `Check PR description` check passes only when:
+When a pull request requires a live test, the `Check PR description` check passes only when both conditions are met:
 
-- The description lists the results and the commit SHA.
-- A maintainer adds `test: GPU results accepted` after the last push.
+- The PR description lists the test results and the tested commit SHA.
+- A maintainer applies the `test: GPU results accepted` label after the latest push.
 
-After a new push, a maintainer removes the label and adds it again to accept the new commits.
+After pushing new commits, a maintainer must remove and re-add the label to approve them.
 
-To skip all live tests, a maintainer adds `test: GPU test waived`. `live-labels.yml` then leaves the labels of that pull request unchanged.
+To waive all live tests, a maintainer adds `test: GPU test waived`. When that label is present, `live-labels.yml` leaves the pull request's labels untouched.
 
 ### Automatic labels
 
@@ -88,101 +91,103 @@ To skip all live tests, a maintainer adds `test: GPU test waived`. `live-labels.
 | `issue-labels.yml` | Test and engine labels on a new issue | `Package:` or `Packages:` line |
 | `issue-labels.yml` | `triage` on an issue | Missing type label or `test:` label |
 
-If the "GPU fleet time" section of an issue does not start with "None", `issue-labels.yml` does not add `test: CPU only`. Issues with the `documentation` label do not need a `test:` label.
+If an issue's "GPU fleet time" section doesn't start with "None", `issue-labels.yml` won't add `test: CPU only`. Issues labeled `documentation` don't need a `test:` label.
 
 ## Docstrings and comments
 
-Write a one-line docstring for each module and each public class, function and method. Leave test functions without one.
+Add a one-line docstring to every module, public class, function, and method. Do not add docstrings to test functions.
 
-| Kind | Form | Example |
+| Type | Style | Example |
 | --- | --- | --- |
-| Module, class or record | Noun phrase | `"""Decode drift tracker with a health verdict for each engine."""` |
-| Function that acts | Starts with its verb | `"""Remove an engine from placement until it is readmitted."""` |
-| Function that returns a value | Names the value | `"""Engines on probation."""` |
-| Predicate | Starts with "Whether" | `"""Whether the placement price fits the budget of its phase."""` |
-| Test module | "Tests for" and the behavior | `"""Tests for decode drift windows and health verdicts."""` |
-| Fixture | Names what it provides | `"""Fake clock at t=1000 s."""` |
+| Module, class, or record | Noun phrase | `"""Decode drift tracker with a health verdict for each engine."""` |
+| Function that performs an action | Starts with a verb | `"""Eject an engine from placement."""` |
+| Function that returns a value | Describes the returned value | `"""Engines on probation."""` |
+| Boolean check (predicate) | Starts with "Whether" | `"""Whether the request fits within the TTFT budget."""` |
+| Test module | Starts with "Tests for" plus the behavior | `"""Tests for decode drift windows and health verdicts."""` |
+| Fixture | Describes what it provides | `"""Fake clock at t=1000 s."""` |
 
-Use comments for information the code cannot show, such as a limit set by another system.
+Save inline comments for context that the code itself can't express, such as a limit imposed by another system.
 
-## Command help
+## CLI help text
 
-- Start a command description with a verb.
-- Describe an option with a lowercase noun phrase, such as `number of engines, from 2 to 8`.
-- Start the help for a flag with a verb.
+- Start command descriptions with a verb.
+- Write option descriptions as lowercase noun phrases, like `number of engines, from 2 to 8`.
+- Start flag descriptions with a verb.
 
 ## Settings
 
-Add operator settings to `FleetConfig` and `config/fleet.example.json`. Read secrets from environment variables.
+Whenever you add an operator setting, add it to both `FleetConfig` and `config/fleet.example.json`. Always read secrets from environment variables rather than storing them in config files.
 
 ## Documentation preview
+
+Start the local documentation server with:
 
 ```bash
 make docs-serve
 ```
 
-Open `http://127.0.0.1:8000/Narwhal/`. To use another port, add `DOCS_PORT=8001`.
+Then open `http://127.0.0.1:8000/Narwhal/` in your browser. To use a different port, pass `DOCS_PORT=8001`.
 
-## Update images and packages
+## Updating images and packages
 
-Dependabot and a weekly job open pull requests for most updates. Make these changes by hand:
+Dependabot and a weekly scheduled job open pull requests for most updates automatically. A few items still need to be updated by hand:
 
-| Update | Files to change |
+| What you're updating | Where to make the change |
 | --- | --- |
 | Engine or HAProxy image tag | `src/narwhal/deployment/spec/release_manifest.py` and `deploy/helm/narwhal/values.yaml` |
 | Monitoring image tag | `start/services.py` and `compose.yml` in `src/narwhal/observability/stack/` |
-| `pymdown-extensions` | Both versions in `constraints-dev.txt`. Then run `python tools/maintenance/hash_constraints.py`. |
+| `pymdown-extensions` | Update both version entries in `constraints-dev.txt`, then run `python tools/maintenance/hash_constraints.py` |
 
 ## Generated files
 
-Run `make generate` after you change one of these files, and commit the result:
+If you edit any of the files below, run `make generate` and commit the updated output:
 
-| File | What it updates |
+| File | What gets regenerated |
 | --- | --- |
-| `src/narwhal/deployment/spec/fleet_resource/schema.py` | The chart's custom resource definition and templates |
-| `grafana-narwhal.json` | The chart's dashboard |
-| `tools/maintenance/reference_layouts.py` | The example fleets in `deploy/layouts` |
+| `src/narwhal/deployment/spec/fleet_resource/schema.py` | The Helm chart's CRD and templates |
+| `grafana-narwhal.json` | The Helm chart's Grafana dashboard |
+| `tools/maintenance/reference_layouts.py` | The example fleet layouts in `deploy/layouts` |
 
-## Private files
+## Local and private files
 
-Git ignores these locations:
+Git ignores the following paths so local output and sensitive files don't end up in version control:
 
-| Data | Location |
+| Contents | Path |
 | --- | --- |
-| Profiles, journals and test results | `runs/` |
+| Profiles, journals, and test results | `runs/` |
 | Deployment runs | `.narwhal/runs/` |
-| Fleet files | `narwhal-fleet.yaml`, `config/fleet.json` and `config/fleet.*.yaml` |
+| Fleet config files | `narwhal-fleet.yaml`, `config/fleet.json`, and `config/fleet.*.yaml` |
 | Secrets | `narwhal-fleet-secrets.yaml` and `config/*-secrets.*` |
-| Helm values | `config/helm/` |
+| Local Helm values | `config/helm/` |
 
 ## Milestone delivery
 
-1. Create a milestone and a tracking issue with a numbered task list.
-2. Create an issue for each [milestone task](#milestone-tasks) and add it to the list.
-3. Update `integration` from `main`.
-4. Branch each task from `integration` and open its pull request against `integration`.
+1. Create a milestone and a tracking issue containing a numbered list of tasks.
+2. Open a separate issue for each [milestone task](#milestone-tasks) and add it to the tracking list.
+3. Update the `integration` branch from `main`.
+4. Branch off `integration` for each task and open its pull request against `integration`.
 5. When a task meets its definition of done, close its issue and check it off in the tracking issue.
 6. Run the [milestone tests](#milestone-tests).
-7. Open a pull request from `integration` to `main`.
-8. Close the tracking issue and the milestone.
+7. Open a pull request from `integration` into `main`.
+8. Close both the tracking issue and the milestone.
 
-Leave hardware and model names out of public issues and pull requests.
+Keep specific hardware and model names out of public issues and pull requests.
 
 ## Milestone tasks
 
-Use the [milestone task template](.github/ISSUE_TEMPLATE/milestone-task.md). Start the issue with its task number, the tracking issue and any issue it requires. Then fill in each section:
+Use the [milestone task template](.github/ISSUE_TEMPLATE/milestone-task.md). At the top of the issue, note the task number, the tracking issue, and any prerequisite issues it depends on. Then fill in each section:
 
-| Section | What to write |
+| Section | What to include |
 | --- | --- |
-| Description | The change and the packages it affects |
-| Triage | The value of the task, the evidence for it and any main risk |
-| Definition of done | Results that a reviewer can check, including documentation and `CHANGELOG.md` |
-| Testing | Numbered steps that prove each result, including a test that fails without the change |
-| Regression tests | Existing behavior that must still work, and the command that checks it |
-| GPU fleet time | The deployments to reserve, or "None" and the reason |
-| Branch | `issue/<issue>-<name>` and its target, `integration` |
+| Description | What's changing and which packages are affected |
+| Triage | Why the task matters, the evidence supporting it, and any major risks |
+| Definition of done | Concrete results a reviewer can verify, including docs updates and `CHANGELOG.md` |
+| Testing | Numbered steps that verify each result, including a test that fails without the change |
+| Regression tests | Existing behavior that still needs to work, along with the command to verify it |
+| GPU fleet time | Which deployments need to be reserved, or "None" with a short explanation |
+| Branch | `issue/<issue>-<name>`, targeting `integration` |
 
-Report a suspected vulnerability as described in the [security policy](SECURITY.md), and leave its details out of the task.
+If you come across a suspected security vulnerability, follow the [security policy](SECURITY.md) to report it privately, and leave the details out of the task issue.
 
 ## Milestone tests
 
@@ -192,16 +197,16 @@ Test the Helm chart:
 gh workflow run chart-e2e.yml --ref integration
 ```
 
-Compare router performance with `main` on an idle host:
+Compare router performance against `main` on an idle machine:
 
 ```bash
 .venv/bin/python -m tools.measurement.router_benchmark.cli compare --base-src <main>/src --branch-src src \
   --cpus <list> --rates <rates> --min-ratio <threshold> --out runs/router-benchmark/<name>
 ```
 
-Replace `<main>` with the path to a checkout of `main`. For the other values, see `compare --help`.
+Replace `<main>` with the path to a local checkout of `main`. Run `compare --help` to see how to set the other options.
 
-Test a fleet for each engine backend:
+Run fleet qualification tests for each engine backend:
 
 ```bash
 make fleet-qualify FLEET=path/to/narwhal-fleet.yaml TRIAL=path/to/trial.json

@@ -66,7 +66,7 @@ WITNESS_PANEL = "Lease witness"
 # The tunnel reaches the monitoring stack on its default addresses, where Grafana needs no login.
 MONITORING_ADDRESSES = ("prometheusListenAddress", "grafanaBindAddress")
 COMPARED = ("ttft_s", "tpot_s")
-# Medians of repeated trials on one fleet and build differ by up to 5%, and p95 TTFT by 12%.
+# Normal variation between trials: 5% for medians, 12% for p95 TTFT.
 MAX_RATIO = 1.10
 TUNNEL_SECONDS = 60
 STOP_SECONDS = 600

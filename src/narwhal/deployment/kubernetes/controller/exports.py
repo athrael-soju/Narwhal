@@ -151,7 +151,6 @@ class Exports:
         return None
 
     def _export_failed(self, fleet: Mapping[str, Any], error: Exception) -> None:
-        """Send the error of a failed export to the client."""
         detail = passes.message(f"the export failed: {str(error) or type(error).__name__}")
         try:
             request = kubernetes_export.Request.parse(
@@ -159,7 +158,7 @@ class Exports:
             )
             self.controller.answer(fleet, {"nonce": request.nonce, "error": detail[:1024]})
         except Exception:
-            log.log.exception("export request of %s not answered", kubernetes_api.key(fleet))
+            log.log.exception("failed to record export error for %s", kubernetes_api.key(fleet))
 
     def _export(self, fleet: Mapping[str, Any]) -> bool:
         """Start or refuse the export Job of a request and return whether it wrote an answer."""

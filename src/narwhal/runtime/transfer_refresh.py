@@ -15,7 +15,7 @@ log = logging.getLogger("narwhal.transfer_refresh")
 
 
 class TransferRefresh:
-    """Running transfer refreshes, the engine held for one and the producers waiting for one."""
+    """State of KV transfer refreshes."""
 
     def __init__(self) -> None:
         self.tasks: set[asyncio.Task[None]] = set()

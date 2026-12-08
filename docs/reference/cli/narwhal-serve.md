@@ -36,7 +36,7 @@ narwhal-serve [-h] [--version] --fleet FLEET [--host HOST] [--port PORT]
 | `--host` | string | `127.0.0.1` | Bind address. |
 | `--port` | integer | `8000` | TCP port. |
 | `--log-level` | string | `info` | Logging threshold. |
-| `--journal` | string | journal.jsonl beside the profiles file | Request journal file. The router rotates it to a file with the suffix .1. |
+| `--journal` | string | journal.jsonl beside the profiles file | Request journal file; the router rotates it to a .1 file at half of serving.max_journal_bytes. |
 | `--max-concurrent` | integer | the fleet file's max_connections | Requests in flight at once. |
 | `--graceful-timeout` | integer | the fleet file's graceful_timeout_s | Whole seconds that the router waits at shutdown for in-flight requests to finish. Zero or greater. |
 | `--shutdown-drain` | float | `0.5` | Seconds that a stopping router keeps serving after its readiness fails and before it stops listening. Zero or greater. Set it longer than the health-check interval of the load balancer. |

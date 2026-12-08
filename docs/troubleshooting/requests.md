@@ -29,14 +29,14 @@ For the serving setting names in a NarwhalFleet and in a router fleet file, see 
 
 ## HTTP 429 with a projected TTFT
 
-The response is HTTP 429 with the error type `server_overloaded_error`, or HTTP 400 for a prompt that no engine in the fleet can prefill within the TTFT budget. `narwhal_refused_total` rises. In `predictive` admission mode, the router refuses a request whose cheapest placement fails the TTFT check or a decode check. The `cause` label and the message name the check:
+Predictive admission rejects requests that exceed TTFT or decode limits with HTTP 429 (`server_overloaded_error`). Prompts too long to meet the TTFT budget on any engine return HTTP 400 (`invalid_request_error`). Both increment `narwhal_refused_total`. Match the `cause` label and error message below:
 
 | `cause` | Message | Action |
 | --- | --- | --- |
 | `queue` | `cheapest placement prices TTFT at <seconds>s against the <seconds>s budget; retry as the priced queue drains` | Retry after the number of seconds in the `retry-after` header. |
-| `prompt` | `this prompt's own prefill prices TTFT at <seconds>s against the <seconds>s budget; no queue drains that, so shorten the prompt or raise the TTFT budget` | The response is HTTP 400 with the error type `invalid_request_error`. Shorten the prompt, or raise `slo.ttft_s`. |
-| `prompt` | `this prompt's own prefill prices TTFT at <seconds>s against the <seconds>s budget; retry when a faster engine or its cached prefix is available` | Run `narwhal fleet status`, and return the engines that are out of placement to service. See [Engines](engines.md). If every engine is in placement, the faster engine has the decode role. |
-| `prompt` | `this prompt's own prefill prices TTFT at <seconds>s against the <seconds>s budget; the prompt length is an estimate, so retry when the router is less busy` | Retry after one second. |
+| `prompt` | `this prompt's own prefill prices TTFT at <seconds>s against the <seconds>s budget; shorten the prompt or increase slo.ttft_s` | Shorten the prompt or increase `slo.ttft_s`. |
+| `prompt` | `this prompt's own prefill prices TTFT at <seconds>s against the <seconds>s budget; retry when another engine is available` | Run `narwhal fleet status` and return unavailable engines to service. See [Engines](engines.md). |
+| `prompt` | `this prompt's own prefill prices TTFT at <seconds>s against the <seconds>s budget; retry after the router measures the prompt` | Retry after one second. |
 | `slot_wait`, `kv_capacity` or `tpot` | `every live decode engine is at its measured decode concurrency or TPOT budget; retry as decode work drains` | Retry after one second. |
 | `aggregate_unpriced` | `every live engine is serving decode work; aggregate prefill pricing requires an engine with zero resident decode work; retry after decode work drains` | Retry after one second, and find why no prefill engine is live. |
 

@@ -2351,7 +2351,7 @@ def gateway_pool(cluster: Cluster, document: dict, model: dict, summary: Summary
 
 
 def live_routers(cluster: Cluster) -> set[str]:
-    """Router pods that are ready and not terminating."""
+    """Ready router pods."""
     pods = cluster.get("pods", "-l", f"{objects.COMPONENT_LABEL}={objects.ROUTER}")["items"]
     return {
         pod["metadata"]["name"]
@@ -2365,7 +2365,7 @@ def live_routers(cluster: Cluster) -> set[str]:
 
 
 def router_drain(cluster: Cluster, model: dict, summary: Summary) -> None:
-    """Check that one router stays ready while the nodes of both routers drain."""
+    """Check router availability while draining both router nodes."""
     both = set(objects.ROUTER_PODS)
     wait_for("both routers to be ready", lambda: live_routers(cluster) == both, 180)
     budget = f"{RELEASE}-routers"
@@ -2407,8 +2407,8 @@ def router_drain(cluster: Cluster, model: dict, summary: Summary) -> None:
     codes = [drain.returncode for drain in drains]
     if fewest != 1 or len(refused) != 1 or sorted(codes) != [0, 1]:
         raise Failure(
-            f"while both nodes drained, at least {fewest} routers were ready and kubectl exited "
-            f"{codes}: {outputs}"
+            f"while draining both nodes, ready router count dropped to {fewest} (expected 1) and "
+            f"kubectl exited {codes}: {outputs}"
         )
     wait_for("both routers to be ready again", lambda: live_routers(cluster) == both, 180)
     url = f"http://{objects.HAPROXY}.{NAMESPACE}.svc.cluster.local:{objects.HAPROXY_PORT}/v1/completions"

@@ -194,7 +194,7 @@ class EngineHeldRoles(RoleSwitcher):
         """Switch an engine to the other role and back."""
         other = Role.DECODE if role is Role.PREFILL else Role.PREFILL
         await self.switch(client, base, other, launch)
-        # A refresh that stops here leaves every path stale, so the router repeats it.
+        # Forget the old paths first so that an interrupted refresh runs again.
         self._received.pop(base.rstrip("/"), None)
         await self.switch(client, base, role, launch)
 

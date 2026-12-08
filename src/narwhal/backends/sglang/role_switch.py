@@ -17,7 +17,7 @@ from .runtime import PENDING_RELEASES
 
 SWITCH_PATH = "/pd_role_switch"
 IDLE_WAIT_S = 10.0
-# SGLang holds the KV memory of an aborted transfer for up to 30 s.
+# SGLang releases the KV memory of an aborted transfer within 30 s.
 RELEASE_WAIT_S = 45.0
 IDLE_POLL_S = 0.2
 

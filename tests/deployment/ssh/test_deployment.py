@@ -361,7 +361,7 @@ def test_roles_runs_again_on_every_host_after_an_upgrade_from_a_record_without_r
 
 
 def measured(directory, env):
-    """Runner of an SSH fleet with fake stages, one cache group and one edge per engine host."""
+    """SSH fleet runner with fake stages."""
     deployment = Deployment(directory, env)
     deployment.recorded_fabric = lambda: SimpleNamespace(  # type: ignore[assignment]
         edges=lambda: [

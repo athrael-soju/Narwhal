@@ -1,4 +1,4 @@
-"""Tests for the clients and exit statuses of the measurement tools and the chart tools."""
+"""Tests for measurement and chart tools."""
 
 from __future__ import annotations
 
@@ -148,7 +148,7 @@ def test_a_policy_that_refuses_the_model_volume_skips_only_the_cases_that_mount_
 
 def test_a_failed_model_download_leaves_no_partial_file(tmp_path, monkeypatch):
     class Response:
-        """Response that ends with a connection error."""
+        """Response with a connection error."""
 
         def __enter__(self):
             return self
@@ -157,7 +157,7 @@ def test_a_failed_model_download_leaves_no_partial_file(tmp_path, monkeypatch):
             return None
 
         def read(self, *_):
-            """Fail as a lost connection does."""
+            """Raise a connection error."""
             raise ConnectionResetError("connection lost")
 
     model = {"filename": "m.gguf", "sha256": "0", "repository": "org/m", "revision": "r"}

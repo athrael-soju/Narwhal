@@ -67,9 +67,9 @@ The prefill price is the one from [Placement](placement.md#prefill-price). The r
 budget = slo.ttft_s * (1 + serving.admission_margin)
 ```
 
-The refusal records one of three causes:
+The router records one of three refusal causes:
 
-- **`prompt`**: The prefill of this prompt alone exceeds the budget on every live prefill engine.
+- **`prompt`**: The prompt is too long for the TTFT budget on every live prefill engine.
 - **`queue`**: The prompt fits, and the work ahead of it does not.
 - **`aggregate_unpriced`**: No engine has the prefill role, and every candidate carries decode work. The profile has no prefill price for an engine in that state.
 
@@ -85,11 +85,9 @@ A `slot_wait` refusal is also a signal for the role controller. See [Role contro
 
 ### Refusal response
 
-A refusal returns HTTP 429 with the type `server_overloaded_error` and a message that states the price and the budget. A `queue` refusal sets `retry-after` to the seconds by which the placement price exceeds the budget, rounded up and at least 1. The other causes set `retry-after: 1`.
+For temporary refusals, the router returns HTTP 429 (`server_overloaded_error`) with the projected TTFT and budget in the error message. For `queue` refusals, the router sets `retry-after` to the number of seconds over budget, rounded up to at least 1. For all other 429 refusals, the router sets `retry-after: 1`.
 
-For a `prompt` refusal, the router also checks the other engines in the fleet, such as a drained, ejected or decode engine. It skips a decode engine with a pinned role. If the prompt exceeds the budget on every engine, the refusal returns HTTP 400 with the type `invalid_request_error` and no `retry-after`.
-
-The refusal stays HTTP 429 while the router has only an estimate of the prompt length, or while it does not know the prefix cache of an engine.
+If a prompt is too long to fit within the TTFT budget on any engine in the fleet, the router returns HTTP 400 (`invalid_request_error`). Shorten the prompt or raise `slo.ttft_s`.
 
 Each request's journal row records the terms of the projection in `admission_price`.
 
