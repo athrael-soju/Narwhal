@@ -371,7 +371,7 @@ async def test_a_stopping_router_does_not_claim_back_the_lease_it_released(route
 
 @pytest.mark.parametrize("step", ["_takeover_problem", "announce_epoch", "identities"])
 @pytest.mark.anyio
-async def test_a_standby_that_loses_its_lease_during_a_takeover_stays_the_standby(
+async def test_a_standby_that_loses_its_lease_during_a_takeover_exits_without_serving(
     standby, handoff, lease, clock, wall, token, monkeypatch, step
 ):
     lease = FileLease(
@@ -403,8 +403,25 @@ async def test_a_standby_that_loses_its_lease_during_a_takeover_stays_the_standb
 
     await asyncio.wait_for(shadow(standby, lease, Primary(READY, handoff), token), 5.0)
 
-    assert (standby.standby, standby.lease_lost, lease.valid()) == (True, False, False)
+    assert (standby.standby, lease.valid(), standby.exit_status) == (True, False, LEASE_LOST_EXIT)
     assert standby.failover_blocked.startswith("lease expired")
+
+
+@pytest.mark.anyio
+async def test_a_router_that_stops_during_a_takeover_keeps_its_exit_status(
+    standby, handoff, lease, token, monkeypatch
+):
+    async def stop(*_args: object, **_kwargs: object) -> str:
+        standby.stopping = True
+        lease.release()
+        return ""
+
+    monkeypatch.setattr(standby_module, "_takeover_problem", stop)
+    standby.lease = lease
+
+    await asyncio.wait_for(shadow(standby, lease, Primary(READY, handoff), token), 5.0)
+
+    assert (standby.standby, standby.exit_status) == (True, 0)
 
 
 @pytest.mark.anyio

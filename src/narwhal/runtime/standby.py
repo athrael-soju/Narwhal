@@ -116,21 +116,32 @@ async def lease_renew_loop(
 
 def lease_refused(router: NarwhalRouter, refusal: StaleLeaseEpoch) -> None:
     """Fence a router whose write a sidecar refused for a stale lease epoch, and set its exit."""
-    if router.lease_lost:
-        return
+    if not router.lease_lost:
+        _fence(router, refusal.epoch, str(refusal))
+
+
+def _fence(router: NarwhalRouter, epoch: int, why: str) -> None:
     router.standby = True
     router.lease_lost = True
-    router.failover_blocked = str(refusal)
+    router.failover_blocked = why
     router.exit_status = LEASE_LOST_EXIT
     log.error(
         "router fenced at epoch %d: %s; exiting with status %d so that its supervisor starts it "
         "again as the standby",
-        refusal.epoch,
-        refusal,
+        epoch,
+        why,
         LEASE_LOST_EXIT,
     )
     if router.on_lease_lost is not None:
         router.on_lease_lost()
+
+
+def _lapse(router: NarwhalRouter, epoch: int, why: str) -> None:
+    if router.stopping:
+        router.standby = True
+        router.failover_blocked = why
+    else:
+        _fence(router, epoch, why)
 
 
 async def _renew_until_lost(router: NarwhalRouter, lease: RouterLease, interval_s: float) -> None:
@@ -470,7 +481,7 @@ async def _take_control(
             router.failover_blocked = problem
             return
         if not lease.valid():
-            router.failover_blocked = "lease expired while applying handoff"
+            _lapse(router, lease.epoch, "lease expired while applying handoff")
             return
         router.lease_epoch = lease.epoch
         router.lease_holder = lease.holder
@@ -496,8 +507,7 @@ async def _take_control(
             router.failover_blocked = "identity validation interrupted"
             raise
         if not lease.valid():
-            router.standby = True
-            router.failover_blocked = "lease expired during identity validation"
+            _lapse(router, lease.epoch, "lease expired during identity validation")
             return
         router.failover_blocked = ""
         router.takeover_gap_s = time.monotonic() - last_good

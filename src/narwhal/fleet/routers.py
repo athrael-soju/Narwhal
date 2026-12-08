@@ -70,7 +70,7 @@ class RouterClient:
         return self.urls[self._current]
 
     async def read(self, path: str, deadline: float) -> httpx.Response:
-        """Successful response of any router, retried after a 503 until the deadline."""
+        """First successful response of a router, or an error response when none succeeds."""
         order = self._order()
         last: dict[int, httpx.Response | httpx.HTTPError] = {}
         requests = {asyncio.create_task(self._ask(index, path, deadline)): index for index in order}

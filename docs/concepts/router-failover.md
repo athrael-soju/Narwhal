@@ -49,6 +49,8 @@ A renewal fails when the store reports another holder or epoch. With a lease fil
 
 The fenced router then waits for the store to respond. When the store still reports it as the holder at the same epoch, the router claims the lease again and resumes as the primary. When the store has no lease or reports another holder or epoch, the fenced router exits with status 3, and its supervisor starts it again as the standby.
 
+During a [takeover](#takeover), a failed renewal does not fence the router. The takeover checks the lease in steps 4 and 7.
+
 ## Engine-side fence
 
 An engine accepts any request that carries the engine API key. The attestation sidecar of each engine therefore keeps a lease fence for it: the highest lease epoch that the sidecar has admitted, in the file that `narwhal-attest --fence-state` specifies. `narwhal deploy` starts every sidecar with this file. For the file, see [Lease fence file](../reference/files/router-state.md#lease-fence-file), and for the routes, see [Lease fence](../reference/http-api/sidecar.md#lease-fence).
@@ -114,7 +116,7 @@ After `--standby-takeover-after` consecutive failed probes, the standby attempts
 6. It checks the process identity of every engine when the fleet has an engine contract. See [Engine attestation](attestation.md).
 7. It confirms that its lease is still valid, then serves as the primary.
 
-The router logs `TAKEOVER:` or `COLD START:` with the claimed epoch and the seconds since the last probe that passed. When step 1 fails, the standby tries again on the next probe. When a later step fails, the standby releases the lease, stays not ready and stops probing.
+The router logs `TAKEOVER:` or `COLD START:` with the claimed epoch and the seconds since the last probe that passed. When step 1 fails, the standby tries again on the next probe. When the lease is not valid in step 4 or 7, the standby exits with status 3, and its supervisor starts it again. When another later step fails, the standby releases the lease, stays not ready and stops probing.
 
 ### Requests after a takeover
 
