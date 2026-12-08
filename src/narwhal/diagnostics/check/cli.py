@@ -1,4 +1,4 @@
-"""Command line of narwhal-check for preflight, first-token calibration and KV evidence checks."""
+"""Command line of narwhal-check for preflight, calibration, KV evidence and output checks."""
 
 from __future__ import annotations
 
@@ -20,6 +20,7 @@ from ...profiling.calibration import MIN_SAMPLES_PER_GROUP
 from ...profiling.probe.calibrate import calibrate
 from ...profiling.probe.drain import router_headers
 from .evidence import verify_directed_kv_evidence
+from .output import REQUESTS, OutputCheck
 from .preflight import run
 
 
@@ -36,7 +37,8 @@ def build_parser() -> argparse.ArgumentParser:
         "pair. With --evidence-out, write those pair results as directed KV evidence. With "
         "--verify-evidence, check saved evidence against the current fleet, profiles and engine "
         "processes. With --calibrate-first-token, measure the first-token time of every "
-        "directed pair.",
+        "directed pair. With --check-output, check the content of responses that two engines "
+        "produce together.",
     )
     add_version_argument(ap)
     results.add_format(ap)
@@ -96,8 +98,21 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument(
         "--router-url",
         help="URL of the active router. The calibration fails unless the router reports every "
-        "measured engine as drained or outside the fleet. The requests send the control token "
-        "in NARWHAL_ROUTER_TOKEN",
+        "measured engine as drained or outside the fleet. --check-output sends its prompts to this "
+        "router. The requests send the control token in NARWHAL_ROUTER_TOKEN",
+    )
+    ap.add_argument(
+        "--check-output",
+        action="store_true",
+        help=f"send {REQUESTS} prompts with random codes to one engine, then send {REQUESTS} "
+        "prompts through the router to pairs of engines. The check fails if a response does not "
+        "contain its code. Requires --router-url, --journal and a first-token calibration",
+    )
+    ap.add_argument(
+        "--journal",
+        type=Path,
+        help="request journal of the active router. --check-output reads the engines of each "
+        "request from it",
     )
     ap.add_argument(
         "--repeats",
@@ -168,18 +183,32 @@ def _main(argv: list[str]) -> int:
             ap.error("calibration is exclusive with directed KV evidence modes")
         if args.ring or args.no_kv or args.repeats != 1:
             ap.error("calibration always probes the full directed mesh with --samples")
-        if args.router_url is not None and not args.router_url.startswith(("http://", "https://")):
-            ap.error("--router-url takes an http:// or https:// URL")
+    elif args.check_output and (args.router_url is None or args.journal is None):
+        ap.error("--check-output requires --router-url and --journal")
     elif (
         args.input_tokens is not None
         or args.calibration_out is not None
         or args.calibration_base is not None
         or args.pairs_with is not None
-        or args.router_url is not None
+        or (args.router_url is not None and not args.check_output)
         or args.observation_timeout_s is not None
         or args.samples != MIN_SAMPLES_PER_GROUP
     ):
         ap.error("calibration options require --calibrate-first-token")
+    if args.router_url is not None and not args.router_url.startswith(("http://", "https://")):
+        ap.error("--router-url takes an http:// or https:// URL")
+    if args.journal is not None and not args.check_output:
+        ap.error("--journal requires --check-output")
+    if args.check_output and (
+        args.calibrate_first_token
+        or args.evidence_out is not None
+        or args.verify_evidence is not None
+        or args.metrics_url is not None
+        or args.ring
+        or args.no_kv
+        or args.repeats != 1
+    ):
+        ap.error("--check-output accepts only --fleet, --router-url, --journal and --format")
     if args.evidence_out is not None and (args.ring or args.no_kv):
         ap.error("--evidence-out requires the full KV mesh")
     if args.evidence_out is not None and args.verify_evidence is not None:
@@ -200,6 +229,9 @@ def _main(argv: list[str]) -> int:
     if results.json_mode():
         results.protect_environment(cfg.engine_api_key_env)
     try:
+        if args.check_output:
+            results.set_operation("check-output")
+            return asyncio.run(OutputCheck(cfg, args.router_url, args.journal).run())
         if args.calibrate_first_token:
             calibration_out = args.calibration_out
             input_tokens = args.input_tokens

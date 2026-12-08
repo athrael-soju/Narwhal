@@ -1,19 +1,20 @@
 ---
-description: Run the preflight gates with narwhal-check, save and verify directed KV evidence, and calibrate the first-token deadline.
+description: Run the preflight gates with narwhal-check, save and verify directed KV evidence, calibrate the first-token deadline and check the output of split requests.
 type: guide
 ---
 
 # Running preflight and calibration
 
-`narwhal-check` supports preflight checks, directed KV transfer evidence collection and first-token calibration. All three operations require a router fleet file and running engines:
+`narwhal-check` supports preflight checks, directed KV transfer evidence collection, first-token calibration and an output check. All four operations require a router fleet file and running engines:
 
 | Operation | Options besides `--fleet` | Result | Run it again when |
 | --- | --- | --- | --- |
 | [Preflight](#run-preflight) | None. Reads the profile store at `profiles.path` | One line for each check and the exit status | A router is about to start, or the fleet file, the profiles or an engine changed |
 | [Directed KV evidence](#save-directed-kv-evidence) | `--evidence-out` with a new path. Needs `engine_contract` and the attestation sidecars | The evidence file | `--verify-evidence` reports a problem: the fleet file, the profile store, the engine contract, the eligible pairs, an engine process or its attestation changed |
 | [First-token calibration](#calibrate-the-first-token-deadline) | `--calibrate-first-token`, `--input-tokens`, `--observation-timeout-s` and `--calibration-out` with a new path | The calibration file with `candidate_deadline_s` | An engine process restarts or an engine joins. `--calibration-base` measures only the groups of those engines |
+| [Output check](#check-the-output-of-split-requests) | `--check-output`, `--router-url` and `--journal` | One line for each step and the exit status | The engine image, the model or the KV transport changed |
 
-The `calibrate` and `preflight` stages of `narwhal deploy run` run the same command. Use these commands to repeat checks, recalibrate after an engine restart or validate a manually deployed fleet.
+The `calibrate`, `preflight` and `trial` stages of `narwhal deploy run` run the same command. Use these commands to repeat checks, recalibrate after an engine restart or validate a manually deployed fleet.
 
 For the complete option and gate reference, see [`narwhal-check`](../reference/cli/narwhal-check.md). For the files the command writes, see [Profile and calibration files](../reference/files/profiles.md) and [Attestation and fabric evidence](../reference/files/evidence.md).
 
@@ -131,6 +132,20 @@ narwhal-check --fleet fleet.json --calibrate-first-token \
 ```
 
 `--pairs-with IID` measures only the groups that include one engine and lists the other missing groups as unmeasured. The file is then `incomplete`, and a later run takes it as `--calibration-base` to measure the rest.
+
+## Check the output of split requests
+
+`--check-output` checks that a request with prefill on one engine and decode on another returns the right content. Each prompt contains a random code, and the response must repeat it. Run the command on the host of the active router, and set `NARWHAL_ROUTER_TOKEN` to its control token. The fleet file must set `engine.first_token_calibration_path`. The check supports vLLM, SGLang and TensorRT-LLM.
+
+```bash
+narwhal-check --fleet fleet.json --check-output \
+  --router-url http://127.0.0.1:8000 --journal journal.jsonl
+```
+
+1. The command sends 300 prompts to one prefill engine. If a response does not contain its code, the command reports an invalid run, because the model or the engine itself gives wrong answers. On SGLang, this step can take several minutes, because a prefill engine returns one token for each request.
+2. It sends 300 prompts through the router. The journal shows which engines served each request. The command counts a request only if two engines served it without a retry. It sends new prompts in place of the others, up to three times.
+
+The prompts have four lengths: one token below, at and one token above a KV block boundary, and the longest length that leaves room for the response within the calibrated length. If the router refuses a request with a 429 or 503 error, the command repeats it. The command exits with status 1 if a response does not contain its code or if fewer than 300 requests count.
 
 ## Check the result
 

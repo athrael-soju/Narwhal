@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import json
 import re
+import shlex
 import subprocess
+from pathlib import Path
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -27,6 +30,7 @@ from narwhal.deployment.ssh.trial import (
     scrapes,
     snapshot,
 )
+from narwhal.diagnostics.check.cli import build_parser
 from narwhal.runtime.control_token import ROUTER_TOKEN_ENV
 
 VALID = {
@@ -437,3 +441,27 @@ def test_reconcile_names_a_journal_rotated_out_instead_of_a_count_mismatch():
     found = trial_run.reconcile("p", client, journal, [], 1.0)
 
     assert [item["kind"] for item in found["diagnostics"]] == ["journal_rotated_out"]
+
+
+def test_the_output_check_accepts_the_options_of_the_trial():
+    command = trial_run.output_check_command("runs/my fleet.json", "http://r:8000", "runs/j.jsonl")
+
+    program, *options = shlex.split(command)
+    args = build_parser().parse_args(options)
+
+    assert program == "narwhal-check"
+    assert (args.check_output, args.fleet, args.router_url, args.journal) == (
+        True,
+        "runs/my fleet.json",
+        "http://r:8000",
+        Path("runs/j.jsonl"),
+    )
+
+
+@pytest.mark.parametrize("started", [{}, {"journal": None}])
+def test_the_trial_names_a_router_without_a_journal_path(tmp_path, started):
+    (tmp_path / "router.json").write_text(json.dumps(started))
+    context = SimpleNamespace(outputs=lambda stage, router: tmp_path)
+
+    with pytest.raises(ValueError, match=r"router-start\[node-3\] recorded no journal path"):
+        trial_run.journal_path(context, "node-3")  # type: ignore[arg-type]

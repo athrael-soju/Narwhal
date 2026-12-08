@@ -24,9 +24,9 @@ narwhal-check [-h] [--version] [--format {text,json}] [--fleet FLEET] [--ring]
               [--calibrate-first-token] [--input-tokens INPUT_TOKENS] [--samples SAMPLES]
               [--observation-timeout-s OBSERVATION_TIMEOUT_S] [--calibration-out CALIBRATION_OUT]
               [--calibration-base CALIBRATION_BASE] [--pairs-with IID] [--router-url ROUTER_URL]
-              [--repeats REPEATS] [--no-kv] [--evidence-out EVIDENCE_OUT]
-              [--verify-evidence VERIFY_EVIDENCE] [--metrics-url METRICS_URL]
-              [--print-example-config] [--print-contract-versions]
+              [--check-output] [--journal JOURNAL] [--repeats REPEATS] [--no-kv]
+              [--evidence-out EVIDENCE_OUT] [--verify-evidence VERIFY_EVIDENCE]
+              [--metrics-url METRICS_URL] [--print-example-config] [--print-contract-versions]
 ```
 
 | Option | Type | Default | Description |
@@ -42,7 +42,9 @@ narwhal-check [-h] [--version] [--format {text,json}] [--fleet FLEET] [--ring]
 | `--calibration-out` | path | | JSON path of the first-token calibration file to write. The path must not exist. |
 | `--calibration-base` | path | | Calibration file of an earlier run. The calibration reuses the complete groups of unchanged engines and measures the rest. |
 | `--pairs-with` | string | | Engine ID. The calibration measures only the groups that include this engine and lists the other groups as unmeasured. Pass the file to a later run as `--calibration-base`. |
-| `--router-url` | string | | URL of the active router. The calibration fails unless the router reports every measured engine as drained or outside the fleet. The requests send the control token in NARWHAL_ROUTER_TOKEN. |
+| `--router-url` | string | | URL of the active router. The calibration fails unless the router reports every measured engine as drained or outside the fleet. `--check-output` sends its prompts to this router. The requests send the control token in NARWHAL_ROUTER_TOKEN. |
+| `--check-output` | flag | | Send 300 prompts with random codes to one engine, then send 300 prompts through the router to pairs of engines. The check fails if a response does not contain its code. Requires `--router-url`, `--journal` and a first-token calibration. |
+| `--journal` | path | | Request journal of the active router. `--check-output` reads the engines of each request from it. |
 | `--repeats` | integer | `1` | KV transfer probes per pair. A value below 1 counts as 1. With `--calibrate-first-token`, any value other than 1 is an error. |
 | `--no-kv` | flag | | Skip the hca, produce and consume gates. |
 | `--evidence-out` | path | no evidence file | JSON path of the directed KV evidence file to write from a full-mesh preflight. The path must not exist. Requires engine_contract in the fleet config. |
