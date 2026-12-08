@@ -195,7 +195,8 @@ def parser_for() -> argparse.ArgumentParser:
         "--min-ratio",
         type=float,
         help="lowest accepted branch to base ratio. The command exits 3 when the ratio is lower "
-        "or missing (default: no check)",
+        "or missing, or when a run failed requests, ejected an engine or did not drain "
+        "(default: no check)",
     )
     described = (
         "Sweep the offered rates against several routers without a lease that share the same "

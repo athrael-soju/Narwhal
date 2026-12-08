@@ -84,8 +84,8 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument(
         "--calibration-base",
         type=Path,
-        help="calibration file of an earlier run. The calibration reuses its complete groups "
-        "and measures the missing and incomplete ones",
+        help="calibration file of an earlier run. The calibration reuses the complete groups of "
+        "unchanged engines and measures the rest",
     )
     ap.add_argument(
         "--pairs-with",
