@@ -71,7 +71,8 @@ The `Retry-After` header gives the number of seconds to wait before a retry. For
 | Body larger than `serving.max_request_bytes` | 413 | `request_too_large` | |
 | Router in-flight limit and `serving.queue_capacity` are full | 429 | `server_overloaded_error` | yes |
 | Event-loop lag or request sizing delay reached the saturation threshold | 429 | `server_overloaded_error` | yes |
-| Predictive admission refused the request | 429 | `server_overloaded_error` | yes, except for a prompt that alone misses the TTFT budget |
+| In predictive admission, no engine in the fleet can prefill the prompt within the TTFT budget | 400 | `invalid_request_error` | |
+| Any other refusal of predictive admission | 429 | `server_overloaded_error` | yes |
 | The router does not hold the lease | 503 | `standby` | yes |
 | The active router is not ready | 503 | `not_ready` | yes |
 | The router controls the fleet and no engine is available | 503 | `backend_unavailable` | yes |

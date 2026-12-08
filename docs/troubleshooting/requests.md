@@ -14,7 +14,7 @@ Start with the HTTP status and `error.type` of the response, and record its `x-r
 | 503 | `backend_unavailable`, `no_schedulable_engines` | [HTTP 503 with `No engines are available` or `Engine capacity is unavailable`](#http-503-with-no-engines-are-available-or-engine-capacity-is-unavailable) |
 | 504 | `request_expired`, `queue_expired`, `expired`, `handoff_expired`, `prefill`, `decode` | [HTTP 504](#http-504) |
 | 502 | `admission`, `prefill`, `decode` | [HTTP 502](#http-502) |
-| 400, 404 | `invalid_request_error` | [HTTP 400, 404 or 413](#http-400-404-or-413) |
+| 400, 404 | `invalid_request_error` | [A projected TTFT](#http-429-with-a-projected-ttft) if `error.message` contains `TTFT`, or [HTTP 400, 404 or 413](#http-400-404-or-413) |
 | 413 | `request_too_large` | [HTTP 400, 404 or 413](#http-400-404-or-413) |
 
 For how the router admits, queues and retries a request, see [Admission and retries](../concepts/admission.md). For every status code and error type, see [Completion routes](../reference/http-api/completions.md#errors).
@@ -29,12 +29,13 @@ For the serving setting names in a NarwhalFleet and in a router fleet file, see 
 
 ## HTTP 429 with a projected TTFT
 
-The response is HTTP 429 with the error type `server_overloaded_error`, and `narwhal_refused_total` rises. In `predictive` admission mode, the router refuses a request whose cheapest placement fails the TTFT check or a decode check. The `cause` label and the message name the check:
+The response is HTTP 429 with the error type `server_overloaded_error`, or HTTP 400 for a prompt that no engine in the fleet can prefill within the TTFT budget. `narwhal_refused_total` rises. In `predictive` admission mode, the router refuses a request whose cheapest placement fails the TTFT check or a decode check. The `cause` label and the message name the check:
 
 | `cause` | Message | Action |
 | --- | --- | --- |
 | `queue` | `cheapest placement prices TTFT at <seconds>s against the <seconds>s budget; retry as the priced queue drains` | Retry after the number of seconds in the `retry-after` header. |
-| `prompt` | `this prompt's own prefill prices TTFT at <seconds>s against the <seconds>s budget; no queue drains that, so shorten the prompt or raise the TTFT budget` | Shorten the prompt, or raise `slo.ttft_s`. A retry of the same prompt receives the same refusal. |
+| `prompt` | `this prompt's own prefill prices TTFT at <seconds>s against the <seconds>s budget; no queue drains that, so shorten the prompt or raise the TTFT budget` | The response is HTTP 400 with the error type `invalid_request_error`. Shorten the prompt, or raise `slo.ttft_s`. |
+| `prompt` | `this prompt's own prefill prices TTFT at <seconds>s against the <seconds>s budget; retry when a faster engine is available` | Run `narwhal fleet status` and find the faster engine. It is drained, ejected or in another role. |
 | `slot_wait`, `kv_capacity` or `tpot` | `every live decode engine is at its measured decode concurrency or TPOT budget; retry as decode work drains` | Retry after one second. |
 | `aggregate_unpriced` | `every live engine is serving decode work; aggregate prefill pricing requires an engine with zero resident decode work; retry after decode work drains` | Retry after one second, and find why no prefill engine is live. |
 

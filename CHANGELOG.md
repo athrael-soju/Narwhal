@@ -8,6 +8,10 @@ All notable changes to Narwhal are documented in this file. Releases after 0.52.
 
 - `serving.max_journal_bytes` limits the total size of `journal.jsonl` and the rotated `journal.jsonl.1`. The default is 256 MiB. At startup, the router trims a larger journal to its newest rows.
 
+### Changed
+
+- **Breaking:** In predictive admission, a prompt that no engine in the fleet can prefill within the TTFT budget returns a 400 error. Shorten the prompt, or raise `slo.ttft_s`.
+
 ### Fixed
 
 - The journal omits the messages of engine error responses, because an engine can repeat the request in them. The journal keeps the engine, the phase and the status.

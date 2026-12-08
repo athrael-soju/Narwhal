@@ -256,21 +256,59 @@ async def test_a_queue_wait_past_queue_timeout_answers_504_queue_expired(
     assert any(row["reason"] == "queue_timeout" for row in journal())
 
 
-async def test_a_prompt_whose_own_prefill_exceeds_the_budget_is_refused(
-    build, connect, make_config, journal
+@pytest.mark.parametrize("stream", [False, True], ids=["buffered", "streamed"])
+async def test_a_prompt_over_the_budget_on_every_engine_returns_400(
+    build, connect, make_config, journal, stream
 ):
     cfg = make_config(admission="predictive")
     store = ProfileStore(cfg.profiles_path)
-    store.put(dataclasses.replace(profile("p0"), ttft_c=5.0))
+    for iid in ("p0", "d0"):
+        store.put(dataclasses.replace(profile(iid), ttft_c=5.0))
     client = await connect(build(cfg))
 
-    response = await client.post("/v1/completions", json=PROMPT)
+    response = await client.post("/v1/completions", json={**PROMPT, "stream": stream})
 
-    assert response.status_code == 429
+    error = response.json()["error"]
+    assert (response.status_code, error["type"]) == (400, "invalid_request_error")
     assert "retry-after" not in response.headers
-    assert "shorten the prompt" in response.json()["error"]["message"]
+    assert "shorten the prompt" in error["message"]
     [row] = journal()
-    assert (row["terminal"], row["reason"]) == ("refused", "prompt")
+    assert (row["terminal"], row["reason"], row["status"]) == ("refused", "prompt", 400)
+
+
+@pytest.mark.parametrize("state", ["drained", "ejected", "decode"])
+async def test_a_prompt_that_fits_an_unavailable_engine_is_retryable(
+    build, connect, make_config, journal, state
+):
+    roles = (("fast", Role.PREFILL), ("slow", Role.PREFILL), ("d0", Role.DECODE))
+    cfg = make_config(roles, admission="predictive")
+    store = ProfileStore(cfg.profiles_path)
+    for iid in ("slow", "d0"):
+        store.put(dataclasses.replace(profile(iid), ttft_c=5.0))
+    app = build(cfg)
+    client = await connect(app)
+    scheduler = app.state.router.scheduler
+    fast = scheduler.monitor.instances["fast"]
+    if state == "drained":
+        scheduler.availability.drain("fast")
+    elif state == "ejected":
+        scheduler.eject("fast", "test")
+    else:
+        fast.role = Role.DECODE
+
+    refused = await client.post("/v1/completions", json=PROMPT)
+
+    if state == "drained":
+        scheduler.availability.finish_drain("fast")
+    elif state == "ejected":
+        scheduler.availability.ejected.pop("fast")
+    else:
+        fast.role = Role.PREFILL
+    served = await client.post("/v1/completions", json=PROMPT)
+    assert (refused.status_code, refused.headers["retry-after"]) == (429, "1")
+    assert refused.json()["error"]["type"] == "server_overloaded_error"
+    assert (journal()[0]["terminal"], journal()[0]["reason"]) == ("refused", "prompt")
+    assert served.status_code == 200
 
 
 @pytest.mark.parametrize("queue_capacity", [0, 2], ids=["no-queue", "queue"])
@@ -312,7 +350,7 @@ async def test_predictive_admission_prices_queued_prefills_with_one_curve_consta
     ("cause", "retry_after", "refused_cause", "words"),
     [
         ("queue", "2", "queue", "cheapest placement prices TTFT at 3.50s"),
-        ("prompt", None, "prompt", "shorten the prompt"),
+        ("prompt", "1", "prompt", "retry when a faster engine is available"),
         ("aggregate_unpriced", "1", "aggregate_unpriced", "zero resident decode work"),
         ("slot_wait", "1", "decode", "retry as decode work drains"),
         ("kv_capacity", "1", "decode", "measured decode concurrency"),

@@ -191,10 +191,17 @@ COMPLETIONS = Page(
                     "yes",
                 ),
                 (
-                    "Predictive admission refused the request",
+                    "In predictive admission, no engine in the fleet can prefill the prompt "
+                    "within the TTFT budget",
+                    "400",
+                    "`invalid_request_error`",
+                    "",
+                ),
+                (
+                    "Any other refusal of predictive admission",
                     "429",
                     "`server_overloaded_error`",
-                    "yes, except for a prompt that alone misses the TTFT budget",
+                    "yes",
                 ),
                 (
                     "The router does not hold the lease",

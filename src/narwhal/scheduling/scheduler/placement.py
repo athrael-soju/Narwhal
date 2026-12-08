@@ -353,6 +353,13 @@ class GlobalScheduler:
         ]
         return min(floors) if floors else None
 
+    def fleet_may_prefill_within(self, request: Request, budget_s: float) -> bool:
+        """Whether any engine in the fleet, live or not, may prefill a request alone in time."""
+        profiles = (self.profiles.get(iid) for iid in self.monitor.instances)
+        return any(
+            profile is None or prefill_seconds(profile, request) <= budget_s for profile in profiles
+        )
+
     def pool_load(self, role: Role) -> float:
         """Mean load of the live engines that do the work of a role."""
         doing = [
