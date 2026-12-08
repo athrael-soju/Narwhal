@@ -134,8 +134,9 @@ async def test_settle_cancels_a_concurrent_prefill_that_is_still_running():
         ({"max_completion_tokens": None, "max_tokens": 4}, 4),
         ({"max_completion_tokens": 0, "max_tokens": 4}, 4),
         ({"max_completion_tokens": 2, "max_tokens": 4}, 2),
+        ({"max_completion_tokens": -5}, -5),
     ],
-    ids=["null", "zero", "set"],
+    ids=["null", "zero", "set", "negative"],
 )
 def test_the_sglang_decode_leg_takes_the_limit_that_is_set(limits, max_tokens):
     leg = HandoffLegs(MooncakeConnector()).decode_body(limits, url="http://d0", endpoint="/x")

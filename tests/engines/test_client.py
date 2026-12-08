@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from typing import Any, ClassVar
 
@@ -19,6 +20,7 @@ from narwhal.engines.client import (
     leg_failure_class,
 )
 from narwhal.engines.connector import PrefillResult
+from narwhal.engines.handoff import HandoffLegs
 from narwhal.engines.trust import EngineTrust
 from narwhal.types import (
     LEG_CONNECTION,
@@ -375,6 +377,37 @@ async def test_a_concurrent_probe_marks_decode_inconclusive_after_a_failed_prefi
     assert probe == InferenceProbe(
         ProbeLeg(failed=LEG_INFERENCE_STATUS), ProbeLeg(inconclusive=True)
     )
+
+
+async def test_a_cancelled_concurrent_probe_stops_its_prefill(make_client, monkeypatch):
+    waiting, stopped = asyncio.Event(), asyncio.Event()
+    settle = HandoffLegs.settle
+
+    async def prefill(*_, **__):
+        try:
+            await asyncio.Event().wait()
+        finally:
+            stopped.set()
+
+    async def decode(*_, **__):
+        return ProbeLeg()
+
+    async def settled(legs, *, cancel):
+        asyncio.get_running_loop().call_soon(waiting.set)
+        return await settle(legs, cancel=cancel)
+
+    client = make_client(kv=MooncakeConnector())
+    monkeypatch.setattr(client, "_probe_prefill", prefill)
+    monkeypatch.setattr(client, "_probe_decode", decode)
+    monkeypatch.setattr(HandoffLegs, "settle", settled)
+    probe = asyncio.create_task(client.probe_inference(URL, prefill_url="http://p0:8000"))
+    await waiting.wait()
+
+    probe.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await probe
+
+    assert stopped.is_set()
 
 
 async def test_probe_inference_needs_a_model(make_client):

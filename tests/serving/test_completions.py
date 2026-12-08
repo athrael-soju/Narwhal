@@ -728,6 +728,15 @@ async def test_a_long_tokenize_rejection_gives_only_the_engine_message(
     assert response.json()["error"]["message"] == message
 
 
+async def test_a_body_at_the_nesting_limit_reaches_the_engine(client, engines):
+    body = b'{"prompt": "hi", "metadata": ' + b'{"a": ' * 499 + b"1" + b"}" * 500
+
+    response = await client.post("/v1/completions", content=body)
+
+    assert response.status_code == 200
+    assert "metadata" in engines.legs("d0")[0]
+
+
 async def test_an_escaped_emoji_reaches_the_engine(client, engines):
     response = await client.post("/v1/completions", content=b'{"prompt": "\\ud83d\\ude00"}')
 
@@ -750,8 +759,9 @@ async def test_an_empty_chat_completion_on_sglang_answers_200(
     assert journal()[0]["terminal"] == "completed"
 
 
+@pytest.mark.parametrize("stream", [False, True], ids=["buffered", "streamed"])
 async def test_a_request_cancelled_during_an_open_prefill_is_recorded_as_cancelled(
-    build, connect, make_config, engines, journal, monkeypatch
+    build, connect, make_config, engines, journal, monkeypatch, stream
 ):
     waiting = asyncio.Event()
     settle = HandoffLegs.settle
@@ -764,7 +774,9 @@ async def test_a_request_cancelled_during_an_open_prefill_is_recorded_as_cancell
     monkeypatch.setattr(HandoffLegs, "settle", settled)
     client = await connect(build(make_config(backend="sglang")))
     engines.queue("p0", "hang")
-    request = asyncio.create_task(client.post("/v1/chat/completions", json=CHAT))
+    request = asyncio.create_task(
+        client.post("/v1/chat/completions", json={**CHAT, "stream": stream})
+    )
     await waiting.wait()
 
     request.cancel()

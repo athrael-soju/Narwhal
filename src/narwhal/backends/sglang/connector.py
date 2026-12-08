@@ -53,7 +53,7 @@ def _lengths(body: dict[str, Any]) -> dict[str, Any]:
         return dict(body)
     leg = dict(body)
     limit = leg.pop("max_completion_tokens")
-    if type(limit) is int and limit > 0:
+    if limit:
         leg["max_tokens"] = limit
     return leg
 

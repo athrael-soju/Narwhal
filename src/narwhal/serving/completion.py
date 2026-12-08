@@ -7,6 +7,7 @@ from typing import Any
 from ..engines.stream import SseEvent
 
 _INTEGER_FIELDS = ("n", "best_of", "max_tokens", "max_completion_tokens")
+MAX_INTEGER = 2**63 - 1
 UNCOUNTED_RENDER_FIELDS = ("truncate_prompt_tokens", "documents", "reasoning_effort")
 
 
@@ -52,6 +53,8 @@ def completion_body_error(
         value = body.get(name)
         if value is not None and (isinstance(value, bool) or not isinstance(value, int)):
             return f"{name} must be an integer", name
+        if value is not None and abs(value) > MAX_INTEGER:
+            return f"{name} must fit in 64 bits", name
     prompt = body.get("prompt")
     if prompt is not None and not isinstance(prompt, str | list):
         return "prompt must be a string or an array", "prompt"

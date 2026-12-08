@@ -429,7 +429,8 @@ async def _completion_body(
             )
         return error_response(413, "request_too_large", "request body exceeds max_request_bytes")
     except (ValueError, RecursionError):
-        return _invalid_refusal(state, "the request body is not valid JSON", None)
+        message = "the request body is not valid JSON or has a value that the router cannot encode"
+        return _invalid_refusal(state, message, None)
     dialect = router.engines.dialect
     problem = completion_body_error(raw, dialect.reserved_fields)
     if problem is not None:

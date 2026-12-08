@@ -47,6 +47,8 @@ PROMPT = {"prompt": "hi", "max_tokens": 4}
         (b'{"prompt": "\\uD83D"}', None),
         (b'{"prompt": "\xed\xa0\x80"}', None),
         (b'{"prompt": ' + b"[" * 200_000, None),
+        (b'{"metadata": ' + b'{"a": ' * 500 + b"1" + b"}" * 501, None),
+        (b'{"max_tokens": 1' + b"0" * 400 + b"}", "max_tokens"),
         (b'{"prompt": "hi", "seed": ' + b"1" * 5000 + b"}", None),
     ],
     ids=[
@@ -72,6 +74,8 @@ PROMPT = {"prompt": "hi", "max_tokens": 4}
         "upper-case-surrogate",
         "encoded-surrogate",
         "deep-nesting",
+        "nesting-above-limit",
+        "long-max-tokens",
         "long-number",
     ],
 )
