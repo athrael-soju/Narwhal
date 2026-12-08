@@ -4,6 +4,8 @@ All notable changes to Narwhal are documented in this file. Releases after 0.52.
 
 ## [Unreleased]
 
+## [0.55.2] - 2026-12-08
+
 ### Added
 
 - Configurable size limit for the request journal (`serving.max_journal_bytes`, default 256 MiB).
@@ -609,7 +611,8 @@ Narwhal's initial public release routes LLM inference across prefill and decode 
 
 See the configuration reference for defaults and the measurement guide for deployment requirements.
 
-[Unreleased]: https://github.com/athrael-soju/Narwhal/compare/v0.55.1...HEAD
+[Unreleased]: https://github.com/athrael-soju/Narwhal/compare/v0.55.2...HEAD
+[0.55.2]: https://github.com/athrael-soju/Narwhal/compare/v0.55.1...v0.55.2
 [0.55.1]: https://github.com/athrael-soju/Narwhal/compare/v0.55.0...v0.55.1
 [0.55.0]: https://github.com/athrael-soju/Narwhal/compare/v0.54.0...v0.55.0
 [0.54.0]: https://github.com/athrael-soju/Narwhal/compare/v0.53.1...v0.54.0
