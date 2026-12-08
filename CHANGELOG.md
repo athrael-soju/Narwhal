@@ -67,6 +67,8 @@ All notable changes to Narwhal are documented in this file. Releases after 0.52.
 - A model fetch works when the S3 endpoint includes the default port, such as `:443`.
 - After a model fetch on Kubernetes, the next `model` stage skips the hashes of the weight files.
 - On SSH hosts, `narwhal deploy` refuses a model fetch into a directory directly below `/`.
+- On SSH hosts, `narwhal deploy plan` lists the stages of a fleet that gained or lost an engine.
+- The fleet file and the Helm values accept the quantity unit `k` and refuse `K`, as Kubernetes does.
 
 ## [0.55.1] - 2026-12-07
 

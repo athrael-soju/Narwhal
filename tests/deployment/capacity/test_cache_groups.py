@@ -3,15 +3,19 @@
 from __future__ import annotations
 
 import json
+from types import SimpleNamespace
 
 import pytest
 
 from narwhal.deployment.capacity.cache_groups import (
+    EVIDENCE,
     derive,
     geometry_digest,
     group_of,
     representatives,
 )
+from narwhal.deployment.kubernetes.target.deployment import Topology as KubernetesTopology
+from narwhal.deployment.ssh.target.deployment import Topology as SshTopology
 from tests.deployment.capacity.conftest import IMAGE, MODEL, layout, sha, transfer
 
 ROLES = ("engine-1", "engine-2", "engine-3")
@@ -158,6 +162,16 @@ def test_derive_keeps_the_evidence_of_an_earlier_derivation(discovery, tmp_path)
 
     with pytest.raises(FileExistsError):
         derive(config, layouts, {}, package, tmp_path / "out")
+
+
+@pytest.mark.parametrize("topology", [SshTopology, KubernetesTopology], ids=["ssh", "kubernetes"])
+@pytest.mark.parametrize("relation", ["group", "group_edges"])
+def test_an_engine_without_a_recorded_group_has_no_relations(tmp_path, topology, relation):
+    groups = [{"roles": ["engine-1"], "representative": "engine-1"}]
+    (tmp_path / EVIDENCE).write_text(json.dumps({"groups": groups}))
+    deployment = SimpleNamespace(recorded=lambda stage: tmp_path)
+
+    assert list(topology(deployment).related(relation, "engine-2")) == []
 
 
 def test_geometry_digest_ignores_the_plan_digest_of_the_launch_directory(tmp_path):

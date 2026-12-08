@@ -1,4 +1,4 @@
-"""Tests for the scrape configuration and the disruption budgets that the Helm chart renders."""
+"""Tests for the values, the scrape configuration and the disruption budgets of the Helm chart."""
 
 from __future__ import annotations
 
@@ -101,3 +101,16 @@ def test_the_router_budget_renders_with_the_values_of_an_earlier_release(tmp_pat
     rendered = render({**chart_check.values(), "routers": None}, tmp_path)
 
     assert ("PodDisruptionBudget", "narwhal-routers") in rendered
+
+
+@pytest.mark.slow
+def test_the_chart_accepts_the_units_of_kubernetes(tmp_path):
+    values = chart_check.values()
+    values["state"] = {**values.get("state", {}), "size": "4000000k"}
+
+    render(values, tmp_path)
+
+    values["state"]["size"] = "4000000K"
+    with pytest.raises(subprocess.CalledProcessError) as refused:
+        render(values, tmp_path)
+    assert "/state/size" in refused.value.stderr

@@ -646,10 +646,15 @@ class Topology:
     def related(self, relation: str, instance: str) -> Sequence[str]:
         """Instances related to an engine through its cache group."""
         group = cache_groups.group_of(self.deployment.recorded("cache-groups"), instance)
+        if group is None:
+            return []
         if relation == "group":
             return [group["representative"]]
         if relation == "group_edges":
-            hosts = {self.deployment.owner(role).id for role in group["roles"]}
+            # The recorded group can hold an engine that left the fleet.
+            hosts = {
+                host.id for host in self.deployment.hosts() if set(host.roles) & set(group["roles"])
+            }
             return [
                 edge.name
                 for edge in self.deployment.recorded_fabric().edges()

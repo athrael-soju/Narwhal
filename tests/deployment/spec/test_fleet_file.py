@@ -105,6 +105,18 @@ def test_check_document_names_the_field_a_fleet_gets_wrong(
     assert any(field in problem for problem in problems), problems
 
 
+@pytest.mark.parametrize("field", ["spec.routers.size", "spec.routers.requests.memory"])
+@pytest.mark.parametrize(("amount", "valid"), [("4000000k", True), ("4000000K", False)])
+def test_check_document_accepts_the_units_of_kubernetes(
+    kubernetes_fleet, edit, field, amount, valid
+):
+    problems = fleet_spec.check_document(
+        edit(kubernetes_fleet, {field: amount}), target="kubernetes"
+    )
+
+    assert any(field in problem for problem in problems) is not valid, problems
+
+
 ENGINE = "spec.engines"
 
 

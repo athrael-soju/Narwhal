@@ -12,7 +12,6 @@ from .. import objects as kubernetes_objects
 _SUFFIXES = {
     "": 1,
     "k": 10**3,
-    "K": 10**3,
     "M": 10**6,
     "G": 10**9,
     "T": 10**12,
@@ -27,7 +26,7 @@ _SUFFIXES = {
 }
 
 
-_QUANTITY = re.compile(r"([0-9]+(?:\.[0-9]+)?)([kKMGTPE]i?)?")
+_QUANTITY = re.compile(r"([0-9]+(?:\.[0-9]+)?)(k|[MGTPE]|[KMGTPE]i)?")
 
 
 def quantity(text: str) -> Decimal | None:
