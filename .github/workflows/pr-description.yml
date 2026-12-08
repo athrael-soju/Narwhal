@@ -19,13 +19,25 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
+      actions: read
       contents: read
       pull-requests: read
+    outputs:
+      head: ${{ steps.head.outcome }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: main
           persist-credentials: false
+      - name: Check that the dispatched commit is the head of the pull request
+        id: head
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ inputs.pr_number }}
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" --jq '.head.sha')" = "$GITHUB_SHA"
       - name: Check the description against the contributing guide
         env:
           GH_TOKEN: ${{ github.token }}
@@ -33,7 +45,7 @@ jobs:
         run: python3 tools/maintenance/check_pull_request.py "$PR_NUMBER"
 
   report:
-    if: always() && github.event_name == 'workflow_dispatch'
+    if: always() && github.event_name == 'workflow_dispatch' && needs.validate.outputs.head == 'success'
     needs: validate
     runs-on: ubuntu-latest
     timeout-minutes: 1

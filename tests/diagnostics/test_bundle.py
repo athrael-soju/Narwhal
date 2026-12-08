@@ -203,13 +203,13 @@ async def test_a_run_directory_with_its_record_at_the_root_contributes_its_stage
 @pytest.mark.anyio
 async def test_a_credential_file_is_excluded_by_policy(tmp_path, name):
     path = tmp_path / name
-    path.write_text("TOKEN=abc\n")
+    path.write_text("TOKEN=zebra\n")
 
     manifest = await collect(ROUTER, tmp_path / "b", artifacts=(path,), transport=router())
 
     assert rows(manifest, "artifact")[name]["status"] == "excluded"
     assert manifest["status"] == "partial"
-    assert "abc" not in "".join(p.read_text() for p in (tmp_path / "b").iterdir())
+    assert "zebra" not in "".join(p.read_text() for p in (tmp_path / "b").iterdir())
 
 
 @pytest.mark.parametrize("kind", ["missing", "directory", "symlink"])

@@ -1,14 +1,20 @@
 # Install with `pip install pre-commit && pre-commit install`.
 # Keep these hooks aligned with the corresponding CI gates.
 repos:
-  - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: v0.16.7  # keep in lockstep with the pin in pyproject.toml
-    hooks:
-      - id: ruff-check
-        args: [--fix]
-      - id: ruff-format
   - repo: local
     hooks:
+      - id: ruff-check
+        name: ruff check
+        entry: sh -c '"${VENV_PYTHON:-.venv/bin/python}" -m ruff check --fix --force-exclude "$@"' --
+        language: system
+        types_or: [python, pyi]
+        require_serial: true
+      - id: ruff-format
+        name: ruff format
+        entry: sh -c '"${VENV_PYTHON:-.venv/bin/python}" -m ruff format --force-exclude "$@"' --
+        language: system
+        types_or: [python, pyi]
+        require_serial: true
       - id: publication
         name: tracked files are suitable for publication
         entry: python3 tools/maintenance/check_publication.py

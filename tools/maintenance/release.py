@@ -37,6 +37,9 @@ HEADING = re.compile(
 )
 UNRELEASED = "## [Unreleased]"
 UNRELEASED_LINK = re.compile(rf"^\[Unreleased\]: \S+/compare/v({VERSION})\.\.\.HEAD$", re.M)
+MANIFEST_ASSETS = frozenset(
+    {"narwhal-release-manifest.json", "narwhal-release-manifest.json.sigstore.json"}
+)
 COMPARE = f"https://github.com/{REPOSITORY}/compare"
 
 
@@ -236,6 +239,12 @@ def verify_assets(assets: list[dict], files: dict[str, Path]) -> set[str]:
     return existing
 
 
+def verify_distributions(release: dict, files: dict[str, Path]) -> set[str]:
+    """Names of the distributions that a release has, each checked against its local file."""
+    assets = [asset for asset in release["assets"] if asset["name"] not in MANIFEST_ASSETS]
+    return verify_assets(assets, files)
+
+
 def pypi_status(root: Path, dist: Path) -> str:
     """State of the version on PyPI: missing, partial or matching."""
     value = validate(root)
@@ -325,12 +334,12 @@ def publish(root: Path, dist: Path) -> None:
         )
     if release["body"].strip() != body:
         raise ValueError("Existing release notes differ from the reviewed changelog")
-    existing = verify_assets(release["assets"], files)
+    existing = verify_distributions(release, files)
     missing = sorted(set(files) - existing)
     for name in missing:
         command("gh", "release", "upload", tag, str(files[name]), "--repo", REPOSITORY)
     release = api(f"releases/{release['id']}")
-    if verify_assets(release["assets"], files) != set(files):
+    if verify_distributions(release, files) != set(files):
         raise ValueError("Release assets are incomplete")
     if release["draft"]:
         raise ValueError("Release is still a draft")

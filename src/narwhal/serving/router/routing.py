@@ -101,6 +101,7 @@ class NarwhalRouter:
         self.standby = False
         self.stopping = False
         self.primary_seen = False
+        self.taking_over = False
         self.takeover_gap_s: float | None = None
         self.lease: RouterLease | None = None
         self.lease_epoch = 0

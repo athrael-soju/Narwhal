@@ -418,12 +418,23 @@ def test_model_shape_names_the_field_a_configuration_lacks():
             ("ucx_rdma", 2, "network"),
             id="fewest-gpus",
         ),
+        pytest.param({"NARWHAL_GPUS_PER_ENGINE": "8"}, ("ucx_rdma", 8, "network"), id="per-engine"),
     ],
 )
 def test_settings_price_the_transport_gpus_and_path_the_variables_name(env, expected):
     found = settings(ENV | env)
 
     assert (found.transport, found.gpus, found.path) == expected
+
+
+def test_settings_of_a_fleet_without_named_engines_use_its_fleet_wide_values():
+    env = {name: value for name, value in ENV.items() if "_NODE_" not in name}
+
+    found = settings(
+        env | {"NARWHAL_GPUS_PER_ENGINE": "8", "NARWHAL_TRANSFER_TRANSPORT": "ucx_rdma"}
+    )
+
+    assert (found.transport, found.gpus) == ("ucx_rdma", 8)
 
 
 @pytest.mark.parametrize(

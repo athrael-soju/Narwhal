@@ -452,7 +452,7 @@ async def gate_tokenize(
         try:
             n = await client.token_count(spec.url, body, cfg.tokenize_timeout_s, strict=True)
         except EngineError as exc:
-            rep.fail(f"{spec.iid} {route} exact count failed: {exc}")
+            rep.fail(f"{spec.iid} {route} exact count failed: {exc.with_reply}")
             continue
         if n:
             rep.ok(f"{spec.iid} {route} -> {n} tokens")

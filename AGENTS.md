@@ -6,6 +6,7 @@
 - Read the [documentation style guide](docs/contribute/style-guide.md) before you write documentation, comments, commit messages, issues or pull requests.
 - Search open issues and pull requests for the same work. If you find it, stop and tell the user.
 - For a feature or a milestone task, check that a maintainer approved it on the issue.
+- If the task requires a [live test](DEVELOPMENT.md#live-tests), confirm that the user has the minimum setup.
 - Combine small fixes, such as typos, into one pull request.
 
 The person who submits the pull request must review every line, run the tests and be able to explain the change.
@@ -28,4 +29,4 @@ make test TEST_ARGS='tests/<package>'
 make check
 ```
 
-Replace `<package>` with the package you changed. Back claims about GPU fleets with a live test. In the pull request, list the checks you ran and the checks that are pending.
+Replace `<package>` with the package you changed. Back claims about GPU fleets with a live test. In the pull request, list each check and its result. If a check is pending, open a draft.

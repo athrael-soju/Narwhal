@@ -225,7 +225,7 @@ FILE_KEYS: dict[str, Key] = {
     "hardware": Key("Object", "Accelerator of each engine. Optional."),
     "engines[].iid": Key("Text, unique in the fleet", "Engine ID, such as `n1`. Required."),
     "engines[].url": Key(
-        "URL, or an endpoint that the environment resolves",
+        "`http://HOST:PORT`, or an endpoint that the environment resolves",
         "Base URL of the engine's OpenAI-compatible server. Required.",
     ),
     "engines[].role": Key("`prefill` or `decode`", "Initial role of the engine."),
@@ -639,7 +639,9 @@ PAGES: tuple[Page, ...] = (
                 "skeleton:",
                 before="A fleet has these fields. Each comment starts the sections of the "
                 "targets it lists:",
-                after="A local fleet file has `local` in place of `engines`, and of the other "
+                after="On SSH hosts, `narwhal deploy` refuses a fleet file that sets a "
+                "Kubernetes-only field.\n\n"
+                "A local fleet file has `local` in place of `engines`, and of the other "
                 "sections only those in [Local target and dev "
                 "templates](local.md#other-sections).",
             ),

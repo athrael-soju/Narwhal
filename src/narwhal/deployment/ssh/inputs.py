@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ipaddress
+import posixpath
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -378,6 +379,17 @@ def inputs(env: Mapping[str, str], trial: capacity.Snapshot | None = None) -> di
                     problems.append(
                         f"{role}: {own if own in env else f'NARWHAL_{field}'} {path!r} must be "
                         "an absolute path below /, without ':', ',' or a control character"
+                    )
+                elif (
+                    field == "MODEL_DIR"
+                    and env.get(model_fetch.SOURCE_ENV)
+                    and not posixpath.dirname(posixpath.normpath(path)).strip("/")
+                ):
+                    own = f"NARWHAL_NODE_{node}_{field}"
+                    problems.append(
+                        f"{role}: {own if own in env else f'NARWHAL_{field}'} {path!r} must be at "
+                        "least two levels below /, such as /data/model, to receive a checkpoint "
+                        f"from {model_fetch.SOURCE_ENV}"
                     )
             for field, form in (
                 ("URL", "http://HOST:PORT, with no path"),

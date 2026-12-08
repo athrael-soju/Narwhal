@@ -37,7 +37,7 @@ from .processes import (
     router_env,
 )
 from .render import report_text
-from .report import REPORT_KIND, VERSION, rate_row, select_point, stop_reason
+from .report import REPORT_KIND, VERSION, exit_code, rate_row, select_point, stop_reason
 from .sampling import edge_sample, steady_sample
 
 PACKAGE = Path(__file__).resolve().parent
@@ -210,7 +210,7 @@ class Run:
         trial.private_json(out / "report.json", report)
         text = report_text(report)
         publish_text(out / "report.txt", text)
-        return 1 if stopped_by == "client_failed" else 0
+        return exit_code(stopped_by)
 
     async def start_engines(self) -> None:
         """Start the simulated engines and read their ready lines."""

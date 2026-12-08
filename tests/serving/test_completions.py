@@ -10,11 +10,13 @@ from types import SimpleNamespace
 import pytest
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from narwhal.engines.handoff import HandoffLegs
 from narwhal.serving import response as response_module
+from narwhal.serving.lifecycle import RequestLifecycle
 from narwhal.serving.policy import ServingPolicy
 from narwhal.types import Phase, Request, Role
 
-from .conftest import DESCRIPTOR, MODEL, chunk, sse
+from .conftest import DESCRIPTOR, MODEL, chunk, hold, sse
 
 pytestmark = pytest.mark.anyio
 
@@ -136,15 +138,21 @@ async def test_a_stream_holds_metadata_frames_until_the_first_token(client, engi
 @pytest.mark.parametrize(
     ("host", "reply", "status", "phase", "detail"),
     [
-        ("p0", (500, "boom"), 502, "prefill", "boom"),
-        ("p0", (504, "slow"), 504, "prefill", "slow"),
+        ("p0", (500, "boom"), 502, "prefill", "http://p0:8000 failed (500)"),
+        ("p0", (504, "slow"), 504, "prefill", "http://p0:8000 failed (504)"),
         ("p0", (200, {"choices": []}), 502, "prefill", "no handoff"),
         ("p0", None, 502, "prefill", "peer closed"),
-        ("d0", (500, "boom"), 502, "decode", "boom"),
+        ("d0", (500, "boom"), 502, "decode", "http://d0:8000 failed (500)"),
         ("d0", (200, sse()), 502, "decode", "[DONE] before any token"),
         ("d0", (200, sse(chunk("a", 1), done=False)), 502, "decode", "before the [DONE]"),
-        ("d0", (200, sse({"error": {"message": "oom", "code": 503}})), 502, "decode", "oom"),
-        ("d0", (408, "late"), 504, "decode", "late"),
+        (
+            "d0",
+            (200, sse({"error": {"message": "oom", "code": 503}})),
+            502,
+            "decode",
+            "d0:8000 failed (503)",
+        ),
+        ("d0", (408, "late"), 504, "decode", "http://d0:8000 failed (408)"),
     ],
     ids=[
         "prefill-error",
@@ -222,16 +230,16 @@ async def test_a_retry_with_no_engine_left_answers_backend_unavailable(
 
 
 @pytest.mark.parametrize(
-    ("serving", "reply", "why"),
+    ("serving", "reply", "status", "why"),
     [
-        ({"retry_budget": 0}, (503, "busy"), "shared_budget"),
-        ({}, (400, "bad prompt"), "non_transient"),
-        ({"max_attempts": 1}, (503, "busy"), "attempt_limit"),
+        ({"retry_budget": 0}, (503, "busy"), 502, "shared_budget"),
+        ({}, (400, "bad prompt"), 400, "non_transient"),
+        ({"max_attempts": 1}, (503, "busy"), 502, "attempt_limit"),
     ],
     ids=["no-credit", "client-error", "one-attempt"],
 )
 async def test_a_failure_that_may_not_retry_records_why(
-    build, connect, engines, journal, make_config, serving, reply, why
+    build, connect, engines, journal, make_config, serving, reply, status, why
 ):
     cfg = make_config(
         engines=[("p0", Role.PREFILL), ("p1", Role.PREFILL), ("d0", Role.DECODE)],
@@ -242,10 +250,92 @@ async def test_a_failure_that_may_not_retry_records_why(
 
     response = await client.post("/v1/completions", json=PROMPT)
 
-    assert response.status_code == 502
+    assert response.status_code == status
     [failure] = journal()[0]["attempt_failures"]
     assert failure["retry_reason"] == why
     assert not engines.legs("p1")
+
+
+@pytest.mark.parametrize(
+    ("host", "reply", "status", "error_type", "reason"),
+    [
+        ("p0", (400, {"error": {"message": "prompt is too long for http://p0:8000"}}), 400,
+         "invalid_request_error", "prompt is too long for"),
+        ("d0", (400, {"message": "temperature must be at least 0"}), 400,
+         "invalid_request_error", "temperature must be at least 0"),
+        ("p0", (413, "payload too large"), 413, "request_too_large", "payload too large"),
+        ("p0", (422, {"detail": [{"msg": "top_p must be at most 1"}]}), 422,
+         "invalid_request_error", "top_p must be at most 1"),
+    ],
+    ids=["prefill-400", "decode-400", "prefill-413", "prefill-422"],
+)  # fmt: skip
+async def test_an_engine_rejection_of_the_client_request_reaches_the_client(
+    build, connect, engines, journal, router_two_prefills, host, reply, status, error_type, reason
+):
+    client = await connect(build(router_two_prefills))
+    engines.queue(host, reply)
+
+    response = await client.post("/v1/completions", json=PROMPT)
+
+    assert response.status_code == status
+    error = response.json()["error"]
+    assert error["type"] == error_type
+    assert reason in error["message"]
+    assert "p0" not in response.text
+    assert "8000" not in response.text
+    [row] = journal()
+    assert (row["status"], row["attempts"]) == (status, 1)
+    assert [failure["retry_reason"] for failure in row["attempt_failures"]] == ["non_transient"]
+
+
+@pytest.mark.parametrize("stream", [False, True], ids=["buffered", "streamed"])
+@pytest.mark.parametrize("status", [400, 413, 422])
+@pytest.mark.parametrize("host", ["p0", "d0"], ids=["prefill", "decode"])
+async def test_a_rejection_before_output_has_the_same_status_on_both_legs(
+    build, connect, engines, make_config, host, status, stream
+):
+    client = await connect(build(make_config(serving=_serving())))
+    engines.queue(host, (status, {"error": {"message": "bad value"}}))
+
+    response = await client.post("/v1/completions", json={**PROMPT, "stream": stream})
+
+    assert response.status_code == status
+    assert response.json()["error"]["message"] == "bad value"
+
+
+async def test_an_engine_that_rejects_a_client_request_keeps_serving(
+    build, connect, engines, journal, make_config
+):
+    client = await connect(build(make_config(serving=_serving())))
+    engines.queue("p0", (400, "bad prompt"))
+
+    rejected = await client.post("/v1/completions", json=PROMPT)
+    served = await client.post("/v1/completions", json=PROMPT)
+
+    assert (rejected.status_code, served.status_code) == (400, 200)
+    assert journal()[1]["prefill_iid"] == "p0"
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        (401, "unauthorized"),
+        (403, "forbidden"),
+        (400, {"error": {"message": "unknown field kv_transfer_params"}}),
+        (400, {"error": {"message": "return_token_ids is not supported"}}),
+    ],
+    ids=["401", "403", "reserved-field", "token-id-field"],
+)
+async def test_an_engine_rejection_the_router_caused_answers_502(
+    build, connect, make_config, engines, reply
+):
+    client = await connect(build(make_config(serving=_serving(max_attempts=1))))
+    engines.queue("p0", reply)
+
+    response = await client.post("/v1/completions", json=PROMPT)
+
+    assert response.status_code == 502
+    assert response.json()["error"]["message"] == "Upstream request failed"
 
 
 async def test_a_decode_fault_retries_without_the_failed_engines(
@@ -385,6 +475,68 @@ async def test_decode_output_without_token_ids_fails_the_attempt(
     assert response.status_code == 502
 
 
+@pytest.mark.parametrize("tokenize", [False, True], ids=["estimate", "tokenize"])
+@pytest.mark.parametrize("stream", [False, True], ids=["buffered", "streamed"])
+@pytest.mark.parametrize(
+    "prompt",
+    [["a", "b"], [[1, 2], [3]], ["a", [1]], [["a", "b"]], [[[1], [2]]], [], [[]]],
+    ids=[
+        "strings",
+        "token-arrays",
+        "mixed",
+        "nested-strings",
+        "nested-token-arrays",
+        "empty",
+        "nested-empty",
+    ],
+)
+async def test_an_array_without_exactly_one_prompt_answers_400_without_an_engine_request(
+    build, connect, make_config, engines, prompt, stream, tokenize
+):
+    client = await connect(build(make_config(tokenize=tokenize)))
+    body = {"prompt": prompt, "stream": stream, "max_tokens": 4}
+
+    response = await client.post("/v1/completions", json=body)
+
+    assert (response.status_code, response.json()["error"]["param"]) == (400, "prompt")
+    assert engines.requests == []
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [{"prompt": "a", "prompt_embeds": "b"}, {"prompt_embeds": ["a", "b"]}],
+    ids=["with-prompt", "several"],
+)
+async def test_several_prompts_in_prompt_embeds_answer_400(client, engines, fields):
+    response = await client.post("/v1/completions", json=fields)
+
+    assert (response.status_code, response.json()["error"]["param"]) == (400, "prompt_embeds")
+    assert engines.requests == []
+
+
+async def test_prompt_embeds_with_an_empty_prompt_reach_the_engine(client, engines):
+    response = await client.post("/v1/completions", json={"prompt": "", "prompt_embeds": ["a"]})
+
+    assert response.status_code == 200
+    assert engines.legs("d0")[0]["prompt_embeds"] == ["a"]
+
+
+@pytest.mark.parametrize(
+    ("prompt", "sent"),
+    [("hi", "hi"), (["hi"], "hi"), ([1, 2], [1, 2]), ([[1, 2]], [1, 2]), ([7], [7])],
+    ids=["string", "one-string", "token-ids", "one-token-array", "one-token-id"],
+)
+async def test_one_prompt_reaches_the_engines(build, connect, make_config, engines, prompt, sent):
+    client = await connect(build(make_config(tokenize=True)))
+    for host in ("p0", "d0"):
+        engines.queue(f"{host}/tokenize", (200, {"count": 1}))
+
+    response = await client.post("/v1/completions", json={"prompt": prompt})
+
+    assert response.status_code == 200
+    assert all(body["prompt"] == sent for _, _, body in engines.requests)
+
+
 async def test_token_counts_come_from_the_engine_when_tokenize_is_on(
     build, connect, make_config, engines, journal
 ):
@@ -412,12 +564,12 @@ async def test_a_transient_count_failure_moves_the_count_to_another_engine(
 
 
 @pytest.mark.parametrize(
-    ("reply", "status"),
-    [((400, "too long"), 502), ((200, {"tokens": []}), 502)],
+    ("reply", "status", "kind"),
+    [((400, "too long"), 400, "invalid_request_error"), ((200, {"tokens": []}), 502, "admission")],
     ids=["rejected", "no-count"],
 )
 async def test_a_failed_count_ends_the_request_in_admission(
-    build, connect, make_config, engines, reply, status
+    build, connect, make_config, engines, reply, status, kind
 ):
     client = await connect(build(make_config(tokenize=True)))
     engines.queue("p0", reply)
@@ -426,7 +578,7 @@ async def test_a_failed_count_ends_the_request_in_admission(
     response = await client.post("/v1/completions", json=PROMPT)
 
     assert response.status_code == status
-    assert response.json()["error"]["type"] == "admission"
+    assert response.json()["error"]["type"] == kind
 
 
 async def test_a_token_id_prompt_is_sized_locally(build, connect, make_config, engines, journal):
@@ -530,3 +682,267 @@ async def test_a_stream_past_its_deadline_after_output_ends_with_an_expired_even
     assert (last["error"]["type"], last["error"]["code"]) == ("decode", "expired")
     [row] = journal()
     assert "original request deadline expired" in row["error"]
+
+
+@pytest.mark.parametrize(
+    "address",
+    [
+        "fd00::7",
+        "[::ffff:10.1.2.3]:80",
+        "::ffff:10.1.2.3",
+        "2001:db8:0:0:0:0:0:1",
+        "decode-1.vllm.ns.svc.cluster.local:8000",
+        "localhost:8001",
+        "p0:8000",
+        "d0:8000",
+        "d0",
+        "10.1.2.3:8000",
+    ],
+    ids=[
+        "bare-ipv6",
+        "bracketed-ipv4-mapped",
+        "bare-ipv4-mapped",
+        "full-ipv6",
+        "dns-name-with-port",
+        "localhost-with-port",
+        "engine-host-with-port",
+        "peer-host-with-port",
+        "peer-host",
+        "ipv4-with-port",
+    ],
+)
+async def test_an_engine_address_in_a_rejection_is_scrubbed(
+    build, connect, engines, router_two_prefills, address
+):
+    client = await connect(build(router_two_prefills))
+    engines.queue("p0", (400, {"error": {"message": f"cannot fetch from {address} today"}}))
+
+    response = await client.post("/v1/completions", json=PROMPT)
+
+    assert response.status_code == 400
+    assert response.json()["error"]["message"] == "cannot fetch from <engine> today"
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "requires version 1.2.3 or later",
+        "ratio 3:1 is unsupported",
+        "starts at 12:30:45",
+        "std::vector overflow",
+        "stop words must be distinct",
+    ],
+    ids=["version-number", "ratio", "clock-time", "scope-operator", "plain-words"],
+)
+async def test_text_that_is_no_address_survives_the_scrub(
+    build, connect, engines, router_two_prefills, message
+):
+    client = await connect(build(router_two_prefills))
+    engines.queue("p0", (400, {"error": {"message": message}}))
+
+    response = await client.post("/v1/completions", json=PROMPT)
+
+    assert response.status_code == 400
+    assert response.json()["error"]["message"] == message
+
+
+@pytest.mark.parametrize(
+    ("engine_status", "reply", "status"),
+    [
+        (
+            422,
+            {"detail": [{"loc": ["body", "temperature"], "msg": "Input should be a number",
+                         "input": "explain kv_transfer_params"}]},
+            422,
+        ),
+        (
+            400,
+            {"error": {"message": "temperature: input_value='explain kv_transfer_params' "
+                                  "is not a number", "param": "temperature"}},
+            400,
+        ),
+        (
+            422,
+            {"detail": [{"loc": ["body", "kv_transfer_params"], "msg": "Extra inputs are not "
+                         "permitted", "input": {}}]},
+            502,
+        ),
+        (400, {"error": {"message": "bad value", "param": "kv_transfer_params"}}, 502),
+    ],
+    ids=["echoed-input", "echoed-input-value", "router-field-loc", "router-field-param"],
+)  # fmt: skip
+async def test_a_router_field_is_detected_from_the_error_location(
+    build, connect, engines, make_config, engine_status, reply, status
+):
+    client = await connect(build(make_config(serving=_serving(max_attempts=1))))
+    engines.queue("p0", (engine_status, reply))
+
+    response = await client.post("/v1/completions", json=PROMPT)
+
+    assert response.status_code == status
+
+
+async def test_a_long_tokenize_rejection_gives_only_the_engine_message(
+    build, connect, make_config, engines
+):
+    client = await connect(build(make_config(tokenize=True)))
+    message = "tools is not a list. " + "x" * 300
+    engines.queue("p0", (400, {"error": {"message": message}}))
+    engines.queue("d0", (400, {"error": {"message": message}}))
+
+    response = await client.post("/v1/completions", json=PROMPT)
+
+    assert response.status_code == 400
+    assert response.json()["error"]["message"] == message
+
+
+ABORT_REASON = {"type": "abort", "message": "zebra"}
+ABORT = {"choices": [{"index": 0, "text": "", "finish_reason": ABORT_REASON}]}
+ENGINE_ERRORS = {
+    "text-400": (400, "zebra"),
+    "json-400": (400, {"error": {"message": "zebra"}}),
+    "text-500": (500, "zebra"),
+    "json-500": (500, {"error": {"message": "zebra"}}),
+}
+STREAM_ERRORS = {
+    "error-event": (200, sse({"error": {"message": "zebra"}})),
+    "error-after-output": (200, sse(chunk("a", 1), {"error": {"message": "zebra"}})),
+    "abort": (200, sse(ABORT)),
+}
+
+
+@pytest.mark.parametrize("stream", [False, True], ids=["buffered", "streamed"])
+@pytest.mark.parametrize(
+    ("host", "phase", "reply"),
+    [
+        *(pytest.param("p0", "prefill", r, id=f"prefill-{i}") for i, r in ENGINE_ERRORS.items()),
+        *(
+            pytest.param("d0", "decode", r, id=f"decode-{i}")
+            for i, r in (ENGINE_ERRORS | STREAM_ERRORS).items()
+        ),
+    ],
+)
+async def test_the_journal_and_the_log_omit_the_message_of_an_engine(
+    build, connect, make_config, engines, journal, caplog, tmp_path, host, phase, reply, stream
+):
+    caplog.set_level("DEBUG")
+    client = await connect(build(make_config(serving=_serving(max_attempts=1))))
+    engines.queue(host, reply)
+
+    await client.post("/v1/completions", json={"prompt": "zebra", "stream": stream})
+
+    [failure] = journal()[0]["attempt_failures"]
+    assert "zebra" not in (tmp_path / "journal.jsonl").read_text() + caplog.text
+    assert (failure["phase"], failure[f"{phase}_iid"]) == (phase, host)
+    assert failure["reason"]
+    assert failure["status"] in ((reply[0],) if reply[0] != 200 else (500, 502))
+
+
+@pytest.mark.parametrize("reply", ENGINE_ERRORS.values(), ids=ENGINE_ERRORS)
+async def test_the_journal_omits_the_message_of_a_tokenize_error(
+    build, connect, make_config, engines, journal, caplog, reply
+):
+    caplog.set_level("DEBUG")
+    client = await connect(build(make_config([("p0", Role.PREFILL)], tokenize=True)))
+    engines.queue("p0/tokenize", reply)
+
+    await client.post("/v1/completions", json={"prompt": "zebra"})
+
+    [row] = journal()
+    assert "zebra" not in json.dumps(row) + caplog.text
+    assert f"tokenize leg against http://p0:8000 failed ({reply[0]})" in row["error"]
+
+
+async def test_the_journal_omits_the_message_of_an_engine_after_a_retry(
+    build, connect, engines, journal, router_two_prefills
+):
+    client = await connect(build(router_two_prefills))
+    engines.queue("p0", (500, "zebra"))
+
+    response = await client.post("/v1/completions", json={"prompt": "zebra"})
+
+    [row] = journal()
+    assert (response.status_code, row["attempts"]) == (200, 2)
+    assert "zebra" not in json.dumps(row)
+    assert [f["status"] for f in row["attempt_failures"]] == [500]
+
+
+async def test_a_body_at_the_nesting_limit_reaches_the_engine(client, engines):
+    body = b'{"prompt": "hi", "metadata": ' + b'{"a": ' * 499 + b"1" + b"}" * 500
+
+    response = await client.post("/v1/completions", content=body)
+
+    assert response.status_code == 200
+    assert "metadata" in engines.legs("d0")[0]
+
+
+async def test_an_escaped_emoji_reaches_the_engine(client, engines):
+    response = await client.post("/v1/completions", content=b'{"prompt": "\\ud83d\\ude00"}')
+
+    assert response.status_code == 200
+    assert engines.legs("d0")[0]["prompt"] == "\U0001f600"
+
+
+@pytest.mark.parametrize("stream", [False, True], ids=["buffered", "streamed"])
+async def test_an_empty_chat_completion_on_sglang_answers_200(
+    build, connect, make_config, engines, journal, stream
+):
+    client = await connect(build(make_config(backend="sglang")))
+    role = {"choices": [{"index": 0, "delta": {"role": "assistant", "content": ""}}]}
+    finish = {"choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]}
+    engines.queue("d0", (200, sse(role, finish)))
+
+    response = await client.post("/v1/chat/completions", json={**CHAT, "stream": stream})
+
+    assert response.status_code == 200
+    assert journal()[0]["terminal"] == "completed"
+
+
+@pytest.mark.parametrize("stream", [False, True], ids=["buffered", "streamed"])
+async def test_a_request_cancelled_during_an_open_prefill_is_recorded_as_cancelled(
+    build, connect, make_config, engines, journal, monkeypatch, stream
+):
+    waiting = asyncio.Event()
+    settle = HandoffLegs.settle
+
+    async def settled(legs, *, cancel):
+        if not cancel:
+            asyncio.get_running_loop().call_soon(waiting.set)
+        return await settle(legs, cancel=cancel)
+
+    monkeypatch.setattr(HandoffLegs, "settle", settled)
+    client = await connect(build(make_config(backend="sglang")))
+    engines.queue("p0", "hang")
+    request = asyncio.create_task(
+        client.post("/v1/chat/completions", json={**CHAT, "stream": stream})
+    )
+    await waiting.wait()
+
+    request.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await request
+
+    assert journal()[0]["terminal"] == "cancelled"
+
+
+@pytest.mark.parametrize("stream", [False, True], ids=["buffered", "streamed"])
+async def test_a_request_held_before_its_retry_answers_503(
+    build, connect, make_config, engines, journal, monkeypatch, stream
+):
+    app = build(make_config(serving=_serving(max_attempts=2)))
+    client = await connect(app)
+    retry = RequestLifecycle.retry
+
+    async def held(state, exc):
+        allowed = await retry(state, exc)
+        hold(app.state.router, "wave")
+        return allowed
+
+    monkeypatch.setattr(RequestLifecycle, "retry", held)
+    engines.queue("d0", (500, "boom"))
+
+    response = await client.post("/v1/completions", json={**PROMPT, "stream": stream})
+
+    assert response.status_code == 503
+    assert response.json()["error"]["code"] == "not_ready"
+    assert journal()[0]["terminal"] == "rejected"

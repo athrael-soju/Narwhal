@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import base64
 import copy
+import os
 import re
 import shlex
+import subprocess
 from collections.abc import Callable
 from pathlib import Path
 
@@ -148,6 +151,28 @@ def sign(jobs: dict) -> list[dict]:
     return jobs["sign"]["steps"]
 
 
+@pytest.fixture
+def run_step(tmp_path) -> Callable[..., subprocess.CompletedProcess[str]]:
+    """Function that runs the script of a step in a temporary directory with a fake `gh`."""
+
+    def run(step: dict, gh: str, **env: str) -> subprocess.CompletedProcess[str]:
+        commands = tmp_path / "bin"
+        commands.mkdir(exist_ok=True)
+        (commands / "gh").write_text(f"#!/bin/bash\n{gh}\n")
+        (commands / "gh").chmod(0o755)
+        paths = {"PATH": f"{commands}:{os.environ['PATH']}", "RUNNER_TEMP": str(tmp_path)}
+        return subprocess.run(
+            ["bash", "-c", step["run"]],
+            cwd=tmp_path,
+            env=paths | {"GITHUB_REPOSITORY": "example/repo"} | env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+    return run
+
+
 def named(steps: list[dict], name: str) -> dict:
     """The one step with a name."""
     [found] = [step for step in steps if step.get("name") == name]
@@ -289,6 +314,75 @@ def test_the_release_pr_job_adds_missing_release_notes_after_release_please(jobs
     )
     assert "contents/CHANGELOG.md" in script
     assert "git push" not in script
+
+
+def test_the_release_notes_step_sends_a_changelog_of_200_kb(jobs, tmp_path, run_step):
+    step = named(jobs["release-pr"]["steps"], "Add the release notes to the release PR")
+    upload = {"run": "set -euo pipefail\n" + step["run"][step["run"].index("blob=") :]}
+    (tmp_path / "CHANGELOG.md").write_text("x" * 200_000)
+    gh = """
+for argument; do
+  case "$argument" in content=@*) cp "${argument#content=@}" sent ;; esac
+done
+"""
+
+    result = run_step(upload, gh, branch="release", version="1.0.0")
+
+    assert result.returncode == 0, result.stderr
+    assert base64.b64decode((tmp_path / "sent").read_text()) == b"x" * 200_000
+
+
+HELD_RELEASE = """
+case "$1 $2" in
+  "release view") echo a.whl ;;
+  "release download") echo published > dist/a.whl ;;
+  "attestation verify")
+    [[ "$*" == *"--source-ref refs/heads/main"*/.github/workflows/release.yml ]] || exit 2
+    exit "$VERIFIED" ;;
+esac
+"""
+
+
+@pytest.mark.parametrize(
+    ("gh", "verified", "code", "wheel"),
+    [
+        (HELD_RELEASE, "0", 0, "published\n"),
+        (HELD_RELEASE, "1", 1, "published\n"),
+        ("echo 'release not found' >&2; exit 1", "0", 0, "built\n"),
+        ("echo 'HTTP 502' >&2; exit 1", "0", 1, "built\n"),
+    ],
+    ids=["held", "unverified", "first-run", "api-error"],
+)
+def test_a_retry_uses_the_distributions_of_the_release(
+    jobs, tmp_path, run_step, gh, verified, code, wheel
+):
+    step = named(
+        jobs["build"]["steps"], "Use the distributions that the GitHub release already has"
+    )
+    (tmp_path / "dist").mkdir()
+    for name in ("a.whl", "a.tar.gz"):
+        (tmp_path / "dist" / name).write_text("built\n")
+
+    result = run_step(step, gh, VERSION="1.0.0", VERIFIED=verified)
+
+    assert result.returncode == code
+    assert (tmp_path / "dist/a.whl").read_text() == wheel
+    assert (tmp_path / "dist/a.tar.gz").read_text() == "built\n"
+
+
+def test_a_retry_refreshes_the_release_pr(jobs):
+    assert "release_sha" not in jobs["release-pr"]["if"]
+
+
+def test_a_push_to_main_keeps_the_queued_run_of_a_release(release, jobs):
+    assert release["concurrency"] == {
+        "group": "narwhal-release-${{ inputs.release_sha || github.sha }}",
+        "cancel-in-progress": False,
+    }
+    assert jobs["release-pr"]["concurrency"] == {
+        "group": "narwhal-release-pr",
+        "cancel-in-progress": False,
+    }
 
 
 def test_no_release_checkout_keeps_the_token(jobs):
@@ -602,7 +696,7 @@ def test_dependabot_updates_actions_and_python_pins_with_allowed_titles():
     assert updates["pip"]["ignore"] == [{"dependency-name": "pymdown-extensions"}]
 
 
-def test_ci_runs_every_job_on_each_pull_request_to_main_that_is_ready_for_review():
+def test_ci_runs_every_job_on_each_pull_request_that_is_ready_for_review():
     workflow = load("ci.yml")
     jobs = dict(workflow["jobs"])
     ready = "github.event_name != 'pull_request' || !github.event.pull_request.draft"
@@ -610,11 +704,11 @@ def test_ci_runs_every_job_on_each_pull_request_to_main_that_is_ready_for_review
     gates = jobs.pop("gates")
 
     assert triggers(workflow)["pull_request"] == {
-        "branches": ["main"],
+        "branches": ["main", "integration"],
         "types": ["opened", "synchronize", "reopened", "ready_for_review"],
     }
     assert {job["if"] for job in jobs.values()} == {ready}
-    assert gates["if"] == f"always() && ({ready})"
+    assert gates["if"] == "always()"
     assert set(needs(gates)) == set(jobs)
     assert needs(report) == ["gates"]
 
@@ -626,7 +720,7 @@ def test_ci_runs_every_job_on_each_pull_request_to_main_that_is_ready_for_review
 def test_a_dispatched_check_reports_its_status_on_the_commit(name, context):
     report = load(name)["jobs"]["report"]
 
-    assert report["if"] == "always() && github.event_name == 'workflow_dispatch'"
+    assert report["if"].startswith("always() && github.event_name == 'workflow_dispatch'")
     assert report["permissions"] == {"statuses": "write"}
     assert "statuses/$GITHUB_SHA" in script(report)
     assert context in script(report)
@@ -635,14 +729,118 @@ def test_a_dispatched_check_reports_its_status_on_the_commit(name, context):
 def test_the_description_check_runs_only_the_code_of_main():
     workflow = load("pr-description.yml")
     validate = workflow["jobs"]["validate"]
-    checkout, check = validate["steps"]
+    checkout, head, check = validate["steps"]
 
     assert set(triggers(workflow)) == {"pull_request", "workflow_dispatch"}
     assert workflow["permissions"] == {}
     assert validate["name"] == "Check PR description"
-    assert validate["permissions"] == {"contents": "read", "pull-requests": "read"}
+    assert validate["permissions"] == {
+        "actions": "read",
+        "contents": "read",
+        "pull-requests": "read",
+    }
     assert checkout["with"] == {"ref": "main", "persist-credentials": False}
     assert check["run"] == 'python3 tools/maintenance/check_pull_request.py "$PR_NUMBER"'
+    assert head["if"] == "github.event_name == 'workflow_dispatch'"
+    assert validate["outputs"] == {"head": "${{ steps.head.outcome }}"}
+    assert workflow["jobs"]["report"]["if"].endswith("needs.validate.outputs.head == 'success'")
+
+
+def test_the_title_check_reports_only_on_the_head_of_the_pull_request():
+    *_, report = load("pr-title.yml")["jobs"]["validate"]["steps"]
+
+    assert report["if"] == "always() && steps.head.outcome == 'success'"
+
+
+@pytest.mark.parametrize("name", ["pr-description.yml", "pr-title.yml"])
+@pytest.mark.parametrize(("head", "code"), [("a" * 40, 0), ("b" * 40, 1)], ids=["head", "other"])
+def test_a_dispatched_check_requires_the_head_of_the_pull_request(run_step, name, head, code):
+    steps = load(name)["jobs"]["validate"]["steps"]
+    [step] = [step for step in steps if step.get("id") == "head"]
+
+    result = run_step(step, f"echo {head}", GITHUB_SHA="a" * 40, PR_NUMBER="7")
+
+    assert result.returncode == code
+
+
+def test_a_retargeted_pull_request_starts_ci():
+    workflow = load("retarget.yml")
+    job = workflow["jobs"]["ci"]
+
+    assert triggers(workflow) == {
+        "pull_request": {"branches": ["main", "integration"], "types": ["edited"]}
+    }
+    assert "github.event.changes.base && !github.event.pull_request.draft" in job["if"]
+    assert "github.event.pull_request.head.repo.full_name == github.repository" in job["if"]
+    assert job["steps"][0]["env"]["BRANCH"] == "${{ github.head_ref }}"
+    assert workflow["permissions"] == {}
+    assert job["permissions"] == {"actions": "write"}
+    assert script(job) == 'gh workflow run ci.yml --repo "$GITHUB_REPOSITORY" --ref "$BRANCH"'
+
+
+def test_the_pre_commit_hook_runs_the_ruff_of_the_project():
+    config = yaml.safe_load((ROOT / ".pre-commit-config.yaml").read_text())
+    hooks = {hook["id"]: hook for repo in config["repos"] for hook in repo["hooks"]}
+
+    assert {repo["repo"] for repo in config["repos"]} == {"local"}
+    for command in ("check --fix", "format"):
+        entry = hooks[f"ruff-{command.split()[0]}"]["entry"]
+        assert f'"${{VENV_PYTHON:-.venv/bin/python}}" -m ruff {command} ' in entry
+
+
+def test_the_live_label_workflow_runs_only_the_code_of_main():
+    workflow = load("live-labels.yml")
+    job = workflow["jobs"]["label"]
+    checkout, label = job["steps"]
+
+    assert set(triggers(workflow)) == {"workflow_run", "schedule", "workflow_dispatch"}
+    assert triggers(workflow)["workflow_run"]["workflows"] == [load("pr-description.yml")["name"]]
+    assert workflow["permissions"] == {}
+    assert job["permissions"] == {"contents": "read", "pull-requests": "write"}
+    assert checkout["with"] == {"ref": "main", "persist-credentials": False}
+    assert label["run"] == "python3 tools/maintenance/live_tests.py"
+
+
+@pytest.mark.parametrize(
+    ("labels", "change"),
+    [
+        ("", "--add-label triage"),
+        ("bug", "--add-label triage"),
+        ("test: deploy and split requests\ntriage", "--add-label triage"),
+        ("test: CPU only\nall engines\nllama.cpp", "--add-label triage"),
+        ("bug\ntest: deploy and split requests\ntriage", "--remove-label triage"),
+        ("bug\ntest: deploy and split requests", ""),
+        ("documentation", ""),
+    ],
+    ids=[
+        "no-labels",
+        "no-test-label",
+        "no-type-label",
+        "engine-labels",
+        "complete",
+        "unchanged",
+        "documentation",
+    ],
+)
+def test_an_issue_keeps_triage_until_it_has_a_type_and_a_test_label(tmp_path, labels, change):
+    checkout, label, step = load("issue-labels.yml")["jobs"]["label"]["steps"]
+    gh = tmp_path / "gh"
+    gh.write_text('#!/bin/sh\nif [ "$1" = api ]; then printf "%s" "$LABELS"; else echo "$@"; fi\n')
+    gh.chmod(0o755)
+    env = {
+        "PATH": f"{tmp_path}:{os.environ['PATH']}",
+        "LABELS": labels,
+        "GH_REPO": "example/repo",
+        "ISSUE_NUMBER": "7",
+    }
+
+    result = subprocess.run(
+        ["bash", "-c", step["run"]], env=env, capture_output=True, text=True, check=True
+    )
+
+    assert result.stdout.strip() == (f"issue edit 7 {change}" if change else "")
+    assert checkout["if"] == label["if"] == "github.event.action == 'opened'"
+    assert label["run"] == 'python3 tools/maintenance/live_tests.py --issue "$ISSUE_NUMBER"'
 
 
 @pytest.mark.parametrize("name", ["ci.yml", "pr-title.yml", "pr-description.yml"])

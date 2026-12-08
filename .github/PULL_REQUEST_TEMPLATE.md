@@ -8,7 +8,11 @@ For milestone work, target the branch in [Milestone delivery](https://github.com
 
 - [ ] I have read and followed the [contributing guide](https://github.com/athrael-soju/Narwhal/blob/main/CONTRIBUTING.md) and the [documentation style guide](https://github.com/athrael-soju/Narwhal/blob/main/docs/contribute/style-guide.md).
 
-List the checks you ran, their results, live fleet checks and pending checks.
+List each check and its result. If a check is pending, open a draft.
+
+## Live test results
+
+For each required [live test](https://github.com/athrael-soju/Narwhal/blob/main/DEVELOPMENT.md#live-tests), list the label, backend, number of engines, result and commit SHA.
 
 Keep hardware/model selections and raw evidence in private execution records. Include a sanitized evidence reference when applicable.
 

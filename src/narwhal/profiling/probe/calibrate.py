@@ -131,6 +131,7 @@ class _Attempt:
     def fail(self, exc: Exception, deadline: asyncio.Timeout) -> None:
         """Record the failure status of the attempt."""
         expired = first_output_timeout(exc) and exc.status == 504
+        message = exc.with_reply if isinstance(exc, EngineError) else str(exc)
         self.row.update(
             status=(
                 "request_expired"
@@ -143,7 +144,7 @@ class _Attempt:
                 if self.phase == "prefill"
                 else "failed_transfer"
             ),
-            error=f"{type(exc).__name__}: {exc}",
+            error=f"{type(exc).__name__}: {message}",
         )
 
 
@@ -316,6 +317,7 @@ def reusable_groups(
     input_tokens: tuple[int, ...],
     samples_per_group: int,
     generations: Mapping[str, str],
+    process_starts: Mapping[str, float],
 ) -> dict[Group, tuple[list[dict[str, Any]], float]]:
     """Groups of a base calibration kept by this run, with their attempts and capture times."""
     if base.get("schema") != SCHEMA or base.get("schema_version") != 1:
@@ -331,12 +333,14 @@ def reusable_groups(
             raise ValueError(f"calibration base {name} differs from this run")
     urls = base.get("engine_urls") or {}
     saved = base.get("generations") or {}
+    starts = base.get("process_starts") or {}
     errors = base.get("generation_errors") or []
     stale = set(base.get("changed_generations") or []) | {
         spec.iid
         for spec in cfg.engines
         if urls.get(spec.iid) != spec.url
         or saved.get(spec.iid) != generations[spec.iid]
+        or starts.get(spec.iid) != process_starts[spec.iid]
         or any(str(error).startswith(f"{spec.iid}: ") for error in errors)
     }
     captured = base.get("captured_at_unix")
@@ -421,7 +425,13 @@ async def calibrate(
         {}
         if base_document is None
         else reusable_groups(
-            cfg, base_document, groups, input_tokens, samples_per_group, generations
+            cfg,
+            base_document,
+            groups,
+            input_tokens,
+            samples_per_group,
+            generations,
+            process_starts,
         )
     )
     missing = [key for key in groups if key not in reused]

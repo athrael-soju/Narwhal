@@ -192,6 +192,16 @@ def test_an_export_job_the_api_refuses_ends_in_an_error(ran, api):
     assert "quota" in exports(api)[NONCE]["error"]
 
 
+def test_an_export_request_that_meets_an_api_error_gets_an_answer(ran, api):
+    api.fail("list", "Job", KubernetesError(503, "ServiceUnavailable", "restarting"))
+    request_export(api, ran, kubernetes_export.Request(NONCE).value())
+
+    ran.exports.export_once()
+
+    assert "the export failed: " in exports(api)[NONCE]["error"]
+    assert "restarting" in exports(api)[NONCE]["error"]
+
+
 def test_export_once_waits_for_a_valid_lease(ran, api, lease):
     request_export(api, ran, kubernetes_export.Request(NONCE).value())
     lease.is_valid = False

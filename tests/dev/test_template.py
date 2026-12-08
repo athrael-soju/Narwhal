@@ -264,7 +264,10 @@ def test_materialize_refuses_a_runtime_without_the_pinned_packages(
 
 @pytest.mark.parametrize(
     ("interface", "named"),
-    [("eth0;", "Linux network interface name"), ("narwhal-none0", "is unavailable")],
+    [
+        ("eth0;", "Linux network interface name"),
+        ("narwhal-none0", r"'narwhal-none0' is unavailable; this host has: .*\blo\b"),
+    ],
     ids=["invalid-name", "absent"],
 )
 def test_materialize_refuses_a_fabric_interface_it_cannot_use(gpus, materialize, interface, named):

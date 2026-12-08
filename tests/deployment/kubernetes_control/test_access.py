@@ -186,6 +186,15 @@ def test_the_model_stage_fetches_into_each_node_of_a_host_path_volume(
     assert len(model_jobs(api)) == 2
 
 
+def test_a_new_release_runs_the_model_stage_again(run_model, api, monkeypatch):
+    run_model(staged())
+    monkeypatch.setattr(k8s_inputs.provenance, "source_digest", lambda: "sha256:new")
+
+    run_model(staged())
+
+    assert len(model_jobs(api)) == 2
+
+
 def test_a_new_model_attempt_deletes_the_job_of_the_failed_one(run_model, api):
     with pytest.raises(StageFailed, match="the hub refused the token"):
         run_model(("Failed", "narwhal-model: the hub refused the token\n"))

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import contextlib
 import json
 import math
 import os
@@ -238,6 +239,26 @@ def wait_for_drain(
     return result
 
 
+CLIENT_GRACE_S = 10.0
+
+
+def stop_client(process: subprocess.Popen) -> None:
+    """Stop the process group of the client, with SIGKILL after a grace period."""
+    try:
+        with contextlib.suppress(ProcessLookupError, subprocess.TimeoutExpired):
+            os.killpg(process.pid, signal.SIGTERM)
+            process.wait(timeout=CLIENT_GRACE_S)
+    finally:
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(process.pid, signal.SIGKILL)
+        process.wait()
+
+
+def interrupt(*_: object) -> None:
+    """Handle SIGTERM like Ctrl+C."""
+    raise KeyboardInterrupt
+
+
 def run_client(command: list[str], directory: Path, timeout: float) -> dict:
     """Run the client command with a timeout and return its exit record."""
     result: dict[str, Any] = {"started_at": now(), "argv": command, "exit_status": None}
@@ -260,6 +281,9 @@ def run_client(command: list[str], directory: Path, timeout: float) -> dict:
                 os.killpg(process.pid, signal.SIGKILL)
                 process.wait()
                 result["condition"] = "timeout"
+            except BaseException:
+                stop_client(process)
+                raise
         except OSError as error:
             result["condition"] = "start_error"
             result["error"] = str(error)
@@ -445,6 +469,7 @@ def main(argv: list[str] | None = None) -> int:
             )
     if not args.model:
         parser.error("--model must be nonempty")
+    signal.signal(signal.SIGTERM, interrupt)
     try:
         plan = load_plan(args.plan)
         base = args.base.rstrip("/")

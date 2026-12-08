@@ -82,6 +82,8 @@ def stage_rows(
     rows = []
     stopped = []
     for name, entry in record["stages"].items():
+        if run_record.departed(entry):
+            continue
         row = {
             "stage": name,
             "status": entry["status"],

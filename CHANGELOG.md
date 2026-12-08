@@ -6,11 +6,45 @@ All notable changes to Narwhal are documented in this file. Releases after 0.52.
 
 ### Added
 
-- Set `serving.max_journal_bytes` to limit the size of the request journal. The default is 256 MiB.
+- `serving.max_journal_bytes` limits the total size of `journal.jsonl` and the rotated `journal.jsonl.1`. The default is 256 MiB.
 
 ### Fixed
 
-- The router rotates its request journal to `journal.jsonl.1`, so the journal cannot fill the router volume on Kubernetes.
+- The journal omits the messages of engine error responses, because an engine can repeat the request in them. The journal keeps the engine, the phase and the status.
+- If an engine rejects an invalid request, the client receives the engine's 400, 413 or 422 error.
+- If a request body contains `NaN`, `Infinity`, an unpaired surrogate, a number with too many digits or values nested more than 500 levels deep, the client receives a 400 error.
+- If a request contains more than one prompt or an empty prompt array, the client receives a 400 error. A request with one prompt in an array returns 200.
+- On SGLang, `max_tokens` applies when `max_completion_tokens` is null or 0.
+- On SGLang, a chat completion without text returns 200.
+- If a client cancels a request while SGLang prefill is open, the journal records the request as cancelled.
+- If the router stops serving before it retries a streaming request, the client receives a 503 error.
+- After a request that waits for an engine connection is cancelled, the next request in the queue gets the connection.
+- `controller.minPrefill` and `controller.minDecode` can be greater than 1 if the fleet has enough engines.
+- `discover` selects the RoCE v2 address that matches the fabric address of the engine.
+- **Breaking:** `narwhal config validate` and the router refuse an engine URL without `http://`, a host or a valid port, an empty engine ID, an empty model name and a negative `recovery.liveness_every`. Change an `https://` engine URL to `http://`.
+- On Kubernetes, the first-token estimate of `narwhal deploy plan --model` uses `gpusPerEngine` and the transport in the fleet file.
+- **Breaking:** On SSH hosts, `narwhal deploy` refuses a fleet file that sets a Kubernetes-only field. Remove the field.
+- If `discover` stops the engines and is then interrupted, the NarwhalFleet reports that it is not serving.
+- If an engine fails a check and you remove it from the fleet, `Ready` and `narwhal deploy status` ignore the failure.
+- If the Kubernetes controller cannot export a run, the client receives the error.
+- After the Kubernetes controller fails to write the run record, its next pass continues the run.
+- If a takeover fails or is refused, the standby router does not become the primary.
+- If the lease of a standby router expires during a takeover, the router exits with status 3, and its supervisor starts it again as the standby.
+- `narwhal fleet` commands work when one router of a pair does not respond.
+- For each request rate, a capacity trial lists only the role changes at that rate.
+- If an engine returns an HTTP error while `narwhal-profile` measures several engines, the command prints the error.
+- `narwhal-check --calibration-base` measures the groups of a restarted engine again.
+- On Kubernetes, engine pods can read a fetched checkpoint on a volume that enforces file permissions.
+- A model fetch works on a volume with a `lost+found` directory that the fetch Job cannot read.
+- A model fetch works when the S3 endpoint includes the default port, such as `:443`.
+- After a model fetch on Kubernetes, the next `model` stage skips the hashes of the weight files.
+- On SSH hosts, `narwhal deploy` refuses a model fetch into a directory directly below `/`.
+
+## [0.55.1] - 2026-12-07
+
+### Fixed
+
+- When `narwhal deploy run --target local` cannot find the fabric interface, the error message lists the network interfaces on the host. Set `spec.local.interface` to a listed interface that has one IPv4 address. The default is `eth0`.
 
 ## [0.55.0] - 2026-12-07
 
@@ -558,7 +592,8 @@ Narwhal's initial public release routes LLM inference across prefill and decode 
 
 See the configuration reference for defaults and the measurement guide for deployment requirements.
 
-[Unreleased]: https://github.com/athrael-soju/Narwhal/compare/v0.55.0...HEAD
+[Unreleased]: https://github.com/athrael-soju/Narwhal/compare/v0.55.1...HEAD
+[0.55.1]: https://github.com/athrael-soju/Narwhal/compare/v0.55.0...v0.55.1
 [0.55.0]: https://github.com/athrael-soju/Narwhal/compare/v0.54.0...v0.55.0
 [0.54.0]: https://github.com/athrael-soju/Narwhal/compare/v0.53.1...v0.54.0
 [0.53.1]: https://github.com/athrael-soju/Narwhal/compare/v0.53.0...v0.53.1

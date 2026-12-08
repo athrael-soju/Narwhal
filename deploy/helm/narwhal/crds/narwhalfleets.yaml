@@ -7,7 +7,7 @@ metadata:
     "app.kubernetes.io/name": "narwhal"
     "app.kubernetes.io/part-of": "narwhal"
   annotations:
-    "narwhal-inference.com/schema-sha256": "362ab93f23a5529be30562840d80db8b0718d528c833a5ba7de1cba8635684ce"
+    "narwhal-inference.com/schema-sha256": "4567bd3d5494d8ee5137baadeebbda86b6a57ccf8733b59fc0fbb0a3ec02ed69"
 spec:
   group: "narwhal-inference.com"
   names:
@@ -310,7 +310,7 @@ spec:
                       properties:
                         gidIndex:
                           type: "integer"
-                          description: "The GID index of the HCA port"
+                          description: "The GID index of the HCA port. By default, discover selects the RoCE v2 GID that matches the fabric address, or GID 0 of an InfiniBand port"
                           minimum: 0
                           maximum: 255
                         roceMode:
@@ -373,7 +373,7 @@ spec:
                             properties:
                               gidIndex:
                                 type: "integer"
-                                description: "The GID index of the HCA port"
+                                description: "The GID index of the HCA port. By default, discover selects the RoCE v2 GID that matches the fabric address, or GID 0 of an InfiniBand port"
                                 minimum: 0
                                 maximum: 255
                               roceMode:
@@ -794,7 +794,7 @@ spec:
                       maximum: 2147483647
                     maxJournalBytes:
                       type: "integer"
-                      description: "Largest size of the request journal, across the current file and the one rotated aside. Default 268435456"
+                      description: "Largest total size of journal.jsonl and the rotated journal.jsonl.1. Default 268435456"
                       minimum: 1048576
                       maximum: 2147483647
                     prefillOnDecode:
@@ -1429,7 +1429,7 @@ spec:
                           pattern: "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"
                     modelDir:
                       type: "string"
-                      description: "The checkpoint directory on each engine host, which the engine mounts read-only. Required unless every engine sets its own in spec.ssh.engines"
+                      description: "The checkpoint directory on each engine host, which the engine mounts read-only. Required unless every engine sets its own in spec.ssh.engines. With spec.engines.model.fetch, at least two levels below /, such as /data/model"
                       maxLength: 4096
                       minLength: 1
                       pattern: "^[^\\x00-\\x1f\\x7f-\\x9f]+$"
@@ -1459,7 +1459,7 @@ spec:
                             maximum: 64
                           modelDir:
                             type: "string"
-                            description: "The checkpoint directory on this engine's host"
+                            description: "The checkpoint directory on this engine's host. With spec.engines.model.fetch, at least two levels below /"
                             maxLength: 4096
                             minLength: 1
                             pattern: "^[^\\x00-\\x1f\\x7f-\\x9f]+$"

@@ -9,6 +9,7 @@
   <img src="https://img.shields.io/badge/types-mypy-blue" alt="Types checked with mypy">
   <a href="https://pypi.org/project/narwhal-inference/"><img src="https://img.shields.io/pypi/v/narwhal-inference" alt="Latest PyPI version"></a>
   <a href="https://scorecard.dev/viewer/?uri=github.com/athrael-soju/Narwhal"><img src="https://api.scorecard.dev/projects/github.com/athrael-soju/Narwhal/badge" alt="OpenSSF Scorecard"></a>
+  <a href="https://www.bestpractices.dev/projects/17698"><img src="https://www.bestpractices.dev/projects/17698/badge" alt="OpenSSF Best Practices"></a>
 </p>
 
 <p align="center">

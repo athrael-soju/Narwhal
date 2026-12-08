@@ -2,8 +2,14 @@
 
 from __future__ import annotations
 
+import inspect
+import os
+import subprocess
+from typing import Any
+
 import pytest
 
+from narwhal.deployment.launch_engine.accelerators import hca_inventory
 from narwhal.deployment.spec import topology
 from narwhal.deployment.spec.topology import RDMA, TCP, Machine
 
@@ -35,10 +41,10 @@ narwhal-interfaces [{"ifname": "ib0",
   "addr_info": []}]
 narwhal-routes [{"dev": "eth0"}]
 narwhal-hca-port mlx5_0 1 /dev/infiniband/uverbs0 ib0,ib1 Ethernet 4: ACTIVE
-narwhal-hca-gid mlx5_0 1 10 ib0 RoCE v2
-narwhal-hca-gid mlx5_0 1 2 - IB/RoCE v1
-narwhal-hca-gid mlx5_9 1 0 ib0 RoCE v2
-narwhal-hca-gid mlx5_0 x 0 ib0 RoCE v2
+narwhal-hca-gid mlx5_0 1 10 ib0 fe80::1 RoCE v2
+narwhal-hca-gid mlx5_0 1 2 - - IB/RoCE v1
+narwhal-hca-gid mlx5_9 1 0 ib0 - RoCE v2
+narwhal-hca-gid mlx5_0 x 0 ib0 - RoCE v2
 narwhal-hca-port mlx5_1 1 - - - -
 narwhal-hca-port broken line
 narwhal-hca mlx5_0:1 12345
@@ -60,8 +66,8 @@ def test_node_observation_reads_interfaces_routes_and_hca_ports():
             "verbs": "/dev/infiniband/uverbs0",
             "netdevs": ["ib0", "ib1"],
             "gids": [
-                {"index": 2, "type": "IB/RoCE v1", "ndev": ""},
-                {"index": 10, "type": "RoCE v2", "ndev": "ib0"},
+                {"index": 2, "type": "IB/RoCE v1", "ndev": "", "gid": ""},
+                {"index": 10, "type": "RoCE v2", "ndev": "ib0", "gid": "fe80::1"},
             ],
         },
         {
@@ -154,20 +160,59 @@ def test_interface_address_picks_the_global_address_of_the_route_ip_version(
     assert topology.interface_address(found, "eth0") == expected
 
 
+@pytest.fixture
+def infiniband(tmp_path, monkeypatch):
+    """Directory of one HCA port with a RoCE v2 GID, and a fake `ip` command."""
+    port = tmp_path / "infiniband/mlx5_0/ports/1"
+    for name, value in {
+        "state": "4: ACTIVE",
+        "link_layer": "Ethernet",
+        "gids/3": "0000:0000:0000:0000:0000:ffff:c0a8:0001",
+        "gid_attrs/types/3": "RoCE v2",
+        "gid_attrs/ndevs/3": "ib0",
+    }.items():
+        (port / name).parent.mkdir(parents=True, exist_ok=True)
+        (port / name).write_text(f"{value}\n")
+    command = tmp_path / "bin/ip"
+    command.parent.mkdir()
+    command.write_text("#!/bin/sh\necho []\n")
+    command.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{command.parent}:{os.environ['PATH']}")
+    return tmp_path / "infiniband"
+
+
+def test_both_probes_read_the_gid_of_an_hca_port(infiniband):
+    root = "/sys/class/infiniband"
+    script = topology.NODE_PROBE.replace(root, str(infiniband))
+    shell = subprocess.run(["sh", "-c", script], capture_output=True, text=True, check=True)
+    inventory: dict[str, Any] = {}
+    exec(inspect.getsource(hca_inventory).replace(root, str(infiniband)), inventory)
+
+    [node] = topology.node_observation(shell.stdout)["hcas"]
+    [host] = inventory["hca_inventory"]()
+
+    assert topology.roce(node, "ib0", "192.168.0.1") == ("v2", 3)
+    assert topology.roce(host, "ib0", "192.168.0.1") == ("v2", 3)
+
+
 @pytest.mark.parametrize(
-    ("port", "interface", "mode"),
+    ("interface", "address", "mode"),
     [
-        ({"link_layer": "InfiniBand"}, "", ("infiniband", 0)),
-        (
-            {"gids": [{"index": 1, "type": "RoCE v1"}, {"index": 3, "type": "RoCE v2"}]},
-            "",
-            ("v2", 3),
-        ),
-        ({"gids": [{"index": 3, "type": "RoCE v2", "ndev": "ib1"}]}, "ib0", None),
+        pytest.param("ib0", "192.168.0.1", ("v2", 3), id="ipv4"),
+        pytest.param("ib0", "fd00::1", ("v2", 4), id="ipv6"),
+        pytest.param("ib1", "192.168.0.1", None, id="other-interface"),
+        pytest.param("ib0", "192.168.0.2", None, id="other-address"),
     ],
 )
-def test_roce_gives_the_mode_and_gid_index_of_a_port(port, interface, mode):
-    assert topology.roce(port, interface) == mode
+def test_roce_selects_the_v2_gid_of_the_fabric_address(gid_table, interface, address, mode):
+    port = {"link_layer": "Ethernet", "gids": gid_table("192.168.0.1")}
+    port["gids"].append({"index": 4, "type": "RoCE v2", "ndev": "ib0", "gid": "fd00:0::1"})
+
+    assert topology.roce(port, interface, address) == mode
+
+
+def test_roce_gives_the_first_gid_of_an_infiniband_port():
+    assert topology.roce({"link_layer": "InfiniBand"}, "ib0", "") == ("infiniband", 0)
 
 
 def test_choose_hca_prefers_an_active_port_with_an_addressed_interface(observation):

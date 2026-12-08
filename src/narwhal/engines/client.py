@@ -49,14 +49,21 @@ T = TypeVar("T")
 
 
 class EngineError(RuntimeError):
-    """Failed request leg against an engine."""
+    """Failed request leg against an engine. Its message omits the reply of the engine."""
 
-    def __init__(self, leg: str, url: str, status: int, detail: str) -> None:
-        super().__init__(f"{leg} leg against {url} failed ({status}): {detail[:240]}")
+    def __init__(self, leg: str, url: str, status: int, detail: str = "", reply: str = "") -> None:
+        failure = f"{leg} leg against {url} failed ({status})"
+        super().__init__(f"{failure}: {detail[:240]}" if detail else failure)
         self.leg = leg
         self.url = url
         self.status = status
         self.detail = detail
+        self.reply = reply
+
+    @property
+    def with_reply(self) -> str:
+        """Message with the reply of the engine, which can repeat the request."""
+        return f"{self}: {self.reply[:240]}" if self.reply else str(self)
 
 
 class _GapBoundStream(httpx.AsyncByteStream):
@@ -170,7 +177,7 @@ class _HandoffCalls:
     @staticmethod
     def _payload(status: int, text: str, read: Callable[[], Any]) -> dict[str, Any]:
         if status != 200:
-            raise HandoffStepError(status, text)
+            raise HandoffStepError(status, f"step status {status}", text)
         try:
             payload = read()
         except ValueError as exc:
@@ -450,7 +457,7 @@ class EngineClient:
                 vouch=self._voucher(url, headers),
             )
         if r.status_code != 200:
-            raise EngineError("tokenize", url, r.status_code, r.text[:200])
+            raise EngineError("tokenize", url, r.status_code, reply=r.text)
         try:
             return r.json()
         except ValueError:
@@ -563,7 +570,8 @@ class EngineClient:
             ) from exc
         except HandoffStepError as exc:
             status = exc.status if exc.status >= 500 else 502
-            raise EngineError(phase, url, status, f"{NO_HANDOFF_DETAIL}: {exc.detail}") from exc
+            detail = f"{NO_HANDOFF_DETAIL}: {exc.detail}"
+            raise EngineError(phase, url, status, detail, exc.reply) from exc
 
     async def start_handoff(
         self,
@@ -667,7 +675,7 @@ class EngineClient:
                 f"prefill exceeded its {self._prefill_timeout:g}s elapsed deadline"
             ) from exc
         if r.status_code != 200:
-            raise EngineError("prefill", url, r.status_code, r.text)
+            raise EngineError("prefill", url, r.status_code, reply=r.text)
         return r
 
     async def decode(
@@ -764,17 +772,19 @@ class EngineClient:
                 remaining = (
                     max(0.0, deadline - asyncio.get_running_loop().time()) if deadline else None
                 )
+                # On Python 3.11, asyncio.wait_for can suppress a cancellation.
                 with self._watched(url):
-                    r = await asyncio.wait_for(opening, timeout=remaining)
+                    async with asyncio.timeout(remaining):
+                        r = await opening
             except TimeoutError as exc:
                 raise EngineError("decode", url, 504, _first_token_detail(budget_s, 0)) from exc
             if r.status_code != 200:
                 first = False
                 detail = (await r.aread()).decode("utf-8", "replace")
-                raise EngineError("decode", url, r.status_code, detail)
+                raise EngineError("decode", url, r.status_code, reply=detail)
             batches = await stack.enter_async_context(aclosing(sse_batches(r.aiter_bytes())))
             metadata = 0
-            ended: str | None = None
+            ended: tuple[str, str] | None = None
             while True:
                 try:
                     if first and (deadline is not None or waiting):
@@ -808,15 +818,16 @@ class EngineClient:
                         if relayed:
                             yield relayed
                         status, detail = upstream_error
-                        raise EngineError("decode", url, status, detail)
+                        raise EngineError("decode", url, status, reply=detail)
                     if event.done:
                         if first:
                             if relayed:
                                 yield relayed
                             detail = STREAM_EMPTY_DETAIL
-                            if ended:
-                                detail += f"; finish_reason {ended}"
-                            raise EngineError("decode", url, 502, detail)
+                            kind, message = ended or ("", "")
+                            if kind:
+                                detail += f"; finish_reason {kind}"
+                            raise EngineError("decode", url, 502, detail, message)
                         relayed.append(event)
                         if trailer:
                             relayed.extend(batch[batch.index(event) + 1 :])
@@ -878,10 +889,10 @@ class EngineClient:
                 handoff.first_token_bound(deadline_s),
                 LEG_STREAM,
             )
+            await handoff.settle(cancel=False)
         except BaseException:
             await handoff.settle(cancel=True)
             raise
-        await handoff.settle(cancel=False)
         prefill = prefills[0]
         if prefill.failed or prefill.inconclusive:
             decode = ProbeLeg(inconclusive=True)

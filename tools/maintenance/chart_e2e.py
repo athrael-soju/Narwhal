@@ -219,15 +219,19 @@ def fetch_model(model: dict) -> Path:
         f"https://huggingface.co/{model['repository']}/resolve/{model['revision']}/"
         f"{model['filename']}"
     )
-    with (
-        tempfile.NamedTemporaryFile(dir=MODEL_CACHE, delete=False) as pending,
-        urllib.request.urlopen(url, timeout=600) as response,
-    ):
-        shutil.copyfileobj(response, pending)
-    if sha256(Path(pending.name)) != model["sha256"]:
-        os.unlink(pending.name)
-        raise Failure(f"{url} differs from the template's SHA-256")
-    os.replace(pending.name, path)
+    descriptor, name = tempfile.mkstemp(dir=MODEL_CACHE)
+    pending = Path(name)
+    try:
+        with (
+            os.fdopen(descriptor, "wb") as output,
+            urllib.request.urlopen(url, timeout=600) as response,
+        ):
+            shutil.copyfileobj(response, output)
+        if sha256(pending) != model["sha256"]:
+            raise Failure(f"{url} differs from the template's SHA-256")
+        pending.replace(path)
+    finally:
+        pending.unlink(missing_ok=True)
     return path
 
 
