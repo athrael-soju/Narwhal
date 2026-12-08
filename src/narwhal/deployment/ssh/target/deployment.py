@@ -651,7 +651,10 @@ class Topology:
         if relation == "group":
             return [group["representative"]]
         if relation == "group_edges":
-            hosts = {self.deployment.owner(role).id for role in group["roles"]}
+            # The recorded group can hold an engine that left the fleet.
+            hosts = {
+                host.id for host in self.deployment.hosts() if set(host.roles) & set(group["roles"])
+            }
             return [
                 edge.name
                 for edge in self.deployment.recorded_fabric().edges()

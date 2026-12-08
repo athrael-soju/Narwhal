@@ -12,6 +12,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from narwhal.deployment.capacity import cache_groups
 from narwhal.deployment.pipeline import run_record
 from narwhal.deployment.pipeline.deploy_graph import ENGINE, GROUP, HOST, ROUTER, ROUTER_PAIR
 from narwhal.deployment.pipeline.graph import INPUT
@@ -357,3 +358,53 @@ def test_roles_runs_again_on_every_host_after_an_upgrade_from_a_record_without_r
 
     assert ran == ["node-1", "node-2"]
     assert stages["roles[node-1]"]["reasons"] == ["the stage definition changed"]
+
+
+def measured(directory, env):
+    """Runner of an SSH fleet with fake stages, one cache group and one edge per engine host."""
+    deployment = Deployment(directory, env)
+    deployment.recorded_fabric = lambda: SimpleNamespace(  # type: ignore[assignment]
+        edges=lambda: [
+            SimpleNamespace(name=f"from-{host.id}", source=host)
+            for host in deployment.hosts()
+            if any(role.startswith("engine-") for role in host.roles)
+        ]
+    )
+    runner = deployment.runner()
+
+    def act(context):
+        if context.stage == "cache-groups":
+            group = {"roles": deployment.engines(), "representative": "engine-1"}
+            (context.directory / cache_groups.EVIDENCE).write_text(json.dumps({"groups": [group]}))
+        produced = runner.graph.stages[context.stage].produces
+        return Outcome({fact: {"host": context.instance} for fact in produced})
+
+    runner.actions = dict.fromkeys(runner.graph.stages, act)
+    runner.probes = dict.fromkeys(runner.probes, lambda instance, recorded: recorded)
+    inputs = {
+        name: Input.value(None, "test")
+        for name, fact in runner.graph.facts.items()
+        if fact.kind == INPUT
+    }
+    return runner, inputs
+
+
+@pytest.mark.parametrize("change", ["gained", "lost"])
+def test_plan_lists_the_stages_of_a_fleet_that_changed_by_an_engine(env, tmp_path, change):
+    larger = {
+        **env,
+        "NARWHAL_NODE_3_SSH": "deploy@host-b",
+        "NARWHAL_NODE_3_ENGINE_PORT": "8003",
+        "NARWHAL_NODE_3_KV_SIDE_CHANNEL_PORT": "5603",
+        "NARWHAL_NODE_3_ATTEST_PORT": "9003",
+        "NARWHAL_NODE_3_UCX_TCP_PORT_RANGE": "20200-20299",
+    }
+    before, after = (env, larger) if change == "gained" else (larger, env)
+    runner, inputs = measured(tmp_path / "run", before)
+    runner.run(inputs, until="fabric-edge")
+
+    runner, inputs = measured(tmp_path / "run", after)
+    planned = {item.key for item in runner.plan(inputs, until="fabric-edge").decisions}
+
+    assert ("engine-start[engine-3]" in planned) is (change == "gained")
+    assert {"fabric-edge[from-node-1]", "fabric-edge[from-node-2]"} <= planned
