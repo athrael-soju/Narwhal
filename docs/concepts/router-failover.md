@@ -114,7 +114,7 @@ After `--standby-takeover-after` consecutive failed probes, the standby attempts
 6. It checks the process identity of every engine when the fleet has an engine contract. See [Engine attestation](attestation.md).
 7. It confirms that its lease is still valid, then serves as the primary.
 
-The router logs `TAKEOVER:` or `COLD START:` with the claimed epoch and the seconds since the last probe that passed. When step 1 fails, the standby tries again on the next probe. When its lease expires during a later step, the standby probes again and repeats the takeover with the same handoff, unless another router claimed the lease. When a later step fails for another reason, it releases the lease, stays not ready and stops probing.
+The router logs `TAKEOVER:` or `COLD START:` with the claimed epoch and the seconds since the last probe that passed. When step 1 fails, the standby tries again on the next probe. When the lease expires during a later step, the standby repeats the takeover with the same handoff, unless another router claimed the lease. When a later step fails for another reason, the standby releases the lease, stays not ready and stops probing.
 
 ### Requests after a takeover
 
