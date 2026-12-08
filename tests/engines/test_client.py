@@ -244,8 +244,10 @@ ABORTED = {
 async def test_a_failed_decode_raises_an_engine_error(make_client, engine, raw, status, detail):
     engine.reply(raw)
 
-    with pytest.raises(EngineError, match=detail) as raised:
+    with pytest.raises(EngineError) as raised:
         await events(make_client().decode(URL, "/v1/completions", {}, {}, None))
+
+    assert detail in raised.value.with_reply
 
     assert (raised.value.leg, raised.value.status) == ("decode", status)
 
@@ -318,10 +320,10 @@ async def test_a_concurrent_prefill_failure_fails_the_decode_with_its_error(make
     client = make_client(kv=MooncakeConnector())
 
     legs = await client.start_handoff("http://p0:8000", "/v1/completions", {}, {})
-    with pytest.raises(EngineError, match="prefill down") as raised:
+    with pytest.raises(EngineError) as raised:
         await events(client.decode_handoff(legs, URL, "/v1/completions", {}, {}, 5.0))
 
-    assert raised.value.leg == "prefill"
+    assert (raised.value.leg, raised.value.reply) == ("prefill", "prefill down")
 
 
 @pytest.fixture
@@ -521,10 +523,10 @@ async def test_a_staged_prefill_sends_its_claimed_slot_and_releases_it(make_clie
 async def test_a_refused_staged_step_is_a_handoff_failure(make_client, engine):
     engine.reply(http(409, "no free slot"))
 
-    with pytest.raises(EngineError, match="no free slot") as raised:
+    with pytest.raises(EngineError, match=r"no handoff: step status 409$") as raised:
         await make_client(kv=SlotConnector()).prefill(URL, "/v1/completions", {}, {})
 
-    assert raised.value.status == 502
+    assert (raised.value.status, raised.value.reply) == (502, "no free slot")
 
 
 def test_client_options_take_the_fleet_settings_and_engine_key(fleet, monkeypatch):

@@ -6,6 +6,7 @@ All notable changes to Narwhal are documented in this file. Releases after 0.52.
 
 ### Fixed
 
+- The journal omits the messages of engine error responses, because an engine can repeat the request in them. The journal keeps the engine, the phase and the status.
 - If an engine rejects an invalid request, the client receives the engine's 400, 413 or 422 error.
 - If every engine fails, the router retries the recovery until the fleet can serve requests.
 - The router responds to requests and health checks when fewer than `controller.min_decode` decode engines are available.
@@ -18,6 +19,7 @@ All notable changes to Narwhal are documented in this file. Releases after 0.52.
 - If an engine on probation moves to prefill, it leaves probation when its last decode stream ends.
 - TTFT estimates leave out decode engines that completed no handoff.
 - If a request body contains `NaN`, `Infinity`, an unpaired surrogate, a number with too many digits or values nested more than 500 levels deep, the client receives a 400 error.
+- If a request contains more than one prompt or an empty prompt array, the client receives a 400 error. A request with one prompt in an array returns 200.
 - On SGLang, `max_tokens` applies when `max_completion_tokens` is null or 0.
 - On SGLang, a chat completion without text returns 200.
 - If a client cancels a request while SGLang prefill is open, the journal records the request as cancelled.

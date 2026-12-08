@@ -440,6 +440,9 @@ async def _completion_body(
             return _invalid_refusal(
                 state, f"{name} is not supported on {request.url.path} by {dialect.name}", name
             )
+    match raw.get("prompt"):
+        case [str() | list() as prompt]:
+            raw["prompt"] = prompt
     return raw
 
 

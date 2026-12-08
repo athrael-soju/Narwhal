@@ -149,7 +149,7 @@ async def gate_produce(
         try:
             params = await client.prefill(spec.url, "/v1/completions", body, {})
         except EngineError as exc:
-            rep.fail(f"{spec.iid} prefill leg: {exc}")
+            rep.fail(f"{spec.iid} prefill leg: {exc.with_reply}")
             continue
         handoffs[spec.iid] = params
         rep.ok(f"{spec.iid} returned handoff parameters ({', '.join(sorted(params.parameters()))})")
@@ -317,11 +317,11 @@ async def gate_consume(
                     "expired; transfer remains unconfirmed. Run first-token calibration."
                 )
             else:
-                rep.fail(f"{src} -> {dst}: {exc}")
+                rep.fail(f"{src} -> {dst}: {exc.with_reply}")
             record.update(
                 status="failed",
                 failure_kind="deadline_exceeded" if deadline_exceeded else "transfer_failed",
-                error=str(exc),
+                error=exc.with_reply,
                 decode_seconds=(
                     time.monotonic() - decode_started if decode_started is not None else None
                 ),
@@ -408,7 +408,9 @@ async def _warm(
             async for batch in client.decode_handoff(handoff, dst.url, "/v1/completions", body, {}):
                 if first is None and any(sse_token_count(event) for event in batch):
                     first = time.monotonic() - started
-    except (EngineError, TimeoutError, httpx.HTTPError) as exc:
+    except EngineError as exc:
+        return f"EngineError: {exc.with_reply}"
+    except (TimeoutError, httpx.HTTPError) as exc:
         return f"{type(exc).__name__}: {exc}"
     return "no tokens" if first is None else f"first token {first:.3f}s"
 
