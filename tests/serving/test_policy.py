@@ -36,6 +36,8 @@ def engine_error(status: int) -> EngineError:
         ({"max_attempts": True}, "max_attempts"),
         ({"max_request_bytes": 0}, "max_request_bytes"),
         ({"max_response_bytes": "1"}, "max_response_bytes"),
+        ({"max_journal_bytes": 0}, "max_journal_bytes"),
+        ({"max_journal_bytes": 1024 * 1024 - 1}, "max_journal_bytes"),
         ({"queue_timeout_s": float("nan")}, "queue_timeout_s"),
         ({"retry_replenish": -0.1}, "retry_replenish"),
         ({"queue_capacity": 2}, "queue_timeout_s"),
@@ -51,6 +53,8 @@ def engine_error(status: int) -> EngineError:
         "boolean-attempts",
         "zero-request-bytes",
         "string-response-bytes",
+        "zero-journal-bytes",
+        "journal-bytes-below-one-mebibyte",
         "nan-timeout",
         "negative-replenish",
         "queue-without-timeout",
@@ -63,6 +67,10 @@ def engine_error(status: int) -> EngineError:
 def test_validate_rejects_a_setting_naming_it(fields, match):
     with pytest.raises(ValueError, match=match):
         ServingPolicy(**fields).validate()
+
+
+def test_validate_accepts_a_journal_limit_of_one_mebibyte():
+    ServingPolicy(max_journal_bytes=1024 * 1024).validate()
 
 
 def test_retry_policy_carries_the_attempt_and_delay_settings():

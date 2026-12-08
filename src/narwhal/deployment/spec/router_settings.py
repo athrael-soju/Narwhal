@@ -27,6 +27,7 @@ class Setting:
     default: Any
     description: str
     choices: tuple[str, ...] = ()
+    minimum: int = 0
 
     @property
     def field(self) -> str:
@@ -40,9 +41,11 @@ def camel(name: str) -> str:
     return head + "".join(part[:1].upper() + part[1:] for part in rest)
 
 
-def _s(path: str, kind: str, default: Any, description: str, *choices: str) -> Setting:
+def _s(
+    path: str, kind: str, default: Any, description: str, *choices: str, minimum: int = 0
+) -> Setting:
     """Setting declared by its dotted path."""
-    return Setting(tuple(path.split(".")), kind, default, description, choices)
+    return Setting(tuple(path.split(".")), kind, default, description, choices, minimum)
 
 
 SETTINGS: tuple[Setting, ...] = (
@@ -213,6 +216,13 @@ SETTINGS: tuple[Setting, ...] = (
     _s("serving.max_request_bytes", "int", 4 * 1024 * 1024, "Largest request body"),
     _s("serving.max_response_bytes", "int", 16 * 1024 * 1024, "Largest response body retained"),
     _s(
+        "serving.max_journal_bytes",
+        "int",
+        256 * 1024 * 1024,
+        "Largest total size of the request journal and its rotated file",
+        minimum=1024 * 1024,
+    ),
+    _s(
         "serving.prefill_on_decode",
         "bool",
         False,
@@ -305,7 +315,7 @@ def _leaf(setting: Setting, max_length: int = 16) -> dict[str, Any]:
         return {
             "type": "integer",
             "description": description,
-            "minimum": 0,
+            "minimum": setting.minimum,
             "maximum": 2**31 - 1,
         }
     if setting.kind == "enum":

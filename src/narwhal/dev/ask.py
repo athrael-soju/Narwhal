@@ -12,6 +12,7 @@ from typing import Any
 
 import httpx
 
+from ..observability.journal import journal_files
 from . import lifecycle
 
 REQUEST_TIMEOUT_S = 300.0
@@ -163,9 +164,10 @@ def _legs(journal: Path, request_id: str | None) -> dict[str, Any]:
     """Engines that served the prefill and the decode of a request, read from the journal."""
     deadline = time.monotonic() + JOURNAL_WAIT_S
     while request_id is not None:
-        for row in _rows(journal):
-            if row.get("rid") == request_id:
-                return {"prefill": row.get("prefill_iid"), "decode": row.get("decode_iid")}
+        for file in reversed(journal_files(journal)):
+            for row in _rows(file):
+                if row.get("rid") == request_id:
+                    return {"prefill": row.get("prefill_iid"), "decode": row.get("decode_iid")}
         if time.monotonic() >= deadline:
             break
         time.sleep(0.1)

@@ -26,6 +26,7 @@ from narwhal.files import write_private
 
 from .. import redaction
 from ..contracts import DIAGNOSTIC_BUNDLE, versioned
+from ..observability.journal import journal_files
 from ..provenance import source_digest, version
 from ..runtime.control_token import headers as token_headers
 from ..runtime.control_token import read_token
@@ -45,7 +46,7 @@ COLLECT_DESCRIPTION = (
     "reads need the control token in NARWHAL_ROUTER_TOKEN. The bundle omits credential "
     "files."
 )
-_REQUEST_FILES = {"journal.jsonl", "completion.json"}
+_REQUEST_FILES = {"journal.jsonl", "journal.jsonl.1", "completion.json"}
 _REQUEST_KEY = re.compile(
     r"^(?:messages|prompt|content|completion|request_body|response_body|text|input|output)$",
     re.I,
@@ -206,7 +207,7 @@ def _selected(run: Path, include_request_content: bool) -> list[Path]:
     ):
         files.extend(sorted(run.glob(pattern)))
     if include_request_content:
-        files.extend(sorted(run.glob("journal.jsonl")))
+        files.extend(journal_files(run / "journal.jsonl"))
     return [path for path in files if include_request_content or path.name not in _REQUEST_FILES]
 
 
@@ -455,8 +456,8 @@ def add_commands(commands: Any) -> None:
     collect_parser.add_argument(
         "--include-request-content",
         action="store_true",
-        help="include journal.jsonl, completion.json and the request and response fields that "
-        "redaction otherwise removes",
+        help="include journal.jsonl, journal.jsonl.1, completion.json and the request and response "
+        "fields that redaction otherwise removes",
     )
     collect_parser.add_argument(
         "--source-timeout",

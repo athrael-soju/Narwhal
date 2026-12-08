@@ -133,7 +133,7 @@ The launch directory of an engine is `runs/deploy/<run id>/stages/engine-prepare
 | `fleet-limits` | | `fleet.json`, the fleet file that the routers load, with `profiles.json`, `profiles.samples.json` and `first-token-calibration.json` |
 | `preflight` | Router host | `host/preflight-evidence.json` |
 | `witness-start` | | `witness.json` |
-| `router-start` | Router host | `router.json`, `overhead.json`, `router/` with the router's responses. The router writes `journal.jsonl`, `router.log` and `router.env` in the attempt directory on the host. |
+| `router-start` | Router host | `router.json`, `overhead.json`, `router/` with the router's responses. The router writes `journal.jsonl`, the rotated `journal.jsonl.1`, `router.log` and `router.env` in the attempt directory on the host. |
 | `load-balancer` | | `haproxy.cfg`, and `haproxy.log` on the host when the start failed |
 | `trial` | | See [Capacity trial files](capacity-trial.md) |
 
@@ -203,7 +203,7 @@ A `run-<id>` directory contains these entries:
 | --- | --- |
 | `launch/` | Run record and attempt directories, in the common layout. |
 | `fleet.json` | Fleet file that the router loads. |
-| `journal.jsonl` | Request journal of the router. |
+| `journal.jsonl`, `journal.jsonl.1` | Request journal of the router and its rotated file. |
 | `router-state.json` | State handoff of the router. |
 | `teardown.json` | Written by `deploy down`: the time, the processes stopped and the errors. |
 | `up-memory.jsonl` | GPU memory samples taken during a start of launched engines. |

@@ -121,6 +121,7 @@ def run_dir(tmp_path):
         "router.log",
         "deploy.stage.json",
         "journal.jsonl",
+        "journal.jsonl.1",
         "notes.txt",
         "engine-0/completion.json",
         "engine-0/engine.stderr",
@@ -136,7 +137,9 @@ def run_dir(tmp_path):
     ("include", "request_files"),
     [
         pytest.param(False, set(), id="default"),
-        pytest.param(True, {"journal.jsonl", "completion.json"}, id="request-content"),
+        pytest.param(
+            True, {"journal.jsonl", "journal.jsonl.1", "completion.json"}, id="request-content"
+        ),
     ],
 )
 @pytest.mark.anyio
