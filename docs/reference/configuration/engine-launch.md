@@ -222,7 +222,7 @@ Each option appears at most once. Environment prefixes: `SGLANG_`, `MOONCAKE_`, 
 
 An SGLang engine takes a model directory. A model file is refused.
 
-SGLang requires an admin key for requests that change an engine's role. Narwhal supplies the engine API key as both `--api-key` and `--admin-api-key`. On SSH hosts, set `engineKey` in the secrets file. On Kubernetes, the controller generates the key when `spec.engines.apiKeySecret` is unset.
+SGLang requires an admin key for requests that change an engine's role. Narwhal supplies the engine API key as both `--api-key` and `--admin-api-key`. On SSH hosts, set `engineKey` in the secrets file. On Kubernetes, use `spec.engines.apiKeySecret`.
 
 #### TensorRT-LLM
 

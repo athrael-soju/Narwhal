@@ -133,9 +133,8 @@ BACKEND_RELEASE = (
     "context length minus the reserved output tokens and the backend's **Context shortfall**. "
     "If `spec.profiling.decodeRepeats` is unset, `profile` uses the **Decode repeats** value "
     "for the backend. A blank cell uses the `narwhal-profile` default of 3. "
-    "On SSH hosts, a backend that needs an engine key refuses a fleet without `engineKey` in the "
-    "secrets file, and `deploy init` generates the key for it. On Kubernetes, the controller "
-    "generates the key when `spec.engines.apiKeySecret` is unset."
+    "A backend that needs an engine key refuses a fleet without `engineKey` in the SSH secrets "
+    "file or `spec.engines.apiKeySecret` on Kubernetes, and `deploy init` generates the key for it."
 )
 
 COMMAND_RESULTS = Page(

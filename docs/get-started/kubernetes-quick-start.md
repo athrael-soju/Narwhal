@@ -107,4 +107,4 @@ The router returns the completion as one JSON object. For the request and respon
 narwhal deploy down --target kubernetes --run .narwhal/runs/narwhal
 ```
 
-`down` stops the fleet through the controller and keeps its volumes. A later `narwhal deploy run --target kubernetes` starts the fleet again. To delete the NarwhalFleet as well, see the warning in [Delete the fleet](../deploy/kubernetes.md#delete-the-fleet).
+`down` stops the fleet through the controller and keeps its volumes. A later `narwhal deploy run --target kubernetes` starts the fleet again. To delete the NarwhalFleet after it stops, add `--delete`.
