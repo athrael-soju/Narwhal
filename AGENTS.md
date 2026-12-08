@@ -29,4 +29,10 @@ make test TEST_ARGS='tests/<package>'
 make check
 ```
 
-Replace `<package>` with the package you changed. Back up any claims about GPU fleets with a live test. In the pull request, list each check and its result. If any check is pending, open a draft.
+Replace `<package>` with the package you changed.
+
+## Opening a pull request
+
+- Open pull requests as drafts using the [pull request template](.github/PULL_REQUEST_TEMPLATE.md).
+- List each check and its result under `Checks`, and back up any claims about GPU fleets with a live test.
+- Leave the confirmation box unticked so the human reviewer can review the diff, tick it, and mark the pull request ready for review.
