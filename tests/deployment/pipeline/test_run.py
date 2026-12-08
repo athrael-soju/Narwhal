@@ -790,7 +790,7 @@ def test_a_failed_stage_of_an_instance_that_left_the_fleet_is_invalidated(
     assert ran(make_runner().run(inputs))["check[h2]"] == (reason,)
 
 
-def test_a_stage_forgets_the_record_of_an_instance_the_fleet_dropped(
+def test_a_forgotten_instance_that_returns_gets_a_new_attempt_directory(
     make_runner, fleet, inputs, run_dir
 ):
     make_runner().run(inputs)
@@ -800,6 +800,11 @@ def test_a_stage_forgets_the_record_of_an_instance_the_fleet_dropped(
     smaller.run({**inputs, "tuning": Input.value(2, "flag")})
 
     assert "check[h2]" not in run_record.read(run_dir)["stages"]
+
+    fleet.hooks.clear()
+    make_runner().run(inputs)
+
+    assert run_record.read(run_dir)["stages"]["check[h2]"]["attempt"] == 2
 
 
 @pytest.mark.parametrize(

@@ -85,7 +85,7 @@ Stop the engine process and its sidecar after the engine has left.
 
 When the engine is still in the fleet file, `narwhal fleet status` lists it as `not a member`, and `narwhal fleet reset` joins it again.
 
-To remove the engine permanently, remove it from the fleet file. On SSH hosts, the next run stops every engine and starts the remaining engines again, so the fleet is unavailable during this time. If the host of the removed engine is also not in the fleet file, the run prints the command that stops the engine. Then [run the deployment again](../deploy/rerun.md).
+To remove the engine permanently, remove it from the fleet file and [run the deployment again](../deploy/rerun.md). On SSH hosts, the run stops every engine and starts the remaining engines again, so the fleet is unavailable during this time. If the host of the removed engine is also not in the fleet file, the run prints the command that stops the engine.
 
 ## Return the fleet to its fleet file
 

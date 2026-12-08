@@ -256,7 +256,7 @@ class Supervised:
         remaining = [role for role in used if role not in former] if present else []
         for role in (*sorted(remaining, key=node_number), *sorted(former, key=node_number)):
             why = (
-                "to start it again"
+                "before a new start"
                 if role in current
                 else f"because {role} is not in the fleet file"
             )

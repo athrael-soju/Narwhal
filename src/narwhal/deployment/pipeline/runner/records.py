@@ -138,9 +138,15 @@ class Records:
         resume: bool = False,
     ) -> dict[str, Any]:
         """New running entry for the next attempt of a stage instance."""
-        attempt = 1 if previous is None else previous["attempt"] + (0 if resume else 1)
         parts = (spec.name, instance) if instance else (spec.name,)
-        relative = Path("stages", *parts, f"attempt-{attempt}")
+        attempts = Path("stages", *parts)
+        if previous is None:
+            # An instance that left the fleet has no entry but keeps its attempt directories.
+            kept = (self.run.directory / attempts).glob("attempt-*")
+            attempt = 1 + max((int(path.name.removeprefix("attempt-")) for path in kept), default=0)
+        else:
+            attempt = previous["attempt"] + (0 if resume else 1)
+        relative = attempts / f"attempt-{attempt}"
         return {
             "stage": spec.name,
             "scope": spec.scope,
