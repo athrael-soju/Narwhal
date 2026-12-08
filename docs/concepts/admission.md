@@ -67,7 +67,7 @@ The prefill price is the one from [Placement](placement.md#prefill-price). The r
 budget = slo.ttft_s * (1 + serving.admission_margin)
 ```
 
-The refusal records one of three causes:
+The router records one of three refusal causes:
 
 - **`prompt`**: The prompt is too long for the TTFT budget on every live prefill engine.
 - **`queue`**: The prompt fits, and the work ahead of it does not.
@@ -85,7 +85,7 @@ A `slot_wait` refusal is also a signal for the role controller. See [Role contro
 
 ### Refusal response
 
-When the fleet is overloaded, the router returns HTTP 429 (`server_overloaded_error`) with the projected TTFT and budget in the error message. For `queue` refusals, `retry-after` is set to the number of seconds over budget, rounded up (at least 1). All other 429 refusals set `retry-after: 1`.
+For temporary refusals, the router returns HTTP 429 (`server_overloaded_error`) with the projected TTFT and budget in the error message. For `queue` refusals, the router sets `retry-after` to the number of seconds over budget, rounded up to at least 1. For all other 429 refusals, the router sets `retry-after: 1`.
 
 If a prompt is too long to fit within the TTFT budget on any engine in the fleet, the router returns HTTP 400 (`invalid_request_error`). Shorten the prompt or raise `slo.ttft_s`.
 

@@ -15,7 +15,7 @@ All notable changes to Narwhal are documented in this file. Releases after 0.52.
 ### Changed
 
 - **Breaking:** Under predictive admission, prompts that exceed every engine's TTFT budget return HTTP 400. Shorten the prompt or raise `slo.ttft_s`.
-- **Breaking:** Each request accepts only one prompt. Empty prompt arrays and multi-prompt requests return HTTP 400.
+- **Breaking:** The router accepts only one prompt per request. Empty prompt arrays and multi-prompt requests return HTTP 400.
 - **Breaking:** On macOS, stop local fleets with `narwhal deploy down --target local` before upgrading.
 - **Breaking:** Engine URLs must start with `http://`, engine IDs and model names cannot be empty, and `recovery.liveness_every` cannot be negative.
 - **Breaking:** SSH fleet files cannot include Kubernetes-only fields.
@@ -31,21 +31,21 @@ All notable changes to Narwhal are documented in this file. Releases after 0.52.
 - Fleets recover automatically without a manual restart after all engines fail.
 - SGLang fleets recover after losing all prefill engines or all decode engines.
 - The router stays responsive when available decode engines drop below `min_decode`.
-- SGLang engines can switch roles after aborted requests and rejoin service cleanly.
+- SGLang engines can switch roles after aborted requests and return to service after a role change.
 - Engines stay in service during fleet-wide slowdowns.
 - Invalid requests return the engine's HTTP 400, 413, or 422 error instead of HTTP 502.
 - JSON bodies with infinite numbers, invalid Unicode, or excessive nesting return HTTP 400.
 - Non-JSON engine responses return HTTP 502.
-- Single-prompt arrays work as expected.
+- Requests with a single-element `prompt` array succeed.
 - SGLang respects `max_tokens` when `max_completion_tokens` is null or 0.
 - Empty SGLang chat responses return HTTP 200.
 - Streaming requests return HTTP 503 if the router shuts down before a retry.
-- Fixed queued requests getting stuck after another request is canceled.
+- Canceling a request waiting for an engine connection passes the slot to the next queued request.
 - Standby routers remain on standby after a failed takeover and restart if their lease expires during takeover.
 - `narwhal fleet` commands work while one router in a pair is unreachable.
 - `narwhal deploy run` stops SSH engines after you remove them from the fleet file.
-- `narwhal deploy run` recovers cleanly after an interrupted first deployment.
-- Failed SSH containers are kept stopped so you can inspect their logs.
+- `narwhal deploy run` resumes after an interrupted first deployment.
+- SSH deployments stop failed containers instead of deleting them so you can inspect their logs.
 - `narwhal deploy status` handles deployment records from older releases and hosts where Docker is down.
 - `narwhal deploy status` ignores failures from engines removed from the fleet.
 - `narwhal deploy plan` handles adding or removing engines on SSH hosts.
@@ -58,7 +58,7 @@ All notable changes to Narwhal are documented in this file. Releases after 0.52.
 - Kubernetes deployments continue after failing to write the run record, and failed exports return an error to the client.
 - Engine pods can read downloaded models on volumes that enforce file permissions.
 - Model downloads handle `lost+found` directories and S3 endpoints with explicit ports.
-- `narwhal-profile` prints engine HTTP errors instead of hiding them.
+- `narwhal-profile` prints engine HTTP errors during multi-engine runs.
 - `narwhal-check --calibration-base` re-measures engines that have restarted.
 
 ## [0.55.1] - 2026-12-07

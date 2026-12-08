@@ -87,7 +87,7 @@ Stop the engine process and its sidecar after the engine has left.
 
     On SSH hosts, the next deployment restarts every engine and interrupts service.
 
-To remove an engine permanently, delete it from the fleet file and [run the deployment again](../deploy/rerun.md). Leaving it in the fleet file means `narwhal fleet reset` will add it back. If you also removed its SSH host, `narwhal deploy run` prints the command to stop the engine.
+To remove an engine permanently, delete it from the fleet file and [run the deployment again](../deploy/rerun.md). If you leave it in the fleet file, `narwhal fleet reset` adds it back. If you also removed its SSH host, `narwhal deploy run` prints the command to stop the engine.
 
 ## Return the fleet to its fleet file
 
