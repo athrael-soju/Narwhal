@@ -409,20 +409,30 @@ class _Readmission:
             return self._fail_all("fabric validation requires a peer in the opposite role")
         return True
 
+    async def _refresh_path(self, source: str, target: str) -> str | None:
+        router = self.router
+        waiting = router.transfer_refresh.waiting
+        waiting.discard(source)
+        record = router.lifecycle.records.get(source)
+        restarted = record is not None and record.restart_required
+        if not router.stale_handoff(source, target) or restarted:
+            return None
+        if target not in self.engines:
+            waiting.add(source)
+            return f"{target} must refresh its transfer state for {source}"
+        error = await router.refresh_transfer_state(target)
+        return None if error is None else f"transfer state refresh of {target} failed: {error}"
+
     async def _handoff(self, source: str, target: str, body: dict[str, Any]) -> bool:
         router, cfg, outcome, by_id = self.router, self.cfg, self.outcome, self.by_id
         if not await self._identities_unchanged():
             return False
-        if router.stale_handoff(source, target):
-            consumer = router.monitor.instances[target]
-            busy = consumer.prefill or consumer.decode
-            error = "requests are running" if busy else await router.refresh_transfer_state(target)
-            if error is not None:
-                detail = f"transfer state refresh of {target} failed: {error}"
-                outcome.fail(source, detail)
-                outcome.fail(target, detail)
-                return False
-        router.note_handoff(source, target)
+        error = await self._refresh_path(source, target)
+        if error is not None:
+            outcome.fail(source, error)
+            outcome.fail(target, error)
+            return False
+        router.role_switch.record_handoff(by_id[source].url, by_id[target].url)
         try:
             router.monitor.sent(source, target)
             handoff = await router.engines.start_handoff(

@@ -8,8 +8,10 @@ import anyio
 import httpx
 import pytest
 
+from narwhal.config import EngineSpec
 from narwhal.runtime.lifecycle.readmission import _Readmission, validate_readmission
 from narwhal.runtime.monitoring import run_controller
+from narwhal.runtime.transfer_refresh import refresh_consumers
 from narwhal.serving.policy import ServingPolicy
 from narwhal.types import Request, Role
 
@@ -249,7 +251,8 @@ async def test_an_engine_that_is_changing_roles_gets_no_inference_probe(sglang, 
     assert not engines.legs("p1")
 
 
-async def test_a_probe_that_fails_during_a_role_change_keeps_the_engine(sglang, engines):
+@pytest.mark.parametrize("finished", [False, True], ids=["running", "finished"])
+async def test_a_probe_that_overlaps_a_role_change_keeps_the_engine(sglang, engines, finished):
     client, router = await sglang(SPARE_PREFILL)
     answer = asyncio.Event()
     engines.queue("p1", (500, "boom"))
@@ -257,7 +260,10 @@ async def test_a_probe_that_fails_during_a_role_change_keeps_the_engine(sglang, 
 
     router.verifier.start("p1", "verify_inference")
     await engines.arrived(2)
-    router.scheduler.availability.switching.add("p1")
+    if finished:
+        router.monitor.instances["p1"].role = Role.DECODE
+    else:
+        router.scheduler.availability.switching.add("p1")
     answer.set()
 
     [row] = await probed(client, router)
@@ -267,7 +273,7 @@ async def test_a_probe_that_fails_during_a_role_change_keeps_the_engine(sglang, 
 
 @pytest.fixture
 def recover(monkeypatch):
-    """Return a function that runs the test handoff of a readmission validation for p1."""
+    """Return a function that runs the test handoff of a readmission validation."""
 
     async def unchanged(*args):
         return True
@@ -277,9 +283,10 @@ def recover(monkeypatch):
     monkeypatch.setattr(_Readmission, "_policy_allows", lambda self: True)
     monkeypatch.setattr(_Readmission, "_compare_models", lambda self, loaded: None)
 
-    async def run(router):
-        router.scheduler.eject("p1", "role_switch")
-        return await validate_readmission(router, ["p1"], wave=False)
+    async def run(router, iid="p1", **options):
+        if not options:
+            router.scheduler.eject(iid, "role_switch")
+        return await validate_readmission(router, [iid], wave=False, **options)
 
     return run
 
@@ -307,24 +314,54 @@ async def test_recovery_uses_a_peer_without_an_old_path_to_the_engine(sglang, en
     assert [host for host, path, _ in engines.requests if path == "/v1/completions"] == ["p1", "d1"]
 
 
-async def test_recovery_refreshes_the_old_path_of_an_idle_peer(sglang, engines, recover):
+@pytest.mark.parametrize("busy", [False, True], ids=["idle", "busy"])
+async def test_recovery_continues_after_a_peer_refreshes_its_old_path(
+    sglang, engines, recover, busy
+):
     _, router = await sglang(SPARE_PREFILL)
     await probe_then_restart_role(router, engines, ["d0"])
-    engines.queue("d0/pd_role_switch", *[(200, {"success": True})] * 2)
+    resident = router.monitor.instances["d0"].decode
+    if busy:
+        resident["r1"] = Request("r1", 8)
 
     outcome = await recover(router)
+    assert outcome.failures["p1"] == ["d0 must refresh its transfer state for p1"]
+    assert not outcome.fabric_only("p1")
+    assert not engines.legs("p1")
+
+    engines.queue("d0/pd_role_switch", *[(200, {"success": True})] * 2)
+    if busy:
+        refresh_consumers(router)
+        assert router.transfer_refresh.held == "d0"
+        resident.clear()
+    refresh_consumers(router)
+    await asyncio.gather(*router.transfer_refresh.tasks)
+
+    assert (await recover(router)).passed
+
+
+async def test_recovery_refreshes_the_old_path_of_the_ejected_engine(sglang, engines, recover):
+    _, router = await sglang(SPARE_PREFILL)
+    await probe_then_restart_role(router, engines, ["d0"])
+    router.scheduler.eject("p0", "liveness")
+    router.scheduler.eject("d0", "liveness")
+    engines.queue("d0/pd_role_switch", *[(200, {"success": True})] * 2)
+
+    outcome = await recover(router, "d0")
 
     assert outcome.passed
     assert not engines.queued["d0/pd_role_switch"]
 
 
-async def test_recovery_waits_for_a_busy_peer_with_an_old_path(sglang, engines, recover):
+async def test_a_join_records_the_path_that_its_validation_opens(sglang, engines, recover):
     _, router = await sglang(SPARE_PREFILL)
     await probe_then_restart_role(router, engines, ["d0"])
-    router.monitor.instances["d0"].decode["r1"] = Request("r1", 8)
+    router.scheduler.eject("p1", "liveness")
+    joining = EngineSpec("p2", "http://p2:8000", Role.PREFILL)
 
-    outcome = await recover(router)
+    assert (await recover(router, "p2", candidate=joining)).passed
 
-    assert "transfer state refresh of d0 failed: requests are running" in outcome.failures["p1"]
-    assert not outcome.fabric_only("p1")
-    assert not engines.legs("p1")
+    router.apply_membership(router.membership.joined(joining))
+    engines.queue("p2/pd_role_switch", (200, {"success": True}))
+    assert await router.switch_role("p2", Role.PREFILL) is None
+    assert router.stale_handoff("p2", "d0")

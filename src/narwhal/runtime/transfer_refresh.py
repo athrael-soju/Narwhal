@@ -15,11 +15,12 @@ log = logging.getLogger("narwhal.transfer_refresh")
 
 
 class TransferRefresh:
-    """Running transfer refreshes and the engine held out of placement for one."""
+    """Running transfer refreshes, the engine held for one and the producers waiting for one."""
 
     def __init__(self) -> None:
         self.tasks: set[asyncio.Task[None]] = set()
         self.held: str | None = None
+        self.waiting: set[str] = set()
 
 
 def stale_consumers(router: NarwhalRouter) -> dict[str, list[str]]:
@@ -28,7 +29,12 @@ def stale_consumers(router: NarwhalRouter) -> dict[str, list[str]]:
     live = router.scheduler.live_instances()
     if held is not None and held in router.monitor.instances:
         live.append(router.monitor.instances[held])
-    producers = [inst.iid for inst in live if inst.role is Role.PREFILL]
+    waiting = [
+        inst
+        for iid, inst in router.monitor.instances.items()
+        if iid in router.transfer_refresh.waiting and inst not in live
+    ]
+    producers = [inst.iid for inst in (*live, *waiting) if inst.role is Role.PREFILL]
     stale: dict[str, list[str]] = {}
     for inst in live:
         if inst.role is not Role.DECODE:

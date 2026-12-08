@@ -12,8 +12,8 @@ All notable changes to Narwhal are documented in this file. Releases after 0.52.
 - If an SGLang engine holds KV memory for aborted requests, a role change waits up to 45 seconds for the engine.
 - If every prefill engine or every decode engine of an SGLang fleet fails, a spare engine of the other role takes over.
 - An engine that is changing roles counts toward the minimum of its new role.
-- The router probes a suspect engine after its role change, and not during the change.
-- After a role change, an ejected SGLang engine can return to service when its peers have old KV transfer connections to it.
+- If a suspect engine is changing roles, the router probes it after the change.
+- An ejected SGLang engine returns to service after a role change, even if its peers have old KV transfer connections to it.
 - If a fleet of three or more engines slows down as a whole, its engines stay in service.
 - If an engine on probation moves to prefill, it leaves probation when its last decode stream ends.
 - TTFT estimates leave out decode engines that completed no handoff.

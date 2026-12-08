@@ -70,7 +70,7 @@ A readmission request moves `drained` or `blocked` engines to `validating` and r
 The router chooses the pairs of the fabric check from the role model of the backend:
 
 - **Router-assigned roles, one engine**: The engine hands off to the first live peer that can decode, and the first live peer that can prefill hands off to the engine. A `pin` decides what an engine can do, and its current role does not.
-- **Engine-held or fixed roles, one engine**: The router pairs the engine with a live peer in the opposite role, and the handoff runs from the prefill engine to the decode engine. With no such peer, the validation fails with `fabric validation requires a peer in the opposite role`.
+- **Engine-held or fixed roles, one engine**: The router pairs the engine with a live peer in the opposite role, and the handoff runs from the prefill engine to the decode engine. With no such peer, the validation fails with `fabric validation requires a peer in the opposite role`. In an SGLang fleet, a role change of the prefill engine makes the KV transfer state of its decode peers out of date. If every decode peer is out of date, the validation fails with `<peer> must refresh its transfer state for <engine>`. The router then refreshes a peer and repeats the validation.
 - **Wave**: Every engine that can prefill hands off at least once, and every engine that can decode receives at least once. With engine-held or fixed roles, only the pairs from a prefill engine to a decode engine run.
 
 A fleet of one engine with router-assigned roles skips the fabric check.

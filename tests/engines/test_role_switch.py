@@ -63,6 +63,23 @@ async def test_a_new_producer_generation_makes_its_consumers_stale():
     assert switcher.stale_handoff(P, D) is True
 
 
+async def test_an_interrupted_refresh_stays_due(monkeypatch):
+    switcher = HeldRoles({P: Role.PREFILL, D: Role.DECODE})
+    await switcher.place(None, (P, None), (D, None))
+    change = switcher.change_role
+
+    async def fail_decode(client, base, role, launch, **options):
+        if role is Role.DECODE:
+            raise httpx.ReadTimeout("no answer")
+        return await change(client, base, role, launch, **options)
+
+    monkeypatch.setattr(switcher, "change_role", fail_decode)
+    with pytest.raises(httpx.ReadTimeout):
+        await switcher.refresh(None, D, Role.DECODE)
+
+    assert switcher.stale_handoff(P, D) is True
+
+
 async def test_a_forgotten_engine_reads_as_stale_to_every_peer():
     switcher = HeldRoles({P: Role.PREFILL, D: Role.DECODE})
     await switcher.place(None, (P, None), (D, None))

@@ -195,7 +195,7 @@ A `verify_health` probe has the `outcome` `passed`, `failed` or `inconclusive`. 
 
 - **`producer`, `recorded_producer`**: The prefill engine of the probe and the one recorded for the suspect, when the suspect is probed as a decode engine.
 - **`consumer`**: The decode engine of the probe, when the suspect is probed as a prefill engine.
-- **`reason`**: `no_producer` or `no_consumer` when no live peer was available, or `switching` when the suspect was changing roles.
+- **`reason`**: `no_producer` or `no_consumer` when no live peer was available, or `switching` when the suspect was changing roles or refreshing its KV transfer state.
 - **`prefill_class`, `decode_class`, `producer_class`, `consumer_class`**: The failure class of each failed leg.
 
 For ejections, holds and probes, see [Engine health](../../concepts/engine-health.md). For controller decisions, see [Role control](../../concepts/role-control.md).

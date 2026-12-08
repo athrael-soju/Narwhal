@@ -52,7 +52,7 @@ The router calls the health route of the engine once. When the engine responds, 
 
 ### Inference verification
 
-The router marks the engine as an inference suspect and places it on hold until an inference probe passes. The probe sends one token through a prefill engine and a decode engine. For a suspect decode engine, the probe uses the prefill engine of the failed request first, then another available prefill engine. For a suspect prefill engine, the probe uses the available decode engines. If the suspect is changing roles, the router probes it after the change.
+The router marks the engine as an inference suspect and places it on hold until an inference probe passes. The probe sends one token through a prefill engine and a decode engine. For a suspect decode engine, the probe uses the prefill engine of the failed request first, then another available prefill engine. For a suspect prefill engine, the probe uses the available decode engines. If the suspect is changing roles or refreshing its KV transfer state, the router probes it afterward.
 
 - When both legs pass, the router clears the streaks and ends the hold.
 - When a leg of the suspect fails, the router ejects the engine with the cause `inference_probe`.
