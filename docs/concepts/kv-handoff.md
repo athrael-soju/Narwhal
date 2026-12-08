@@ -79,7 +79,7 @@ A decode leg that misses the limit fails the attempt. The router also records th
 
 A deployment calibrates the limit from measured handoffs. See [Running preflight and calibration](../measure/preflight.md).
 
-After the first token, or the first chat chunk on SGLang, the decode leg fails when the engine sends nothing for `engine.decode_read_timeout_s`.
+After the first token, or the first chat chunk on SGLang, the decode leg fails when the engine sends nothing for `engine.decode_read_timeout_s`. SGLang chat requests with `tools` are an exception. See [SGLang](../reference/configuration/engine-launch.md#sglang).
 
 ## Stale handoff paths
 

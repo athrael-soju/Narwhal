@@ -645,12 +645,7 @@ async def _decode_attempt(
         body.get("stream") and isinstance(options, dict) and options.get("include_usage")
     )
     added_usage = dialect.counts_by_usage(endpoint) and not asked_usage
-    # SGLang sends nothing while its tool parser holds back text.
-    silent_tools = (
-        dialect.role_chunk_with_output
-        and bool(body.get("tools"))
-        and body.get("tool_choice") != "none"
-    )
+    silent_tools = dialect.silent_tools(body)
     if added_usage:
         engine_body = {
             **engine_body,

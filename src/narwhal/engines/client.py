@@ -743,8 +743,13 @@ class EngineClient:
                     with suppress(asyncio.CancelledError, StopAsyncIteration, httpx.HTTPError):
                         await pending
 
+        started = False
+        silent_tools = self.dialect.silent_tools(leg)
+
         def gap() -> float | None:
-            return None if first and deadline is not None else self._read_timeout
+            if (first and deadline is not None) or (silent_tools and (started or not first)):
+                return None
+            return self._read_timeout
 
         async with AsyncExitStack() as stack:
             if self.kv.staged:
@@ -805,7 +810,6 @@ class EngineClient:
                 raise EngineError("decode", url, r.status_code, reply=detail)
             batches = await stack.enter_async_context(aclosing(sse_batches(r.aiter_bytes())))
             metadata = 0
-            started = False
             ended: tuple[str, str] | None = None
             while True:
                 try:

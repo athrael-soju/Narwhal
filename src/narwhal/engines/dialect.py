@@ -65,6 +65,10 @@ class EngineDialect(ABC):
         """Error message and parameter for a request that can't be split, or None."""
         return None
 
+    def silent_tools(self, body: dict[str, Any]) -> bool:
+        """Whether the engine can send nothing while it generates a tool call for a request."""
+        return False
+
     def counts_by_usage(self, endpoint: str) -> bool:
         """Whether output tokens can only be counted from the usage frame."""
         return False
