@@ -248,13 +248,16 @@ class OutputCheck:
     async def tokenize(self, text: str, *, special: bool = False) -> list[int]:
         """Token IDs of a text, with or without the special tokens of a prompt."""
         dialect = self.backend.dialect
+        body = {"prompt": text, "add_special_tokens": special}
         response = await self.engines.post(
             f"{self.engine.url}{dialect.tokenize_path}",
-            json=dialect.tokenize_request(self.cfg.model, {"prompt": text})
-            if special
-            else dialect.rendered_tokenize_request(self.cfg.model, text, {}),
+            json=dialect.tokenize_request(self.cfg.model, body),
         )
-        response.raise_for_status()
+        if response.status_code != 200:
+            raise ValueError(
+                f"{self.engine.iid} did not tokenize a prompt: "
+                f"HTTP {response.status_code}: {response.text[:300]}"
+            )
         payload = response.json()
         found = dialect.tokenize_token_ids(payload) if isinstance(payload, dict) else None
         if found is None:
