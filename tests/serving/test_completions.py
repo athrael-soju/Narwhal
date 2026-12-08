@@ -473,18 +473,38 @@ async def test_decode_output_without_token_ids_fails_the_attempt(
 @pytest.mark.parametrize("stream", [False, True], ids=["buffered", "streamed"])
 @pytest.mark.parametrize(
     "prompt",
-    [["a", "b"], [[1, 2], [3]], ["a", [1]], [["a", "b"]], [[[1], [2]]]],
-    ids=["strings", "token-arrays", "mixed", "nested-strings", "nested-token-arrays"],
+    [["a", "b"], [[1, 2], [3]], ["a", [1]], [["a", "b"]], [[[1], [2]]], [], [[]]],
+    ids=[
+        "strings",
+        "token-arrays",
+        "mixed",
+        "nested-strings",
+        "nested-token-arrays",
+        "empty",
+        "nested-empty",
+    ],
 )
-async def test_several_prompts_answer_400_without_an_engine_request(
+async def test_an_array_without_exactly_one_prompt_answers_400_without_an_engine_request(
     build, connect, make_config, engines, prompt, stream, tokenize
 ):
     client = await connect(build(make_config(tokenize=tokenize)))
-    body = {"prompt": prompt, "stream": stream, "messages": [], "max_tokens": 4}
+    body = {"prompt": prompt, "stream": stream, "max_tokens": 4}
 
     response = await client.post("/v1/completions", json=body)
 
     assert (response.status_code, response.json()["error"]["param"]) == (400, "prompt")
+    assert engines.requests == []
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [{"prompt": "a", "prompt_embeds": "b"}, {"prompt_embeds": ["a", "b"]}],
+    ids=["with-prompt", "several"],
+)
+async def test_several_prompts_in_prompt_embeds_answer_400(client, engines, fields):
+    response = await client.post("/v1/completions", json=fields)
+
+    assert (response.status_code, response.json()["error"]["param"]) == (400, "prompt_embeds")
     assert engines.requests == []
 
 

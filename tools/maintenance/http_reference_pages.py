@@ -125,7 +125,8 @@ COMPLETIONS = Page(
                     "`model` is a string, `stream` is a boolean, and `n`, `best_of`, "
                     "`max_tokens` and `max_completion_tokens` are 64-bit integers.",
                     "`prompt` contains one prompt: a string, an array of token IDs, or an array "
-                    "with one of these.",
+                    "with one of these. A request with `prompt_embeds` has no `prompt`, and "
+                    "`prompt_embeds` contains one prompt.",
                     "`messages` is an array of objects.",
                     "`n` and `best_of` are at most 1: the prefill leg runs with "
                     "`max_tokens=1`, and the two legs would sample differently.",
