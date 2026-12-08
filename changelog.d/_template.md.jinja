@@ -1,0 +1,57 @@
+{%- set newline = "\n" -%}
+{%- set data = sections.get("", {}) -%}
+{%- macro render_item(raw, breaking=false) -%}
+{%- set text = raw.strip() -%}
+{%- if text.startswith("- ") or text.startswith("* ") -%}
+{%- set text = text[2:].lstrip() -%}
+{%- endif -%}
+{%- if breaking and not text.startswith("**Breaking:**") -%}
+{%- set text = "**Breaking:** " ~ text -%}
+{%- endif -%}
+{{- "- " ~ text ~ newline -}}
+{%- endmacro -%}
+{%- if data.get("added") -%}
+### Added{{ newline }}{{ newline }}
+{%- for text in data["added"] -%}
+{{- render_item(text) -}}
+{%- endfor -%}
+{{ newline }}
+{%- endif -%}
+{%- if data.get("breaking") or data.get("changed") -%}
+### Changed{{ newline }}{{ newline }}
+{%- for text in data.get("breaking", {}) -%}
+{{- render_item(text, breaking=true) -}}
+{%- endfor -%}
+{%- for text in data.get("changed", {}) -%}
+{{- render_item(text) -}}
+{%- endfor -%}
+{{ newline }}
+{%- endif -%}
+{%- if data.get("deprecated") -%}
+### Deprecated{{ newline }}{{ newline }}
+{%- for text in data["deprecated"] -%}
+{{- render_item(text) -}}
+{%- endfor -%}
+{{ newline }}
+{%- endif -%}
+{%- if data.get("removed") -%}
+### Removed{{ newline }}{{ newline }}
+{%- for text in data["removed"] -%}
+{{- render_item(text) -}}
+{%- endfor -%}
+{{ newline }}
+{%- endif -%}
+{%- if data.get("security") -%}
+### Security{{ newline }}{{ newline }}
+{%- for text in data["security"] -%}
+{{- render_item(text) -}}
+{%- endfor -%}
+{{ newline }}
+{%- endif -%}
+{%- if data.get("fixed") -%}
+### Fixed{{ newline }}{{ newline }}
+{%- for text in data["fixed"] -%}
+{{- render_item(text) -}}
+{%- endfor -%}
+{{ newline }}
+{%- endif -%}

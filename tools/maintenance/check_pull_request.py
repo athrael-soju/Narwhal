@@ -12,7 +12,7 @@ from typing import Any
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from tools.maintenance import check_docs, live_tests
+from tools.maintenance import check_docs, live_tests, release
 from tools.maintenance.live_tests import REPOSITORY, api
 
 GUIDE = f"https://github.com/{REPOSITORY}/blob/main/CONTRIBUTING.md#pull-requests"
@@ -64,7 +64,8 @@ def problems(title: str, body: str, files: Iterable[str]) -> Iterator[str]:
     """Messages for the contributing guide rules that a pull request breaks."""
     match = TITLE.match(title)
     kind = match[1] if match else ""
-    user_facing = kind in USER_FACING or bool(match and (match[2] or match[3]))
+    breaking_title = bool(match and (match[2] or match[3]))
+    user_facing = kind in USER_FACING or breaking_title
     confirmation = CONFIRMATION.search(COMMENT.sub("", body.replace("\r\n", "\n")))
     text = written(body)
     page = description(text)
@@ -89,12 +90,32 @@ def problems(title: str, body: str, files: Iterable[str]) -> Iterator[str]:
         if heading and check_docs.normalize(heading[1]) in check_docs.GENERIC_HEADINGS:
             yield f"Replace the generic heading {heading[1]!r}."
     names = set(files)
-    if (
-        user_facing
-        and any(name.startswith("src/") for name in names)
-        and "CHANGELOG.md" not in names
-    ):
-        yield 'Describe the change under "## [Unreleased]" in CHANGELOG.md.'
+    prefix = f"{release.FRAGMENTS_DIR}/"
+    allowed = ", ".join(sorted(release.FRAGMENT_TYPES))
+    fragment_kinds: set[str] = set()
+    for name in sorted(names):
+        if not name.startswith(prefix):
+            continue
+        rel = name.removeprefix(prefix)
+        if rel in release.FRAGMENT_IGNORE:
+            continue
+        fragment_kind = None if "/" in rel else release.fragment_type(rel)
+        if fragment_kind is None:
+            yield (f"Rename {name} to {prefix}<issue-or-slug>.<type>.md with type in: {allowed}.")
+        else:
+            fragment_kinds.add(fragment_kind)
+    if user_facing and any(name.startswith("src/") for name in names) and not fragment_kinds:
+        yield (
+            f"Add a release note fragment under {prefix} "
+            f"(for example, {prefix}<issue>.fixed.md). See {prefix}README.md."
+        )
+    if "breaking" in fragment_kinds and not breaking_title:
+        yield (
+            'Add "!" to the PR title (for example, "feat!:" or "fix!:") '
+            "because this PR adds a .breaking.md fragment."
+        )
+    elif "added" in fragment_kinds and kind != "feat" and not breaking_title:
+        yield 'Use a "feat:" PR title because this PR adds an .added.md fragment.'
 
 
 def live_problems(

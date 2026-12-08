@@ -3,27 +3,31 @@
 from __future__ import annotations
 
 import argparse
+import base64
 import hashlib
 import json
 import os
 import re
 import subprocess
+import sys
 import tempfile
 import tomllib
 import urllib.error
 import urllib.request
+from collections.abc import Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 DESCRIPTION = (
     "Check the release identity of the checkout and publish its GitHub release and distributions. "
-    "check compares the version metadata. candidate reports whether a commit is a release commit. "
-    "pypi-status reports the state of the version on PyPI. check-distributions refuses "
-    "distributions that PyPI or the GitHub release holds with other bytes. changelog moves the "
-    "Unreleased changes of the changelog into a section for the version. publish creates the tag "
-    "and the GitHub release of HEAD and uploads the missing distributions. title checks the PR "
-    "title for a conventional commit prefix."
+    "check compares the version metadata and validates changelog fragments. candidate reports "
+    "whether a commit is a release commit. pypi-status reports the state of the version on PyPI. "
+    "check-distributions refuses distributions that PyPI or the GitHub release holds with other "
+    "bytes. changelog compiles changelog.d fragments into CHANGELOG.md for the version. sync-pr "
+    "compiles fragments, commits them to the release branch, and updates the release PR body. "
+    "publish creates the tag and the GitHub release of HEAD and uploads the missing "
+    "distributions. title checks the PR title for a conventional commit prefix."
 )
 
 REPOSITORY = "athrael-soju/Narwhal"
@@ -32,11 +36,24 @@ INITIAL_RELEASE_BRANCH = "release/v0.1.0"
 VERSION = r"(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)"
 HEADING = re.compile(
     rf"^## (?:v?({VERSION})|\[v?({VERSION})\](?:\([^\n]+\))?)"
-    rf"(?: \(\d{{4}}-\d{{2}}-\d{{2}}\)| - \d{{4}}-\d{{2}}-\d{{2}})?$",
+    rf"(?: \((\d{{4}}-\d{{2}}-\d{{2}})\)| - (\d{{4}}-\d{{2}}-\d{{2}}))?$",
     re.M,
 )
 UNRELEASED = "## [Unreleased]"
+TOWNCRIER_START = "<!-- towncrier release notes start -->"
 UNRELEASED_LINK = re.compile(rf"^\[Unreleased\]: \S+/compare/v({VERSION})\.\.\.HEAD$", re.M)
+FRAGMENTS_DIR = "changelog.d"
+FRAGMENT_TYPES = frozenset(
+    {"breaking", "added", "changed", "deprecated", "removed", "security", "fixed"}
+)
+FRAGMENT_IGNORE = frozenset({"README.md", "_template.md.jinja", ".gitkeep"})
+CREATE_COMMIT_MUTATION = """\
+mutation($input: CreateCommitOnBranchInput!) {
+  createCommitOnBranch(input: $input) {
+    commit { oid }
+  }
+}
+"""
 MANIFEST_ASSETS = frozenset(
     {"narwhal-release-manifest.json", "narwhal-release-manifest.json.sigstore.json"}
 )
@@ -80,14 +97,46 @@ def version(root: Path) -> str:
     return value
 
 
+def fragment_type(name: str) -> str | None:
+    """Fragment type for a filename in changelog.d, or None when invalid."""
+    if name in FRAGMENT_IGNORE or not name.endswith(".md") or name.startswith((".", "_")):
+        return None
+    parts = name[:-3].split(".")
+    if len(parts) < 2 or not parts[0]:
+        return None
+    kind = parts[1] if len(parts) == 2 else (parts[-2] if parts[-1].isdigit() else parts[-1])
+    return kind if kind in FRAGMENT_TYPES else None
+
+
+def fragments(root: Path) -> list[Path]:
+    """Sorted news fragment files under changelog.d, validated for name and content."""
+    directory = root / FRAGMENTS_DIR
+    if not directory.is_dir():
+        return []
+    found: list[Path] = []
+    allowed = ", ".join(sorted(FRAGMENT_TYPES))
+    for path in sorted(directory.iterdir()):
+        if path.name in FRAGMENT_IGNORE:
+            continue
+        if not path.is_file() or fragment_type(path.name) is None:
+            raise ValueError(
+                f"Invalid changelog fragment {FRAGMENTS_DIR}/{path.name}. "
+                f"Use <name>.<type>.md with type in: {allowed}"
+            )
+        if not path.read_text(encoding="utf-8").strip():
+            raise ValueError(f"Empty changelog fragment: {FRAGMENTS_DIR}/{path.name}")
+        found.append(path)
+    return found
+
+
 def notes(root: Path, expected: str) -> str:
     """Release notes of a version from the first section of the changelog."""
     text = (root / "CHANGELOG.md").read_text()
     matches = [m for m in HEADING.finditer(text) if (m[1] or m[2]) == expected]
     if len(matches) != 1:
         raise ValueError(
-            f"Expected one finalized changelog section for {expected}. Run "
-            "python tools/maintenance/release.py changelog to move the Unreleased changes into it"
+            f"Expected one finalized changelog section for {expected}. Add fragments under "
+            f"{FRAGMENTS_DIR}/ and run python tools/maintenance/release.py changelog"
         )
     match = matches[0]
     first = re.search(r"^## (?!\[Unreleased\]$).+$", text, flags=re.M)
@@ -99,35 +148,163 @@ def notes(root: Path, expected: str) -> str:
     return body
 
 
-def release_changelog(text: str, value: str, date: str) -> str:
-    """Changelog with its Unreleased changes moved into a section for a version.
+def section_date(root: Path, expected: str) -> str | None:
+    """Release date from the changelog heading for expected, or None."""
+    text = (root / "CHANGELOG.md").read_text()
+    for match in HEADING.finditer(text):
+        if (match[1] or match[2]) == expected:
+            return match[3] or match[4]
+    return None
 
-    The Unreleased section stays first and empty, and its compare link moves to the version.
-    """
-    lines = text.split("\n")
-    if lines.count(UNRELEASED) != 1:
-        raise ValueError("The changelog needs one ## [Unreleased] section")
-    start = lines.index(UNRELEASED) + 1
-    end = next(
-        (i for i in range(start, len(lines)) if lines[i].startswith("## ")),
-        len(lines),
-    )
-    body = "\n".join(lines[start:end]).strip()
-    if not body:
-        raise ValueError("The Unreleased section lists no changes")
-    if any((m[1] or m[2]) == value for m in HEADING.finditer(text)):
-        raise ValueError(f"The changelog already has a section for {value}")
+
+def check_version_bump(value: str, body: str) -> None:
+    """Check that the version bump matches Added and Breaking entries in the release notes."""
+    major, minor, patch = (int(part) for part in value.split("."))
+    has_breaking = "**Breaking:**" in body
+    has_added = bool(re.search(r"^### Added$", body, re.M))
+    if major >= 1 and has_breaking and (minor > 0 or patch > 0):
+        suggestion = f"{major + 1}.0.0"
+        raise ValueError(
+            f"Release {value} contains **Breaking:** entries. "
+            f"Bump to {suggestion} (for example with a 'Release-As: {suggestion}' footer)"
+        )
+    if patch > 0 and (has_added or has_breaking):
+        reasons = []
+        if has_added:
+            reasons.append("### Added entries")
+        if has_breaking:
+            reasons.append("**Breaking:** entries")
+        suggestion = f"{major}.{minor + 1}.0"
+        raise ValueError(
+            f"Patch release {value} contains {' and '.join(reasons)}. "
+            f"Bump to {suggestion} (for example with a 'Release-As: {suggestion}' footer)"
+        )
+
+
+def update_compare_links(text: str, value: str) -> str:
+    """Update the [Unreleased] compare link and add a compare link for value."""
     link = UNRELEASED_LINK.search(text)
     if link is None:
         raise ValueError("The changelog needs an [Unreleased] compare link ending in ...HEAD")
     previous = link[1]
-    section = [UNRELEASED, "", f"## [{value}] - {date}", "", body, ""]
-    text = "\n".join([*lines[: start - 1], *section, *lines[end:]])
     return UNRELEASED_LINK.sub(
         f"[Unreleased]: {COMPARE}/v{value}...HEAD\n[{value}]: {COMPARE}/v{previous}...v{value}",
         text,
         count=1,
     )
+
+
+def build_changelog(root: Path, value: str, date: str) -> list[Path]:
+    """Compile changelog.d fragments into CHANGELOG.md via Towncrier and return removed files."""
+    found = fragments(root)
+    if not found:
+        raise ValueError(f"No changelog fragments found in {FRAGMENTS_DIR}/")
+    changelog = root / "CHANGELOG.md"
+    text = changelog.read_text(encoding="utf-8")
+    if TOWNCRIER_START not in text:
+        raise ValueError(f"The changelog needs the marker {TOWNCRIER_START!r}")
+    if any((m[1] or m[2]) == value for m in HEADING.finditer(text)):
+        raise ValueError(f"The changelog already has a section for {value}")
+    if UNRELEASED_LINK.search(text) is None:
+        raise ValueError("The changelog needs an [Unreleased] compare link ending in ...HEAD")
+    subprocess.run(
+        [sys.executable, "-m", "towncrier", "build", "--version", value, "--date", date, "--yes"],
+        cwd=root,
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    changelog.write_text(
+        update_compare_links(changelog.read_text(encoding="utf-8"), value),
+        encoding="utf-8",
+    )
+    return found
+
+
+def release_pr_body(value: str, date: str, body: str) -> str:
+    """Release pull request body containing the finalized changelog section."""
+    return (
+        ":robot: I have created a release *beep* *boop*\n---\n\n\n"
+        f"## [{value}] - {date}\n\n"
+        f"{body}\n\n"
+        "---\n"
+        "This PR was generated with "
+        "[Release Please](https://github.com/googleapis/release-please). "
+        "See [documentation](https://github.com/googleapis/release-please#release-please)."
+    )
+
+
+def commit_changelog(
+    branch: str,
+    head_oid: str,
+    value: str,
+    changelog: bytes,
+    deleted: Sequence[str],
+) -> None:
+    """Commit the updated CHANGELOG.md and deleted fragments to branch via GitHub GraphQL API."""
+    changes: dict[str, Any] = {
+        "additions": [
+            {"path": "CHANGELOG.md", "contents": base64.b64encode(changelog).decode("ascii")}
+        ]
+    }
+    if deleted:
+        changes["deletions"] = [{"path": path} for path in deleted]
+    payload = {
+        "query": CREATE_COMMIT_MUTATION,
+        "variables": {
+            "input": {
+                "branch": {"repositoryNameWithOwner": REPOSITORY, "branchName": branch},
+                "message": {"headline": f"docs: add the {value} release notes"},
+                "expectedHeadOid": head_oid,
+                "fileChanges": changes,
+            }
+        },
+    }
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".json", delete=False) as tmp:
+        json.dump(payload, tmp)
+        tmp_path = Path(tmp.name)
+    try:
+        result = json.loads(command("gh", "api", "graphql", "--input", str(tmp_path)))
+        if result.get("errors"):
+            raise ValueError(f"GitHub GraphQL error: {result['errors']}")
+    finally:
+        tmp_path.unlink(missing_ok=True)
+
+
+def update_pr_body(number: int, body: str) -> None:
+    """Update the body of a pull request using a temporary file."""
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".md", delete=False) as tmp:
+        tmp.write(body)
+        tmp_path = Path(tmp.name)
+    try:
+        command("gh", "pr", "edit", str(number), "--repo", REPOSITORY, "--body-file", str(tmp_path))
+    finally:
+        tmp_path.unlink(missing_ok=True)
+
+
+def sync_release_pr(root: Path, branch: str, number: int, date: str) -> bool:
+    """Compile pending fragments onto branch and sync the release PR body with CHANGELOG.md.
+
+    Returns True when the release notes are finalized and synced, or False when no fragments exist.
+    """
+    value = version(root)
+    try:
+        body = notes(root, value)
+        pending = fragments(root)
+    except ValueError:
+        body = ""
+        pending = fragments(root)
+    if body and not pending:
+        update_pr_body(number, release_pr_body(value, section_date(root, value) or date, body))
+        return True
+    if not pending:
+        return False
+    head_oid = command("git", "rev-parse", "HEAD")
+    removed = build_changelog(root, value, date)
+    deleted = [path.relative_to(root).as_posix() for path in removed]
+    commit_changelog(branch, head_oid, value, (root / "CHANGELOG.md").read_bytes(), deleted)
+    update_pr_body(number, release_pr_body(value, date, notes(root, value)))
+    return True
 
 
 def validate(root: Path, tag: str | None = None) -> str:
@@ -138,7 +315,15 @@ def validate(root: Path, tag: str | None = None) -> str:
         raise ValueError("Release manifest and package version disagree")
     if tag is not None and tag != f"v{value}":
         raise ValueError("Release tag and package version disagree")
-    notes(root, value)
+    pending = fragments(root)
+    if pending:
+        names = ", ".join(path.relative_to(root).as_posix() for path in pending)
+        raise ValueError(
+            f"Uncompiled changelog fragments remain: {names}. "
+            "Run python tools/maintenance/release.py changelog"
+        )
+    body = notes(root, value)
+    check_version_bump(value, body)
     return value
 
 
@@ -379,6 +564,7 @@ def main() -> None:
             "check",
             "candidate",
             "changelog",
+            "sync-pr",
             "publish",
             "pypi-status",
             "check-distributions",
@@ -400,7 +586,18 @@ def main() -> None:
     parser.add_argument(
         "--date",
         default=datetime.now(UTC).date().isoformat(),
-        help="release date of the changelog section. Applies to changelog (default: today, UTC)",
+        help="release date of the changelog section. Applies to changelog and sync-pr "
+        "(default: today, UTC)",
+    )
+    parser.add_argument(
+        "--branch",
+        default=RELEASE_BRANCH,
+        help="release branch to commit notes to. Applies to sync-pr (default: %(default)s)",
+    )
+    parser.add_argument(
+        "--pr",
+        type=int,
+        help="pull request number whose description to update. Applies to sync-pr",
     )
     parser.add_argument(
         "--sha",
@@ -419,13 +616,24 @@ def main() -> None:
         if args.action == "title":
             check_title(os.environ["PR_TITLE"])
         elif args.action == "check":
-            value = validate(root, args.tag) if args.release or args.tag else version(root)
+            if args.release or args.tag:
+                value = validate(root, args.tag)
+            else:
+                value = version(root)
+                fragments(root)
             print(f"Version metadata agrees at {value}")
         elif args.action == "changelog":
             value = version(root)
-            path = root / "CHANGELOG.md"
-            path.write_text(release_changelog(path.read_text(), value, args.date))
-            print(f"Moved the Unreleased changes to {value}")
+            removed = build_changelog(root, value, args.date)
+            print(f"Compiled {len(removed)} changelog fragment(s) into {value}")
+        elif args.action == "sync-pr":
+            if args.pr is None:
+                raise ValueError("--pr is required for sync-pr")
+            synced = sync_release_pr(root, args.branch, args.pr, args.date)
+            if synced:
+                print(f"Synced release notes on PR #{args.pr}")
+            else:
+                print(f"No changelog fragments in {FRAGMENTS_DIR}/; skipped PR #{args.pr}")
         elif args.action == "candidate":
             selected = candidate_ref(args.sha) if args.sha else candidate(root)
             with Path(os.environ["GITHUB_OUTPUT"]).open("a") as output:

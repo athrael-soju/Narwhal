@@ -4,6 +4,8 @@ All notable changes to Narwhal are documented in this file. Releases after 0.52.
 
 ## [Unreleased]
 
+<!-- towncrier release notes start -->
+
 ## [0.56.0] - 2026-12-08
 
 ### Added
