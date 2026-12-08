@@ -125,7 +125,7 @@ The handoff does not include resident requests, so the new primary prices placem
 When a primary loses or releases its lease, it stops accepting connections. Requests in progress have up to `serving.graceful_timeout_s` to finish.
 
 - During step 6, new requests wait up to `engine.health_timeout_s`. If the router is still not ready, they return HTTP 503 `not_ready`.
-- Requests that a load balancer held during the takeover arrive together and follow the normal admission policy. In `predictive` admission mode, a request whose projected time to first token exceeds the budget receives HTTP 429 with `retry-after`. See [Admission and retries](admission.md).
+- Requests that a load balancer held during the takeover arrive together and follow the normal admission policy. In `predictive` admission mode, a request whose projected time to first token exceeds the budget is refused. See [Admission and retries](admission.md).
 - A decode leg placed on an engine that is still decoding the former primary's streams can miss its first-token deadline, which fails the attempt. The scheduler then excludes that engine from new decode legs while one of its legs awaits a first token and another decode engine is eligible. See [Placement](placement.md#candidates).
 - If decode fails before any output, the router retries the request on another engine. The new primary starts with a full retry budget. See [Admission and retries](admission.md).
 

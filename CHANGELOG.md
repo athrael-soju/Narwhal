@@ -10,7 +10,7 @@ All notable changes to Narwhal are documented in this file. Releases after 0.52.
 
 ### Changed
 
-- **Breaking:** In predictive admission, a prompt that no engine in the fleet can prefill within the TTFT budget returns a 400 error. Shorten the prompt, or raise `slo.ttft_s`.
+- **Breaking:** In predictive admission, if no engine in the fleet can prefill a prompt within the TTFT budget, the client receives a 400 error. Shorten the prompt, or raise `slo.ttft_s`. If a retry can succeed, the client receives a 429 error with `Retry-After`.
 
 ### Fixed
 

@@ -162,7 +162,7 @@ def ttft_refusal_cause(router: NarwhalRouter, req: Request, priced_s: float) -> 
 
 
 def refuse_request(state: RequestLifecycle, exc: PlacementRefused) -> JSONResponse:
-    """HTTP 429 response for a refused request, or HTTP 400 when no engine can serve its prompt."""
+    """HTTP 429 response for a refused request, or HTTP 400 for a prompt that no retry can serve."""
     router, req, rid = state.router, state.request, state.rid
     priced_s, cause = exc.predicted_s, exc.cause
     budget = router.scheduler.slo.ttft_s * (1.0 + router.cfg.admission_margin)
@@ -198,8 +198,14 @@ def refuse_request(state: RequestLifecycle, exc: PlacementRefused) -> JSONRespon
             f"refused: this prompt's own prefill prices TTFT at {floor_s:.2f}s "
             f"against the {budget:.2f}s budget{caveat}"
         )
-        if router.scheduler.fleet_may_prefill_within(req, budget):
-            advice = "retry when a faster engine is available"
+        unknown_caches = {
+            iid for iid, view in router.residency.views.items() if view.supported and not view.known
+        }
+        if req.cache_checked_at is None:
+            advice = "the prompt length is an estimate, so retry when the router is less busy"
+            headers = {"retry-after": "1"}
+        elif router.scheduler.fleet_may_prefill_within(req, budget, unknown_caches):
+            advice = "retry when a faster engine or its cached prefix is available"
             headers = {"retry-after": "1"}
         else:
             advice = "no queue drains that, so shorten the prompt or raise the TTFT budget"

@@ -311,6 +311,26 @@ async def test_a_prompt_that_fits_an_unavailable_engine_is_retryable(
     assert served.status_code == 200
 
 
+async def test_a_long_prompt_in_the_admission_queue_is_retryable(
+    build, connect, make_config, engines
+):
+    serving = ServingPolicy(queue_capacity=1, queue_timeout_s=5.0)
+    client = await connect(
+        build(make_config(admission="predictive", serving=serving), max_concurrent=1)
+    )
+    gate = asyncio.Event()
+    engines.queue("p0", gate)
+    first = asyncio.create_task(client.post("/v1/completions", json=PROMPT))
+    await engines.arrived(1)
+
+    response = await client.post("/v1/completions", json={"prompt": "x" * 100_000})
+
+    gate.set()
+    await first
+    assert (response.status_code, response.headers["retry-after"]) == (429, "1")
+    assert "the prompt length is an estimate" in response.json()["error"]["message"]
+
+
 @pytest.mark.parametrize("queue_capacity", [0, 2], ids=["no-queue", "queue"])
 async def test_predictive_admission_serves_a_request_inside_the_budget(
     build, connect, make_config, journal, queue_capacity
@@ -350,7 +370,7 @@ async def test_predictive_admission_prices_queued_prefills_with_one_curve_consta
     ("cause", "retry_after", "refused_cause", "words"),
     [
         ("queue", "2", "queue", "cheapest placement prices TTFT at 3.50s"),
-        ("prompt", "1", "prompt", "retry when a faster engine is available"),
+        ("prompt", "1", "prompt", "the prompt length is an estimate"),
         ("aggregate_unpriced", "1", "aggregate_unpriced", "zero resident decode work"),
         ("slot_wait", "1", "decode", "retry as decode work drains"),
         ("kv_capacity", "1", "decode", "measured decode concurrency"),

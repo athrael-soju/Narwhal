@@ -35,7 +35,8 @@ The response is HTTP 429 with the error type `server_overloaded_error`, or HTTP 
 | --- | --- | --- |
 | `queue` | `cheapest placement prices TTFT at <seconds>s against the <seconds>s budget; retry as the priced queue drains` | Retry after the number of seconds in the `retry-after` header. |
 | `prompt` | `this prompt's own prefill prices TTFT at <seconds>s against the <seconds>s budget; no queue drains that, so shorten the prompt or raise the TTFT budget` | The response is HTTP 400 with the error type `invalid_request_error`. Shorten the prompt, or raise `slo.ttft_s`. |
-| `prompt` | `this prompt's own prefill prices TTFT at <seconds>s against the <seconds>s budget; retry when a faster engine is available` | Run `narwhal fleet status` and find the faster engine. It is drained, ejected or in another role. |
+| `prompt` | `this prompt's own prefill prices TTFT at <seconds>s against the <seconds>s budget; retry when a faster engine or its cached prefix is available` | Run `narwhal fleet status`, and return the engines that are out of placement to service. See [Engines](engines.md). If every engine is in placement, the faster engine has the decode role. |
+| `prompt` | `this prompt's own prefill prices TTFT at <seconds>s against the <seconds>s budget; the prompt length is an estimate, so retry when the router is less busy` | Retry after one second. |
 | `slot_wait`, `kv_capacity` or `tpot` | `every live decode engine is at its measured decode concurrency or TPOT budget; retry as decode work drains` | Retry after one second. |
 | `aggregate_unpriced` | `every live engine is serving decode work; aggregate prefill pricing requires an engine with zero resident decode work; retry after decode work drains` | Retry after one second, and find why no prefill engine is live. |
 
