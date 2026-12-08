@@ -146,7 +146,7 @@ spec:
       key: <key>
 ```
 
-Set the chart value `monitoring.controlTokenSecret` to the Secret and key of `spec.controlTokenSecret`, or Prometheus cannot read the routers. For `<version>`, use the chart version that the release already runs:
+If you set `spec.controlTokenSecret`, point `monitoring.controlTokenSecret` in the chart at the same Secret and key so Prometheus can scrape the routers. Replace `<version>` with the installed chart version:
 
 ```bash
 helm upgrade narwhal oci://ghcr.io/athrael-soju/charts/narwhal --version <version> \
@@ -155,7 +155,7 @@ helm upgrade narwhal oci://ghcr.io/athrael-soju/charts/narwhal --version <versio
   --set monitoring.controlTokenSecret.key=<key>
 ```
 
-To rotate a value, specify a new Secret. For a new control token, also set `monitoring.controlTokenSecret` again. The pods read each value from a file of its Secret, not from an environment variable. For what each credential protects and which pods receive it, see [Security model](../concepts/security.md#credentials-in-containers).
+To rotate a value, specify a new Secret. If you rotate the control token, update `monitoring.controlTokenSecret` too. The pods read each value from a file of its Secret, not from an environment variable. For what each credential protects and which pods receive it, see [Security model](../concepts/security.md#credentials-in-containers).
 
 ## Set the routers and HAProxy
 
@@ -259,4 +259,4 @@ narwhal deploy down --target kubernetes --fleet narwhal-fleet.yaml
 narwhal deploy down --target kubernetes --fleet narwhal-fleet.yaml --delete
 ```
 
-The state claim and the model volume stay. To deploy a new fleet, pass a new run directory with `--run` to every command, because the current one follows the deleted fleet. To remove the controller as well, see [Uninstall the chart](helm-chart.md#uninstall-the-chart).
+The state claim and the model volume stay. The run directory stays tied to the deleted fleet, so pass a new one with `--run` when you deploy another fleet, and use it in every later command. To remove the controller as well, see [Uninstall the chart](helm-chart.md#uninstall-the-chart).

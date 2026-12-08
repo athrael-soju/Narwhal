@@ -21,7 +21,7 @@ For the complete option reference with defaults, see [`narwhal deploy`](../refer
 | Python | 3.11.4 or later |
 | Network | HTTPS access to `github.com` and `huggingface.co` for the downloads |
 | Disk | 0.3 GB with the CPU build, 2.2 GB with the CUDA 12 build |
-| Memory | 1,800 MiB of available host memory on the CPU (450 MiB for each engine), or 4.4 GB of GPU memory with the CUDA 12 build |
+| Memory | 1,800 MiB of available host memory on the CPU (450 MiB per engine), or 4.4 GB of GPU memory with the CUDA 12 build |
 | Ports | 18000 and 18101 to 18104 free on `127.0.0.1` |
 | GPU | Optional. The `cuda12` build needs an NVIDIA driver with CUDA 12 support |
 | System dependencies | On Linux, the CPU build requires GNU OpenMP and OpenSSL 3. On Debian and Ubuntu, install `libgomp1` and `libssl3`. On Debian 13 and Ubuntu 24.04, install `libssl3t64` instead of `libssl3`. A minimal container image such as `python:3.12-slim` has no `libgomp1` |
@@ -66,7 +66,7 @@ Add any of these options to change the fleet:
 - **`cuda`**: The engines run on an NVIDIA GPU whose driver supports CUDA 13.5. `auto` never selects this build.
 - **`metal`**: The engines run on the GPU of an Apple silicon Mac through Metal.
 
-To write a fleet of eight Qwen3.5-0.8B engines that run on the CPU, use this command instead of the first `init`:
+For a fleet of eight Qwen3.5-0.8B engines on the CPU, run this command instead of the first `init`:
 
 ```bash
 narwhal deploy init --target local --template direct-qwen35-08b-v1.json --engine-count 8 --accelerator none

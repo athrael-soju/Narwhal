@@ -215,7 +215,7 @@ docker build --progress=plain -t narwhal-vllm-gguf:0.30.0 deploy/vllm-gguf
 
 The build fails unless the installed packages and the plugin sources match the pins in the `Dockerfile`.
 
-Copy the image to each engine host, then print its ID on that host. Replace `<engine-host>` with the SSH destination of each engine host in turn:
+Copy the image to each engine host and print its ID there. Run both commands once per host, replacing `<engine-host>` with its SSH destination:
 
 ```bash
 docker save narwhal-vllm-gguf:0.30.0 | ssh <engine-host> docker load
