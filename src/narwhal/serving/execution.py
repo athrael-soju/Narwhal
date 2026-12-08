@@ -621,7 +621,6 @@ async def _decode_attempt(
         await prepared.handoff.settle(cancel=True)
         raise RouterHeld(hold)
     if prepared.expires_at is not None and router._clock() >= prepared.expires_at:
-        await prepared.handoff.settle(cancel=True)
         raise HandoffExpired("KV handoff expired before decode dispatch")
     state.phase = "decode"
     state.decode_attempts += 1

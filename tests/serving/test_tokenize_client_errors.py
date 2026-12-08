@@ -39,6 +39,12 @@ URL = "http://10.0.0.5:8000"
             "The engine rejected the request",
             id="nested-too-deep-to-parse",
         ),
+        pytest.param(
+            400,
+            '["1 error for Request\\nkv_transfer_params", ' + "[" * 5000 + "]" * 5000 + "]",
+            None,
+            id="nested-router-field",
+        ),
         pytest.param(400, "engine at 10.0.0.5. Retry", "engine at <engine>. Retry", id="address"),
     ],
 )

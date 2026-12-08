@@ -12,9 +12,8 @@ All notable changes to Narwhal are documented in this file. Releases after 0.52.
 
 - The journal omits the messages of engine error responses, because an engine can repeat the request in them. The journal keeps the engine, the phase and the status.
 - If an engine rejects an invalid request, the client receives the engine's 400, 413 or 422 error.
-- If the engine's error message contains an unpaired surrogate or is nested too deeply, the client receives the engine's 400, 413 or 422 error.
 - If the response to a non-streaming request contains an unpaired surrogate or an infinite log probability, the client receives a 502 error, and the journal records the request as `failed`.
-- On SGLang, a drain that starts before the decode request closes the prefill request.
+- On SGLang, if a drain starts before the router sends a request to the engines, the router does not send the prefill request.
 - If a request body contains `NaN`, `Infinity`, an unpaired surrogate, a number with too many digits or values nested more than 500 levels deep, the client receives a 400 error.
 - If a request contains more than one prompt or an empty prompt array, the client receives a 400 error. A request with one prompt in an array returns 200.
 - On SGLang, `max_tokens` applies when `max_completion_tokens` is null or 0.

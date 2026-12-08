@@ -162,7 +162,9 @@ def client_rejection(
     try:
         location, message = _error_location(exc.reply), _engine_message(exc.reply)
     except RecursionError:
-        location, message = _ECHOED_VALUE.sub("", exc.reply), ""
+        # An escaped line break before a field name hides its word boundary.
+        unescaped = re.sub(r"\\[bfnrt]", " ", exc.reply)
+        location, message = _ECHOED_VALUE.sub("", unescaped), ""
     # JSON escapes can hold unpaired surrogates, which a response cannot encode.
     message = message[:_MAX_SEARCHED].encode(errors="replace").decode()
     # SGLang writes the field bootstrap_room as "bootstrap room" in its messages.
