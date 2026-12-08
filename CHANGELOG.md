@@ -8,7 +8,7 @@ All notable changes to Narwhal are documented in this file. Releases after 0.52.
 
 ### Fixed
 
-- If the fabric interface of a local fleet is unavailable, the error message lists the network interfaces on the host.
+- When `narwhal deploy run --target local` cannot find the fabric interface, the error message lists the network interfaces on the host. Set `spec.local.interface` to a listed interface that has one IPv4 address. The default is `eth0`.
 
 ## [0.55.0] - 2026-12-07
 
