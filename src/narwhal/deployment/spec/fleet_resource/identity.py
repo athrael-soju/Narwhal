@@ -95,6 +95,8 @@ SHARED_SECRET = (
 )
 HAPROXY_ENV = "NARWHAL_KUBERNETES_HAPROXY"
 ROUTER_VOLUME_LIMIT = "1Gi"
+ROUTER_REQUESTS = {"cpu": "500m", "memory": "512Mi"}
+HAPROXY_REQUESTS = {"cpu": "100m", "memory": "256Mi"}
 ROUTER_CLAIM_SIZE = "spec.routers.size is required with spec.routers.storageClassName"
 HAPROXY_REPLICAS = 2
 TIMEOUT_ENV = "NARWHAL_STAGE_TIMEOUT_SECONDS"

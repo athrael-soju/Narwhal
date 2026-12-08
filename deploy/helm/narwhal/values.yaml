@@ -41,6 +41,10 @@ haproxy:
   disruptionBudget:
     enabled: true
 
+routers:
+  disruptionBudget:
+    enabled: true
+
 modelVolumeSources: [persistentVolumeClaim]
 # With hostPath listed above, the host directories the volume may be or lie in, such as
 # ["/srv/models"], matched by whole path segments. Empty turns hostPath off.

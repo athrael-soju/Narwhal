@@ -255,6 +255,28 @@ def test_haproxy_runs_its_config_and_leaves_a_lost_node_after_30_seconds(fleet):
     assert service["spec"]["ports"][0]["port"] == 8000
 
 
+def test_router_and_haproxy_containers_request_cpu_and_memory(fleet):
+    _, deployment, _ = objects.haproxy(fleet)
+    [haproxy] = deployment["spec"]["template"]["spec"]["containers"]
+
+    assert router(objects.routers(fleet, settings()))["resources"] == {
+        "requests": {"cpu": "500m", "memory": "512Mi"}
+    }
+    assert haproxy["resources"] == {"requests": {"cpu": "100m", "memory": "256Mi"}}
+
+
+def test_a_fleet_overrides_the_requests_of_the_router_and_haproxy_containers(fleet):
+    found = objects.Routers.of({"requests": {"cpu": "2"}}, FLEET_FILE, FILES)
+    changed = dataclasses.replace(fleet, haproxy_requests={"memory": "1Gi"})
+    _, deployment, _ = objects.haproxy(changed)
+    [haproxy] = deployment["spec"]["template"]["spec"]["containers"]
+
+    assert router(objects.routers(changed, found))["resources"] == {
+        "requests": {"cpu": "2", "memory": "512Mi"}
+    }
+    assert haproxy["resources"] == {"requests": {"cpu": "100m", "memory": "1Gi"}}
+
+
 def test_haproxy_needs_its_image(fleet):
     with pytest.raises(ValueError, match="image"):
         objects.haproxy(dataclasses.replace(fleet, haproxy_image=None))
