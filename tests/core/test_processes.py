@@ -63,24 +63,16 @@ DARWIN_PS = (
 )
 
 
-def test_darwin_stats_count_start_ticks_from_boot_and_keep_the_state_letter():
-    boot = int(time.mktime(time.strptime("Thu Dec  3 07:00:21 2026", "%a %b %d %H:%M:%S %Y")))
+def test_darwin_stats_count_start_ticks_from_the_epoch_and_keep_the_state_letter():
+    first = int(time.mktime(time.strptime("Thu Dec  3 07:00:31 2026", "%a %b %d %H:%M:%S %Y")))
 
-    found = processes.darwin_stats(DARWIN_PS, boot, {412: 400})
+    found = processes.darwin_stats(DARWIN_PS, {412: 400})
 
     ticks = processes.CLOCK_TICKS
-    assert found[1] == processes.Stat("S", 0, 1, 1, 10 * ticks)
-    assert found[412] == processes.Stat("R", 1, 412, 400, 60 * ticks)
+    assert found[1] == processes.Stat("S", 0, 1, 1, first * ticks)
+    assert found[412] == processes.Stat("R", 1, 412, 400, (first + 50) * ticks)
     assert not found[413].running
     assert set(found) == {1, 412, 413}
-
-
-def test_darwin_boot_seconds_reads_kern_boottime():
-    report = "{ sec = 1796274021, usec = 977374 } Thu Dec  3 07:00:21 2026"
-
-    assert processes.darwin_boot_seconds(report) == 1796274021
-    with pytest.raises(ValueError, match="no boot time"):
-        processes.darwin_boot_seconds("{ }")
 
 
 def test_signal_started_without_pidfd_kills_only_the_process_that_started_then(monkeypatch):

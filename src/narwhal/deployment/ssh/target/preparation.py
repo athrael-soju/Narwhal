@@ -16,7 +16,7 @@ from ...pipeline.runner.context import StageContext
 from ...pipeline.runner.contract import Outcome
 from ...provision import discovery, images
 from ...spec import topology
-from ...spec.hosts import Host, parallel
+from ...spec.hosts import SSH, Host, parallel
 from ...spec.inputs import (
     node_number,
 )
@@ -136,7 +136,9 @@ class Preparation:
         return Outcome({"staged_model": staged})
 
     def discover(self, context: StageContext) -> Outcome:
-        """Discover the engine hosts and record the fleet topology."""
+        """Discover the engine hosts, record the topology and stop engines that left the fleet."""
+        ssh = self.deployment.ssh(context)
+        self._check_homes(context, ssh)
         config = context.directory / "config"
         config.mkdir(mode=0o700)
         env = {
@@ -153,7 +155,43 @@ class Preparation:
                 login, lambda host: self.deployment.container_of(context, host, gpus="auto")
             ),
         )
+        self.deployment.supervised.stop_former_engines(context, ssh)
         return Outcome({"topology": topology.product(ssh_target.read_json(out / "topology.json"))})
+
+    def _check_homes(self, context: StageContext, ssh: SSH) -> None:
+        hosts = self.deployment.hosts()
+        directory = shlex.quote(images.remote_dir(context.run_id))
+
+        def write(host: Host) -> str:
+            return ssh.run(
+                host,
+                context.stage,
+                "write the host name to the run directory",
+                f"umask 077 && mkdir -p {directory} && echo {shlex.quote(host.id)} "
+                f"> {directory}/.host",
+            )
+
+        def read(host: Host) -> str:
+            return ssh.run(
+                host,
+                context.stage,
+                "read the host name from the run directory",
+                f"cat {directory}/.host",
+            )
+
+        for _ in parallel(ssh, write, hosts, self.deployment.concurrency):
+            pass
+        found = {
+            host.id: name
+            for host, name in parallel(ssh, read, hosts, self.deployment.concurrency)
+            if name != host.id
+        }
+        if found:
+            shared = ", ".join(host.id for host in hosts if host.id in {*found, *found.values()})
+            raise ValueError(
+                f"the SSH user has the same home directory on these hosts: {shared}; give the "
+                "user a separate home directory on each host"
+            )
 
     def images(self, context: StageContext) -> Outcome:
         """Pull the release images on a host and record their IDs."""
@@ -216,7 +254,7 @@ class Preparation:
             "images",
             "read the release images",
             f"for id in {ids}; do docker image inspect --format '{{{{.Id}}}}' \"$id\" "
-            "2> /dev/null || echo missing; done",
+            f"2> /dev/null || {{ {remote.REQUIRE_DOCKER}; echo missing; }}; done",
         )
         found = output.split()
         return recorded if found == list(recorded["images"].values()) else None

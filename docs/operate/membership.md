@@ -85,6 +85,8 @@ Stop the engine process and its sidecar after the engine has left.
 
 When the engine is still in the fleet file, `narwhal fleet status` lists it as `not a member`, and `narwhal fleet reset` joins it again. To remove the engine permanently, remove it from the fleet file and [run the deployment again](../deploy/rerun.md).
 
+On SSH hosts, the `discover` stage then stops the removed engine and its sidecar. It also stops the other engines, and the next stages start them again.
+
 ## Return the fleet to its fleet file
 
 `reset` compares the membership with the fleet file that the routers loaded, and makes these changes:

@@ -31,6 +31,7 @@ from narwhal.deployment.pipeline.runner.contract import (
     Unobserved,
     stage_result,
 )
+from narwhal.files import replace_private
 
 ALL = ("fetch", "start[h1]", "start[h2]", "check[h1]", "check[h2]", "report")
 
@@ -541,6 +542,22 @@ def test_run_refuses_a_directory_that_holds_files_but_no_record(make_runner, inp
 
     with pytest.raises(ValueError, match=r"holds stray\.txt but no run record"):
         make_runner().run(inputs)
+
+
+def test_run_removes_the_temporary_record_of_a_killed_first_write(
+    make_runner, inputs, run_dir, monkeypatch
+):
+    run_dir.mkdir(mode=0o700)
+    written = []
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "replace", lambda source, target: written.append(source))
+        replace_private(run_dir / run_record.RECORD, "{}")
+    [left] = written
+    left.write_text("{")
+
+    make_runner().run(inputs)
+
+    assert not left.exists()
 
 
 def test_run_refuses_a_run_directory_of_another_target(make_runner, inputs):

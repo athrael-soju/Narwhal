@@ -146,7 +146,9 @@ def until(args: argparse.Namespace, last_stage: str) -> str:
 
 def degraded(checks: Any, *, unobserved: bool = False) -> bool:
     """Whether any live check found a recorded fact that no longer holds."""
-    fine = ("holds", "restarted and checked", *(("not observed",) if unobserved else ()))
+    fine = {"holds", "restarted and checked", "not recorded"}
+    if unobserved:
+        fine.add("not observed")
     return any(check.state not in fine for check in checks)
 
 

@@ -172,6 +172,7 @@ def test_live_rows_print_each_check_with_its_detail(capsys):
         ((), False, False),
         (("holds", "restarted and checked"), False, False),
         (("holds", "gone"), False, True),
+        (("holds", "not recorded"), False, False),
         (("not observed",), False, True),
         (("not observed",), True, False),
     ],

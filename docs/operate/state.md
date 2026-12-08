@@ -128,10 +128,11 @@ monitoring_identity: holds
 | `gone` | The recorded process or fact does not exist. |
 | `unreadable` | `status` could not read the fact from the host. |
 | `not observed` | `status` cannot observe this fact. |
+| `not recorded` | An earlier Narwhal release deployed the fleet and did not record this fact. The next `narwhal deploy run` records it. |
 
 `status` also prints the SLO targets of the fleet, and each container on a host that the run never recorded. The next `narwhal deploy run` or `narwhal deploy down` removes such a container.
 
-On SSH hosts, `status` exits with 1 when a stage failed or timed out, and with 3 when a live check is in a state other than `holds` and `restarted and checked`. `narwhal deploy run` starts again whatever is gone or changed. See [Rerunning a deployment](../deploy/rerun.md).
+On SSH hosts, `status` exits with 1 when a stage failed or timed out, and with 3 when a live check is in a state other than `holds`, `restarted and checked` and `not recorded`. `narwhal deploy run` starts again whatever is gone or changed. See [Rerunning a deployment](../deploy/rerun.md).
 
 On Kubernetes, `status` first prints one line with the conditions of the NarwhalFleet, its current stage, its engine count and whether it serves. A stalled fleet shows a `Stalled:` line with the reason and the message. `status` also copies the run record and the finished attempts from the cluster into the run directory. For the conditions, see [NarwhalFleet status](../reference/configuration/status.md).
 

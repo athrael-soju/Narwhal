@@ -8,6 +8,7 @@ from collections.abc import Callable, Mapping, Sequence
 from functools import partial
 from typing import TYPE_CHECKING, Any, TypeVar
 
+from ... import remote
 from ...pipeline import supervision
 from ...pipeline.runner.contract import check_directory
 from ...provision import images
@@ -101,7 +102,7 @@ class Teardown:
             roles = self.deployment.engines() if prepared else []
 
             def launched(role: str) -> list[tuple[bool, str]]:
-                return self._remove_launched(
+                return self.remove_launched(
                     ssh, self.deployment.owner(role), remote_dir, record, role
                 )
 
@@ -136,7 +137,8 @@ class Teardown:
                 "down",
                 "remove the monitoring containers",
                 f"for cid in {containers}; do state=$(docker inspect --format "
-                "'{{.State.Running}}' \"$cid\" 2> /dev/null) || continue; "
+                "'{{.State.Running}}' \"$cid\" 2> /dev/null) || "
+                f"{{ {remote.REQUIRE_DOCKER}; continue; }}; "
                 'docker rm --force "$cid" > /dev/null && echo "$state $cid"; done; true',
             )
             removed = [line.split() for line in output.splitlines() if line.strip()]
@@ -296,7 +298,7 @@ class Teardown:
                 process["stopped"] = process["stopped"] or ran
 
     @staticmethod
-    def _remove_launched(
+    def remove_launched(
         ssh: SSH,
         host: Host,
         remote_dir: str,
@@ -305,6 +307,7 @@ class Teardown:
         *,
         remove: bool = True,
     ) -> list[tuple[bool, str]]:
+        """Containers started from the launch directories of a role, with whether each ran."""
         launches = images.launches(record["run_id"], role)
         removal = 'docker rm --force "$cid" > /dev/null && ' if remove else ""
         output = ssh.run(
@@ -320,7 +323,8 @@ class Teardown:
             '"label=io.narwhal.launch=$owner" 2> /dev/null)"; '
             'for cid in $ids; do case "$cid" in *[!0-9a-f]*) continue;; esac; '
             "state=$(docker inspect --format '{{.State.Running}}' \"$cid\" 2> /dev/null) || "
-            f'continue; {removal}echo "$state $cid"; done; '
+            f"{{ {remote.REQUIRE_DOCKER}; continue; }}; "
+            f'{removal}echo "$state $cid"; done; '
             "done; true",
         )
         found = [
@@ -360,7 +364,7 @@ class Teardown:
                 if role.startswith("engine-"):
                     found += [
                         {"name": role, "container": cid[:12], "running": ran, "id": cid}
-                        for ran, cid in self._remove_launched(
+                        for ran, cid in self.remove_launched(
                             ssh, host, remote_dir, record, role, remove=False
                         )
                     ]

@@ -208,7 +208,9 @@ class Runner:
                 if not found:
                     checks.append(LiveCheck(fact_key, name, "unreadable", str(current)))
                     continue
-                if isinstance(current, Unobserved):
+                if fact not in entry["products"]:
+                    checks.append(LiveCheck(fact_key, name, "not recorded"))
+                elif isinstance(current, Unobserved):
                     checks.append(LiveCheck(fact_key, name, "not observed"))
                 elif current is None:
                     checks.append(LiveCheck(fact_key, name, "gone"))

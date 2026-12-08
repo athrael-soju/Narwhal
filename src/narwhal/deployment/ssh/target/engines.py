@@ -247,7 +247,8 @@ class Engines:
             stage,
             f"remove the {name} container",
             f"state=$(docker inspect --format '{{{{.State.Running}}}}' {cid} 2> /dev/null) || "
-            f"{{ echo gone; exit 0; }}; docker rm --force {cid} > /dev/null && "
+            f"{{ {remote.REQUIRE_DOCKER}; echo gone; exit 0; }}; "
+            f"docker rm --force {cid} > /dev/null && "
             f'{{ test "$state" = true && echo running || echo stopped; }}',
         )
         return None if output.strip() in ("", "gone") else output.strip()
@@ -260,7 +261,8 @@ class Engines:
             stage,
             "read the engine container",
             "docker inspect --format '{{.State.Running}} {{.State.StartedAt}}' "
-            f"{shlex.quote(identity['container_id'])} 2> /dev/null || echo 'gone'",
+            f"{shlex.quote(identity['container_id'])} 2> /dev/null || "
+            f"{{ {remote.REQUIRE_DOCKER}; echo gone; }}",
         )
         return identity if output == f"true {identity['started_at']}" else None
 
@@ -291,7 +293,7 @@ test -e {launch}/container.id || {{ echo unstarted; exit 0; }}
 cid=$(cat {launch}/container.id)
 echo "container $cid"
 docker inspect --format '{{{{.State.Running}}}} {{{{.State.StartedAt}}}}' "$cid" 2> /dev/null ||
-  echo gone
+  {{ {remote.REQUIRE_DOCKER}; echo gone; }}
 cat {launch}/container-start.json 2> /dev/null || echo '{{}}'
 """
         output = (
