@@ -6,12 +6,17 @@ All notable changes to Narwhal are documented in this file. Releases after 0.52.
 
 ### Fixed
 
-- If the fabric interface of a local fleet is unavailable, the error message lists the network interfaces on the host.
 - If an engine rejects an invalid request, the client receives the engine's 400, 413 or 422 error.
 - If `discover` stops the engines and is then interrupted, the NarwhalFleet reports that it is not serving.
 - If an engine fails a check and you remove it from the fleet, `Ready` and `narwhal deploy status` ignore the failure.
 - If the Kubernetes controller cannot export a run, the client receives the error.
 - If the Kubernetes controller cannot write the run record, its next pass continues without a pod restart.
+
+## [0.55.1] - 2026-12-07
+
+### Fixed
+
+- When `narwhal deploy run --target local` cannot find the fabric interface, the error message lists the network interfaces on the host. Set `spec.local.interface` to a listed interface that has one IPv4 address. The default is `eth0`.
 
 ## [0.55.0] - 2026-12-07
 
@@ -559,7 +564,8 @@ Narwhal's initial public release routes LLM inference across prefill and decode 
 
 See the configuration reference for defaults and the measurement guide for deployment requirements.
 
-[Unreleased]: https://github.com/athrael-soju/Narwhal/compare/v0.55.0...HEAD
+[Unreleased]: https://github.com/athrael-soju/Narwhal/compare/v0.55.1...HEAD
+[0.55.1]: https://github.com/athrael-soju/Narwhal/compare/v0.55.0...v0.55.1
 [0.55.0]: https://github.com/athrael-soju/Narwhal/compare/v0.54.0...v0.55.0
 [0.54.0]: https://github.com/athrael-soju/Narwhal/compare/v0.53.1...v0.54.0
 [0.53.1]: https://github.com/athrael-soju/Narwhal/compare/v0.53.0...v0.53.1
