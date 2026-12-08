@@ -235,6 +235,11 @@ class RequestLifecycle:
             self.retry_reserved = False
             self.router.retry_budget.release()
 
+    @property
+    def measured_tokens(self) -> int | None:
+        """Output tokens of the request, counted by the router or reported by the engine."""
+        return self.tokens if self.router.engines.dialect.token_ids else self.reported_tokens
+
     def finish(
         self,
         terminal: str,
@@ -266,7 +271,7 @@ class RequestLifecycle:
             router.unsized_offered += 1
         self.resolve_demand(retain_unsized=terminal != "invalid")
         self.release()
-        measured = self.tokens if router.engines.dialect.token_ids else self.reported_tokens
+        measured = self.measured_tokens
         self.outcome.update(error=error, status=status, tokens=measured, terminal=terminal)
         if terminal == "cancelled":
             self.outcome["cancelled"] = True
