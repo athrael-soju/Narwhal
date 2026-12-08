@@ -48,8 +48,6 @@ def started_at_seconds(started: str) -> float:
 
 
 def _reported_boot_time() -> int:
-    if processes.DARWIN:
-        return processes.darwin_boot_seconds()
     return next(
         int(line.split()[1])
         for line in Path("/proc/stat").read_text().splitlines()
@@ -146,7 +144,8 @@ def native_start(pid: int) -> float:
     found = processes.stat(pid)
     if not found.running:
         raise ValueError(f"process {pid} is not running")
-    return boot_time() + found.start_ticks / os.sysconf("SC_CLK_TCK")
+    booted = 0 if processes.DARWIN else boot_time()
+    return booted + found.start_ticks / processes.CLOCK_TICKS
 
 
 def process_clock(*, container: str | None = None, pid: int | None = None) -> Callable[[], float]:

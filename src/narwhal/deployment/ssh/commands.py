@@ -17,6 +17,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from ... import command_results as results
+from ...observability.stack.start.services import configured_services, is_address
 from .. import model_fetch, remote
 from ..capacity import cache_groups, fabric, feasibility
 from ..capacity.estimate import (
@@ -31,6 +32,7 @@ from ..capacity.estimate import priced as price_env
 from ..launch_engine.plan import launch_dtype, unloadable_dtype
 from ..pipeline import deployment_status, progress, run_record, supervision
 from ..pipeline.command_rows import (
+    HEALTHY,
     RUNS,
     access_logs,
     decision_rows,
@@ -819,6 +821,28 @@ def _scope(args: argparse.Namespace) -> str:
 _READY = re.compile(r"monitoring: (\w+) ready at (\S+)")
 
 
+def monitoring_tunnels(scope: str, env: Mapping[str, str]) -> list[str]:
+    """Tunnel command for each address on which Prometheus or Grafana listens."""
+    defaults = deploy_inputs.MONITORING_DEFAULTS
+    listeners = {name: env.get(name) or default for name, default in defaults.items()}
+    services: dict[str, list[tuple[str, str]]] = {}
+    for local, service in zip((19090, 13000), configured_services(listeners), strict=True):
+        address = str(urlsplit(service.listener.url).hostname)
+        address = "127.0.0.1" if address == "localhost" else address
+        # `narwhal deploy tunnel` accepts only an IP address.
+        if not is_address(address):
+            continue
+        forward = f" --forward {local}:{service.listener.port}"
+        services.setdefault(address, []).append((forward, service.label))
+    return [
+        f"narwhal deploy tunnel{scope}"
+        + ("" if address == "127.0.0.1" else f" --remote-address {address}")
+        + "".join(forward for forward, _ in found)
+        + f"  # {' and '.join(label for _, label in found)}"
+        for address, found in services.items()
+    ]
+
+
 def _served(
     args: argparse.Namespace,
     env: Mapping[str, str],
@@ -856,10 +880,7 @@ def _served(
                 f"narwhal deploy tunnel{scope}{role} --remote-address {served.hostname} "
                 f"--forward 18000:{served.port}  # requests, at http://127.0.0.1:18000"
             )
-        commands.append(
-            f"narwhal deploy tunnel{scope} --forward 19090:9090 --forward 13000:3000"
-            "  # Prometheus and Grafana"
-        )
+        commands += monitoring_tunnels(scope, env)
     title = f"{name} is serving" if last else f"{name} reached {until}"
     view.succeeded(title, [fact for fact in facts if fact[1]], commands)
 
@@ -1080,7 +1101,7 @@ def _status(args: argparse.Namespace, env: dict[str, str]) -> int:
     rows, stopped = stage_rows(record, directory, quiet=console is not None)
     live = live_rows(checks, quiet=console is not None)
     if checking is not None:
-        checking.finish(live, ("holds", "restarted and checked"))
+        checking.finish(live, HEALTHY)
     slo = slo_row(record, directory)
     left = _strays(deployment) if args.target == "ssh" else (None, [])
     if console is not None:
