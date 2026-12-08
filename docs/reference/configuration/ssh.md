@@ -21,7 +21,7 @@ The host inventory, the directories on each engine host and the settings of sing
 | `ssh.hosts[].name` | | DNS label, at most 63 characters | The host's name, which `engines.nodes[].node` and the router fields use. Required. |
 | `ssh.hosts[].destination` | | SSH destination, at most 253 characters | The SSH destination: an alias of your SSH config, user@host, or ssh://user@host:port. Required. |
 | `ssh.hosts[].engines` | `true` | `true` or `false` | Whether discover places engines on the host. false for a host without GPUs that runs only a router, HAProxy or the witness. |
-| `ssh.modelDir` | | Path, 1 to 4096 characters | The checkpoint directory on each engine host, which the engine mounts read-only. Required unless every engine sets its own in `spec.ssh.engines`. |
+| `ssh.modelDir` | | Path, 1 to 4096 characters | The checkpoint directory on each engine host, which the engine mounts read-only. Required unless every engine sets its own in `spec.ssh.engines`. With `engines.model.fetch`, at least two levels below /, such as /data/model. |
 | `ssh.runDir` | | Path, 1 to 4096 characters | An existing directory on each engine host. Required unless every engine sets its own in `spec.ssh.engines`. |
 | `ssh.engines` | | List of up to 64, unique by `engine` | Per-engine settings. |
 | `ssh.engines[].engine` | | 1 to 64 | The engine's number, from 1, as discover or `engines.nodes` numbers them. Required. |

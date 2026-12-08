@@ -15,6 +15,11 @@ All notable changes to Narwhal are documented in this file. Releases after 0.52.
 - If the lease of a standby router expires during a takeover, the router exits with status 3, and its supervisor starts it again as the standby.
 - `narwhal fleet` commands work when one router of a pair does not respond.
 - For each request rate, a capacity trial lists only the role changes at that rate.
+- On Kubernetes, engine pods can read a fetched checkpoint on a volume that enforces file permissions.
+- A model fetch works on a volume with a `lost+found` directory that the fetch Job cannot read.
+- A model fetch works with an S3 endpoint that names its default port, such as `:443`.
+- After a model fetch on Kubernetes, the next `model` stage does not read every weight file again.
+- On SSH hosts, `narwhal deploy` refuses a model fetch into a directory directly below `/`.
 
 ## [0.55.1] - 2026-12-07
 

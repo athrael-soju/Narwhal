@@ -315,7 +315,9 @@ class _Client:
             request = {"User-Agent": "narwhal-model-fetch", **(headers or {})}
             path = (parts.path or "/") + (f"?{parts.query}" if parts.query else "")
             if self.signer is not None and parts.netloc == origin:
-                request.update(self.signer(parts.netloc, path, request))
+                # http.client leaves the default port out of the Host header.
+                host = parts.netloc.removesuffix(f":{connection.default_port}")
+                request.update(self.signer(host, path, request))
             try:
                 connection.request("GET", path, headers=request)
                 response = connection.getresponse()
@@ -811,12 +813,14 @@ def volume(spec: Mapping[str, Any], root: Path, token: str | None) -> dict[str, 
     source = Source(**fields)
     cache = root / ".cache" / "huggingface" / "narwhal"
     cache.mkdir(parents=True, exist_ok=True)
-    if (status := model_host.staged(checkpoint, root, expected)) is not None:
-        return {"tree_sha256": expected, "status_sha256": status, "action": "kept"}
-    tree, manifest = fetch(source, token, cache, expected, announce=print)
-    status = model_host.promote(checkpoint, tree, manifest, root)
-    shutil.rmtree(tree.parent)
-    return {"tree_sha256": expected, "status_sha256": status, "action": "staged"}
+    kept = model_host.staged(checkpoint, root, expected) is not None
+    if not kept:
+        tree, manifest = fetch(source, token, cache, expected, announce=print)
+        model_host.promote(checkpoint, tree, manifest, root)
+        shutil.rmtree(tree.parent)
+    status = model_host.share(checkpoint, root, expected)
+    action = "kept" if kept else "staged"
+    return {"tree_sha256": expected, "status_sha256": status, "action": action}
 
 
 def source_fields(found: Source) -> dict[str, Any]:

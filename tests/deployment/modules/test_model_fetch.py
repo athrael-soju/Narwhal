@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import datetime
 import hashlib
+import http.client
 import json
+import threading
 from pathlib import Path
 
 import pytest
@@ -374,6 +376,34 @@ def test_fetch_downloads_every_page_of_a_bucket_listing_with_signed_requests(
         assert "s3cr3t" not in json.dumps(headers)
 
 
+@pytest.mark.parametrize(
+    ("endpoint", "host"),
+    [
+        ("https://s3.example:443", "s3.example"),
+        ("http://127.0.0.1:80", "127.0.0.1"),
+        ("https://s3.example:9000", "s3.example:9000"),
+    ],
+)
+def test_a_request_signs_the_host_that_it_sends(monkeypatch, endpoint, host):
+    signed, sent = [], []
+
+    def send(connection, data):
+        sent.append(data)
+        raise OSError("sent")
+
+    def sign(host, path, headers):
+        signed.append(host)
+        return {}
+
+    monkeypatch.setattr(http.client.HTTPConnection, "send", send)
+
+    with pytest.raises(FetchError, match="sent"):
+        model_fetch._Client(sign, threading.Event()).json(f"{endpoint}/models")
+
+    assert signed == [host]
+    assert f"\r\nHost: {host}\r\n".encode() in sent[0]
+
+
 def test_fetch_downloads_unvouched_objects_again_when_the_digest_differs(web, tmp_path):
     serve_bucket(web, etags=False)
     lines: list[str] = []
@@ -426,8 +456,23 @@ def write_spec(tmp_path: Path, expected: str) -> Path:
     return spec
 
 
+def test_main_makes_a_tree_of_an_earlier_release_readable(web, tree_digest, tmp_path):
+    serve_hub(web)
+    root, out = tmp_path / "volume", tmp_path / "result.json"
+    spec = write_spec(tmp_path, tree_digest())
+    argv = ["volume", "--spec", str(spec), "--root", str(root), "--out", str(out)]
+    assert model_fetch.main(argv) == 0
+    (root / "config.json").chmod(0o600)
+
+    assert model_fetch.main(argv) == 0
+
+    assert (root / "config.json").stat().st_mode & 0o777 == 0o644
+    status = model_fetch.checkpoint.checkpoint_status(root)
+    assert json.loads(out.read_text())["status_sha256"] == status
+
+
 def test_main_stages_the_tree_in_the_volume_and_keeps_it_on_the_next_run(
-    web, tree_digest, tmp_path, capsys
+    web, tree_digest, tmp_path, capsys, monkeypatch
 ):
     serve_hub(web)
     spec, root, out = (
@@ -439,11 +484,15 @@ def test_main_stages_the_tree_in_the_volume_and_keeps_it_on_the_next_run(
 
     assert model_fetch.main(argv) == 0
     staged = json.loads(out.read_text())
+    modes = {
+        path.stat().st_mode & 0o777 for path in (root / "config.json", root / "weights/model.bin")
+    }
+    monkeypatch.setattr(model_fetch.checkpoint, "inspect_checkpoint", None)
     assert model_fetch.main(argv) == 0
 
     assert staged["action"] == "staged"
-    kept = json.loads(out.read_text())
-    assert (kept["action"], kept["tree_sha256"]) == ("kept", staged["tree_sha256"])
+    assert modes == {0o644}
+    assert json.loads(out.read_text()) == {**staged, "action": "kept"}
     assert (root / "weights/model.bin").read_bytes() == FILES["weights/model.bin"]
     assert "kept" in capsys.readouterr().out
 

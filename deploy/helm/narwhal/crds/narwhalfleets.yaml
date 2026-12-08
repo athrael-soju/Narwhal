@@ -7,7 +7,7 @@ metadata:
     "app.kubernetes.io/name": "narwhal"
     "app.kubernetes.io/part-of": "narwhal"
   annotations:
-    "narwhal-inference.com/schema-sha256": "fc71356f3723261e1107df3c21ef1065d2acb2bf077f5ee5c6b611dd5d2bb45c"
+    "narwhal-inference.com/schema-sha256": "9f1ff3a2e222d4b917206796a77764cbad215490bfe4056b881f76a9219590ae"
 spec:
   group: "narwhal-inference.com"
   names:
@@ -1424,7 +1424,7 @@ spec:
                           pattern: "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"
                     modelDir:
                       type: "string"
-                      description: "The checkpoint directory on each engine host, which the engine mounts read-only. Required unless every engine sets its own in spec.ssh.engines"
+                      description: "The checkpoint directory on each engine host, which the engine mounts read-only. Required unless every engine sets its own in spec.ssh.engines. With engines.model.fetch, at least two levels below /, such as /data/model"
                       maxLength: 4096
                       minLength: 1
                       pattern: "^[^\\x00-\\x1f\\x7f-\\x9f]+$"

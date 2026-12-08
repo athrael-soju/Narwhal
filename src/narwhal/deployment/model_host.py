@@ -13,7 +13,7 @@ import tarfile
 import types
 import uuid
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import Path, PurePosixPath
 from typing import IO, Any
 
@@ -212,8 +212,8 @@ def stage(
     return {"tree_sha256": expected, "status_sha256": manifest["status_sha256"], "action": "staged"}
 
 
-def promote(checkpoint: Any, tree: Path, manifest: dict[str, Any], root: Path) -> str:
-    """Make a mounted root hold exactly the fetched tree and return its status digest."""
+def promote(checkpoint: Any, tree: Path, manifest: dict[str, Any], root: Path) -> None:
+    """Make a mounted root hold exactly the fetched tree."""
     wanted = [str(row["path"]) for row in manifest["files"]]
     scratch = root / ".cache" / "huggingface"
     scratch.mkdir(parents=True, exist_ok=True)
@@ -245,20 +245,31 @@ def promote(checkpoint: Any, tree: Path, manifest: dict[str, Any], root: Path) -
         if _excluded(relative) or relative == PurePosixPath(".cache"):
             continue
         if path.is_dir() and not path.is_symlink():
-            if not any(path.iterdir()):
-                path.rmdir()
+            with suppress(PermissionError):
+                if not any(path.iterdir()):
+                    path.rmdir()
         elif relative.as_posix() not in keep:
             path.unlink()
     os.sync()
     if linked and all(os.path.samefile(tree / name, root / name) for name in wanted):
-        status_sha256 = str(checkpoint.checkpoint_status(root))
-    else:
-        found = checkpoint.inspect_checkpoint(root)
-        if found["model_tree_sha256"] != manifest["model_tree_sha256"]:
-            raise ValueError("the tree in place differs from the one fetched")
-        status_sha256 = str(found["status_sha256"])
-    _mark(root, str(manifest["model_tree_sha256"]), status_sha256)
-    return status_sha256
+        return
+    found = checkpoint.inspect_checkpoint(root)
+    if found["model_tree_sha256"] != manifest["model_tree_sha256"]:
+        raise ValueError("the tree in place differs from the one fetched")
+
+
+def share(checkpoint: Any, root: Path, tree: str) -> str:
+    """Let every user read the checkpoint, mark it as staged and return its status digest."""
+    for path in root.rglob("*"):
+        if _excluded(PurePosixPath(path.relative_to(root).as_posix())):
+            continue
+        info = path.lstat()
+        hidden = stat.S_ISREG(info.st_mode) and not info.st_mode & stat.S_IROTH
+        if hidden and info.st_uid == os.geteuid():
+            path.chmod(0o644)
+    found = str(checkpoint.checkpoint_status(root))
+    _mark(root, tree, found)
+    return found
 
 
 def status(checkpoint: Any, target: Path) -> str | None:
