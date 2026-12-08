@@ -15,11 +15,12 @@ log = logging.getLogger("narwhal.transfer_refresh")
 
 
 class TransferRefresh:
-    """Running transfer refreshes and the engine held out of placement for one."""
+    """Running transfer refreshes, the engine held for one and the producers waiting for one."""
 
     def __init__(self) -> None:
         self.tasks: set[asyncio.Task[None]] = set()
         self.held: str | None = None
+        self.waiting: set[str] = set()
 
 
 def stale_consumers(router: NarwhalRouter) -> dict[str, list[str]]:
@@ -28,7 +29,12 @@ def stale_consumers(router: NarwhalRouter) -> dict[str, list[str]]:
     live = router.scheduler.live_instances()
     if held is not None and held in router.monitor.instances:
         live.append(router.monitor.instances[held])
-    producers = [inst.iid for inst in live if inst.role is Role.PREFILL]
+    waiting = [
+        inst
+        for iid, inst in router.monitor.instances.items()
+        if iid in router.transfer_refresh.waiting and inst not in live
+    ]
+    producers = [inst.iid for inst in (*live, *waiting) if inst.role is Role.PREFILL]
     stale: dict[str, list[str]] = {}
     for inst in live:
         if inst.role is not Role.DECODE:
@@ -72,6 +78,9 @@ def refresh_consumers(router: NarwhalRouter) -> None:
         return
     decodes = router.scheduler.role_pool(Role.DECODE, router.scheduler.live_instances())
     owed = {p for producers in stale.values() for p in producers}
+    serving = {inst.iid for inst in router.scheduler.live_instances(Role.PREFILL)}
+    if serving and len(decodes) < 2:
+        owed &= serving
     starved = any(not router.scheduler.has_fresh_consumer(p, decodes) for p in owed)
     if starved:
         held = min(stale, key=lambda iid: (len(instances[iid].decode), iid))

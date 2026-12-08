@@ -6,6 +6,7 @@ import asyncio
 import math
 import time
 import uuid
+from collections.abc import Iterable
 from dataclasses import asdict, dataclass
 from typing import TYPE_CHECKING, Any
 
@@ -17,6 +18,7 @@ if TYPE_CHECKING:
 
 
 RECOVERY_RETRY_S = (5.0, 10.0, 20.0, 40.0, 60.0)
+RECOVERY_WAIT = "not part of the current whole-fleet recovery attempt"
 HELD_REASON_MAX = 300
 
 
@@ -44,6 +46,8 @@ class LifecycleManager:
 
         self.retries: dict[str, RecoveryRetry] = {}
         self.relaunch: set[str] = set()
+        self.recovery_tried: set[tuple[str, ...]] = set()
+        self.recovery_rounds = 0
 
     def begin(
         self, engines: list[str], *, wave: bool, deadline_s: float, restart: bool = True
@@ -68,7 +72,11 @@ class LifecycleManager:
 
         held = {iid for iid, rec in self.records.items() if rec.state != "active"}
         if held:
-            promote = wave and not self.wave_id and not self.router.scheduler.live_instances()
+            promote = (
+                wave
+                and not self.router.scheduler.live_instances()
+                and (not self.wave_id or all(self.recovery_held(iid) for iid in held))
+            )
             if not promote:
                 same_wave_shape = wave == bool(self.wave_id)
                 missing_identity = any(self.records[iid].old_process_start is None for iid in held)
@@ -144,7 +152,6 @@ class LifecycleManager:
             record is not None
             and record.state == "blocked"
             and not record.restart_required
-            and not record.wave_id
             and iid in self.router.scheduler.ejected
         )
 
@@ -153,6 +160,17 @@ class LifecycleManager:
         now = self.router._clock()
         retry = self.retries.setdefault(iid, RecoveryRetry(0, now + RECOVERY_RETRY_S[0]))
         return max(0.0, retry.due_at - now)
+
+    def wave_tried(self, pair: tuple[str, ...]) -> None:
+        """Count a whole-fleet recovery attempt, and set the wait before the next one."""
+        self.recovery_tried.add(pair)
+        self.wave_due(RECOVERY_RETRY_S[min(self.recovery_rounds, len(RECOVERY_RETRY_S) - 1)])
+
+    def wave_due(self, wait_s: float) -> None:
+        """Set the wait before the next probe of a whole-fleet recovery."""
+        due_at = self.router._clock() + wait_s
+        for iid in self.router.membership.ids:
+            self.retries[iid] = RecoveryRetry(0, due_at)
 
     def due_retries(self) -> list[str]:
         """Engines whose automatic readmission retry is due."""
@@ -166,13 +184,18 @@ class LifecycleManager:
                 continue
             if iid not in self.retries:
                 self.retry_later(iid)
-            retry = self.retries[iid]
-            if retry.due_at > now:
-                continue
-            retry.attempts += 1
-            retry.due_at = now + RECOVERY_RETRY_S[min(retry.attempts, len(RECOVERY_RETRY_S) - 1)]
-            due.append(iid)
+            if self.retries[iid].due_at <= now:
+                due.append(iid)
         return due
+
+    def retry_started(self, engines: Iterable[str]) -> None:
+        """Schedule the next automatic readmission retry of engines that are tried now."""
+        now = self.router._clock()
+        for iid in engines:
+            if (retry := self.retries.get(iid)) is not None:
+                retry.attempts += 1
+                wait = RECOVERY_RETRY_S[min(retry.attempts, len(RECOVERY_RETRY_S) - 1)]
+                retry.due_at = now + wait
 
     def record_old_identity(self, iid: str, process_start: float | None, error: str = "") -> None:
         """Record the process start of a draining engine, or block the drain when it is unknown."""
@@ -216,27 +239,21 @@ class LifecycleManager:
         held = {
             name
             for name, rec in self.records.items()
-            if rec.state != "active"
-            and not (
-                rec.state == "blocked"
-                and not rec.restart_required
-                and not rec.wave_id
-                and (name not in engines or not wave)
-            )
+            if rec.state != "active" and not (rec.state == "blocked" and not rec.restart_required)
         }
-        configured = set(self.router.membership.ids)
-        if wave and set(engines) != configured:
-            raise LifecycleError("whole-wave recovery must name every configured engine")
         if not wave and len(engines) != 1:
             raise LifecycleError("individual recovery must name exactly one engine")
-        if held or not set(engines).issubset(self.router.scheduler.ejected):
+        # A router of an earlier release refuses a handoff whose wave omits an engine.
+        members = self.router.membership.ids if wave else engines
+        if held or not set(members).issubset(self.router.scheduler.ejected):
             return False
         now = time.time()
         wave_id = f"wave-{uuid.uuid4().hex[:12]}" if wave else ""
-        for iid in engines:
+        for iid in members:
             self.router.scheduler.drain(iid)
             self._end_leave(iid)
-            self.records[iid] = DrainRecord(
+            earlier = self.records.get(iid)
+            self.records[iid] = record = DrainRecord(
                 iid=iid,
                 state="validating",
                 requested_at=now,
@@ -244,7 +261,11 @@ class LifecycleManager:
                 restart_required=False,
                 wave_id=wave_id,
             )
-            self._emit("recovery_validation_started", iid=iid, wave_id=wave_id)
+            if iid in engines:
+                self._emit("recovery_validation_started", iid=iid, wave_id=wave_id)
+            else:
+                record.state = "blocked"
+                record.error = (earlier.error if earlier else "") or RECOVERY_WAIT
         if wave:
             self.wave_id = wave_id
             self.router.lifecycle_blocked = f"whole-wave recovery {wave_id}"
@@ -327,6 +348,12 @@ class LifecycleManager:
                 error=record.error,
                 wave_id=record.wave_id,
             )
+        self._resume_monitoring()
+
+    def _resume_monitoring(self) -> None:
+        """Let monitoring retry a failed whole-fleet recovery."""
+        if self.wave_id and all(self.recovery_held(iid) for iid in self.router.membership.ids):
+            self.router.lifecycle_blocked = ""
 
     def readmitted(self, engines: list[str], outcome: ValidationOutcome) -> None:
         """Return validated engines to service and close the wave once all are active."""
@@ -349,11 +376,19 @@ class LifecycleManager:
                 process_start=outcome.starts[iid],
                 wave_id=self.records[iid].wave_id,
             )
+        if self.wave_id:
+            for iid in [iid for iid in self.records if self.recovery_held(iid)]:
+                del self.records[iid]
+                self.retries.pop(iid, None)
+                self.relaunch.discard(iid)
+                self.router.scheduler.draining.discard(iid)
         if self.wave_id and all(
             rec.state == "active" for rec in self.records.values() if rec.wave_id == self.wave_id
         ):
             completed = self.wave_id
             self.wave_id = ""
+            self.recovery_tried.clear()
+            self.recovery_rounds = 0
             self.router.lifecycle_blocked = ""
             self._emit("wave_readmitted", engines=sorted(engines), wave_id=completed)
             for record in self.records.values():
@@ -569,6 +604,7 @@ class LifecycleManager:
                 self.router.scheduler.drain(iid)
         self.wave_id = restored_wave_id
         self.router.lifecycle_blocked = f"whole-wave drain {self.wave_id}" if self.wave_id else ""
+        self._resume_monitoring()
         events = payload.get("events")
         self.events = (
             [dict(event) for event in events[-200:] if isinstance(event, dict)]

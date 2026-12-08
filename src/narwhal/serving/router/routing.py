@@ -186,6 +186,7 @@ class NarwhalRouter:
             self.scheduler.on_eject = lambda iid: self.lifecycle.require_restart_wave(
                 f"engine {iid} was excluded"
             )
+        self.first_output_waits: dict[asyncio.Timeout, tuple[str, str]] = {}
         self.lifecycle_transport = transport
         self.residency_client = httpx.AsyncClient(timeout=cfg.health_timeout_s, transport=transport)
         self.backend = load_backend(cfg.backend)
@@ -456,6 +457,21 @@ class NarwhalRouter:
     def _admission_mode(self) -> dict[str, Any]:
         return {"mode": self.cfg.admission, "margin": self.cfg.admission_margin}
 
+    def free_role_donors(self) -> None:
+        """End requests on lost engines so that another engine can take over a role."""
+        lost = self.scheduler.availability.lost
+        residents = {
+            rid
+            for role in Role
+            for donor in self.scheduler.roles.busy_donors(role)
+            for rid in (*donor.prefill, *donor.decode)
+        }
+        for timer, (engine, rid) in list(self.first_output_waits.items()):
+            if engine in lost and rid in residents:
+                del self.first_output_waits[timer]
+                if not timer.expired():
+                    timer.reschedule(asyncio.get_running_loop().time())
+
     def _begin_switch(self, inst: Instance, role: Role) -> None:
         self.scheduler.availability.switching.add(inst.iid)
         task = asyncio.get_running_loop().create_task(self._apply_switch(inst.iid, role))
@@ -463,7 +479,7 @@ class NarwhalRouter:
         task.add_done_callback(self.role_switches.discard)
 
     async def _apply_switch(self, iid: str, role: Role) -> None:
-        error = await self.switch_role(iid, role)
+        error = await self._engine_side(iid, role, refresh=False, wait_releases=True)
         if error is not None:
             log.warning("role switch of %s to %s failed: %s", iid, role.value, error)
             if not self.lease_lost:
@@ -499,6 +515,7 @@ class NarwhalRouter:
         role: Role,
         *,
         refresh: bool,
+        wait_releases: bool = False,
         url: str | None = None,
         attestation_url: str | None = None,
     ) -> str | None:
@@ -520,8 +537,11 @@ class NarwhalRouter:
                 transport=write_transport(self, url, attestation_url) or self.lifecycle_transport,
                 event_hooks={"request": [self.engines.request_hook(url)]},
             ) as client:
-                change = switcher.refresh if refresh else switcher.switch
-                await change(client, url, role, self.launches.get(iid))
+                launch = self.launches.get(iid)
+                if refresh:
+                    await switcher.refresh(client, url, role, launch)
+                else:
+                    await switcher.switch(client, url, role, launch, wait_releases=wait_releases)
         except StaleLeaseEpoch as exc:
             lease_refused(self, exc)
             return str(exc)

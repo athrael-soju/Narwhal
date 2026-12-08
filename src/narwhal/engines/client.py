@@ -709,10 +709,13 @@ class EngineClient:
             deadline = loop.time() + budget_s if budget_s > 0 else None
         first = True
 
-        def prefill_finished(leg: asyncio.Future[Any]) -> None:
-            nonlocal waiting, deadline
+        def check_prefill(leg: asyncio.Future[Any]) -> None:
             if leg.cancelled() or leg.exception() is not None:
                 raise EngineError("decode", url, 502, PREFILL_FAILED_DETAIL)
+
+        def prefill_finished(leg: asyncio.Future[Any]) -> None:
+            nonlocal waiting, deadline
+            check_prefill(leg)
             waiting = False
             deadline = loop.time() + budget_s if budget_s > 0 else None
 
@@ -772,10 +775,27 @@ class EngineClient:
                 remaining = (
                     max(0.0, deadline - asyncio.get_running_loop().time()) if deadline else None
                 )
+
                 # On Python 3.11, asyncio.wait_for can suppress a cancellation.
-                with self._watched(url):
+                async def connect() -> WireResponse:
                     async with asyncio.timeout(remaining):
-                        r = await opening
+                        return await opening
+
+                with self._watched(url):
+                    opened = asyncio.ensure_future(connect())
+                    try:
+                        if waiting and prefill is not None:
+                            await asyncio.wait(
+                                {opened, prefill}, return_when=asyncio.FIRST_COMPLETED
+                            )
+                            if not opened.done():
+                                check_prefill(prefill)
+                        r = await opened
+                    finally:
+                        if not opened.done():
+                            opened.cancel()
+                            with suppress(asyncio.CancelledError, TimeoutError, httpx.HTTPError):
+                                await opened
             except TimeoutError as exc:
                 raise EngineError("decode", url, 504, _first_token_detail(budget_s, 0)) from exc
             if r.status_code != 200:

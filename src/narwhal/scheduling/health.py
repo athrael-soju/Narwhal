@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 import time
 from collections import deque
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from dataclasses import dataclass, field
 
 log = logging.getLogger("narwhal.health")
@@ -82,6 +82,14 @@ class DriftTracker:
         """Engines on probation."""
         return {iid for iid, e in self._engines.items() if e.on_probation}
 
+    def end_probation(self, iid: str) -> None:
+        """Take an engine without decode work off probation."""
+        engine = self._engines.get(iid)
+        if engine is not None and engine.on_probation:
+            engine.on_probation = False
+            engine.over = engine.under = 0
+            log.info("health: %s left probation in the prefill role", iid)
+
     def evicted(self, iid: str) -> None:
         """Forget the drift history of an evicted engine."""
         self._engines.pop(iid, None)
@@ -107,8 +115,8 @@ class DriftTracker:
             for iid, e in self._engines.items()
         }
 
-    def tick(self) -> list[tuple[str, str]]:
-        """Close the drift windows that are due and return their verdicts."""
+    def tick(self, ejected: Collection[str] = ()) -> list[tuple[str, str]]:
+        """Close the drift windows that are due and compare engines in service."""
         now = self._clock()
         scored: dict[str, float] = {}
         for iid, e in self._engines.items():
@@ -125,7 +133,16 @@ class DriftTracker:
             e.scored_windows += 1
             e.last_scored_at = now
             scored[iid] = e.score
-        quorum_size = len(scored)
+        # The windows of two engines can close on different ticks.
+        recent = {
+            iid: e.score
+            for iid, e in self._engines.items()
+            if iid not in ejected
+            and e.score is not None
+            and e.last_scored_at is not None
+            and now - e.last_scored_at < 2 * self.window_s
+        }
+        quorum_size = len(recent)
 
         verdicts: list[tuple[str, str]] = []
         for iid, score in scored.items():
@@ -133,7 +150,7 @@ class DriftTracker:
             personal_band = self.band * max(e.baseline or 1.0, 1.0)
             past_band = score > personal_band
             others_over = 0
-            for other_id, other_score in scored.items():
+            for other_id, other_score in recent.items():
                 if other_id == iid:
                     continue
                 other = self._engines[other_id]
@@ -144,14 +161,14 @@ class DriftTracker:
             else:
                 majority_veto = quorum_size >= 3 and others_over * 2 >= quorum_size - 1
                 if majority_veto:
-                    others = sorted(v for k, v in scored.items() if k != iid)
+                    others = sorted(v for k, v in recent.items() if k != iid)
                     median_peer = others[len(others) // 2]
                     if median_peer > 0 and score > self.relative_band * median_peer:
                         majority_veto = False
             if e.baseline is None:
                 peers = sorted(
                     b
-                    for other_id in scored
+                    for other_id in recent
                     if other_id != iid and (b := self._engines[other_id].baseline) is not None
                 )
                 e.baseline = peers[len(peers) // 2] if peers else max(score, 1.0)

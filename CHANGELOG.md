@@ -18,6 +18,16 @@ All notable changes to Narwhal are documented in this file. Releases after 0.52.
 
 - The journal omits the messages of engine error responses, because an engine can repeat the request in them. The journal keeps the engine, the phase and the status.
 - If an engine rejects an invalid request, the client receives the engine's 400, 413 or 422 error.
+- If every engine fails, the router retries the recovery until the fleet can serve requests. Healthy engines that can serve both prefill and decode return to service while other engines are down.
+- The router responds to requests and health checks when fewer than `controller.min_decode` decode engines are available.
+- If an SGLang engine holds KV memory for aborted requests, a role change waits up to 45 seconds for the engine.
+- If every prefill engine or every decode engine of an SGLang fleet fails, a spare engine of the other role takes over.
+- An engine that is changing roles counts toward the minimum of its new role.
+- If a suspect engine is changing roles, the router probes it after the change.
+- An ejected SGLang engine can return to service after a role change when its peers have old KV transfer connections to it.
+- If a fleet of three or more engines slows down as a whole, its engines stay in service.
+- If an engine on probation moves to prefill, it leaves probation when its last decode stream ends.
+- TTFT estimates leave out decode engines that completed no handoff.
 - If you remove an engine from the fleet file but keep its SSH host, `narwhal deploy run` stops the engine and its sidecar.
 - If a router, witness or sidecar fails to start on an SSH host, its container stays on the host, and `docker logs` shows its output.
 - If the first write of `run.json` is interrupted, the next `narwhal deploy run` can use the run directory.

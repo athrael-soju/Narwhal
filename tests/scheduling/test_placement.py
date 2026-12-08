@@ -313,7 +313,7 @@ def test_forget_drops_an_engines_scheduling_state(build, clock, request_for):
     )
 
 
-def test_handoff_s_averages_the_decode_engines_handoff_delay(build, request_for, clock):
+def test_handoff_s_leaves_out_a_decode_engine_without_a_handoff(build, request_for, clock):
     scheduler = build("PDD")
     monitor = scheduler.monitor
     monitor.dispatched("d1", request_for("r0", phase="decode"))
@@ -325,7 +325,44 @@ def test_handoff_s_averages_the_decode_engines_handoff_delay(build, request_for,
     monitor.output_token("d1", "r1")
     monitor.roll_interval()
 
-    assert scheduler.handoff_s() == pytest.approx(0.25)
+    assert scheduler.handoff_s() == pytest.approx(0.5)
+
+
+def test_handoff_s_weighs_each_completed_handoff_equally(build, request_for, clock):
+    scheduler = build("PDDD")
+    monitor = scheduler.monitor
+    for iid, delays in {"d1": (0.0, 0.9), "d2": (0.0, 0.1, 0.1, 0.1)}.items():
+        for n, delay in enumerate(delays):
+            rid = f"{iid}-{n}"
+            monitor.dispatched(iid, request_for(rid, phase="decode"))
+            monitor.first_token("p0", rid)
+            clock.advance(delay)
+            monitor.output_token(iid, rid)
+    monitor.roll_interval()
+
+    assert scheduler.handoff_s() == pytest.approx(0.3)
+    monitor.roll_interval()
+    assert scheduler.handoff_s() == 0.0
+
+
+def test_an_engine_on_probation_leaves_it_in_the_prefill_role_once_its_streams_end(
+    build, request_for, clock
+):
+    health = DriftTracker(clock=clock, window_s=1.0, min_samples=1, probation_windows=1)
+    scheduler = build("PDD", health=health)
+    for residual in (1.0, 3.0):
+        health.note("d1", residual)
+        clock.advance(1.0)
+        health.tick()
+    scheduler.monitor.dispatched("d1", request_for("r0", phase="decode"))
+    scheduler.monitor.instances["d1"].role = Role.PREFILL
+    scheduler.health_pass()
+    assert health.probation_set() == {"d1"}
+
+    scheduler.monitor.finished("d1", "r0")
+    scheduler.health_pass()
+
+    assert health.probation_set() == set()
 
 
 @pytest.mark.parametrize(

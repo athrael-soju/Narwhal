@@ -7,6 +7,8 @@ import uuid
 from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, Any, TypeVar
 
+import httpx
+
 from ..runtime.standby import refusals_retried
 from ..types import Instance, Phase, Request
 from .outcomes import DEADLINE_MESSAGE, RequestExpired, failure_reason
@@ -102,19 +104,26 @@ class RequestLifecycle:
             self.demand_pending = False
             self.router.controller.demand.resolve_unsized(at=self.arrived, retain=retain_unsized)
 
-    async def wait(self, operation: Callable[[], Awaitable[T]]) -> T:
-        """Await an operation within the request deadline."""
+    async def wait(self, operation: Callable[[], Awaitable[T]], *, engine: str | None = None) -> T:
+        """Await an operation within the request deadline, or until its engine is lost."""
         remaining = self.deadline - self.router._clock()
         if remaining <= 0:
             raise RequestExpired(DEADLINE_MESSAGE)
         timer = asyncio.timeout(remaining)
+        waits = self.router.first_output_waits
         try:
             async with timer:
+                if engine is not None:
+                    waits[timer] = (engine, self.request.rid)
                 return await operation()
         except TimeoutError as exc:
-            if timer.expired():
-                raise RequestExpired(DEADLINE_MESSAGE) from exc
-            raise
+            if not timer.expired():
+                raise
+            if engine is not None and timer not in waits:
+                raise httpx.ConnectError(f"{engine} was ejected before its first output") from exc
+            raise RequestExpired(DEADLINE_MESSAGE) from exc
+        finally:
+            waits.pop(timer, None)
 
     def admit(self) -> None:
         """Take an admission seat for the request."""

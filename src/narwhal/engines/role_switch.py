@@ -35,8 +35,10 @@ class RoleSwitcher(ABC):
         base: str,
         role: Role,
         launch: Mapping[str, Any] | None = None,
+        *,
+        wait_releases: bool = False,
     ) -> None:
-        """Change an engine to a role."""
+        """Change the role of an engine, optionally after it releases KV memory."""
         ...
 
     async def place(
@@ -87,6 +89,8 @@ class FixedRoles(RoleSwitcher):
         base: str,
         role: Role,
         launch: Mapping[str, Any] | None = None,
+        *,
+        wait_releases: bool = False,
     ) -> None:
         """Leave the engine in its launch role."""
         ...
@@ -103,6 +107,8 @@ class RouterRoleSwitch(RoleSwitcher):
         base: str,
         role: Role,
         launch: Mapping[str, Any] | None = None,
+        *,
+        wait_releases: bool = False,
     ) -> None:
         """Accept the role with no call to the engine."""
         ...
@@ -124,6 +130,8 @@ class EngineHeldRoles(RoleSwitcher):
         base: str,
         role: Role,
         launch: Mapping[str, Any] | None,
+        *,
+        wait_releases: bool = False,
     ) -> bool:
         """Ask an engine to change role and return whether the role changed."""
         ...
@@ -134,10 +142,12 @@ class EngineHeldRoles(RoleSwitcher):
         base: str,
         role: Role,
         launch: Mapping[str, Any] | None = None,
+        *,
+        wait_releases: bool = False,
     ) -> None:
         """Change an engine to a role and start a new generation when it becomes a producer."""
         base = base.rstrip("/")
-        if not await self.change_role(client, base, role, launch):
+        if not await self.change_role(client, base, role, launch, wait_releases=wait_releases):
             return
         self._received[base] = {}
         if role is Role.PREFILL:
@@ -184,6 +194,8 @@ class EngineHeldRoles(RoleSwitcher):
         """Switch an engine to the other role and back."""
         other = Role.DECODE if role is Role.PREFILL else Role.PREFILL
         await self.switch(client, base, other, launch)
+        # A refresh that stops here leaves every path stale, so the router repeats it.
+        self._received.pop(base.rstrip("/"), None)
         await self.switch(client, base, role, launch)
 
 
