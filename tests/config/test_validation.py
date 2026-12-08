@@ -35,7 +35,7 @@ NONNEGATIVE = [
     *fields("controller.reactive", "demand_rise_tolerance"),
     *fields("serving", "admission_margin", "graceful_timeout_s"),
     *fields("engine", "decode_read_timeout_s"),
-    *fields("recovery", "failure_quarantine_s"),
+    *fields("recovery", "failure_quarantine_s", "liveness_every"),
     *fields("recovery.health", "probation_penalty_s", "relative_band"),
 ]
 AT_LEAST_ONE = [

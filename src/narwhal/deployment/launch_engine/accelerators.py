@@ -120,7 +120,8 @@ def hca_inventory() -> "list[dict]":
                 kind = read(entry)
                 if kind and entry.name.isdigit():
                     ndev = read(port / "gid_attrs" / "ndevs" / entry.name)
-                    gids.append({"index": int(entry.name), "type": kind, "ndev": ndev})
+                    gid = read(port / "gids" / entry.name)
+                    gids.append({"index": int(entry.name), "type": kind, "ndev": ndev, "gid": gid})
             ports.append(
                 {
                     "device": device.name,
