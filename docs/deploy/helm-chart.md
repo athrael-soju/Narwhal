@@ -141,17 +141,39 @@ Until the CustomResourceDefinition matches the schema of the controller, the fle
 
 ## Uninstall the chart
 
-`helm uninstall` keeps the state claim, the router Lease `narwhal-router`, the controller's Lease `controller.narwhal-inference.com`, and the admission policy `<namespace>-narwhal` with its binding.
+1. Delete the fleet:
 
-!!! warning
+    !!! warning
 
-    `kubectl delete crd narwhalfleets.narwhal-inference.com` deletes the fleet of every namespace in the cluster.
+        This command stops the fleet, then deletes the NarwhalFleet and the Secrets that the controller generated.
 
-Once the namespace runs no fleet, delete the policy and its binding:
+    ```bash
+    narwhal deploy down --target kubernetes --fleet narwhal-fleet.yaml --delete
+    ```
 
-```bash
-kubectl delete validatingadmissionpolicybinding narwhal-narwhal
-kubectl delete validatingadmissionpolicy narwhal-narwhal
-```
+2. Uninstall the release:
 
-When the fleet is gone for good, delete the state claim or the namespace as well, because the run directories on the claim contain the salts.
+    ```bash
+    helm uninstall narwhal --namespace narwhal
+    ```
+
+    `helm uninstall` keeps the state claim, the router Lease `narwhal-router`, the controller's Lease `controller.narwhal-inference.com`, and the admission policy `<namespace>-narwhal` with its binding.
+
+3. Delete the policy and its binding:
+
+    ```bash
+    kubectl delete validatingadmissionpolicybinding narwhal-narwhal
+    kubectl delete validatingadmissionpolicy narwhal-narwhal
+    ```
+
+4. When the fleet is gone for good, delete the state claim or the namespace as well, because the run directories on the claim contain the salts.
+
+5. If no namespace in the cluster has a fleet, you can delete the CustomResourceDefinition:
+
+    !!! warning
+
+        This command deletes the fleet of every namespace in the cluster.
+
+    ```bash
+    kubectl delete crd narwhalfleets.narwhal-inference.com
+    ```

@@ -15,6 +15,7 @@ For every field of the resource, see [NarwhalFleet](../reference/configuration/n
 - Complete [Get started](../get-started/index.md) on the workstation.
 - Install `kubectl` on the workstation. `narwhal deploy` runs `kubectl` in the current kubeconfig context, or in the context that `NARWHAL_KUBERNETES_CONTEXT` names.
 - Bind the Role `<release>-fleet-editor` to the workstation's identity, as in [Grant write access to the fleet](helm-chart.md#grant-write-access-to-the-fleet). The identity also needs `get` on `pods` and `pods/log` in the namespace, because `narwhal deploy` reads the evidence of a run from the log of an export Job's pod.
+- To send the test request through a port-forward, also grant `get` on `services`, `get` and `list` on `pods`, and `create` on `pods/portforward`.
 - Create a volume that every engine node can mount for the checkpoint, such as a PersistentVolumeClaim in the namespace.
 
 ## Write the fleet file
@@ -145,7 +146,16 @@ spec:
       key: <key>
 ```
 
-To rotate a value, specify a new Secret. The pods read each value from a file of its Secret, not from an environment variable. For what each credential protects and which pods receive it, see [Security model](../concepts/security.md#credentials-in-containers).
+Set the chart value `monitoring.controlTokenSecret` to the Secret and key of `spec.controlTokenSecret`, or Prometheus cannot read the routers. Add the usual arguments of the release to this command:
+
+```bash
+helm upgrade narwhal oci://ghcr.io/athrael-soju/charts/narwhal --version <version> \
+  --namespace narwhal --reset-then-reuse-values \
+  --set monitoring.controlTokenSecret.name=<secret> \
+  --set monitoring.controlTokenSecret.key=<key>
+```
+
+To rotate a value, specify a new Secret. For a new control token, also set `monitoring.controlTokenSecret` again. The pods read each value from a file of its Secret, not from an environment variable. For what each credential protects and which pods receive it, see [Security model](../concepts/security.md#credentials-in-containers).
 
 ## Set the routers and HAProxy
 
@@ -249,4 +259,4 @@ narwhal deploy down --target kubernetes --fleet narwhal-fleet.yaml
 narwhal deploy down --target kubernetes --fleet narwhal-fleet.yaml --delete
 ```
 
-The state claim and the model volume stay. To remove the controller as well, see [Uninstall the chart](helm-chart.md#uninstall-the-chart).
+The state claim and the model volume stay. To deploy a new fleet, pass a new run directory with `--run`, because the current one follows the deleted fleet. To remove the controller as well, see [Uninstall the chart](helm-chart.md#uninstall-the-chart).

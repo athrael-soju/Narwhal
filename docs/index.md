@@ -40,13 +40,13 @@ To run it on your own hosts, see the [SSH quick start](get-started/ssh-quick-sta
 
 ## Try it on one machine
 
-With Narwhal [installed](get-started/index.md) on a Linux or WSL2 machine, this command starts four llama.cpp engines and a router, then changes the load so that the engines change roles:
+With Narwhal [installed](get-started/index.md) on a Linux, WSL2 or Apple silicon macOS machine, this command starts four llama.cpp engines and a router, then changes the load so that the engines change roles:
 
 ```bash
 narwhal dev demo
 ```
 
-It runs on an NVIDIA GPU or on the CPU alone. The [local quick start](get-started/local-quick-start.md) covers the rest.
+It runs on an NVIDIA GPU, on the GPU of an Apple silicon Mac or on the CPU alone. The [local quick start](get-started/local-quick-start.md) covers the rest.
 
 ## Documentation
 
