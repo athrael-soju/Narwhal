@@ -93,6 +93,10 @@ While a wave is active, `/health` reports `maintenance`, `/ready` returns HTTP 5
 
 With `"wave": true` and no `engines` list, the router drains every member engine. This request drains them with a deadline of 300 seconds:
 
+!!! warning
+
+    This request takes every engine out of placement. The router returns HTTP 503 for completion requests until every engine has restarted and the wave is readmitted.
+
 ```bash
 curl -s -X POST http://127.0.0.1:18000/narwhal/lifecycle/drain \
   -H "Authorization: Bearer $NARWHAL_ROUTER_TOKEN" \
