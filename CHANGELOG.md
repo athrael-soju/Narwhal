@@ -7,6 +7,10 @@ All notable changes to Narwhal are documented in this file. Releases after 0.52.
 ### Fixed
 
 - If an engine rejects an invalid request, the client receives the engine's 400, 413 or 422 error.
+- If a takeover fails or is refused, the standby router does not become the primary.
+- If the lease of a standby router expires during a takeover, the router exits with status 3, and its supervisor starts it again as the standby.
+- `narwhal fleet` commands work when one router of a pair does not respond.
+- For each request rate, a capacity trial lists only the role changes at that rate.
 
 ## [0.55.1] - 2026-12-07
 
