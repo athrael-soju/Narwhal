@@ -23,6 +23,11 @@ pytestmark = pytest.mark.anyio
 
 PROMPT = {"prompt": "hi", "max_tokens": 4}
 CHAT = {"messages": [{"role": "user", "content": "hi"}], "max_tokens": 4}
+TOOL_CHAT = {
+    **CHAT,
+    "tools": [{"type": "function", "function": {"name": "weather"}}],
+    "tool_choice": "auto",
+}
 
 
 def events(text: str) -> list[object]:
@@ -52,6 +57,54 @@ async def test_a_chat_completion_returns_the_assistant_message(client):
     body = response.json()
     assert body["object"] == "chat.completion"
     assert body["choices"][0]["message"] == {"role": "assistant", "content": "Hello"}
+
+
+def tool_call_stream() -> bytes:
+    """Engine stream with one tool call whose arguments arrive in two chunks."""
+    start = {"index": 0, "id": "call-1", "type": "function"}
+    deltas = [
+        {"role": "assistant", "tool_calls": [{**start, "function": {"name": "weather"}}]},
+        {"tool_calls": [{"index": 0, "function": {"arguments": '{"city": '}}]},
+        {"tool_calls": [{"index": 0, "function": {"arguments": '"Oslo"}'}}]},
+    ]
+    choices = [{"index": 0, "delta": d, "token_ids": [i]} for i, d in enumerate(deltas)]
+    choices[-1]["finish_reason"] = "tool_calls"
+    return sse(*({"id": "cmpl-1", "choices": [choice]} for choice in choices))
+
+
+async def test_a_buffered_response_contains_the_complete_tool_call(client, engines):
+    engines.queue("d0", (200, tool_call_stream()))
+
+    response = await client.post("/v1/chat/completions", json=TOOL_CHAT)
+
+    [choice] = response.json()["choices"]
+    [call] = choice["message"]["tool_calls"]
+    assert call["function"] == {"name": "weather", "arguments": '{"city": "Oslo"}'}
+    assert choice["finish_reason"] == "tool_calls"
+
+
+async def test_a_streamed_response_relays_each_part_of_a_tool_call(client, engines):
+    engines.queue("d0", (200, tool_call_stream()))
+
+    response = await client.post("/v1/chat/completions", json={**TOOL_CHAT, "stream": True})
+
+    *frames, done = events(response.text)
+    parts = [f["choices"][0]["delta"]["tool_calls"][0]["function"] for f in frames]
+    assert parts == [{"name": "weather"}, {"arguments": '{"city": '}, {"arguments": '"Oslo"}'}]
+    assert frames[-1]["choices"][0]["finish_reason"] == "tool_calls"
+    assert done == "[DONE]"
+
+
+@pytest.mark.parametrize("stream", [False, True], ids=["buffered", "streamed"])
+async def test_both_engines_receive_the_tools_and_the_response_format(client, engines, stream):
+    schema = {"name": "city", "schema": {"type": "object"}}
+    extra = {"response_format": {"type": "json_schema", "json_schema": schema}, "stream": stream}
+
+    await client.post("/v1/chat/completions", json={**TOOL_CHAT, **extra})
+
+    for leg in (*engines.legs("p0"), *engines.legs("d0")):
+        assert leg["response_format"] == extra["response_format"]
+        assert (leg["tools"], leg["tool_choice"]) == (TOOL_CHAT["tools"], "auto")
 
 
 async def test_the_prefill_leg_asks_one_token_and_decode_receives_its_descriptor(client, engines):
