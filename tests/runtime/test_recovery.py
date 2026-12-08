@@ -158,6 +158,66 @@ async def test_two_working_engines_return_whichever_engines_are_broken(
         assert roles == {Role.PREFILL, Role.DECODE}
 
 
+@pytest.mark.anyio
+async def test_a_broken_engine_that_returns_late_does_not_delay_a_working_pair(
+    ejected_router, fleet, clock
+):
+    router = ejected_router()
+    fleet.silent.add("d1")
+    fleet.broken.add("d0")
+    for _ in range(20):
+        assert await readmit(router, 0.0) == []
+        clock.advance(RECOVERY_RETRY_S[-1])
+    fleet.silent.clear()
+    fleet.broken = {"d1"}
+
+    for _ in range(4):
+        if await readmit(router, 0.0):
+            break
+        clock.advance(RECOVERY_RETRY_S[-1])
+
+    assert live(router) == {"p0", "d0"}
+
+
+@pytest.mark.anyio
+async def test_a_failed_recovery_probes_at_the_configured_interval(
+    ejected_router, fleet, clock, monkeypatch
+):
+    router = ejected_router()
+    fleet.broken.add("p0")
+    assert await readmit(router, 10.0) == []
+    clock.advance(10.0)
+    assert await readmit(router, 10.0) == []
+    fleet.silent.update({"p0", "d0"})
+    clock.advance(RECOVERY_RETRY_S[0])
+    probes = []
+
+    async def healthy(url):
+        probes.append(url)
+        return False
+
+    monkeypatch.setattr(router.engines, "healthy", healthy)
+    for _ in range(30):
+        await readmit(router, 10.0)
+        clock.advance(1.0)
+
+    assert len(probes) == 3 * len(SMALL)
+
+
+@pytest.mark.anyio
+async def test_a_recovery_keeps_the_role_of_an_engine_that_is_still_switching(
+    ejected_router, fleet
+):
+    router = ejected_router(**SGLANG)
+    router.scheduler.availability.switching.add("d0")
+    fleet.silent.add("p0")
+
+    assert set(await readmit(router, 0.0)) == {"d0", "d1"}
+
+    assert router.monitor.instances["d0"].role is Role.DECODE
+    assert router.monitor.instances["d1"].role is Role.PREFILL
+
+
 @pytest.mark.parametrize("options", [{}, SGLANG], ids=["vllm", "sglang"])
 @pytest.mark.anyio
 async def test_pinned_engines_wait_for_an_engine_with_the_missing_role(

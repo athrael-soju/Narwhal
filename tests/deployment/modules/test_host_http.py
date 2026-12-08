@@ -10,6 +10,7 @@ import pytest
 from prometheus_client.samples import Sample
 
 from narwhal.deployment import host_http, remote
+from narwhal.fleet import actions
 from narwhal.observability.metrics import families
 from narwhal.runtime import witness
 
@@ -202,6 +203,29 @@ def test_overhead_reports_the_median_window_against_the_limit(
     if problem is None:
         assert result["overhead_seconds"] == pytest.approx(0.05)
         assert len(result["rounds"]) == 3
+
+
+def test_readmit_waits_while_the_router_recovers_the_whole_fleet(monkeypatch, capsys):
+    wave = {"wave_id": "wave-1", "state": "blocked", "restart_required": False}
+    back = {"state": "active", "accepts_new": True}
+    answers = iter(
+        [
+            {"wave": {"active": True, "id": "wave-1"}, "engines": {"p0": wave, "d0": wave}},
+            {"wave": {}, "engines": {"p0": back, "d0": back}, "process_starts": {"p0": 2.0}},
+        ]
+    )
+
+    async def lifecycle(client, deadline):
+        return next(answers)
+
+    async def sleep(seconds):
+        pass
+
+    monkeypatch.setattr(actions, "lifecycle", lifecycle)
+    monkeypatch.setattr(host_http.asyncio, "sleep", sleep)
+    monkeypatch.setattr(host_http, "read_token", lambda: TOKEN)
+
+    assert host_http.readmit(BASE, ["p0=1.0"], 60) == 0
 
 
 def lease(body: dict, status: int = 200, signed: bool = True):

@@ -348,7 +348,8 @@ class RoleChanges:
 
     def can_assign(self, changes: Mapping[str, Role]) -> bool:
         """Whether ejected engines may take other roles."""
-        if self.scheduler.advisory or not self.scheduler.pinned.isdisjoint(changes):
+        fixed = self.scheduler.pinned | self.scheduler.availability.switching
+        if self.scheduler.advisory or not fixed.isdisjoint(changes):
             return False
         profiles = self.scheduler.profiles
         if not any(profile.colocated_group for profile in profiles.all_profiles()):

@@ -20,7 +20,7 @@ Every lifecycle and membership request needs a complete `engine_contract`, and o
 | `drained` | No resident requests remain, and the router has recorded the engine's process start time. |
 | `deadline_exceeded` | Resident requests remained when the drain deadline expired. |
 | `validating` | The readmission checks are running. |
-| `blocked` | A check failed, the router could not read the engine's process identity, a router takeover interrupted a validation, or the `whole_wave` policy requires a restart. `error` gives the reason. |
+| `blocked` | A check failed, the router could not read the engine's process identity, a router takeover interrupted a validation, the engine is not part of the current whole-fleet recovery attempt, or the `whole_wave` policy requires a restart. `error` gives the reason. |
 
 A `deadline_exceeded` engine becomes `drained` once its last resident request ends.
 
@@ -91,7 +91,7 @@ When every engine is ejected, the router validates the engines that respond as o
 
 If the wave fails, the router tries one pair of engines at a time until a pair passes. It waits 5 seconds after each attempt. When no pair passes, the router starts another round with the full wave. The wait increases to 10, 20, 40 and then 60 seconds with each round. Between attempts, `/health` reports `degraded`.
 
-When the engines hold their roles and the engines that respond all have the same role, the router gives one of them the missing role. It changes no role if the engines are pinned, if the controller is advisory, or if a shared-device group has no profiles for the new split. The router then waits for an engine with the missing role.
+With engine-held roles, an attempt can include only engines of one role. The router then gives one of them the missing role before the validation. It changes no role if the engines are pinned, if the controller is advisory, or if a shared-device group has no profiles for the new split. If no attempt is possible, the router waits for an engine with the missing role.
 
 During operation, the router also attests each engine in service on every liveness sweep. It ejects an engine whose process start time changed, whose attestation fails, whose attested launch differs from its profiles, or whose role cannot be restored after a process change, and records a `process_excluded` event. `recovery.readmit_every` sets the interval of the recovery probe and `recovery.liveness_every` the interval of the sweep. With `liveness_every` at 0 and an engine contract, the router attests every 10 monitoring passes. See [Engine recovery](../reference/configuration/recovery.md).
 

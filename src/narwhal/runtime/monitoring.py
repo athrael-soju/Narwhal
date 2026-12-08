@@ -209,6 +209,7 @@ async def readmit(router: NarwhalRouter, after_s: float) -> list[str]:
         due += [iid for iid in router.membership.ids if router.lifecycle.recovery_held(iid)]
         if set(due) != set(router.membership.ids):
             return []
+        router.lifecycle.wave_due(after_s)
     else:
         router.lifecycle.retry_started(due)
     answers = await asyncio.gather(

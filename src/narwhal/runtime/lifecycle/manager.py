@@ -6,7 +6,6 @@ import asyncio
 import math
 import time
 import uuid
-from collections import Counter
 from collections.abc import Iterable
 from dataclasses import asdict, dataclass
 from typing import TYPE_CHECKING, Any
@@ -19,7 +18,7 @@ if TYPE_CHECKING:
 
 
 RECOVERY_RETRY_S = (5.0, 10.0, 20.0, 40.0, 60.0)
-RECOVERY_WAIT = "waiting for other engines to return to service"
+RECOVERY_WAIT = "not part of the current whole-fleet recovery attempt"
 HELD_REASON_MAX = 300
 
 
@@ -47,7 +46,8 @@ class LifecycleManager:
 
         self.retries: dict[str, RecoveryRetry] = {}
         self.relaunch: set[str] = set()
-        self.recovery_tries: Counter[tuple[str, ...]] = Counter()
+        self.recovery_tried: set[tuple[str, ...]] = set()
+        self.recovery_rounds = 0
 
     def begin(
         self, engines: list[str], *, wave: bool, deadline_s: float, restart: bool = True
@@ -163,9 +163,12 @@ class LifecycleManager:
 
     def wave_tried(self, pair: tuple[str, ...]) -> None:
         """Count a whole-fleet recovery attempt, and set the wait before the next one."""
-        wait = RECOVERY_RETRY_S[min(self.recovery_tries[pair], len(RECOVERY_RETRY_S) - 1)]
-        self.recovery_tries[pair] += 1
-        due_at = self.router._clock() + wait
+        self.recovery_tried.add(pair)
+        self.wave_due(RECOVERY_RETRY_S[min(self.recovery_rounds, len(RECOVERY_RETRY_S) - 1)])
+
+    def wave_due(self, wait_s: float) -> None:
+        """Set the wait before the next probe of a whole-fleet recovery."""
+        due_at = self.router._clock() + wait_s
         for iid in self.router.membership.ids:
             self.retries[iid] = RecoveryRetry(0, due_at)
 
@@ -240,7 +243,7 @@ class LifecycleManager:
         }
         if not wave and len(engines) != 1:
             raise LifecycleError("individual recovery must name exactly one engine")
-        # A wave holds every engine, because a router of an earlier release reads no other wave.
+        # A router of an earlier release refuses a handoff whose wave omits an engine.
         members = self.router.membership.ids if wave else engines
         if held or not set(members).issubset(self.router.scheduler.ejected):
             return False
@@ -384,7 +387,8 @@ class LifecycleManager:
         ):
             completed = self.wave_id
             self.wave_id = ""
-            self.recovery_tries.clear()
+            self.recovery_tried.clear()
+            self.recovery_rounds = 0
             self.router.lifecycle_blocked = ""
             self._emit("wave_readmitted", engines=sorted(engines), wave_id=completed)
             for record in self.records.values():

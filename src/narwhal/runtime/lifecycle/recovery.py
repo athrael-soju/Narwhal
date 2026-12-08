@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from itertools import permutations
@@ -50,16 +51,21 @@ def serving_pairs(router: NarwhalRouter, engines: list[str]) -> list[RecoveryGro
 
 
 def next_group(router: NarwhalRouter, healthy: Iterable[str]) -> RecoveryGroup | None:
-    """Least tried group of the healthy engines: all of them first, then each pair."""
+    """Next group of the healthy engines: all of them, then each pair, then another round."""
     engines = [iid for iid in healthy if iid in router.membership]
     if len(router.membership) == 1:
         return RecoveryGroup(tuple(engines)) if engines else None
     pairs = serving_pairs(router, engines)
     if not pairs:
         return None
-    tries = router.lifecycle.recovery_tries
-    used = {iid: sum(n for pair, n in tries.items() if iid in pair) for iid in engines}
+    lifecycle = router.lifecycle
+    groups = [RecoveryGroup(tuple(engines), pairs[0].roles), *pairs]
+    if all(group.pair in lifecycle.recovery_tried for group in groups):
+        lifecycle.recovery_tried.clear()
+        lifecycle.recovery_rounds += 1
+    tried = lifecycle.recovery_tried
+    used = Counter(iid for pair in tried for iid in pair)
     return min(
-        [RecoveryGroup(tuple(engines), pairs[0].roles), *pairs],
-        key=lambda group: (tries[group.pair], sum(used[iid] for iid in group.pair)),
+        [group for group in groups if group.pair not in tried],
+        key=lambda group: sum(used[iid] for iid in group.pair),
     )
