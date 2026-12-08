@@ -102,7 +102,7 @@ def phase_report(directory: Path, phase: dict[str, Any]) -> dict[str, Any]:
             row["outcome"] == "completed"
             or (
                 row["outcome"] == "http_error"
-                and row["status"] == 429
+                and row["status"] in (400, 429)
                 and "TTFT" in row.get("error_body", "")
             )
             for row in rows

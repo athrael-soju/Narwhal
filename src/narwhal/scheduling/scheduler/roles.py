@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 from collections import Counter
+from collections.abc import Mapping
 from typing import TYPE_CHECKING
 
 from ...types import Instance, Phase, Role
@@ -345,9 +346,52 @@ class RoleChanges:
         self.scheduler.refresh_floor_state()
         return chosen
 
+    def can_assign(self, changes: Mapping[str, Role]) -> bool:
+        """Whether ejected engines can change roles."""
+        fixed = self.scheduler.pinned | self.scheduler.availability.switching
+        if self.scheduler.advisory or not fixed.isdisjoint(changes):
+            return False
+        profiles = self.scheduler.profiles
+        if not any(profile.colocated_group for profile in profiles.all_profiles()):
+            return True
+        roles = {iid: inst.role for iid, inst in self.scheduler.monitor.instances.items()}
+        roles |= changes
+        prefill = sum(role is Role.PREFILL for role in roles.values())
+        return bool(profiles.profiles_for_split(roles, prefill, len(roles) - prefill, roles))
+
+    def assign(self, changes: Mapping[str, Role]) -> None:
+        """Assign roles to ejected engines before readmission."""
+        for iid, role in changes.items():
+            self.scheduler.monitor.instances[iid].role = role
+            if role is Role.DECODE:
+                self.scheduler.monitor.cold_start(iid)
+            self._last_flip[iid] = self.scheduler._clock()
+            log.info("assigning %s to the %s role during fleet recovery", iid, role.value)
+
+    def below_decode_floor(self) -> bool:
+        """Whether decode is below its minimum."""
+        decode = self.scheduler.live_instances(Role.DECODE, switching=True)
+        return len(decode) < self.scheduler.min_decode
+
+    def busy_donors(self, role: Role) -> list[Instance]:
+        """Busy engines that block a role change."""
+        scheduler = self.scheduler
+        if not scheduler.switch_requires_idle or scheduler.advisory:
+            return []
+        floors = {Role.PREFILL: scheduler.min_prefill, Role.DECODE: scheduler.min_decode}
+        other = Role.DECODE if role is Role.PREFILL else Role.PREFILL
+        donors = scheduler.live_instances(other)
+        if (
+            len(scheduler.live_instances(role, switching=True)) >= floors[role]
+            or len(donors) <= floors[other]
+        ):
+            return []
+        donors = [inst for inst in donors if inst.iid not in scheduler.pinned]
+        return donors if all(inst.prefill or inst.decode for inst in donors) else []
+
     def restore_decode_floor(self) -> Instance | None:
-        """Move a prefill engine to decode when live decode is below its minimum."""
-        if self.scheduler.decode_live() >= self.scheduler.min_decode:
+        """Move a prefill engine to decode when decode is below its minimum."""
+        if not self.below_decode_floor():
             return None
         moved = self.flip(Role.DECODE, "decode_floor", bypass_cooldown=True)
         if moved is None:

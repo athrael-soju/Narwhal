@@ -73,7 +73,18 @@ def reconcile(
     client_sent = [row for row in client_rows if row.get("sent", True)]
     client_ids = [row.get("client_rid") for row in client_sent]
     journal_ids = [row.get("client_rid") for row in terminal]
-    if len(client_sent) != len(terminal):
+    rotated_out = any(row.get("journal_rotated_out") for row in journal_rows)
+    complete = not (rotated_out and len(client_sent) > len(terminal))
+    if not complete:
+        diagnostics.append(
+            {
+                "kind": "journal_rotated_out",
+                "point": point_id,
+                "client_sent": len(client_sent),
+                "journal_terminal": len(terminal),
+            }
+        )
+    elif len(client_sent) != len(terminal):
         diagnostics.append(
             {
                 "kind": "client_journal_count",
@@ -82,7 +93,7 @@ def reconcile(
                 "journal_terminal": len(terminal),
             }
         )
-    if client_ids and all(client_ids) and all(journal_ids):
+    if complete and client_ids and all(client_ids) and all(journal_ids):
         missing = sorted(str(rid) for rid in set(client_ids) - set(journal_ids))
         extra = sorted(str(rid) for rid in set(journal_ids) - set(client_ids))
         client_duplicates = len(client_ids) - len(set(client_ids))
@@ -98,11 +109,11 @@ def reconcile(
                     "journal_duplicate_count": journal_duplicates,
                 }
             )
-    elif client_ids and all(client_ids) and journal_ids and not all(journal_ids):
+    elif complete and client_ids and all(client_ids) and journal_ids and not all(journal_ids):
         diagnostics.append({"kind": "journal_client_ids_missing", "point": point_id})
     client_complete = sum(row.get("outcome") == "completed" for row in client_sent)
     journal_complete = sum(row["terminal"] == "completed" for row in terminal)
-    if client_complete != journal_complete:
+    if complete and client_complete != journal_complete:
         diagnostics.append(
             {
                 "kind": "completed_count",
@@ -126,7 +137,7 @@ def reconcile(
         "invalid": "narwhal_invalid_requests_total",
         "cancelled": "narwhal_cancelled_total",
     }
-    for run, rows in journal_by_run.items():
+    for run, rows in journal_by_run.items() if complete else ():
         if run not in deltas:
             diagnostics.append({"kind": "missing_run_metrics", "point": point_id, "run": run})
             continue
@@ -153,23 +164,25 @@ def reconcile(
 
     timeline = []
     observed_flips = set()
-    baseline_flips = {
-        (flip.get("at"), flip.get("iid"), flip.get("to"))
-        for flip in (samples[0].get("state", {}).get("flips", []) if samples else [])
-    }
-    previous_pools = None
+    baseline_flips: dict[Any, set[tuple]] = {}
+    previous_pools: dict[Any, Any] = {}
     for sample in samples:
         state = sample.get("state")
         if state:
+            router = sample.get("router")
             pools = state.get("pools")
-            if pools != previous_pools:
-                timeline.append({"observed_at": sample["at"], "pools": pools})
-                previous_pools = pools
-            for flip in state.get("flips", []):
-                key = (flip.get("at"), flip.get("iid"), flip.get("to"))
-                if key not in observed_flips and key not in baseline_flips:
+            if pools != previous_pools.get(router):
+                timeline.append({"observed_at": sample["at"], "router": router, "pools": pools})
+                previous_pools[router] = pools
+            flips = {
+                (flip.get("at"), flip.get("iid"), flip.get("to")): flip
+                for flip in state.get("flips", [])
+            }
+            baseline = baseline_flips.setdefault(router, set(flips))
+            for key, flip in flips.items():
+                if key not in observed_flips and key not in baseline:
                     observed_flips.add(key)
-                    timeline.append({"observed_at": sample["at"], "flip": flip})
+                    timeline.append({"observed_at": sample["at"], "router": router, "flip": flip})
     flip_count = sum(values.get("narwhal_flips_total", 0) for values in deltas.values())
     if flip_count > len(observed_flips):
         diagnostics.append(

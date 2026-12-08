@@ -163,7 +163,7 @@ class _Readmission:
             by_id[candidate.iid] = candidate
         targets = self.targets = [by_id[iid] for iid in engines]
         if self.wave:
-            self.participants = list(router.membership)
+            self.participants = targets
             self.pairs = validation_pairs(self.participants)
         else:
             live = router.scheduler.live_instances(exclude=set(engines))
@@ -173,7 +173,15 @@ class _Readmission:
                     if candidate is not None
                     else router.monitor.instances[targets[0].iid].role
                 )
-                self.pairs = role_bound_pairs(targets[0].iid, role, live)
+                target = targets[0].iid
+                live.sort(
+                    key=lambda peer: (
+                        router.stale_handoff(target, peer.iid)
+                        if role is Role.PREFILL
+                        else router.stale_handoff(peer.iid, target)
+                    )
+                )
+                self.pairs = role_bound_pairs(target, role, live)
                 if not self.pairs:
                     return self._fail_all("fabric validation requires a peer in the opposite role")
             else:
@@ -401,10 +409,30 @@ class _Readmission:
             return self._fail_all("fabric validation requires a peer in the opposite role")
         return True
 
+    async def _refresh_path(self, source: str, target: str) -> str | None:
+        router = self.router
+        waiting = router.transfer_refresh.waiting
+        waiting.discard(source)
+        record = router.lifecycle.records.get(source) if source in self.engines else None
+        restarted = record is not None and record.restart_required
+        if not router.stale_handoff(source, target) or restarted:
+            return None
+        if target not in self.engines:
+            waiting.add(source)
+            return f"{target} must refresh its transfer state for {source}"
+        error = await router.refresh_transfer_state(target)
+        return None if error is None else f"transfer state refresh for {target} failed: {error}"
+
     async def _handoff(self, source: str, target: str, body: dict[str, Any]) -> bool:
         router, cfg, outcome, by_id = self.router, self.cfg, self.outcome, self.by_id
         if not await self._identities_unchanged():
             return False
+        error = await self._refresh_path(source, target)
+        if error is not None:
+            outcome.fail(source, error)
+            outcome.fail(target, error)
+            return False
+        router.role_switch.record_handoff(by_id[source].url, by_id[target].url)
         try:
             router.monitor.sent(source, target)
             handoff = await router.engines.start_handoff(

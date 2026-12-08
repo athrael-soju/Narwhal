@@ -17,6 +17,7 @@ import httpx
 
 from narwhal.deployment import load_trial as trial
 from narwhal.files import digest as file_digest
+from narwhal.observability.journal import journal_files
 from tools.measurement.simulated_engine import SIMULATED_VERSION
 
 from .client import client_argv, sleep_until
@@ -36,7 +37,7 @@ from .processes import (
     router_env,
 )
 from .render import report_text
-from .report import REPORT_KIND, VERSION, rate_row, select_point, stop_reason
+from .report import REPORT_KIND, VERSION, exit_code, rate_row, select_point, stop_reason
 from .sampling import edge_sample, steady_sample
 
 PACKAGE = Path(__file__).resolve().parent
@@ -49,6 +50,12 @@ def package_digest(directory: Path) -> str:
         f"{file_digest(path)}  {path.name}\n" for path in sorted(directory.glob("*.py"))
     )
     return hashlib.sha256(listing.encode()).hexdigest()
+
+
+def journal_source(path: Path) -> str:
+    """Source commit of a journal."""
+    with journal_files(path)[0].open() as journal:
+        return json.loads(journal.readline())["meta"]["source"]
 
 
 def shape_of(args: argparse.Namespace) -> Shape:
@@ -203,7 +210,7 @@ class Run:
         trial.private_json(out / "report.json", report)
         text = report_text(report)
         publish_text(out / "report.txt", text)
-        return 1 if stopped_by == "client_failed" else 0
+        return exit_code(stopped_by)
 
     async def start_engines(self) -> None:
         """Start the simulated engines and read their ready lines."""
@@ -279,8 +286,7 @@ class Run:
             if time.monotonic() > deadline:
                 raise RuntimeError("router did not become ready within 60 s; see router.log")
             await asyncio.sleep(0.2)
-        with open(self.out / "journal.jsonl") as journal:
-            return json.loads(journal.readline())["meta"]["source"]
+        return journal_source(self.out / "journal.jsonl")
 
     async def offer(
         self,

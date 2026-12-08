@@ -427,7 +427,11 @@ def readmit(base: str, engines: list[str], seconds: float) -> int:
                 if unknown := [iid for iid in pending if iid not in engines_now]:
                     return failed(f"the router's fleet has no engine {unknown[0]}")
                 members = actions.wave_members(lifecycle)
-                if lifecycle.get("wave", {}).get("active"):
+                if set(members) - set(baseline) and not any(
+                    engines_now[iid].get("restart_required") for iid in members
+                ):
+                    held = members = []
+                elif lifecycle.get("wave", {}).get("active"):
                     if wave_sent or not members:
                         return failed(
                             "the router holds a whole-wave restart; restart the engine wave as "

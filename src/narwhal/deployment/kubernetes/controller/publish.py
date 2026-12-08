@@ -25,6 +25,7 @@ from ...pipeline.run_record import (
     PASSED,
     RUNNING,
     TIMEOUT,
+    departed,
 )
 from ...spec.fleet_resource.identity import (
     ENGINE_NODES_READY,
@@ -111,7 +112,7 @@ def progress(
     engines_stopped_at: float | None = None,
 ) -> Progress:
     """Progress of a fleet, derived from its run record."""
-    entries = list((record or {}).get("stages", {}).values())
+    entries = [entry for entry in (record or {}).get("stages", {}).values() if not departed(entry)]
     order = stage_order(until)
     conditions = []
     counts: dict[str, dict[str, Any]] = {}

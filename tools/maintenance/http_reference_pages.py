@@ -120,9 +120,15 @@ COMPLETIONS = Page(
                 f"- {rule}"
                 for rule in (
                     "The body is a JSON object of at most `serving.max_request_bytes` bytes.",
+                    "Each number is finite, all text is valid Unicode, and values are nested at "
+                    "most 500 levels deep.",
                     "`model` is a string, `stream` is a boolean, and `n`, `best_of`, "
-                    "`max_tokens` and `max_completion_tokens` are integers.",
-                    "`prompt` is a string or an array. `messages` is an array of objects.",
+                    "`max_tokens` and `max_completion_tokens` are 64-bit integers.",
+                    "`prompt` contains one prompt: a string, an array of token IDs, or a "
+                    "single-element array wrapping one of those.",
+                    "`prompt_embeds` contains one prompt; when set, `prompt` must be absent or "
+                    "empty.",
+                    "`messages` is an array of objects.",
                     "`n` and `best_of` are at most 1: the prefill leg runs with "
                     "`max_tokens=1`, and the two legs would sample differently.",
                     "The output limit, `max_completion_tokens` or else `max_tokens`, is not "
@@ -158,11 +164,15 @@ COMPLETIONS = Page(
         ),
         (
             "Errors",
-            'An error response has the body `{"error": {"message": ..., "type": ...}}`. A 503 '
-            "response for an unready router adds `code` and `reason`, and a 400 response adds "
-            "`param`. Responses marked with `Retry-After` carry `Retry-After: 1`, except a queue "
-            "refusal of predictive admission, which carries the seconds until the priced queue "
-            "fits the TTFT budget.\n\n"
+            'Error responses use the body `{"error": {"message": ..., "type": ...}}`. The router '
+            "adds `param` to 400 responses from body validation failures, and adds `code` and "
+            "`reason` to 503 responses when the router is not ready.\n\n"
+            "When an engine rejects an invalid request, `message` includes up to 500 characters "
+            "of the engine error, with engine addresses replaced by `<engine>`.\n\n"
+            "The `Retry-After` header specifies how many seconds to wait before retrying. For "
+            "a [predictive admission](../../concepts/admission.md#predictive-admission) `queue` "
+            "refusal, the router estimates this delay from the queued work ahead of the request. "
+            "For all other retryable error responses, the router sets `Retry-After: 1`.\n\n"
             + table(
                 ("Outcome", "Status", "Error type", "Retry-After"),
                 ("A body check failed", "400", "`invalid_request_error`", ""),
@@ -181,10 +191,17 @@ COMPLETIONS = Page(
                     "yes",
                 ),
                 (
-                    "Predictive admission refused the request",
+                    "In predictive admission, no engine in the fleet can prefill the prompt "
+                    "within the TTFT budget",
+                    "400",
+                    "`invalid_request_error`",
+                    "",
+                ),
+                (
+                    "Any other predictive admission refusal",
                     "429",
                     "`server_overloaded_error`",
-                    "yes, except for a prompt that alone misses the TTFT budget",
+                    "yes",
                 ),
                 (
                     "The router does not hold the lease",
@@ -225,13 +242,20 @@ COMPLETIONS = Page(
                     "",
                 ),
                 (
+                    "An engine rejected an invalid request with HTTP 400, 413, or 422",
+                    "400, 413, or 422",
+                    "`invalid_request_error`, or `request_too_large` for 413",
+                    "",
+                ),
+                (
                     "An engine timed out, or returned HTTP 408 or 504",
                     "504",
                     "`admission`, `prefill` or `decode`",
                     "",
                 ),
                 (
-                    "Any other engine failure or invalid engine response",
+                    "Any other engine failure, including HTTP 401 and 403, or an invalid engine "
+                    "response",
                     "502",
                     "`admission`, `prefill` or `decode`",
                     "",

@@ -86,6 +86,9 @@ def test_check_document_accepts_a_complete_fleet(ssh_fleet, kubernetes_fleet, ta
         ({"spec.engines.tolerations": []}, "ssh", "spec.engines.tolerations"),
         ({"spec.engines.gpusPerEngine": 2}, "ssh", "spec.engines.gpusPerEngine needs"),
         ({"spec.reuseFrom": "0" * 8 + "-0000-0000-0000-" + "0" * 12}, "ssh", "spec.reuseFrom"),
+        ({"spec.stopped": True}, "ssh", "remove spec.stopped, which applies only to Kubernetes"),
+        ({"spec.until": "discover"}, "ssh", "pass --until"),
+        ({"spec.engines.apiKeySecret": {"name": "key"}}, "ssh", "set engineKey"),
         ({"spec.mystery": 1}, "ssh", "spec.mystery is no field"),
     ],
     ids=lambda value: value if isinstance(value, str) and " " not in value else None,
@@ -100,6 +103,18 @@ def test_check_document_names_the_field_a_fleet_gets_wrong(
     problems = fleet_spec.check_document(document, target=target)
 
     assert any(field in problem for problem in problems), problems
+
+
+@pytest.mark.parametrize("field", ["spec.routers.size", "spec.routers.requests.memory"])
+@pytest.mark.parametrize(("amount", "valid"), [("4000000k", True), ("4000000K", False)])
+def test_check_document_accepts_the_units_of_kubernetes(
+    kubernetes_fleet, edit, field, amount, valid
+):
+    problems = fleet_spec.check_document(
+        edit(kubernetes_fleet, {field: amount}), target="kubernetes"
+    )
+
+    assert any(field in problem for problem in problems) is not valid, problems
 
 
 ENGINE = "spec.engines"

@@ -190,8 +190,17 @@ def sse_finished(event: SseEvent) -> bool:
     )
 
 
-def sse_finish_reason(event: SseEvent) -> str | None:
-    """Finish reason of the first choice that has one, with its message when it carries one."""
+def _aborted(event: SseEvent) -> bool:
+    return any(
+        choice.get("finish_reason") is not None
+        and (not isinstance(choice["finish_reason"], str) or choice["finish_reason"] == "abort")
+        for choice in (event.data or {})["choices"]
+        if isinstance(choice, dict)
+    )
+
+
+def sse_finish_reason(event: SseEvent) -> tuple[str, str] | None:
+    """Finish reason and message of the first finished choice."""
     obj = event.data
     choices = obj.get("choices") if obj is not None else None
     if not isinstance(choices, list):
@@ -199,10 +208,9 @@ def sse_finish_reason(event: SseEvent) -> str | None:
     for choice in choices:
         reason = choice.get("finish_reason") if isinstance(choice, dict) else None
         if isinstance(reason, str) and reason:
-            return reason
+            return reason, ""
         if isinstance(reason, dict) and reason:
-            kind, message = reason.get("type"), reason.get("message")
-            return ": ".join(str(part) for part in (kind, message) if part) or json.dumps(reason)
+            return str(reason.get("type") or "unknown"), str(reason.get("message") or "")
     return None
 
 
@@ -211,7 +219,10 @@ def sse_token_bearing(event: SseEvent, dialect: EngineDialect, endpoint: str | N
     if dialect.token_ids if endpoint is None else dialect.streams_token_ids(endpoint):
         ids = sse_token_ids(event)
         return ids is None or bool(ids)
-    return sse_token_count(event) > 0 or (not dialect.token_ids and sse_finished(event))
+    if sse_token_count(event) > 0:
+        return True
+    # SGLang sends a finish reason without text for an aborted chat stream.
+    return sse_finished(event) and (not dialect.token_ids or not _aborted(event))
 
 
 def rewrite_sse(event: SseEvent, *, strip: tuple[str, ...]) -> str:

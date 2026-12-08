@@ -102,7 +102,8 @@ def estimate(
 
 
 UNDERIVED = (
-    "it counts one GPU for each engine whose GPUs the fleet does not name, so it can lean high"
+    "if you do not set engine GPU counts or spec.engines.gpusPerEngine, "
+    "narwhal defaults to 1 GPU per engine and may overestimate TTFT"
 )
 
 

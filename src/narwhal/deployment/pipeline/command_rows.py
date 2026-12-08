@@ -82,6 +82,8 @@ def stage_rows(
     rows = []
     stopped = []
     for name, entry in record["stages"].items():
+        if run_record.departed(entry):
+            continue
         row = {
             "stage": name,
             "status": entry["status"],
@@ -144,9 +146,14 @@ def until(args: argparse.Namespace, last_stage: str) -> str:
     return last_stage
 
 
+HEALTHY = ("holds", "restarted and checked", "not recorded")
+
+
 def degraded(checks: Any, *, unobserved: bool = False) -> bool:
     """Whether any live check found a recorded fact that no longer holds."""
-    fine = ("holds", "restarted and checked", *(("not observed",) if unobserved else ()))
+    fine = set(HEALTHY)
+    if unobserved:
+        fine.add("not observed")
     return any(check.state not in fine for check in checks)
 
 

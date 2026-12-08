@@ -93,7 +93,7 @@ launch/run.json
 launch/stages/**/*.json  launch/stages/**/*.log  launch/stages/**/*.stdout  launch/stages/**/*.stderr
 ```
 
-With `--include-request-content`, it also collects `journal.jsonl`.
+Pass `--include-request-content` to also collect `journal.jsonl` and its rotated copy `journal.jsonl.1`.
 
 The command reads only regular files and follows no symbolic link in a path. It reads at most `--max-source-bytes` of each source and keeps the first bytes of a longer one.
 
@@ -103,7 +103,7 @@ It excludes a credential file, which is a file with one of these names:
 - `.env`, a name that starts with `.env.`, or a name with the suffix `.env`, `.pem`, `.key`, `.p12` or `.pfx`
 - `id_rsa`, `id_ed25519`, `authorized_keys`, `credentials` or `credentials.json`
 
-Without `--include-request-content`, it also excludes `journal.jsonl` and `completion.json`.
+By default (without `--include-request-content`), `collect` excludes `journal.jsonl`, `journal.jsonl.1`, and `completion.json`.
 
 ## Redaction
 

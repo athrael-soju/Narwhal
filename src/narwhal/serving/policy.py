@@ -7,6 +7,8 @@ from dataclasses import dataclass
 
 from .retry import RetryPolicy
 
+MIN_JOURNAL_BYTES = 1024 * 1024
+
 
 @dataclass(frozen=True)
 class ServingPolicy:
@@ -21,6 +23,7 @@ class ServingPolicy:
     retry_replenish: float = 0.1
     max_request_bytes: int = 4 * 1024 * 1024
     max_response_bytes: int = 16 * 1024 * 1024
+    max_journal_bytes: int = 256 * 1024 * 1024
     prefill_on_decode: bool = False
 
     def validate(self) -> None:
@@ -31,10 +34,12 @@ class ServingPolicy:
                 raise ValueError(f"serving.{name} must be a nonnegative integer")
         if type(self.max_attempts) is not int or not 1 <= self.max_attempts <= 3:
             raise ValueError("serving.max_attempts must be an integer between 1 and 3")
-        for name in ("max_request_bytes", "max_response_bytes"):
+        for name in ("max_request_bytes", "max_response_bytes", "max_journal_bytes"):
             value = getattr(self, name)
             if type(value) is not int or value < 1:
                 raise ValueError(f"serving.{name} must be a positive integer")
+        if self.max_journal_bytes < MIN_JOURNAL_BYTES:
+            raise ValueError(f"serving.max_journal_bytes must be at least {MIN_JOURNAL_BYTES}")
         for name in (
             "queue_timeout_s",
             "retry_base_s",

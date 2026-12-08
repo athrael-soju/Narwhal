@@ -219,15 +219,19 @@ def fetch_model(model: dict) -> Path:
         f"https://huggingface.co/{model['repository']}/resolve/{model['revision']}/"
         f"{model['filename']}"
     )
-    with (
-        tempfile.NamedTemporaryFile(dir=MODEL_CACHE, delete=False) as pending,
-        urllib.request.urlopen(url, timeout=600) as response,
-    ):
-        shutil.copyfileobj(response, pending)
-    if sha256(Path(pending.name)) != model["sha256"]:
-        os.unlink(pending.name)
-        raise Failure(f"{url} differs from the template's SHA-256")
-    os.replace(pending.name, path)
+    descriptor, name = tempfile.mkstemp(dir=MODEL_CACHE)
+    pending = Path(name)
+    try:
+        with (
+            os.fdopen(descriptor, "wb") as output,
+            urllib.request.urlopen(url, timeout=600) as response,
+        ):
+            shutil.copyfileobj(response, output)
+        if sha256(pending) != model["sha256"]:
+            raise Failure(f"{url} differs from the template's SHA-256")
+        pending.replace(path)
+    finally:
+        pending.unlink(missing_ok=True)
     return path
 
 
@@ -1675,6 +1679,7 @@ def serving_objects(cluster: Cluster, fleet: Fleet) -> list[dict]:
             [entry["node"] for entry in spec["engines"].get("nodes") or []]
             or fleet.engine_nodes().values()
         ),
+        haproxy_requests=spec["haproxy"].get("requests") or {},
     )
     settings = objects.Routers.of(spec["routers"], FLEET_FILE, fleet.router_files)
     return [*objects.routers(built, settings), *objects.haproxy(built)]
@@ -2345,6 +2350,74 @@ def gateway_pool(cluster: Cluster, document: dict, model: dict, summary: Summary
     )
 
 
+def live_routers(cluster: Cluster) -> set[str]:
+    """Ready router pods."""
+    pods = cluster.get("pods", "-l", f"{objects.COMPONENT_LABEL}={objects.ROUTER}")["items"]
+    return {
+        pod["metadata"]["name"]
+        for pod in pods
+        if not pod["metadata"].get("deletionTimestamp")
+        and any(
+            c["type"] == "Ready" and c["status"] == "True"
+            for c in pod["status"].get("conditions") or []
+        )
+    }
+
+
+def router_drain(cluster: Cluster, model: dict, summary: Summary) -> None:
+    """Check router availability while draining both router nodes."""
+    both = set(objects.ROUTER_PODS)
+    wait_for("both routers to be ready", lambda: live_routers(cluster) == both, 180)
+    budget = f"{RELEASE}-routers"
+    wait_for(
+        "the router budget to allow a disruption",
+        lambda: cluster.get("poddisruptionbudget", budget)["status"].get("disruptionsAllowed") == 1,
+        60,
+    )
+    image = cluster.get("pod", objects.ROUTER_PODS[0])["spec"]["containers"][0]["image"]
+    selector = f"{objects.COMPONENT_LABEL}={objects.ROUTER}"
+    drains = [
+        subprocess.Popen(
+            [
+                *cluster.kubectl_argv(),
+                "drain",
+                node,
+                f"--pod-selector={selector}",
+                "--delete-emptydir-data",
+                f"--timeout={ROUTER_DRAIN_S}s",
+            ],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+        )
+        for node in cluster.workers
+    ]
+    fewest = len(both)
+    try:
+        while any(drain.poll() is None for drain in drains):
+            fewest = min(fewest, len(live_routers(cluster)))
+            time.sleep(0.2)
+        outputs = [drain.communicate()[0] for drain in drains]
+    finally:
+        for drain in drains:
+            drain.kill()
+            drain.wait()
+        cluster.kubectl("uncordon", *cluster.workers)
+    refused = [output for output in outputs if "disruption budget" in output]
+    codes = [drain.returncode for drain in drains]
+    if fewest != 1 or len(refused) != 1 or sorted(codes) != [0, 1]:
+        raise Failure(
+            f"while draining both nodes, ready router count dropped to {fewest} (expected 1) and "
+            f"kubectl exited {codes}: {outputs}"
+        )
+    wait_for("both routers to be ready again", lambda: live_routers(cluster) == both, 180)
+    url = f"http://{objects.HAPROXY}.{NAMESPACE}.svc.cluster.local:{objects.HAPROXY_PORT}/v1/completions"
+    command = ["python3", "-I", "-c", CLIENT_SCRIPT, url, model["served_name"], "120", "0", "0"]
+    cluster.apply(pod_job("drain-client", image, command, {}))
+    first = json.loads(wait_job(cluster, "drain-client", 180).splitlines()[0])
+    summary.passed("router-drain", fewest_ready=fewest, status=first["status"])
+
+
 def gateway_failover(cluster: Cluster, model: dict, summary: Summary) -> None:
     """Check that completions through the InferencePool continue when the active router is lost."""
     holder = active_router(cluster)
@@ -2490,6 +2563,7 @@ def gateways(cluster: Cluster, document: dict, model: dict, summary: Summary) ->
 
 
 NODE_LOSS_S = 180.0
+ROUTER_DRAIN_S = 60
 HEALTH_SCRIPT = """
 import json, sys, time, urllib.request
 url, count = sys.argv[1], int(sys.argv[2])
@@ -2857,6 +2931,7 @@ def main() -> int:
             router_ephemeral(cluster, summary)
             router_access(cluster, summary)
             result = failover(cluster, model, summary)
+            router_drain(cluster, model, summary)
             gateways(cluster, document, model, summary)
             node_loss(cluster, fleet, summary)
             jobs = edits(cluster, fleet, summary)

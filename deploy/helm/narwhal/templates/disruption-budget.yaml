@@ -12,3 +12,20 @@ spec:
       app.kubernetes.io/name: narwhal
       app.kubernetes.io/component: haproxy
 {{- end }}
+{{- /* helm upgrade --reuse-values keeps existing release values that omit this setting. */}}
+{{- if dig "disruptionBudget" "enabled" true (.Values.routers | default dict) }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ .Release.Name }}-routers
+  labels:
+    {{- include "narwhal.labels" (dict "root" . "component" "router") | nindent 4 }}
+spec:
+  maxUnavailable: 1
+  unhealthyPodEvictionPolicy: AlwaysAllow
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: narwhal
+      app.kubernetes.io/component: router
+{{- end }}

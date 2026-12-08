@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import os
-import re
 import signal
 import subprocess
 import sys
@@ -33,8 +32,6 @@ class Stat(NamedTuple):
 
 
 DARWIN = sys.platform == "darwin"
-# Ticks per second of a start time. Linux counts /proc start times in clock ticks; on macOS
-# the same unit is derived from ps's start time so that callers can treat both alike.
 CLOCK_TICKS = os.sysconf("SC_CLK_TCK")
 
 
@@ -44,20 +41,12 @@ def _sysctl(name: str) -> str:
     ).stdout.strip()
 
 
-def darwin_boot_seconds(report: str | None = None) -> int:
-    """Boot time of a macOS host in epoch seconds, from `sysctl kern.boottime`."""
-    text = _sysctl("kern.boottime") if report is None else report
-    match = re.search(r"sec = (\d+)", text)
-    if match is None:
-        raise ValueError(f"kern.boottime reports no boot time: {text!r}")
-    return int(match.group(1))
-
-
-def darwin_stats(report: str, boot_seconds: int, session: dict[int, int]) -> dict[int, Stat]:
+def darwin_stats(report: str, session: dict[int, int]) -> dict[int, Stat]:
     """Stat records parsed from `ps -o pid=,state=,ppid=,pgid=,lstart=` output.
 
-    A start time counts clock ticks since boot, as /proc does. A process whose session
-    is unknown is placed in its own process group's session.
+    Start times are measured in clock ticks since the Unix epoch because clock adjustments change
+    the boot time macOS reports. A process whose session is unknown is placed in its own
+    process group's session.
     """
     found = {}
     for line in report.splitlines():
@@ -74,7 +63,7 @@ def darwin_stats(report: str, boot_seconds: int, session: dict[int, int]) -> dic
             int(parent),
             int(group),
             session.get(int(pid), int(group)),
-            round((start - boot_seconds) * CLOCK_TICKS),
+            round(start * CLOCK_TICKS),
         )
     return found
 
@@ -96,7 +85,7 @@ def _darwin_table(pid: int | None = None) -> dict[int, Stat]:
                 session[int(first[0])] = os.getsid(int(first[0]))
             except OSError:
                 continue
-    return darwin_stats(report, darwin_boot_seconds(), session)
+    return darwin_stats(report, session)
 
 
 def boot_id(path: Path = BOOT_ID) -> str:

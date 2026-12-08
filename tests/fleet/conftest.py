@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import functools
 import json
 from collections.abc import Callable
@@ -121,6 +122,35 @@ class Fleet:
 def fleet() -> Fleet:
     """Fake router pair with one prefill engine and one decode engine."""
     return Fleet()
+
+
+class SlowFleet(Fleet):
+    """Fake router pair with an unresponsive standby."""
+
+    async def respond(self, request: httpx.Request) -> httpx.Response:
+        """Return a delayed response or raise a read timeout."""
+        limit_s = request.extensions["timeout"]["read"]
+        hangs = request.url.host == httpx.URL(STANDBY).host
+        never = asyncio.ensure_future(asyncio.Event().wait())
+        try:
+            await asyncio.wait({never}, timeout=limit_s if hangs else min(limit_s, 0.1))
+        finally:
+            never.cancel()
+        if hangs or limit_s < 0.1:
+            raise httpx.ReadTimeout("no answer", request=request)
+        return self.handle(request)
+
+
+@pytest.fixture
+def slow_client() -> RouterClient:
+    """Client of a router pair with an unresponsive first router."""
+    return RouterClient(
+        [STANDBY, HOLDER],
+        timeout_s=1.0,
+        transport=httpx.MockTransport(SlowFleet().respond),
+        headers={"Authorization": f"Bearer {TOKEN}"},
+        retry_s=0,
+    )
 
 
 @pytest.fixture

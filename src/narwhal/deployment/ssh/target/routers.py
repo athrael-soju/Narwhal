@@ -757,10 +757,10 @@ class Routers:
         ssh = self.deployment.live_ssh(instance)
         units = self.deployment.supervised.supervisor(ssh, host, stage, self.deployment.run_id())
         identity = supervision.identity_from_record(recorded)
+        observation = units.check(identity)  # type: ignore[arg-type]
+        if observation.state == "running":
+            return dict(recorded)
         if self.deployment.dry:
-            observation = units.check(identity)  # type: ignore[arg-type]
-            if observation.state == "running":
-                return dict(recorded)
             if observation.state == "restarted" and observation.identity is not None:
                 return Refreshed({"host": host.id, **observation.identity.record()}, checked=False)
             return None

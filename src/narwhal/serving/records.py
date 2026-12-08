@@ -162,7 +162,7 @@ def ttft_refusal_cause(router: NarwhalRouter, req: Request, priced_s: float) -> 
 
 
 def refuse_request(state: RequestLifecycle, exc: PlacementRefused) -> JSONResponse:
-    """HTTP 429 response for a request refused by an admission check."""
+    """HTTP 429 or 400 response for a refused request."""
     router, req, rid = state.router, state.request, state.rid
     priced_s, cause = exc.predicted_s, exc.cause
     budget = router.scheduler.slo.ttft_s * (1.0 + router.cfg.admission_margin)
@@ -171,6 +171,7 @@ def refuse_request(state: RequestLifecycle, exc: PlacementRefused) -> JSONRespon
         if router.scheduler.prefill_live() == 0
         else ""
     )
+    status, error_type = 429, "server_overloaded_error"
     headers: dict[str, str]
     if cause in DECODE_CHECKS:
         detail = f"refused: every live decode engine is at its decode capacity ({cause} check)"
@@ -197,12 +198,23 @@ def refuse_request(state: RequestLifecycle, exc: PlacementRefused) -> JSONRespon
             f"refused: this prompt's own prefill prices TTFT at {floor_s:.2f}s "
             f"against the {budget:.2f}s budget{caveat}"
         )
+        unknown_caches = {
+            iid for iid, view in router.residency.views.items() if view.supported and not view.known
+        }
+        if req.cache_checked_at is None:
+            advice = "retry after the router measures the prompt"
+            headers = {"retry-after": "1"}
+        elif router.scheduler.fleet_may_prefill_within(req, budget, unknown_caches):
+            advice = "retry when another engine is available"
+            headers = {"retry-after": "1"}
+        else:
+            advice = "shorten the prompt or increase slo.ttft_s"
+            headers = {}
+            status, error_type = 400, "invalid_request_error"
         message = (
             f"this prompt's own prefill prices TTFT at {floor_s:.2f}s against the "
-            f"{budget:.2f}s budget; no queue drains that, so shorten the prompt "
-            f"or raise the TTFT budget{caveat}"
+            f"{budget:.2f}s budget; {advice}{caveat}"
         )
-        headers = {}
         log.info(
             "refused %s: the prompt alone prices %.2fs vs %.2fs budget",
             rid,
@@ -229,10 +241,10 @@ def refuse_request(state: RequestLifecycle, exc: PlacementRefused) -> JSONRespon
     state.finish(
         "refused",
         error=detail,
-        status=429,
+        status=status,
         reason=cause,
-        error_type="server_overloaded_error",
+        error_type=error_type,
         extra={"refused_cause": "decode" if cause in DECODE_CHECKS else cause},
     )
     state.outcome["public_error"] = message
-    return error_response(429, "server_overloaded_error", message, headers=headers)
+    return error_response(status, error_type, message, headers=headers)

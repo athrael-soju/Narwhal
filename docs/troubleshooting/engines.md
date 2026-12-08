@@ -143,9 +143,13 @@ The router repeats an inference probe that did not pass every `recovery.readmit_
 
 ## An engine is on probation
 
-`probation` of `/narwhal/state` lists the engine, and `narwhal_probation_instances{iid="<engine>"}` is 1. The engine stays in placement. The scheduler adds a penalty to its decode price, so it receives less decode work.
+When an engine is on probation, it appears under `probation` in `/narwhal/state` and `narwhal_probation_instances{iid="<engine>"}` is 1. It stays in placement, but the scheduler routes less traffic to it.
 
-The router log has `health: probation <engine> - drift <score>x over its own <band>x band, <n> windows`. The score is the observed decode token interval divided by the interval that the engine's profile predicts. An engine enters probation after `recovery.health.probation_windows` consecutive windows above its band. It leaves probation after `recovery.health.recovery_windows` consecutive windows within the band, and the log has `health: <engine> recovered`. After `recovery.health.evict_windows` consecutive windows above the band, the router ejects the engine with the cause `drift`.
+The router logs `health: probation <engine> - drift <score>x over its own <band>x band, <n> windows`, where `<score>` is the observed decode token interval divided by the profiled interval:
+
+- The router puts an engine on probation after `recovery.health.probation_windows` consecutive windows above its drift band.
+- The engine leaves probation after `recovery.health.recovery_windows` consecutive windows within the band (`health: <engine> recovered`), or once its last decode stream finishes after switching to prefill (`health: <engine> left probation in the prefill role`).
+- The router ejects the engine with cause `drift` after `recovery.health.evict_windows` consecutive windows above the band.
 
 1. Compare the engine with its peers. When most engines drift together, the router reaches no verdict against one of them, and the cause is the load or the profile of the whole fleet.
 2. Check the engine host for another workload on the same GPU.

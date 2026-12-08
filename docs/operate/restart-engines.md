@@ -20,6 +20,7 @@ See [Engine recovery](../reference/configuration/recovery.md) for the setting, a
 
 - Know the engine IDs and the router that holds the lease from `narwhal fleet status`. See [Checking fleet state](state.md).
 - Run the commands where `narwhal fleet` finds the fleet file. See [Commands and routes](index.md#commands-and-routes).
+- On SSH hosts, install `curl` and set `NARWHAL_ROUTER_TOKEN` to the `routerToken` value in the secrets file. For a manually started router, use its control token.
 - On Kubernetes, add `--target kubernetes` to each `narwhal fleet` command and omit `--wait`.
 
 ## Restart one engine
@@ -34,15 +35,36 @@ Drain the engine and wait until its requests finish:
 narwhal fleet drain n1 --wait
 ```
 
+Other engines may still be pulling KV cache from the drained engine. Before stopping it, check that `engines.n1.ready_to_stop` is `true`. On SSH hosts, [forward the router port](diagnostics.md#forward-a-router-port) and query `/narwhal/lifecycle`:
+
+```bash
+curl -s http://127.0.0.1:18000/narwhal/lifecycle \
+  -H "Authorization: Bearer $NARWHAL_ROUTER_TOKEN"
+```
+
+On Kubernetes, see [Call a control route on Kubernetes](state.md#call-a-control-route-on-kubernetes).
+
 For the deadline and the result of the wait, see [Draining and readmitting engines](drain.md).
 
 ### Restart the engine on SSH hosts
 
-Stop the container of the engine on its host with `docker stop`. Then run the deployment again:
+1. Find the container on the engine host. This example selects engine `n1`:
 
-```bash
-narwhal deploy run
-```
+    ```bash
+    docker ps --filter name=narwhal-engine-1-
+    ```
+
+2. Stop the container. Replace `<container>` with the name from the previous step:
+
+    ```bash
+    docker stop <container>
+    ```
+
+3. Run the deployment from the workstation:
+
+    ```bash
+    narwhal deploy run
+    ```
 
 `run` finds that the recorded engine has stopped. It starts the engine, runs the stages that depend on the engine process again, and then runs `router-start`. If the router is still running, the deployment requests readmission of the restarted engine instead of restarting the router. `run` prints `router-start: readmitting <engines>` and waits until the router places requests on the new process.
 
@@ -78,6 +100,8 @@ When `status` reports that the engine needs a relaunch, the KV transfers of its 
 
 ## Restart the entire fleet under `whole_wave`
 
+Use this procedure for engines on SSH hosts or under a site supervisor.
+
 Under the `whole_wave` policy, the router changes engines only as one wave. A wave starts in one of two ways:
 
 - The operator requests a whole-wave drain.
@@ -85,7 +109,7 @@ Under the `whole_wave` policy, the router changes engines only as one wave. A wa
 
 Under either policy, a router that refuses its saved handoff at a resume also requires a wave. See [Recovering a router](routers.md#check-the-resumed-router).
 
-While a wave is active, `/health` reports `maintenance`, `/ready` returns HTTP 503, and the router returns HTTP 503 for completion requests. Close the ingress of the fleet first when clients must not see these errors.
+During an active wave, `/health` reports `maintenance`, `/ready` returns HTTP 503, and completion requests return HTTP 503. Between automatic recovery attempts, `/health` reports `degraded`. Close your fleet ingress first if clients shouldn't see 503 errors.
 
 ### Request the wave drain
 
@@ -115,7 +139,7 @@ curl -s http://127.0.0.1:18000/narwhal/lifecycle \
 
 ### Restart every engine
 
-On SSH hosts, stop the container of every engine with `docker stop`, then run `narwhal deploy run`. `run` starts the engines and asks the router to readmit the wave.
+On SSH hosts, stop every engine container (see [Restart the engine on SSH hosts](#restart-the-engine-on-ssh-hosts)), then run `narwhal deploy run` to restart them and readmit the wave.
 
 For engines under a site supervisor, stop every engine process tree through the supervisor, and check that only the intended processes use accelerator memory. Launch every engine from the same immutable image, and start a new attestation sidecar for each engine.
 

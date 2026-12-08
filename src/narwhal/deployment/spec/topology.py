@@ -100,7 +100,9 @@ for hca in /sys/class/infiniband/*; do
       kind=$(cat "$entry" 2>/dev/null | tr -d '\n') || kind=
       [ -n "$kind" ] || continue
       ndev=$(cat "$port/gid_attrs/ndevs/$index" 2>/dev/null | tr -d '\n') || ndev=
-      printf 'narwhal-hca-gid %s %s %s %s %s\n' "$device" "$number" "$index" "${ndev:--}" "$kind"
+      gid=$(cat "$port/gids/$index" 2>/dev/null | tr -d '\n') || gid=
+      printf 'narwhal-hca-gid %s %s %s %s %s %s\n' "$device" "$number" "$index" "${ndev:--}" \
+        "${gid:--}" "$kind"
     done
     if reading=$(cat "$port/counters/port_xmit_data" 2>&1); then :; fi
     printf 'narwhal-hca %s %s\n' "$device:$number" "$(printf '%s' "$reading" | tr -d '\n')"
@@ -143,14 +145,19 @@ def node_observation(output: str) -> dict[str, Any]:
             ports[(device, int(number))] = port
             found["hcas"].append(port)
         elif kind == "narwhal-hca-gid":
-            parts = rest.split(" ", 4)
-            if len(parts) < 5 or not parts[1].isdigit() or not parts[2].isdigit():
+            parts = rest.split(" ", 5)
+            if len(parts) < 6 or not parts[1].isdigit() or not parts[2].isdigit():
                 continue
-            device, number, index, ndev, gid_type = parts
+            device, number, index, ndev, gid, gid_type = parts
             owner = ports.get((device, int(number)))
             if owner is not None:
                 owner["gids"].append(
-                    {"index": int(index), "type": gid_type, "ndev": "" if ndev == "-" else ndev}
+                    {
+                        "index": int(index),
+                        "type": gid_type,
+                        "ndev": "" if ndev == "-" else ndev,
+                        "gid": "" if gid == "-" else gid,
+                    }
                 )
     for port in found["hcas"]:
         port["gids"].sort(key=lambda gid: gid["index"])
@@ -259,12 +266,24 @@ def interface_port(observed: Mapping[str, Any], interface: str) -> dict[str, Any
     return None
 
 
-def roce(port: Mapping[str, Any], interface: str) -> tuple[str, int] | None:
-    """RDMA mode and GID index of an HCA port for an interface, when the port offers one."""
+def _gid_holds(gid: str, address: str) -> bool:
+    try:
+        found = ipaddress.IPv6Address(gid)
+        return (found.ipv4_mapped or found) == ipaddress.ip_address(address)
+    except ValueError:
+        return False
+
+
+def roce(port: Mapping[str, Any], interface: str, address: str) -> tuple[str, int] | None:
+    """RDMA mode and GID index of an HCA port for a fabric address, or None."""
     if port.get("link_layer") == "InfiniBand":
         return "infiniband", 0
     for gid in port.get("gids", []):
-        if gid.get("type") == "RoCE v2" and (not interface or gid.get("ndev") == interface):
+        if (
+            gid.get("type") == "RoCE v2"
+            and gid.get("ndev") == interface
+            and _gid_holds(gid.get("gid", ""), address)
+        ):
             return "v2", int(gid["index"])
     return None
 
@@ -764,18 +783,16 @@ def derive(
         if interface:
             found.put(env, n, "FABRIC_INTERFACE", interface, interface_source)
         chosen = _value({**merged, **found.values}, n, "FABRIC_INTERFACE", "")
-        if node_variable is None and chosen:
-            if chosen != interface or not address:
-                address = interface_address(machine.observed, chosen)
-                interface_source = f"discovery: {chosen} on {machine.label}, {address}"
-            if address:
-                found.put(env, n, "IP", address, interface_source)
+        if chosen and (chosen != interface or not address):
+            address = interface_address(machine.observed, chosen)
+            interface_source = f"discovery: {chosen} on {machine.label}, {address}"
+        if node_variable is None and chosen and address:
+            found.put(env, n, "IP", address, interface_source)
         if rdma and hca is not None:
             found.put(env, n, "TRANSFER_NET_DEVICES", f"{hca['device']}:{hca['port']}", source)
             if hca.get("verbs"):
                 found.put(env, n, "TRANSFER_DEVICES", json.dumps([hca["verbs"]]), source)
-            interface = _value({**merged, **found.values}, n, "FABRIC_INTERFACE", "")
-            mode = roce(hca, interface)
+            mode = roce(hca, chosen, _value(env, n, "IP", address))
             if mode is not None:
                 link = f"discovery: the {hca.get('link_layer')} port of {machine.label}"
                 found.put(env, n, "RDMA_ROCE_MODE", mode[0], link)

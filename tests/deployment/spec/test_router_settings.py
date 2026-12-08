@@ -8,6 +8,7 @@ import pytest
 
 from narwhal.deployment.spec import router_settings
 from narwhal.deployment.spec.router_settings import ENV
+from narwhal.serving.policy import ServingPolicy
 
 
 def test_sections_gives_the_fleet_file_keys_and_values_of_the_spec_settings():
@@ -97,6 +98,26 @@ def test_problems_accepts_settings_the_router_accepts(spec):
     assert router_settings.problems(router_settings.env(spec)) == []
 
 
+HOSTS = {f"NARWHAL_NODE_{n}_SSH": f"node-{n}" for n in range(1, 5)}
+
+
+@pytest.mark.parametrize(
+    ("hosts", "floors", "problem"),
+    [
+        pytest.param(HOSTS, (2, 2), "", id="large-enough"),
+        pytest.param(HOSTS, (2, 3), "exceeds the fleet size 4", id="too-small"),
+        pytest.param({}, (2, 2), "", id="unknown-size"),
+        pytest.param({}, (2**31 - 1, 1), "in a fleet of 64", id="above-the-maximum"),
+    ],
+)
+def test_problems_compares_the_role_minimums_with_the_number_of_engines(hosts, floors, problem):
+    prefill, decode = floors
+    env = router_settings.env({"controller": {"minPrefill": prefill, "minDecode": decode}})
+
+    assert problem in "; ".join(router_settings.problems(env | hosts))
+    assert bool(router_settings.problems(env | hosts)) is bool(problem)
+
+
 def test_problems_reports_a_malformed_variable():
     assert router_settings.problems({ENV: json.dumps({"other": {}})})[0].startswith(ENV)
 
@@ -132,3 +153,12 @@ def test_schema_describes_each_setting_of_a_section_by_its_camel_case_field():
     assert schema["properties"]["admission"]["enum"] == ["predictive", "open"]
     assert schema["properties"]["prefillOnDecode"]["type"] == "boolean"
     assert schema["properties"]["requestTimeoutS"]["type"] == "string"
+
+
+def test_schema_journal_minimum_is_the_smallest_limit_the_router_accepts():
+    schema = router_settings.schema("serving", "Serving")
+    minimum = schema["properties"]["maxJournalBytes"]["minimum"]
+
+    ServingPolicy(max_journal_bytes=minimum).validate()
+    with pytest.raises(ValueError, match="max_journal_bytes"):
+        ServingPolicy(max_journal_bytes=minimum - 1).validate()

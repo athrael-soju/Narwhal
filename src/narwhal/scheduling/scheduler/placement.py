@@ -154,7 +154,7 @@ class GlobalScheduler:
         return self.availability.quarantine_list()
 
     def eject(self, iid: str, cause: str) -> bool:
-        """Remove an engine from placement until it is readmitted."""
+        """Eject an engine from placement."""
         return self.availability.eject(iid, cause)
 
     def release_hold(self, iid: str, cause: str) -> bool:
@@ -190,10 +190,14 @@ class GlobalScheduler:
         return self.availability.probe_due(after_s)
 
     def live_instances(
-        self, role: Role | None = None, *, exclude: set[str] | frozenset[str] = frozenset()
+        self,
+        role: Role | None = None,
+        *,
+        exclude: set[str] | frozenset[str] = frozenset(),
+        switching: bool = False,
     ) -> list[Instance]:
-        """Engines eligible for placement, optionally in one role."""
-        return self.availability.live_instances(role, exclude=exclude)
+        """Engines available for placement."""
+        return self.availability.live_instances(role, exclude=exclude, switching=switching)
 
     def role_pool(self, role: Role, instances: list[Instance]) -> list[Instance]:
         """Engines that can take a role: its own, or any unpinned engine before roles are bound."""
@@ -264,9 +268,8 @@ class GlobalScheduler:
         return costs.meets_slo(request, cost, slo=self.slo, ttft_margin=ttft_margin)
 
     def handoff_s(self) -> float:
-        """Mean handoff delay of the decode engines."""
-        delays = [self.monitor.handoff_delay(inst.iid) for inst in self.monitor.pool(Role.DECODE)]
-        return sum(delays) / len(delays) if delays else 0.0
+        """Mean decode handoff delay in the last interval."""
+        return self.monitor.mean_handoff_delay(inst.iid for inst in self.monitor.pool(Role.DECODE))
 
     def prefill_load(self, inst: Instance) -> float:
         """Prefill load of an engine as a fraction of the TTFT target."""
@@ -352,6 +355,22 @@ class GlobalScheduler:
             if (profile := self.profiles.get(inst.iid)) is not None
         ]
         return min(floors) if floors else None
+
+    def fleet_may_prefill_within(
+        self, request: Request, budget_s: float, unknown_caches: Collection[str] = ()
+    ) -> bool:
+        """Whether any engine in the fleet can prefill a request within a budget."""
+        for iid, inst in self.monitor.instances.items():
+            if iid in self.pinned and inst.role is not Role.PREFILL:
+                continue
+            profiles = self.profiles.profiles_for_engine(iid)
+            if not profiles or any(
+                prefill_seconds(profile, request) <= budget_s
+                or (iid in unknown_caches and profile.cached_ttft_a is not None)
+                for profile in profiles
+            ):
+                return True
+        return False
 
     def pool_load(self, role: Role) -> float:
         """Mean load of the live engines that do the work of a role."""
@@ -664,6 +683,8 @@ class GlobalScheduler:
         for inst in self.monitor.instances.values():
             if inst.iid in self.ejected:
                 continue
+            if inst.role is Role.PREFILL and not inst.decode:
+                self.health.end_probation(inst.iid)
             if not self.monitor.decode_profile_eligible(inst.iid):
                 self.health.pause_for_prefill(inst.iid)
                 continue
@@ -677,7 +698,7 @@ class GlobalScheduler:
             expected = profile.token_interval(tokens, requests)
             if observed > 0.0 and expected > 0.0:
                 self.health.note(inst.iid, observed / expected)
-        for verdict, iid in self.health.tick():
+        for verdict, iid in self.health.tick(self.ejected):
             if verdict == "evict" and self.role_covered_without(iid) and self.eject(iid, "drift"):
                 self.health.evicted(iid)
                 log.warning(

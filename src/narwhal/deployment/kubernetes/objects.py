@@ -29,9 +29,11 @@ from ..spec.fleet_resource.identity import (
     CONFIG_SHA256,
     ENGINE_SERVICE,
     HAPROXY_REPLICAS,
+    HAPROXY_REQUESTS,
     KIND,
     MAX_ROUTER_ARGS,
     PLACEMENT_GATE,
+    ROUTER_REQUESTS,
     ROUTER_VOLUME_LIMIT,
 )
 
@@ -113,7 +115,7 @@ ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 RESOURCE_NAME = re.compile(
     r"([a-z0-9]([-a-z0-9.]*[a-z0-9])?/)?[A-Za-z0-9]([-A-Za-z0-9_.]*[A-Za-z0-9])?"
 )
-QUANTITY = re.compile(r"[0-9]+(\.[0-9]+)?([KMGTPE]i?)?")
+QUANTITY = re.compile(r"[0-9]+(\.[0-9]+)?(k|[MGTPE]|[KMGTPE]i)?")
 LABEL_VALUE = re.compile(r"(([A-Za-z0-9][-A-Za-z0-9_.]{0,61})?[A-Za-z0-9])?")
 KEEP = re.compile(r"deploy(/[A-Za-z0-9][A-Za-z0-9._-]*)+")
 STATE_PATH = re.compile(r"(deploy|engines)(/[A-Za-z0-9][A-Za-z0-9._-]*)+")
@@ -357,6 +359,7 @@ class Fleet:
     model_token: ApiKey | None = None
     cluster_domain: str = "cluster.local"
     haproxy_replicas: int = 1
+    haproxy_requests: Mapping[str, str] = field(default_factory=dict)
     run_as_user: int = 10001
     run_as_group: int = 10001
     tolerations: tuple[Mapping[str, Any], ...] = ()
@@ -873,6 +876,9 @@ def haproxy(fleet: Fleet) -> list[dict[str, Any]]:
                                 "name": HAPROXY,
                                 "image": fleet.haproxy_image,
                                 "ports": [{"name": "http", "containerPort": HAPROXY_PORT}],
+                                "resources": {
+                                    "requests": {**HAPROXY_REQUESTS, **fleet.haproxy_requests}
+                                },
                                 "volumeMounts": [
                                     {
                                         "name": "config",
@@ -1050,6 +1056,7 @@ class Routers:
     storage_class: str = ""
     size: str = ""
     args: tuple[str, ...] = ()
+    requests: Mapping[str, str] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         if not isinstance(self.fleet_file, str) or not ROUTER_FLEET.fullmatch(self.fleet_file):
@@ -1089,6 +1096,7 @@ class Routers:
             spec.get("storageClassName", ""),
             spec.get("size", ""),
             tuple(spec.get("args") or ()),
+            spec.get("requests") or {},
         )
 
     def fleet_map(self) -> str:
@@ -1245,6 +1253,7 @@ def routers(fleet: Fleet, settings: Routers) -> list[dict[str, Any]]:
         "env": env,
         "workingDir": ROUTER_HOME,
         "ports": [{"name": "http", "containerPort": ROUTER_PORT}],
+        "resources": {"requests": {**ROUTER_REQUESTS, **settings.requests}},
         "readinessProbe": {
             "httpGet": {"path": "/health", "port": "http"},
             "periodSeconds": ROUTER_PROBE_SECONDS,

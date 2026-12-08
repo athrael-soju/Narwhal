@@ -12,6 +12,7 @@ from rich.console import Console
 
 from narwhal import command_results
 from narwhal.deployment.pipeline import command_rows
+from narwhal.deployment.pipeline.run_record import LEFT_FLEET
 from narwhal.deployment.pipeline.runner.contract import Decision, LiveCheck
 from narwhal.deployment.provision.reuse import Check
 from narwhal.deployment.spec import fleet_spec
@@ -121,6 +122,17 @@ def test_stage_rows_return_every_stage_and_the_stopped_ones(tmp_path, capsys):
     assert "preflight[r1]: failed, attempt 2" in capsys.readouterr().out
 
 
+def test_stage_rows_leave_out_the_failed_stage_of_an_instance_that_left(tmp_path):
+    record = stage_record()
+    left = {"status": "invalidated", "failure": None, "invalidation": LEFT_FLEET}
+    record["stages"]["preflight[r1]"].update(left)
+
+    rows, stopped = command_rows.stage_rows(record, tmp_path, quiet=True)
+
+    assert [row["stage"] for row in rows] == ["access[h1]", "profile"]
+    assert stopped == []
+
+
 def test_stage_rows_print_nothing_when_quiet(tmp_path, capsys):
     command_rows.stage_rows(stage_record(), tmp_path, quiet=True)
 
@@ -172,6 +184,7 @@ def test_live_rows_print_each_check_with_its_detail(capsys):
         ((), False, False),
         (("holds", "restarted and checked"), False, False),
         (("holds", "gone"), False, True),
+        (("holds", "not recorded"), False, False),
         (("not observed",), False, True),
         (("not observed",), True, False),
     ],

@@ -32,10 +32,12 @@ from .dispatch import placement_hold
 from .handoff import handoff_bound
 from .lifecycle import RequestLifecycle
 from .outcomes import (
+    CLIENT_ERROR_TYPES,
     NoEngine,
     RequestExpired,
     ResponseLimitExceeded,
     RouterHeld,
+    client_rejection,
     error_response,
     failure_reason,
 )
@@ -149,6 +151,15 @@ async def _place(
 ) -> Instance:
     router, req = state.router, state.request
     phase = Phase.PREFILL if prefill else Phase.DECODE
+
+    def lost_decode() -> None:
+        scheduler = router.scheduler
+        out = scheduler.ejected.keys() | scheduler.draining
+        if all(
+            inst.iid in out for inst in router.monitor.pool(Role.DECODE)
+        ) and scheduler.roles.busy_donors(Role.DECODE):
+            raise NoEngine("no schedulable engines for the decode role")
+
     hold = placement_hold(router, phase)
     if hold:
         raise RouterHeld(hold)
@@ -170,7 +181,7 @@ async def _place(
                     claim=claim,
                     exclude=failed,
                     wait_s=wait_s,
-                    check=(lambda: price_waiting(state)) if prefill else None,
+                    check=(lambda: price_waiting(state)) if prefill else lost_decode,
                 )
             )
         except QueueExpired as exc:
@@ -331,7 +342,7 @@ async def _run_prefill(
     router.monitor.prefill_sent(prefill.iid, state.request.rid)
     began = router._clock()
     try:
-        result = await state.wait(call)
+        result = await state.wait(call, engine=prefill.iid)
     except Exception as exc:
         _failed_leg(state, prefill, exc, decode=False)
         raise
@@ -454,6 +465,15 @@ def _failure(state: RequestLifecycle, exc: Exception) -> JSONResponse:
     reason = failure_reason(exc, deadline_passed=state.router._clock() >= state.deadline)
     if reason == "deadline" and not state.output_started:
         return deadline_response(state)
+    dialect = state.router.engines.dialect
+    router_fields = {name.rpartition(".")[2] for name in dialect.reserved_fields}
+    rejection = client_rejection(
+        exc,
+        router_fields | set(dialect.token_id_fields()),
+        [inst.url for inst in state.router.monitor.instances.values()],
+    )
+    if isinstance(exc, EngineError) and rejection is not None and not state.output_started:
+        return _client_failure(state, exc, rejection, reason)
     status = _status_of(exc)
     expired = isinstance(exc, RequestExpired | QueueExpired | HandoffExpired)
     detail = f"{type(exc).__name__}: {exc}".rstrip(": ")
@@ -492,6 +512,23 @@ def _failure(state: RequestLifecycle, exc: Exception) -> JSONResponse:
         error_code=error_code,
     )
     state.outcome["public_error"] = public_detail
+    return response
+
+
+def _client_failure(
+    state: RequestLifecycle, exc: EngineError, rejection: str, reason: str
+) -> JSONResponse:
+    error_type = CLIENT_ERROR_TYPES[exc.status]
+    response = error_response(exc.status, error_type, rejection)
+    state.finish(
+        "failed",
+        error=f"{type(exc).__name__}: {exc}",
+        status=exc.status,
+        reason=reason,
+        error_type=error_type,
+        error_code=error_type,
+    )
+    state.outcome["public_error"] = rejection
     return response
 
 
@@ -557,20 +594,21 @@ async def serve_request(
         out = reassemble(
             events, endpoint=endpoint, choice_fields=router.engines.dialect.choice_fields
         )
+        tokens = state.measured_tokens
+        if tokens is not None:
+            out.setdefault(
+                "usage",
+                {
+                    "prompt_tokens": req.input_len,
+                    "completion_tokens": tokens,
+                    "total_tokens": req.input_len + tokens,
+                },
+            )
+        response = JSONResponse(content=out)
     except ValueError as exc:
         return _terminal_failure(state, exc)
     state.finish("completed")
-    tokens = state.outcome.get("tokens")
-    if tokens is not None:
-        out.setdefault(
-            "usage",
-            {
-                "prompt_tokens": req.input_len,
-                "completion_tokens": tokens,
-                "total_tokens": req.input_len + tokens,
-            },
-        )
-    return JSONResponse(content=out)
+    return response
 
 
 def _usage_frame(event: SseEvent) -> bool:
@@ -588,6 +626,7 @@ async def _decode_attempt(
     router = state.router
     hold = placement_hold(router, Phase.DECODE)
     if hold:
+        await prepared.handoff.settle(cancel=True)
         raise RouterHeld(hold)
     if prepared.expires_at is not None and router._clock() >= prepared.expires_at:
         raise HandoffExpired("KV handoff expired before decode dispatch")
@@ -630,7 +669,10 @@ async def _decode_attempt(
     try:
         while True:
             try:
-                batch = await state.wait(lambda: anext(upstream))
+                batch = await state.wait(
+                    lambda: anext(upstream),
+                    engine=prepared.decode.iid if state.first_at is None else None,
+                )
             except StopAsyncIteration:
                 router.monitor.output_ended(state.rid)
                 break
@@ -705,7 +747,7 @@ async def _decode_attempt(
         cause = await handoff.settle(cancel=True)
         if isinstance(cause, Exception):
             state.phase = "prefill"
-            raise cause from exc
+            raise cause from cause.__cause__
         _failed_leg(state, prepared.decode, exc, decode=True)
         raise
     finally:
@@ -768,7 +810,7 @@ async def run_decode(
         raise
     except Exception as exc:
         _terminal_failure(state, exc)
-        if streaming:
+        if state.output_started:
             yield RelayBatch(
                 "data: "
                 + json.dumps(

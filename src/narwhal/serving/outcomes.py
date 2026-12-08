@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+import json
+import re
+from collections.abc import Iterable
 from typing import Any
+from urllib.parse import urlsplit
 
 import httpx
 from fastapi.responses import JSONResponse
@@ -65,6 +69,7 @@ ERROR_RESPONSES = frozenset(
     {
         (400, "invalid_request_error"),
         (404, "invalid_request_error"),
+        (422, "invalid_request_error"),
         (413, "request_too_large"),
         (429, "server_overloaded_error"),
         (503, "standby"),
@@ -78,6 +83,99 @@ ERROR_RESPONSES = frozenset(
         *((status, phase) for status in (502, 504) for phase in FAULT_PHASES),
     }
 )
+
+
+CLIENT_ERROR_TYPES = {
+    400: "invalid_request_error",
+    413: "request_too_large",
+    422: "invalid_request_error",
+}
+# _ADDRESS is slow on long text.
+_MAX_SEARCHED = 1000
+_ADDRESS = re.compile(
+    r"\b[a-z][a-z0-9+.-]*://\S+"
+    r"|\[[0-9a-f:.]+\](?::\d+)?"
+    r"|(?<![\w:.])(?=[0-9a-f:.]*[0-9a-f])(?:"
+    r"(?:[0-9a-f]{1,4}:){7}[0-9a-f]{1,4}"
+    r"|(?:[0-9a-f]{1,4}(?::[0-9a-f]{1,4})*)?::(?:[0-9a-f]{1,4}(?::[0-9a-f]{1,4})*)?"
+    r"(?::\d{1,3}(?:\.\d{1,3}){3})?"
+    r")(?![\w:.])"
+    r"|\b\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?\b"
+    r"|\b[a-z][a-z0-9-]*(?:\.[a-z0-9-]+)+:\d{1,5}\b"
+    r"|\blocalhost(?::\d{1,5})?\b",
+    re.IGNORECASE,
+)
+_ECHOED_KEYS = frozenset({"input", "input_value", "ctx", "url"})
+_ECHOED_VALUE = re.compile(r"input_value=(?:'[^']*'|\"[^\"]*\"|\S+)")
+
+
+def _engine_message(detail: str) -> str:
+    try:
+        payload = json.loads(detail)
+    except ValueError:
+        return detail
+    if not isinstance(payload, dict):
+        return detail
+    error = payload.get("error")
+    message = error.get("message") if isinstance(error, dict) else error
+    message = message or payload.get("message") or payload.get("detail")
+    if isinstance(message, list):
+        message = "; ".join(
+            str(item.get("msg", item)) if isinstance(item, dict) else str(item) for item in message
+        )
+    return str(message or "")
+
+
+def _error_location(detail: str) -> str:
+    try:
+        payload = json.loads(detail)
+    except ValueError:
+        return _ECHOED_VALUE.sub("", detail)
+    parts: list[str] = []
+
+    def walk(value: Any) -> None:
+        if isinstance(value, dict):
+            for key, item in value.items():
+                if key not in _ECHOED_KEYS:
+                    walk(item)
+        elif isinstance(value, list):
+            for item in value:
+                walk(item)
+        elif value is not None:
+            parts.append(_ECHOED_VALUE.sub("", str(value)))
+
+    walk(payload)
+    return "\n".join(parts)
+
+
+def client_rejection(
+    exc: BaseException, router_fields: Iterable[str], engine_urls: Iterable[str] = ()
+) -> str | None:
+    """Engine message for a rejected request, or None."""
+    if not (
+        isinstance(exc, EngineError)
+        and exc.leg in ("tokenize", "prefill", "decode")
+        and exc.status in CLIENT_ERROR_TYPES
+        and exc.__cause__ is None
+    ):
+        return None
+    try:
+        location, message = _error_location(exc.reply), _engine_message(exc.reply)
+    except RecursionError:
+        unescaped = re.sub(r"\\[bfnrt]", " ", exc.reply)
+        location, message = _ECHOED_VALUE.sub("", unescaped), ""
+    # UTF-8 cannot encode unpaired surrogates.
+    message = message[:_MAX_SEARCHED].encode(errors="replace").decode()
+    # SGLang messages use "bootstrap room" for bootstrap_room.
+    names = "|".join(re.escape(name).replace("_", "[_ ]") for name in router_fields)
+    if names and re.search(rf"\b(?:{names})\b", location, re.IGNORECASE):
+        return None
+    reason = _ADDRESS.sub("<engine>", message)
+    hosts = {urlsplit(url).hostname for url in (exc.url, *engine_urls)} - {None}
+    for host in sorted(map(str, hosts), key=len, reverse=True):
+        engine = rf"(?<![\w.-]){re.escape(host)}(?::\d{{1,5}})?(?![\w-]|\.\w)"
+        reason = re.sub(engine, "<engine>", reason, flags=re.IGNORECASE)
+    return reason.strip()[:500] or "The engine rejected the request"
 
 
 def error_response(

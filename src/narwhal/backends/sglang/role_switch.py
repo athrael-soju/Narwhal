@@ -13,9 +13,12 @@ from ...engines.role_switch import ROLE_SWITCH_TIMEOUT_S, EngineHeldRoles
 from ...types import Role
 from .identity import server_info
 from .plan import ROLE_SWITCH_CONNECTORS
+from .runtime import PENDING_RELEASES
 
 SWITCH_PATH = "/pd_role_switch"
 IDLE_WAIT_S = 10.0
+# SGLang releases the KV memory of an aborted transfer within 30 s.
+RELEASE_WAIT_S = 45.0
 IDLE_POLL_S = 0.2
 
 
@@ -57,6 +60,8 @@ class SglangRoleSwitch(EngineHeldRoles):
         base: str,
         role: Role,
         launch: Mapping[str, Any] | None,
+        *,
+        wait_releases: bool = False,
     ) -> bool:
         """Ask an engine to change role once it is idle, and return whether the role changed."""
         state = await server_info(client, base)
@@ -72,10 +77,14 @@ class SglangRoleSwitch(EngineHeldRoles):
             write=limits.write,
             pool=limits.pool,
         )
-        deadline = time.monotonic() + IDLE_WAIT_S
+        started = busy_since = time.monotonic()
         while True:
             response = await client.post(f"{base}{SWITCH_PATH}", json=body, timeout=timeout)
-            if "not idle" not in response.text or time.monotonic() >= deadline:
+            now = time.monotonic()
+            if wait_releases and PENDING_RELEASES in response.text:
+                busy_since = now
+            waited = now - started >= RELEASE_WAIT_S or now - busy_since >= IDLE_WAIT_S
+            if "not idle" not in response.text or waited:
                 break
             await asyncio.sleep(IDLE_POLL_S)
         response.raise_for_status()

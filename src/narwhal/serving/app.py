@@ -43,7 +43,14 @@ from ..runtime.standby import (
 from ..runtime.transfer_refresh import refresh_idle_consumers
 from .completion import completion_body_error
 from .engines_api import add_engine_routes
-from .ingress import LIFECYCLE, BodyTooLarge, ServingIngress, bounded_body, serve_connected
+from .ingress import (
+    LIFECYCLE,
+    BodyTooLarge,
+    ServingIngress,
+    bounded_body,
+    parsed_json,
+    serve_connected,
+)
 from .lifecycle import RequestLifecycle
 from .lifecycle_api import add_lifecycle_routes
 from .outcomes import error_response
@@ -139,7 +146,8 @@ def create_app(
     )
     lease = router_lease(lease, options, standby, router_id, control_token)
     journal = RunJournal(
-        path=Path(journal_path) if journal_path else cfg.profiles_path.parent / "journal.jsonl"
+        path=Path(journal_path) if journal_path else cfg.profiles_path.parent / "journal.jsonl",
+        max_bytes=cfg.serving.max_journal_bytes,
     )
     router = NarwhalRouter(cfg, journal, max_concurrent=max_concurrent)
     router.lifecycle_transport = lifecycle_transport
@@ -411,7 +419,7 @@ async def _completion_body(
     """Parsed completion body, or the error response for an oversized or invalid body."""
     state: RequestLifecycle | None = request.scope.get(LIFECYCLE)
     try:
-        raw = json.loads(await bounded_body(request, router.cfg.serving.max_request_bytes))
+        raw = parsed_json(await bounded_body(request, router.cfg.serving.max_request_bytes))
     except BodyTooLarge:
         if state is not None:
             state.finish(
@@ -421,8 +429,9 @@ async def _completion_body(
                 error_type="request_too_large",
             )
         return error_response(413, "request_too_large", "request body exceeds max_request_bytes")
-    except (json.JSONDecodeError, UnicodeDecodeError):
-        return _invalid_refusal(state, "the request body is not valid JSON", None)
+    except (ValueError, RecursionError):
+        message = "the request body is not valid JSON or has a value that the router cannot encode"
+        return _invalid_refusal(state, message, None)
     dialect = router.engines.dialect
     problem = completion_body_error(raw, dialect.reserved_fields)
     if problem is not None:
@@ -432,6 +441,9 @@ async def _completion_body(
             return _invalid_refusal(
                 state, f"{name} is not supported on {request.url.path} by {dialect.name}", name
             )
+    match raw.get("prompt"):
+        case [str() | list() as prompt]:
+            raw["prompt"] = prompt
     return raw
 
 

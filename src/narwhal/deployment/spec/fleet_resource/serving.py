@@ -2,17 +2,21 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+
 from ....backends import DECODE_REPEATS_SUMMARY
 from ....profiling.calibration import MIN_SAMPLES_PER_GROUP
 from .identity import (
     HAPROXY_REPLICAS,
+    HAPROXY_REQUESTS,
     MAX_ROUTER_ARGS,
     ROUTER_CLAIM_SIZE,
+    ROUTER_REQUESTS,
     ROUTER_VOLUME_LIMIT,
     TIMEOUT_STAGES,
     WEEK_SECONDS,
 )
-from .patterns import DIGEST, DNS_SUBDOMAIN, ENGINE_IMAGE, PRINTABLE, QUANTITY, SHA256
+from .patterns import CPU_QUANTITY, DIGEST, DNS_SUBDOMAIN, ENGINE_IMAGE, PRINTABLE, QUANTITY, SHA256
 from .rules import (
     array_field,
     cel_rule,
@@ -173,6 +177,21 @@ FABRIC = object_field(
 )
 
 
+def requests_field(container: str, defaults: Mapping[str, str]) -> dict:
+    """Schema for a container's CPU and memory requests."""
+    return object_field(
+        f"CPU and memory requests for each {container} container",
+        {
+            "cpu": string_field(
+                f"CPU request (default {defaults['cpu']})", 32, pattern=CPU_QUANTITY
+            ),
+            "memory": string_field(
+                f"Memory request (default {defaults['memory']})", 32, pattern=QUANTITY
+            ),
+        },
+    )
+
+
 ROUTERS = object_field(
     "The router pair on Kubernetes",
     {
@@ -193,6 +212,7 @@ ROUTERS = object_field(
             string_field("One option or value", 256, pattern=PRINTABLE),
             MAX_ROUTER_ARGS,
         ),
+        "requests": requests_field("router", ROUTER_REQUESTS),
     },
     rules=[cel_rule("!has(self.storageClassName) || has(self.size)", ROUTER_CLAIM_SIZE)],
 )
@@ -210,6 +230,7 @@ HAPROXY = object_field(
         "clusterDomain": string_field(
             "The cluster's DNS domain", 253, pattern=DNS_SUBDOMAIN, default="cluster.local"
         ),
+        "requests": requests_field("HAProxy", HAPROXY_REQUESTS),
     },
 )
 

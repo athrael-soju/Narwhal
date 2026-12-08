@@ -109,6 +109,7 @@ After the installation, the namespace and the cluster have these objects. The co
 - The state PersistentVolumeClaim `narwhal-state`, named by `state.claimName`.
 - The NetworkPolicy `<release>-routers`, unless `networkPolicy.enabled` is `false`.
 - The PodDisruptionBudget `<release>-haproxy`, unless `haproxy.disruptionBudget.enabled` is `false`.
+- The PodDisruptionBudget `<release>-routers`, unless `routers.disruptionBudget.enabled` is `false`. The budget limits voluntary evictions to one router pod at a time.
 - Prometheus and Grafana, unless `monitoring.enabled` is `false`. See [Setting up monitoring](../observe/monitoring.md).
 - The `HTTPRoute` `<release>` and, in the `inferencePool` mode, the `InferencePool` and the endpoint picker, when `gateway.mode` is set. See [Serving through a gateway](gateway.md).
 

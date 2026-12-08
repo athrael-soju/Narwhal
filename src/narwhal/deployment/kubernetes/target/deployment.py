@@ -185,7 +185,7 @@ class _Action:
             deployment.gates.begin(context)
             deployment.credentials.save_credential()
             if context.resumed:
-                jobs.empty(context.directory)
+                jobs.empty(context.directory, keep=placement.ENGINES_STOPPED_FILE)
             else:
                 deployment.gates.remove_stale(context)
             try:
@@ -530,6 +530,7 @@ class KubernetesDeployment:
                         engine_nodes(self.topology_env()).values()
                     )
                 ),
+                haproxy_requests=haproxy.get("requests") or {},
                 run_as_user=run_as(env)[0],
                 run_as_group=run_as(env)[1],
                 tolerations=tuple(tolerations(env)),
@@ -750,6 +751,8 @@ class Topology:
     def related(self, relation: str, instance: str) -> Sequence[str]:
         """Group representative of an engine, or the fabric edges that leave its group."""
         group = cache_groups.group_of(self.deployment.recorded("cache-groups"), instance)
+        if group is None:
+            return []
         if relation == "group":
             return [group["representative"]]
         if relation == "group_edges":

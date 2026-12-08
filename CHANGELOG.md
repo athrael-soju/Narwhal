@@ -4,6 +4,59 @@ All notable changes to Narwhal are documented in this file. Releases after 0.52.
 
 ## [Unreleased]
 
+### Added
+
+- Configurable size limit for the request journal (`serving.max_journal_bytes`, default 256 MiB).
+- Router `PodDisruptionBudget` in the Helm chart so at least one router stays available during Kubernetes node drains.
+- Default CPU and memory requests for Kubernetes router and HAProxy containers, configurable with `spec.routers.requests` and `spec.haproxy.requests`.
+
+### Changed
+
+- **Breaking:** Under predictive admission, prompts that exceed every engine's TTFT budget return HTTP 400. Shorten the prompt or raise `slo.ttft_s`.
+- **Breaking:** The router accepts only one prompt per request. Empty prompt arrays and multi-prompt requests return HTTP 400.
+- **Breaking:** On macOS, stop local fleets with `narwhal deploy down --target local` before upgrading.
+- **Breaking:** Engine URLs must start with `http://`, engine IDs and model names cannot be empty, and `recovery.liveness_every` cannot be negative.
+- **Breaking:** SSH fleet files cannot include Kubernetes-only fields.
+- **Breaking:** SSH hosts cannot share a home directory.
+- **Breaking:** Resource quantities in fleet files and Helm values use `k` instead of `K`, matching Kubernetes.
+- Model downloads on SSH hosts require a subdirectory, such as `/data/model`.
+- The request journal omits raw engine error messages because they can echo parts of the client request.
+
+### Fixed
+
+- Fleets recover automatically without a manual restart after all engines fail.
+- SGLang fleets recover after losing all prefill engines or all decode engines.
+- The router stays responsive when available decode engines drop below `min_decode`.
+- SGLang engines can switch roles after aborted requests and return to service after a role change.
+- Engines stay in service during fleet-wide slowdowns.
+- Invalid requests return the engine's HTTP 400, 413, or 422 error instead of HTTP 502.
+- JSON bodies with infinite numbers, invalid Unicode, or excessive nesting return HTTP 400.
+- Non-JSON engine responses return HTTP 502.
+- Requests with a single-element `prompt` array succeed.
+- SGLang respects `max_tokens` when `max_completion_tokens` is null or 0.
+- Empty SGLang chat responses return HTTP 200.
+- Streaming requests return HTTP 503 if the router shuts down before a retry.
+- Canceling a request waiting for an engine connection passes the slot to the next queued request.
+- Standby routers remain on standby after a failed takeover and restart if their lease expires during takeover.
+- `narwhal fleet` commands work while one router in a pair is unreachable.
+- `narwhal deploy run` stops SSH engines after you remove them from the fleet file.
+- `narwhal deploy run` resumes after an interrupted first deployment.
+- SSH deployments stop failed containers instead of deleting them so you can inspect their logs.
+- `narwhal deploy status` handles deployment records from older releases and hosts where Docker is down.
+- `narwhal deploy status` ignores failures from engines removed from the fleet.
+- `narwhal deploy plan` handles adding or removing engines on SSH hosts.
+- `narwhal deploy plan --model` accounts for per-engine GPU counts and transport settings on Kubernetes.
+- Ctrl+C interrupts live checks immediately in `narwhal deploy run` and `narwhal deploy status`.
+- Printed Prometheus and Grafana tunnel commands use the configured listen addresses and ports.
+- `controller.minPrefill` and `controller.minDecode` accept values greater than 1.
+- RoCE v2 address selection matches each engine's fabric address.
+- NarwhalFleet status stays accurate after an interrupted `discover` stage.
+- Kubernetes deployments continue after failing to write the run record, and failed exports return an error to the client.
+- Engine pods can read downloaded models on volumes that enforce file permissions.
+- Model downloads handle `lost+found` directories and S3 endpoints with explicit ports.
+- `narwhal-profile` prints engine HTTP errors during multi-engine runs.
+- `narwhal-check --calibration-base` re-measures engines that have restarted.
+
 ## [0.55.1] - 2026-12-07
 
 ### Fixed

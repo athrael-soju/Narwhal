@@ -196,7 +196,7 @@ For the engines and their roles as the router reports them, see [Checking fleet 
 
 ### Send a request
 
-The router listens on the address of its host, and Prometheus and Grafana listen on the loopback address of the primary router host. `run` prints a `narwhal deploy tunnel` command for each. This command forwards port 18000 of the workstation to port 8000 of a single router, where `<router address>` is the address that `run` printed:
+The router listens on its host address. By default, Prometheus and Grafana listen on loopback on the primary router host. `narwhal deploy run` prints a tunnel command for each service. To forward local port 18000 to port 8000 on a single router, replace `<router address>` with the address `run` printed:
 
 ```bash
 narwhal deploy tunnel --remote-address <router address> --forward 18000:8000

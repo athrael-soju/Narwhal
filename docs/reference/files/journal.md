@@ -20,7 +20,7 @@ For the schema versions that this build writes and reads, see [Command results a
 Every response to a completion request carries the request ID that the router assigned in the `x-request-id` header, except the HTTP 500 of an unhandled error, whose row has `"reason": "internal"`. The request row records it as `rid`. Search the journal of the router that responded:
 
 ```sh
-grep -F '"rid": "<request ID>"' journal.jsonl
+grep -hF '"rid": "<request ID>"' journal.jsonl*
 ```
 
 The row of a completed request has `"terminal": "completed"` and `"status": 200`. `prefill_iid` and `decode_iid` identify the engines that served it, and `ttft_s`, `tpot_s` and `duration_s` give its times. To search by an ID that the client chose, send it as `x-request-id` on the request and search for `"client_rid": "<client ID>"`.
@@ -32,10 +32,12 @@ The row of a completed request has `"terminal": "completed"` and `"status": 200`
 | Target | Journal file |
 | --- | --- |
 | SSH hosts | `journal.jsonl` in the attempt directory of the `router-start` stage, under `~/Narwhal-deploy/<run_id>/` on each router host. The `journal` field of that stage's `router.json` records the path relative to `~/Narwhal-deploy/<run_id>/`. |
-| Kubernetes | `/narwhal-router/journal.jsonl` in each router pod, on the `router-state` volume. |
+| Kubernetes | `/narwhal-router/journal.jsonl` and the rotated `/narwhal-router/journal.jsonl.1` in each router pod, on the `router-state` volume. |
 | Local | `journal.jsonl` in the `run-<id>` directory of the [run directory](run-directory.md). |
 
-The router creates the parent directory and opens the file for appending. It queues each row when its event occurs, and a background writer appends queued rows in order. `flush` waits until the writer has processed the rows queued before the call. Graceful shutdown drains the queue before closing the file. Abrupt termination can lose queued rows, and a file write error can prevent a row from reaching disk. The router never rotates or truncates the file.
+The router creates the parent directory and opens the file for appending. It queues each row when its event occurs, and a background writer appends queued rows in order. `flush` waits until the writer has processed the rows queued before the call. Graceful shutdown drains the queue before closing the file. Abrupt termination can lose queued rows, and a file write error can prevent a row from reaching disk.
+
+Once `journal.jsonl` grows to half of `serving.max_journal_bytes`, the router rotates it to `journal.jsonl.1` and opens a fresh `journal.jsonl`. Older rows stay in `journal.jsonl.1`. The default combined cap across both files is 256 MiB.
 
 ## Metadata row
 
@@ -93,7 +95,7 @@ The router writes one request row when a client request ends, whatever its outco
 | `cached_tokens` | object | Prompt tokens that each engine held as a resident prefix, by engine ID. |
 | `cache_placement` | object or null | Record of a cache-aware placement. See [Cache placement](#cache-placement). |
 | `token_accounting` | string | Source of `output_len`: `token_ids`, `reported` or `unavailable`. |
-| `error` | string or null | Error text. |
+| `error` | string or null | Error details. Engine errors include the phase, engine URL, and HTTP status. |
 | `status` | integer or null | HTTP status. `200` once output started. Null for a request cancelled before output. |
 | `error_type` | string or null | Error type sent to the client. Null on a completed request. |
 | `error_code` | string or null | Error code sent to the client. |
@@ -117,7 +119,7 @@ A request row also has these fields when they apply:
 | --- | --- |
 | `completed` | The request produced its output. |
 | `failed` | The request failed after the router accepted it. |
-| `refused` | An admission check refused the request with HTTP 429. |
+| `refused` | An admission check refused the request with HTTP 429 or 400. |
 | `rejected` | The router rejected the request before admission: the in-flight limit, or a router that is not ready. |
 | `expired` | The request passed its deadline. A cancellation at or after the deadline is recorded as `expired`. |
 | `cancelled` | The client disconnected. |
@@ -148,7 +150,7 @@ For the status codes and error types of each outcome, see [Completion routes](..
 | `reason` | string | Failure reason label. |
 | `prefill_iid`, `decode_iid` | string or null | Engines of the attempt. |
 | `error_type` | string | Class name of the exception. |
-| `error_message` | string | First 240 characters of the error. |
+| `error_message` | string | First 240 characters of the error, excluding raw engine error messages. |
 | `status` | integer or null | HTTP status of the engine error. |
 | `transient` | boolean | Whether the error is retryable. |
 | `output_started` | boolean | Whether the client had received output. |
@@ -195,7 +197,7 @@ A `verify_health` probe has the `outcome` `passed`, `failed` or `inconclusive`. 
 
 - **`producer`, `recorded_producer`**: The prefill engine of the probe and the one recorded for the suspect, when the suspect is probed as a decode engine.
 - **`consumer`**: The decode engine of the probe, when the suspect is probed as a prefill engine.
-- **`reason`**: `no_producer` or `no_consumer`, when no live peer was available.
+- **`reason`**: `no_producer` or `no_consumer` when no live peer was available, or `switching` during a role change or KV transfer refresh.
 - **`prefill_class`, `decode_class`, `producer_class`, `consumer_class`**: The failure class of each failed leg.
 
 For ejections, holds and probes, see [Engine health](../../concepts/engine-health.md). For controller decisions, see [Role control](../../concepts/role-control.md).

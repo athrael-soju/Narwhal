@@ -17,12 +17,13 @@ class HandoffExpired(Exception):
 
 
 class HandoffStepError(Exception):
-    """Failed engine call in a step of a staged handoff."""
+    """Staged handoff error."""
 
-    def __init__(self, status: int, detail: str) -> None:
+    def __init__(self, status: int, detail: str, reply: str = "") -> None:
         super().__init__(f"handoff step failed ({status}): {detail[:240]}")
         self.status = status
         self.detail = detail
+        self.reply = reply
 
 
 class EngineCalls(Protocol):

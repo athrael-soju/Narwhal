@@ -224,6 +224,7 @@ def test_a_failed_automatic_recovery_is_retried_with_a_growing_wait(clocked_rout
     assert manager.due_retries() == []
     clock.advance(RECOVERY_RETRY_S[0])
     assert manager.due_retries() == ["d0"]
+    manager.retry_started(["d0"])
     assert manager.retry_later("d0") == RECOVERY_RETRY_S[1]
 
 
@@ -294,7 +295,7 @@ def test_the_lifecycle_document_carries_the_contract_and_router_state(router):
     ("spec", "match"),
     [
         pytest.param(EngineSpec("bad id", "http://e:8000"), "iid", id="iid"),
-        pytest.param(EngineSpec("e1", "ftp://e:8000"), "url", id="scheme"),
+        pytest.param(EngineSpec("e1", "https://e:8000"), "must be an http URL", id="scheme"),
         pytest.param(
             EngineSpec("e1", "http://e:8000", attestation_url="e:8010"),
             "attestation_url",
@@ -369,3 +370,16 @@ def test_a_drained_leaving_engine_leaves_the_membership(contract_router):
     assert router.membership.generation == 1
     assert router.lifecycle.membership_counts.leaves["left"] == 1
     assert actions(router)[-1] == "left"
+
+
+def test_a_router_replaced_during_a_whole_fleet_recovery_can_retry_it(router, replacement):
+    engines = list(router.membership.ids)
+    for iid in engines:
+        router.scheduler.eject(iid, "liveness")
+        replacement.scheduler.eject(iid, "liveness")
+    assert router.lifecycle.start_recovery_validation(engines, wave=True)
+
+    replacement.lifecycle.restore(router.lifecycle.handoff())
+
+    assert replacement.lifecycle_blocked == ""
+    assert all(replacement.lifecycle.recovery_held(iid) for iid in engines)

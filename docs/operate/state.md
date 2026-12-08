@@ -18,7 +18,7 @@ For the options of each command, see [`narwhal fleet`](../reference/cli/fleet.md
 ## Prerequisites
 
 - Run the commands from the directory that contains the fleet file, `narwhal-fleet.yaml`. For another file, add `--fleet FILE`.
-- On Kubernetes, add `--target kubernetes` to every command on this page.
+- On Kubernetes, add `--target kubernetes` to every `narwhal` command on this page.
 
 ## Check the routers and the engines
 
@@ -123,21 +123,29 @@ monitoring_identity: holds
 | --- | --- |
 | `holds` | The recorded fact is still current. |
 | `restarted and checked` | The process restarted and passed its check. `status` records the new process in the run record. |
-| `restarted, not checked` | The process restarted. Another command has locked the run directory, so `status` did not check or record it. |
+| `restarted, not checked` | The process restarted while another `narwhal deploy` command was running. Re-run `status` once that command finishes. |
 | `changed` | The recorded fact is not current. |
 | `gone` | The recorded process or fact does not exist. |
 | `unreadable` | `status` could not read the fact from the host. |
-| `not observed` | `status` cannot observe this fact. |
+| `not observed` | Another command holds the run directory. Re-run `status` once that command finishes. |
+| `not recorded` | The deployment record was created by an older Narwhal release. Run `narwhal deploy run` to update it. |
 
 `status` also prints the SLO targets of the fleet, and each container on a host that the run never recorded. The next `narwhal deploy run` or `narwhal deploy down` removes such a container.
 
-On SSH hosts, `status` exits with 1 when a stage failed or timed out, and with 3 when a live check is in a state other than `holds` and `restarted and checked`. `narwhal deploy run` starts again whatever is gone or changed. See [Rerunning a deployment](../deploy/rerun.md).
+On SSH hosts, `status` exits with 1 if any stage failed or timed out, and with 3 if any live check reports a state other than `holds`, `restarted and checked`, or `not recorded`. Run `narwhal deploy run` to restart missing or changed processes. See [Rerunning a deployment](../deploy/rerun.md).
 
 On Kubernetes, `status` first prints one line with the conditions of the NarwhalFleet, its current stage, its engine count and whether it serves. A stalled fleet shows a `Stalled:` line with the reason and the message. `status` also copies the run record and the finished attempts from the cluster into the run directory. For the conditions, see [NarwhalFleet status](../reference/configuration/status.md).
 
 ## Read the state of a router
 
-Each router reports its own state on `/health` and `/ready`. On SSH hosts, call the routes from the router host, or forward the router port to the workstation as [Collecting diagnostics](diagnostics.md#forward-a-router-port) shows. On Kubernetes, the router listens on its pod address. Run `kubectl exec <router pod> -c router` and call `http://$NARWHAL_POD_IP:8000` from inside the pod.
+Each router exposes `/health` and `/ready`. On SSH hosts, call them from the router host or forward the port to your workstation (see [Collecting diagnostics](diagnostics.md#forward-a-router-port)). On Kubernetes, query them from inside the router pod, replacing `<namespace>` with your fleet namespace:
+
+```bash
+kubectl exec --namespace <namespace> router-0 -c router -- python3 -c \
+  'import os, httpx; r = httpx.get("http://" + os.environ["NARWHAL_POD_IP"] + ":8000/ready"); print(r.status_code, r.text)'
+```
+
+Enclose IPv6 addresses in brackets.
 
 ### `/health`
 
@@ -151,7 +159,7 @@ Each router reports its own state on `/health` and `/ready`. On SSH hosts, call 
 | `standby` | The router is the standby. |
 | `degraded` | The router controls the fleet and cannot serve. |
 
-`/health` returns HTTP 503 after the router failed to renew its lease, and HTTP 200 otherwise.
+`/health` returns HTTP 503 if lease renewal fails or an engine sidecar rejects the lease, and HTTP 200 in all other states.
 
 ### `/ready`
 
@@ -171,3 +179,24 @@ A load balancer sends traffic to a router while `/ready` returns HTTP 200. Any o
 `control_ready` is true while the router controls the fleet and its monitoring loop is healthy, also when no engine is available. `epoch` and `holder` name the lease that the router last held.
 
 While a router is not ready, it returns HTTP 503 for completion requests. For the error codes, see [Completion routes](../reference/http-api/completions.md).
+
+## Call a control route on Kubernetes
+
+To read the lifecycle document on Kubernetes, run this command (replacing `<namespace>` with your fleet namespace and `<router pod>` with the lease-holding pod):
+
+```bash
+kubectl exec --namespace <namespace> <router pod> -c router -- python3 -c '
+import os, sys, httpx
+token = open("/narwhal-credentials/NARWHAL_ROUTER_TOKEN").read().strip()
+response = httpx.request(
+    sys.argv[1],
+    "http://" + os.environ["NARWHAL_POD_IP"] + ":8000" + sys.argv[2],
+    headers={"Authorization": "Bearer " + token, "Content-Type": "application/json"},
+    content=sys.argv[3] if len(sys.argv) > 3 else None,
+    timeout=600,
+)
+print(response.status_code, response.text)
+' GET /narwhal/lifecycle
+```
+
+To call another endpoint, replace `GET` and `/narwhal/lifecycle`, and pass a JSON body as the final argument if required.

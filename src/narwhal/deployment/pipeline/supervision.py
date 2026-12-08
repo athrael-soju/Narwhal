@@ -319,6 +319,11 @@ def _output(result: subprocess.CompletedProcess[str]) -> str:
     return (result.stderr.strip() or result.stdout.strip() or f"exit {result.returncode}")[-2000:]
 
 
+def _missing(result: subprocess.CompletedProcess[str]) -> bool:
+    output = (result.stderr + result.stdout).lower()
+    return "no such container" in output or "no such object" in output
+
+
 RUN_LABEL = "io.narwhal.run"
 _INSPECT = (
     "{{.Id}}\n{{.Image}}\n{{.State.Status}}\n{{.State.Running}}\n{{.State.Restarting}}\n"
@@ -394,7 +399,7 @@ class Containers(Supervisor[DockerContainer]):
         if state is None or state.container_id != container_id:
             raise SupervisionError(f"{name} is not the container this start created")
         if not state.running or state.restarts:
-            self._discard(name)
+            self._stop(state.container_id, name)
             raise SupervisionError(
                 f"{name} did not keep running after its start ({state.status}, "
                 f"{state.restarts} automatic restarts); docker logs {name} holds its output"
@@ -509,7 +514,9 @@ class Containers(Supervisor[DockerContainer]):
     def _inspect_id(self, container_id: str) -> bool | None:
         result = self.runner(["docker", "inspect", "--format", "{{.State.Running}}", container_id])
         if result.returncode:
-            return None
+            if _missing(result):
+                return None
+            raise SupervisionError(f"could not read container {container_id}: {_output(result)}")
         return result.stdout.strip() == "true"
 
     def _remove(self, path: str) -> None:
@@ -528,7 +535,7 @@ class Containers(Supervisor[DockerContainer]):
             ["docker", "inspect", "--type", "container", "--format", _INSPECT, name]
         )
         if result.returncode:
-            if "no such" in (result.stderr + result.stdout).lower():
+            if _missing(result):
                 return None
             raise SupervisionError(f"could not read {name}: {_output(result)}")
         fields = result.stdout.rstrip("\n").split("\n")

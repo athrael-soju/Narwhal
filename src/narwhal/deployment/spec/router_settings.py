@@ -10,6 +10,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from .fleet_resource.identity import MAX_ENGINES
+
 ENV = "NARWHAL_FLEET_SETTINGS"
 PROFILE_ENV = "NARWHAL_PROFILE_LIMITS"
 SECTIONS = ("controller", "serving", "recovery", "profiles")
@@ -25,6 +27,7 @@ class Setting:
     default: Any
     description: str
     choices: tuple[str, ...] = ()
+    minimum: int = 0
 
     @property
     def field(self) -> str:
@@ -38,9 +41,11 @@ def camel(name: str) -> str:
     return head + "".join(part[:1].upper() + part[1:] for part in rest)
 
 
-def _s(path: str, kind: str, default: Any, description: str, *choices: str) -> Setting:
+def _s(
+    path: str, kind: str, default: Any, description: str, *choices: str, minimum: int = 0
+) -> Setting:
     """Setting declared by its dotted path."""
-    return Setting(tuple(path.split(".")), kind, default, description, choices)
+    return Setting(tuple(path.split(".")), kind, default, description, choices, minimum)
 
 
 SETTINGS: tuple[Setting, ...] = (
@@ -211,6 +216,13 @@ SETTINGS: tuple[Setting, ...] = (
     _s("serving.max_request_bytes", "int", 4 * 1024 * 1024, "Largest request body"),
     _s("serving.max_response_bytes", "int", 16 * 1024 * 1024, "Largest response body retained"),
     _s(
+        "serving.max_journal_bytes",
+        "int",
+        256 * 1024 * 1024,
+        "Maximum combined size of the request journal and its rotated file",
+        minimum=1024 * 1024,
+    ),
+    _s(
         "serving.prefill_on_decode",
         "bool",
         False,
@@ -303,7 +315,7 @@ def _leaf(setting: Setting, max_length: int = 16) -> dict[str, Any]:
         return {
             "type": "integer",
             "description": description,
-            "minimum": 0,
+            "minimum": setting.minimum,
             "maximum": 2**31 - 1,
         }
     if setting.kind == "enum":
@@ -446,7 +458,15 @@ def lease_safety_margin(args: Sequence[str] = ()) -> float:
 _CONTRACT_SUPPLIED = "recovery.engine_restart_policy whole_wave requires a complete engine_contract"
 
 
-def problems(env: Mapping[str, str]) -> list[str]:
+def _engine_count(env: Mapping[str, str], controller: Mapping[str, Any]) -> int:
+    named = re.compile(r"NARWHAL_NODE_[1-9][0-9]*_(SSH|KUBERNETES_NODE)")
+    if count := sum(1 for name in env if named.fullmatch(name)):
+        return count
+    floors = [controller.get(name, 1) for name in ("min_prefill", "min_decode")]
+    return min(MAX_ENGINES, max(2, sum(floor for floor in floors if isinstance(floor, int))))
+
+
+def problems(env: Mapping[str, str], engines: int | None = None) -> list[str]:
     """Problems of the settings in the environment, in the terms of the fleet spec."""
     try:
         found = read(env)
@@ -461,8 +481,8 @@ def problems(env: Mapping[str, str]) -> list[str]:
         "schema_version": 2,
         "model": "check",
         "engines": [
-            {"iid": f"n{n}", "url": f"http://127.0.0.1:{n}", "role": role}
-            for n, role in ((1, "prefill"), (2, "decode"))
+            {"iid": f"n{n}", "url": f"http://n{n}:8000", "role": "decode" if n else "prefill"}
+            for n in range(engines or _engine_count(env, found.get("controller") or {}))
         ],
         "slo": {"ttft_s": 1.0, "tpot_s": 0.1},
     }

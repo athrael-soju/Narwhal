@@ -121,6 +121,7 @@ def run_dir(tmp_path):
         "router.log",
         "deploy.stage.json",
         "journal.jsonl",
+        "journal.jsonl.1",
         "notes.txt",
         "engine-0/completion.json",
         "engine-0/engine.stderr",
@@ -136,7 +137,9 @@ def run_dir(tmp_path):
     ("include", "request_files"),
     [
         pytest.param(False, set(), id="default"),
-        pytest.param(True, {"journal.jsonl", "completion.json"}, id="request-content"),
+        pytest.param(
+            True, {"journal.jsonl", "journal.jsonl.1", "completion.json"}, id="request-content"
+        ),
     ],
 )
 @pytest.mark.anyio
@@ -200,13 +203,13 @@ async def test_a_run_directory_with_its_record_at_the_root_contributes_its_stage
 @pytest.mark.anyio
 async def test_a_credential_file_is_excluded_by_policy(tmp_path, name):
     path = tmp_path / name
-    path.write_text("TOKEN=abc\n")
+    path.write_text("TOKEN=zebra\n")
 
     manifest = await collect(ROUTER, tmp_path / "b", artifacts=(path,), transport=router())
 
     assert rows(manifest, "artifact")[name]["status"] == "excluded"
     assert manifest["status"] == "partial"
-    assert "abc" not in "".join(p.read_text() for p in (tmp_path / "b").iterdir())
+    assert "zebra" not in "".join(p.read_text() for p in (tmp_path / "b").iterdir())
 
 
 @pytest.mark.parametrize("kind", ["missing", "directory", "symlink"])

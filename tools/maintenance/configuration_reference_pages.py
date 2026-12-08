@@ -84,6 +84,7 @@ PATTERNS: dict[str, str] = {
     patterns.ENGINE_IMAGE: "`sha256:<hex>` or `<repository>@sha256:<hex>`",
     patterns.RESOURCE: "Extended resource name, `<domain>/<name>`",
     patterns.QUANTITY: "Kubernetes quantity, such as `200Gi`",
+    patterns.CPU_QUANTITY: "Kubernetes CPU quantity, such as `500m`",
     patterns.FABRIC_INTERFACE: "Network interface name, 1 to 15 characters",
     patterns.DESTINATION: "SSH destination",
     patterns.ORIGIN: "`http://HOST:PORT`",
@@ -120,7 +121,7 @@ PATTERNS: dict[str, str] = {
     r"^GPU-[0-9A-Za-z-]+$": "GPU UUID, `GPU-...`",
     r"^[^\s@]+@sha256:[0-9a-f]{64}$": "`<repository>@sha256:<hex>`",
     r"^(|[^\s@]+@sha256:[0-9a-f]{64})$": "Empty, or `<repository>@sha256:<hex>`",
-    r"^[0-9]+(\.[0-9]+)?([KMGTPE]i?|m)?$": "Kubernetes quantity",
+    r"^[0-9]+(\.[0-9]+)?(k|[MGTPE]|[KMGTPE]i|m)?$": "Kubernetes quantity",
     (
         r"^([a-z0-9]([-a-z0-9.]*[a-z0-9])?/)?[A-Za-z0-9]([-A-Za-z0-9_.]*[A-Za-z0-9])?$"
     ): "Resource name",
@@ -180,6 +181,7 @@ SETTING_VALUES: dict[str, str] = {
     "serving.retry_replenish": "0 to 1",
     "serving.max_request_bytes": "1 or greater",
     "serving.max_response_bytes": "1 or greater",
+    "serving.max_journal_bytes": "1048576 (1 MiB) or greater",
     "serving.request_timeout_s": "Greater than 0",
     "serving.prefill_timeout_s": "Greater than 0, at most `request_timeout_s`",
     "serving.graceful_timeout_s": "Whole seconds, 0 or greater",
@@ -224,7 +226,7 @@ FILE_KEYS: dict[str, Key] = {
     "hardware": Key("Object", "Accelerator of each engine. Optional."),
     "engines[].iid": Key("Text, unique in the fleet", "Engine ID, such as `n1`. Required."),
     "engines[].url": Key(
-        "URL, or an endpoint that the environment resolves",
+        "`http://HOST:PORT`, or an endpoint that the environment resolves",
         "Base URL of the engine's OpenAI-compatible server. Required.",
     ),
     "engines[].role": Key("`prefill` or `decode`", "Initial role of the engine."),
@@ -638,7 +640,9 @@ PAGES: tuple[Page, ...] = (
                 "skeleton:",
                 before="A fleet has these fields. Each comment starts the sections of the "
                 "targets it lists:",
-                after="A local fleet file has `local` in place of `engines`, and of the other "
+                after="On SSH hosts, `narwhal deploy` refuses a fleet file that sets a "
+                "Kubernetes-only field.\n\n"
+                "A local fleet file has `local` in place of `engines`, and of the other "
                 "sections only those in [Local target and dev "
                 "templates](local.md#other-sections).",
             ),
@@ -840,8 +844,8 @@ PAGES: tuple[Page, ...] = (
             ),
             Section(
                 "Size limits and timeouts",
-                "settings:serving/max_request_bytes,max_response_bytes,request_timeout_s,"
-                "prefill_timeout_s,graceful_timeout_s",
+                "settings:serving/max_request_bytes,max_response_bytes,max_journal_bytes,"
+                "request_timeout_s,prefill_timeout_s,graceful_timeout_s",
                 after="`engine.first_token_timeout_s` in the fleet file must not exceed "
                 "`request_timeout_s`.",
             ),
@@ -1053,6 +1057,12 @@ PAGES: tuple[Page, ...] = (
                 "helm:haproxy",
                 before="`haproxy.disruptionBudget.enabled` renders the PodDisruptionBudget of "
                 "HAProxy.",
+            ),
+            Section(
+                "Routers",
+                "helm:routers",
+                before="When `routers.disruptionBudget.enabled` is `true`, the chart creates a "
+                "PodDisruptionBudget that limits voluntary evictions to one router pod at a time.",
             ),
             Section(
                 "Model volumes and runtimes",

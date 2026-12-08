@@ -5,7 +5,6 @@ from __future__ import annotations
 import contextlib
 import json
 import os
-import re
 import secrets
 import signal
 import stat
@@ -15,16 +14,17 @@ import time
 import uuid
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from collections.abc import Set as AbstractSet
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor, wait
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, TextIO
 
 from narwhal import __version__
-from narwhal.files import regular_file_digest
+from narwhal.files import pending_names, regular_file_digest
 
 from ...launch_engine.runtime import SALT_BYTES
 from ...provision import reuse
 from .. import run_record, stages
+from ..commands import Interruption, interruptible
 from ..graph import INPUT, LIVE, PRODUCT, Fact, Stage
 from ..run_record import (
     INSTANCE,
@@ -55,7 +55,7 @@ from .contract import (
 if TYPE_CHECKING:
     from .runner import Runner
 
-_TEMPORARY = re.compile(r"\." + re.escape(run_record.RECORD) + r"-[0-9a-f]{32}")
+_TEMPORARY = pending_names(run_record.RECORD)
 
 
 GRAPH_CHANGES = "deploy/rerun.md#rerun-after-a-change"
@@ -168,19 +168,30 @@ def at_once(calls: Sequence[Callable[[], Any]], limit: int) -> list[tuple[bool, 
         return [made(call) for call in calls]
     results: list[tuple[bool, Any]] = []
     with Ordered(len(calls)) as output:
+        interruptions = [Interruption() for _ in calls]
 
         def written(slot: int, call: Callable[[], Any]) -> tuple[bool, Any]:
-            with output.writer(slot):
+            with output.writer(slot), interruptible(interruptions[slot]):
                 return made(call)
 
         pool = ThreadPoolExecutor(min(limit, len(calls)), thread_name_prefix="narwhal-check")
+        futures: list[Future[tuple[bool, Any]]] = []
         try:
-            futures = [pool.submit(written, slot, call) for slot, call in enumerate(calls)]
+            for slot, call in enumerate(calls):
+                futures.append(pool.submit(written, slot, call))
             for slot, future in enumerate(futures):
                 results.append(future.result())
                 output.finished(slot)
+        except BaseException:
+            pool.shutdown(wait=False, cancel_futures=True)
+            while not all(future.done() for future in futures):
+                with contextlib.suppress(KeyboardInterrupt):
+                    for interruption in interruptions:
+                        interruption.interrupt()
+                    wait([future for future in futures if not future.cancelled()])
+            raise
         finally:
-            pool.shutdown(wait=True, cancel_futures=True)
+            pool.shutdown()
     return results
 
 
@@ -380,7 +391,7 @@ class Run:
             record = run_record.read(self.directory)
             if record["target"] != self.runner.target:
                 raise ValueError(f"{self.directory} holds a {record['target']} run")
-            if record["lock"] is not None:
+            if record["lock"] is not None and not run_record.owned_here(record["lock"]["owner"]):
                 stale = record["lock"]["owner"]
                 if run_record.owner_running(stale):
                     raise RunLocked(
@@ -505,8 +516,25 @@ class Run:
         """Instances of the stage that produces a fact."""
         return self.instances_of(self.graph.stages[self.graph.producer(fact.name)])
 
+    def _retire(self, spec: Stage, instances: Sequence[str]) -> None:
+        left = [
+            entry
+            for entry in self.record["stages"].values()
+            if entry["stage"] == spec.name
+            and entry["instance"] not in instances
+            and entry["status"] != PASSED
+            and not run_record.departed(entry)
+        ]
+        if not left:
+            return
+        with self.writing():
+            for entry in left:
+                entry.update(status=INVALIDATED, failure=None, invalidation=run_record.LEFT_FLEET)
+            run_record.write(self.directory, self.record)
+
     def _sweep(self, spec: Stage) -> None:
         instances = self.instances_of(spec)
+        self._retire(spec, instances)
         self.runner.observer.stage(spec.name, instances)
         if self._concurrent(spec, instances):
             self.scheduler.together(spec, instances, first=True)

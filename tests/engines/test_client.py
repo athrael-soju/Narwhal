@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from typing import Any, ClassVar
 
+import anyio
 import httpx
 import pytest
 
@@ -19,6 +21,7 @@ from narwhal.engines.client import (
     leg_failure_class,
 )
 from narwhal.engines.connector import PrefillResult
+from narwhal.engines.handoff import HandoffLegs
 from narwhal.engines.trust import EngineTrust
 from narwhal.types import (
     LEG_CONNECTION,
@@ -241,8 +244,10 @@ ABORTED = {
 async def test_a_failed_decode_raises_an_engine_error(make_client, engine, raw, status, detail):
     engine.reply(raw)
 
-    with pytest.raises(EngineError, match=detail) as raised:
+    with pytest.raises(EngineError) as raised:
         await events(make_client().decode(URL, "/v1/completions", {}, {}, None))
+
+    assert detail in raised.value.with_reply
 
     assert (raised.value.leg, raised.value.status) == ("decode", status)
 
@@ -315,10 +320,42 @@ async def test_a_concurrent_prefill_failure_fails_the_decode_with_its_error(make
     client = make_client(kv=MooncakeConnector())
 
     legs = await client.start_handoff("http://p0:8000", "/v1/completions", {}, {})
-    with pytest.raises(EngineError, match="prefill down") as raised:
+    with pytest.raises(EngineError) as raised:
         await events(client.decode_handoff(legs, URL, "/v1/completions", {}, {}, 5.0))
 
-    assert raised.value.leg == "prefill"
+    assert (raised.value.leg, raised.value.reply) == ("prefill", "prefill down")
+
+
+@pytest.fixture
+async def unopened(make_client, engine):
+    """Pending decode request and its prefill future."""
+    prefill = asyncio.get_running_loop().create_future()
+    client = make_client(kv=MooncakeConnector())
+    stream = client.decode(URL, "/v1/completions", {}, {}, None, 0.05, prefill=prefill)
+    decode = asyncio.create_task(events(stream))
+    while not engine.sent:
+        await anyio.lowlevel.checkpoint()
+    return decode, prefill
+
+
+async def test_a_decode_whose_headers_arrive_after_the_first_token_limit_succeeds(unopened, engine):
+    decode, prefill = unopened
+    prefill.set_result(None)
+    await asyncio.wait({decode}, timeout=0.1)
+
+    engine.peers[0].sendall(http(200, chunks=[sse(token(), "[DONE]")]))
+
+    assert (await decode)[-1] == "data: [DONE]"
+
+
+async def test_a_prefill_failure_ends_a_decode_without_response_headers(unopened):
+    decode, prefill = unopened
+    prefill.set_exception(RuntimeError("prefill down"))
+
+    with pytest.raises(EngineError) as raised:
+        await asyncio.wait_for(decode, 1.0)
+
+    assert (raised.value.leg, raised.value.status) == ("decode", 502)
 
 
 def completions(prefill: httpx.Response, decode: bytes) -> httpx.MockTransport:
@@ -375,6 +412,37 @@ async def test_a_concurrent_probe_marks_decode_inconclusive_after_a_failed_prefi
     assert probe == InferenceProbe(
         ProbeLeg(failed=LEG_INFERENCE_STATUS), ProbeLeg(inconclusive=True)
     )
+
+
+async def test_a_cancelled_concurrent_probe_stops_its_prefill(make_client, monkeypatch):
+    waiting, stopped = asyncio.Event(), asyncio.Event()
+    settle = HandoffLegs.settle
+
+    async def prefill(*_, **__):
+        try:
+            await asyncio.Event().wait()
+        finally:
+            stopped.set()
+
+    async def decode(*_, **__):
+        return ProbeLeg()
+
+    async def settled(legs, *, cancel):
+        asyncio.get_running_loop().call_soon(waiting.set)
+        return await settle(legs, cancel=cancel)
+
+    client = make_client(kv=MooncakeConnector())
+    monkeypatch.setattr(client, "_probe_prefill", prefill)
+    monkeypatch.setattr(client, "_probe_decode", decode)
+    monkeypatch.setattr(HandoffLegs, "settle", settled)
+    probe = asyncio.create_task(client.probe_inference(URL, prefill_url="http://p0:8000"))
+    await waiting.wait()
+
+    probe.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await probe
+
+    assert stopped.is_set()
 
 
 async def test_probe_inference_needs_a_model(make_client):
@@ -455,10 +523,10 @@ async def test_a_staged_prefill_sends_its_claimed_slot_and_releases_it(make_clie
 async def test_a_refused_staged_step_is_a_handoff_failure(make_client, engine):
     engine.reply(http(409, "no free slot"))
 
-    with pytest.raises(EngineError, match="no free slot") as raised:
+    with pytest.raises(EngineError, match=r"no handoff: step status 409$") as raised:
         await make_client(kv=SlotConnector()).prefill(URL, "/v1/completions", {}, {})
 
-    assert raised.value.status == 502
+    assert (raised.value.status, raised.value.reply) == (502, "no free slot")
 
 
 def test_client_options_take_the_fleet_settings_and_engine_key(fleet, monkeypatch):

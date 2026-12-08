@@ -52,14 +52,19 @@ The router calls the health route of the engine once. When the engine responds, 
 
 ### Inference verification
 
-The router marks the engine as an inference suspect and places it on hold until an inference probe passes. The probe sends one token through a prefill engine and a decode engine. For a suspect decode engine, the probe uses the prefill engine of the failed request first, then another available prefill engine. For a suspect prefill engine, the probe uses the available decode engines.
+When inference verification triggers, the router pauses new traffic to the engine and runs a one-token test request through a prefill-decode pair:
 
-- When both legs pass, the router clears the streaks and ends the hold.
-- When a leg of the suspect fails, the router ejects the engine with the cause `inference_probe`.
-- When the leg of the peer engine fails, the router tries the next peer.
-- When no peer is available or the probe cannot run, the hold stays. The router tries again every `controller.monitor_interval_s * recovery.readmit_every`.
+- **Suspect decode engine:** The router tests it with the failed request's prefill engine first, then tries other available prefill engines.
+- **Suspect prefill engine:** The router tests it with available decode engines.
 
-Each probe writes an `engine_probe` event with its outcome to the journal.
+If the engine is switching roles, the router waits until the role change finishes before running the probe.
+
+- If both legs succeed, the router clears the failure streaks and returns the engine to placement.
+- If the suspect engine fails, the router ejects it with cause `inference_probe`.
+- If the peer engine fails, the router tries the next available peer.
+- If no peer is available or verification can't run, the engine stays on hold and the router retries every `controller.monitor_interval_s * recovery.readmit_every`.
+
+The router writes an `engine_probe` event with the probe's outcome to the journal.
 
 ## Holds
 
@@ -98,11 +103,11 @@ limit = recovery.health.drift_band * max(baseline, 1.0)
 
 A slowdown that affects the whole fleet is no reason to remove one engine. When at least three engines have a score and half or more of the other engines are also over their band, the window does not count against the engine. The window counts again when the score of the engine exceeds `recovery.health.relative_band` times the median score of the others. A `relative_band` of zero turns this exception for fleet-wide slowdowns off.
 
-The tracker counts consecutive windows over the band:
+Consecutive windows over the drift limit trigger probation and ejection:
 
-- After `recovery.health.probation_windows`, the engine goes on probation. The scheduler adds `recovery.health.probation_penalty_s` to every placement price on the engine, so other engines take new work first.
-- At `recovery.health.evict_windows`, the router ejects the engine with the cause `drift`.
-- After `recovery.health.recovery_windows` consecutive windows within the band, the engine leaves probation.
+- After `recovery.health.probation_windows` windows over the limit, the engine enters probation. The scheduler adds `recovery.health.probation_penalty_s` to the engine's placement price so other engines receive traffic first.
+- After `recovery.health.evict_windows` windows over the limit, the router ejects the engine with cause `drift`.
+- An engine exits probation after `recovery.health.recovery_windows` consecutive windows within the limit, or as soon as its last decode stream finishes after switching to prefill.
 
 `probation` in the state lists the engines on probation. `health` reports the scored and undersampled windows of each engine.
 
@@ -111,6 +116,8 @@ The tracker counts consecutive windows over the band:
 The router does not put an engine on hold, eject it after a failed probe or eject it for drift when no other available engine can serve its role. It logs that the engine stays in service. When an ejection or a drain leaves a held engine as the only one for its role, the router ends that hold with the cause `uncovered`.
 
 Ejection for connection failures and for liveness has no such exception.
+
+Requests already running on an ejected engine finish or time out. Because SGLang engines must be idle before switching roles, the router cancels requests waiting for their first token on an ejected engine if they block an urgent role change, and retries them under the normal [retry rules](admission.md#retries).
 
 ## Readmission
 

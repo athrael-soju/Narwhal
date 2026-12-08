@@ -240,7 +240,8 @@ class Frontends:
             self.deployment.host(recorded["host"]),
             "monitoring",
             "read the monitoring containers",
-            f"docker inspect --format '{{{{.State.Running}}}}' {containers} 2> /dev/null || true",
+            f"docker inspect --format '{{{{.State.Running}}}}' {containers} 2> /dev/null || "
+            f"{{ {remote.REQUIRE_DOCKER}; }}",
         )
         running = output.split()
         if len(running) != len(recorded["containers"]) or set(running) != {"true"}:

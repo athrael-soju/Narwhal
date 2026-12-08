@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import dataclasses
+
 import pytest
 
 from narwhal.scheduling.health import DriftTracker
@@ -311,7 +313,7 @@ def test_forget_drops_an_engines_scheduling_state(build, clock, request_for):
     )
 
 
-def test_handoff_s_averages_the_decode_engines_handoff_delay(build, request_for, clock):
+def test_handoff_s_leaves_out_a_decode_engine_without_a_handoff(build, request_for, clock):
     scheduler = build("PDD")
     monitor = scheduler.monitor
     monitor.dispatched("d1", request_for("r0", phase="decode"))
@@ -323,4 +325,81 @@ def test_handoff_s_averages_the_decode_engines_handoff_delay(build, request_for,
     monitor.output_token("d1", "r1")
     monitor.roll_interval()
 
-    assert scheduler.handoff_s() == pytest.approx(0.25)
+    assert scheduler.handoff_s() == pytest.approx(0.5)
+
+
+def test_handoff_s_weighs_each_completed_handoff_equally(build, request_for, clock):
+    scheduler = build("PDDD")
+    monitor = scheduler.monitor
+    for iid, delays in {"d1": (0.0, 0.9), "d2": (0.0, 0.1, 0.1, 0.1)}.items():
+        for n, delay in enumerate(delays):
+            rid = f"{iid}-{n}"
+            monitor.dispatched(iid, request_for(rid, phase="decode"))
+            monitor.first_token("p0", rid)
+            clock.advance(delay)
+            monitor.output_token(iid, rid)
+    monitor.roll_interval()
+
+    assert scheduler.handoff_s() == pytest.approx(0.3)
+    monitor.roll_interval()
+    assert scheduler.handoff_s() == 0.0
+
+
+def test_an_engine_on_probation_leaves_it_in_the_prefill_role_once_its_streams_end(
+    build, request_for, clock
+):
+    health = DriftTracker(clock=clock, window_s=1.0, min_samples=1, probation_windows=1)
+    scheduler = build("PDD", health=health)
+    for residual in (1.0, 3.0):
+        health.note("d1", residual)
+        clock.advance(1.0)
+        health.tick()
+    scheduler.monitor.dispatched("d1", request_for("r0", phase="decode"))
+    scheduler.monitor.instances["d1"].role = Role.PREFILL
+    scheduler.health_pass()
+    assert health.probation_set() == {"d1"}
+
+    scheduler.monitor.finished("d1", "r0")
+    scheduler.health_pass()
+
+    assert health.probation_set() == set()
+
+
+@pytest.mark.parametrize(
+    ("pinned", "warm", "unknown_caches", "expected"),
+    [
+        ((), False, (), False),
+        ((), True, (), False),
+        ((), True, ("p0",), True),
+        ((), False, ("p0",), False),
+        (("d1",), True, ("d1",), False),
+    ],
+    ids=["too-slow", "known-cache", "unknown-cache", "no-warm-fit", "pinned-decode"],
+)
+def test_the_fleet_may_prefill_a_prompt_from_an_unknown_cache(
+    build, make_profile, request_for, pinned, warm, unknown_caches, expected
+):
+    scheduler = build("PD")
+    coefficients = ("ttft_a", "ttft_b", "ttft_c", "ttft_d", "cv_mape")
+    limits = {"min_prefix": 1, "max_prefix": 99, "min_suffix": 1, "max_suffix": 99}
+    fit = {f"cached_{name}": 0.0 for name in coefficients} if warm else {}
+    if warm:
+        fit |= {f"cached_{name}_tokens": limit for name, limit in limits.items()}
+    for iid in ("p0", "d1"):
+        scheduler.profiles.put(dataclasses.replace(make_profile(iid), **fit))
+    scheduler.pinned = frozenset(pinned)
+
+    found = scheduler.fleet_may_prefill_within(request_for("r0", 100), 0.05, unknown_caches)
+
+    assert found is expected
+
+
+def test_the_fleet_may_prefill_a_prompt_after_a_change_of_the_role_mix(
+    build, make_profile, request_for, monkeypatch
+):
+    scheduler = build("PD")
+    slow = make_profile("p0")
+    fast = dataclasses.replace(slow, ttft_b=0.0, ttft_c=0.01)
+    monkeypatch.setattr(scheduler.profiles, "profiles_for_engine", lambda iid: (slow, fast))
+
+    assert scheduler.fleet_may_prefill_within(request_for("r0", 100), 0.05)
