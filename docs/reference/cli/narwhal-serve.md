@@ -7,6 +7,10 @@ description: "Every option of narwhal-serve, with types and defaults: listener, 
 
 `narwhal-serve` runs a router for the engines of a router fleet file. This command starts a router on port 8000 at an address that clients reach:
 
+!!! warning
+
+    The completion routes need no token. Any client that reaches this address can send inference requests. Bind an address on a private network, or put an authenticating proxy in front of the router. See [Security model](../../concepts/security.md#client-requests).
+
 ```bash
 narwhal-serve --fleet fleet.json --host <router-address> --port 8000
 ```
