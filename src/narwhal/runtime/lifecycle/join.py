@@ -51,10 +51,13 @@ def spec_problem(spec: EngineSpec) -> str:
     """Problem with the iid or the URLs of an engine entry, or an empty string."""
     if not IID.fullmatch(spec.iid):
         return "iid must be nonempty and hold only letters, digits, '.', '_' and '-'"
-    for name, url in (("url", spec.url), ("attestation_url", spec.attestation_url)):
+    for name, url, schemes in (
+        ("url", spec.url, ("http",)),
+        ("attestation_url", spec.attestation_url, ("http", "https")),
+    ):
         parts = urlsplit(url)
-        if (url or name == "url") and (parts.scheme not in ("http", "https") or not parts.hostname):
-            return f"{name} must be an http or https URL with a host"
+        if (url or name == "url") and (parts.scheme not in schemes or not parts.hostname):
+            return f"{name} must be an {' or '.join(schemes)} URL with a host"
     return ""
 
 

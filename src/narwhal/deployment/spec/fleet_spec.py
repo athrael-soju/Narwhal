@@ -24,6 +24,7 @@ from .fleet_env import stage_timeout_env, structural_problems
 from .fleet_resource import engines as fleet_resource_engines
 from .fleet_resource import identity as fleet_resource
 from .fleet_resource import patterns
+from .fleet_resource import schema as fleet_resource_schema
 from .fleet_resource.crd import with_defaults
 from .fleet_resource.engines import PORT_FIELDS
 from .fleet_resource.identity import API_VERSION, KIND, LAUNCH_REFUSED, NAME
@@ -278,23 +279,43 @@ def check_document(document: Mapping[str, Any], *, target: str) -> list[str]:
             problems.append("set spec.engines.image")
         if isinstance(model, dict) and "treeSha256" not in model:
             problems.append("set spec.engines.model.treeSha256")
-        problems.extend(
-            f"spec.engines.{name} chooses Kubernetes nodes; on SSH hosts spec.ssh.hosts lists "
-            "the engine hosts"
-            for name in ("nodeCount", "nodeSelector", "tolerations")
-            if name in engines
-        )
         if "gpusPerEngine" in engines and "nodes" not in engines:
             problems.append(
                 "spec.engines.gpusPerEngine needs spec.engines.nodes on SSH hosts: name each "
                 "engine's host there, as narwhal deploy init --gpus-per-engine writes it"
             )
-    if target == "ssh" and isinstance(spec, dict) and "reuseFrom" in spec:
-        problems.append(
-            "spec.reuseFrom names an earlier Kubernetes fleet; on SSH hosts, pass --reuse-from "
-            "with the earlier run directory"
+    if target == "ssh":
+        problems.extend(
+            f"remove {path}, which applies only to Kubernetes{_ON_SSH.get(path, '')}"
+            for path, only in fleet_resource_schema.TARGET_ONLY.items()
+            if only == "Kubernetes" and _sets(document, path)
         )
     return problems
+
+
+_ENGINE_HOSTS = "; on SSH hosts, spec.ssh.hosts lists the engine hosts"
+_ON_SSH = {
+    "spec.engines.modelVolume": "; on SSH hosts, set spec.ssh.modelDir",
+    "spec.engines.nodeCount": _ENGINE_HOSTS,
+    "spec.engines.nodeSelector": _ENGINE_HOSTS,
+    "spec.engines.tolerations": _ENGINE_HOSTS,
+    "spec.engines.apiKeySecret": "; on SSH hosts, set engineKey in the secrets file",
+    "spec.engines.model.fetch.tokenSecret": "; on SSH hosts, set modelToken in the secrets file",
+    "spec.routers": "; on SSH hosts, set spec.ssh.router and spec.ssh.standby",
+    "spec.controlTokenSecret": "; on SSH hosts, set routerToken in the secrets file",
+    "spec.until": "; on SSH hosts, pass --until to narwhal deploy run",
+    "spec.stopped": "; to stop a fleet on SSH hosts, run narwhal deploy down",
+    "spec.reuseFrom": "; on SSH hosts, pass --reuse-from with the earlier run directory",
+}
+
+
+def _sets(document: Mapping[str, Any], path: str) -> bool:
+    found: Any = document
+    for name in path.split("."):
+        if not isinstance(found, dict) or name not in found:
+            return False
+        found = found[name]
+    return True
 
 
 def read_secrets(path: Path) -> dict[str, Any]:

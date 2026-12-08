@@ -295,7 +295,7 @@ def test_the_lifecycle_document_carries_the_contract_and_router_state(router):
     ("spec", "match"),
     [
         pytest.param(EngineSpec("bad id", "http://e:8000"), "iid", id="iid"),
-        pytest.param(EngineSpec("e1", "ftp://e:8000"), "url", id="scheme"),
+        pytest.param(EngineSpec("e1", "https://e:8000"), "must be an http URL", id="scheme"),
         pytest.param(
             EngineSpec("e1", "http://e:8000", attestation_url="e:8010"),
             "attestation_url",

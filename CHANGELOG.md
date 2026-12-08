@@ -15,6 +15,11 @@ All notable changes to Narwhal are documented in this file. Releases after 0.52.
 - If a fleet of three or more engines slows down as a whole, its engines stay in service.
 - If an engine on probation moves to prefill, it leaves probation when its last decode stream ends.
 - TTFT estimates leave out decode engines that completed no handoff.
+- `controller.minPrefill` and `controller.minDecode` can be greater than 1 if the fleet has enough engines.
+- `discover` selects the RoCE v2 address that matches the fabric address of the engine.
+- **Breaking:** `narwhal config validate` and the router refuse an engine URL without `http://`, a host or a valid port, an empty engine ID, an empty model name and a negative `recovery.liveness_every`. Change an `https://` engine URL to `http://`.
+- On Kubernetes, the first-token estimate of `narwhal deploy plan --model` uses `gpusPerEngine` and the transport in the fleet file.
+- **Breaking:** On SSH hosts, `narwhal deploy` refuses a fleet file that sets a Kubernetes-only field. Remove the field.
 - If `discover` stops the engines and is then interrupted, the NarwhalFleet reports that it is not serving.
 - If an engine fails a check and you remove it from the fleet, `Ready` and `narwhal deploy status` ignore the failure.
 - If the Kubernetes controller cannot export a run, the client receives the error.
@@ -23,6 +28,11 @@ All notable changes to Narwhal are documented in this file. Releases after 0.52.
 - If the lease of a standby router expires during a takeover, the router exits with status 3, and its supervisor starts it again as the standby.
 - `narwhal fleet` commands work when one router of a pair does not respond.
 - For each request rate, a capacity trial lists only the role changes at that rate.
+- On Kubernetes, engine pods can read a fetched checkpoint on a volume that enforces file permissions.
+- A model fetch works on a volume with a `lost+found` directory that the fetch Job cannot read.
+- A model fetch works when the S3 endpoint includes the default port, such as `:443`.
+- After a model fetch on Kubernetes, the next `model` stage skips the hashes of the weight files.
+- On SSH hosts, `narwhal deploy` refuses a model fetch into a directory directly below `/`.
 
 ## [0.55.1] - 2026-12-07
 

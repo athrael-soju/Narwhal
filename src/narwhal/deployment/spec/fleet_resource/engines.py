@@ -282,7 +282,12 @@ def _rdma(description: str) -> dict:
     return object_field(
         description,
         {
-            "gidIndex": integer_field("The GID index of the HCA port", 0, 255),
+            "gidIndex": integer_field(
+                "The GID index of the HCA port. By default, discover selects the RoCE v2 GID that "
+                "matches the fabric address, or GID 0 of an InfiniBand port",
+                0,
+                255,
+            ),
             "roceMode": string_field(
                 "v2 or v1 for RoCE, or infiniband for a native InfiniBand port",
                 16,

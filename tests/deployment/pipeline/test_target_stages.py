@@ -69,7 +69,7 @@ def limits_runner(directory, calibrate, limits=None):
 
 
 SWEEP = {"sweep": Input.value(1, "flag")}
-FLEET = {"engines": [], "profiles": {"path": "profiles.json"}, "engine": {}}
+FLEET = {"engines": [{}, {}], "profiles": {"path": "profiles.json"}, "engine": {}}
 
 
 @pytest.mark.parametrize(
@@ -219,7 +219,11 @@ def test_limits_fleet_sets_the_deadline_targets_and_router_paths(tmp_path):
     found = []
 
     def limits(context):
-        env = {router_settings.ENV: json.dumps({"serving": {"queue_capacity": 4}})}
+        env = {
+            router_settings.ENV: json.dumps(
+                {"serving": {"queue_capacity": 4, "queue_timeout_s": 1}}
+            )
+        }
         found.append(target_stages.limits_fleet(context, SETTINGS, env, "/work", "/state.json"))
 
     limits_runner(tmp_path / "run", calibrated(1.25), limits).run(SWEEP)
@@ -231,6 +235,15 @@ def test_limits_fleet_sets_the_deadline_targets_and_router_paths(tmp_path):
     assert fleet["recovery"]["state_path"] == "/state.json"
     assert fleet["serving"]["queue_capacity"] == 4
     assert fleet["slo"]["ttft_s"] == targets.ttft_s == 2.0
+
+
+def test_limits_fleet_refuses_role_minimums_above_the_number_of_engines(tmp_path):
+    def limits(context):
+        env = router_settings.env({"controller": {"minPrefill": 9}})
+        target_stages.limits_fleet(context, SETTINGS, env, "/work", "/state.json")
+
+    with pytest.raises(RuntimeError, match=r"spec\.controller\.minPrefill 9 permits zero"):
+        limits_runner(tmp_path / "run", calibrated(1.25), limits).run(SWEEP)
 
 
 def test_limits_fleet_refuses_a_calibration_without_a_candidate_deadline(tmp_path):
