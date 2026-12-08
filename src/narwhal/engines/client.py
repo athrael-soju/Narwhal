@@ -817,6 +817,13 @@ class EngineClient:
                         except httpx.ReadTimeout as exc:
                             if first and not started:
                                 raise
+                            if first:
+                                raise EngineError(
+                                    "decode",
+                                    url,
+                                    504,
+                                    _first_token_detail(self._read_timeout or 0.0, metadata),
+                                ) from exc
                             detail = STREAM_SILENCE_DETAIL
                             if self._read_timeout is not None:
                                 detail += (

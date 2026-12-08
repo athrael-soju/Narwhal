@@ -48,10 +48,13 @@ class TrtllmDialect(EngineDialect):
         """Whether only the usage frame gives the output token count on an endpoint."""
         return True
 
-    def refused_request(self, body: dict[str, Any]) -> tuple[str, str] | None:
+    def refused_request(self, endpoint: str, body: dict[str, Any]) -> tuple[str, str] | None:
         """Message and parameter of a request that names a function to call, or None."""
         if isinstance(body.get("tool_choice"), dict):
-            return "trtllm does not support a named function in tool_choice", "tool_choice"
+            return (
+                "a named function in tool_choice is not supported on TensorRT-LLM",
+                "tool_choice",
+            )
         return None
 
     def leg_transfer_seconds(self, payloads: list[dict[str, Any]]) -> float | None:

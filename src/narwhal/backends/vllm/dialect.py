@@ -31,10 +31,10 @@ class VllmDialect(EngineDialect):
         """Headers and body fields that carry a request ID to the engine."""
         return {"x-request-id": rid}, {}
 
-    def refused_request(self, body: dict[str, Any]) -> tuple[str, str] | None:
+    def refused_request(self, endpoint: str, body: dict[str, Any]) -> tuple[str, str] | None:
         """Message and parameter of a request that hides the token IDs, or None."""
-        if body.get("include_reasoning") is False:
-            return "vllm does not support include_reasoning: false", "include_reasoning"
+        if endpoint == "/v1/chat/completions" and body.get("include_reasoning", True) is not True:
+            return "include_reasoning must be true", "include_reasoning"
         return None
 
     def token_id_fields(self) -> dict[str, Any]:

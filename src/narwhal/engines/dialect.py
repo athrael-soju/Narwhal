@@ -61,8 +61,8 @@ class EngineDialect(ABC):
         """Body fields that the engine refuses on a streaming endpoint."""
         return ()
 
-    def refused_request(self, body: dict[str, Any]) -> tuple[str, str] | None:
-        """Message and parameter of a request that the engine cannot serve, or None."""
+    def refused_request(self, endpoint: str, body: dict[str, Any]) -> tuple[str, str] | None:
+        """Message and parameter of a request that Narwhal cannot split, or None."""
         return None
 
     def counts_by_usage(self, endpoint: str) -> bool:

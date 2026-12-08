@@ -277,10 +277,10 @@ async def test_an_sglang_role_chunk_ends_the_first_token_limit(make_client, engi
     )
     client = make_client(dialect=SglangDialect(), read_timeout_s=0.1)
 
-    with pytest.raises(EngineError, match="engine went silent") as raised:
+    with pytest.raises(EngineError, match=r"0\.1s: 1 metadata frame") as raised:
         await events(client.decode(URL, "/v1/chat/completions", {}, {}, None, 0.05))
 
-    assert not first_output_timeout(raised.value)
+    assert first_output_timeout(raised.value)
 
 
 async def test_an_aborted_sglang_stream_without_text_fails(make_client, engine):

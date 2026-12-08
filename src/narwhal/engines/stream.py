@@ -174,6 +174,11 @@ def _chat_deltas(event: SseEvent, *, role: bool) -> bool:
     )
 
 
+def _has_logprobs(event: SseEvent) -> bool:
+    choices = (event.data or {}).get("choices") or []
+    return any(choice.get("logprobs") for choice in choices if isinstance(choice, dict))
+
+
 def sse_token_count(event: SseEvent) -> int:
     """Number of choices in an event that carry output."""
     return len(_text_parts(event))
@@ -231,8 +236,10 @@ def sse_token_bearing(event: SseEvent, dialect: EngineDialect, endpoint: str | N
         return ids is None or bool(ids)
     if sse_token_count(event) > 0:
         return True
-    # A tool parser of TensorRT-LLM sends an empty chunk for each token that it holds back.
-    if dialect.empty_chat_chunks and _chat_deltas(event, role=False):
+    # TensorRT-LLM, and SGLang with logprobs, send an empty chunk for each token that a tool
+    # parser holds back.
+    held_back = not sse_finished(event) and _chat_deltas(event, role=False)
+    if held_back and (dialect.empty_chat_chunks or _has_logprobs(event)):
         return True
     # SGLang ends an aborted chat stream with a finish reason and no text.
     return sse_finished(event) and (not dialect.token_ids or not _aborted(event))

@@ -150,7 +150,18 @@ async def test_an_sglang_tool_call_reports_the_token_count_of_the_engine(
     [decode] = engines.legs("d0")
     assert decode["stream_options"] == {"include_usage": True}
     [row] = journal()
-    assert row["output_len"] == 80
+    assert (row["output_len"], row["token_accounting"]) == (80, "reported")
+
+
+async def test_a_stream_relays_the_sglang_extension_chunk(build, connect, make_config, engines):
+    extension = {"choices": [], "usage": None, "sglext": {"cached_tokens_details": {}}}
+    engines.queue("d0", (200, sse(ROLE, tool_call("tool_calls"), extension, USAGE)))
+    client = await connect(build(make_config(backend="sglang", connector="mooncake")))
+
+    response = await client.post("/v1/chat/completions", json={**TOOL_CHAT, "stream": True})
+
+    assert "sglext" in response.text
+    assert "completion_tokens" not in response.text
 
 
 @pytest.mark.parametrize(
@@ -162,8 +173,9 @@ async def test_an_sglang_tool_call_reports_the_token_count_of_the_engine(
             {"type": "function", "function": {"name": "weather"}},
         ),
         ({}, "include_reasoning", False),
+        ({}, "include_reasoning", 0),
     ],
-    ids=["trtllm-named-function", "vllm-hidden-reasoning"],
+    ids=["trtllm-named-function", "vllm-hidden-reasoning", "vllm-zero"],
 )
 async def test_a_request_that_the_backend_cannot_split_returns_400(
     build, connect, make_config, engines, fleet, field, value

@@ -92,7 +92,7 @@ BACKEND_CHOICES = (
 )
 
 REQUEST_LIMITS = (
-    "The router returns HTTP 400 for these requests:\n\n"
+    "The router returns HTTP 400 for these chat requests:\n\n"
     "| Backend | Request |\n"
     "| --- | --- |\n"
     "| `trtllm` | `tool_choice` names a function |\n"

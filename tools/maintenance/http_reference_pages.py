@@ -135,6 +135,8 @@ COMPLETIONS = Page(
                     "Without `stream`, `audio` is absent, `modalities` is absent or "
                     '`["text"]`, and `tools` is an array of objects of type `function`.',
                     "The body sets no field that the backend reserves.",
+                    "The backend supports the request. See "
+                    "[Request limits](../backends.md#request-limits).",
                 )
             )
             + "\n\nA `model` that differs from the served model gets HTTP 404 with code "

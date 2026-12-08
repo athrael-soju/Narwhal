@@ -49,7 +49,7 @@ With engine-held roles on idle engines only, the role controller changes an engi
 
 ## Request limits
 
-The router returns HTTP 400 for these requests:
+The router returns HTTP 400 for these chat requests:
 
 | Backend | Request |
 | --- | --- |

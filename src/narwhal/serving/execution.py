@@ -615,7 +615,9 @@ async def serve_request(
 
 def _usage_frame(event: SseEvent) -> bool:
     data = event.data
-    return isinstance(data, dict) and "usage" in data and not data.get("choices")
+    return (
+        isinstance(data, dict) and isinstance(data.get("usage"), dict) and not data.get("choices")
+    )
 
 
 async def _decode_attempt(

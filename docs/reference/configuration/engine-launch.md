@@ -221,7 +221,7 @@ A model file must be a `.gguf` file, and `expected_packages` must then include `
 
 Each option appears at most once. Environment prefixes: `SGLANG_`, `MOONCAKE_`, `MC_`, `UCX_`, `NIXL_`, `NCCL_`, `PYTORCH_` and `SAFETENSORS_`. The launcher also owns `SGLANG_HOST_IP`, `SGLANG_DISAGGREGATION_BOOTSTRAP_TIMEOUT`, `NARWHAL_SGLANG_BOOTSTRAP_HOST`, `NARWHAL_SGLANG_BOOTSTRAP_PORT` and `NARWHAL_SGLANG_API_KEY`.
 
-Some SGLang tool parsers, such as `pythonic` and `deepseekv3`, send a tool call only when the call or its arguments are complete. Set `engine.decode_read_timeout_s` above the time that the longest call takes.
+Some SGLang tool parsers, such as `pythonic` and `deepseekv3`, send a tool call only when the call or its arguments are complete. If that takes longer than `engine.decode_read_timeout_s`, 10 seconds by default, the request fails. `narwhal deploy` uses the default. For longer calls, choose a parser that streams the arguments.
 
 An SGLang engine takes a model directory. A model file is refused.
 
