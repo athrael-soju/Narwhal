@@ -736,7 +736,7 @@ async def _decode_attempt(
         cause = await handoff.settle(cancel=True)
         if isinstance(cause, Exception):
             state.phase = "prefill"
-            raise cause from exc
+            raise cause from cause.__cause__
         _failed_leg(state, prepared.decode, exc, decode=True)
         raise
     finally:

@@ -1008,3 +1008,24 @@ async def test_a_hold_before_the_decode_dispatch_ends_an_open_prefill(
     assert response.status_code == 503
     assert legs[0].task.done()
     assert journal()[0]["terminal"] == "rejected"
+
+
+@pytest.mark.parametrize("stream", [False, True], ids=["buffered", "streamed"])
+async def test_a_request_that_both_sglang_engines_reject_answers_400(
+    build, connect, make_config, engines, monkeypatch, stream
+):
+    settle = HandoffLegs.settle
+
+    async def settled(legs, *, cancel):
+        await asyncio.wait({legs.task})
+        return await settle(legs, cancel=cancel)
+
+    monkeypatch.setattr(HandoffLegs, "settle", settled)
+    client = await connect(build(make_config(backend="sglang")))
+    for host in ("p0", "d0"):
+        engines.queue(host, (400, {"message": "temperature must be non-negative"}))
+
+    response = await client.post("/v1/completions", json={**PROMPT, "stream": stream})
+
+    assert response.status_code == 400
+    assert response.json()["error"]["message"] == "temperature must be non-negative"
