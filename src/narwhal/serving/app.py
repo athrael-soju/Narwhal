@@ -43,7 +43,14 @@ from ..runtime.standby import (
 from ..runtime.transfer_refresh import refresh_idle_consumers
 from .completion import completion_body_error
 from .engines_api import add_engine_routes
-from .ingress import LIFECYCLE, BodyTooLarge, ServingIngress, bounded_body, serve_connected
+from .ingress import (
+    LIFECYCLE,
+    BodyTooLarge,
+    ServingIngress,
+    bounded_body,
+    parsed_json,
+    serve_connected,
+)
 from .lifecycle import RequestLifecycle
 from .lifecycle_api import add_lifecycle_routes
 from .outcomes import error_response
@@ -411,7 +418,7 @@ async def _completion_body(
     """Parsed completion body, or the error response for an oversized or invalid body."""
     state: RequestLifecycle | None = request.scope.get(LIFECYCLE)
     try:
-        raw = json.loads(await bounded_body(request, router.cfg.serving.max_request_bytes))
+        raw = parsed_json(await bounded_body(request, router.cfg.serving.max_request_bytes))
     except BodyTooLarge:
         if state is not None:
             state.finish(
@@ -421,7 +428,7 @@ async def _completion_body(
                 error_type="request_too_large",
             )
         return error_response(413, "request_too_large", "request body exceeds max_request_bytes")
-    except (json.JSONDecodeError, UnicodeDecodeError):
+    except (ValueError, RecursionError):
         return _invalid_refusal(state, "the request body is not valid JSON", None)
     dialect = router.engines.dialect
     problem = completion_body_error(raw, dialect.reserved_fields)

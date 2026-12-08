@@ -150,6 +150,25 @@ async def test_a_released_connection_wakes_a_request_waiting_for_the_pool(engine
     assert second.body == b"b"
 
 
+async def test_a_cancelled_wait_passes_its_turn_to_the_next_request(engine):
+    queued = asyncio.Event()
+    client = wire(engine, max_connections=1)
+    for body in (b"a", b"b"):
+        engine.reply(http(200, body))
+
+    async with client.stream("http://e0/", {}, {}, gap=lambda: 1.0) as first:
+        cancelled, waiting = (
+            asyncio.create_task(client.post("http://e0/", {}, {}, timeout_s=1)) for _ in range(2)
+        )
+        asyncio.get_running_loop().call_soon(queued.set)
+        await queued.wait()
+        await first.aread()
+    cancelled.cancel()
+
+    assert (await waiting).body == b"b"
+    assert cancelled.cancelled()
+
+
 async def test_vouch_runs_once_per_connection_with_its_open_time(engine):
     client = wire(engine)
     opened: list[float] = []

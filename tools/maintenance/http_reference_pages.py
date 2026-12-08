@@ -120,6 +120,7 @@ COMPLETIONS = Page(
                 f"- {rule}"
                 for rule in (
                     "The body is a JSON object of at most `serving.max_request_bytes` bytes.",
+                    "Each number is finite, and all text is valid Unicode.",
                     "`model` is a string, `stream` is a boolean, and `n`, `best_of`, "
                     "`max_tokens` and `max_completion_tokens` are integers.",
                     "`prompt` is a string or an array. `messages` is an array of objects.",

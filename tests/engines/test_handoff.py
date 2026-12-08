@@ -126,3 +126,19 @@ async def test_settle_cancels_a_concurrent_prefill_that_is_still_running():
 
     assert await legs.settle(cancel=True) is None
     assert (legs.task.cancelled(), legs.failure()) == (True, None)
+
+
+@pytest.mark.parametrize(
+    ("limits", "max_tokens"),
+    [
+        ({"max_completion_tokens": None, "max_tokens": 4}, 4),
+        ({"max_completion_tokens": 0, "max_tokens": 4}, 4),
+        ({"max_completion_tokens": 2, "max_tokens": 4}, 2),
+    ],
+    ids=["null", "zero", "set"],
+)
+def test_the_sglang_decode_leg_takes_the_limit_that_is_set(limits, max_tokens):
+    leg = HandoffLegs(MooncakeConnector()).decode_body(limits, url="http://d0", endpoint="/x")
+
+    assert leg["max_tokens"] == max_tokens
+    assert "max_completion_tokens" not in leg

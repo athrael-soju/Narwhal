@@ -10,11 +10,13 @@ from types import SimpleNamespace
 import pytest
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from narwhal.engines.handoff import HandoffLegs
 from narwhal.serving import response as response_module
+from narwhal.serving.lifecycle import RequestLifecycle
 from narwhal.serving.policy import ServingPolicy
 from narwhal.types import Phase, Request, Role
 
-from .conftest import DESCRIPTOR, MODEL, chunk, sse
+from .conftest import DESCRIPTOR, MODEL, chunk, hold, sse
 
 pytestmark = pytest.mark.anyio
 
@@ -724,3 +726,72 @@ async def test_a_long_tokenize_rejection_gives_only_the_engine_message(
 
     assert response.status_code == 400
     assert response.json()["error"]["message"] == message
+
+
+async def test_an_escaped_emoji_reaches_the_engine(client, engines):
+    response = await client.post("/v1/completions", content=b'{"prompt": "\\ud83d\\ude00"}')
+
+    assert response.status_code == 200
+    assert engines.legs("d0")[0]["prompt"] == "\U0001f600"
+
+
+@pytest.mark.parametrize("stream", [False, True], ids=["buffered", "streamed"])
+async def test_an_empty_chat_completion_on_sglang_answers_200(
+    build, connect, make_config, engines, journal, stream
+):
+    client = await connect(build(make_config(backend="sglang")))
+    role = {"choices": [{"index": 0, "delta": {"role": "assistant", "content": ""}}]}
+    finish = {"choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]}
+    engines.queue("d0", (200, sse(role, finish)))
+
+    response = await client.post("/v1/chat/completions", json={**CHAT, "stream": stream})
+
+    assert response.status_code == 200
+    assert journal()[0]["terminal"] == "completed"
+
+
+async def test_a_request_cancelled_during_an_open_prefill_is_recorded_as_cancelled(
+    build, connect, make_config, engines, journal, monkeypatch
+):
+    waiting = asyncio.Event()
+    settle = HandoffLegs.settle
+
+    async def settled(legs, *, cancel):
+        if not cancel:
+            asyncio.get_running_loop().call_soon(waiting.set)
+        return await settle(legs, cancel=cancel)
+
+    monkeypatch.setattr(HandoffLegs, "settle", settled)
+    client = await connect(build(make_config(backend="sglang")))
+    engines.queue("p0", "hang")
+    request = asyncio.create_task(client.post("/v1/chat/completions", json=CHAT))
+    await waiting.wait()
+
+    request.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await request
+
+    assert journal()[0]["terminal"] == "cancelled"
+
+
+@pytest.mark.parametrize("stream", [False, True], ids=["buffered", "streamed"])
+async def test_a_request_held_before_its_retry_answers_503(
+    build, connect, make_config, engines, journal, monkeypatch, stream
+):
+    app = build(make_config(serving=_serving(max_attempts=2)))
+    client = await connect(app)
+    retry = RequestLifecycle.retry
+
+    async def held(state, exc):
+        allowed = await retry(state, exc)
+        hold(app.state.router, "wave")
+        return allowed
+
+    monkeypatch.setattr(RequestLifecycle, "retry", held)
+    engines.queue("d0", (500, "boom"))
+
+    response = await client.post("/v1/completions", json={**PROMPT, "stream": stream})
+
+    assert response.status_code == 503
+    assert response.json()["error"]["code"] == "not_ready"
+    assert journal()[0]["terminal"] == "rejected"

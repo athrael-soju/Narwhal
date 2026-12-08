@@ -11,7 +11,7 @@ from collections.abc import (
     Iterator,
     Mapping,
 )
-from contextlib import AsyncExitStack, aclosing, contextmanager, suppress
+from contextlib import AsyncExitStack, aclosing, contextmanager
 from dataclasses import dataclass
 from functools import partial
 from typing import TYPE_CHECKING, Any, TypeGuard, TypeVar
@@ -728,8 +728,9 @@ class EngineClient:
             finally:
                 if not pending.done():
                     pending.cancel()
-                    with suppress(asyncio.CancelledError, StopAsyncIteration, httpx.HTTPError):
-                        await pending
+                    await asyncio.wait({pending})
+                    if not pending.cancelled():
+                        pending.exception()
 
         def gap() -> float | None:
             return None if first and deadline is not None else self._read_timeout

@@ -797,7 +797,7 @@ async def run_decode(
         raise
     except Exception as exc:
         _terminal_failure(state, exc)
-        if streaming:
+        if state.output_started:
             yield RelayBatch(
                 "data: "
                 + json.dumps(

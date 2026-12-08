@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import asyncio
-from typing import TYPE_CHECKING
+import json
+import math
+from typing import TYPE_CHECKING, Any
 
 from fastapi import Request
 from fastapi.responses import JSONResponse, Response
@@ -174,6 +176,22 @@ async def bounded_body(request: Request, limit: int) -> bytes:
             raise BodyTooLarge
         body.extend(chunk)
     return bytes(body)
+
+
+def _finite(text: str) -> float:
+    value = float(text)
+    if not math.isfinite(value):
+        raise ValueError(f"{text} is not a finite number")
+    return value
+
+
+def parsed_json(body: bytes) -> Any:
+    """Value of a JSON body that the router can encode again for an engine."""
+    text = body.decode(json.detect_encoding(body))
+    value = json.loads(text, parse_float=_finite, parse_constant=_finite)
+    if "\\ud" in text or "\\uD" in text:
+        json.dumps(value, ensure_ascii=False).encode()
+    return value
 
 
 async def serve_connected(
