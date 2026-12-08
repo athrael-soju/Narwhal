@@ -148,19 +148,8 @@ The operation `start HAProxy` fails with one of these causes:
 
 ## `status` reports a degraded fleet
 
-`narwhal deploy status` exits with status 3 when no stage is `failed` or `timeout` and a live check of a stage's recorded process reports a state other than `holds`, `restarted and checked` or `not recorded`:
+`narwhal deploy status` exits with status 3 when no stage is `failed` or `timeout` and a live check of a stage's recorded process reports a state other than `holds`, `restarted and checked` or `not recorded`. For the meaning of each state, see [Check the deployment](../operate/state.md#check-the-deployment).
 
-| State | Meaning |
-| --- | --- |
-| `holds` | The process runs as recorded. |
-| `restarted and checked` | The process restarted and passed its check. |
-| `restarted, not checked` | The process restarted and its check has not passed. |
-| `changed` | The process differs from the record. |
-| `gone` | The process does not exist. |
-| `unreadable` | The check itself failed, for example because the Docker daemon did not respond. |
-| `not observed` | Another runner owns the run, so `status` did not check the process. |
-| `not recorded` | An earlier Narwhal release deployed the process and did not record this fact. |
-
-Run `narwhal deploy run` again. It runs the stages whose recorded facts are not current. See [Rerunning a deployment](../deploy/rerun.md).
+For `restarted, not checked` or `not observed`, run `status` again when no other command uses the run directory. For any other state, run `narwhal deploy run` again. It runs the stages whose recorded facts are not current. See [Rerunning a deployment](../deploy/rerun.md).
 
 `status` also prints `<container> on <host>, the <name>: <running|exited>, from a start the run never recorded; the next narwhal deploy run or down removes it` for a container that an interrupted or failed start left on a host.

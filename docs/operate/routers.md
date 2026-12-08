@@ -55,7 +55,7 @@ A router that stops on a signal fails its readiness, stops listening, saves its 
 
 On SSH hosts, upgrading only the CLI can change router container mounts. If the mounts change, the next `narwhal deploy run` restarts every router. In a pair, the standby takes the lease during the restart, then returns it to the primary. A single router stops serving during its restart.
 
-On SSH hosts, stop the router container with `docker stop` and run `narwhal deploy run`. When Docker restarts a router after a failure, `narwhal deploy status` shows `restarted and checked`. In a pair, `narwhal fleet status` confirms that the recovered router is shadowing the lease holder. It exits with 0 when every engine matches the fleet file.
+On SSH hosts, run `docker stop narwhal-<run id>-router` on the router host. The run ID is `run_id` in `run.json` of the run directory. Then run `narwhal deploy run` on the workstation. When Docker restarts a router after a failure, `narwhal deploy status` shows `restarted and checked`. In a pair, `narwhal fleet status` confirms that the recovered router is shadowing the lease holder. It exits with 0 when every engine matches the fleet file.
 
 Before starting the primary, `router-start` checks the standby. If the standby uses different lease options, the stage removes its container. If it uses the same lease options but serves a different fleet file or different engines, the stage stops the container and keeps it. After a successful primary start, the stage removes the retained container.
 
@@ -68,7 +68,7 @@ If primary startup fails, the stage reports the failure. What happens to the ret
 | A router is still running on the primary host | The standby remains stopped. The error gives the `docker start` command for its container. |
 | The standby container has been removed, replaced or is already running | The error identifies the standby host. Run `docker ps -a` there to check the container's state. |
 
-When the stage restarts the retained standby after confirming that no router is running on the primary host, it reports this error.
+When the stage restarts the retained standby after confirming that no router is running on the primary host, it prints this line before the error:
 
 ```text
 router-start: <primary>'s router did not start; started <standby>'s halted router again, which takes the lease and serves when its takeover checks pass
@@ -108,7 +108,7 @@ A fenced router reports `fenced` on `/health` and returns HTTP 503 on `/ready`. 
 | --- | --- |
 | `lease renewal failed` | The router lost contact with the lease store. When the store responds again and no other router claimed the lease, the router resumes serving automatically. Otherwise it exits, and its supervisor starts it as the standby. Restore the lease store: the witness on SSH hosts, the Lease on Kubernetes. |
 | `lease unavailable: ...` | The router cannot reach the lease store to claim the lease. Restore the lease store. |
-| `no fresh handoff` | The standby saw the lease holder fail, and its last handoff is older than `--standby-max-handoff-age`. It does not take over. Start the lease holder again. |
+| `no fresh handoff` | The standby saw the lease holder fail, and its last handoff is older than `--standby-max-handoff-age`. With a lease file, it does not take over: start the lease holder again. With a witness or a Kubernetes Lease, it starts cold when the lease has been expired for that time, with the configured engine set. |
 | `no fresh handoff: incompatible handoff version ...` | The two routers run releases that share no handoff version. Stop both and start both on the same release. See [Upgrading a fleet](upgrade.md#upgrade-manually-started-routers). |
 | `lease held by another router` | A router without a peer started while another router holds its lease. Stop the other router, or start this one with `--standby-of`. |
 

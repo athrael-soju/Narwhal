@@ -12,9 +12,12 @@ Two tasks use these commands:
 
 For the options, see [`narwhal`](../reference/cli/narwhal.md) and [`narwhal deploy`](../reference/cli/deploy.md). For the files of a bundle and what redaction removes, see [Diagnostic bundle](../reference/files/diagnostic-bundle.md).
 
-## Collect a bundle
+## Prerequisites
 
-The workstation must have HTTP access to the router before running `collect`. For a fleet on SSH hosts, [forward the router port](#forward-a-router-port) first. `collect` sends the control token from `NARWHAL_ROUTER_TOKEN`, and exits with status 2 without it.
+- For `collect`, the workstation reaches the router over HTTP. On SSH hosts, [forward the router port](#forward-a-router-port) first.
+- For `collect`, `NARWHAL_ROUTER_TOKEN` is set to the control token of the fleet. Without it, `collect` exits with status 2.
+
+## Collect a bundle
 
 ### Run the collection
 
@@ -47,7 +50,7 @@ From the run directory of an SSH or Kubernetes fleet, `--run` collects `run.json
 
 | `status` | Exit status | Meaning |
 | --- | :---: | --- |
-| `success` | 0 | Every source was collected in full. |
+| `success` | 0 | Every source was read in full. Redaction can still shorten a log. |
 | `partial` | 3 | At least one source failed, timed out, was excluded or exceeded the configured byte limit. `manifest.json` lists it. |
 
 A router that is not ready returns HTTP 503 for `/ready`, so its bundle is `partial`.
@@ -56,7 +59,7 @@ The default timeout is 5 seconds per source and 30 seconds for the complete coll
 
 ### Check the bundle before you share it
 
-`collect` redacts each source before it writes it. It replaces the values of credential fields, bearer and basic credentials, credentials in URLs and the values of credential variables of its environment with `[REDACTED]`. For non-JSON files, the command truncates the file at the first detected credential. It omits credential files such as a secrets file, an `.env` file or a private key. It also removes prompts, messages and completions, and omits `journal.jsonl`, `journal.jsonl.1` and `completion.json`.
+`collect` redacts each source before it writes it. It replaces the values of credential fields, bearer and basic credentials, credentials in URLs and the values of credential variables of its environment with `[REDACTED]`. For non-JSON files, the command drops the rest of the file at the first detected credential or request content. To find such a file, compare `source_bytes` with `bytes` in `manifest.json`. Keep the original logs. `collect` omits credential files such as a secrets file, an `.env` file or a private key. `collect` also removes prompts, messages and completions, and omits `journal.jsonl`, `journal.jsonl.1` and `completion.json`.
 
 !!! warning
 
