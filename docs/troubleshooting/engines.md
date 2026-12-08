@@ -147,9 +147,9 @@ When an engine is on probation, it appears under `probation` in `/narwhal/state`
 
 The router logs `health: probation <engine> - drift <score>x over its own <band>x band, <n> windows`, where `<score>` is the observed decode token interval divided by the profiled interval:
 
-- **Entering probation:** Triggered after `recovery.health.probation_windows` consecutive windows above the drift band.
-- **Exiting probation:** Occurs after `recovery.health.recovery_windows` consecutive windows within the band (logged as `health: <engine> recovered`), or once the last decode stream ends after switching to prefill (logged as `health: <engine> left probation in the prefill role`).
-- **Ejection:** Triggered after `recovery.health.evict_windows` consecutive windows above the band, with cause `drift`.
+- The router puts an engine on probation after `recovery.health.probation_windows` consecutive windows above its drift band.
+- The engine leaves probation after `recovery.health.recovery_windows` consecutive windows within the band (`health: <engine> recovered`), or once its last decode stream finishes after switching to prefill (`health: <engine> left probation in the prefill role`).
+- The router ejects the engine with cause `drift` after `recovery.health.evict_windows` consecutive windows above the band.
 
 1. Compare the engine with its peers. When most engines drift together, the router reaches no verdict against one of them, and the cause is the load or the profile of the whole fleet.
 2. Check the engine host for another workload on the same GPU.

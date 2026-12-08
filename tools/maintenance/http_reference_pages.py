@@ -164,15 +164,15 @@ COMPLETIONS = Page(
         ),
         (
             "Errors",
-            'Error responses use the body `{"error": {"message": ..., "type": ...}}`. Failed body '
-            "checks add `param` to the 400 response, and unready routers add `code` and `reason` "
-            "to the 503 response.\n\n"
+            'Error responses use the body `{"error": {"message": ..., "type": ...}}`. The router '
+            "adds `param` to 400 responses from body validation failures, and adds `code` and "
+            "`reason` to 503 responses when the router is not ready.\n\n"
             "When an engine rejects an invalid request, `message` includes up to 500 characters "
             "of the engine error, with engine addresses replaced by `<engine>`.\n\n"
-            "The `Retry-After` header tells clients how many seconds to wait before retrying. For "
+            "The `Retry-After` header specifies how many seconds to wait before retrying. For "
             "a [predictive admission](../../concepts/admission.md#predictive-admission) `queue` "
-            "refusal, the router estimates this delay from queued work ahead of the request. All "
-            "other responses with this header set it to 1.\n\n"
+            "refusal, the router estimates this delay from the queued work ahead of the request. "
+            "For all other retryable error responses, the router sets `Retry-After: 1`.\n\n"
             + table(
                 ("Outcome", "Status", "Error type", "Retry-After"),
                 ("A body check failed", "400", "`invalid_request_error`", ""),

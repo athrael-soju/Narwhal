@@ -16,7 +16,7 @@ For the options, see [`narwhal`](../reference/cli/narwhal.md) and [`narwhal depl
 
 To collect a bundle:
 
-- Connect the workstation to the router. On SSH hosts, [forward the router port](#forward-a-router-port).
+- Ensure the workstation can reach the router over HTTP. On SSH hosts, [forward the router port](#forward-a-router-port).
 - Set `NARWHAL_ROUTER_TOKEN` to the fleet control token.
 
 ## Collect a bundle

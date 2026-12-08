@@ -40,7 +40,7 @@ narwhal-check [-h] [--version] [--format {text,json}] [--fleet FLEET] [--ring]
 | `--samples` | integer | `10` | KV handoffs measured per pair and input token count. A complete calibration requires at least 10. |
 | `--observation-timeout-s` | float | | First-token time limit of a calibration probe in seconds, above engine.first_token_timeout_s and at most serving.request_timeout_s. |
 | `--calibration-out` | path | | JSON path of the first-token calibration file to write. The path must not exist. |
-| `--calibration-base` | path | | Calibration file from an earlier run. Reuses complete groups for unchanged engines and measures the rest. |
+| `--calibration-base` | path | | Calibration file from an earlier run; narwhal-check reuses complete groups for unchanged engines and measures the rest. |
 | `--pairs-with` | string | | Engine ID. The calibration measures only the groups that include this engine and lists the other groups as unmeasured. Pass the file to a later run as `--calibration-base`. |
 | `--router-url` | string | | URL of the active router. The calibration fails unless the router reports every measured engine as drained or outside the fleet. `--check-output` sends its prompts to this router. The requests send the control token in NARWHAL_ROUTER_TOKEN. |
 | `--check-output` | flag | | Send 300 prompts with random codes to one engine, then send 300 prompts through the router to pairs of engines. The check fails if a response does not contain its code. Requires `--router-url`, `--journal` and a first-token calibration. |

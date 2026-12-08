@@ -2,13 +2,20 @@
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
+import subprocess
 import urllib.error
+from pathlib import Path
 
 import pytest
 
 from tools.maintenance import release
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+TOWNCRIER_CONFIG = REPO_ROOT.joinpath("pyproject.toml").read_text().split("[tool.towncrier]", 1)[1]
+TOWNCRIER_TEMPLATE = REPO_ROOT.joinpath("changelog.d", "_template.md.jinja").read_text()
 
 SHA = "a" * 40
 API = f"repos/{release.REPOSITORY}"
@@ -99,45 +106,222 @@ def test_notes_skips_the_unreleased_section(tree):
 
 
 UNRELEASED = (
-    "# Changelog\n\n## [Unreleased]\n\n### Fixed\n\n- Keep queued requests.\n\n"
+    "# Changelog\n\n## [Unreleased]\n\n"
+    f"{release.TOWNCRIER_START}\n\n"
     "## [1.2.2] - 2026-11-01\n\n### Added\n\n- Older.\n\n"
     f"[Unreleased]: {release.COMPARE}/v1.2.2...HEAD\n"
     f"[1.2.2]: {release.COMPARE}/v1.2.1...v1.2.2\n"
 )
 
 
-def test_release_changelog_moves_the_unreleased_changes_to_the_version():
-    text = release.release_changelog(UNRELEASED, "1.2.3", "2026-12-10")
-
-    assert text == (
-        "# Changelog\n\n## [Unreleased]\n\n"
-        "## [1.2.3] - 2026-12-10\n\n### Fixed\n\n- Keep queued requests.\n\n"
-        "## [1.2.2] - 2026-11-01\n\n### Added\n\n- Older.\n\n"
-        f"[Unreleased]: {release.COMPARE}/v1.2.3...HEAD\n"
-        f"[1.2.3]: {release.COMPARE}/v1.2.2...v1.2.3\n"
-        f"[1.2.2]: {release.COMPARE}/v1.2.1...v1.2.2\n"
-    )
-
-
-def test_release_changelog_output_gives_the_release_notes(tree):
-    root = tree({"CHANGELOG.md": release.release_changelog(UNRELEASED, "1.2.3", "2026-12-10")})
-
-    assert release.notes(root, "1.2.3") == "### Fixed\n\n- Keep queued requests."
+def towncrier_tree(
+    tree,
+    version: str = "1.2.3",
+    changelog: str = UNRELEASED,
+    extra: dict[str, str] | None = None,
+) -> Path:
+    """Repository root configured for Towncrier with optional changelog fragments."""
+    files = {
+        "pyproject.toml": (
+            f'[project]\nname = "narwhal-inference"\nversion = "{version}"\n\n'
+            f"[tool.towncrier]{TOWNCRIER_CONFIG}"
+        ),
+        "CITATION.cff": f"cff-version: 1.2.0\ntitle: Narwhal\nversion: '{version}'\n",
+        ".release-please-manifest.json": json.dumps({".": version}),
+        "CHANGELOG.md": changelog,
+        "changelog.d/_template.md.jinja": TOWNCRIER_TEMPLATE,
+        "changelog.d/README.md": "# Fragments\n",
+    }
+    if extra:
+        files |= extra
+    return tree(files)
 
 
 @pytest.mark.parametrize(
-    ("text", "match"),
+    ("name", "expected"),
     [
-        (UNRELEASED.replace("## [Unreleased]\n", ""), "one ## \\[Unreleased\\] section"),
-        (UNRELEASED.replace("### Fixed\n\n- Keep queued requests.\n\n", ""), "lists no changes"),
-        (UNRELEASED.replace("[Unreleased]: ", "[Later]: "), "compare link"),
-        (UNRELEASED.replace("1.2.2] - 2026-11-01", "1.2.3] - 2026-11-01"), "already has a section"),
+        ("101.fixed.md", "fixed"),
+        ("journal-rotation.added.md", "added"),
+        ("1050.breaking.1.md", "breaking"),
+        ("1050.security.md", "security"),
+        ("README.md", None),
+        ("_template.md.jinja", None),
+        (".gitkeep", None),
+        ("101.bugfix.md", None),
+        ("fixed.md", None),
+        ("101.fixed.txt", None),
     ],
-    ids=["no-unreleased", "empty", "no-link", "released"],
 )
-def test_release_changelog_refuses_a_changelog_it_cannot_release(text, match):
+def test_fragment_type_parses_valid_names_and_rejects_others(name, expected):
+    assert release.fragment_type(name) == expected
+
+
+def test_build_changelog_compiles_fragments_and_updates_compare_links(tree):
+    root = towncrier_tree(
+        tree,
+        version="0.57.0",
+        extra={
+            "changelog.d/101.added.md": "Add `--dry-run` to `narwhal deploy plan`.\n",
+            "changelog.d/102.breaking.md": "Require `http://` on engine URLs.\n",
+            "changelog.d/103.changed.md": "- Raise default timeout to 30 seconds.\n",
+            "changelog.d/104.fixed.md": "The router keeps queued requests.\n",
+        },
+    )
+
+    removed = release.build_changelog(root, "0.57.0", "2026-12-10")
+
+    assert [path.name for path in removed] == [
+        "101.added.md",
+        "102.breaking.md",
+        "103.changed.md",
+        "104.fixed.md",
+    ]
+    assert release.fragments(root) == []
+    assert release.validate(root) == "0.57.0"
+    assert release.notes(root, "0.57.0") == (
+        "### Added\n\n"
+        "- Add `--dry-run` to `narwhal deploy plan`.\n\n"
+        "### Changed\n\n"
+        "- **Breaking:** Require `http://` on engine URLs.\n"
+        "- Raise default timeout to 30 seconds.\n\n"
+        "### Fixed\n\n"
+        "- The router keeps queued requests."
+    )
+    text = (root / "CHANGELOG.md").read_text()
+    assert f"[Unreleased]: {release.COMPARE}/v0.57.0...HEAD\n" in text
+    assert f"[0.57.0]: {release.COMPARE}/v1.2.2...v0.57.0\n" in text
+
+
+@pytest.mark.parametrize(
+    ("changelog", "extra", "match"),
+    [
+        (UNRELEASED, {}, "No changelog fragments"),
+        (UNRELEASED, {"changelog.d/1.bugfix.md": "x\n"}, "Invalid changelog fragment"),
+        (UNRELEASED, {"changelog.d/1.fixed.md": "  \n"}, "Empty changelog fragment"),
+        (
+            UNRELEASED.replace(f"{release.TOWNCRIER_START}\n\n", ""),
+            {"changelog.d/1.fixed.md": "Fix.\n"},
+            "marker",
+        ),
+        (
+            UNRELEASED.replace("[Unreleased]: ", "[Later]: "),
+            {"changelog.d/1.fixed.md": "Fix.\n"},
+            "compare link",
+        ),
+        (
+            UNRELEASED.replace("1.2.2] - 2026-11-01", "1.2.3] - 2026-11-01"),
+            {"changelog.d/1.fixed.md": "Fix.\n"},
+            "already has a section",
+        ),
+    ],
+    ids=["no-fragments", "bad-name", "empty-fragment", "no-marker", "no-link", "released"],
+)
+def test_build_changelog_refuses_invalid_inputs(tree, changelog, extra, match):
+    root = towncrier_tree(tree, changelog=changelog, extra=extra)
+
     with pytest.raises(ValueError, match=match):
-        release.release_changelog(text, "1.2.3", "2026-12-10")
+        release.build_changelog(root, "1.2.3", "2026-12-10")
+
+
+@pytest.mark.parametrize(
+    ("version", "body", "match"),
+    [
+        ("0.56.1", "### Added\n\n- Feature.", "Bump to 0.57.0"),
+        ("0.56.1", "### Changed\n\n- **Breaking:** Drop flag.", "Bump to 0.57.0"),
+        ("1.2.0", "### Changed\n\n- **Breaking:** Drop flag.", "Bump to 2.0.0"),
+        ("1.2.3", "### Changed\n\n- **Breaking:** Drop flag.", "Bump to 2.0.0"),
+    ],
+    ids=["pre-major-added", "pre-major-breaking", "post-major-minor-breaking", "post-major-patch"],
+)
+def test_check_version_bump_rejects_mismatched_semver(version, body, match):
+    with pytest.raises(ValueError, match=match):
+        release.check_version_bump(version, body)
+
+
+@pytest.mark.parametrize(
+    ("version", "body"),
+    [
+        ("0.56.1", "### Fixed\n\n- Fix a bug."),
+        ("0.57.0", "### Added\n\n- Feature.\n\n### Changed\n\n- **Breaking:** Drop flag."),
+        ("1.3.0", "### Added\n\n- Feature."),
+        ("2.0.0", "### Changed\n\n- **Breaking:** Drop flag."),
+    ],
+)
+def test_check_version_bump_accepts_matching_semver(version, body):
+    release.check_version_bump(version, body)
+
+
+def test_validate_rejects_uncompiled_fragments(tree):
+    root = towncrier_tree(
+        tree,
+        version="1.2.3",
+        changelog=CHANGELOG,
+        extra={"changelog.d/99.fixed.md": "Still pending.\n"},
+    )
+
+    with pytest.raises(ValueError, match="Uncompiled changelog fragments"):
+        release.validate(root)
+
+
+def test_commit_changelog_sends_large_payload_via_graphql_input_file(monkeypatch):
+    captured: dict[str, object] = {}
+
+    def fake_run(args: tuple[str, ...], **_: object) -> subprocess.CompletedProcess[str]:
+        input_path = Path(args[args.index("--input") + 1])
+        captured["payload"] = json.loads(input_path.read_text(encoding="utf-8"))
+        return subprocess.CompletedProcess(
+            args, 0, stdout=json.dumps({"data": {"createCommitOnBranch": {"commit": {"oid": SHA}}}})
+        )
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    large = b"x" * 200_000
+
+    release.commit_changelog(
+        release.RELEASE_BRANCH, SHA, "0.57.0", large, ["changelog.d/1.fixed.md"]
+    )
+
+    variables = captured["payload"]["variables"]["input"]  # type: ignore[index]
+    assert variables["branch"]["branchName"] == release.RELEASE_BRANCH
+    assert variables["expectedHeadOid"] == SHA
+    assert base64.b64decode(variables["fileChanges"]["additions"][0]["contents"]) == large
+    assert variables["fileChanges"]["deletions"] == [{"path": "changelog.d/1.fixed.md"}]
+
+
+def test_sync_release_pr_compiles_commits_and_updates_pr_body(tree, monkeypatch):
+    root = towncrier_tree(
+        tree,
+        version="0.56.1",
+        extra={"changelog.d/104.fixed.md": "The router keeps queued requests.\n"},
+    )
+    committed: list[tuple[str, str, str, bytes, list[str]]] = []
+    bodies: list[tuple[int, str]] = []
+    monkeypatch.setattr(
+        release, "command", lambda *args: SHA if args[:2] == ("git", "rev-parse") else ""
+    )
+    monkeypatch.setattr(
+        release,
+        "commit_changelog",
+        lambda branch, oid, value, data, deleted: committed.append(
+            (branch, oid, value, data, list(deleted))
+        ),
+    )
+    monkeypatch.setattr(release, "update_pr_body", lambda num, body: bodies.append((num, body)))
+
+    assert release.sync_release_pr(root, release.RELEASE_BRANCH, 1074, "2026-12-10") is True
+    assert len(committed) == 1
+    assert committed[0][4] == ["changelog.d/104.fixed.md"]
+    assert bodies[0][0] == 1074
+    assert "## [0.56.1] - 2026-12-10" in bodies[0][1]
+    assert "- The router keeps queued requests." in bodies[0][1]
+
+
+def test_sync_release_pr_returns_false_when_no_fragments_exist(tree, monkeypatch):
+    root = towncrier_tree(tree, version="0.56.1")
+    called: list[int] = []
+    monkeypatch.setattr(release, "update_pr_body", lambda num, _: called.append(num))
+
+    assert release.sync_release_pr(root, release.RELEASE_BRANCH, 1074, "2026-12-10") is False
+    assert called == []
 
 
 @pytest.mark.parametrize(
@@ -489,10 +673,12 @@ def test_main_check_release_exits_with_the_disagreement(root, argv, monkeypatch)
         release.main()
 
 
-def test_main_changelog_releases_the_unreleased_changes_of_the_version(
-    root, argv, monkeypatch, capsys
-):
-    (root / "CHANGELOG.md").write_text(UNRELEASED)
+def test_main_changelog_compiles_fragments_for_the_version(tree, argv, monkeypatch, capsys):
+    root = towncrier_tree(
+        tree,
+        version="1.2.3",
+        extra={"changelog.d/12.fixed.md": "Keep queued requests.\n"},
+    )
     monkeypatch.chdir(root)
     argv("changelog", "--date", "2026-12-10")
 

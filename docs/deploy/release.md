@@ -12,7 +12,7 @@ For the fields of the manifest, see [Release manifest](../reference/files/releas
 ## Prerequisites
 
 - Complete [Get started](../get-started/index.md) on the workstation, with the Narwhal version of the release that you deploy.
-- Install `cosign` on the workstation. On SSH hosts, `narwhal deploy` calls `cosign verify-blob` and stops when `cosign` is not on `PATH`.
+- Install cosign v3 on the workstation. On SSH hosts, `narwhal deploy` calls `cosign verify-blob` and stops when `cosign` is not on `PATH`.
 - Install the GitHub CLI `gh` to download the release files and to check build provenance.
 
 ## Release artifacts
@@ -215,11 +215,11 @@ docker build --progress=plain -t narwhal-vllm-gguf:0.30.0 deploy/vllm-gguf
 
 The build fails unless the installed packages and the plugin sources match the pins in the `Dockerfile`.
 
-Copy the image to each engine host, then print its ID there:
+Copy the image to each engine host and print its ID there. Run both commands once per host, replacing `<engine-host>` with its SSH destination:
 
 ```bash
 docker save narwhal-vllm-gguf:0.30.0 | ssh <engine-host> docker load
-docker image inspect --format '{{.Id}}' narwhal-vllm-gguf:0.30.0
+ssh <engine-host> "docker image inspect --format '{{.Id}}' narwhal-vllm-gguf:0.30.0"
 ```
 
 Every engine host must print the same image ID. On SSH hosts, name the image by that ID in `spec.engines.image`. See [Engines and model](../reference/configuration/engines.md).

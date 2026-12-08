@@ -63,7 +63,7 @@ These values set the PersistentVolumeClaim of the state volume, where the contro
 
 ## Routers
 
-`routers.disruptionBudget.enabled` limits voluntary evictions to one router pod at a time.
+When `routers.disruptionBudget.enabled` is `true`, the chart creates a PodDisruptionBudget that limits voluntary evictions to one router pod at a time.
 
 | Value | Default | Values | Meaning |
 | --- | --- | --- | --- |

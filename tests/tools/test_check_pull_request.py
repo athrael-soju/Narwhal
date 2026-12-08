@@ -34,7 +34,7 @@ Queued requests survive a failover. Refs #12.
 
 Stop the primary router under load.
 """
-FILES = ["src/narwhal/cli.py", "CHANGELOG.md"]
+FILES = ["src/narwhal/cli.py", "changelog.d/12.fixed.md"]
 RESULTS = "\n## Live test results\n\nThe fleet completed a request on 13b0bbfe.\n"
 
 
@@ -90,11 +90,59 @@ def test_fenced_code_is_excluded_from_the_length():
 
 
 @pytest.mark.parametrize("title", ["feat: add", "perf(router): add", "refactor!: add", "ci!(x): a"])
-def test_a_change_users_notice_needs_a_changelog_entry_and_an_issue(title):
+def test_a_change_users_notice_needs_a_changelog_fragment_and_an_issue(title):
     lines = found(title, BODY.replace("Refs #12.", ""), ["src/narwhal/cli.py"])
 
-    assert "CHANGELOG.md" in lines
+    assert "changelog.d/" in lines
     assert "#123" in lines
+
+
+def test_ignored_changelog_files_do_not_satisfy_the_fragment_check():
+    lines = found(
+        "fix: keep requests",
+        BODY,
+        ["src/narwhal/cli.py", "changelog.d/README.md", "changelog.d/_template.md.jinja"],
+    )
+
+    assert "changelog.d/" in lines
+
+
+@pytest.mark.parametrize("bad", ["changelog.d/12.bugfix.md", "changelog.d/sub/12.fixed.md"])
+def test_invalid_changelog_fragment_names_are_reported(bad):
+    lines = found("fix: keep requests", BODY, ["src/narwhal/cli.py", bad])
+
+    assert f"Rename {bad}" in lines
+
+
+@pytest.mark.parametrize(
+    ("title", "fragment", "expected"),
+    [
+        ("fix: drop flag", "changelog.d/12.breaking.md", 'Add "!"'),
+        ("feat: drop flag", "changelog.d/12.breaking.md", 'Add "!"'),
+        ("fix: add flag", "changelog.d/12.added.md", 'Use a "feat:"'),
+    ],
+)
+def test_fragment_types_must_match_the_pr_title_bump(title, fragment, expected):
+    body = (
+        BODY
+        if title.startswith("fix")
+        else BODY.replace("## Review context\n\nStop the primary router under load.\n", "")
+    )
+    lines = found(title, body, ["src/narwhal/cli.py", fragment])
+
+    assert expected in lines
+
+
+@pytest.mark.parametrize(
+    ("title", "fragment"),
+    [
+        ("feat!: drop flag", "changelog.d/12.breaking.md"),
+        ("fix!: drop flag", "changelog.d/12.breaking.md"),
+        ("feat: add flag", "changelog.d/12.added.md"),
+    ],
+)
+def test_matching_fragment_types_and_pr_titles_pass(title, fragment):
+    assert found(title, BODY, ["src/narwhal/cli.py", fragment]) == ""
 
 
 @pytest.mark.parametrize("title", ["docs: add", "refactor(cli): add", "test: add", "ci: add"])
@@ -115,47 +163,84 @@ def test_bots_and_the_exempt_label_skip_the_check(kind, labels, skipped):
 
 
 @pytest.mark.parametrize(
-    ("body", "passed", "problem"),
+    ("body", "acceptance", "expected"),
     [
-        pytest.param(BODY, True, "## Live test results", id="no-section"),
-        pytest.param(TEMPLATE, True, "## Live test results", id="unedited-template"),
         pytest.param(
-            BODY + RESULTS.replace("13b0bbfe", "main"), True, "## Live test results", id="no-commit"
+            BODY, "accepted", ("## Live test results", "test: GPU test waived"), id="no-section"
         ),
-        pytest.param(BODY + RESULTS, False, "test: GPU results accepted", id="not-accepted"),
+        pytest.param(
+            TEMPLATE,
+            "accepted",
+            ("## Live test results", "test: GPU test waived"),
+            id="unedited-template",
+        ),
+        pytest.param(
+            BODY + RESULTS.replace("13b0bbfe", "main"),
+            "accepted",
+            ("## Live test results",),
+            id="no-commit",
+        ),
+        pytest.param(
+            BODY + RESULTS,
+            "missing",
+            ("test: GPU results accepted", "is missing", "test: GPU test waived"),
+            id="missing-label",
+        ),
+        pytest.param(
+            BODY + RESULTS,
+            "outdated",
+            ("before the latest commit (deadbeef1)", "remove and re-add"),
+            id="outdated-label",
+        ),
+        pytest.param(
+            BODY + RESULTS,
+            "force_pushed",
+            ("before the latest force-push (deadbeef1)", "remove and re-add"),
+            id="force-pushed",
+        ),
+        pytest.param(
+            BODY + RESULTS,
+            "no_run",
+            ("no `pull_request` workflow run", "deadbeef1"),
+            id="no-run",
+        ),
     ],
 )
-def test_a_live_test_needs_results_and_a_maintainers_label(body, passed, problem):
-    [line] = live_problems(body, {"test: deploy and split requests"}, passed)
+def test_a_live_test_needs_results_and_a_maintainers_label(body, acceptance, expected):
+    [line] = live_problems(
+        body, {"test: deploy and split requests"}, acceptance, head_sha="deadbeef1234"
+    )
 
-    assert problem in line
+    for text in expected:
+        assert text in line
     assert "test: deploy and split requests" in line
 
 
 def test_accepted_results_and_changes_without_a_live_test_pass():
-    assert not list(live_problems(BODY + RESULTS, {"test: deploy and split requests"}, True))
-    assert not list(live_problems(BODY, set(), False))
+    assert not list(live_problems(BODY + RESULTS, {"test: deploy and split requests"}, "accepted"))
+    assert not list(live_problems(BODY, set(), "missing"))
 
 
 @pytest.mark.parametrize(
-    ("body", "labels", "status"),
+    ("body", "labels", "acceptance", "status"),
     [
-        pytest.param(BODY + RESULTS, ["test: GPU results accepted"], 0, id="accepted"),
-        pytest.param(BODY + RESULTS, [], 1, id="not-accepted"),
-        pytest.param(BODY, ["test: CPU only"], 1, id="none-does-not-waive"),
-        pytest.param(BODY, ["test: GPU test waived"], 0, id="waived"),
-        pytest.param(None, ["test: GPU test waived"], 1, id="no-description"),
+        pytest.param(BODY + RESULTS, ["test: GPU results accepted"], "accepted", 0, id="accepted"),
+        pytest.param(BODY + RESULTS, ["test: GPU results accepted"], "outdated", 1, id="outdated"),
+        pytest.param(BODY + RESULTS, [], "accepted", 1, id="not-accepted"),
+        pytest.param(BODY, ["test: CPU only"], "missing", 1, id="none-does-not-waive"),
+        pytest.param(BODY, ["test: GPU test waived"], "missing", 0, id="waived"),
+        pytest.param(None, ["test: GPU test waived"], "missing", 1, id="no-description"),
     ],
 )
 def test_main_reads_the_pull_request_its_labels_and_every_page_of_its_files(
-    body, labels, status, argv, monkeypatch, capsys
+    body, labels, acceptance, status, argv, monkeypatch, capsys
 ):
     pull = {
         "title": "fix: a",
         "body": body,
         "user": {"type": "User"},
         "labels": [{"name": name} for name in labels],
-        "head": {"sha": "abc"},
+        "head": {"sha": "abc1234567"},
     }
     pages = [[{"filename": FILES[0]}], [{"filename": FILES[1]}]]
 
@@ -164,7 +249,7 @@ def test_main_reads_the_pull_request_its_labels_and_every_page_of_its_files(
         return subprocess.CompletedProcess(command, 0, json.dumps(reply))
 
     monkeypatch.setattr(subprocess, "run", run)
-    monkeypatch.setattr(live_tests, "passed_on_head", lambda number, sha: sha == "abc")
+    monkeypatch.setattr(live_tests, "acceptance_status", lambda number, sha: acceptance)
     argv("7")
 
     assert check_pull_request.main() == status

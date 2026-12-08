@@ -7,12 +7,13 @@ type: guide
 
 Use `narwhal deploy` to deploy engines, a router or a router pair, and the monitoring stack to remote hosts over SSH. Then check the fleet and stop it.
 
-For the complete option reference, with defaults, see [`narwhal deploy`](../reference/cli/deploy.md). For every field of the fleet file, see [NarwhalFleet](../reference/configuration/narwhalfleet.md).
+For the complete option reference, see [`narwhal deploy`](../reference/cli/deploy.md). For every field of the fleet file, see [NarwhalFleet](../reference/configuration/narwhalfleet.md).
 
 ## Prerequisites
 
 - Complete [Get started](../get-started/index.md) on the workstation, with OpenSSH 8.5 or later.
 - Complete [SSH host preparation](ssh-hosts.md) on every host.
+- Install cosign v3 on the workstation and allow HTTPS access to GitHub and Sigstore.
 - Run every command on this page from one directory. The fleet file, the secrets file and the run directory are relative to it.
 
 ## Write the fleet file
@@ -83,9 +84,9 @@ Each field of the fleet file has a comment above it with the source of its value
 
 ### Keep the secrets file private
 
-The secrets file contains `routerToken` for router control and `attestationKey` for attestation. It also contains `engineKey` if you select SGLang or pass `--engine-key`. If you specify `--model-token-env`, it contains `modelToken`. `init` writes it at mode `0600`. Every later command refuses a secrets file that belongs to another user or whose mode grants its group or other users any access. On the hosts, the containers receive the control token and the engine key as read-only files, so `docker inspect` shows neither. See [Credentials in containers](../concepts/security.md#credentials-in-containers).
+The secrets file contains `routerToken` for router control and `attestationKey` for attestation. It also contains `engineKey` if you select SGLang or pass `--engine-key`, and `modelToken` if you pass `--model-token-env`. `init` writes it at mode `0600`. Every later command refuses a secrets file that belongs to another user or whose mode grants its group or other users any access. On the hosts, the containers receive the control token and the engine key as read-only files, so `docker inspect` shows neither. See [Credentials in containers](../concepts/security.md#credentials-in-containers).
 
-For a host that logs in with a password, add the password to the file manually. For its keys, see [SSH target](../reference/configuration/ssh.md).
+`init` and the first `run --hosts` need a key or an SSH agent. For password-only hosts, see [SSH host preparation](ssh-hosts.md#record-the-host-keys). For the secrets file fields, see [SSH target](../reference/configuration/ssh.md#secrets-file).
 
 ## Add a router pair
 
@@ -99,7 +100,7 @@ For a standby router, run `init` with `--router-pair` in place of the command in
 | `spec.ssh.loadBalancer` | HAProxy, which clients send requests to | A host without a GPU when the fleet has one, and otherwise a host that runs neither router |
 | `spec.ssh.lease.witnessHost` | `narwhal-witness`, which grants the lease of the pair | The load balancer host |
 
-This command writes the fleet file for a router pair, with a third host for HAProxy and the witness:
+This command uses a third host for HAProxy and the witness:
 
 ```bash
 narwhal deploy init \
@@ -196,7 +197,7 @@ For the engines and their roles as the router reports them, see [Checking fleet 
 
 ### Send a request
 
-The router listens on its host address. By default, Prometheus and Grafana listen on loopback on the primary router host, and `narwhal deploy run` prints a tunnel command for each. To forward local port 18000 to port 8000 on a router, replace `<router address>` with the address printed by `run`:
+The router listens on its host address. By default, Prometheus and Grafana listen on loopback on the primary router host. `narwhal deploy run` prints a tunnel command for each service. To forward local port 18000 to port 8000 on a single router, replace `<router address>` with the address `run` printed:
 
 ```bash
 narwhal deploy tunnel --remote-address <router address> --forward 18000:8000

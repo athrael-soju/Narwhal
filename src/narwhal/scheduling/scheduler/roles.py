@@ -366,7 +366,7 @@ class RoleChanges:
             if role is Role.DECODE:
                 self.scheduler.monitor.cold_start(iid)
             self._last_flip[iid] = self.scheduler._clock()
-            log.info("%s takes the %s role to return the fleet to service", iid, role.value)
+            log.info("assigning %s to the %s role during fleet recovery", iid, role.value)
 
     def below_decode_floor(self) -> bool:
         """Whether decode is below its minimum."""

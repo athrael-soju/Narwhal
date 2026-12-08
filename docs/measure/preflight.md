@@ -133,7 +133,7 @@ Set `engine.first_token_timeout_s` above the candidate and set `engine.first_tok
 
 ### Extend an earlier calibration
 
-`--calibration-base` is the calibration file of an earlier run. The command reuses each complete group whose two engines have the same address and the same process generation as in that file, and measures the rest. The model, the engine contract, `--input-tokens` and `--samples` must equal those of the base.
+`--calibration-base` is the calibration file from an earlier run. `narwhal-check` reuses each complete group whose two engines have the same address, process generation, and process start time as in that file, and measures the rest. The model, engine contract, `--input-tokens`, and `--samples` must match the base file.
 
 This command measures again only the groups of the engines that restarted since `first-token-calibration.json` was written:
 

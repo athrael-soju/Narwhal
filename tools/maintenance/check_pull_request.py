@@ -12,11 +12,14 @@ from typing import Any
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from tools.maintenance import check_docs, live_tests
+from tools.maintenance import check_docs, live_tests, release
 from tools.maintenance.live_tests import REPOSITORY, api
 
 GUIDE = f"https://github.com/{REPOSITORY}/blob/main/CONTRIBUTING.md#pull-requests"
 LIVE_TESTS = f"https://github.com/{REPOSITORY}/blob/main/DEVELOPMENT.md#live-tests"
+ACCEPT_LIVE_TESTS = (
+    f"https://github.com/{REPOSITORY}/blob/main/DEVELOPMENT.md#accept-live-test-results"
+)
 EXEMPT = "guide-exempt"
 MAX_WORDS = 400
 # Title types for changes that affect Narwhal users.
@@ -61,7 +64,8 @@ def problems(title: str, body: str, files: Iterable[str]) -> Iterator[str]:
     """Messages for the contributing guide rules that a pull request breaks."""
     match = TITLE.match(title)
     kind = match[1] if match else ""
-    user_facing = kind in USER_FACING or bool(match and (match[2] or match[3]))
+    breaking_title = bool(match and (match[2] or match[3]))
+    user_facing = kind in USER_FACING or breaking_title
     confirmation = CONFIRMATION.search(COMMENT.sub("", body.replace("\r\n", "\n")))
     text = written(body)
     page = description(text)
@@ -86,15 +90,37 @@ def problems(title: str, body: str, files: Iterable[str]) -> Iterator[str]:
         if heading and check_docs.normalize(heading[1]) in check_docs.GENERIC_HEADINGS:
             yield f"Replace the generic heading {heading[1]!r}."
     names = set(files)
-    if (
-        user_facing
-        and any(name.startswith("src/") for name in names)
-        and "CHANGELOG.md" not in names
-    ):
-        yield 'Describe the change under "## [Unreleased]" in CHANGELOG.md.'
+    prefix = f"{release.FRAGMENTS_DIR}/"
+    allowed = ", ".join(sorted(release.FRAGMENT_TYPES))
+    fragment_kinds: set[str] = set()
+    for name in sorted(names):
+        if not name.startswith(prefix):
+            continue
+        rel = name.removeprefix(prefix)
+        if rel in release.FRAGMENT_IGNORE:
+            continue
+        fragment_kind = None if "/" in rel else release.fragment_type(rel)
+        if fragment_kind is None:
+            yield (f"Rename {name} to {prefix}<issue-or-slug>.<type>.md with type in: {allowed}.")
+        else:
+            fragment_kinds.add(fragment_kind)
+    if user_facing and any(name.startswith("src/") for name in names) and not fragment_kinds:
+        yield (
+            f"Add a release note fragment under {prefix} "
+            f"(for example, {prefix}<issue>.fixed.md). See {prefix}README.md."
+        )
+    if "breaking" in fragment_kinds and not breaking_title:
+        yield (
+            'Add "!" to the PR title (for example, "feat!:" or "fix!:") '
+            "because this PR adds a .breaking.md fragment."
+        )
+    elif "added" in fragment_kinds and kind != "feat" and not breaking_title:
+        yield 'Use a "feat:" PR title because this PR adds an .added.md fragment.'
 
 
-def live_problems(body: str, tests: set[str], passed: bool) -> Iterator[str]:
+def live_problems(
+    body: str, tests: set[str], acceptance: str, *, head_sha: str = ""
+) -> Iterator[str]:
     """Messages for live test results that are missing or not yet accepted."""
     if not tests:
         return
@@ -102,13 +128,40 @@ def live_problems(body: str, tests: set[str], passed: bool) -> Iterator[str]:
     results = sections(description(written(body))).get("live test results", "")
     if not COMMIT.search(results):
         yield (
-            f"Add the results and commit SHA for {names} to the "
-            f'"## Live test results" section. See {LIVE_TESTS}'
+            f"This PR requires live GPU tests ({names}). Add the test results and tested commit "
+            f'SHA to the "## Live test results" section, or have a maintainer add '
+            f"`{live_tests.WAIVED}`. See {LIVE_TESTS}"
         )
-    elif not passed:
+        return
+    commit = f" ({head_sha[:9]})" if head_sha else ""
+    if acceptance == "missing":
+        yield (
+            f"This PR requires live GPU tests ({names}), but the `{live_tests.PASSED}` label is "
+            f"missing. A maintainer must add `{live_tests.PASSED}` after reviewing the results "
+            f"(or `{live_tests.WAIVED}` to waive them). See {ACCEPT_LIVE_TESTS}"
+        )
+    elif acceptance == "outdated":
+        yield (
+            f"`{live_tests.PASSED}` was added before the latest commit{commit} for {names}. "
+            f"A maintainer must remove and re-add `{live_tests.PASSED}` to approve the current "
+            f"head commit. See {ACCEPT_LIVE_TESTS}"
+        )
+    elif acceptance == "force_pushed":
+        yield (
+            f"`{live_tests.PASSED}` was added before the latest force-push{commit} for {names}. "
+            f"A maintainer must remove and re-add `{live_tests.PASSED}` to approve the current "
+            f"head commit. See {ACCEPT_LIVE_TESTS}"
+        )
+    elif acceptance == "no_run":
+        yield (
+            f"Cannot verify `{live_tests.PASSED}` for {names} because no `pull_request` workflow "
+            f"run was found for the current head commit{commit}. Wait for CI to start on the "
+            f"head commit, then remove and re-add `{live_tests.PASSED}`. See {ACCEPT_LIVE_TESTS}"
+        )
+    elif acceptance != "accepted":
         yield (
             f"The live test results for {names} require the `{live_tests.PASSED}` label from "
-            "a maintainer."
+            f"a maintainer. See {ACCEPT_LIVE_TESTS}"
         )
 
 
@@ -137,10 +190,14 @@ def main() -> int:
     labels = {label["name"] for label in pull["labels"]}
     if live_tests.WAIVED not in labels:
         tests = live_tests.needed(live_tests.paths(files)) | labels & live_tests.TESTS
-        passed = live_tests.PASSED in labels and live_tests.passed_on_head(
-            number, pull["head"]["sha"]
-        )
-        found += live_problems(body, tests, passed)
+        if tests:
+            head_sha = pull["head"]["sha"]
+            acceptance = (
+                live_tests.acceptance_status(number, head_sha)
+                if live_tests.PASSED in labels
+                else "missing"
+            )
+            found += live_problems(body, tests, acceptance, head_sha=head_sha)
     for line in found:
         print(f"- {line}")
     if found:

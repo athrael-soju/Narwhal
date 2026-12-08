@@ -15,6 +15,7 @@ For every field of the resource, see [NarwhalFleet](../reference/configuration/n
 - Complete [Get started](../get-started/index.md) on the workstation.
 - Install `kubectl` on the workstation. `narwhal deploy` runs `kubectl` in the current kubeconfig context, or in the context that `NARWHAL_KUBERNETES_CONTEXT` names.
 - Bind the Role `<release>-fleet-editor` to the workstation's identity, as in [Grant write access to the fleet](helm-chart.md#grant-write-access-to-the-fleet). The identity also needs `get` on `pods` and `pods/log` in the namespace, because `narwhal deploy` reads the evidence of a run from the log of an export Job's pod.
+- To send the test request through a port-forward, also grant `get` on `services`, `get` and `list` on `pods`, and `create` on `pods/portforward`.
 - Create a volume that every engine node can mount for the checkpoint, such as a PersistentVolumeClaim in the namespace.
 
 ## Write the fleet file
@@ -93,7 +94,7 @@ With `spec.engines.model.fetch`, the `model` stage fetches the checkpoint into t
 | `hf://<owner>/<name>` | A Hugging Face Hub model repository at the `revision` commit |
 | `s3://<bucket>/<prefix>` | Every object under the prefix of an S3-compatible bucket |
 
-`fetch` needs `spec.engines.model.treeSha256`, and the `model` stage checks the fetched tree against it. `revision` is the full 40-character commit hash. If the volume already contains the model, the stage does not download it again.
+To use `fetch`, set `spec.engines.model.treeSha256`; the `model` stage verifies the downloaded files against it. Set `revision` to the full 40-character commit hash. If the volume already contains the expected model, the stage skips the download.
 
 This example fetches a Hub repository:
 
@@ -145,7 +146,16 @@ spec:
       key: <key>
 ```
 
-To rotate a value, specify a new Secret. The pods read each value from a file of its Secret, not from an environment variable. For what each credential protects and which pods receive it, see [Security model](../concepts/security.md#credentials-in-containers).
+If you set `spec.controlTokenSecret`, point `monitoring.controlTokenSecret` in the chart at the same Secret and key so Prometheus can scrape the routers. Replace `<version>` with the installed chart version:
+
+```bash
+helm upgrade narwhal oci://ghcr.io/athrael-soju/charts/narwhal --version <version> \
+  --namespace narwhal --reset-then-reuse-values \
+  --set monitoring.controlTokenSecret.name=<secret> \
+  --set monitoring.controlTokenSecret.key=<key>
+```
+
+To rotate a value, specify a new Secret. If you rotate the control token, update `monitoring.controlTokenSecret` too. The pods read each value from a file of its Secret, not from an environment variable. For what each credential protects and which pods receive it, see [Security model](../concepts/security.md#credentials-in-containers).
 
 ## Set the routers and HAProxy
 
@@ -158,10 +168,10 @@ The controller runs two routers, `router-0` and `router-1`, and HAProxy in front
 | `spec.routers.storageClassName` | None | Gives each router a PersistentVolumeClaim of this class for its journal and handoff state. Without it, each router keeps them in an emptyDir on its node. Needs `spec.routers.size`. |
 | `spec.routers.size` | `1Gi` | Sets the request of the claim, or the size limit of the emptyDir. |
 | `spec.routers.args` | None | Adds `narwhal-serve` options, such as `--lease-ttl 6`. |
-| `spec.routers.requests` | `cpu: 500m`, `memory: 512Mi` | CPU and memory requests for each router container. |
+| `spec.routers.requests` | `cpu: 500m`, `memory: 512Mi` | Sets the CPU and memory requests for each router container. |
 | `spec.haproxy.replicas` | One for each engine node, at most 2 | Sets the number of HAProxy pods. |
 | `spec.haproxy.clusterDomain` | `cluster.local` | Specifies the DNS domain of the cluster. |
-| `spec.haproxy.requests` | `cpu: 100m`, `memory: 256Mi` | CPU and memory requests for each HAProxy container. |
+| `spec.haproxy.requests` | `cpu: 100m`, `memory: 256Mi` | Sets the CPU and memory requests for each HAProxy container. |
 
 For how the pair elects the serving router, see [Router lease and failover](../concepts/router-failover.md).
 
@@ -249,4 +259,4 @@ narwhal deploy down --target kubernetes --fleet narwhal-fleet.yaml
 narwhal deploy down --target kubernetes --fleet narwhal-fleet.yaml --delete
 ```
 
-The state claim and the model volume stay. To remove the controller as well, see [Uninstall the chart](helm-chart.md#uninstall-the-chart).
+The state claim and the model volume stay. The run directory on the workstation stays tied to the deleted fleet. When you deploy another fleet, pass a new directory with `--run`, and use it in every later command. To remove the controller as well, see [Uninstall the chart](helm-chart.md#uninstall-the-chart).

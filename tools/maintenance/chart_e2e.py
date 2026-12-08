@@ -2407,8 +2407,8 @@ def router_drain(cluster: Cluster, model: dict, summary: Summary) -> None:
     codes = [drain.returncode for drain in drains]
     if fewest != 1 or len(refused) != 1 or sorted(codes) != [0, 1]:
         raise Failure(
-            f"while both nodes drained, at least {fewest} routers were ready and kubectl exited "
-            f"{codes}: {outputs}"
+            f"while draining both nodes, ready router count dropped to {fewest} (expected 1) and "
+            f"kubectl exited {codes}: {outputs}"
         )
     wait_for("both routers to be ready again", lambda: live_routers(cluster) == both, 180)
     url = f"http://{objects.HAPROXY}.{NAMESPACE}.svc.cluster.local:{objects.HAPROXY_PORT}/v1/completions"

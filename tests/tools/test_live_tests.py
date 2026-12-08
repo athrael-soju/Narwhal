@@ -9,6 +9,7 @@ import pytest
 
 from tools.maintenance import live_tests
 from tools.maintenance.live_tests import (
+    acceptance_status,
     issue_labels,
     label_changes,
     needed,
@@ -109,23 +110,24 @@ def at(second: int) -> str:
 
 
 @pytest.mark.parametrize(
-    ("events", "runs", "accepted"),
+    ("events", "runs", "expected_status", "accepted"),
     [
-        pytest.param([labeled(20)], [30, 10], True, id="label-after-push"),
-        pytest.param([labeled(20)], [30], False, id="push-after-label"),
-        pytest.param([labeled(20), labeled(40)], [30], True, id="label-added-again"),
-        pytest.param([labeled(40, "bug")], [10], False, id="another-label"),
-        pytest.param([labeled(20)], [], False, id="no-run"),
+        pytest.param([labeled(20)], [30, 10], "accepted", True, id="label-after-push"),
+        pytest.param([labeled(20)], [30], "outdated", False, id="push-after-label"),
+        pytest.param([labeled(20), labeled(40)], [30], "accepted", True, id="label-added-again"),
+        pytest.param([labeled(40, "bug")], [10], "missing", False, id="another-label"),
+        pytest.param([labeled(20)], [], "no_run", False, id="no-run"),
         pytest.param(
             [labeled(20), {"event": "head_ref_force_pushed", "created_at": at(30)}],
             [10],
+            "force_pushed",
             False,
             id="reset-to-an-earlier-commit",
         ),
     ],
 )
 def test_accepted_results_cover_only_the_commits_before_the_label(
-    events, runs, accepted, monkeypatch
+    events, runs, expected_status, accepted, monkeypatch
 ):
     replies = {
         "issues/7/timeline": [[{"event": "committed"}], events],
@@ -137,6 +139,7 @@ def test_accepted_results_cover_only_the_commits_before_the_label(
         lambda path: next(reply for prefix, reply in replies.items() if path.startswith(prefix)),
     )
 
+    assert acceptance_status(7, "abc") == expected_status
     assert passed_on_head(7, "abc") is accepted
 
 
