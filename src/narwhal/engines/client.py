@@ -692,7 +692,7 @@ class EngineClient:
         rendezvous: dict[str, Any] | None = None,
         trailer: bool = False,
         prefill: asyncio.Future[Any] | None = None,
-        alive: Callable[[], Awaitable[bool]] | None = None,
+        lost: Callable[[], bool] | None = None,
     ) -> AsyncGenerator[list[SseEvent], None]:
         """Stream the decode leg as batches of SSE events, within its first-token limit."""
         try:
@@ -745,7 +745,7 @@ class EngineClient:
                         await pending
 
         started = False
-        silent_tools = alive is not None and self.dialect.silent_tools(endpoint, leg)
+        silent_tools = lost is not None and self.dialect.silent_tools(endpoint, leg)
 
         def gap() -> float | None:
             if (first and deadline is not None) or (silent_tools and (started or not first)):
@@ -759,8 +759,8 @@ class EngineClient:
                     await asyncio.wait({pending}, timeout=self._read_timeout)
                     if pending.done():
                         return pending.result()
-                    if alive is not None and not await alive() and not pending.done():
-                        detail = f"{STREAM_SILENCE_DETAIL} and is ejected or fails its health check"
+                    if lost is not None and lost():
+                        detail = f"{STREAM_SILENCE_DETAIL} and was ejected as lost"
                         raise EngineError("decode", url, 504, detail)
             finally:
                 if not pending.done():

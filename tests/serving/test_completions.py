@@ -199,31 +199,29 @@ async def test_held_back_tool_call_is_not_a_stall(
     assert monitor.current_token_interval("d0") == pytest.approx(gap / gaps)
 
 
-@pytest.mark.parametrize("ejected", [True, False], ids=["ejected", "unhealthy"])
-async def test_silent_tool_call_retries_after_engine_loss(
-    build, connect, make_config, engines, monkeypatch, ejected
+@pytest.mark.parametrize(("cause", "served_by"), [("liveness", "d1"), ("drift", "d0")])
+async def test_silent_tool_call_retries_only_on_lost_engine(
+    build, connect, make_config, engines, journal, monkeypatch, cause, served_by
 ):
     fleet = [(f"p{i}", Role.PREFILL) for i in (0, 1)] + [(f"d{i}", Role.DECODE) for i in (0, 1)]
     fields = {"backend": "sglang", "connector": "mooncake", "decode_read_timeout_s": 0.05}
     app = build(make_config(fleet, **fields))
-    router = app.state.router
+    router, release, call = app.state.router, asyncio.Event(), sse(tool_call("tool_calls"), USAGE)
 
-    async def healthy(url: str) -> bool:
-        return ejected
+    def eject(iid: str, rid: str) -> None:
+        router.scheduler.eject(iid, cause)
+        asyncio.get_running_loop().call_later(0.2, release.set)
 
-    monkeypatch.setattr(router.engines, "healthy", healthy)
-    if ejected:
-        monkeypatch.setattr(
-            router.monitor, "output_started", lambda iid, rid: router.scheduler.eject(iid, "x")
-        )
-    engines.queue("d0", (200, [sse(ROLE, done=False), "hang"]))
-    engines.queue("d1", (200, sse(ROLE, tool_call("tool_calls"), USAGE)))
+    monkeypatch.setattr(router.monitor, "output_started", eject)
+    engines.queue("d0", (200, [sse(ROLE, done=False), release, call]))
+    engines.queue("d1", (200, call))
     client = await connect(app)
 
-    response = await asyncio.wait_for(client.post("/v1/chat/completions", json=TOOL_CHAT), 2)
+    response = await client.post("/v1/chat/completions", json=TOOL_CHAT)
 
-    assert response.status_code == 200
     assert "Oslo" in response.text
+    [row] = journal()
+    assert (row["terminal"], row["decode_iid"]) == ("completed", served_by)
 
 
 async def test_sglang_completion_counts_token_ids(build, connect, make_config, engines, journal):

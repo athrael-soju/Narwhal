@@ -289,13 +289,13 @@ async def test_silent_sglang_tool_call_fails_only_when_engine_is_lost(make_clien
     engine.reply(http(200, chunks=[sse(role, *text)], end=False))
     client = make_client(dialect=SglangDialect(), read_timeout_s=0.05)
     body = {"tools": [{"type": "function"}]}
-    checks = iter([True, True, False])
+    checks = iter([False, False, True])
+    stream = client.decode(
+        URL, "/v1/chat/completions", body, {}, None, 0.05, lost=lambda: next(checks)
+    )
 
-    async def alive() -> bool:
-        return next(checks)
-
-    with pytest.raises(EngineError, match="fails its health check"):
-        await events(client.decode(URL, "/v1/chat/completions", body, {}, None, 0.05, alive=alive))
+    with pytest.raises(EngineError, match="ejected as lost"):
+        await events(stream)
 
     assert list(checks) == []
 
