@@ -1078,7 +1078,9 @@ def _status(args: argparse.Namespace, env: dict[str, str]) -> int:
         deployment.announce = said.append
         checking = progress.Checking(console)
         if (directory / run_record.RECORD).exists():
-            first, _ = stage_rows(run_record.read(directory), directory, quiet=True)
+            found = run_record.read(directory)
+            found["stages"] = deployment.runner().current_stages(found)
+            first, _ = stage_rows(found, directory, quiet=True)
             progress.print_status(console, list(DEPLOY_GRAPH.stages.values()), first)
 
     def inspect(found: Any, refresh: bool) -> Any:

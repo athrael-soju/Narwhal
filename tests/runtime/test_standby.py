@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
+import threading
 import time
 from collections.abc import Callable
 
 import httpx
 import pytest
 
+from narwhal.runtime import standby as standby_module
 from narwhal.runtime import state
 from narwhal.runtime.lease import FileLease, LeaseRecord
 from narwhal.runtime.standby import (
@@ -364,3 +367,95 @@ async def test_a_stopping_router_does_not_claim_back_the_lease_it_released(route
 
     assert (router.lease.claims, router.lease_lost, lost) == (0, False, [])
     assert router.exit_status != LEASE_LOST_EXIT
+
+
+@pytest.mark.parametrize("step", ["_takeover_problem", "announce_epoch", "identities"])
+@pytest.mark.anyio
+async def test_a_standby_that_loses_its_lease_during_a_takeover_exits_without_serving(
+    standby, handoff, lease, clock, wall, token, monkeypatch, step
+):
+    lease = FileLease(
+        lease.path, lease.holder, 5.0, wall_clock=wall, monotonic_clock=clock, sleep=clock.advance
+    )
+    renewed = threading.Event()
+    renew = lease.renew
+
+    def fail() -> bool:
+        kept = renew()
+        renewed.set()
+        return kept
+
+    async def lose(*_args: object, **_kwargs: object) -> str:
+        wall.advance(5.0)
+        clock.advance(5.0)
+        renewal = asyncio.create_task(lease_renew_loop(standby, 0.001))
+        assert await asyncio.to_thread(renewed.wait, 2.0)
+        await asyncio.wait({renewal}, timeout=0.05)
+        renewal.cancel()
+        return ""
+
+    if step == "identities":
+        monkeypatch.setattr("narwhal.runtime.lifecycle.identity.allow_profile_recovery", lose)
+    else:
+        monkeypatch.setattr(standby_module, step, lose)
+    monkeypatch.setattr(lease, "renew", fail)
+    standby.lease = lease
+
+    await asyncio.wait_for(shadow(standby, lease, Primary(READY, handoff), token), 5.0)
+
+    assert (standby.standby, lease.valid(), standby.exit_status) == (True, False, LEASE_LOST_EXIT)
+    assert standby.failover_blocked.startswith("lease expired")
+
+
+@pytest.mark.anyio
+async def test_a_router_that_stops_during_a_takeover_keeps_its_exit_status(
+    standby, handoff, lease, token, monkeypatch
+):
+    async def stop(*_args: object, **_kwargs: object) -> str:
+        standby.stopping = True
+        lease.release()
+        return ""
+
+    monkeypatch.setattr(standby_module, "_takeover_problem", stop)
+    standby.lease = lease
+
+    await asyncio.wait_for(shadow(standby, lease, Primary(READY, handoff), token), 5.0)
+
+    assert (standby.standby, standby.exit_status) == (True, 0)
+
+
+@pytest.mark.anyio
+async def test_a_refused_takeover_that_releases_the_lease_during_a_renewal_stays_refused(
+    standby, handoff, lease, token, monkeypatch
+):
+    renewing, released, settled = threading.Event(), threading.Event(), asyncio.Event()
+    renew, release = lease.renew, lease.release
+    loop = asyncio.get_running_loop()
+
+    def overlapped() -> bool:
+        renewing.set()
+        assert released.wait(2.0)
+        monkeypatch.setattr(lease, "renew", renew)
+        loop.call_soon_threadsafe(loop.call_later, 0.05, settled.set)
+        return renew()
+
+    def give_up() -> None:
+        release()
+        released.set()
+
+    async def refuse(*_args: object) -> str:
+        assert await asyncio.to_thread(renewing.wait, 2.0)
+        return "profiles do not match"
+
+    monkeypatch.setattr(lease, "renew", overlapped)
+    monkeypatch.setattr(lease, "release", give_up)
+    monkeypatch.setattr(standby_module, "_takeover_problem", refuse)
+    standby.lease = lease
+    renewal = asyncio.create_task(lease_renew_loop(standby, 0.001))
+
+    await shadow(standby, lease, Primary(READY, handoff), token)
+    await settled.wait()
+
+    assert (standby.standby, standby.failover_blocked) == (True, "profiles do not match")
+    assert (lease.owned, standby.lease_lost, renewal.done()) == (False, False, False)
+    renewal.cancel()

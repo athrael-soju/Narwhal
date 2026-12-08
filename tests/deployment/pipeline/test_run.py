@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
+import errno
 import os
 import stat
+import subprocess
 import sys
 import threading
 from pathlib import Path
 
 import pytest
 
+from narwhal import processes
 from narwhal.deployment.launch_engine.evidence import CheckFailed
 from narwhal.deployment.pipeline import run_record
 from narwhal.deployment.pipeline.commands import RemoteTimeout
@@ -574,14 +577,37 @@ def test_run_refuses_a_directory_another_runner_holds(make_runner, inputs, run_d
         make_runner().run(inputs)
 
 
+def test_a_run_continues_after_its_process_failed_to_write_the_record(
+    make_runner, fleet, inputs, run_dir, monkeypatch
+):
+    write = run_record.write
+
+    def full(directory, body):
+        if body["lock"] is None:
+            raise OSError(errno.ENOSPC, "No space left on device")
+        write(directory, body)
+
+    runner = make_runner()
+    with monkeypatch.context() as patch:
+        patch.setattr(run_record, "write", full)
+        with pytest.raises(OSError, match="No space left"):
+            runner.run(inputs)
+
+    runner.run(inputs)
+
+    assert run_record.read(run_dir)["lock"] is None
+
+
 def test_run_refuses_a_recorded_owner_that_still_runs(make_runner, inputs, edit_record):
     make_runner().run(inputs)
-    edit_record(
-        lambda record: record.update(lock={"owner": run_record.owner(), "acquired_at": 1.0})
-    )
+    with subprocess.Popen([sys.executable, "-c", "input()"], stdin=subprocess.PIPE) as other:
+        ticks = processes.stat(other.pid).start_ticks
+        owner = {**run_record.owner(), "pid": other.pid, "start_ticks": ticks}
+        edit_record(lambda record: record.update(lock={"owner": owner, "acquired_at": 1.0}))
 
-    with pytest.raises(RunLocked, match=r"without holding run\.lock"):
-        make_runner().run(inputs)
+        with pytest.raises(RunLocked, match=r"without holding run\.lock"):
+            make_runner().run(inputs)
+        other.kill()
 
 
 def stale_owner():
@@ -744,6 +770,24 @@ def test_a_stage_context_reads_earlier_products_and_outputs(make_runner, fleet, 
         "outputs": run_dir / "stages/start/h1/attempt-1",
         "sibling": None,
     }
+
+
+def test_a_failed_stage_of_an_instance_that_left_the_fleet_is_invalidated(
+    make_runner, fleet, inputs, run_dir
+):
+    fleet.failures["check[h2]"] = RuntimeError("boom")
+    with pytest.raises(StageFailed):
+        make_runner().run(inputs)
+
+    make_runner(topology=StaticTopology({"H": ("h1",)})).run(inputs)
+    entries = run_record.read(run_dir)["stages"]
+
+    assert entries["check[h2]"]["status"] == "invalidated"
+    assert entries["start[h2]"]["status"] == "passed"
+
+    fleet.failures.clear()
+    reason = "the last run did not include this instance"
+    assert ran(make_runner().run(inputs))["check[h2]"] == (reason,)
 
 
 def test_a_stage_forgets_the_record_of_an_instance_the_fleet_dropped(

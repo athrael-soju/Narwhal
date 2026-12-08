@@ -11,6 +11,7 @@ from narwhal.deployment.pipeline import run_record
 from narwhal.deployment.pipeline.commands import current_interruption
 from narwhal.deployment.pipeline.runner.contract import (
     Refreshed,
+    StageFailed,
     StaticTopology,
     Unobserved,
 )
@@ -97,6 +98,29 @@ def test_inspect_skips_a_live_fact_that_an_older_record_lacks_on_a_dropped_insta
     _, checks = smaller.inspect(refresh=False)
 
     assert states(checks) == {"process[h1]": "holds"}
+
+
+def test_inspect_leaves_out_the_failed_stage_of_a_dropped_instance(make_runner, inputs, fleet):
+    fleet.failures["check[h2]"] = RuntimeError("boom")
+    with pytest.raises(StageFailed):
+        make_runner().run(inputs)
+    smaller = make_runner(topology=StaticTopology({"H": ("h1",)}))
+    smaller.run(inputs, until="start")
+
+    record, _ = smaller.inspect(refresh=False)
+
+    assert "start[h2]" in record["stages"]
+    assert "check[h2]" not in record["stages"]
+
+
+def test_inspect_keeps_a_failed_stage_while_the_instances_are_unknown(make_runner, inputs, fleet):
+    fleet.failures["check[h2]"] = RuntimeError("boom")
+    with pytest.raises(StageFailed):
+        make_runner().run(inputs)
+
+    record, _ = make_runner(topology=StaticTopology({"H": ()})).inspect(refresh=False)
+
+    assert record["stages"]["check[h2]"]["status"] == "failed"
 
 
 def test_inspect_returns_the_record_with_stages_in_graph_order(started):
