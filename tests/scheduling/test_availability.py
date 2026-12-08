@@ -45,13 +45,13 @@ def test_a_failure_streak_at_eject_after_returns_its_class_verdict(scheduler, kl
 
 def test_a_connection_streak_ejects_the_engine(scheduler, events):
     ejected = []
-    scheduler.on_eject = lambda iid, cause: ejected.append((iid, cause))
+    scheduler.on_eject = ejected.append
 
     scheduler.record_failure("p0")
     scheduler.record_failure("p0")
 
     assert live(scheduler) == ["p1", "d2", "d3"]
-    assert ejected == [("p0", "connection")]
+    assert ejected == ["p0"]
     assert events == [{"event": "engine_ejected", "at": 1000.0, "iid": "p0", "cause": "connection"}]
     assert scheduler.record_failure("p0") is None
 

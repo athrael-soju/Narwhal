@@ -114,7 +114,7 @@ Ejection for connection failures and for liveness has no such exception.
 
 ## Requests on a lost engine
 
-When an engine is ejected with the cause `connection`, `liveness`, `health_probe` or `inference_probe`, the router stops waiting for the first output of its requests. It retries them on other engines within the [retry limits](../reference/configuration/serving.md). Requests with output stay on the engine.
+Requests on an ejected engine stay there until they finish or time out. With engine-held roles, such a request can also keep a healthy engine busy, and only an idle engine can change role. When the ejection leaves a role below its minimum and an engine of the other role can take it, the router ends the requests that have no output and wait on an engine ejected with the cause `connection`, `liveness`, `health_probe` or `inference_probe`. They follow the normal [retry rules](admission.md).
 
 ## Readmission
 

@@ -37,7 +37,6 @@ from ...runtime.residency import ResidencySubscriptions
 from ...runtime.standby import lease_refused, lease_role
 from ...runtime.standby import ready as router_ready
 from ...runtime.transfer_refresh import TransferRefresh
-from ...scheduling.availability import LOST_CAUSES
 from ...scheduling.controller import ReactiveController
 from ...scheduling.health import DriftTracker
 from ...scheduling.monitor import InstanceMonitor
@@ -182,7 +181,10 @@ class NarwhalRouter:
         self.sizer = RequestSizer(self)
         self.scheduler.recheck_cache_evidence = self.sizer.recheck_cache_evidence
         self.lifecycle = LifecycleManager(self)
-        self.scheduler.on_eject = self._ejected
+        if cfg.engine_restart_policy == "whole_wave":
+            self.scheduler.on_eject = lambda iid: self.lifecycle.require_restart_wave(
+                f"engine {iid} was excluded"
+            )
         self.first_output_waits: dict[asyncio.Timeout, str] = {}
         self.lifecycle_transport = transport
         self.residency_client = httpx.AsyncClient(timeout=cfg.health_timeout_s, transport=transport)
@@ -454,15 +456,16 @@ class NarwhalRouter:
     def _admission_mode(self) -> dict[str, Any]:
         return {"mode": self.cfg.admission, "margin": self.cfg.admission_margin}
 
-    def _ejected(self, iid: str, cause: str) -> None:
-        if cause in LOST_CAUSES:
-            now = asyncio.get_running_loop().time() if self.first_output_waits else 0.0
-            for timer in [t for t, engine in self.first_output_waits.items() if engine == iid]:
-                del self.first_output_waits[timer]
-                if not timer.expired():
-                    timer.reschedule(now)
-        if self.cfg.engine_restart_policy == "whole_wave":
-            self.lifecycle.require_restart_wave(f"engine {iid} was excluded")
+    def free_role_donors(self) -> None:
+        """End the waits on lost engines that keep an engine too busy to take a missing role."""
+        roles, lost = self.scheduler.roles, self.scheduler.availability.lost
+        if not any(roles.needs_idle_donor(role) for role in Role):
+            return
+        now = asyncio.get_running_loop().time()
+        for timer in [t for t, engine in self.first_output_waits.items() if engine in lost]:
+            del self.first_output_waits[timer]
+            if not timer.expired():
+                timer.reschedule(now)
 
     def _begin_switch(self, inst: Instance, role: Role) -> None:
         self.scheduler.availability.switching.add(inst.iid)
@@ -471,7 +474,7 @@ class NarwhalRouter:
         task.add_done_callback(self.role_switches.discard)
 
     async def _apply_switch(self, iid: str, role: Role) -> None:
-        error = await self.switch_role(iid, role)
+        error = await self._engine_side(iid, role, refresh=False, wait_releases=True)
         if error is not None:
             log.warning("role switch of %s to %s failed: %s", iid, role.value, error)
             if not self.lease_lost:
@@ -507,6 +510,7 @@ class NarwhalRouter:
         role: Role,
         *,
         refresh: bool,
+        wait_releases: bool = False,
         url: str | None = None,
         attestation_url: str | None = None,
     ) -> str | None:
@@ -528,8 +532,11 @@ class NarwhalRouter:
                 transport=write_transport(self, url, attestation_url) or self.lifecycle_transport,
                 event_hooks={"request": [self.engines.request_hook(url)]},
             ) as client:
-                change = switcher.refresh if refresh else switcher.switch
-                await change(client, url, role, self.launches.get(iid))
+                launch = self.launches.get(iid)
+                if refresh:
+                    await switcher.refresh(client, url, role, launch)
+                else:
+                    await switcher.switch(client, url, role, launch, wait_releases=wait_releases)
         except StaleLeaseEpoch as exc:
             lease_refused(self, exc)
             return str(exc)

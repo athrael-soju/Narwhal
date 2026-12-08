@@ -78,7 +78,7 @@ class EngineAvailability:
         *,
         eject_after: int,
         on_change: Callable[[], None],
-        on_eject: Callable[[str, str], None],
+        on_eject: Callable[[str], None],
         pinned: frozenset[str] = frozenset(),
         on_event: Callable[[dict], None] | None = None,
     ) -> None:
@@ -89,6 +89,7 @@ class EngineAvailability:
         self.refresh_floor_state = on_change
         self.on_eject = on_eject
         self.ejected: dict[str, float] = {}
+        self._lost: set[str] = set()
         self.draining: set[str] = set()
         self.switching: set[str] = set()
         self.unattested: set[str] = set()
@@ -223,7 +224,10 @@ class EngineAvailability:
         exclude: set[str] | frozenset[str] = frozenset(),
         switching: bool = False,
     ) -> list[Instance]:
-        """Engines eligible for placement, optionally in one role or with those switching role."""
+        """Engines eligible for placement, optionally in one role.
+
+        With `switching`, idle engines in a role change or a transfer refresh are included.
+        """
         now = self._clock()
         self._sweep_quarantine(now)
         return [
@@ -233,10 +237,18 @@ class EngineAvailability:
             and inst.iid not in exclude
             and inst.iid not in self.ejected
             and inst.iid not in self.draining
-            and (switching or inst.iid not in self.switching)
+            and (
+                inst.iid not in self.switching
+                or (switching and not inst.prefill and not inst.decode)
+            )
             and inst.iid not in self.unattested
             and inst.iid not in self.quarantined
         ]
+
+    @property
+    def lost(self) -> set[str]:
+        """Ejected engines that did not answer or did not complete requests."""
+        return self._lost & self.ejected.keys()
 
     def eject(self, iid: str, cause: str) -> bool:
         """Remove an engine from placement until it is readmitted."""
@@ -245,9 +257,13 @@ class EngineAvailability:
         self.ejected[iid] = self._clock()
         self.unattested.discard(iid)
         self.ejections[(iid, cause)] += 1
+        if cause in LOST_CAUSES:
+            self._lost.add(iid)
+        else:
+            self._lost.discard(iid)
         self._event("engine_ejected", iid=iid, cause=cause)
         if self.on_eject is not None:
-            self.on_eject(iid, cause)
+            self.on_eject(iid)
         self._end_hold(iid, "ejected")
         self._release_uncovered_holds()
         self.refresh_floor_state()

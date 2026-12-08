@@ -152,8 +152,9 @@ async def _place(
 
     def lost_decode() -> None:
         # The request keeps its prefill engine busy, and only an idle engine can switch to decode.
-        if router.scheduler.switch_requires_idle and not router.scheduler.live_instances(
-            Role.DECODE, switching=True
+        scheduler = router.scheduler
+        if not scheduler.live_instances(Role.DECODE) and scheduler.roles.needs_idle_donor(
+            Role.DECODE
         ):
             raise NoEngine("no schedulable engines for the decode role")
 

@@ -27,7 +27,7 @@ class HeldRoles(EngineHeldRoles):
         self.broken = broken
         self.switches: list[tuple[str, Role]] = []
 
-    async def change_role(self, client, base, role, launch) -> bool:
+    async def change_role(self, client, base, role, launch, *, wait_releases=False) -> bool:
         """Set the role of an engine and record the switch."""
         if base in self.broken:
             raise httpx.ConnectError(f"{base} down")

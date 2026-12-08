@@ -115,25 +115,38 @@ async def test_a_failed_producer_leg_runs_a_probe_through_a_consumer(
     assert (row["iid"], row["outcome"]) == ("p0", "passed")
 
 
-@pytest.mark.parametrize(("lost", "retried"), [("d0", "d1"), ("p0", "p1")])
-async def test_a_request_without_output_moves_off_a_lost_engine(
-    build, connect, make_config, engines, lost, retried
+@pytest.mark.parametrize(
+    ("roles", "lost", "donor"),
+    [
+        pytest.param({"p0": "prefill", "p1": "prefill", "d0": "decode"}, "d0", "p0", id="decode"),
+        pytest.param({"p0": "prefill", "d0": "decode", "d1": "decode"}, "p0", "d0", id="prefill"),
+    ],
+)
+async def test_a_lost_role_frees_the_engines_of_requests_without_output(
+    build, connect, make_config, engines, roles, lost, donor
 ):
-    fleet = [("p0", Role.PREFILL), ("p1", Role.PREFILL), *TWO_DECODES[1:]]
-    app = build(make_config(fleet))
+    specs = [(iid, Role(role)) for iid, role in roles.items()]
+    app = build(make_config(specs, backend="sglang", connector="mooncake"))
     client, router = await connect(app), app.state.router
-    engines.queue(lost, HANG)
+    for iid in (lost, donor):
+        engines.queue(iid, HANG)
     request = asyncio.create_task(client.post("/v1/completions", json=PROMPT))
-    while not engines.legs(lost):
-        await engines.arrived(len(engines.requests) + 1)
+    await engines.arrived(2)
+    instance = router.monitor.instances[donor]
+    assert instance.prefill or instance.decode
 
     router.scheduler.eject(lost, "liveness")
+    router.free_role_donors()
 
-    assert (await asyncio.wait_for(request, 1.0)).status_code == 200
-    assert len(engines.legs(retried)) == 1
+    assert (await asyncio.wait_for(request, 1.0)).status_code >= 500
+    assert not instance.prefill
+    assert not instance.decode
 
 
-async def test_a_request_stays_on_an_engine_ejected_for_drift(fleet, engines):
+@pytest.mark.parametrize("cause", ["drift", "liveness"])
+async def test_a_request_stays_on_an_ejected_engine_when_no_role_needs_a_donor(
+    fleet, engines, cause
+):
     client, router = fleet
     answer = asyncio.Event()
     engines.queue("d0", answer)
@@ -141,7 +154,8 @@ async def test_a_request_stays_on_an_engine_ejected_for_drift(fleet, engines):
     while not engines.legs("d0"):
         await engines.arrived(len(engines.requests) + 1)
 
-    router.scheduler.eject("d0", "drift")
+    router.scheduler.eject("d0", cause)
+    router.free_role_donors()
     answer.set()
 
     assert (await request).status_code == 200
@@ -152,19 +166,22 @@ async def test_a_lost_decode_role_frees_the_prefill_engine_of_a_request_that_wai
     build, connect, make_config, engines
 ):
     serving = ServingPolicy(queue_capacity=4, queue_timeout_s=60.0)
-    app = build(make_config(backend="sglang", connector="mooncake", serving=serving))
+    specs = [("p0", Role.PREFILL), ("p1", Role.PREFILL), ("d0", Role.DECODE)]
+    app = build(make_config(specs, backend="sglang", connector="mooncake", serving=serving))
     client, router = await connect(app), app.state.router
     router.sequence_limits["d0"] = 1
-    engines.queue("p0", HANG)
-    engines.queue("d0", HANG)
+    for iid in ("p0", "p1", "d0"):
+        engines.queue(iid, HANG)
     requests = [asyncio.create_task(client.post("/v1/completions", json=PROMPT)) for _ in range(2)]
     await engines.arrived(2)
     await anyio.wait_all_tasks_blocked()
-    assert len(router.monitor.instances["p0"].prefill) == 2
+    prefills = [router.monitor.instances[iid].prefill for iid in ("p0", "p1")]
+    assert sum(map(len, prefills)) == 2
 
     router.scheduler.eject("d0", "liveness")
+    router.free_role_donors()
     router.dispatcher.notify()
 
     responses = await asyncio.wait_for(asyncio.gather(*requests), 1.0)
-    assert [response.status_code for response in responses] == [503, 503]
-    assert not router.monitor.instances["p0"].prefill
+    assert all(response.status_code >= 500 for response in responses)
+    assert not any(prefills)

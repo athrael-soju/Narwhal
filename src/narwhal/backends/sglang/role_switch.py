@@ -60,6 +60,8 @@ class SglangRoleSwitch(EngineHeldRoles):
         base: str,
         role: Role,
         launch: Mapping[str, Any] | None,
+        *,
+        wait_releases: bool = False,
     ) -> bool:
         """Ask an engine to change role once it is idle, and return whether the role changed."""
         state = await server_info(client, base)
@@ -75,11 +77,14 @@ class SglangRoleSwitch(EngineHeldRoles):
             write=limits.write,
             pool=limits.pool,
         )
-        started = time.monotonic()
+        started = busy_since = time.monotonic()
         while True:
             response = await client.post(f"{base}{SWITCH_PATH}", json=body, timeout=timeout)
-            wait_s = RELEASE_WAIT_S if PENDING_RELEASES in response.text else IDLE_WAIT_S
-            if "not idle" not in response.text or time.monotonic() - started >= wait_s:
+            now = time.monotonic()
+            if wait_releases and PENDING_RELEASES in response.text:
+                busy_since = now
+            waited = now - started >= RELEASE_WAIT_S or now - busy_since >= IDLE_WAIT_S
+            if "not idle" not in response.text or waited:
                 break
             await asyncio.sleep(IDLE_POLL_S)
         response.raise_for_status()

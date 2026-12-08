@@ -765,7 +765,20 @@ class EngineClient:
                     max(0.0, deadline - asyncio.get_running_loop().time()) if deadline else None
                 )
                 with self._watched(url):
-                    r = await asyncio.wait_for(opening, timeout=remaining)
+                    opened = asyncio.ensure_future(asyncio.wait_for(opening, timeout=remaining))
+                    try:
+                        if waiting and prefill is not None:
+                            await asyncio.wait(
+                                {opened, prefill}, return_when=asyncio.FIRST_COMPLETED
+                            )
+                            if not opened.done():
+                                prefill_finished(prefill)
+                        r = await opened
+                    finally:
+                        if not opened.done():
+                            opened.cancel()
+                            with suppress(asyncio.CancelledError, TimeoutError, httpx.HTTPError):
+                                await opened
             except TimeoutError as exc:
                 raise EngineError("decode", url, 504, _first_token_detail(budget_s, 0)) from exc
             if r.status_code != 200:

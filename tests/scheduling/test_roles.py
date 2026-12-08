@@ -318,3 +318,30 @@ def test_an_ejected_engine_that_switches_role_leaves_decode_below_its_minimum(fl
     scheduler.eject("d2", "liveness")
 
     assert scheduler.roles.restore_decode_floor().iid == "p0"
+
+
+def test_a_busy_decode_engine_held_for_a_refresh_leaves_decode_below_its_minimum(
+    fleet, request_for
+):
+    scheduler = fleet("PPD")
+    scheduler.monitor.dispatched("d2", request_for("r0", phase="decode"))
+    scheduler.availability.switching.add("d2")
+
+    assert scheduler.roles.restore_decode_floor().iid == "p0"
+
+
+@pytest.mark.parametrize(
+    ("roles", "ejected", "requires_idle", "needed"),
+    [
+        pytest.param("PPD", "d2", True, True, id="spare-prefill"),
+        pytest.param("PD", "d1", True, False, id="last-prefill"),
+        pytest.param("PPDD", "d2", True, False, id="decode-left"),
+        pytest.param("PPD", "d2", False, False, id="busy-engines-switch"),
+    ],
+)
+def test_a_lost_decode_role_needs_an_idle_donor(fleet, roles, ejected, requires_idle, needed):
+    scheduler = fleet(roles)
+    scheduler.switch_requires_idle = requires_idle
+    scheduler.eject(ejected, "liveness")
+
+    assert scheduler.roles.needs_idle_donor(Role.DECODE) is needed

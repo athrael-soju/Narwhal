@@ -60,7 +60,7 @@ class GlobalScheduler:
         self.output_estimator: Callable[[], Callable[[Request], int]] = lambda: lambda r: 0
         self.on_floor_event = on_floor_event
         self.on_control_event = on_control_event
-        self.on_eject: Callable[[str, str], None] | None = None
+        self.on_eject: Callable[[str], None] | None = None
         self.switch_requires_idle = False
         self.on_flip: Callable[[Instance, Role], None] | None = None
         self.switch_holds: dict[str, float] = {}
@@ -98,9 +98,9 @@ class GlobalScheduler:
             self.health.evicted(iid)
         self.availability.forget(iid)
 
-    def _notify_eject(self, iid: str, cause: str) -> None:
+    def _notify_eject(self, iid: str) -> None:
         if self.on_eject is not None:
-            self.on_eject(iid, cause)
+            self.on_eject(iid)
 
     @property
     def pinned(self) -> frozenset[str]:
@@ -196,7 +196,7 @@ class GlobalScheduler:
         exclude: set[str] | frozenset[str] = frozenset(),
         switching: bool = False,
     ) -> list[Instance]:
-        """Engines eligible for placement, optionally in one role or with those switching role."""
+        """Engines eligible for placement, optionally in one role and with those changing role."""
         return self.availability.live_instances(role, exclude=exclude, switching=switching)
 
     def role_pool(self, role: Role, instances: list[Instance]) -> list[Instance]:

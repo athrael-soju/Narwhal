@@ -87,7 +87,7 @@ A whole-wave drain blocks the fleet. From the moment the wave starts until every
 
 With an engine contract, the router runs the same checks, without the restart requirement, before an ejected engine returns. Once the engine's `/health` and its sidecar respond to the recovery probe, the router validates it. An engine that fails stays `blocked`, and the router validates it again after 5, 10, 20, 40 and then every 60 seconds. When the only failures are fabric handoffs, the lifecycle document sets `relaunch: true` for the engine.
 
-When no engine is eligible for placement, the router validates only once every engine responds, and readmits them as one wave. If a check fails, the wave ends and the router tries again after the same waits.
+When no engine is eligible for placement, the router validates only once every engine responds, and readmits them as one wave. If a check fails, the router tries again after the same waits.
 
 During operation, the router also attests each engine in service on every liveness sweep. It ejects an engine whose process start time changed, whose attestation fails, whose attested launch differs from its profiles, or whose role cannot be restored after a process change, and records a `process_excluded` event. `recovery.readmit_every` sets the interval of the recovery probe and `recovery.liveness_every` the interval of the sweep. With `liveness_every` at 0 and an engine contract, the router attests every 10 monitoring passes. See [Engine recovery](../reference/configuration/recovery.md).
 

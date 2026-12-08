@@ -360,6 +360,7 @@ def run_controller(
     scheduled: bool = True,
 ) -> Instance | None:
     """Run one role control step and return the engine that changed role."""
+    router.free_role_donors()
     below_floor = router.scheduler.roles.below_decode_floor()
     out: Instance | None = None
     if below_floor:

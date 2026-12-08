@@ -144,7 +144,6 @@ class LifecycleManager:
             record is not None
             and record.state == "blocked"
             and not record.restart_required
-            and not record.wave_id
             and iid in self.router.scheduler.ejected
         )
 
@@ -216,8 +215,7 @@ class LifecycleManager:
         held = {
             name
             for name, rec in self.records.items()
-            if rec.state != "active"
-            and not (rec.state == "blocked" and not rec.restart_required and not rec.wave_id)
+            if rec.state != "active" and not (rec.state == "blocked" and not rec.restart_required)
         }
         configured = set(self.router.membership.ids)
         if wave and set(engines) != configured:
@@ -322,19 +320,12 @@ class LifecycleManager:
                 error=record.error,
                 wave_id=record.wave_id,
             )
-        self._end_recovery_wave()
+        self._resume_monitoring()
 
-    def _end_recovery_wave(self) -> None:
-        """Close a failed whole-fleet recovery, so that monitoring continues and retries it."""
-        wave = [
-            rec for rec in self.records.values() if self.wave_id and rec.wave_id == self.wave_id
-        ]
-        if not wave or any(rec.restart_required for rec in wave):
-            return
-        for record in wave:
-            record.wave_id = ""
-        self.wave_id = ""
-        self.router.lifecycle_blocked = ""
+    def _resume_monitoring(self) -> None:
+        """Let monitoring retry a failed whole-fleet recovery."""
+        if self.wave_id and all(self.recovery_held(iid) for iid in self.router.membership.ids):
+            self.router.lifecycle_blocked = ""
 
     def readmitted(self, engines: list[str], outcome: ValidationOutcome) -> None:
         """Return validated engines to service and close the wave once all are active."""
@@ -577,7 +568,7 @@ class LifecycleManager:
                 self.router.scheduler.drain(iid)
         self.wave_id = restored_wave_id
         self.router.lifecycle_blocked = f"whole-wave drain {self.wave_id}" if self.wave_id else ""
-        self._end_recovery_wave()
+        self._resume_monitoring()
         events = payload.get("events")
         self.events = (
             [dict(event) for event in events[-200:] if isinstance(event, dict)]

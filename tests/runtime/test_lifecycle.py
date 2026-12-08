@@ -380,5 +380,5 @@ def test_a_router_replaced_during_a_whole_fleet_recovery_can_retry_it(router, re
 
     replacement.lifecycle.restore(router.lifecycle.handoff())
 
-    assert (replacement.lifecycle.wave_id, replacement.lifecycle_blocked) == ("", "")
+    assert replacement.lifecycle_blocked == ""
     assert all(replacement.lifecycle.recovery_held(iid) for iid in engines)

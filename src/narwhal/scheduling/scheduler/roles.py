@@ -350,6 +350,20 @@ class RoleChanges:
         decode = self.scheduler.live_instances(Role.DECODE, switching=True)
         return len(decode) < self.scheduler.min_decode
 
+    def needs_idle_donor(self, role: Role) -> bool:
+        """Whether a role below its minimum waits for an engine of the other role to be idle."""
+        scheduler = self.scheduler
+        if not scheduler.switch_requires_idle or scheduler.advisory:
+            return False
+        floors = {Role.PREFILL: scheduler.min_prefill, Role.DECODE: scheduler.min_decode}
+        other = Role.DECODE if role is Role.PREFILL else Role.PREFILL
+        donors = scheduler.live_instances(other)
+        return (
+            len(scheduler.live_instances(role, switching=True)) < floors[role]
+            and len(donors) > floors[other]
+            and any(inst.iid not in scheduler.pinned for inst in donors)
+        )
+
     def restore_decode_floor(self) -> Instance | None:
         """Move a prefill engine to decode when decode is below its minimum."""
         if not self.below_decode_floor():

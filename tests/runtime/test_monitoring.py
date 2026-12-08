@@ -9,6 +9,7 @@ import httpx
 import pytest
 
 from narwhal.config import EngineSpec
+from narwhal.fleet.actions import wave_members
 from narwhal.runtime import monitoring, state
 from narwhal.runtime.lifecycle.manager import RECOVERY_RETRY_S
 from narwhal.runtime.lifecycle.records import ValidationOutcome
@@ -220,13 +221,33 @@ async def test_a_failed_whole_fleet_recovery_is_tried_again(attested_router, val
         router.scheduler.eject(iid, "liveness")
 
     assert await readmit(router, 0.0) == []
-    assert (router.lifecycle.wave_id, router.lifecycle_blocked) == ("", "")
+    assert router.lifecycle_blocked == ""
     assert await readmit(router, 0.0) == []
     assert len(validations) == 1
     clock.advance(RECOVERY_RETRY_S[0])
 
     assert set(await readmit(router, 0.0)) == {"p0", "d0", "d1"}
     assert len(router.scheduler.live_instances()) == 3
+
+
+@pytest.mark.anyio
+async def test_an_operator_can_readmit_the_fleet_after_a_failed_recovery(
+    attested_router, validations
+):
+    router = attested_router
+    validations += [["handoff failed"]]
+    engines = list(router.membership.ids)
+    for iid in engines:
+        router.scheduler.eject(iid, "liveness")
+    assert await readmit(router, 0.0) == []
+
+    members = wave_members(router.lifecycle.document())
+    router.lifecycle.check_readmission(members, wave=True)
+    router.lifecycle.mark_validating(members)
+    router.lifecycle.readmitted(members, ValidationOutcome(starts=dict.fromkeys(members, 2000.0)))
+
+    assert members == sorted(engines)
+    assert (router.lifecycle.wave_id, len(router.scheduler.live_instances())) == ("", 3)
 
 
 @pytest.mark.anyio

@@ -10,7 +10,7 @@ All notable changes to Narwhal are documented in this file. Releases after 0.52.
 - After every engine fails, the router retries a failed recovery until the fleet serves again.
 - The router responds to requests and health checks while decode is below its minimum.
 - SGLang engines that hold KV memory for aborted requests stay in the fleet during a role change.
-- When an engine fails, requests without output move to another engine. If no decode engine is left, an SGLang prefill engine takes the decode role.
+- When SGLang loses every engine of a role, requests that wait on the lost engines end, and an engine of the other role takes over.
 - The router moves only the engines that a role minimum requires.
 - A slowdown of the whole fleet does not eject engines.
 - An engine on probation can leave probation in the prefill role.
