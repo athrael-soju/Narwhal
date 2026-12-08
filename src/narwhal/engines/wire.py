@@ -256,12 +256,13 @@ class _Pool:
                 async with asyncio.timeout_at(deadline):
                     await waiter
             except TimeoutError as exc:
+                self._abandon(waiter)
                 raise httpx.PoolTimeout(
                     f"no connection to {self.host}:{self.port} within {pool_timeout_s:g}s"
                 ) from exc
-            finally:
-                if waiter in self.waiters:
-                    self.waiters.remove(waiter)
+            except BaseException:
+                self._abandon(waiter)
+                raise
 
     async def _vouched(
         self, connection: _Connection, vouch: Vouch | None, timeout_s: float
@@ -312,6 +313,12 @@ class _Pool:
             connection.close()
             self.open -= 1
         self._release_slot()
+
+    def _abandon(self, waiter: asyncio.Future[None]) -> None:
+        if waiter in self.waiters:
+            self.waiters.remove(waiter)
+        elif not waiter.cancelled():
+            self._release_slot()
 
     def _release_slot(self) -> None:
         while self.waiters:

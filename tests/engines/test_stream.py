@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import pytest
 
+from narwhal.backends.sglang.dialect import SglangDialect
 from narwhal.backends.trtllm.dialect import TrtllmDialect
 from narwhal.backends.vllm.dialect import VllmDialect
 from narwhal.engines.stream import (
@@ -110,6 +111,17 @@ def test_token_ids_collects_the_ids_of_every_choice_with_output(choices, ids):
 )
 def test_sse_token_bearing_detects_a_frame_with_output(data, dialect, bearing):
     assert sse_token_bearing(SseEvent("", data), dialect) is bearing
+
+
+@pytest.mark.parametrize(
+    ("reason", "bearing"),
+    [("stop", True), ("length", True), ("abort", False), ({"type": "abort"}, False), (None, False)],
+    ids=["stop", "length", "abort", "abort-object", "open"],
+)
+def test_an_sglang_chat_frame_that_ends_the_answer_counts_as_output(reason, bearing):
+    event = SseEvent("", {"choices": [{"delta": {}, "finish_reason": reason}]})
+
+    assert sse_token_bearing(event, SglangDialect(), "/v1/chat/completions") is bearing
 
 
 def test_sse_token_count_counts_the_choices_with_text():
