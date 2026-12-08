@@ -44,7 +44,7 @@ In the PR description:
 - Keep the description under 400 words, excluding fenced code blocks.
 - Link to a Narwhal issue for any `feat`, `fix`, `perf`, or breaking change.
 
-Add every user-visible change under `## [Unreleased]` in `CHANGELOG.md`. Write one line per change, and prefix breaking changes with **Breaking:**.
+Add a release note fragment under `changelog.d/` for every user-visible change; see [changelog.d/README.md](changelog.d/README.md). Use `.breaking.md` for breaking changes and include `!` in the PR title, and use `feat:` when adding `.added.md` fragments.
 
 Strip credentials, network addresses, private paths, and hardware or model names from any logs or configuration you share.
 

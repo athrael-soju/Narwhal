@@ -13,7 +13,7 @@ UNIT_JOBS ?= 4
 DOCS_PORT ?= 8000
 
 .PHONY: setup sync test unit lint format types links docs-lint publication versions boundary check docs-build observe generate
-.PHONY: chart-tools chart-check chart-e2e-tools chart-e2e envtest local-e2e fleet-qualify release-tools release-dry-run
+.PHONY: chart-tools chart-check chart-e2e-tools chart-e2e envtest local-e2e fleet-qualify release-tools release-dry-run release-notes
 .PHONY: docs-setup docs-serve
 .PHONY: help fix
 
@@ -56,6 +56,7 @@ help:
 	  '  fleet-qualify  Deploy FLEET on SSH hosts, check it with the capacity trial TRIAL and stop it' \
 	  '  release-tools    Install the pinned helm, cosign and syft into local/bin' \
 	  '  release-dry-run  Publish both images, the chart and the manifest to a throwaway local registry and verify them' \
+	  '  release-notes    Preview the next release notes compiled from changelog.d/' \
 	  '  observe      Start provisioned Prometheus and Grafana services' \
 	  '  help         Show this command list without setting up an environment' \
 	  '' \
@@ -178,3 +179,6 @@ release-tools:
 
 release-dry-run: $(BOOTSTRAP) release-tools
 	$(VENV_PYTHON) tools/maintenance/release_dry_run.py --tools $(RELEASE_TOOLS)
+
+release-notes: $(BOOTSTRAP)
+	$(VENV_PYTHON) -m towncrier build --draft --version NEXT
