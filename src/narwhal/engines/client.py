@@ -450,7 +450,7 @@ class EngineClient:
                 vouch=self._voucher(url, headers),
             )
         if r.status_code != 200:
-            raise EngineError("tokenize", url, r.status_code, r.text[:200])
+            raise EngineError("tokenize", url, r.status_code, r.text)
         try:
             return r.json()
         except ValueError:
