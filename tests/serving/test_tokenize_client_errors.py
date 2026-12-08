@@ -26,6 +26,25 @@ URL = "http://10.0.0.5:8000"
         pytest.param(502, "response has no valid token count", None, id="bad-gateway"),
         pytest.param(400, "kv_transfer_params is invalid", None, id="router-field"),
         pytest.param(400, "Request received without KV transfer params", None, id="spaced-field"),
+        pytest.param(400, '{"message": "bad \\ud800 text"}', "bad ? text", id="surrogate"),
+        pytest.param(
+            400,
+            '{"message": ' + "[" * 5000 + "]" * 5000 + "}",
+            "The engine rejected the request",
+            id="nested",
+        ),
+        pytest.param(
+            400,
+            "[" * 200_000,
+            "The engine rejected the request",
+            id="nested-too-deep-to-parse",
+        ),
+        pytest.param(
+            400,
+            '["1 error for Request\\nkv_transfer_params", ' + "[" * 5000 + "]" * 5000 + "]",
+            None,
+            id="nested-router-field",
+        ),
         pytest.param(400, "engine at 10.0.0.5. Retry", "engine at <engine>. Retry", id="address"),
     ],
 )
