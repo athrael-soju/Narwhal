@@ -126,7 +126,7 @@ In an SGLang fleet, the router ends a waiting request when all of these conditio
 
 The request then follows the [retry rules](admission.md#retries).
 
-A queued request can hold a prefill engine while it waits for a decode engine. If every decode engine is ejected or draining and no unpinned prefill engine is idle, the router returns HTTP 503 for this request.
+In an SGLang fleet, a queued request can hold a prefill engine while it waits for a decode engine. The router returns HTTP 503 for this request when every decode engine is ejected or draining, prefill has more engines than its minimum, and each unpinned prefill engine is busy.
 
 ## Readmission
 
