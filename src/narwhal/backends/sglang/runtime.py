@@ -39,6 +39,7 @@ def serve(args: list[str]) -> None:
     os.environ.clear()
     os.environ.update(registration_environment(environ))
     keep_mooncake_registrations()
+    warm_up_sampling()
     if key:
         redact_output(key)
     keys = ["--api-key", key, "--admin-api-key", key] if key else []
@@ -136,6 +137,7 @@ MOONCAKE_MODULE = "sglang.srt.disaggregation.mooncake.conn"
 METADATA_MODULE = "sglang.srt.disaggregation.utils"
 ROLE_SWITCH_MODULE = "sglang.srt.disaggregation.role_switch"
 DECODE_MODULE = "sglang.srt.disaggregation.decode"
+SERVER_MODULE = "sglang.srt.entrypoints.http_server"
 REGISTRATION_TARGETS = (
     (
         MOONCAKE_MODULE,
@@ -281,6 +283,51 @@ def keep_mooncake_registrations() -> None:
             }
         ),
     )
+
+
+def warm_up_sampling() -> None:
+    """Patch SGLang on import to compile its softmax kernels before the server reports healthy."""
+
+    def patch_server(module: Any) -> None:
+        send = getattr(module, "_send_disaggregation_warmup_requests", None)
+        if send is None:
+            print(
+                "narwhal: the first request above temperature 0 may stall: "
+                "this SGLang has no _send_disaggregation_warmup_requests",
+                file=sys.stderr,
+                flush=True,
+            )
+            return
+
+        async def send_sampled(
+            url: str, headers: dict[str, str], ssl_verify: bool | str, timeout: int
+        ) -> list[int]:
+            statuses = await send(url=url, headers=headers, ssl_verify=ssl_verify, timeout=timeout)
+            sampled = [
+                module.requests.post(
+                    f"{url}/generate",
+                    json={
+                        "sampling_params": {
+                            "temperature": 1.0,
+                            "max_new_tokens": 8,
+                            "ignore_eos": True,
+                        },
+                        "bootstrap_host": module.FAKE_BOOTSTRAP_HOST,
+                        "bootstrap_room": rank,
+                        "input_ids": [10, 11, 12, 13],
+                        "routed_dp_rank": rank,
+                    },
+                    headers=headers,
+                    verify=ssl_verify,
+                    timeout=timeout,
+                ).status_code
+                for rank in range(len(statuses))
+            ]
+            return [*statuses, *sampled]
+
+        module._send_disaggregation_warmup_requests = send_sampled
+
+    sys.meta_path.insert(0, PatchFinder({SERVER_MODULE: patch_server}))
 
 
 class PatchFinder(importlib.abc.MetaPathFinder):
