@@ -21,6 +21,7 @@ ACCEPT_LIVE_TESTS = (
     f"https://github.com/{REPOSITORY}/blob/main/DEVELOPMENT.md#accept-live-test-results"
 )
 EXEMPT = "guide-exempt"
+MAINTAINERS = {"OWNER", "MEMBER", "COLLABORATOR"}
 MAX_WORDS = 400
 # Title types for changes that affect Narwhal users.
 USER_FACING = {"feat", "fix", "perf"}
@@ -60,7 +61,9 @@ def description(text: str) -> check_docs.Page:
     return check_docs.Page(check_docs.ROOT / "description", "", text, 0)
 
 
-def problems(title: str, body: str, files: Iterable[str]) -> Iterator[str]:
+def problems(
+    title: str, body: str, files: Iterable[str], *, require_confirmation: bool = True
+) -> Iterator[str]:
     """Messages for the contributing guide rules that a pull request breaks."""
     match = TITLE.match(title)
     kind = match[1] if match else ""
@@ -73,7 +76,7 @@ def problems(title: str, body: str, files: Iterable[str]) -> Iterator[str]:
     for name in ("Change", "Checks", *(["Review context"] if kind == "fix" else [])):
         if not found.get(name.lower()):
             yield f'Fill in the "## {name}" section of the pull request template.'
-    if confirmation is None or confirmation[1] == " ":
+    if require_confirmation and (confirmation is None or confirmation[1] == " "):
         yield "Read both guides, then tick the box to confirm that you followed them."
     lines = [line for _, line in check_docs.prose_lines(text)]
     prose = check_docs.CODE_SPAN.sub(" ", "\n".join(lines))
@@ -165,7 +168,15 @@ def main() -> int:
         return 0
     body = pull["body"] or ""
     files = live_tests.changed_files(number)
-    found = list(problems(pull["title"], body, [file["filename"] for file in files]))
+    require_confirmation = pull.get("author_association") not in MAINTAINERS
+    found = list(
+        problems(
+            pull["title"],
+            body,
+            [file["filename"] for file in files],
+            require_confirmation=require_confirmation,
+        )
+    )
     labels = {label["name"] for label in pull["labels"]}
     if live_tests.WAIVED not in labels:
         tests = live_tests.needed(live_tests.paths(files)) | labels & live_tests.TESTS
