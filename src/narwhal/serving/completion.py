@@ -37,6 +37,14 @@ def cacheable_render(body: dict[str, Any]) -> bool:
     )
 
 
+def one_prompt(prompt: list[Any]) -> bool:
+    """Whether a prompt array is empty or contains one prompt."""
+    if len(prompt) == 1 and isinstance(prompt[0], str):
+        return True
+    token_ids = prompt[0] if len(prompt) == 1 and isinstance(prompt[0], list) else prompt
+    return set(map(type, token_ids)) <= {int}
+
+
 def completion_body_error(
     body: Any, reserved: tuple[str, ...] = ()
 ) -> tuple[str, str | None] | None:
@@ -58,6 +66,8 @@ def completion_body_error(
     prompt = body.get("prompt")
     if prompt is not None and not isinstance(prompt, str | list):
         return "prompt must be a string or an array", "prompt"
+    if isinstance(prompt, list) and not one_prompt(prompt):
+        return "prompt must contain one string or one array of token IDs", "prompt"
     messages = body.get("messages")
     if messages is not None:
         if not isinstance(messages, list):

@@ -8,6 +8,7 @@ All notable changes to Narwhal are documented in this file. Releases after 0.52.
 
 - If an engine rejects an invalid request, the client receives the engine's 400, 413 or 422 error.
 - If a request body contains `NaN`, `Infinity`, an unpaired surrogate, a number with too many digits or values nested more than 500 levels deep, the client receives a 400 error.
+- If `prompt` contains more than one prompt, the client receives a 400 error. An array with one prompt returns 200.
 - On SGLang, `max_tokens` applies when `max_completion_tokens` is null or 0.
 - On SGLang, a chat completion without text returns 200.
 - If a client cancels a request while SGLang prefill is open, the journal records the request as cancelled.
