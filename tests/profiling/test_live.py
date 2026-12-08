@@ -328,7 +328,10 @@ def test_an_http_error_of_a_lane_crosses_a_process_boundary(monkeypatch):
 
     monkeypatch.setattr(fleet_probe, "run", run)
 
-    with pytest.raises(Exception, match="503 Service Unavailable") as failure:
+    with pytest.raises(httpx.HTTPError) as failure:
         fleet_probe._lane_worker(None, {"e0"}, None, None, None, None, [])
+    found = pickle.loads(pickle.dumps(failure.value))
 
-    assert "/version" in str(pickle.loads(pickle.dumps(failure.value)))
+    assert isinstance(found, httpx.HTTPError)
+    assert "503 Service Unavailable" in str(found)
+    assert "http://e0:8000/version" in str(found)

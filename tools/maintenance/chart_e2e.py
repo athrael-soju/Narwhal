@@ -8,7 +8,6 @@ import contextlib
 import copy
 import datetime
 import hashlib
-import http.client
 import itertools
 import json
 import os
@@ -231,8 +230,6 @@ def fetch_model(model: dict) -> Path:
         if sha256(pending) != model["sha256"]:
             raise Failure(f"{url} differs from the template's SHA-256")
         pending.replace(path)
-    except (OSError, http.client.HTTPException) as error:
-        raise Failure(f"cannot download {url}: {error}") from error
     finally:
         pending.unlink(missing_ok=True)
     return path

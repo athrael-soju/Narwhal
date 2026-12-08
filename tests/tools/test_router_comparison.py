@@ -9,7 +9,7 @@ from typing import ClassVar
 
 import pytest
 
-from tools.measurement.router_benchmark import cli, comparison
+from tools.measurement.router_benchmark import cli, comparison, report
 
 
 @pytest.fixture
@@ -66,6 +66,36 @@ def test_a_comparison_with_a_minimum_ratio_exits_3_when_the_branch_fails_work(
 ):
     assert compared(100.0, 0.97, (mark,)) == 3
     assert f"2-branch reports {mark} at 1 requests/s" in capsys.readouterr().err
+
+
+FLEET_FAILURES = ["drain_timeout at 9 requests/s", "ejected at 9 requests/s"]
+
+
+@pytest.mark.parametrize(
+    ("marks", "outcome", "status", "failed"),
+    [
+        (["incomplete", "refused"], "http_error", 504, []),
+        (["incomplete"], "http_error", 503, ["incomplete at 9 requests/s"]),
+        (["incomplete"], "truncated", 429, ["incomplete at 9 requests/s"]),
+        (
+            ["drain_timeout", "ejected"],
+            "http_error",
+            429,
+            ["drain_timeout at 9 requests/s", "ejected at 9 requests/s"],
+        ),
+    ],
+    ids=["overload", "unavailable", "cut-stream", "fleet"],
+)
+def test_saturation_explains_only_rejected_and_expired_requests(marks, outcome, status, failed):
+    row = {
+        "offered_rps": 9.0,
+        "saturation_rejections": 4,
+        "outcomes": {"completed": 1, outcome: 4},
+        "rejections_by_reason": [{"status": status, "reason": "x", "count": 4}],
+        "marks": marks,
+    }
+
+    assert report.failed_marks([row]) == failed
 
 
 @pytest.mark.parametrize("value", ["nan", "0", "-1", "inf"])

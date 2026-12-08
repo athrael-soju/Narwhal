@@ -1077,6 +1077,13 @@ def check_rbac(run: Run, namespace: str, release: str) -> list[str]:
     )
 
 
+def mounts_claim(case: Case) -> bool:
+    """Whether an object of a case mounts the model volume claim."""
+    return f'"claimName": "{CLAIM["persistentVolumeClaim"]["claimName"]}"' in json.dumps(
+        case.document
+    )
+
+
 def check_admission(
     run: Run,
     namespace: str,
@@ -1094,8 +1101,10 @@ def check_admission(
     }
     if not allows(policy, CLAIM):
         print("Skipped these admission cases, because the policy refuses their model volume:")
-        print("\n".join(f"- {name}" for name in (*accepted, *cases)))
-        return []
+        for group in (accepted, cases):
+            for name in [name for name, case in group.items() if mounts_claim(case)]:
+                print(f"- {name}")
+                del group[name]
     for name, case in accepted.items():
         ok, error = _create(run, namespace, case)
         if not ok:

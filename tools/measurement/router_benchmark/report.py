@@ -205,16 +205,25 @@ def stop_reason(row: dict, client_failed: bool) -> str | None:
 
 
 FAILED_MARKS = frozenset({"incomplete", "refused", "ejected", "drain_timeout"})
+OVERLOAD_STATUSES = frozenset({429, 504})
+
+
+def overloaded(row: dict) -> bool:
+    """Whether saturation explains every request of a rate that did not complete."""
+    return (
+        row["saturation_rejections"] > 0
+        and set(row["outcomes"]) <= {"completed", "http_error"}
+        and all(entry["status"] in OVERLOAD_STATUSES for entry in row["rejections_by_reason"])
+    )
 
 
 def failed_marks(rows: list[dict]) -> list[str]:
-    """Marks of failed work at the rates without saturation rejections, with their rates."""
+    """Failures of a run, each with its offered rate."""
     return [
         f"{mark} at {row['offered_rps']:g} requests/s"
         for row in rows
-        if row["saturation_rejections"] == 0
         for mark in row["marks"]
-        if mark in FAILED_MARKS
+        if mark in FAILED_MARKS and not (mark in ("incomplete", "refused") and overloaded(row))
     ]
 
 

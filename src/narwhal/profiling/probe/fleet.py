@@ -215,9 +215,9 @@ def _lane_worker(
     )
     try:
         return asyncio.run(lane)
-    except httpx.HTTPError as error:
+    except httpx.HTTPStatusError as error:
         # The parent process cannot unpickle an httpx.HTTPStatusError.
-        raise RuntimeError(f"{type(error).__name__}: {error}") from None
+        raise httpx.HTTPError(str(error)) from None
 
 
 def _stand_in(phases: Any) -> None:

@@ -358,9 +358,12 @@ def window_of(row: dict, records: list[dict], span: float) -> int | None:
 
 
 def idle_takeovers(rows: list[dict], records: list[dict], span: float) -> list[int]:
-    """Indexes of the takeovers whose window holds no request."""
-    tested = {window_of(row, records, span) for row in rows}
-    return [index for index in range(len(records)) if index not in tested]
+    """Indexes of the takeovers without a request in the interval after the signal."""
+    return [
+        index
+        for index, record in enumerate(records)
+        if not any(0 <= row["started_at"] - record["signaled_at"] <= span for row in rows)
+    ]
 
 
 async def run(args: argparse.Namespace) -> int:
