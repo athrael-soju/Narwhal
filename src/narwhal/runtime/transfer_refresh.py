@@ -78,6 +78,9 @@ def refresh_consumers(router: NarwhalRouter) -> None:
         return
     decodes = router.scheduler.role_pool(Role.DECODE, router.scheduler.live_instances())
     owed = {p for producers in stale.values() for p in producers}
+    serving = {inst.iid for inst in router.scheduler.live_instances(Role.PREFILL)}
+    if serving and len(decodes) < 2:
+        owed &= serving
     starved = any(not router.scheduler.has_fresh_consumer(p, decodes) for p in owed)
     if starved:
         held = min(stale, key=lambda iid: (len(instances[iid].decode), iid))

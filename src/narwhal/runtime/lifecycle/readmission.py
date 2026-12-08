@@ -413,7 +413,7 @@ class _Readmission:
         router = self.router
         waiting = router.transfer_refresh.waiting
         waiting.discard(source)
-        record = router.lifecycle.records.get(source)
+        record = router.lifecycle.records.get(source) if source in self.engines else None
         restarted = record is not None and record.restart_required
         if not router.stale_handoff(source, target) or restarted:
             return None

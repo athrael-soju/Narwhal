@@ -13,7 +13,7 @@ All notable changes to Narwhal are documented in this file. Releases after 0.52.
 - If every prefill engine or every decode engine of an SGLang fleet fails, a spare engine of the other role takes over.
 - An engine that is changing roles counts toward the minimum of its new role.
 - If a suspect engine is changing roles, the router probes it after the change.
-- An ejected SGLang engine returns to service after a role change, even if its peers have old KV transfer connections to it.
+- An ejected SGLang engine can return to service after a role change when its peers have old KV transfer connections to it.
 - If a fleet of three or more engines slows down as a whole, its engines stay in service.
 - If an engine on probation moves to prefill, it leaves probation when its last decode stream ends.
 - TTFT estimates leave out decode engines that completed no handoff.

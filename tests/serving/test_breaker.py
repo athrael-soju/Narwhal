@@ -10,6 +10,7 @@ import pytest
 
 from narwhal.config import EngineSpec
 from narwhal.runtime.lifecycle.readmission import _Readmission, validate_readmission
+from narwhal.runtime.lifecycle.records import DrainRecord
 from narwhal.runtime.monitoring import run_controller
 from narwhal.runtime.transfer_refresh import refresh_consumers
 from narwhal.serving.policy import ServingPolicy
@@ -320,6 +321,7 @@ async def test_recovery_continues_after_a_peer_refreshes_its_old_path(
 ):
     _, router = await sglang(SPARE_PREFILL)
     await probe_then_restart_role(router, engines, ["d0"])
+    router.scheduler.eject("p0", "liveness")
     resident = router.monitor.instances["d0"].decode
     if busy:
         resident["r1"] = Request("r1", 8)
@@ -340,9 +342,28 @@ async def test_recovery_continues_after_a_peer_refreshes_its_old_path(
     assert (await recover(router)).passed
 
 
-async def test_recovery_refreshes_the_old_path_of_the_ejected_engine(sglang, engines, recover):
+async def test_the_only_decode_engine_keeps_serving_while_an_ejected_engine_waits(
+    sglang, engines, recover
+):
     _, router = await sglang(SPARE_PREFILL)
     await probe_then_restart_role(router, engines, ["d0"])
+    router.monitor.instances["d0"].decode["r1"] = Request("r1", 8)
+
+    assert not (await recover(router)).passed
+    refresh_consumers(router)
+
+    assert router.transfer_refresh.held is None
+
+
+@pytest.mark.parametrize("restarted", [False, True], ids=["running", "restarted-earlier"])
+async def test_recovery_refreshes_the_old_path_of_the_ejected_engine(
+    sglang, engines, recover, restarted
+):
+    _, router = await sglang(SPARE_PREFILL)
+    await probe_then_restart_role(router, engines, ["d0"])
+    router.lifecycle.records["p1"] = DrainRecord(
+        "p1", "active", 0.0, 0.0, restart_required=restarted
+    )
     router.scheduler.eject("p0", "liveness")
     router.scheduler.eject("d0", "liveness")
     engines.queue("d0/pd_role_switch", *[(200, {"success": True})] * 2)
