@@ -121,6 +121,7 @@ The released chart needs none of these. Keep any values file you write in the ig
 | `state.claimName`, `state.storageClassName`, `state.size` | The state claim, default `narwhal-state`, its storage class, which must offer ReadWriteMany, and its size, default `200Gi`. Without a class, the cluster's default StorageClass provisions the claim |
 | `haproxy.clusterDomain` | The cluster's DNS domain in the addresses Prometheus scrapes, default `cluster.local` |
 | `haproxy.disruptionBudget.enabled` | The PodDisruptionBudget `<release>-haproxy`, which lets a drain or other eviction take one HAProxy pod at a time, default `true` |
+| `routers.disruptionBudget.enabled` | The PodDisruptionBudget `<release>-routers`, which lets a drain or other eviction take one router pod at a time, default `true` |
 | `modelVolumeSources`, `modelHostPathPrefixes`, `modelNfsServers`, `modelNfsPathPrefixes`, `modelCsiDrivers` | The model volume allow-lists, under [Who may write the fleet](#who-may-write-the-fleet) |
 | `sidecarUser` | The non-root user each engine pod's attestation sidecar runs as, 10002 by default. It must differ from `controller.runAsUser` and from 10001, the Narwhal image's own user. The sidecar's primary group is `controller.runAsGroup`. The controller, the routers and every gate Job in the Narwhal image run with that group, and the sidecar shares its published attestation with it. The controller passes both to the engine pods |
 | `runtimeClassNames` | The RuntimeClasses a pod in the namespace may name, such as `["nvidia"]`. Empty by default, which allows only the default runtime |
@@ -261,5 +262,7 @@ It also checks that the API server stores the Prometheus Operator objects.
 The test requires Docker and about 3 GB of free memory. It runs two llama.cpp direct engines and uses the controller's builders for the router pair and HAProxy. The routers must run on separate workers and mount no ReadWriteMany claim. A `POST /narwhal/engines` request without the control token must return HTTP 401.
 
 **Router failover.** While requests pass through `haproxy`, the test deletes the router pod that holds the Lease. The other router must acquire the Lease. Every request must succeed within HAProxy's 10-second wait limit.
+
+**Router drain.** The test drains both workers at the same time. One router must stay ready, and the eviction of the other router must be refused. After the test uncordons the workers, both routers must be ready and a completion must succeed.
 
 **Worker failure.** The test pauses the worker without the controller. When the node becomes `NotReady`, the Service must drop that worker's HAProxy pod. Once kube-proxy on the surviving worker drops the pod, every request must succeed. A replacement HAProxy pod must start on the surviving worker, and `EngineNodesReady` must name the paused node.

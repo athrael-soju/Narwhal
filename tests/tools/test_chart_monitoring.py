@@ -1,4 +1,4 @@
-"""Tests for the control token in the scrape configuration that the Helm chart renders."""
+"""Tests for the scrape configuration and the disruption budgets that the Helm chart renders."""
 
 from __future__ import annotations
 
@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 import yaml
 
+from narwhal.deployment.kubernetes.objects import ROUTER, labels
 from tools.maintenance import chart_check
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -84,3 +85,19 @@ def test_the_cluster_monitors_send_the_token_only_to_the_routers(tmp_path):
     assert discovery["authorization"] == bearer
     assert "authorization" not in sidecars
     assert "authorization" not in objects["ScrapeConfig", "narwhal-engines"]["spec"]
+
+
+@pytest.mark.slow
+def test_the_router_budget_selects_the_router_pods_only(tmp_path):
+    rendered = render(chart_check.values(), tmp_path)
+
+    budget = rendered["PodDisruptionBudget", "narwhal-routers"]["spec"]
+    assert budget["maxUnavailable"] == 1
+    assert budget["selector"] == {"matchLabels": labels(ROUTER)}
+
+
+@pytest.mark.slow
+def test_the_router_budget_renders_with_the_values_of_an_earlier_release(tmp_path):
+    rendered = render({**chart_check.values(), "routers": None}, tmp_path)
+
+    assert ("PodDisruptionBudget", "narwhal-routers") in rendered

@@ -530,6 +530,7 @@ class KubernetesDeployment:
                         engine_nodes(self.topology_env()).values()
                     )
                 ),
+                haproxy_requests=haproxy.get("requests") or {},
                 run_as_user=run_as(env)[0],
                 run_as_group=run_as(env)[1],
                 tolerations=tuple(tolerations(env)),

@@ -372,6 +372,24 @@
         "clusterDomain"
       ]
     },
+    "routers": {
+      "type": "object",
+      "description": "The router pods",
+      "additionalProperties": false,
+      "properties": {
+        "disruptionBudget": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "type": "boolean",
+              "description": "Render the router pods' PodDisruptionBudget"
+            }
+          },
+          "description": "The PodDisruptionBudget that lets an eviction take one router pod at a time"
+        }
+      }
+    },
     "monitoring": {
       "type": "object",
       "description": "The chart's Prometheus and Grafana, or the objects that leave either to the cluster",
