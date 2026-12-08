@@ -586,20 +586,21 @@ async def serve_request(
         out = reassemble(
             events, endpoint=endpoint, choice_fields=router.engines.dialect.choice_fields
         )
+        tokens = state.measured_tokens
+        if tokens is not None:
+            out.setdefault(
+                "usage",
+                {
+                    "prompt_tokens": req.input_len,
+                    "completion_tokens": tokens,
+                    "total_tokens": req.input_len + tokens,
+                },
+            )
+        response = JSONResponse(content=out)
     except ValueError as exc:
         return _terminal_failure(state, exc)
     state.finish("completed")
-    tokens = state.outcome.get("tokens")
-    if tokens is not None:
-        out.setdefault(
-            "usage",
-            {
-                "prompt_tokens": req.input_len,
-                "completion_tokens": tokens,
-                "total_tokens": req.input_len + tokens,
-            },
-        )
-    return JSONResponse(content=out)
+    return response
 
 
 def _usage_frame(event: SseEvent) -> bool:
@@ -617,8 +618,10 @@ async def _decode_attempt(
     router = state.router
     hold = placement_hold(router, Phase.DECODE)
     if hold:
+        await prepared.handoff.settle(cancel=True)
         raise RouterHeld(hold)
     if prepared.expires_at is not None and router._clock() >= prepared.expires_at:
+        await prepared.handoff.settle(cancel=True)
         raise HandoffExpired("KV handoff expired before decode dispatch")
     state.phase = "decode"
     state.decode_attempts += 1

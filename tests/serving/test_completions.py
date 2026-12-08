@@ -11,6 +11,7 @@ import pytest
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from narwhal.engines.handoff import HandoffLegs
+from narwhal.serving import execution
 from narwhal.serving import response as response_module
 from narwhal.serving.lifecycle import RequestLifecycle
 from narwhal.serving.policy import ServingPolicy
@@ -945,4 +946,65 @@ async def test_a_request_held_before_its_retry_answers_503(
 
     assert response.status_code == 503
     assert response.json()["error"]["code"] == "not_ready"
+    assert journal()[0]["terminal"] == "rejected"
+
+
+@pytest.mark.parametrize("stream", [False, True], ids=["buffered", "streamed"])
+@pytest.mark.parametrize("host", ["p0", "d0"], ids=["prefill", "decode"])
+async def test_an_engine_rejection_with_an_unpaired_surrogate_keeps_its_status(
+    build, connect, make_config, engines, host, stream
+):
+    client = await connect(build(make_config()))
+    engines.queue(host, (400, {"error": {"message": "bad \ud800 text"}}))
+
+    response = await client.post("/v1/completions", json={**PROMPT, "stream": stream})
+
+    assert response.status_code == 400
+    assert response.json()["error"]["message"] == "bad ? text"
+
+
+@pytest.mark.parametrize(
+    "choice",
+    [
+        {"text": "\ud800"},
+        {"text": "a", "logprobs": {"token_logprobs": [float("-inf")]}},
+    ],
+    ids=["surrogate", "infinite-logprob"],
+)
+async def test_a_buffered_response_that_json_cannot_hold_answers_502(
+    build, connect, make_config, engines, journal, choice
+):
+    client = await connect(build(make_config()))
+    frame = {"choices": [{"index": 0, "token_ids": [1], "finish_reason": "stop", **choice}]}
+    engines.queue("d0", (200, sse(frame)))
+
+    response = await client.post("/v1/completions", json=PROMPT)
+
+    assert response.status_code == 502
+    [row] = journal()
+    assert (row["terminal"], row["status"]) == ("failed", 502)
+
+
+@pytest.mark.parametrize("stream", [False, True], ids=["buffered", "streamed"])
+async def test_a_hold_before_the_decode_dispatch_ends_an_open_prefill(
+    build, connect, make_config, engines, journal, monkeypatch, stream
+):
+    app = build(make_config(backend="sglang"))
+    client = await connect(app)
+    legs = []
+    prepare = execution.prepare_attempt
+
+    async def held(*args):
+        prepared = await prepare(*args)
+        legs.append(prepared.handoff)
+        hold(app.state.router, "wave")
+        return prepared
+
+    monkeypatch.setattr(execution, "prepare_attempt", held)
+    engines.queue("p0", "hang")
+
+    response = await client.post("/v1/chat/completions", json={**CHAT, "stream": stream})
+
+    assert response.status_code == 503
+    assert legs[0].task.done()
     assert journal()[0]["terminal"] == "rejected"
