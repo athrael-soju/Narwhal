@@ -725,6 +725,7 @@ async def _decode_attempt(
                         reported = dialect.stream_output_tokens(event.data)
                         if reported is not None:
                             state.reported_tokens = reported
+                            router.monitor.output_counted(prepared.decode.iid, state.rid, reported)
                     state.decode_tokens_observed += n
                     router.decode_tokens_observed += n
                     if added_usage and body.get("stream") and _usage_frame(event):

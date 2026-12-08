@@ -157,15 +157,15 @@ HELD = {"choices": [{"index": 0, "delta": {"content": None}}]}
 
 
 @pytest.mark.parametrize(
-    ("fleet", "started", "gap"),
+    ("fleet", "started", "gap", "gaps"),
     [
-        ({"backend": "trtllm", "connector": "ucx"}, [ROLE, HELD], 0.01),
-        ({"backend": "sglang", "connector": "mooncake"}, [ROLE], 3.0),
+        ({"backend": "trtllm", "connector": "ucx"}, [ROLE, HELD], 0.01, 1),
+        ({"backend": "sglang", "connector": "mooncake"}, [ROLE], 3.0, 79),
     ],
     ids=["trtllm", "sglang"],
 )
 async def test_held_back_tool_call_is_not_a_stall(
-    build, connect, make_config, engines, monkeypatch, fleet, started, gap
+    build, connect, make_config, engines, monkeypatch, fleet, started, gap, gaps
 ):
     app = build(make_config(**fleet))
     monitor, now, release, stalled = app.state.router.monitor, [1000.0], asyncio.Event(), []
@@ -195,7 +195,8 @@ async def test_held_back_tool_call_is_not_a_stall(
     response = await asyncio.wait_for(request, 1)
 
     assert response.status_code == 200
-    assert max(*stalled, monitor.current_token_interval("d0")) < 0.02
+    assert stalled[0] < 0.02
+    assert monitor.current_token_interval("d0") == pytest.approx(gap / gaps)
 
 
 async def test_sglang_completion_counts_token_ids(build, connect, make_config, engines, journal):

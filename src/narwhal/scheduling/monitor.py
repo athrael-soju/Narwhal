@@ -26,12 +26,12 @@ class _Window:
     correction: float = 1.0
     prefill_overlap: bool = False
 
-    def add(self, gap: float, expected: float | None = None) -> None:
-        self.total_s += gap
-        self.count += 1
+    def add(self, total_s: float, expected: float | None = None, count: int = 1) -> None:
+        self.total_s += total_s
+        self.count += count
         if expected is not None and expected > 0.0:
-            self.ratio_total += gap / expected
-            self.ratio_count += 1
+            self.ratio_total += total_s / expected
+            self.ratio_count += count
 
     def mean(self) -> float:
         return self.published
@@ -141,7 +141,7 @@ class InstanceMonitor:
         self._prefilled_at: dict[str, float] = {}
         self._decode_started: set[str] = set()
         self._decode_ended: set[str] = set()
-        self._untimed: set[str] = set()
+        self._untimed: dict[str, float] = {}
         self._missed_first_token: set[str] = set()
         self._cold: set[str] = set()
         self._warm_at: dict[str, float] = {}
@@ -328,9 +328,31 @@ class InstanceMonitor:
         )
 
     def output_started(self, iid: str, rid: str) -> None:
-        """Record the first output of a request and leave its later gaps out of decode timing."""
+        """Record the first output of a request and time its tokens when the stream ends."""
         self.output_token(iid, rid)
-        self._untimed.add(rid)
+        self._untimed.setdefault(rid, self._last_token[rid])
+
+    def output_counted(self, iid: str, rid: str, tokens: int) -> None:
+        """Add the mean token interval of an ended stream that `output_started` recorded."""
+        if rid not in self._untimed or rid not in self._decode_ended:
+            return
+        since = self._untimed.pop(rid)
+        if iid in self.instances and tokens > 1:
+            self._time_tokens(iid, since, self._last_token[rid], tokens - 1)
+
+    def _time_tokens(self, iid: str, since: float, until: float, count: int = 1) -> None:
+        window = self._windows[iid]
+        overlap = since < self._last_prefill_activity.get(iid, float("-inf"))
+        if self.instances[iid].prefill or overlap:
+            window.prefill_overlap = True
+        profile = self.profiles.get(iid) if self.profiles is not None else None
+        requests, tokens = self._decoding[iid]
+        expected = (
+            profile.token_interval(tokens, requests)
+            if profile is not None and profile.decode_max_requests is not None and requests
+            else None
+        )
+        window.add(self._unpriced_gap(iid, since, until), expected, count)
 
     def output_token(self, iid: str, rid: str) -> None:
         """Record one output token of a request on a decode engine."""
@@ -343,18 +365,7 @@ class InstanceMonitor:
         if rid in self._untimed:
             pass
         elif prev is not None and rid in self._decode_started:
-            inst = self.instances[iid]
-            window = self._windows[iid]
-            if inst.prefill or prev < self._last_prefill_activity.get(iid, float("-inf")):
-                window.prefill_overlap = True
-            profile = self.profiles.get(iid) if self.profiles is not None else None
-            requests, tokens = self._decoding[iid]
-            expected = (
-                profile.token_interval(tokens, requests)
-                if profile is not None and profile.decode_max_requests is not None and requests
-                else None
-            )
-            window.add(self._unpriced_gap(iid, prev, now), expected)
+            self._time_tokens(iid, prev, now)
         elif prev is not None:
             if iid in self._cold:
                 self._cold.discard(iid)
@@ -390,7 +401,7 @@ class InstanceMonitor:
             self._prefilled_at.pop(rid, None)
             self._decode_started.discard(rid)
             self._decode_ended.discard(rid)
-            self._untimed.discard(rid)
+            self._untimed.pop(rid, None)
             self._decoding_on.pop(rid, None)
             self.on_capacity_change()
             return
@@ -406,7 +417,7 @@ class InstanceMonitor:
         self._prefilled_at.pop(rid, None)
         self._decode_started.discard(rid)
         self._decode_ended.discard(rid)
-        self._untimed.discard(rid)
+        self._untimed.pop(rid, None)
         if had_prefill is not None:
             self._prefill_sent.get(iid, set()).discard(rid)
             self._prefill_changed(iid)
@@ -440,7 +451,7 @@ class InstanceMonitor:
         self._prune_lent(iid)
 
     def _timed(self, iid: str) -> list[str]:
-        """Ids of the started requests of an engine whose token gaps are decode timing."""
+        """Ids of the started requests on an engine that are timed token by token."""
         return [
             rid
             for rid in self.instances[iid].decode
@@ -453,7 +464,14 @@ class InstanceMonitor:
         if not windows:
             self._lent.pop(iid, None)
             return
-        oldest = min((self._last_token[rid] for rid in self._timed(iid)), default=self._clock())
+        oldest = min(
+            (
+                self._untimed.get(rid, self._last_token[rid])
+                for rid in self.instances[iid].decode
+                if rid in self._last_token and rid in self._decode_started
+            ),
+            default=self._clock(),
+        )
         kept = [w for w in windows if w.rid is not None or w.end > oldest]
         if kept:
             self._lent[iid] = kept
