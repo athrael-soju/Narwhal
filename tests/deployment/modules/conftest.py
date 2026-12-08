@@ -147,8 +147,6 @@ class _Connection:
     scheme: str
     _get_content_length = staticmethod(http.client.HTTPConnection._get_content_length)
 
-    default_port = 443
-
     def __init__(self, netloc: str, *_: Any, **__: Any) -> None:
         self.base = f"{self.scheme}://{netloc}"
 

@@ -404,6 +404,16 @@ def test_a_request_signs_the_host_that_it_sends(monkeypatch, endpoint, host):
     assert f"\r\nHost: {host}\r\n".encode() in sent[0]
 
 
+def test_a_redirect_to_the_same_host_without_its_default_port_is_signed(web):
+    web.add("https://s3.example:443/a", Answer(307, headers={"Location": "https://s3.example/b"}))
+    web.add("https://s3.example/b", b"{}")
+
+    client = model_fetch._Client(lambda *_: {"Authorization": "signed"}, threading.Event())
+    client.json("https://s3.example:443/a")
+
+    assert [headers.get("Authorization") for _, headers in web.requests] == ["signed", "signed"]
+
+
 def test_fetch_downloads_unvouched_objects_again_when_the_digest_differs(web, tmp_path):
     serve_bucket(web, etags=False)
     lines: list[str] = []
@@ -469,6 +479,7 @@ def test_main_makes_a_tree_of_an_earlier_release_readable(web, tree_digest, tmp_
     assert (root / "config.json").stat().st_mode & 0o777 == 0o644
     status = model_fetch.checkpoint.checkpoint_status(root)
     assert json.loads(out.read_text())["status_sha256"] == status
+    assert json.loads(out.read_text())["action"] == "kept"
 
 
 def test_main_stages_the_tree_in_the_volume_and_keeps_it_on_the_next_run(

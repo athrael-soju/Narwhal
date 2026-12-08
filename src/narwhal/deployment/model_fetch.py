@@ -287,6 +287,12 @@ def _listed(remote: _Remote, sha256: str, git_sha1: str) -> bool:
     )
 
 
+def _sent_host(url: str) -> str:
+    """Host header that http.client sends for a URL, without the default port."""
+    parts = urlsplit(url)
+    return parts.netloc.removesuffix(":443" if parts.scheme == "https" else ":80")
+
+
 class _Client:
     def __init__(self, signer: Signer | None, stop: threading.Event) -> None:
         self.signer = signer
@@ -297,7 +303,7 @@ class _Client:
     def get(
         self, url: str, headers: Mapping[str, str] | None = None
     ) -> Iterator[http.client.HTTPResponse]:
-        origin = urlsplit(url).netloc
+        origin = _sent_host(url)
         target = url
         for _ in range(_REDIRECTS + 1):
             parts = urlsplit(target)
@@ -314,10 +320,8 @@ class _Client:
                 raise FetchError(f"{url} redirected to a {parts.scheme or 'relative'} URL")
             request = {"User-Agent": "narwhal-model-fetch", **(headers or {})}
             path = (parts.path or "/") + (f"?{parts.query}" if parts.query else "")
-            if self.signer is not None and parts.netloc == origin:
-                # http.client leaves the default port out of the Host header.
-                host = parts.netloc.removesuffix(f":{connection.default_port}")
-                request.update(self.signer(host, path, request))
+            if self.signer is not None and _sent_host(target) == origin:
+                request.update(self.signer(origin, path, request))
             try:
                 connection.request("GET", path, headers=request)
                 response = connection.getresponse()
@@ -813,14 +817,16 @@ def volume(spec: Mapping[str, Any], root: Path, token: str | None) -> dict[str, 
     source = Source(**fields)
     cache = root / ".cache" / "huggingface" / "narwhal"
     cache.mkdir(parents=True, exist_ok=True)
-    kept = model_host.staged(checkpoint, root, expected) is not None
-    if not kept:
-        tree, manifest = fetch(source, token, cache, expected, announce=print)
-        model_host.promote(checkpoint, tree, manifest, root)
-        shutil.rmtree(tree.parent)
-    status = model_host.share(checkpoint, root, expected)
-    action = "kept" if kept else "staged"
-    return {"tree_sha256": expected, "status_sha256": status, "action": action}
+    # A mode change during the inspection of another Job makes that Job fetch the tree again.
+    model_host.share(root)
+    if (status := model_host.staged(checkpoint, root, expected)) is not None:
+        return {"tree_sha256": expected, "status_sha256": status, "action": "kept"}
+    tree, manifest = fetch(source, token, cache, expected, announce=print)
+    model_host.promote(checkpoint, tree, manifest, root)
+    shutil.rmtree(tree.parent)
+    model_host.share(root)
+    status = model_host.mark(checkpoint, root, expected)
+    return {"tree_sha256": expected, "status_sha256": status, "action": "staged"}
 
 
 def source_fields(found: Source) -> dict[str, Any]:

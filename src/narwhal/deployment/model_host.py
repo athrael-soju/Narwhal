@@ -258,15 +258,19 @@ def promote(checkpoint: Any, tree: Path, manifest: dict[str, Any], root: Path) -
         raise ValueError("the tree in place differs from the one fetched")
 
 
-def share(checkpoint: Any, root: Path, tree: str) -> str:
-    """Let every user read the checkpoint, mark it as staged and return its status digest."""
+def share(root: Path) -> None:
+    """Let every user read the files of a mounted root that this user owns."""
     for path in root.rglob("*"):
         if _excluded(PurePosixPath(path.relative_to(root).as_posix())):
             continue
         info = path.lstat()
         hidden = stat.S_ISREG(info.st_mode) and not info.st_mode & stat.S_IROTH
         if hidden and info.st_uid == os.geteuid():
-            path.chmod(0o644)
+            path.chmod(stat.S_IMODE(info.st_mode) | 0o444)
+
+
+def mark(checkpoint: Any, root: Path, tree: str) -> str:
+    """Mark a mounted root as staged and return its status digest."""
     found = str(checkpoint.checkpoint_status(root))
     _mark(root, tree, found)
     return found

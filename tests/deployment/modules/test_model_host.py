@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import sys
 import tarfile
 from pathlib import Path
@@ -164,7 +165,7 @@ def test_promote_makes_a_mount_hold_exactly_the_fetched_tree(make_tree, tree_dig
     root = make_tree("mount", {"config.json": b"{}", "weights": b"file", "old/x.bin": b"x"})
 
     model_host.promote(checkpoint, tree, manifest, root)
-    status = model_host.share(checkpoint, root, manifest["model_tree_sha256"])
+    status = model_host.mark(checkpoint, root, manifest["model_tree_sha256"])
 
     found = checkpoint.inspect_checkpoint(root)
     assert found["model_tree_sha256"] == manifest["model_tree_sha256"]
@@ -190,6 +191,22 @@ def test_promote_keeps_a_directory_that_it_cannot_list(make_tree, tmp_path, monk
 
     assert lost.is_dir()
     assert (root / "config.json").is_file()
+
+
+@pytest.mark.parametrize(
+    ("owner", "before", "after"), [(0, 0o660, 0o664), (0, 0o600, 0o644), (1, 0o600, 0o600)]
+)
+def test_share_adds_read_permission_to_the_files_of_its_user(
+    make_tree, monkeypatch, owner, before, after
+):
+    root = make_tree()
+    user = os.geteuid() + owner
+    monkeypatch.setattr(model_host.os, "geteuid", lambda: user)
+    (root / "config.json").chmod(before)
+
+    model_host.share(root)
+
+    assert (root / "config.json").stat().st_mode & 0o777 == after
 
 
 def test_staged_rehashes_a_tree_without_a_marker_and_refuses_another_digest(make_tree):
