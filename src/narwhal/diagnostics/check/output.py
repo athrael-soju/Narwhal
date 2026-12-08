@@ -31,8 +31,6 @@ CONCURRENCY = 4
 CODE_DIGITS = 8
 OUTPUT_TOKENS = 64
 MIN_PROMPT_TOKENS = 256
-# SGLang can report a block of one token, which has no boundary to test.
-MIN_BLOCK_TOKENS = 64
 ROUNDS = 4
 REFUSAL_WAIT_S = 1.0
 JOURNAL_WAIT_S = 30.0
@@ -57,7 +55,7 @@ Ask = Callable[[Prompt], Awaitable[str]]
 
 def prompt_lengths(block: int, longest: int) -> tuple[int, ...]:
     """Prompt lengths around a KV block boundary, and one that fills the calibrated length."""
-    block = max(block, MIN_BLOCK_TOKENS)
+    # A multiple of the block size, which SGLang can report as one token.
     boundary = -(-MIN_PROMPT_TOKENS // block) * block
     # The calibration leaves room for two output tokens after its longest prompt.
     return boundary - 1, boundary, boundary + 1, longest + 2 - OUTPUT_TOKENS

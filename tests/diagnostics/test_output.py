@@ -107,7 +107,7 @@ def check(load_fleet, fleet, fake, monkeypatch):
 
 @pytest.mark.parametrize(
     ("block", "lengths"),
-    [(16, (255, 256, 257)), (1, (255, 256, 257)), (512, (511, 512, 513)), (100, (299, 300, 301))],
+    [(16, (255, 256, 257)), (1, (255, 256, 257)), (512, (511, 512, 513)), (48, (287, 288, 289))],
 )
 def test_prompt_lengths_surround_a_block_boundary(block, lengths):
     assert prompt_lengths(block, 8000) == (*lengths, 7938)
