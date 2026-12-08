@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import base64
 import copy
 import os
 import re
@@ -303,33 +302,17 @@ def test_only_the_release_pr_ci_job_can_start_workflows(jobs):
 def test_the_release_pr_job_adds_missing_release_notes_after_release_please(jobs):
     steps = jobs["release-pr"]["steps"]
     [proposer] = [i for i, step in enumerate(steps) if "release-please" in step.get("uses", "")]
-    [notes] = [i for i, step in enumerate(steps) if "release.py changelog" in step.get("run", "")]
+    [install] = [
+        i for i, step in enumerate(steps) if "install_pinned.py towncrier" in step.get("run", "")
+    ]
+    [notes] = [i for i, step in enumerate(steps) if "release.py sync-pr" in step.get("run", "")]
     script = steps[notes]["run"]
 
-    assert notes > proposer
+    assert notes > install > proposer
     assert steps[notes]["if"] == steps[proposer]["if"]
     assert steps[notes]["env"] == {"GH_TOKEN": "${{ github.token }}"}
-    assert script.index("release.py check --release; then exit 0") < script.index(
-        "release.py changelog; then exit 0"
-    )
-    assert "contents/CHANGELOG.md" in script
+    assert 'release.py sync-pr --branch "$branch" --pr "$number"' in script
     assert "git push" not in script
-
-
-def test_the_release_notes_step_sends_a_changelog_of_200_kb(jobs, tmp_path, run_step):
-    step = named(jobs["release-pr"]["steps"], "Add the release notes to the release PR")
-    upload = {"run": "set -euo pipefail\n" + step["run"][step["run"].index("blob=") :]}
-    (tmp_path / "CHANGELOG.md").write_text("x" * 200_000)
-    gh = """
-for argument; do
-  case "$argument" in content=@*) cp "${argument#content=@}" sent ;; esac
-done
-"""
-
-    result = run_step(upload, gh, branch="release", version="1.0.0")
-
-    assert result.returncode == 0, result.stderr
-    assert base64.b64decode((tmp_path / "sent").read_text()) == b"x" * 200_000
 
 
 HELD_RELEASE = """
@@ -669,6 +652,7 @@ def test_each_smoke_install_says_it_installs_unpinned(name):
                 "--project .",
                 "--project .",
                 '--python "$RUNNER_TEMP/installed/bin/python" dist/*.whl',
+                "towncrier",
             ],
         ),
     ],

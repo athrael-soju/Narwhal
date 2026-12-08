@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "narwhal-inference"
-version = "0.55.1"
+version = "0.56.0"
 description = "Adaptive hot-swap disaggregation for LLM inference"
 dynamic = ["readme"]
 authors = [{ name = "Athrael Soju" }]
@@ -64,6 +64,7 @@ dev = [
   "pre-commit>=4",
   "build>=1.2",
   "setuptools>=77",
+  "towncrier==26.9.0",
   "twine>=5",
   "cryptography>=45",
   "narwhal-inference[gateway]",
@@ -199,3 +200,47 @@ ignore_missing_imports = true
 [[tool.mypy.overrides]]
 module = ["grpc", "grpc.*", "grpc_health.*", "envoy.*", "google.protobuf.*"]
 ignore_missing_imports = true
+
+[tool.towncrier]
+directory = "changelog.d"
+filename = "CHANGELOG.md"
+start_string = "<!-- towncrier release notes start -->\n"
+title_format = "## [{version}] - {project_date}"
+template = "changelog.d/_template.md.jinja"
+issue_format = ""
+underlines = ["", "", ""]
+
+[[tool.towncrier.type]]
+directory = "breaking"
+name = "Breaking"
+showcontent = true
+
+[[tool.towncrier.type]]
+directory = "added"
+name = "Added"
+showcontent = true
+
+[[tool.towncrier.type]]
+directory = "changed"
+name = "Changed"
+showcontent = true
+
+[[tool.towncrier.type]]
+directory = "deprecated"
+name = "Deprecated"
+showcontent = true
+
+[[tool.towncrier.type]]
+directory = "removed"
+name = "Removed"
+showcontent = true
+
+[[tool.towncrier.type]]
+directory = "security"
+name = "Security"
+showcontent = true
+
+[[tool.towncrier.type]]
+directory = "fixed"
+name = "Fixed"
+showcontent = true

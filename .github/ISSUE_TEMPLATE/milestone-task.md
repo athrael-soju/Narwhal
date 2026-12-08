@@ -14,7 +14,7 @@ Task <number> of #<tracking issue>.
 ## Definition of done
 
 - [ ] <result>
-- [ ] `CHANGELOG.md` has an entry.
+- [ ] `changelog.d/` has a release note fragment.
 - [ ] The regression tests pass.
 - [ ] The pull request is merged into `integration`, and task <number> is checked off in #<tracking issue>.
 
