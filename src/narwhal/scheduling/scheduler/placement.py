@@ -356,6 +356,22 @@ class GlobalScheduler:
         ]
         return min(floors) if floors else None
 
+    def fleet_may_prefill_within(
+        self, request: Request, budget_s: float, unknown_caches: Collection[str] = ()
+    ) -> bool:
+        """Whether an engine in the fleet, live or not, may prefill a request within a budget."""
+        for iid, inst in self.monitor.instances.items():
+            if iid in self.pinned and inst.role is not Role.PREFILL:
+                continue
+            profiles = self.profiles.profiles_for_engine(iid)
+            if not profiles or any(
+                prefill_seconds(profile, request) <= budget_s
+                or (iid in unknown_caches and profile.cached_ttft_a is not None)
+                for profile in profiles
+            ):
+                return True
+        return False
+
     def pool_load(self, role: Role) -> float:
         """Mean load of the live engines that do the work of a role."""
         doing = [

@@ -117,7 +117,7 @@ A request row also has these fields when they apply:
 | --- | --- |
 | `completed` | The request produced its output. |
 | `failed` | The request failed after the router accepted it. |
-| `refused` | An admission check refused the request with HTTP 429. |
+| `refused` | An admission check refused the request with HTTP 429 or 400. |
 | `rejected` | The router rejected the request before admission: the in-flight limit, or a router that is not ready. |
 | `expired` | The request passed its deadline. A cancellation at or after the deadline is recorded as `expired`. |
 | `cancelled` | The client disconnected. |

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import dataclasses
+
 import pytest
 
 from narwhal.scheduling.health import DriftTracker
@@ -361,3 +363,43 @@ def test_an_engine_on_probation_leaves_it_in_the_prefill_role_once_its_streams_e
     scheduler.health_pass()
 
     assert health.probation_set() == set()
+
+
+@pytest.mark.parametrize(
+    ("pinned", "warm", "unknown_caches", "expected"),
+    [
+        ((), False, (), False),
+        ((), True, (), False),
+        ((), True, ("p0",), True),
+        ((), False, ("p0",), False),
+        (("d1",), True, ("d1",), False),
+    ],
+    ids=["too-slow", "known-cache", "unknown-cache", "no-warm-fit", "pinned-decode"],
+)
+def test_the_fleet_may_prefill_a_prompt_from_an_unknown_cache(
+    build, make_profile, request_for, pinned, warm, unknown_caches, expected
+):
+    scheduler = build("PD")
+    coefficients = ("ttft_a", "ttft_b", "ttft_c", "ttft_d", "cv_mape")
+    limits = {"min_prefix": 1, "max_prefix": 99, "min_suffix": 1, "max_suffix": 99}
+    fit = {f"cached_{name}": 0.0 for name in coefficients} if warm else {}
+    if warm:
+        fit |= {f"cached_{name}_tokens": limit for name, limit in limits.items()}
+    for iid in ("p0", "d1"):
+        scheduler.profiles.put(dataclasses.replace(make_profile(iid), **fit))
+    scheduler.pinned = frozenset(pinned)
+
+    found = scheduler.fleet_may_prefill_within(request_for("r0", 100), 0.05, unknown_caches)
+
+    assert found is expected
+
+
+def test_the_fleet_may_prefill_a_prompt_after_a_change_of_the_role_mix(
+    build, make_profile, request_for, monkeypatch
+):
+    scheduler = build("PD")
+    slow = make_profile("p0")
+    fast = dataclasses.replace(slow, ttft_b=0.0, ttft_c=0.01)
+    monkeypatch.setattr(scheduler.profiles, "profiles_for_engine", lambda iid: (slow, fast))
+
+    assert scheduler.fleet_may_prefill_within(request_for("r0", 100), 0.05)

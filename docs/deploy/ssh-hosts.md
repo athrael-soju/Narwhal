@@ -15,6 +15,7 @@ To deploy the fleet once the hosts are ready, see [Deploying to SSH hosts](ssh.m
 | --- | --- |
 | Docker | Docker Engine that runs as root, with user namespace remapping off |
 | SSH user | One SSH user on each host with access to the Docker daemon without `sudo` |
+| Home directory | A separate home directory for the SSH user on each host |
 | GPUs | All engine hosts must use the same GPU product, and the fleet must contain at least two engines |
 | GPU access from containers | Docker passes the host's GPUs to a container |
 | Host keys | A known-hosts file on the workstation containing the host keys of all deployment hosts and any jump host |

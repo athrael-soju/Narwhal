@@ -8,6 +8,10 @@ All notable changes to Narwhal are documented in this file. Releases after 0.52.
 
 - `serving.max_journal_bytes` limits the total size of `journal.jsonl` and the rotated `journal.jsonl.1`. The default is 256 MiB. At startup, the router trims a larger journal to its newest rows.
 
+### Changed
+
+- **Breaking:** In predictive admission, if no engine in the fleet can prefill a prompt within the TTFT budget, the client receives a 400 error. Shorten the prompt, or raise `slo.ttft_s`. If a retry can succeed, the client receives a 429 error with `Retry-After`.
+
 ### Fixed
 
 - The journal omits the messages of engine error responses, because an engine can repeat the request in them. The journal keeps the engine, the phase and the status.
@@ -22,6 +26,16 @@ All notable changes to Narwhal are documented in this file. Releases after 0.52.
 - If a fleet of three or more engines slows down as a whole, its engines stay in service.
 - If an engine on probation moves to prefill, it leaves probation when its last decode stream ends.
 - TTFT estimates leave out decode engines that completed no handoff.
+- If you remove an engine from the fleet file but keep its SSH host, `narwhal deploy run` stops the engine and its sidecar.
+- If a router, witness or sidecar fails to start on an SSH host, its container stays on the host, and `docker logs` shows its output.
+- If the first write of `run.json` is interrupted, the next `narwhal deploy run` can use the run directory.
+- Ctrl+C stops the live checks of `narwhal deploy run` and `narwhal deploy status`.
+- `narwhal deploy status` reports a fact that an earlier release did not record as `not recorded` and exits with 0 if every other check passes.
+- If the Docker daemon of an SSH host does not respond, `narwhal deploy status` reports `unreadable`.
+- `narwhal deploy run` refuses SSH hosts that share the home directory of the SSH user.
+- After a deployment to SSH hosts, the printed tunnel commands use the configured addresses and ports of Prometheus and Grafana.
+- On macOS, `narwhal deploy` commands find the processes of a local fleet after a clock correction.
+- **Breaking:** On macOS, stop each local fleet with `narwhal deploy down --target local` before you upgrade. The new release cannot find the processes of a fleet that an earlier release started.
 - If the response to a non-streaming request contains an unpaired surrogate or an infinite log probability, the client receives a 502 error, and the journal records the request as `failed`.
 - On SGLang, if a drain starts before the router sends a request to the engines, the router does not send the prefill request.
 - If a request body contains `NaN`, `Infinity`, an unpaired surrogate, a number with too many digits or values nested more than 500 levels deep, the client receives a 400 error.

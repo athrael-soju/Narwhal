@@ -12,11 +12,15 @@ from ....runtime.lease import holder_router
 from ... import remote
 from ...pipeline import supervision
 from ...pipeline.deploy_graph import (
+    ENGINE,
     ROUTER,
 )
+from ...pipeline.run_record import key as run_key
 from ...pipeline.runner.context import StageContext
+from ...provision import images
 from ...remote import ImageShell
 from ...spec.hosts import ROUTER_ROLES, SSH, Host
+from ...spec.inputs import node_number
 from ...spec.role_env import credential_names
 from ..inputs import paired
 from . import deployment as ssh_target
@@ -125,7 +129,7 @@ class Supervised:
                 self.wait(shell, host, context.stage, url, seconds, remote_dir)
         except BaseException as error:
             with contextlib.suppress(supervision.SupervisionError, OSError, ValueError):
-                units.stop(started)
+                units.halt(name)
             error.add_note(f"{name} output on {host.id}: docker logs {units.name(name)}")
             raise
         return started
@@ -169,10 +173,8 @@ class Supervised:
 
     def remove_credentials(self, context: StageContext, ssh: SSH, host: Host, name: str) -> None:
         """Remove the credential directory of a process that a host no longer runs."""
-        _, remote_dir, _ = self.deployment.package_of(context)
-        directory = (
-            f"{self.home(ssh, host, context.stage)}/{remote_dir}/{remote.CREDENTIAL_ROOT}/{name}"
-        )
+        run = f"{self.home(ssh, host, context.stage)}/{images.remote_dir(context.run_id)}"
+        directory = f"{run}/{remote.CREDENTIAL_ROOT}/{name}"
         ssh.run(
             host,
             context.stage,
@@ -219,6 +221,77 @@ class Supervised:
             if reached:
                 for stage, instance in left[group]:
                     context.forget(stage, instance)
+
+    def stop_former_engines(self, context: StageContext, ssh: SSH) -> None:
+        """Stop every engine of the run if one of them is not in the fleet file."""
+        from ...pipeline import run_record
+
+        record = run_record.read(self.deployment.directory)
+        hosts = {host.id: host for host in self.deployment.hosts()}
+        stages: dict[str, list[dict[str, Any]]] = {}
+        for entry in record["stages"].values():
+            if entry["scope"] == ENGINE:
+                stages.setdefault(entry["instance"], []).append(entry)
+        used = {
+            role: {
+                str(found["host"])
+                for entry in entries
+                for found in (*entry["processes"], entry["products"].get("launch"))
+                if found
+            }
+            for role, entries in stages.items()
+        }
+        current = self.deployment.engines()
+        former = [role for role in used if role not in current and used[role] <= hosts.keys()]
+        remote_dir = images.remote_dir(context.run_id)
+        present = any(
+            self.deployment.teardown.remove_launched(
+                ssh, hosts[name], remote_dir, record, role, remove=False
+            )
+            for role in former
+            for name in used[role]
+        )
+        # Engine numbers follow the fleet file, so a remaining engine can get the GPUs of another.
+        # A retry repeats every stop while a former engine is present, so stop these last.
+        remaining = [role for role in used if role not in former] if present else []
+        for role in (*sorted(remaining, key=node_number), *sorted(former, key=node_number)):
+            why = (
+                "before a new start"
+                if role in current
+                else f"because {role} is not in the fleet file"
+            )
+            for host in (hosts[name] for name in sorted(used[role] & hosts.keys())):
+                self._stop_engine(context, ssh, host, record, role, why)
+        for role in former:
+            for entry in stages[role]:
+                context.forget(entry["stage"], role)
+
+    def _stop_engine(
+        self,
+        context: StageContext,
+        ssh: SSH,
+        host: Host,
+        record: Mapping[str, Any],
+        role: str,
+        why: str,
+    ) -> None:
+        sidecar = f"sidecar-{node_number(role)}"
+        units = self.supervisor(ssh, host, context.stage, context.run_id)
+        stopped = units.discard(sidecar)
+        self.remove_credentials(context, ssh, host, sidecar)
+        started = record["stages"].get(run_key("engine-start", role)) or {}
+        removed = [
+            self.deployment.engine_stages.remove_container(ssh, host, context.stage, process, role)
+            for process in started.get("processes", [])
+            if process["host"] == host.id
+        ]
+        remote_dir = images.remote_dir(context.run_id)
+        left = self.deployment.teardown.remove_launched(ssh, host, remote_dir, record, role)
+        names = [role] * (any(removed) or bool(left)) + [sidecar] * stopped
+        if names:
+            self.deployment.announce(
+                f"{context.stage}: stopped {' and '.join(names)} on {host.id} {why}"
+            )
 
     @staticmethod
     def stop_earlier(context: StageContext, units: supervision.Containers, name: str) -> bool:
