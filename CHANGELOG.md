@@ -10,6 +10,7 @@ All notable changes to Narwhal are documented in this file. Releases after 0.52.
 - The Helm chart installs a PodDisruptionBudget for the routers. A drain evicts one router at a time.
 - On Kubernetes, the router and HAProxy containers request CPU and memory. `spec.routers.requests` and `spec.haproxy.requests` set the amounts.
 - `extra_args` accepts `--tool-call-parser` on vLLM and SGLang, and `--enable-auto-tool-choice` on vLLM.
+- On TensorRT-LLM, responses follow the `json_schema` in `response_format`.
 
 ### Changed
 

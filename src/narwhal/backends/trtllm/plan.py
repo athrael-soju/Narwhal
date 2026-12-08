@@ -119,6 +119,7 @@ def engine_config(runtime: dict) -> dict:
         "dtype": runtime["model_dtype"],
         "disable_overlap_scheduler": True,
         "enable_chunked_prefill": True,
+        "guided_decoding_backend": "xgrammar",
         "enable_iter_perf_stats": True,
         "return_perf_metrics": True,
         "cuda_graph_config": {

@@ -219,6 +219,7 @@ def test_trtllm_config_file_sets_the_transceiver_and_cache(runtime, fields, tran
     assert config["kv_cache_config"] == cache
     assert config["cuda_graph_config"] == {"max_batch_size": 16, "enable_padding": True}
     assert config["disable_overlap_scheduler"] is True
+    assert config["guided_decoding_backend"] == "xgrammar"
 
 
 def test_trtllm_attested_configuration_gives_the_router_its_lease(runtime):
