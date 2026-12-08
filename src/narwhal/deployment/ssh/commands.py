@@ -361,7 +361,7 @@ def check_trial(args: argparse.Namespace) -> None:
     if args.trial is not None and args.target != "ssh":
         raise ValueError("--trial runs the capacity trial on SSH hosts only")
     if args.until == TRIAL_STAGE and args.trial is None:
-        raise ValueError("--until trial needs --trial with the trial file")
+        raise ValueError("--until trial needs --trial with the trial's workload file")
     if args.concurrency is not None and args.target != "ssh":
         raise ValueError(
             "--concurrency applies on SSH hosts only; the other targets run one stage "
