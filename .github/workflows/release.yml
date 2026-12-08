@@ -65,7 +65,7 @@ jobs:
       - run: make check VENV_PYTHON=python
       - run: python tools/maintenance/release.py check --release
       - run: python -m build --no-isolation
-      # A second build has other file times, and a published distribution cannot be replaced.
+      # File times differ in each build, so a new distribution does not match the published one.
       - name: Use the distributions that the GitHub release already has
         env:
           GH_TOKEN: ${{ github.token }}
@@ -567,7 +567,6 @@ jobs:
       always() && needs.inspect.result == 'success' &&
       (needs.publish.result == 'success' || needs.publish.result == 'skipped') &&
       (needs.pypi.result == 'success' || needs.pypi.result == 'skipped') &&
-      !inputs.release_sha &&
       (needs.inspect.outputs.release != 'true' || needs.publish.result == 'success')
     concurrency:
       group: narwhal-release-pr

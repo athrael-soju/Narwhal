@@ -6,7 +6,7 @@ on:
 permissions: {}
 jobs:
   ci:
-    # ci.yml does not run on edits, because a skipped gates job would replace the result of CI.
+    # If ci.yml ran on each edit, a change of the description would cancel the CI run.
     if: >-
       github.event.changes.base && !github.event.pull_request.draft &&
       github.event.pull_request.head.repo.full_name == github.repository

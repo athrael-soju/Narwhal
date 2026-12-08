@@ -336,7 +336,9 @@ HELD_RELEASE = """
 case "$1 $2" in
   "release view") echo a.whl ;;
   "release download") echo published > dist/a.whl ;;
-  "attestation verify") test "$3" = dist/a.whl && exit "$VERIFIED" ;;
+  "attestation verify")
+    [[ "$*" == *"--source-ref refs/heads/main"*/.github/workflows/release.yml ]] || exit 2
+    exit "$VERIFIED" ;;
 esac
 """
 
@@ -366,6 +368,10 @@ def test_a_retry_uses_the_distributions_of_the_release(
     assert result.returncode == code
     assert (tmp_path / "dist/a.whl").read_text() == wheel
     assert (tmp_path / "dist/a.tar.gz").read_text() == "built\n"
+
+
+def test_a_retry_refreshes_the_release_pr(jobs):
+    assert "release_sha" not in jobs["release-pr"]["if"]
 
 
 def test_a_push_to_main_keeps_the_queued_run_of_a_release(release, jobs):
@@ -714,7 +720,7 @@ def test_ci_runs_every_job_on_each_pull_request_that_is_ready_for_review():
 def test_a_dispatched_check_reports_its_status_on_the_commit(name, context):
     report = load(name)["jobs"]["report"]
 
-    assert report["if"] == "always() && github.event_name == 'workflow_dispatch'"
+    assert report["if"].startswith("always() && github.event_name == 'workflow_dispatch'")
     assert report["permissions"] == {"statuses": "write"}
     assert "statuses/$GITHUB_SHA" in script(report)
     assert context in script(report)
@@ -736,15 +742,21 @@ def test_the_description_check_runs_only_the_code_of_main():
     assert checkout["with"] == {"ref": "main", "persist-credentials": False}
     assert check["run"] == 'python3 tools/maintenance/check_pull_request.py "$PR_NUMBER"'
     assert head["if"] == "github.event_name == 'workflow_dispatch'"
+    assert validate["outputs"] == {"head": "${{ steps.head.outcome }}"}
+    assert workflow["jobs"]["report"]["if"].endswith("needs.validate.outputs.head == 'success'")
 
 
-@pytest.mark.parametrize(("head", "code"), [("a" * 40, 0), ("b" * 40, 1)])
-def test_a_dispatched_description_check_requires_the_head_of_the_pull_request(run_step, head, code):
-    [step] = [
-        step
-        for step in load("pr-description.yml")["jobs"]["validate"]["steps"]
-        if step.get("if") == "github.event_name == 'workflow_dispatch'"
-    ]
+def test_the_title_check_reports_only_on_the_head_of_the_pull_request():
+    *_, report = load("pr-title.yml")["jobs"]["validate"]["steps"]
+
+    assert report["if"] == "always() && steps.head.outcome == 'success'"
+
+
+@pytest.mark.parametrize("name", ["pr-description.yml", "pr-title.yml"])
+@pytest.mark.parametrize(("head", "code"), [("a" * 40, 0), ("b" * 40, 1)], ids=["head", "other"])
+def test_a_dispatched_check_requires_the_head_of_the_pull_request(run_step, name, head, code):
+    steps = load(name)["jobs"]["validate"]["steps"]
+    [step] = [step for step in steps if step.get("id") == "head"]
 
     result = run_step(step, f"echo {head}", GITHUB_SHA="a" * 40, PR_NUMBER="7")
 
@@ -759,6 +771,8 @@ def test_a_retargeted_pull_request_starts_ci():
         "pull_request": {"branches": ["main", "integration"], "types": ["edited"]}
     }
     assert "github.event.changes.base && !github.event.pull_request.draft" in job["if"]
+    assert "github.event.pull_request.head.repo.full_name == github.repository" in job["if"]
+    assert job["steps"][0]["env"]["BRANCH"] == "${{ github.head_ref }}"
     assert workflow["permissions"] == {}
     assert job["permissions"] == {"actions": "write"}
     assert script(job) == 'gh workflow run ci.yml --repo "$GITHUB_REPOSITORY" --ref "$BRANCH"'
@@ -769,7 +783,9 @@ def test_the_pre_commit_hook_runs_the_ruff_of_the_project():
     hooks = {hook["id"]: hook for repo in config["repos"] for hook in repo["hooks"]}
 
     assert {repo["repo"] for repo in config["repos"]} == {"local"}
-    assert hooks["ruff"]["entry"] == "make fix"
+    for command in ("check --fix", "format"):
+        entry = hooks[f"ruff-{command.split()[0]}"]["entry"]
+        assert f'"${{VENV_PYTHON:-.venv/bin/python}}" -m ruff {command} ' in entry
 
 
 def test_the_live_label_workflow_runs_only_the_code_of_main():
