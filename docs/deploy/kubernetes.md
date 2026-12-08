@@ -158,8 +158,10 @@ The controller runs two routers, `router-0` and `router-1`, and HAProxy in front
 | `spec.routers.storageClassName` | None | Gives each router a PersistentVolumeClaim of this class for its journal and handoff state. Without it, each router keeps them in an emptyDir on its node. Needs `spec.routers.size`. |
 | `spec.routers.size` | `1Gi` | Sets the request of the claim, or the size limit of the emptyDir. |
 | `spec.routers.args` | None | Adds `narwhal-serve` options, such as `--lease-ttl 6`. |
+| `spec.routers.requests` | `cpu: 500m`, `memory: 512Mi` | Sets the CPU and memory requests of each router container. |
 | `spec.haproxy.replicas` | One for each engine node, at most 2 | Sets the number of HAProxy pods. |
 | `spec.haproxy.clusterDomain` | `cluster.local` | Specifies the DNS domain of the cluster. |
+| `spec.haproxy.requests` | `cpu: 100m`, `memory: 256Mi` | Sets the CPU and memory requests of each HAProxy container. |
 
 For how the pair elects the serving router, see [Router lease and failover](../concepts/router-failover.md).
 

@@ -12,3 +12,20 @@ spec:
       app.kubernetes.io/name: narwhal
       app.kubernetes.io/component: haproxy
 {{- end }}
+{{- if .Values.routers.disruptionBudget.enabled }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ .Release.Name }}-routers
+  labels:
+    {{- include "narwhal.labels" (dict "root" . "component" "router") | nindent 4 }}
+spec:
+  maxUnavailable: 1
+  # A drain can evict a router that is not ready, so a failed pair does not block it.
+  unhealthyPodEvictionPolicy: AlwaysAllow
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: narwhal
+      app.kubernetes.io/component: router
+{{- end }}

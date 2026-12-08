@@ -84,6 +84,7 @@ PATTERNS: dict[str, str] = {
     patterns.ENGINE_IMAGE: "`sha256:<hex>` or `<repository>@sha256:<hex>`",
     patterns.RESOURCE: "Extended resource name, `<domain>/<name>`",
     patterns.QUANTITY: "Kubernetes quantity, such as `200Gi`",
+    patterns.CPU_QUANTITY: "Kubernetes CPU quantity, such as `500m`",
     patterns.FABRIC_INTERFACE: "Network interface name, 1 to 15 characters",
     patterns.DESTINATION: "SSH destination",
     patterns.ORIGIN: "`http://HOST:PORT`",
@@ -1056,6 +1057,13 @@ PAGES: tuple[Page, ...] = (
                 "helm:haproxy",
                 before="`haproxy.disruptionBudget.enabled` renders the PodDisruptionBudget of "
                 "HAProxy.",
+            ),
+            Section(
+                "Routers",
+                "helm:routers",
+                before="`routers.disruptionBudget.enabled` renders the PodDisruptionBudget of "
+                "the routers. If the nodes of both routers drain, the second drain waits until "
+                "the evicted router is ready on another node.",
             ),
             Section(
                 "Model volumes and runtimes",

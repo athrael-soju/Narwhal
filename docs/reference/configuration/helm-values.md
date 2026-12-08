@@ -61,6 +61,16 @@ These values set the PersistentVolumeClaim of the state volume, where the contro
 | `haproxy.disruptionBudget` | | Object | The PodDisruptionBudget that lets an eviction take one HAProxy pod at a time. |
 | `haproxy.disruptionBudget.enabled` | `true` | `true` or `false` | Render the HAProxy pods' PodDisruptionBudget. |
 
+## Routers
+
+`routers.disruptionBudget.enabled` renders the PodDisruptionBudget of the routers. If the nodes of both routers drain, the second drain waits until the evicted router is ready on another node.
+
+| Value | Default | Values | Meaning |
+| --- | --- | --- | --- |
+| `routers` | | Object | The router pods. |
+| `routers.disruptionBudget` | | Object | The PodDisruptionBudget that lets an eviction take one router pod at a time. |
+| `routers.disruptionBudget.enabled` | `true` | `true` or `false` | Render the router pods' PodDisruptionBudget. |
+
 ## Model volumes and runtimes
 
 | Value | Default | Values | Meaning |

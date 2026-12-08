@@ -7,6 +7,8 @@ All notable changes to Narwhal are documented in this file. Releases after 0.52.
 ### Added
 
 - `serving.max_journal_bytes` limits the total size of `journal.jsonl` and the rotated `journal.jsonl.1`. The default is 256 MiB. At startup, the router trims a larger journal to its newest rows.
+- The Helm chart installs a PodDisruptionBudget for the routers. A drain evicts one router at a time.
+- On Kubernetes, the router and HAProxy containers request CPU and memory. `spec.routers.requests` and `spec.haproxy.requests` set the amounts.
 
 ### Fixed
 

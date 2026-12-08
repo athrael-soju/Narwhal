@@ -121,6 +121,9 @@ The router pair on Kubernetes.
 | `routers.storageClassName` | | DNS subdomain name, at most 253 characters | The storage class of a PersistentVolumeClaim for each router's journal and handoff state. Without it, each router keeps them in an `emptyDir` on its node. |
 | `routers.size` | | Kubernetes quantity, such as `200Gi`, at most 32 characters | The size of each router's volume: the claim's request, or the `emptyDir`'s size limit, by default 1Gi. |
 | `routers.args` | | List of up to 32; each printable text, at most 256 characters | More narwhal-serve options, such as `--lease-ttl` 6. |
+| `routers.requests` | | Object | The CPU and memory requests of each router container. |
+| `routers.requests.cpu` | | Kubernetes CPU quantity, such as `500m`, at most 32 characters | The CPU request, by default 500m. |
+| `routers.requests.memory` | | Kubernetes quantity, such as `200Gi`, at most 32 characters | The memory request, by default 512Mi. |
 
 - `routers`: `spec.routers.size` is required with `spec.routers.storageClassName`.
 
@@ -141,6 +144,9 @@ The HAProxy load balancer in front of the routers on Kubernetes.
 | --- | --- | --- | --- |
 | `haproxy.replicas` | | 1 to 16 | HAProxy pods. By default, one for each node the engines run on, at most 2. |
 | `haproxy.clusterDomain` | `"cluster.local"` | DNS subdomain name, at most 253 characters | The cluster's DNS domain. |
+| `haproxy.requests` | | Object | The CPU and memory requests of each HAProxy container. |
+| `haproxy.requests.cpu` | | Kubernetes CPU quantity, such as `500m`, at most 32 characters | The CPU request, by default 100m. |
+| `haproxy.requests.memory` | | Kubernetes quantity, such as `200Gi`, at most 32 characters | The memory request, by default 256Mi. |
 
 ## `spec.timeouts`
 
