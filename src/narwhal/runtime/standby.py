@@ -166,7 +166,6 @@ async def _renew_until_lost(router: NarwhalRouter, lease: RouterLease, interval_
             # handoff. A claim here would advance the lease again and invalidate that check.
             return
         if router.standby or router.taking_over:
-            # Only a takeover makes a standby the primary, and the takeover checks the lease.
             continue
         epoch = lease.epoch
         router.standby = True

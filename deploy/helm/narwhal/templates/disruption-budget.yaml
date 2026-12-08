@@ -23,7 +23,6 @@ metadata:
     {{- include "narwhal.labels" (dict "root" . "component" "router") | nindent 4 }}
 spec:
   maxUnavailable: 1
-  # A drain can evict a router that is not ready, so a failed pair does not block it.
   unhealthyPodEvictionPolicy: AlwaysAllow
   selector:
     matchLabels:

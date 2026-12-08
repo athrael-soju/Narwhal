@@ -183,7 +183,6 @@ class Nodes:
         self.deployment.announce(
             "discover: stopping the engines, whose pods hold the GPUs it inspects"
         )
-        # The controller can stop during the deletions, so record them first.
         written = not marker.exists()
         if written:
             write_json(marker, {"at": self.deployment.clock(), "wall": _wall()})

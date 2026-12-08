@@ -151,7 +151,6 @@ class Exports:
         return None
 
     def _export_failed(self, fleet: Mapping[str, Any], error: Exception) -> None:
-        """Send the error of a failed export to the client."""
         detail = passes.message(f"the export failed: {str(error) or type(error).__name__}")
         try:
             request = kubernetes_export.Request.parse(

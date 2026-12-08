@@ -162,12 +162,12 @@ class LifecycleManager:
         return max(0.0, retry.due_at - now)
 
     def wave_tried(self, pair: tuple[str, ...]) -> None:
-        """Count a whole-fleet recovery attempt, and set the wait before the next one."""
+        """Schedule the next fleet recovery attempt."""
         self.recovery_tried.add(pair)
         self.wave_due(RECOVERY_RETRY_S[min(self.recovery_rounds, len(RECOVERY_RETRY_S) - 1)])
 
     def wave_due(self, wait_s: float) -> None:
-        """Set the wait before the next probe of a whole-fleet recovery."""
+        """Schedule the next fleet recovery probe."""
         due_at = self.router._clock() + wait_s
         for iid in self.router.membership.ids:
             self.retries[iid] = RecoveryRetry(0, due_at)
@@ -189,7 +189,7 @@ class LifecycleManager:
         return due
 
     def retry_started(self, engines: Iterable[str]) -> None:
-        """Schedule the next automatic readmission retry of engines that are tried now."""
+        """Schedule the next automatic readmission of engines."""
         now = self.router._clock()
         for iid in engines:
             if (retry := self.retries.get(iid)) is not None:
@@ -243,7 +243,7 @@ class LifecycleManager:
         }
         if not wave and len(engines) != 1:
             raise LifecycleError("individual recovery must name exactly one engine")
-        # A router of an earlier release refuses a handoff whose wave omits an engine.
+        # Earlier releases require every engine in a wave.
         members = self.router.membership.ids if wave else engines
         if held or not set(members).issubset(self.router.scheduler.ejected):
             return False
@@ -351,7 +351,6 @@ class LifecycleManager:
         self._resume_monitoring()
 
     def _resume_monitoring(self) -> None:
-        """Let monitoring retry a failed whole-fleet recovery."""
         if self.wave_id and all(self.recovery_held(iid) for iid in self.router.membership.ids):
             self.router.lifecycle_blocked = ""
 

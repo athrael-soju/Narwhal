@@ -123,12 +123,12 @@ monitoring_identity: holds
 | --- | --- |
 | `holds` | The recorded fact is still current. |
 | `restarted and checked` | The process restarted and passed its check. `status` records the new process in the run record. |
-| `restarted, not checked` | The process restarted. Another command has locked the run directory, so `status` did not check or record it. Run `status` again when that command ends. |
+| `restarted, not checked` | The process restarted during another `narwhal deploy` command. Run `status` again after the command ends. |
 | `changed` | The recorded fact is not current. |
 | `gone` | The recorded process or fact does not exist. |
 | `unreadable` | `status` could not read the fact from the host. |
-| `not observed` | `status` could not observe this fact, for example while another command has locked the run directory. |
-| `not recorded` | An earlier Narwhal release deployed the fleet and did not record this fact. The next `narwhal deploy run` records it. |
+| `not observed` | Another command is using the run directory. Run `status` again after the command ends. |
+| `not recorded` | The deployment record is from an earlier Narwhal release. Run `narwhal deploy run` to update it. |
 
 `status` also prints the SLO targets of the fleet, and each container on a host that the run never recorded. The next `narwhal deploy run` or `narwhal deploy down` removes such a container.
 
@@ -138,14 +138,14 @@ On Kubernetes, `status` first prints one line with the conditions of the Narwhal
 
 ## Read the state of a router
 
-Each router reports its own state on `/health` and `/ready`. On SSH hosts, call the routes from the router host, or forward the router port to the workstation as [Collecting diagnostics](diagnostics.md#forward-a-router-port) shows. On Kubernetes, the router listens on its pod address, so call the routes from inside the pod. This command prints the status and the body of `/ready`:
+Each router reports its own state on `/health` and `/ready`. On SSH hosts, call the routes from the router host, or forward the router port to the workstation as [Collecting diagnostics](diagnostics.md#forward-a-router-port) shows. On Kubernetes, call the routes from the router pod. Replace `<namespace>` with the fleet namespace:
 
 ```bash
 kubectl exec --namespace <namespace> router-0 -c router -- python3 -c \
   'import os, httpx; r = httpx.get("http://" + os.environ["NARWHAL_POD_IP"] + ":8000/ready"); print(r.status_code, r.text)'
 ```
 
-For an IPv6 pod address, put the address in brackets.
+Enclose IPv6 addresses in brackets.
 
 ### `/health`
 
@@ -159,7 +159,7 @@ For an IPv6 pod address, put the address in brackets.
 | `standby` | The router is the standby. |
 | `degraded` | The router controls the fleet and cannot serve. |
 
-`/health` returns HTTP 503 after the router failed to renew its lease or an engine sidecar refused its role change for a stale lease epoch, and HTTP 200 otherwise.
+`/health` returns HTTP 503 after a failed lease renewal or a lease rejection by an engine sidecar. Other states return HTTP 200.
 
 ### `/ready`
 
@@ -182,7 +182,7 @@ While a router is not ready, it returns HTTP 503 for completion requests. For th
 
 ## Call a control route on Kubernetes
 
-The control routes need the control token, which the router pod has in a file. This command reads the lifecycle document from the router that holds the lease:
+Run this command to read the lifecycle document. Replace `<namespace>` with the fleet namespace and `<router pod>` with the pod that holds the lease:
 
 ```bash
 kubectl exec --namespace <namespace> <router pod> -c router -- python3 -c '
@@ -199,4 +199,4 @@ print(response.status_code, response.text)
 ' GET /narwhal/lifecycle
 ```
 
-For another request, replace the method and the route. Add a JSON body as the last argument.
+For other requests, change `GET` and `/narwhal/lifecycle`. Add a JSON body as the last argument.

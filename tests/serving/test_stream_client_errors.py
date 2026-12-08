@@ -1,4 +1,4 @@
-"""Tests for engine rejections of the client request that arrive after a stream starts."""
+"""Tests for engine errors after a stream starts."""
 
 from __future__ import annotations
 

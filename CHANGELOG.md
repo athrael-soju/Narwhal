@@ -6,69 +6,56 @@ All notable changes to Narwhal are documented in this file. Releases after 0.52.
 
 ### Added
 
-- `serving.max_journal_bytes` limits the total size of `journal.jsonl` and the rotated `journal.jsonl.1`. The default is 256 MiB. At startup, the router trims a larger journal to its newest rows.
-- The Helm chart installs a PodDisruptionBudget for the routers. A drain evicts one router at a time.
-- On Kubernetes, the router and HAProxy containers request CPU and memory. `spec.routers.requests` and `spec.haproxy.requests` set the amounts.
+- The request journal has a size limit. Set it with `serving.max_journal_bytes`. The default is 256 MiB.
+- The Helm chart includes a PodDisruptionBudget for the routers. It keeps one router in service while Kubernetes nodes are drained.
+- Router and HAProxy containers on Kubernetes have CPU and memory requests. Change them with `spec.routers.requests` and `spec.haproxy.requests`.
 
 ### Changed
 
-- **Breaking:** In predictive admission, if no engine in the fleet can prefill a prompt within the TTFT budget, the client receives a 400 error. Shorten the prompt, or raise `slo.ttft_s`. If a retry can succeed, the client receives a 429 error with `Retry-After`.
+- **Breaking:** With predictive admission, a prompt that is too long for the TTFT budget of every engine returns HTTP 400. Shorten the prompt or increase `slo.ttft_s`.
+- **Breaking:** Each request can contain only one prompt. Multiple prompts and empty prompt arrays return HTTP 400.
+- **Breaking:** On macOS, stop your local fleets with `narwhal deploy down --target local` before you upgrade.
+- **Breaking:** Engine URLs must start with `http://`. Engine IDs and model names cannot be empty, and `recovery.liveness_every` cannot be negative.
+- **Breaking:** Fleet files for SSH hosts cannot contain Kubernetes-only fields.
+- **Breaking:** SSH hosts cannot share a home directory.
+- **Breaking:** Quantities in fleet files and Helm values use `k` instead of `K`, as in Kubernetes.
+- Model downloads on SSH hosts need a subdirectory, such as `/data/model`.
+- The request journal does not store error messages from engines, because they can contain parts of the request.
 
 ### Fixed
 
-- The journal omits the messages of engine error responses, because an engine can repeat the request in them. The journal keeps the engine, the phase and the status.
-- If an engine rejects an invalid request, the client receives the engine's 400, 413 or 422 error.
-- If every engine fails, the router retries the recovery until the fleet can serve requests. Healthy engines that can serve both prefill and decode return to service while other engines are down.
-- The router responds to requests and health checks when fewer than `controller.min_decode` decode engines are available.
-- If an SGLang engine holds KV memory for aborted requests, a role change waits up to 45 seconds for the engine.
-- If every prefill engine or every decode engine of an SGLang fleet fails, a spare engine of the other role takes over.
-- An engine that is changing roles counts toward the minimum of its new role.
-- If a suspect engine is changing roles, the router probes it after the change.
-- An ejected SGLang engine can return to service after a role change when its peers have old KV transfer connections to it.
-- If a fleet of three or more engines slows down as a whole, its engines stay in service.
-- If an engine on probation moves to prefill, it leaves probation when its last decode stream ends.
-- TTFT estimates leave out decode engines that completed no handoff.
-- If you remove an engine from the fleet file but keep its SSH host, `narwhal deploy run` stops the engine and its sidecar.
-- If a router, witness or sidecar fails to start on an SSH host, its container stays on the host, and `docker logs` shows its output.
-- If the first write of `run.json` is interrupted, the next `narwhal deploy run` can use the run directory.
+- The fleet recovers without a restart after all engines fail.
+- SGLang fleets recover after all prefill engines or all decode engines fail.
+- The router stays responsive when there are too few decode engines.
+- SGLang engines can change roles after aborted requests, and return to service after a role change.
+- Engines stay in service when the whole fleet slows down.
+- Fixed HTTP 502 errors for invalid requests. The router returns HTTP 400, 413 or 422.
+- JSON with infinite numbers, invalid Unicode or very deep nesting returns HTTP 400.
+- Engine responses that are not valid JSON return HTTP 502.
+- A request with one prompt in an array works.
+- SGLang applies `max_tokens` when `max_completion_tokens` is null or 0.
+- SGLang chat responses without text return HTTP 200.
+- Streaming requests return HTTP 503 when the router shuts down before a retry.
+- Fixed requests that got stuck in the queue after another request was canceled.
+- A standby router stays on standby after a failed takeover, and restarts if its lease expires during the takeover.
+- `narwhal fleet` commands work while one of the two routers is down.
+- `narwhal deploy run` stops engines on SSH hosts after you remove them from the fleet file.
+- `narwhal deploy run` works after an interrupted first deployment.
+- Containers that fail to start on SSH hosts keep their logs.
+- `narwhal deploy status` works with deployments from earlier releases and with hosts where Docker is down.
+- `narwhal deploy status` ignores failures of engines that are not in the fleet.
+- `narwhal deploy plan` works after you add or remove an engine on SSH hosts.
+- `narwhal deploy plan --model` takes the number of GPUs per engine and the transport into account on Kubernetes.
 - Ctrl+C stops the live checks of `narwhal deploy run` and `narwhal deploy status`.
-- `narwhal deploy status` reports a fact that an earlier release did not record as `not recorded` and exits with 0 if every other check passes.
-- If the Docker daemon of an SSH host does not respond, `narwhal deploy status` reports `unreadable`.
-- `narwhal deploy run` refuses SSH hosts that share the home directory of the SSH user.
-- After a deployment to SSH hosts, the printed tunnel commands use the configured addresses and ports of Prometheus and Grafana.
-- On macOS, `narwhal deploy` commands find the processes of a local fleet after a clock correction.
-- **Breaking:** On macOS, stop each local fleet with `narwhal deploy down --target local` before you upgrade. The new release cannot find the processes of a fleet that an earlier release started.
-- If the response to a non-streaming request contains an unpaired surrogate or an infinite log probability, the client receives a 502 error, and the journal records the request as `failed`.
-- On SGLang, if a drain starts before the router sends a request to the engines, the router does not send the prefill request.
-- If a request body contains `NaN`, `Infinity`, an unpaired surrogate, a number with too many digits or values nested more than 500 levels deep, the client receives a 400 error.
-- If a request contains more than one prompt or an empty prompt array, the client receives a 400 error. A request with one prompt in an array returns 200.
-- On SGLang, `max_tokens` applies when `max_completion_tokens` is null or 0.
-- On SGLang, a chat completion without text returns 200.
-- If a client cancels a request while SGLang prefill is open, the journal records the request as cancelled.
-- If the router stops serving before it retries a streaming request, the client receives a 503 error.
-- After a request that waits for an engine connection is cancelled, the next request in the queue gets the connection.
-- `controller.minPrefill` and `controller.minDecode` can be greater than 1 if the fleet has enough engines.
-- `discover` selects the RoCE v2 address that matches the fabric address of the engine.
-- **Breaking:** `narwhal config validate` and the router refuse an engine URL without `http://`, a host or a valid port, an empty engine ID, an empty model name and a negative `recovery.liveness_every`. Change an `https://` engine URL to `http://`.
-- On Kubernetes, the first-token estimate of `narwhal deploy plan --model` uses `gpusPerEngine` and the transport in the fleet file.
-- **Breaking:** On SSH hosts, `narwhal deploy` refuses a fleet file that sets a Kubernetes-only field. Remove the field.
-- If `discover` stops the engines and is then interrupted, the NarwhalFleet reports that it is not serving.
-- If an engine fails a check and you remove it from the fleet, `Ready` and `narwhal deploy status` ignore the failure.
-- If the Kubernetes controller cannot export a run, the client receives the error.
-- After the Kubernetes controller fails to write the run record, its next pass continues the run.
-- If a takeover fails or is refused, the standby router does not become the primary.
-- If the lease of a standby router expires during a takeover, the router exits with status 3, and its supervisor starts it again as the standby.
-- `narwhal fleet` commands work when one router of a pair does not respond.
-- For each request rate, a capacity trial lists only the role changes at that rate.
-- If an engine returns an HTTP error while `narwhal-profile` measures several engines, the command prints the error.
-- `narwhal-check --calibration-base` measures the groups of a restarted engine again.
-- On Kubernetes, engine pods can read a fetched checkpoint on a volume that enforces file permissions.
-- A model fetch works on a volume with a `lost+found` directory that the fetch Job cannot read.
-- A model fetch works when the S3 endpoint includes the default port, such as `:443`.
-- After a model fetch on Kubernetes, the next `model` stage skips the hashes of the weight files.
-- On SSH hosts, `narwhal deploy` refuses a model fetch into a directory directly below `/`.
-- On SSH hosts, `narwhal deploy plan` lists the stages of a fleet that gained or lost an engine.
-- The fleet file and the Helm values accept the quantity unit `k` and refuse `K`, as Kubernetes does.
+- The tunnel commands for Prometheus and Grafana use the configured addresses and ports.
+- `controller.minPrefill` and `controller.minDecode` accept values above 1.
+- Fixed the selection of the RoCE v2 address for each engine.
+- The NarwhalFleet status is correct after an interrupted `discover` stage.
+- Kubernetes deployments continue after a failed write of the run record, and failed exports return an error.
+- Engine pods can read downloaded models on volumes with file permissions.
+- Model downloads work with `lost+found` directories and with S3 endpoints that include a port.
+- `narwhal-profile` prints HTTP errors from engines.
+- `narwhal-check --calibration-base` measures restarted engines again.
 
 ## [0.55.1] - 2026-12-07
 

@@ -200,7 +200,7 @@ def _aborted(event: SseEvent) -> bool:
 
 
 def sse_finish_reason(event: SseEvent) -> tuple[str, str] | None:
-    """Finish reason and message of the first choice that has a finish reason."""
+    """Finish reason and message of the first finished choice."""
     obj = event.data
     choices = obj.get("choices") if obj is not None else None
     if not isinstance(choices, list):
@@ -221,7 +221,7 @@ def sse_token_bearing(event: SseEvent, dialect: EngineDialect, endpoint: str | N
         return ids is None or bool(ids)
     if sse_token_count(event) > 0:
         return True
-    # SGLang ends an aborted chat stream with a finish reason and no text.
+    # SGLang sends a finish reason without text for an aborted chat stream.
     return sse_finished(event) and (not dialect.token_ids or not _aborted(event))
 
 

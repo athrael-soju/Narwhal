@@ -14,7 +14,9 @@
 
 Stage new files with `git add` before you run `make check`.
 
-Continuous integration (CI) runs on pull requests to `main` and `integration` that are ready for review. On a draft, only the `gates` job runs. The job fails, which blocks the merge. If a pull request from a fork changes its base branch, close and reopen it to run CI. To run CI on another branch:
+Continuous integration (CI) runs on pull requests to `main` and `integration` that are ready for review. If you change the base branch of a pull request from a fork, close and reopen it to run CI.
+
+To run CI on another branch:
 
 ```bash
 gh workflow run ci.yml --ref <branch>
@@ -97,7 +99,7 @@ Write a one-line docstring for each module and each public class, function and m
 | Kind | Form | Example |
 | --- | --- | --- |
 | Module, class or record | Noun phrase | `"""Decode drift tracker with a health verdict for each engine."""` |
-| Function that acts | Starts with its verb | `"""Remove an engine from placement until it is readmitted."""` |
+| Function that acts | Starts with its verb | `"""Eject an engine from placement."""` |
 | Function that returns a value | Names the value | `"""Engines on probation."""` |
 | Predicate | Starts with "Whether" | `"""Whether the placement price fits the budget of its phase."""` |
 | Test module | "Tests for" and the behavior | `"""Tests for decode drift windows and health verdicts."""` |

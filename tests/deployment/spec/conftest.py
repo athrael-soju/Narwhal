@@ -178,7 +178,7 @@ def write_yaml(tmp_path: Path) -> Callable[[object], Path]:
 
 
 def roce_gids(address: str, interface: str = "ib0") -> list[dict[str, Any]]:
-    """GID table of a RoCE port with link-local and IPv4 entries of both versions."""
+    """GID table of a RoCE port."""
     gids = ("fe80::1", "fe80::1", f"::ffff:{address}", f"::ffff:{address}")
     types = ("IB/RoCE v1", "RoCE v2") * 2
     return [
@@ -227,7 +227,7 @@ def observed(
 
 @pytest.fixture
 def gid_table() -> Callable[..., list[dict[str, Any]]]:
-    """Function that makes the GID table of a RoCE port."""
+    """Factory for RoCE GID tables."""
     return roce_gids
 
 

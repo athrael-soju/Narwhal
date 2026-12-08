@@ -1,4 +1,4 @@
-"""Tests for the host checks of discover, engine removal and hosts without Docker."""
+"""Tests for host checks, engine removal and missing Docker."""
 
 from __future__ import annotations
 
@@ -39,7 +39,7 @@ esac
 
 
 class Hosts:
-    """SSH client that runs each script in the home directory of a host, with a fake Docker."""
+    """SSH client with a local home directory and fake Docker."""
 
     def __init__(self, directory: Path) -> None:
         self.directory = directory
@@ -50,7 +50,7 @@ class Hosts:
         docker.chmod(0o755)
 
     def containers(self, host: str) -> Path:
-        """Directory with one file for each container of a host."""
+        """Container directory of a host."""
         path = self.directory / "containers" / host
         path.mkdir(parents=True, exist_ok=True)
         return path
@@ -116,7 +116,7 @@ def discover(env, tmp_path, hosts, monkeypatch):
 
 @pytest.fixture
 def inspect_engines(env, tmp_path, hosts, monkeypatch):
-    """Function that inspects both engine hosts and returns its messages and forgotten stages."""
+    """Function that inspects both engine hosts."""
 
     def run():
         deployment = Deployment(tmp_path / "run", env)
@@ -141,7 +141,7 @@ def inspect_engines(env, tmp_path, hosts, monkeypatch):
 
 
 def started(entry, hosts, number, host):
-    """Record entries of an engine and its sidecar that run on a host."""
+    """Run record entries of an engine and its sidecar."""
     role, container = f"engine-{number}", f"e{number}"
     for name in (container, f"narwhal-{RUN_ID}-sidecar-{number}"):
         (hosts.containers(host) / name).touch()

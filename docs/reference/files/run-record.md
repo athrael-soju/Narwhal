@@ -133,7 +133,7 @@ The key of an entry is the stage name, or `<stage>[<instance>]` for a stage that
 | `interrupted` | A later runner found the attempt still `running` after its runner ended, or the action stopped part-way. | set | set |
 | `invalidated` | A passed or interrupted attempt is not current: the output of an earlier stage changed, a product of another instance of the stage changed, or a fact the attempt produced was spent. | set | null |
 
-If an engine, host or network path leaves the fleet, its attempts that did not pass also become `invalidated`. `Ready` and `narwhal deploy status` ignore these attempts.
+When you remove an engine, host or network path, its unfinished attempts also become `invalidated`. `Ready` and `narwhal deploy status` ignore them.
 
 Only an `invalidated` entry has `invalidation`. Only a `passed` or `invalidated` entry can have `reused`.
 
@@ -159,7 +159,7 @@ For the metrics that the router derives from it, see [Deployment and process met
 | `qualified_at` | float or null | Time of the latest passed `preflight`. |
 | `profiled_at` | float or null | Time of the latest passed `profile`. |
 | `calibrated_at` | float or null | Time of the latest passed `calibrate`. |
-| `stages` | list | One row for each covered stage entry, in stage order. The list omits each entry whose `invalidation` is `the last run did not include this instance`. |
+| `stages` | list | One row for each covered stage entry, in stage order. Excludes removed engines, hosts and network paths. |
 | `fabric` | list | One row for each passed `fabric-edge` entry whose attempt directory contains `edge-results.json`, sorted by edge. |
 | `engines` | list | One row for each passed `attest-capture` entry, sorted by engine ID. |
 | `engine_nodes` | list | Kubernetes only: `iid`, `node` and `ready` of each engine, sorted by engine ID. |

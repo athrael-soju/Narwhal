@@ -32,7 +32,6 @@ class Stat(NamedTuple):
 
 
 DARWIN = sys.platform == "darwin"
-# Ticks per second of a start time, which counts from boot on Linux and from the epoch on macOS.
 CLOCK_TICKS = os.sysconf("SC_CLK_TCK")
 
 

@@ -31,7 +31,7 @@ The engine passes through these states:
 | State | Meaning | Readmission |
 | --- | --- | --- |
 | `draining` | The router places no new request on the engine, and the engine still has requests. | Refused. Wait for `drained`. |
-| `drained` | The last request finished. The engine stays out of placement. Other engines can still pull KV from it until `ready_to_stop` is `true`. | Required to return the engine to placement. |
+| `drained` | The last request finished. The engine stays out of placement. Wait for `ready_to_stop` before you stop it. | Required to return the engine to placement. |
 | `blocked` | The router could not read the process identity of the engine from its attestation sidecar. The drain request returns HTTP 503. | Required, once the sidecar responds. |
 
 `drain` prints one line, in the form `drain <engine> at <router>: <outcome>`, with the reason when the router refused the request.

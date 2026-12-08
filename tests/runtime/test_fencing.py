@@ -57,7 +57,7 @@ class Fleet(httpx.AsyncBaseTransport):
         }
 
     def engine(self, request: httpx.Request) -> httpx.Response:
-        """Response of an engine: the prefill role, and success after the queued refusals."""
+        """Engine response with the prefill role or a queued error."""
         if request.url.path == SWITCH:
             if self.refusals:
                 message = self.refusals.pop()

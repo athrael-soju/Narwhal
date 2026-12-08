@@ -150,6 +150,6 @@ The operation `start HAProxy` fails with one of these causes:
 
 `narwhal deploy status` exits with status 3 when no stage is `failed` or `timeout` and a live check of a stage's recorded process reports a state other than `holds`, `restarted and checked` or `not recorded`. For the meaning of each state, see [Check the deployment](../operate/state.md#check-the-deployment).
 
-For `restarted, not checked` or `not observed`, run `status` again when no other command uses the run directory. For any other state, run `narwhal deploy run` again. It runs the stages whose recorded facts are not current. See [Rerunning a deployment](../deploy/rerun.md).
+For `restarted, not checked` or `not observed`, wait for the other command to finish and run `status` again. For other states, run `narwhal deploy run`. It runs the stages whose recorded facts are not current. See [Rerunning a deployment](../deploy/rerun.md).
 
 `status` also prints `<container> on <host>, the <name>: <running|exited>, from a start the run never recorded; the next narwhal deploy run or down removes it` for a container that an interrupted or failed start left on a host.

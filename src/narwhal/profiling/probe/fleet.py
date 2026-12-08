@@ -216,7 +216,7 @@ def _lane_worker(
     try:
         return asyncio.run(lane)
     except httpx.HTTPStatusError as error:
-        # The parent process cannot unpickle an httpx.HTTPStatusError.
+        # Pickle cannot restore httpx.HTTPStatusError.
         raise httpx.HTTPError(str(error)) from None
 
 

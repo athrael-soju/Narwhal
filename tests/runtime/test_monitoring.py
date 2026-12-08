@@ -193,7 +193,7 @@ async def test_a_monitoring_pass_publishes_the_handoff_with_no_failed_stage(prob
 
 @pytest.fixture
 def validations(monkeypatch) -> list[list[str]]:
-    """Failures that each readmission validation reports for p0, one list for each attempt."""
+    """Validation failures of p0 for each attempt."""
     outcomes: list[list[str]] = []
 
     async def validate(router, engines, **options):
@@ -208,7 +208,7 @@ def validations(monkeypatch) -> list[list[str]]:
 
 @pytest.fixture
 def attested_router(make_router, write_profiles, engines, contract, clock):
-    """Router with an engine contract whose engine calls reach the fake engines."""
+    """Router with an engine contract and fake engines."""
     write_profiles(["p0", "d0", "d1"])
     return make_router(httpx.MockTransport(engines), clock=clock, engine_contract=contract)
 

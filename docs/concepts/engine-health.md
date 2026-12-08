@@ -52,7 +52,7 @@ The router calls the health route of the engine once. When the engine responds, 
 
 ### Inference verification
 
-The router marks the engine as an inference suspect and places it on hold until an inference probe passes. The probe sends one token through a prefill engine and a decode engine. For a suspect decode engine, the probe uses the prefill engine of the failed request first, then another available prefill engine. For a suspect prefill engine, the probe uses the available decode engines. If the suspect is changing roles or refreshing its KV transfer state, the router probes it afterward.
+The router marks the engine as an inference suspect and places it on hold until an inference probe passes. The probe sends one token through a prefill engine and a decode engine. For a suspect decode engine, the probe uses the prefill engine of the failed request first, then another available prefill engine. For a suspect prefill engine, the probe uses the available decode engines. If the engine is changing roles, the probe runs afterward.
 
 - When both legs pass, the router clears the streaks and ends the hold.
 - When a leg of the suspect fails, the router ejects the engine with the cause `inference_probe`.
@@ -96,13 +96,13 @@ Each engine has a baseline, which is a moving average of its scores while it is 
 limit = recovery.health.drift_band * max(baseline, 1.0)
 ```
 
-A slowdown that affects the whole fleet is no reason to remove one engine. When at least three engines in service have a score from the last two windows and half or more of the other engines are also over their band, the window does not count against the engine. The window counts again when the score of the engine exceeds `recovery.health.relative_band` times the median score of the others. A `relative_band` of zero turns this exception for fleet-wide slowdowns off.
+A slowdown that affects the whole fleet is no reason to remove one engine. When at least three engines have a score and half or more of the other engines are also over their band, the window does not count against the engine. The window counts again when the score of the engine exceeds `recovery.health.relative_band` times the median score of the others. A `relative_band` of zero turns this exception for fleet-wide slowdowns off.
 
 The tracker counts consecutive windows over the band:
 
 - After `recovery.health.probation_windows`, the engine goes on probation. The scheduler adds `recovery.health.probation_penalty_s` to every placement price on the engine, so other engines take new work first.
 - At `recovery.health.evict_windows`, the router ejects the engine with the cause `drift`.
-- After `recovery.health.recovery_windows` consecutive windows within the band, the engine leaves probation. An engine in the prefill role leaves probation when its last decode stream ends.
+- After `recovery.health.recovery_windows` consecutive windows within the band, the engine leaves probation. An engine that moves to prefill leaves probation after its last decode stream.
 
 `probation` in the state lists the engines on probation. `health` reports the scored and undersampled windows of each engine.
 
@@ -112,21 +112,7 @@ The router does not put an engine on hold, eject it after a failed probe or ejec
 
 Ejection for connection failures and for liveness has no such exception.
 
-## Requests on a lost engine
-
-Requests on an ejected engine stay there until they finish or time out. An SGLang engine must be idle to change roles, and a request that waits for an ejected engine can keep a healthy engine busy.
-
-In an SGLang fleet, the router ends a waiting request when all of these conditions apply:
-
-- The request has no output.
-- The engine was ejected with the cause `connection`, `liveness`, `health_probe` or `inference_probe`.
-- A role is below its minimum.
-- The other role has more engines than its minimum, and each of its unpinned engines is busy.
-- The request keeps one of these unpinned engines busy.
-
-The request then follows the [retry rules](admission.md#retries).
-
-In an SGLang fleet, a queued request can hold a prefill engine while it waits for a decode engine. The router returns HTTP 503 for this request when every decode engine is ejected or draining, prefill has more engines than its minimum, and each unpinned prefill engine is busy.
+Requests that are already on an ejected engine finish or time out. SGLang engines must be idle to change roles, so the router cancels waiting requests that block an urgent role change. These requests follow the [retry rules](admission.md#retries).
 
 ## Readmission
 
