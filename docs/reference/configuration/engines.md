@@ -67,7 +67,7 @@ What discover reads to place the engines on nodes and GPUs, and the interface, p
 | `engines.resources.runtimeClassName` | | DNS subdomain name, at most 253 characters | The RuntimeClass of nodes whose default container runtime exposes no GPUs. |
 | `engines.fabricInterface` | | Network interface name, 1 to 15 characters | The network interface that carries every engine's KV transfers, unless its entry of nodes sets its own. Without either, discover derives each engine's: the chosen HCA's interface for `ucx_rdma`, else the default route's. |
 | `engines.rdma` | | Object | The RDMA port settings of every `ucx_rdma` engine, unless its entry of nodes sets its own. Without either, discover derives each engine's from its HCA port. |
-| `engines.rdma.gidIndex` | | 0 to 255 | The GID index of the HCA port. |
+| `engines.rdma.gidIndex` | | 0 to 255 | The GID index of the HCA port. By default, discover selects the RoCE v2 GID that matches the fabric address, or GID 0 of an InfiniBand port. |
 | `engines.rdma.roceMode` | | `v2`, `v1` or `infiniband` | `v2` or `v1` for RoCE, or `infiniband` for a native InfiniBand port. |
 | `engines.ports` | | Object | The ports every engine serves on, unless its entry of nodes sets its own. Engine n, the first being 1, uses by default engine port 8000+n, attestation port 9000+n, side channel port 5600+n and the UCX TCP ports from 20000+100(n-1) for 100 ports, so engines that share a host never share a port. |
 | `engines.ports.engine` | | 1 to 65535 | The engine's HTTP port. |
@@ -78,7 +78,7 @@ What discover reads to place the engines on nodes and GPUs, and the interface, p
 | `engines.nodes[].node` | | DNS subdomain name, at most 253 characters | On SSH hosts, the name of the engine's host in `spec.ssh.hosts`; on Kubernetes, the node its pod runs on. Required. |
 | `engines.nodes[].fabricInterface` | | Network interface name, 1 to 15 characters | The network interface that carries this engine's KV transfers, in place of `engines.fabricInterface` and the one discover derives. |
 | `engines.nodes[].rdma` | | Object | This engine's RDMA port settings, in place of `engines.rdma` and those discover derives. |
-| `engines.nodes[].rdma.gidIndex` | | 0 to 255 | The GID index of the HCA port. |
+| `engines.nodes[].rdma.gidIndex` | | 0 to 255 | The GID index of the HCA port. By default, discover selects the RoCE v2 GID that matches the fabric address, or GID 0 of an InfiniBand port. |
 | `engines.nodes[].rdma.roceMode` | | `v2`, `v1` or `infiniband` | `v2` or `v1` for RoCE, or `infiniband` for a native InfiniBand port. |
 | `engines.nodes[].ports` | | Object | This engine's ports in place of `engines.ports`. Engines that share a host or node need ports no other engine there uses: engine pods run on the node's host network, and the controller checks them. |
 | `engines.nodes[].ports.engine` | | 1 to 65535 | The engine's HTTP port. |
