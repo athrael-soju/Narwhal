@@ -40,6 +40,7 @@ from .outcomes import (
     client_rejection,
     error_response,
     failure_reason,
+    recorded_error,
 )
 from .records import (
     deadline_response,
@@ -467,7 +468,7 @@ def _failure(state: RequestLifecycle, exc: Exception) -> JSONResponse:
         return _client_failure(state, exc, rejection, reason)
     status = _status_of(exc)
     expired = isinstance(exc, RequestExpired | QueueExpired | HandoffExpired)
-    detail = f"{type(exc).__name__}: {exc}".rstrip(": ")
+    detail = f"{type(exc).__name__}: {recorded_error(exc)}".rstrip(": ")
     kind = "expired" if expired else state.phase
     if isinstance(exc, HandoffExpired):
         kind = "handoff_expired"
@@ -514,7 +515,7 @@ def _client_failure(
     response = error_response(exc.status, error_type, rejection)
     state.finish(
         "failed",
-        error=f"{type(exc).__name__}: {exc}",
+        error=f"{type(exc).__name__}: {recorded_error(exc)}",
         status=exc.status,
         reason=reason,
         error_type=error_type,

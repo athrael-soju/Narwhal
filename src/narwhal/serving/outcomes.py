@@ -109,6 +109,11 @@ _ECHOED_KEYS = frozenset({"input", "input_value", "ctx", "url"})
 _ECHOED_VALUE = re.compile(r"input_value=(?:'[^']*'|\"[^\"]*\"|\S+)")
 
 
+def recorded_error(exc: BaseException) -> str:
+    """Error text for the journal, without the engine text that can repeat the request."""
+    return exc.summary if isinstance(exc, EngineError) else str(exc)
+
+
 def _engine_message(detail: str) -> str:
     try:
         payload = json.loads(detail)

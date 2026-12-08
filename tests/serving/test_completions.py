@@ -138,15 +138,21 @@ async def test_a_stream_holds_metadata_frames_until_the_first_token(client, engi
 @pytest.mark.parametrize(
     ("host", "reply", "status", "phase", "detail"),
     [
-        ("p0", (500, "boom"), 502, "prefill", "boom"),
-        ("p0", (504, "slow"), 504, "prefill", "slow"),
+        ("p0", (500, "boom"), 502, "prefill", "http://p0:8000 failed (500)"),
+        ("p0", (504, "slow"), 504, "prefill", "http://p0:8000 failed (504)"),
         ("p0", (200, {"choices": []}), 502, "prefill", "no handoff"),
         ("p0", None, 502, "prefill", "peer closed"),
-        ("d0", (500, "boom"), 502, "decode", "boom"),
+        ("d0", (500, "boom"), 502, "decode", "http://d0:8000 failed (500)"),
         ("d0", (200, sse()), 502, "decode", "[DONE] before any token"),
         ("d0", (200, sse(chunk("a", 1), done=False)), 502, "decode", "before the [DONE]"),
-        ("d0", (200, sse({"error": {"message": "oom", "code": 503}})), 502, "decode", "oom"),
-        ("d0", (408, "late"), 504, "decode", "late"),
+        (
+            "d0",
+            (200, sse({"error": {"message": "oom", "code": 503}})),
+            502,
+            "decode",
+            "d0:8000 failed (503)",
+        ),
+        ("d0", (408, "late"), 504, "decode", "http://d0:8000 failed (408)"),
     ],
     ids=[
         "prefill-error",
@@ -726,6 +732,47 @@ async def test_a_long_tokenize_rejection_gives_only_the_engine_message(
 
     assert response.status_code == 400
     assert response.json()["error"]["message"] == message
+
+
+ABORT_REASON = {"type": "abort", "message": "zebra"}
+ABORT = {"choices": [{"index": 0, "text": "", "finish_reason": ABORT_REASON}]}
+
+
+@pytest.mark.parametrize("attempts", [1, 2], ids=["failed", "retried"])
+@pytest.mark.parametrize("stream", [False, True], ids=["buffered", "streamed"])
+@pytest.mark.parametrize(
+    ("path", "reply"),
+    [
+        *(
+            (path, (status, reply))
+            for path in ("p0/tokenize", "p0/v1/completions", "d0/v1/completions")
+            for status in (400, 500)
+            for reply in ("zebra", {"error": {"message": "zebra"}})
+        ),
+        ("d0/v1/completions", (200, sse({"error": {"message": "zebra", "code": 500}}))),
+        ("d0/v1/completions", (200, sse(chunk("a", 1), {"error": {"message": "zebra"}}))),
+        ("d0/v1/completions", (200, sse(ABORT))),
+    ],
+)
+async def test_the_journal_and_the_log_omit_the_message_of_an_engine(
+    build, connect, make_config, engines, journal, caplog, path, reply, stream, attempts
+):
+    caplog.set_level("DEBUG")
+    config = make_config(tokenize=True, serving=_serving(max_attempts=attempts))
+    client = await connect(build(config))
+    for host in ("p0", "d0"):
+        if path == "p0/tokenize":
+            engines.queue(f"{host}/tokenize", reply)
+        engines.queue(f"{host}/tokenize", (200, {"count": 1}))
+    if path != "p0/tokenize":
+        engines.queue(path, reply)
+
+    await client.post("/v1/completions", json={"prompt": "zebra", "stream": stream})
+
+    [row] = journal()
+    assert "zebra" not in json.dumps(row) + caplog.text
+    [failure] = row["attempt_failures"][:1] or [{"error_message": row["error"]}]
+    assert path.partition("/")[0] in failure["error_message"] or path == "p0/tokenize"
 
 
 async def test_a_body_at_the_nesting_limit_reaches_the_engine(client, engines):
