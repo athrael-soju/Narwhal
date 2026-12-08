@@ -40,6 +40,7 @@ FULL = {
         "kv_lease_s": 6,
         "memory_reserve_mib": 1024,
         "bound_kv_cache": True,
+        "guided_decoding": False,
         "kv_events": False,
         "extra_args": ["--free_gpu_memory_fraction", "1", "--trust_remote_code"],
         "environment": {"TLLM_LOG_LEVEL": "INFO"},
@@ -110,6 +111,11 @@ def test_launcher_accepts_tool_call_options(runtime, name, args):
     validate(name, runtime(name, extra_args=args))
 
 
+def test_vllm_auto_tool_choice_requires_parser(runtime):
+    with pytest.raises(ValueError, match="requires --tool-call-parser"):
+        validate("vllm", runtime("vllm", extra_args=["--enable-auto-tool-choice"]))
+
+
 @pytest.mark.parametrize(
     ("fields", "problem"),
     [
@@ -170,6 +176,7 @@ SHARE = "--free_gpu_memory_fraction"
         pytest.param({"kv_lease_s": 5}, "runtime.kv_lease_s", id="short-lease"),
         pytest.param({"memory_reserve_mib": 0}, "runtime.memory_reserve_mib", id="reserve"),
         pytest.param({"bound_kv_cache": "yes"}, "runtime.bound_kv_cache", id="bound-not-bool"),
+        pytest.param({"guided_decoding": "no"}, "runtime.guided_decoding", id="guided-not-bool"),
         pytest.param({"bound_kv_cache": True}, SHARE, id="bound-no-share"),
         pytest.param({"bound_kv_cache": True, "extra_args": [SHARE, "1.5"]}, SHARE, id="high"),
         pytest.param({"bound_kv_cache": True, "extra_args": [SHARE, "half"]}, SHARE, id="text"),

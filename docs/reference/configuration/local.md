@@ -104,6 +104,7 @@ A dev template is a JSON document. A template whose `start` is `direct` download
 | `runtime.max_num_seqs` | Requests each engine runs at once. |
 | `runtime.decode_cuda_graph_memory_gb` | GPU memory in GB that a decode engine reserves for CUDA graphs. |
 | `runtime.memory_reserve_mib` | GPU memory in MiB that each engine leaves free. |
+| `runtime.guided_decoding` | Whether a TensorRT-LLM engine supports structured output. |
 | `runtime.ready_seconds` | Seconds an engine may take to become ready. |
 | `runtime.environment.<name>` | Environment variables of each engine process. |
 | `runtime.gguf_plugin_source_revision` | Commit of the vLLM GGUF plugin source. |

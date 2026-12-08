@@ -153,6 +153,62 @@ async def test_sglang_tool_call_uses_engine_token_count(
     assert (row["output_len"], row["token_accounting"]) == (80, "reported")
 
 
+HELD = {"choices": [{"index": 0, "delta": {"content": None}}]}
+
+
+@pytest.mark.parametrize(
+    ("fleet", "started", "gap"),
+    [
+        ({"backend": "trtllm", "connector": "ucx"}, [ROLE, HELD], 0.01),
+        ({"backend": "sglang", "connector": "mooncake"}, [ROLE], 3.0),
+    ],
+    ids=["trtllm", "sglang"],
+)
+async def test_held_back_tool_call_is_not_a_stall(
+    build, connect, make_config, engines, monkeypatch, fleet, started, gap
+):
+    app = build(make_config(**fleet))
+    monitor, now, release, stalled = app.state.router.monitor, [1000.0], asyncio.Event(), []
+    record = monitor.output_token
+    monkeypatch.setattr(monitor, "_clock", lambda: now[0])
+
+    def hold() -> None:
+        if not release.is_set():
+            now[0] += gap
+            stalled.append(monitor.stalled_gap("d0"))
+            release.set()
+
+    def output_token(iid: str, rid: str) -> None:
+        record(iid, rid)
+        asyncio.get_running_loop().call_soon(hold)
+
+    monkeypatch.setattr(monitor, "output_token", output_token)
+    params = {"ctx_request_id": 11, "first_gen_tokens": [5]}
+    prefilled = {"choices": [{"index": 0, "disaggregated_params": params}], "prompt_token_ids": [1]}
+    if fleet["backend"] == "trtllm":
+        engines.queue("p0", (200, prefilled))
+    call = sse(tool_call("tool_calls"), USAGE)
+    engines.queue("d0", (200, [sse(*started, done=False), release, call]))
+    client = await connect(app)
+
+    request = client.post("/v1/chat/completions", json=TOOL_CHAT)
+    response = await asyncio.wait_for(request, 1)
+
+    assert response.status_code == 200
+    assert max(*stalled, monitor.current_token_interval("d0")) < 0.02
+
+
+async def test_sglang_completion_counts_token_ids(build, connect, make_config, engines, journal):
+    engines.queue("d0", (200, sse(chunk("a", 1), chunk("b", 2, finish_reason="stop"), USAGE)))
+    client = await connect(build(make_config(backend="sglang", connector="mooncake")))
+    options = {"stream": True, "stream_options": {"include_usage": True}}
+
+    await client.post("/v1/completions", json={**PROMPT, **options})
+
+    [row] = journal()
+    assert (row["decode_tokens_observed"], row["token_accounting"]) == (2, "token_ids")
+
+
 async def test_stream_relays_sglang_extension_chunk(build, connect, make_config, engines):
     extension = {"choices": [], "usage": None, "sglext": {"cached_tokens_details": {}}}
     engines.queue("d0", (200, sse(ROLE, tool_call("tool_calls"), extension, USAGE)))

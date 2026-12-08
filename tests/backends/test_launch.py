@@ -36,13 +36,14 @@ def values(args, expected):
 @pytest.mark.parametrize("name", ["vllm", "sglang", "trtllm"])
 def test_dev_runtime_builds_a_record_the_launcher_accepts(runtime, tmp_path, name):
     extra = {"max_model_len": 4096, "max_num_seqs": 8, "environment": {}, "memory_reserve_mib": 1}
-    template = {**runtime(name), **extra}
+    template = {**runtime(name), **extra, "guided_decoding": False}
 
     record = launcher(name).dev_runtime(template, tmp_path, 0.4)
 
     launcher(name).validate_runtime(record)
     assert launcher(name).memory_fraction(record["extra_args"]) == "0.4"
     assert (record["context_length"], record["max_sequences"]) == (4096, 8)
+    assert record.get("guided_decoding") is (False if name == "trtllm" else None)
 
 
 def test_vllm_serve_configures_nixl_with_the_runtime_lease(runtime):

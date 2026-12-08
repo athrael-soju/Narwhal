@@ -141,6 +141,7 @@ class InstanceMonitor:
         self._prefilled_at: dict[str, float] = {}
         self._decode_started: set[str] = set()
         self._decode_ended: set[str] = set()
+        self._untimed: set[str] = set()
         self._missed_first_token: set[str] = set()
         self._cold: set[str] = set()
         self._warm_at: dict[str, float] = {}
@@ -326,6 +327,11 @@ class InstanceMonitor:
             and any(rid not in self._decode_started for rid in inst.decode)
         )
 
+    def output_started(self, iid: str, rid: str) -> None:
+        """Record the first output of a request and leave its later gaps out of decode timing."""
+        self.output_token(iid, rid)
+        self._untimed.add(rid)
+
     def output_token(self, iid: str, rid: str) -> None:
         """Record one output token of a request on a decode engine."""
         now = self._clock()
@@ -334,7 +340,9 @@ class InstanceMonitor:
             self._last_token[rid] = now
             return
         prev = self._last_token.get(rid)
-        if prev is not None and rid in self._decode_started:
+        if rid in self._untimed:
+            pass
+        elif prev is not None and rid in self._decode_started:
             inst = self.instances[iid]
             window = self._windows[iid]
             if inst.prefill or prev < self._last_prefill_activity.get(iid, float("-inf")):
@@ -382,6 +390,7 @@ class InstanceMonitor:
             self._prefilled_at.pop(rid, None)
             self._decode_started.discard(rid)
             self._decode_ended.discard(rid)
+            self._untimed.discard(rid)
             self._decoding_on.pop(rid, None)
             self.on_capacity_change()
             return
@@ -397,6 +406,7 @@ class InstanceMonitor:
         self._prefilled_at.pop(rid, None)
         self._decode_started.discard(rid)
         self._decode_ended.discard(rid)
+        self._untimed.discard(rid)
         if had_prefill is not None:
             self._prefill_sent.get(iid, set()).discard(rid)
             self._prefill_changed(iid)
@@ -429,20 +439,21 @@ class InstanceMonitor:
         self._lent[iid] = history + running
         self._prune_lent(iid)
 
+    def _timed(self, iid: str) -> list[str]:
+        """Ids of the started requests of an engine whose token gaps are decode timing."""
+        return [
+            rid
+            for rid in self.instances[iid].decode
+            if rid in self._last_token and rid in self._decode_started and rid not in self._untimed
+        ]
+
     def _prune_lent(self, iid: str) -> None:
         """Drop the ended lent spans that no running stream overlaps."""
         windows = self._lent.get(iid)
         if not windows:
             self._lent.pop(iid, None)
             return
-        oldest = min(
-            (
-                self._last_token[rid]
-                for rid in self.instances[iid].decode
-                if rid in self._last_token and rid in self._decode_started
-            ),
-            default=self._clock(),
-        )
+        oldest = min((self._last_token[rid] for rid in self._timed(iid)), default=self._clock())
         kept = [w for w in windows if w.rid is not None or w.end > oldest]
         if kept:
             self._lent[iid] = kept
@@ -486,11 +497,7 @@ class InstanceMonitor:
         if instance.prefill or self._windows[iid].prefill_overlap:
             return False
         boundary = self._last_prefill_activity.get(iid, float("-inf"))
-        return not any(
-            self._last_token[rid] < boundary
-            for rid in instance.decode
-            if rid in self._last_token and rid in self._decode_started
-        )
+        return not any(self._last_token[rid] < boundary for rid in self._timed(iid))
 
     def mean_token_interval(self, iid: str) -> float:
         """Mean token interval of an engine over the last closed interval."""
@@ -520,10 +527,8 @@ class InstanceMonitor:
         now = self._clock()
         gaps = [
             self._unpriced_gap(iid, self._last_token[rid], now)
-            for rid in self.instances[iid].decode
-            if rid in self._last_token
-            and rid in self._decode_started
-            and rid not in self._decode_ended
+            for rid in self._timed(iid)
+            if rid not in self._decode_ended
         ]
         return max(gaps, default=0.0)
 
