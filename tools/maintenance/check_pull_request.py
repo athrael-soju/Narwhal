@@ -17,6 +17,9 @@ from tools.maintenance.live_tests import REPOSITORY, api
 
 GUIDE = f"https://github.com/{REPOSITORY}/blob/main/CONTRIBUTING.md#pull-requests"
 LIVE_TESTS = f"https://github.com/{REPOSITORY}/blob/main/DEVELOPMENT.md#live-tests"
+ACCEPT_LIVE_TESTS = (
+    f"https://github.com/{REPOSITORY}/blob/main/DEVELOPMENT.md#accept-live-test-results"
+)
 EXEMPT = "guide-exempt"
 MAX_WORDS = 400
 # Title types for changes that affect Narwhal users.
@@ -94,7 +97,9 @@ def problems(title: str, body: str, files: Iterable[str]) -> Iterator[str]:
         yield 'Describe the change under "## [Unreleased]" in CHANGELOG.md.'
 
 
-def live_problems(body: str, tests: set[str], passed: bool) -> Iterator[str]:
+def live_problems(
+    body: str, tests: set[str], acceptance: str, *, head_sha: str = ""
+) -> Iterator[str]:
     """Messages for live test results that are missing or not yet accepted."""
     if not tests:
         return
@@ -102,13 +107,40 @@ def live_problems(body: str, tests: set[str], passed: bool) -> Iterator[str]:
     results = sections(description(written(body))).get("live test results", "")
     if not COMMIT.search(results):
         yield (
-            f"Add the results and commit SHA for {names} to the "
-            f'"## Live test results" section. See {LIVE_TESTS}'
+            f"This PR requires live GPU tests ({names}). Add the test results and tested commit "
+            f'SHA to the "## Live test results" section, or have a maintainer add '
+            f"`{live_tests.WAIVED}`. See {LIVE_TESTS}"
         )
-    elif not passed:
+        return
+    commit = f" ({head_sha[:9]})" if head_sha else ""
+    if acceptance == "missing":
+        yield (
+            f"This PR requires live GPU tests ({names}), but the `{live_tests.PASSED}` label is "
+            f"missing. A maintainer must add `{live_tests.PASSED}` after reviewing the results "
+            f"(or `{live_tests.WAIVED}` to waive them). See {ACCEPT_LIVE_TESTS}"
+        )
+    elif acceptance == "outdated":
+        yield (
+            f"`{live_tests.PASSED}` was added before the latest commit{commit} for {names}. "
+            f"A maintainer must remove and re-add `{live_tests.PASSED}` to approve the current "
+            f"head commit. See {ACCEPT_LIVE_TESTS}"
+        )
+    elif acceptance == "force_pushed":
+        yield (
+            f"`{live_tests.PASSED}` was added before the latest force-push{commit} for {names}. "
+            f"A maintainer must remove and re-add `{live_tests.PASSED}` to approve the current "
+            f"head commit. See {ACCEPT_LIVE_TESTS}"
+        )
+    elif acceptance == "no_run":
+        yield (
+            f"Cannot verify `{live_tests.PASSED}` for {names} because no `pull_request` workflow "
+            f"run was found for the current head commit{commit}. Wait for CI to start on the "
+            f"head commit, then remove and re-add `{live_tests.PASSED}`. See {ACCEPT_LIVE_TESTS}"
+        )
+    elif acceptance != "accepted":
         yield (
             f"The live test results for {names} require the `{live_tests.PASSED}` label from "
-            "a maintainer."
+            f"a maintainer. See {ACCEPT_LIVE_TESTS}"
         )
 
 
@@ -137,10 +169,14 @@ def main() -> int:
     labels = {label["name"] for label in pull["labels"]}
     if live_tests.WAIVED not in labels:
         tests = live_tests.needed(live_tests.paths(files)) | labels & live_tests.TESTS
-        passed = live_tests.PASSED in labels and live_tests.passed_on_head(
-            number, pull["head"]["sha"]
-        )
-        found += live_problems(body, tests, passed)
+        if tests:
+            head_sha = pull["head"]["sha"]
+            acceptance = (
+                live_tests.acceptance_status(number, head_sha)
+                if live_tests.PASSED in labels
+                else "missing"
+            )
+            found += live_problems(body, tests, acceptance, head_sha=head_sha)
     for line in found:
         print(f"- {line}")
     if found:
