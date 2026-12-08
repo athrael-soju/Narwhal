@@ -457,7 +457,7 @@ class NarwhalRouter:
         return {"mode": self.cfg.admission, "margin": self.cfg.admission_margin}
 
     def free_role_donors(self) -> None:
-        """End the waits on lost engines that keep an engine too busy to take a missing role."""
+        """End requests on lost engines so that another engine can take over a role."""
         roles, lost = self.scheduler.roles, self.scheduler.availability.lost
         if not any(roles.needs_idle_donor(role) for role in Role):
             return

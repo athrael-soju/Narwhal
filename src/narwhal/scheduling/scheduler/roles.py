@@ -346,12 +346,12 @@ class RoleChanges:
         return chosen
 
     def below_decode_floor(self) -> bool:
-        """Whether the decode engines, with those switching to decode, are below their minimum."""
+        """Whether too few engines serve decode or are switching to it."""
         decode = self.scheduler.live_instances(Role.DECODE, switching=True)
         return len(decode) < self.scheduler.min_decode
 
     def needs_idle_donor(self, role: Role) -> bool:
-        """Whether a role below its minimum waits for an engine of the other role to be idle."""
+        """Whether a role needs an idle engine of the other role to reach its minimum."""
         scheduler = self.scheduler
         if not scheduler.switch_requires_idle or scheduler.advisory:
             return False

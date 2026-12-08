@@ -114,7 +114,16 @@ Ejection for connection failures and for liveness has no such exception.
 
 ## Requests on a lost engine
 
-Requests on an ejected engine stay there until they finish or time out. With engine-held roles, such a request can also keep a healthy engine busy, and only an idle engine can change role. When the ejection leaves a role below its minimum and an engine of the other role can take it, the router ends the requests that have no output and wait on an engine ejected with the cause `connection`, `liveness`, `health_probe` or `inference_probe`. They follow the normal [retry rules](admission.md).
+Requests on an ejected engine stay there until they finish or time out. An SGLang engine must be idle to change roles, and a request that waits for an ejected engine can keep a healthy engine busy.
+
+The router ends a waiting request when all of these conditions apply:
+
+- The request has no output.
+- The engine was ejected with the cause `connection`, `liveness`, `health_probe` or `inference_probe`.
+- The ejection left a role below its minimum.
+- An engine of the other role can take over.
+
+The request then follows the normal [retry rules](admission.md).
 
 ## Readmission
 

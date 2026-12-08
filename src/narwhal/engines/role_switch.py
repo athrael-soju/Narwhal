@@ -38,7 +38,7 @@ class RoleSwitcher(ABC):
         *,
         wait_releases: bool = False,
     ) -> None:
-        """Change an engine to a role, with a longer wait for KV releases on request."""
+        """Change the role of an engine, optionally after it releases KV memory."""
         ...
 
     async def place(

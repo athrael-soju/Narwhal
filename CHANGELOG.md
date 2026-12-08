@@ -8,14 +8,14 @@ All notable changes to Narwhal are documented in this file. Releases after 0.52.
 
 - If the fabric interface of a local fleet is unavailable, the error message lists the network interfaces on the host.
 - If an engine rejects an invalid request, the client receives the engine's 400, 413 or 422 error.
-- After every engine fails, the router retries a failed recovery until the fleet serves again.
-- The router responds to requests and health checks while decode is below its minimum.
-- SGLang engines that hold KV memory for aborted requests stay in the fleet during a role change.
-- When SGLang loses every engine of a role, requests that wait on the lost engines end, and an engine of the other role takes over.
-- The router moves only the engines that a role minimum requires.
-- A slowdown of the whole fleet does not eject engines.
-- An engine on probation can leave probation in the prefill role.
-- TTFT estimates include only the delays of completed KV handoffs.
+- If every engine fails, the router retries the recovery until the fleet can serve requests.
+- The router responds to requests and health checks when fewer than `controller.min_decode` decode engines are available.
+- If an SGLang engine holds KV memory for aborted requests, a role change waits up to 45 seconds for the engine.
+- If every prefill engine or every decode engine of an SGLang fleet fails, an engine of the other role takes over.
+- An engine that is changing roles counts toward the minimum of its new role.
+- If the whole fleet slows down, its engines stay in service.
+- If an engine on probation moves to prefill, it leaves probation when its last decode stream ends.
+- Idle engines do not lower TTFT estimates.
 
 ## [0.55.0] - 2026-12-07
 
