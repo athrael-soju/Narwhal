@@ -183,6 +183,15 @@ def test_load_rejects_an_endpoint_without_a_host_and_an_empty_name(fleet_with, f
         load(fleet_with({field: value}))
 
 
+def test_an_endpoint_error_names_the_variable_and_hides_its_value(monkeypatch):
+    monkeypatch.setenv("ENGINE_URL", "https://user:secret@node0:8000")
+
+    with pytest.raises(ValueError, match=r"\$\{ENGINE_URL\}") as excinfo:
+        read_engine_spec({"iid": "n0", "url": "${ENGINE_URL}"})
+
+    assert "secret" not in str(excinfo.value)
+
+
 def test_load_rejects_a_repeated_iid(fleet_with):
     path = fleet_with({"engines.1.iid": "p0"})
 

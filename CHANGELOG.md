@@ -9,7 +9,7 @@ All notable changes to Narwhal are documented in this file. Releases after 0.52.
 - If an engine rejects an invalid request, the client receives the engine's 400, 413 or 422 error.
 - `controller.minPrefill` and `controller.minDecode` can be greater than 1 if the fleet has enough engines.
 - `discover` selects the RoCE v2 address that matches the fabric address of the engine.
-- `narwhal config validate` refuses an engine URL without `http://` or a host, an empty engine ID, an empty model name and a negative `recovery.liveness_every`.
+- **Breaking:** `narwhal config validate` and the router refuse an engine URL without `http://`, a host or a valid port, an empty engine ID, an empty model name and a negative `recovery.liveness_every`. Change an `https://` engine URL to `http://`.
 - On Kubernetes, the first-token estimate of `narwhal deploy plan --model` uses `gpusPerEngine` and the transport in the fleet file.
 - **Breaking:** On SSH hosts, `narwhal deploy` refuses a fleet file that sets a Kubernetes-only field. Remove the field.
 

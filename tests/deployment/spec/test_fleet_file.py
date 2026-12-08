@@ -86,7 +86,7 @@ def test_check_document_accepts_a_complete_fleet(ssh_fleet, kubernetes_fleet, ta
         ({"spec.engines.tolerations": []}, "ssh", "spec.engines.tolerations"),
         ({"spec.engines.gpusPerEngine": 2}, "ssh", "spec.engines.gpusPerEngine needs"),
         ({"spec.reuseFrom": "0" * 8 + "-0000-0000-0000-" + "0" * 12}, "ssh", "spec.reuseFrom"),
-        ({"spec.stopped": True}, "ssh", "spec.stopped applies only to Kubernetes"),
+        ({"spec.stopped": True}, "ssh", "remove spec.stopped, which applies only to Kubernetes"),
         ({"spec.until": "discover"}, "ssh", "pass --until"),
         ({"spec.engines.apiKeySecret": {"name": "key"}}, "ssh", "set engineKey"),
         ({"spec.mystery": 1}, "ssh", "spec.mystery is no field"),

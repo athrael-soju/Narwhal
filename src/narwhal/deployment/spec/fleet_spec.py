@@ -286,26 +286,26 @@ def check_document(document: Mapping[str, Any], *, target: str) -> list[str]:
             )
     if target == "ssh":
         problems.extend(
-            f"{path} applies only to Kubernetes; {_ON_SSH.get(path, 'remove it')}"
+            f"remove {path}, which applies only to Kubernetes{_ON_SSH.get(path, '')}"
             for path, only in fleet_resource_schema.TARGET_ONLY.items()
             if only == "Kubernetes" and _sets(document, path)
         )
     return problems
 
 
-_ENGINE_HOSTS = "on SSH hosts, spec.ssh.hosts lists the engine hosts"
+_ENGINE_HOSTS = "; on SSH hosts, spec.ssh.hosts lists the engine hosts"
 _ON_SSH = {
-    "spec.engines.modelVolume": "on SSH hosts, set spec.ssh.modelDir",
+    "spec.engines.modelVolume": "; on SSH hosts, set spec.ssh.modelDir",
     "spec.engines.nodeCount": _ENGINE_HOSTS,
     "spec.engines.nodeSelector": _ENGINE_HOSTS,
     "spec.engines.tolerations": _ENGINE_HOSTS,
-    "spec.engines.apiKeySecret": "on SSH hosts, set engineKey in the secrets file",
-    "spec.engines.model.fetch.tokenSecret": "on SSH hosts, set modelToken in the secrets file",
-    "spec.routers": "on SSH hosts, set spec.ssh.router and spec.ssh.standby",
-    "spec.controlTokenSecret": "on SSH hosts, set routerToken in the secrets file",
-    "spec.until": "on SSH hosts, pass --until to narwhal deploy run",
-    "spec.stopped": "on SSH hosts, run narwhal deploy down",
-    "spec.reuseFrom": "on SSH hosts, pass --reuse-from with the earlier run directory",
+    "spec.engines.apiKeySecret": "; on SSH hosts, set engineKey in the secrets file",
+    "spec.engines.model.fetch.tokenSecret": "; on SSH hosts, set modelToken in the secrets file",
+    "spec.routers": "; on SSH hosts, set spec.ssh.router and spec.ssh.standby",
+    "spec.controlTokenSecret": "; on SSH hosts, set routerToken in the secrets file",
+    "spec.until": "; on SSH hosts, pass --until to narwhal deploy run",
+    "spec.stopped": "; to stop a fleet on SSH hosts, run narwhal deploy down",
+    "spec.reuseFrom": "; on SSH hosts, pass --reuse-from with the earlier run directory",
 }
 
 

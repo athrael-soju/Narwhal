@@ -106,6 +106,7 @@ HOSTS = {f"NARWHAL_NODE_{n}_SSH": f"node-{n}" for n in range(1, 5)}
         pytest.param(HOSTS, (2, 2), "", id="large-enough"),
         pytest.param(HOSTS, (2, 3), "exceeds the fleet size 4", id="too-small"),
         pytest.param({}, (2, 2), "", id="unknown-size"),
+        pytest.param({}, (2**31 - 1, 1), "exceeds the fleet size 64", id="above-the-maximum"),
     ],
 )
 def test_problems_compares_the_role_minimums_with_the_number_of_engines(hosts, floors, problem):

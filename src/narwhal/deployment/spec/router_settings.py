@@ -10,6 +10,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from .fleet_resource.identity import MAX_ENGINES
+
 ENV = "NARWHAL_FLEET_SETTINGS"
 PROFILE_ENV = "NARWHAL_PROFILE_LIMITS"
 SECTIONS = ("controller", "serving", "recovery", "profiles")
@@ -450,12 +452,12 @@ def _engine_count(env: Mapping[str, str], controller: Mapping[str, Any]) -> int:
     named = re.compile(r"NARWHAL_NODE_[1-9][0-9]*_(SSH|KUBERNETES_NODE)")
     if count := sum(1 for name in env if named.fullmatch(name)):
         return count
-    # A Kubernetes fleet can leave its engines to discover, which checks their count.
+    # Without spec.engines.nodes, the discover stage sets the number of engines.
     floors = [controller.get(name, 1) for name in ("min_prefill", "min_decode")]
-    return max(2, sum(floor for floor in floors if isinstance(floor, int)))
+    return min(MAX_ENGINES, max(2, sum(floor for floor in floors if isinstance(floor, int))))
 
 
-def problems(env: Mapping[str, str]) -> list[str]:
+def problems(env: Mapping[str, str], engines: int | None = None) -> list[str]:
     """Problems of the settings in the environment, in the terms of the fleet spec."""
     try:
         found = read(env)
@@ -471,7 +473,7 @@ def problems(env: Mapping[str, str]) -> list[str]:
         "model": "check",
         "engines": [
             {"iid": f"n{n}", "url": f"http://n{n}:8000", "role": "decode" if n else "prefill"}
-            for n in range(_engine_count(env, found.get("controller") or {}))
+            for n in range(engines or _engine_count(env, found.get("controller") or {}))
         ],
         "slo": {"ttft_s": 1.0, "tpot_s": 0.1},
     }

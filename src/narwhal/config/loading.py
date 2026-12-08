@@ -257,7 +257,9 @@ def _read_endpoint(problems: list[str], field: str, raw: object, schemes: tuple[
         valid = False
     if not valid and isinstance(raw, str):
         starts = " or ".join(f"{scheme}://" for scheme in schemes)
-        problems.append(f"{field} must start with {starts} and name a host, got {value!r}")
+        problems.append(
+            f"{field} must be an {starts} URL with a host and a valid port, got {raw!r}"
+        )
     return value
 
 
