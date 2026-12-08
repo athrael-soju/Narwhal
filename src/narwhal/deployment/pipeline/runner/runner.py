@@ -147,6 +147,26 @@ class Runner:
                     key=lambda item: rank.get(item[1]["stage"], len(rank)),
                 )
             )
+            present: dict[str, set[str] | None] = {}
+
+            def left(entry: Mapping[str, Any]) -> bool:
+                if not entry["instance"] or entry["stage"] not in self.graph.stages:
+                    return False
+                scope = self.graph.stages[entry["stage"]].scope
+                if scope not in present:
+                    try:
+                        present[scope] = set(self.topology.instances(scope))
+                    except (ValueError, OSError, LookupError):
+                        present[scope] = None
+                found = present[scope]
+                return found is not None and entry["instance"] not in found
+
+            # If a run stops early, the record keeps failures of instances that left the fleet.
+            ordered = {
+                name: entry
+                for name, entry in ordered.items()
+                if entry["status"] == PASSED or not left(entry)
+            }
             live = [
                 (name, entry, fact, spec.concurrent)
                 for name, entry in ordered.items()
@@ -186,20 +206,6 @@ class Runner:
                     for _, entry, fact, together in live
                 ]
             )
-            present: dict[str, set[str] | None] = {}
-
-            def left(entry: Mapping[str, Any]) -> bool:
-                scope = self.graph.stages[entry["stage"]].scope
-                if not entry["instance"]:
-                    return False
-                if scope not in present:
-                    try:
-                        present[scope] = set(self.topology.instances(scope))
-                    except (ValueError, OSError, LookupError):
-                        present[scope] = None
-                found = present[scope]
-                return found is not None and entry["instance"] not in found
-
             for (name, entry, fact, _), (found, current) in zip(live, observed, strict=True):
                 fact_key = key(fact, entry["instance"])
                 unknown = not found or current is None or isinstance(current, Unobserved)

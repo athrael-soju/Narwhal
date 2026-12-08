@@ -37,7 +37,7 @@ FAILED = "failed"
 CANCELLED = "cancelled"
 TIMEOUT = "timeout"
 INVALIDATED = "invalidated"
-LEFT_FLEET = "the instance left the fleet"
+LEFT_FLEET = "the last run did not include it"
 INTERRUPTED = "interrupted"
 STATUSES = (RUNNING, PASSED, FAILED, CANCELLED, TIMEOUT, INVALIDATED, INTERRUPTED)
 
@@ -130,14 +130,14 @@ def owner_running(recorded: Mapping[str, Any]) -> bool:
 
 
 def owned_here(recorded: Mapping[str, Any]) -> bool:
-    """Whether the current process is the recorded owner of a lock."""
+    """Whether this process owns a recorded lock."""
     current = owner()
     names = ("hostname", "boot_id", "pid", "start_ticks")
     return all(recorded[name] == current[name] for name in names)
 
 
 def departed(entry: Mapping[str, Any]) -> bool:
-    """Whether a stage entry belongs to an instance that left the fleet before it passed."""
+    """Whether the instance of an entry left the fleet before the stage passed."""
     return entry["status"] == INVALIDATED and entry.get("invalidation") == LEFT_FLEET
 
 

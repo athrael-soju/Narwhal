@@ -166,9 +166,12 @@ def test_stop_engines_deletes_the_engine_statefulset(deployment, api):
             }
         },
     )
-    stopped = []
+    deleted_before = []
 
-    assert deployment.nodes.stop_engines(cluster, lambda: stopped.append(True)) is True
+    def stopped():
+        deleted_before.append(api.deleted("StatefulSet"))
+
+    assert deployment.nodes.stop_engines(cluster, stopped) is True
 
     assert api.deleted("StatefulSet") == ["engines"]
-    assert stopped == [True]
+    assert deleted_before == [[]]

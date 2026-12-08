@@ -5,6 +5,7 @@ from __future__ import annotations
 import errno
 import os
 import stat
+import subprocess
 import sys
 import threading
 from pathlib import Path
@@ -582,12 +583,14 @@ def test_a_run_continues_after_its_process_failed_to_write_the_record(
 
 def test_run_refuses_a_recorded_owner_that_still_runs(make_runner, inputs, edit_record):
     make_runner().run(inputs)
-    parent = os.getppid()
-    owner = {**run_record.owner(), "pid": parent, "start_ticks": processes.stat(parent).start_ticks}
-    edit_record(lambda record: record.update(lock={"owner": owner, "acquired_at": 1.0}))
+    with subprocess.Popen([sys.executable, "-c", "input()"], stdin=subprocess.PIPE) as other:
+        ticks = processes.stat(other.pid).start_ticks
+        owner = {**run_record.owner(), "pid": other.pid, "start_ticks": ticks}
+        edit_record(lambda record: record.update(lock={"owner": owner, "acquired_at": 1.0}))
 
-    with pytest.raises(RunLocked, match=r"without holding run\.lock"):
-        make_runner().run(inputs)
+        with pytest.raises(RunLocked, match=r"without holding run\.lock"):
+            make_runner().run(inputs)
+        other.kill()
 
 
 def stale_owner():
@@ -766,7 +769,7 @@ def test_a_failed_stage_of_an_instance_that_left_the_fleet_is_invalidated(
     assert entries["start[h2]"]["status"] == "passed"
 
     fleet.failures.clear()
-    assert ran(make_runner().run(inputs))["check[h2]"] == ("the instance left the fleet",)
+    assert ran(make_runner().run(inputs))["check[h2]"] == ("the last run did not include it",)
 
 
 def test_a_stage_forgets_the_record_of_an_instance_the_fleet_dropped(

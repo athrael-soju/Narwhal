@@ -86,12 +86,10 @@ class Exports:
             try:
                 if self._export(fleet):
                     self._export_last[uid] = self.controller.monotonic()
-            except Exception:
-                log.log.exception("export request of %s failed; trying again", object_key)
+            except Exception as exc:
+                log.log.exception("export request of %s failed", object_key)
                 self._export_last[uid] = self.controller.monotonic()
-                with self.controller.lock:
-                    if object_key in self._export_seen:
-                        self._export_pending.setdefault(object_key, fleet)
+                self._export_failed(fleet, exc)
         for fleet in self.controller.informer.items():
             try:
                 self._follow_exports(fleet)
@@ -151,6 +149,17 @@ class Exports:
         if any(c.get("type") == "Failed" and c.get("status") == "True" for c in conditions):
             return {"error": f"export Job {name} failed"}
         return None
+
+    def _export_failed(self, fleet: Mapping[str, Any], error: Exception) -> None:
+        """Send the error of a failed export to the client."""
+        detail = passes.message(f"the export failed: {str(error) or type(error).__name__}")
+        try:
+            request = kubernetes_export.Request.parse(
+                str(fleet["metadata"]["annotations"][EXPORT_REQUEST])
+            )
+            self.controller.answer(fleet, {"nonce": request.nonce, "error": detail[:1024]})
+        except Exception:
+            log.log.exception("export request of %s not answered", kubernetes_api.key(fleet))
 
     def _export(self, fleet: Mapping[str, Any]) -> bool:
         """Start or refuse the export Job of a request and return whether it wrote an answer."""

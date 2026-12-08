@@ -382,8 +382,7 @@ class Run:
                 raise ValueError(f"{self.directory} holds a {record['target']} run")
             if record["lock"] is not None:
                 stale = record["lock"]["owner"]
-                # This process holds run.lock, so its own recorded lock is from an earlier run
-                # whose last record write failed.
+                # If the last record write of a run fails, its lock stays in the record.
                 if run_record.owner_running(stale) and not run_record.owned_here(stale):
                     raise RunLocked(
                         self.directory, stale, "the recorded owner runs without holding run.lock"
@@ -508,7 +507,7 @@ class Run:
         return self.instances_of(self.graph.stages[self.graph.producer(fact.name)])
 
     def _retire(self, spec: Stage, instances: Sequence[str]) -> None:
-        """Invalidate the failed or unfinished entries of instances that left the fleet."""
+        """Invalidate entries of instances that left the fleet before the stage passed."""
         left = [
             entry
             for entry in self.record["stages"].values()

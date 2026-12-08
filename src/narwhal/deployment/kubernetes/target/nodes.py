@@ -183,10 +183,11 @@ class Nodes:
         self.deployment.announce(
             "discover: stopping the engines, whose pods hold the GPUs it inspects"
         )
-        for name in sets:
-            self.deployment.remove(cluster, STATEFUL_SET, name)
+        # The controller can stop during the deletions, so record them first.
         if stopped is not None:
             stopped()
+        for name in sets:
+            self.deployment.remove(cluster, STATEFUL_SET, name)
         self.deployment.gates.wait_gone(
             "the engine pods",
             lambda: any(pod["metadata"].get("uid") in pods for pod in cluster.list(POD, component)),

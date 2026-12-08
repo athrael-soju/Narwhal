@@ -426,7 +426,7 @@ def fresh(work: str, *names: str) -> str:
 
 
 def empty(directory: Path, keep: str) -> None:
-    """Delete everything inside a directory except one name."""
+    """Delete everything in a directory except one entry."""
     for path in directory.iterdir():
         if path.name == keep:
             continue
