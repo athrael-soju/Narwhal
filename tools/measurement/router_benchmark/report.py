@@ -204,6 +204,34 @@ def stop_reason(row: dict, client_failed: bool) -> str | None:
     return None
 
 
+FAILED_MARKS = frozenset({"incomplete", "refused", "ejected", "drain_timeout"})
+OVERLOAD_STATUSES = frozenset({429, 504})
+
+
+def overloaded(row: dict) -> bool:
+    """Whether saturation explains every request of a rate that did not complete."""
+    return (
+        row["saturation_rejections"] > 0
+        and set(row["outcomes"]) <= {"completed", "http_error"}
+        and all(entry["status"] in OVERLOAD_STATUSES for entry in row["rejections_by_reason"])
+    )
+
+
+def failed_marks(rows: list[dict]) -> list[str]:
+    """Failures of a run, each with its offered rate."""
+    return [
+        f"{mark} at {row['offered_rps']:g} requests/s"
+        for row in rows
+        for mark in row["marks"]
+        if mark in FAILED_MARKS and not (mark in ("incomplete", "refused") and overloaded(row))
+    ]
+
+
+def exit_code(stopped_by: str | None) -> int:
+    """Exit status of a sweep, 1 if a load client or a router failed."""
+    return 1 if stopped_by in ("client_failed", "sample_failed") else 0
+
+
 def select_point(rows: list[dict]) -> dict | None:
     """Reported point of a run, the highest rate without saturation rejections."""
     return highest_clean(rows, POINT_FIELDS)

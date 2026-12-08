@@ -80,8 +80,9 @@ def test_reusable_groups_keep_complete_groups_of_unchanged_engines(cfg, engines)
     base = calibration_document(cfg, engines)
     base["groups"][1]["captured_at_unix"] = 1.8e9
     generations = {iid: engines.digest(iid) for iid in ("e0", "e1")}
+    starts = {iid: engines[iid].start for iid in ("e0", "e1")}
 
-    kept = reusable_groups(cfg, base, GROUPS, (100,), 100, generations)
+    kept = reusable_groups(cfg, base, GROUPS, (100,), 100, generations, starts)
 
     assert {key: (len(rows), at) for key, (rows, at) in kept.items()} == {
         ("e0", "e1", 100): (100, 1.7e9),
@@ -94,25 +95,28 @@ def test_reusable_groups_keep_complete_groups_of_unchanged_engines(cfg, engines)
     [
         lambda base: base.update(engine_urls={"e0": "http://e0:8000", "e1": "http://moved"}),
         lambda base: base["generations"].update(e1="sha256:old"),
+        lambda base: base["process_starts"].update(e1=1.0),
         lambda base: base.update(generation_errors=["e1: HTTPError: unreachable"]),
         lambda base: base.update(changed_generations=["e1"]),
     ],
-    ids=["moved", "restarted", "unreadable", "changed"],
+    ids=["moved", "new-launch", "restarted", "unreadable", "changed"],
 )
 def test_reusable_groups_drop_groups_of_a_changed_engine(cfg, engines, change):
     base = calibration_document(cfg, engines)
     change(base)
     generations = {iid: engines.digest(iid) for iid in ("e0", "e1")}
+    starts = {iid: engines[iid].start for iid in ("e0", "e1")}
 
-    assert reusable_groups(cfg, base, GROUPS, (100,), 100, generations) == {}
+    assert reusable_groups(cfg, base, GROUPS, (100,), 100, generations, starts) == {}
 
 
 def test_reusable_groups_drop_a_group_with_a_missing_attempt(cfg, engines):
     base = calibration_document(cfg, engines)
     base["attempts"][5]["status"] = "failed_prefill"
     generations = {iid: engines.digest(iid) for iid in ("e0", "e1")}
+    starts = {iid: engines[iid].start for iid in ("e0", "e1")}
 
-    kept = reusable_groups(cfg, base, GROUPS, (100,), 100, generations)
+    kept = reusable_groups(cfg, base, GROUPS, (100,), 100, generations, starts)
 
     assert list(kept) == [("e1", "e0", 100)]
 
@@ -130,7 +134,7 @@ def test_reusable_groups_drop_a_group_with_a_missing_attempt(cfg, engines):
 def test_reusable_groups_reject_a_base_from_another_run(cfg, engines, name, value):
     base = calibration_document(cfg, engines) | {name: value}
     with pytest.raises(ValueError, match=f"calibration base .*{name.split('_')[0]}"):
-        reusable_groups(cfg, base, GROUPS, (100,), 100, {})
+        reusable_groups(cfg, base, GROUPS, (100,), 100, {}, {})
 
 
 @pytest.mark.anyio
