@@ -171,15 +171,31 @@ def test_a_journal_written_past_twice_its_limit_keeps_its_files_within_the_limit
         journal.write({"request": index, "pad": "x" * 100})
         written += 150
         index += 1
-    journal.flush()
+        journal.flush()
+        assert sum(file.stat().st_size for file in journal_files(path)) <= limit
     journal.write({"request": "last"})
     journal.close()
 
     files = journal_files(path)
     assert files == [path.with_name("journal.jsonl.1"), path]
-    assert sum(file.stat().st_size for file in files) <= limit
     assert rows(path)[0]["meta"]["schema"] == "narwhal.journal"
     assert rows(path)[-1]["request"] == "last"
+
+
+def test_a_larger_journal_keeps_its_newest_rows_at_startup(tmp_path):
+    path = tmp_path / "journal.jsonl"
+    old = "".join(json.dumps({"request": index}) + "\n" for index in range(1000))
+    for file in (path, path.with_name("journal.jsonl.1")):
+        file.write_text(old)
+    journal = RunJournal(path, run="run-a", max_bytes=4096)
+
+    journal.open()
+    journal.close()
+
+    assert sum(file.stat().st_size for file in journal_files(path)) <= 4096
+    kept = [row["request"] for row in rows(path.with_name("journal.jsonl.1"))]
+    assert kept == list(range(kept[0], 1000))
+    assert len(kept) > 100
 
 
 def test_a_journal_without_a_limit_never_rotates(tmp_path):

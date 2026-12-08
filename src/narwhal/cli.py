@@ -138,7 +138,7 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument(
         "--journal",
         default="",
-        help="request journal file. The router only appends to it "
+        help="request journal file. The router rotates it to a file with the suffix .1 "
         "(default: journal.jsonl beside the profiles file)",
     )
     ap.add_argument(

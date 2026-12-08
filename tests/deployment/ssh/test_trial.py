@@ -415,7 +415,13 @@ def test_the_trial_marks_a_run_whose_first_rows_were_rotated_away(tmp_path, file
     assert any(row.get("journal_rotated_out") for row in rows) is rotated
 
 
-def test_the_trial_fails_to_read_a_missing_journal(tmp_path):
+@pytest.mark.parametrize("missing", ["journal.jsonl", "journal.jsonl.1"])
+def test_the_trial_fails_to_read_an_unreadable_journal_file(tmp_path, missing):
+    for name in {"journal.jsonl", "journal.jsonl.1"} - {missing}:
+        journal_file(tmp_path / name, ["a1"])
+    if missing == "journal.jsonl.1":
+        journal_file(tmp_path / missing, ["a1"])
+        (tmp_path / missing).chmod(0)
     command = trial_run.journal_rows_command(str(tmp_path / "journal.jsonl"), "a")
 
     assert subprocess.run(["sh", "-c", command], check=False).returncode != 0

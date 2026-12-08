@@ -456,8 +456,8 @@ def add_commands(commands: Any) -> None:
     collect_parser.add_argument(
         "--include-request-content",
         action="store_true",
-        help="include journal.jsonl, completion.json and the request and response fields that "
-        "redaction otherwise removes",
+        help="include journal.jsonl, journal.jsonl.1, completion.json and the request and response "
+        "fields that redaction otherwise removes",
     )
     collect_parser.add_argument(
         "--source-timeout",

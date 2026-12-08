@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import queue
 import threading
 import time
@@ -26,6 +27,16 @@ def rotated_path(path: Path) -> Path:
 def journal_files(path: Path) -> list[Path]:
     """Existing files of a journal, oldest first."""
     return [file for file in (rotated_path(path), path) if file.exists()]
+
+
+def _trim(path: Path, size: int) -> None:
+    """Keep the newest whole rows of a file, within a size, without using more disk space."""
+    with path.open("r+b") as source, path.open("r+b") as target:
+        source.seek(-size, os.SEEK_END)
+        source.readline()
+        while block := source.read(1024 * 1024):
+            target.write(block)
+        target.truncate()
 
 
 @dataclass
@@ -54,6 +65,10 @@ class RunJournal:
         """Open the journal for appending and write the metadata row, closing it first if open."""
         self.close()
         self.path.parent.mkdir(parents=True, exist_ok=True)
+        for file in journal_files(self.path):
+            if self.max_bytes is not None and not self._fits(file.stat().st_size, ""):
+                log.warning("journal file %s exceeds its limit; keeping its newest rows", file)
+                _trim(file, self.max_bytes // 2)
         self._start_file()
         self._writer = threading.Thread(target=self._drain, name="journal-writer", daemon=True)
         self._writer.start()
