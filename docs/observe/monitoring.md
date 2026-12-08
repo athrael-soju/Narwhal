@@ -17,8 +17,8 @@ For the panels, see [Reading the dashboard](dashboard.md). For the alerts, see [
 
 ## Prerequisites
 
-- On SSH hosts, a deployed fleet and its run directory.
-- On Kubernetes, `kubectl` and `helm` access to the namespace of the fleet.
+- SSH hosts: a deployed fleet and its run directory.
+- Kubernetes: `kubectl` and `helm` access to the fleet namespace.
 
 ## Monitor a fleet on SSH hosts
 
@@ -87,7 +87,7 @@ kubectl get secret grafana-admin --namespace <namespace> -o jsonpath='{.data.pas
 
 ### Check the scrape
 
-Forward the chart's Prometheus to the workstation:
+Forward the Prometheus port to the workstation:
 
 ```bash
 kubectl port-forward --address 127.0.0.1 --namespace <namespace> svc/prometheus 19090:9090

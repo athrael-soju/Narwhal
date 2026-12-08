@@ -2351,7 +2351,7 @@ def gateway_pool(cluster: Cluster, document: dict, model: dict, summary: Summary
 
 
 def live_routers(cluster: Cluster) -> set[str]:
-    """Router pods that are ready and not terminating."""
+    """Ready router pods."""
     pods = cluster.get("pods", "-l", f"{objects.COMPONENT_LABEL}={objects.ROUTER}")["items"]
     return {
         pod["metadata"]["name"]
@@ -2365,7 +2365,7 @@ def live_routers(cluster: Cluster) -> set[str]:
 
 
 def router_drain(cluster: Cluster, model: dict, summary: Summary) -> None:
-    """Check that one router stays ready while the nodes of both routers drain."""
+    """Check router availability during a drain of both router nodes."""
     both = set(objects.ROUTER_PODS)
     wait_for("both routers to be ready", lambda: live_routers(cluster) == both, 180)
     budget = f"{RELEASE}-routers"

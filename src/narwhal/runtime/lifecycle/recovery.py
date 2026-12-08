@@ -1,4 +1,4 @@
-"""Choice of the engines that return to service first when every engine is ejected."""
+"""Engine selection for fleet recovery."""
 
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ if TYPE_CHECKING:
 
 @dataclass(frozen=True)
 class RecoveryGroup:
-    """Engines to validate together, and the role changes that they need first."""
+    """Engines to validate together and their role changes."""
 
     engines: tuple[str, ...]
     roles: dict[str, Role] = field(default_factory=dict)
@@ -25,7 +25,7 @@ class RecoveryGroup:
 
 
 def serving_pairs(router: NarwhalRouter, engines: list[str]) -> list[RecoveryGroup]:
-    """Pairs of engines that can serve prefill and decode, with the fewest role changes first."""
+    """Prefill and decode pairs, ordered by the number of role changes."""
     specs = router.membership.by_id()
     instances = router.monitor.instances
     bound = router.scheduler.availability.roles_bound
@@ -51,7 +51,7 @@ def serving_pairs(router: NarwhalRouter, engines: list[str]) -> list[RecoveryGro
 
 
 def next_group(router: NarwhalRouter, healthy: Iterable[str]) -> RecoveryGroup | None:
-    """Next group of the healthy engines: all of them, then each pair, then another round."""
+    """Next recovery group: all healthy engines, then each pair."""
     engines = [iid for iid in healthy if iid in router.membership]
     if len(router.membership) == 1:
         return RecoveryGroup(tuple(engines)) if engines else None

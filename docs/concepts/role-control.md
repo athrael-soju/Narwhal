@@ -5,7 +5,7 @@ type: concept
 
 # Role control
 
-The role controller changes how many engines serve prefill and how many serve decode as the workload changes. It moves one engine at a time. A fleet of four engines with two in each role can keep that split, move to three prefill engines and one decode engine, or move to one prefill engine and three decode engines. For the settings and their defaults, see [SLO and role control](../reference/configuration/role-control.md).
+The role controller adjusts the number of prefill and decode engines to match the workload. A fleet of four engines with two in each role can keep that split, move to three prefill engines and one decode engine, or move to one prefill engine and three decode engines. For the settings and their defaults, see [SLO and role control](../reference/configuration/role-control.md).
 
 Configuration files use router fleet keys such as `controller.reactive.step_s`. The reference lists the corresponding NarwhalFleet field.
 
@@ -175,7 +175,7 @@ With engine-held roles, the engine must be idle. When no engine of the source ro
 
 ## Role floors
 
-`controller.min_prefill` and `controller.min_decode` set the minimum number of engines in each role. The floors count engines that are available for placement, and idle engines that are changing to the role or refreshing their KV transfer state. An ejection can break a floor. `decode_floor` in the state and the `below_floor` journal events count only engines that are available for placement.
+`controller.min_prefill` and `controller.min_decode` set the minimum number of engines in each role. These minimums include available engines and idle engines in a role change or KV transfer refresh. Ejections can reduce a role below its minimum. `decode_floor` and `below_floor` count only available engines.
 
 - When the available decode engines fall below `min_decode`, the monitoring pass moves one prefill engine to decode and runs no evaluation in that pass. This move skips the cooldown and never takes prefill below `min_prefill`.
 - When the available prefill engines fall below `min_prefill`, the controller moves the unpinned decode engine with the fewest requests to prefill at the start of its next call, and ends that call. This move skips the cooldown and the dwell time and never takes decode below `min_decode`.

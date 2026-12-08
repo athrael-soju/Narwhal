@@ -265,7 +265,7 @@ def representative_layout(context: StageContext, role: str) -> str | None:
 
 
 def group_of(recorded: Path, role: str) -> dict[str, Any] | None:
-    """Recorded cache group that holds a role, or None for a role added since the last run."""
+    """Recorded cache group of a role, or None for a new role."""
     groups = json.loads((recorded / EVIDENCE).read_text())["groups"]
     return next((group for group in groups if role in group["roles"]), None)
 

@@ -1,4 +1,4 @@
-"""Whole-fleet recovery: which engines return to service first."""
+"""Tests for engine selection during fleet recovery."""
 
 from __future__ import annotations
 
@@ -27,7 +27,7 @@ LARGE = ("p0", "p1", "p2", "d0", "d1", "d2", "d3")
 
 
 class Fleet:
-    """Fake engines: silent ones do not answer, and broken ones fail every validation."""
+    """Fake engines with health and validation failures."""
 
     def __init__(self) -> None:
         self.silent: set[str] = set()
@@ -41,7 +41,7 @@ class Fleet:
         return httpx.Response(200, json={})
 
     async def validate(self, router, engines, **options) -> ValidationOutcome:
-        """Fail every engine of a validation that includes a broken one."""
+        """Validation result of a group of engines."""
         self.validated.append(set(engines))
         outcome = ValidationOutcome(starts=dict.fromkeys(engines, 2000.0))
         if self.broken.intersection(engines):
@@ -52,7 +52,7 @@ class Fleet:
 
 @pytest.fixture
 def fleet(monkeypatch) -> Fleet:
-    """Fake engines that all answer and pass validation."""
+    """Healthy fake engines."""
     engines = Fleet()
     monkeypatch.setattr(monitoring, "validate_readmission", engines.validate)
     return engines
@@ -60,7 +60,7 @@ def fleet(monkeypatch) -> Fleet:
 
 @pytest.fixture
 def ejected_router(make_router, write_profiles, fleet, contract, clock):
-    """Return a function that makes a router whose engines are all ejected."""
+    """Factory for routers with a fully ejected fleet."""
 
     def make(names=SMALL, pinned=(), shared=None, **options):
         if shared is None:
@@ -287,7 +287,7 @@ async def test_a_failed_recovery_waits_longer_after_each_round(ejected_router, f
 
     waits = [later - earlier for earlier, later in pairwise(started)]
 
-    # The wave of all healthy engines and the only pair of them each wait 5, 10, 20, ... seconds.
+    # Each round validates the wave, then the pair.
     assert waits[:8] == [wait for wait in RECOVERY_RETRY_S[:4] for _ in range(2)]
 
 

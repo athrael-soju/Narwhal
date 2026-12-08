@@ -55,7 +55,7 @@ def comparison(runs: list[dict], base_label: str, branch_label: str) -> dict:
 
 
 def verdict(doc: dict, min_ratio: float | None) -> str | None:
-    """Reason that a comparison with a lowest accepted ratio fails, or None."""
+    """Failure reason of a comparison with a minimum ratio, or None."""
     if min_ratio is None:
         return None
     for run in doc["runs"]:

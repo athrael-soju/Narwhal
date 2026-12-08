@@ -223,7 +223,7 @@ class Supervised:
                     context.forget(stage, instance)
 
     def stop_former_engines(self, context: StageContext, ssh: SSH) -> None:
-        """Stop every engine of the run if one of them is not in the fleet file."""
+        """Stop all engines of the run after an engine is removed from the fleet file."""
         from ...pipeline import run_record
 
         record = run_record.read(self.deployment.directory)
@@ -251,8 +251,8 @@ class Supervised:
             for role in former
             for name in used[role]
         )
-        # Engine numbers follow the fleet file, so a remaining engine can get the GPUs of another.
-        # A retry repeats every stop while a former engine is present, so stop these last.
+        # Removing an engine can change the GPUs of the other engines.
+        # Stop removed engines last so that a retry can find them.
         remaining = [role for role in used if role not in former] if present else []
         for role in (*sorted(remaining, key=node_number), *sorted(former, key=node_number)):
             why = (

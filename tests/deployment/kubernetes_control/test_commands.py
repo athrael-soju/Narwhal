@@ -1,4 +1,4 @@
-"""Tests for the plan of a Kubernetes fleet on the workstation."""
+"""Tests for Kubernetes deployment plans."""
 
 from __future__ import annotations
 

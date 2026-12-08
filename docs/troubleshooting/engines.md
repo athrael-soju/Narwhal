@@ -54,7 +54,7 @@ For a `narwhal fleet readmit` that the router refuses, see [A readmission reques
 | `drift` | Its decode token interval stayed above its profile while it was on probation. See [An engine is on probation](#an-engine-is-on-probation). |
 | `process_identity` | Its attested process changed, or the router could not read its attestation or found that it does not match the engine contract. |
 | `profile_generation` | Its stored profile does not match the engine that now runs. |
-| `role_switch` | It did not complete a role change that the role controller ordered. The router waits up to 45 s for an SGLang engine that holds KV memory for aborted requests. |
+| `role_switch` | It did not complete a role change that the role controller ordered. SGLang engines have up to 45 seconds to release KV memory. |
 
 For the settings, see [Engine recovery](../reference/configuration/recovery.md).
 
@@ -143,9 +143,9 @@ The router repeats an inference probe that did not pass every `recovery.readmit_
 
 ## An engine is on probation
 
-`probation` of `/narwhal/state` lists the engine, and `narwhal_probation_instances{iid="<engine>"}` is 1. The engine stays in placement. The scheduler adds a penalty to its placement prices, so it receives less work.
+`probation` of `/narwhal/state` lists the engine, and `narwhal_probation_instances{iid="<engine>"}` is 1. The engine stays in placement. The scheduler sends it fewer requests.
 
-The router log has `health: probation <engine> - drift <score>x over its own <band>x band, <n> windows`. The score is the observed decode token interval divided by the interval that the engine's profile predicts. An engine enters probation after `recovery.health.probation_windows` consecutive windows above its band. It leaves probation after `recovery.health.recovery_windows` consecutive windows within the band, and the log has `health: <engine> recovered`. In the prefill role, it leaves probation when its last decode stream ends, and the log has `health: <engine> left probation in the prefill role`. After `recovery.health.evict_windows` consecutive windows above the band, the router ejects the engine with the cause `drift`.
+The router log has `health: probation <engine> - drift <score>x over its own <band>x band, <n> windows`. The score is the observed decode token interval divided by the interval that the engine's profile predicts. An engine enters probation after `recovery.health.probation_windows` consecutive windows above its band. It leaves probation after `recovery.health.recovery_windows` consecutive windows within the band, and the log has `health: <engine> recovered`. In the prefill role, probation ends with the last decode stream. The log then has `health: <engine> left probation in the prefill role`. After `recovery.health.evict_windows` consecutive windows above the band, the router ejects the engine with the cause `drift`.
 
 1. Compare the engine with its peers. When most engines drift together, the router reaches no verdict against one of them, and the cause is the load or the profile of the whole fleet.
 2. Check the engine host for another workload on the same GPU.

@@ -80,7 +80,7 @@ For the complete option reference, see [`narwhal-serve`](../reference/cli/narwha
 
 ## The router is fenced
 
-`/health` reports `"status": "fenced"`. This section applies when `/health` returns HTTP 503, or when `reason` in `/ready` is `lease expired`. For any other `reason`, follow [`/ready` returns HTTP 503](#ready-returns-http-503).
+A fenced router reports `"status": "fenced"` on `/health`. Follow this section if `/health` returns HTTP 503 or `/ready` reports `lease expired`. For other reasons, see [`/ready` returns HTTP 503](#ready-returns-http-503).
 
 `narwhal_router_role{role="fenced"}` is 1. The router's log has this line:
 
@@ -143,7 +143,7 @@ The standby attempts a takeover after `--standby-takeover-after` consecutive fai
     | `reason` | Cause | Action |
     | --- | --- | --- |
     | `shadowing` | The standby still receives a valid handoff from the primary. | Check that the primary process stopped. |
-    | `no fresh handoff` | The newest handoff that the standby accepted is older than `--standby-max-handoff-age`. With a witness or a Kubernetes Lease, the lease also expired less than that time ago. | With a witness or a Kubernetes Lease, wait. The standby starts cold when the lease has been expired for `--standby-max-handoff-age`. With a lease file, start the primary again. If it cannot start, confirm that it stopped, then start this router with `--resume` and without `--standby-of`. |
+    | `no fresh handoff` | The last handoff is older than `--standby-max-handoff-age`. | With a witness or Kubernetes Lease, wait for a cold start. With a lease file, restart the primary. If the primary cannot start, stop it and start this router with `--resume` and without `--standby-of`. |
     | `no fresh handoff: <problem>` | The standby refused every handoff of the primary because it cannot read the handoff version. | Run both routers from the same release. |
     | `lease unavailable: <error>` | The lease store did not respond to the claim. | Repair the lease store as in [The lease store refuses or fails](#the-lease-store-refuses-or-fails). |
     | `handoff epoch <epoch> cannot precede claimed epoch <epoch>` | Another router held the lease between the handoff and the claim. | Run `narwhal fleet status` and find the lease holder. |
@@ -151,7 +151,7 @@ The standby attempts a takeover after `--standby-takeover-after` consecutive fai
     | `handoff engine restart policy mismatch` | The two routers load different values of `engine_restart_policy`. | Give both routers the same router fleet file. |
     | `handoff lacks an available engine's process identity` | The handoff has no process start for an engine that is eligible for placement. | Restart the engines as in [Restarting engines](../operate/restart-engines.md). |
     | A reason that starts with `no profile for <engines>:` | The profile file of the standby lacks an engine that the primary served. | Give the standby the profile file of the primary. |
-    | `lease expired while applying handoff` or `lease expired during identity validation` | The router could not renew its lease during the takeover. | The router exits with status 3, and its supervisor starts it again as the standby. If this repeats, repair the lease store as in [The lease store refuses or fails](#the-lease-store-refuses-or-fails). |
+    | `lease expired while applying handoff` or `lease expired during identity validation` | The router could not renew its lease during the takeover. | Wait for the supervisor to restart the router. If the error returns, repair the lease store. See [The lease store refuses or fails](#the-lease-store-refuses-or-fails). |
     | `standby polling stopped: <error>` | The standby loop stopped on an error. The log has the traceback after `standby polling stopped on an error`. | Restart the standby. |
     | `the sidecar of <engine> refused lease epoch <epoch>: it has seen epoch <fence>` | The engine's sidecar admitted a later epoch than the claim. Another router claimed that epoch, or the lease store counts epochs from 1 again. | Run `narwhal fleet status`. When no other router holds the lease, [clear the lease fences](#clear-the-lease-fences). |
 

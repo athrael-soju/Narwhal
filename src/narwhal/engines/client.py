@@ -49,7 +49,7 @@ T = TypeVar("T")
 
 
 class EngineError(RuntimeError):
-    """Failed request leg against an engine. Its message omits the reply of the engine."""
+    """Engine request error. The message omits the engine response."""
 
     def __init__(self, leg: str, url: str, status: int, detail: str = "", reply: str = "") -> None:
         failure = f"{leg} leg against {url} failed ({status})"
@@ -62,7 +62,7 @@ class EngineError(RuntimeError):
 
     @property
     def with_reply(self) -> str:
-        """Message with the reply of the engine, which can repeat the request."""
+        """Error message with the engine response."""
         return f"{self}: {self.reply[:240]}" if self.reply else str(self)
 
 

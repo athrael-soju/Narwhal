@@ -307,7 +307,7 @@ class Teardown:
         *,
         remove: bool = True,
     ) -> list[tuple[bool, str]]:
-        """Remove or list the containers that a role launched, with whether each ran."""
+        """Remove or list the containers of a role and return the state of each container."""
         launches = images.launches(record["run_id"], role)
         removal = 'docker rm --force "$cid" > /dev/null && ' if remove else ""
         output = ssh.run(

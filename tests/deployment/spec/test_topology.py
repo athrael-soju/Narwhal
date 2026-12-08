@@ -162,7 +162,7 @@ def test_interface_address_picks_the_global_address_of_the_route_ip_version(
 
 @pytest.fixture
 def infiniband(tmp_path, monkeypatch):
-    """Directory of one HCA port with a RoCE v2 GID, and a fake `ip` command."""
+    """HCA port directory and fake `ip` command."""
     port = tmp_path / "infiniband/mlx5_0/ports/1"
     for name, value in {
         "state": "4: ACTIVE",

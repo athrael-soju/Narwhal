@@ -510,7 +510,7 @@ class InstanceMonitor:
         return self._handoffs[iid].published
 
     def mean_handoff_delay(self, iids: Iterable[str]) -> float:
-        """Mean delay of the handoffs that engines completed in the last closed interval."""
+        """Mean handoff delay in the last closed interval."""
         windows = [self._handoffs[iid] for iid in iids]
         handoffs = sum(w.published_count for w in windows)
         return sum(w.published * w.published_count for w in windows) / handoffs if handoffs else 0.0

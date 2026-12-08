@@ -219,7 +219,7 @@ async def wait_exit(process: subprocess.Popen, timeout: float) -> None:
 async def offer(
     http: httpx.AsyncClient, base: str, rate: float, stop: asyncio.Event, seed: int
 ) -> list[dict]:
-    """Send open-loop Poisson load until the stop event and return one row for each request."""
+    """Send open-loop Poisson load and return one row for each request."""
     arrivals = random.Random(seed)
     moment = time.monotonic()
     rows: list[dict] = []
@@ -358,7 +358,7 @@ def window_of(row: dict, records: list[dict], span: float) -> int | None:
 
 
 def idle_takeovers(rows: list[dict], records: list[dict], span: float) -> list[int]:
-    """Indexes of the takeovers without a request in the interval after the signal."""
+    """Indexes of takeovers without requests."""
     return [
         index
         for index, record in enumerate(records)
@@ -367,7 +367,7 @@ def idle_takeovers(rows: list[dict], records: list[dict], span: float) -> list[i
 
 
 async def run(args: argparse.Namespace) -> int:
-    """Run the check, write the report and return 1 for a failed or untested takeover."""
+    """Run the takeover check, write the report and return the exit status."""
     out = args.out.resolve()
     out.mkdir(mode=0o700, parents=True)
     engine_processes: list[subprocess.Popen] = []

@@ -35,7 +35,9 @@ The row of a completed request has `"terminal": "completed"` and `"status": 200`
 | Kubernetes | `/narwhal-router/journal.jsonl` and the rotated `/narwhal-router/journal.jsonl.1` in each router pod, on the `router-state` volume. |
 | Local | `journal.jsonl` in the `run-<id>` directory of the [run directory](run-directory.md). |
 
-The router creates the parent directory and opens the file for appending. It queues each row when its event occurs, and a background writer appends queued rows in order. `flush` waits until the writer has processed the rows queued before the call. Graceful shutdown drains the queue before closing the file. Abrupt termination can lose queued rows, and a file write error can prevent a row from reaching disk. When a row would take the file past half of `serving.max_journal_bytes`, the writer renames the file to `journal.jsonl.1`, replacing an earlier `journal.jsonl.1`, and starts a new file with a metadata row. The two files together stay within `serving.max_journal_bytes`, 256 MiB by default, which fits the 1Gi `router-state` volume on Kubernetes. Read `journal.jsonl.1` before `journal.jsonl` to keep the rows in order. The writer puts a row larger than half the limit in a file of its own. At startup, the router trims a file larger than half the limit to its newest rows.
+The router creates the parent directory and opens the file for appending. It queues each row when its event occurs, and a background writer appends queued rows in order. `flush` waits until the writer has processed the rows queued before the call. Graceful shutdown drains the queue before closing the file. Abrupt termination can lose queued rows, and a file write error can prevent a row from reaching disk.
+
+The router rotates `journal.jsonl` to `journal.jsonl.1` at half of `serving.max_journal_bytes`. The default limit is 256 MiB for both files. Read `journal.jsonl.1` first to preserve the row order. At startup, the router keeps the newest rows of oversized files. A row over half the limit uses a separate file.
 
 ## Metadata row
 
@@ -93,7 +95,7 @@ The router writes one request row when a client request ends, whatever its outco
 | `cached_tokens` | object | Prompt tokens that each engine held as a resident prefix, by engine ID. |
 | `cache_placement` | object or null | Record of a cache-aware placement. See [Cache placement](#cache-placement). |
 | `token_accounting` | string | Source of `output_len`: `token_ids`, `reported` or `unavailable`. |
-| `error` | string or null | Error text. For an error response from an engine, it contains the phase, the engine URL and the status of the error. |
+| `error` | string or null | Error text. Engine errors include the phase, engine URL and status. |
 | `status` | integer or null | HTTP status. `200` once output started. Null for a request cancelled before output. |
 | `error_type` | string or null | Error type sent to the client. Null on a completed request. |
 | `error_code` | string or null | Error code sent to the client. |
@@ -148,7 +150,7 @@ For the status codes and error types of each outcome, see [Completion routes](..
 | `reason` | string | Failure reason label. |
 | `prefill_iid`, `decode_iid` | string or null | Engines of the attempt. |
 | `error_type` | string | Class name of the exception. |
-| `error_message` | string | First 240 characters of the error, without the message of the engine. |
+| `error_message` | string | First 240 characters of the error. Excludes engine messages. |
 | `status` | integer or null | HTTP status of the engine error. |
 | `transient` | boolean | Whether the error is retryable. |
 | `output_started` | boolean | Whether the client had received output. |
@@ -195,7 +197,7 @@ A `verify_health` probe has the `outcome` `passed`, `failed` or `inconclusive`. 
 
 - **`producer`, `recorded_producer`**: The prefill engine of the probe and the one recorded for the suspect, when the suspect is probed as a decode engine.
 - **`consumer`**: The decode engine of the probe, when the suspect is probed as a prefill engine.
-- **`reason`**: `no_producer` or `no_consumer` when no live peer was available, or `switching` when the suspect was changing roles or refreshing its KV transfer state.
+- **`reason`**: `no_producer` or `no_consumer` when no live peer was available, or `switching` during a role change or KV transfer refresh.
 - **`prefill_class`, `decode_class`, `producer_class`, `consumer_class`**: The failure class of each failed leg.
 
 For ejections, holds and probes, see [Engine health](../../concepts/engine-health.md). For controller decisions, see [Role control](../../concepts/role-control.md).

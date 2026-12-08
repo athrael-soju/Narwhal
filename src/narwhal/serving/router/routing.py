@@ -458,7 +458,7 @@ class NarwhalRouter:
         return {"mode": self.cfg.admission, "margin": self.cfg.admission_margin}
 
     def free_role_donors(self) -> None:
-        """End requests on lost engines so that another engine can take over a role."""
+        """Cancel requests on lost engines to enable a role change."""
         lost = self.scheduler.availability.lost
         residents = {
             rid

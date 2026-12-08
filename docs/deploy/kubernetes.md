@@ -93,7 +93,7 @@ With `spec.engines.model.fetch`, the `model` stage fetches the checkpoint into t
 | `hf://<owner>/<name>` | A Hugging Face Hub model repository at the `revision` commit |
 | `s3://<bucket>/<prefix>` | Every object under the prefix of an S3-compatible bucket |
 
-`fetch` needs `spec.engines.model.treeSha256`, and the `model` stage checks the fetched tree against it. `revision` is the full 40-character commit hash. If the volume already has the expected tree, the stage keeps it and makes the files that the Job's user owns readable to every user.
+`fetch` needs `spec.engines.model.treeSha256`, and the `model` stage checks the fetched tree against it. `revision` is the full 40-character commit hash. The stage reuses a matching tree on the volume and grants all users read access to the files that it owns.
 
 This example fetches a Hub repository:
 

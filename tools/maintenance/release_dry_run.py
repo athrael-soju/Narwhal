@@ -34,7 +34,7 @@ REGISTRY_IMAGE = (
     "registry:3.1.2@sha256:82f6ff4a7f982960c8aa51617fea3aabc485df6e55cce80d22deb1de36f1bc3c"
 )
 SOURCE = "https://github.com/athrael-soju/Narwhal"
-# Port 9 is the discard service, so a request through this proxy fails.
+# Closed port that blocks network access.
 DEAD_PROXY = "http://127.0.0.1:9"
 OFFLINE_SIGN = (
     "--yes", "--tlog-upload=false", "--use-signing-config=false", "--new-bundle-format=true"

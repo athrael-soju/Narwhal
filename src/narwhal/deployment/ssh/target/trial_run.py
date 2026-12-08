@@ -77,10 +77,10 @@ def _reachable(address: str | None) -> str:
 
 
 def journal_rows_command(journal: str, run_id: str) -> str:
-    """Shell command for the rows of a run, and a journal_rotated_out row if rows may be lost."""
+    """Shell command that prints the journal rows of a run and reports rotation."""
     current, rotated, run = (shlex.quote(text) for text in (journal, journal + ".1", run_id))
     marker = shlex.quote(json.dumps({"journal_rotated_out": True}))
-    # Rows may be lost when the first row after the metadata of the rotated file has the run ID.
+    # The first row of a journal file is metadata.
     return (
         f"test -r {current} && {{ ! test -e {rotated} || test -r {rotated}; }} "
         f"&& {{ ! test -e {rotated} || cat -- {rotated}; cat -- {current}; }} "

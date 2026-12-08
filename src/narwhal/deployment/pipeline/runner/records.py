@@ -141,7 +141,7 @@ class Records:
         parts = (spec.name, instance) if instance else (spec.name,)
         attempts = Path("stages", *parts)
         if previous is None:
-            # An instance that left the fleet has no entry but keeps its attempt directories.
+            # Removed instances keep their attempt directories.
             kept = (self.run.directory / attempts).glob("attempt-*")
             attempt = 1 + max((int(path.name.removeprefix("attempt-")) for path in kept), default=0)
         else:

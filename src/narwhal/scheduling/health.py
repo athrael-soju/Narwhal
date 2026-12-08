@@ -83,7 +83,7 @@ class DriftTracker:
         return {iid for iid, e in self._engines.items() if e.on_probation}
 
     def end_probation(self, iid: str) -> None:
-        """Take an engine without decode work off probation."""
+        """End the probation of an engine without decode work."""
         engine = self._engines.get(iid)
         if engine is not None and engine.on_probation:
             engine.on_probation = False
@@ -116,7 +116,7 @@ class DriftTracker:
         }
 
     def tick(self, ejected: Collection[str] = ()) -> list[tuple[str, str]]:
-        """Close the drift windows that are due and compare engines in service."""
+        """Close expired drift windows and compare the engines in service."""
         now = self._clock()
         scored: dict[str, float] = {}
         for iid, e in self._engines.items():
@@ -133,7 +133,7 @@ class DriftTracker:
             e.scored_windows += 1
             e.last_scored_at = now
             scored[iid] = e.score
-        # The windows of two engines can close on different ticks.
+        # Engine windows close on different ticks.
         recent = {
             iid: e.score
             for iid, e in self._engines.items()

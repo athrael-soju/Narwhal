@@ -55,7 +55,25 @@ A router that stops on a signal fails its readiness, stops listening, saves its 
 
 On SSH hosts, upgrading only the CLI can change router container mounts. If the mounts change, the next `narwhal deploy run` restarts every router. In a pair, the standby takes the lease during the restart, then returns it to the primary. A single router stops serving during its restart.
 
-On SSH hosts, run `docker stop narwhal-<run id>-router` on the router host. The run ID is `run_id` in `run.json` of the run directory. Then run `narwhal deploy run` on the workstation. When Docker restarts a router after a failure, `narwhal deploy status` shows `restarted and checked`. In a pair, `narwhal fleet status` confirms that the recovered router is shadowing the lease holder. It exits with 0 when every engine matches the fleet file.
+To restart a router on SSH hosts:
+
+!!! warning
+
+    A single router stops serving requests during the restart.
+
+1. Stop the container on the router host. Replace `<run id>` with `run_id` from `run.json`:
+
+    ```bash
+    docker stop narwhal-<run id>-router
+    ```
+
+2. Run the deployment from the workstation:
+
+    ```bash
+    narwhal deploy run
+    ```
+
+When Docker restarts a router after a failure, `narwhal deploy status` shows `restarted and checked`. In a pair, `narwhal fleet status` confirms that the recovered router is shadowing the lease holder. It exits with 0 when every engine matches the fleet file.
 
 Before starting the primary, `router-start` checks the standby. If the standby uses different lease options, the stage removes its container. If it uses the same lease options but serves a different fleet file or different engines, the stage stops the container and keeps it. After a successful primary start, the stage removes the retained container.
 
@@ -108,7 +126,7 @@ A fenced router reports `fenced` on `/health` and returns HTTP 503 on `/ready`. 
 | --- | --- |
 | `lease renewal failed` | The router lost contact with the lease store. When the store responds again and no other router claimed the lease, the router resumes serving automatically. Otherwise it exits, and its supervisor starts it as the standby. Restore the lease store: the witness on SSH hosts, the Lease on Kubernetes. |
 | `lease unavailable: ...` | The router cannot reach the lease store to claim the lease. Restore the lease store. |
-| `no fresh handoff` | The standby saw the lease holder fail, and its last handoff is older than `--standby-max-handoff-age`. With a lease file, it does not take over: start the lease holder again. With a witness or a Kubernetes Lease, it starts cold when the lease has been expired for that time, with the configured engine set. |
+| `no fresh handoff` | The last handoff is older than `--standby-max-handoff-age`. With a lease file, restart the lease holder. With a witness or Kubernetes Lease, wait for a cold start. |
 | `no fresh handoff: incompatible handoff version ...` | The two routers run releases that share no handoff version. Stop both and start both on the same release. See [Upgrading a fleet](upgrade.md#upgrade-manually-started-routers). |
 | `lease held by another router` | A router without a peer started while another router holds its lease. Stop the other router, or start this one with `--standby-of`. |
 

@@ -1061,9 +1061,8 @@ PAGES: tuple[Page, ...] = (
             Section(
                 "Routers",
                 "helm:routers",
-                before="`routers.disruptionBudget.enabled` renders the PodDisruptionBudget of "
-                "the routers. If the nodes of both routers drain, the second drain waits until "
-                "the evicted router is ready on another node.",
+                before="`routers.disruptionBudget.enabled` limits voluntary evictions to one "
+                "router pod at a time.",
             ),
             Section(
                 "Model volumes and runtimes",

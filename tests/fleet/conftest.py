@@ -125,10 +125,10 @@ def fleet() -> Fleet:
 
 
 class SlowFleet(Fleet):
-    """Fake router pair whose standby never answers and whose holder answers after 0.1 s."""
+    """Fake router pair with an unresponsive standby."""
 
     async def respond(self, request: httpx.Request) -> httpx.Response:
-        """Answer as the holder after 0.1 s, or raise a read timeout."""
+        """Return a delayed response or raise a read timeout."""
         limit_s = request.extensions["timeout"]["read"]
         hangs = request.url.host == httpx.URL(STANDBY).host
         never = asyncio.ensure_future(asyncio.Event().wait())
@@ -143,7 +143,7 @@ class SlowFleet(Fleet):
 
 @pytest.fixture
 def slow_client() -> RouterClient:
-    """Router client over a pair whose first router never answers."""
+    """Client of a router pair with an unresponsive first router."""
     return RouterClient(
         [STANDBY, HOLDER],
         timeout_s=1.0,

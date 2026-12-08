@@ -70,7 +70,7 @@ class RouterClient:
         return self.urls[self._current]
 
     async def read(self, path: str, deadline: float) -> httpx.Response:
-        """First successful response of a router, or an error response when none succeeds."""
+        """First successful router response, or an error response."""
         order = self._order()
         last: dict[int, httpx.Response | httpx.HTTPError] = {}
         requests = {asyncio.create_task(self._ask(index, path, deadline)): index for index in order}
@@ -108,7 +108,7 @@ class RouterClient:
     async def _ask(
         self, index: int, path: str, deadline: float, wait_s: float = 0.0
     ) -> httpx.Response | httpx.HTTPError:
-        """Response of one router after a wait, or the error of the request."""
+        """Response or request error of a router after a delay."""
         await asyncio.sleep(wait_s)
         timeout = max(deadline - time.monotonic(), 0.05)
         try:

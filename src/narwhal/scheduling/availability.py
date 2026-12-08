@@ -54,7 +54,7 @@ EJECTION_CAUSES = (
     "profile_generation",
     "role_switch",
 )
-# Ejection causes of an engine that does not answer or does not complete requests.
+# Ejection causes for unresponsive engines.
 LOST_CAUSES = frozenset({LEG_CONNECTION, LIVENESS, "health_probe", "inference_probe"})
 READMISSION_EVIDENCE = (*_RECOVERY_EVIDENCE, "lifecycle")
 
@@ -224,7 +224,7 @@ class EngineAvailability:
         exclude: set[str] | frozenset[str] = frozenset(),
         switching: bool = False,
     ) -> list[Instance]:
-        """Engines eligible for placement, optionally with idle engines that are switching."""
+        """Engines available for placement, optionally including idle engines in a role switch."""
         now = self._clock()
         self._sweep_quarantine(now)
         return [
@@ -244,11 +244,11 @@ class EngineAvailability:
 
     @property
     def lost(self) -> set[str]:
-        """Ejected engines that did not answer or did not complete requests."""
+        """Ejected engines with an unresponsive cause."""
         return self._lost & self.ejected.keys()
 
     def eject(self, iid: str, cause: str) -> bool:
-        """Remove an engine from placement until it is readmitted."""
+        """Eject an engine from placement."""
         if iid in self.ejected or iid not in self.monitor.instances:
             return False
         self.ejected[iid] = self._clock()

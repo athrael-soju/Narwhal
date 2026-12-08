@@ -47,7 +47,7 @@ On SSH hosts, each stage runs, keeps its recorded result or reuses the evidence 
 | --- | --- |
 | `no attempt yet` | The stage has not run in this run directory. |
 | `attempt <n> <status>` | The last attempt did not pass. |
-| `the last run did not include this instance` | The stage did not pass for an engine, host or network path that then left the fleet and is in it again. |
+| `the last run did not include this instance` | A restored engine, host or network path has an incomplete stage. |
 | `resumes interrupted attempt <n>` | An interrupt stopped the last attempt. |
 | `output <path> changed` | An evidence file of the stage changed after the stage finished. |
 | `the stage definition changed` | The definition of the stage differs from the recorded one. |

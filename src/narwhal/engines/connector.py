@@ -17,7 +17,7 @@ class HandoffExpired(Exception):
 
 
 class HandoffStepError(Exception):
-    """Failed engine call in a step of a staged handoff. Its message omits the engine's reply."""
+    """Staged handoff error. The message omits the engine response."""
 
     def __init__(self, status: int, detail: str, reply: str = "") -> None:
         super().__init__(f"handoff step failed ({status}): {detail[:240]}")

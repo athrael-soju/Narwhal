@@ -154,7 +154,7 @@ class GlobalScheduler:
         return self.availability.quarantine_list()
 
     def eject(self, iid: str, cause: str) -> bool:
-        """Remove an engine from placement until it is readmitted."""
+        """Eject an engine from placement."""
         return self.availability.eject(iid, cause)
 
     def release_hold(self, iid: str, cause: str) -> bool:
@@ -196,7 +196,7 @@ class GlobalScheduler:
         exclude: set[str] | frozenset[str] = frozenset(),
         switching: bool = False,
     ) -> list[Instance]:
-        """Engines eligible for placement, optionally in one role and with those changing role."""
+        """Engines available for placement, filtered by role and switch state."""
         return self.availability.live_instances(role, exclude=exclude, switching=switching)
 
     def role_pool(self, role: Role, instances: list[Instance]) -> list[Instance]:
@@ -268,7 +268,7 @@ class GlobalScheduler:
         return costs.meets_slo(request, cost, slo=self.slo, ttft_margin=ttft_margin)
 
     def handoff_s(self) -> float:
-        """Mean delay of the handoffs that the decode engines completed in the last interval."""
+        """Mean decode handoff delay in the last interval."""
         return self.monitor.mean_handoff_delay(inst.iid for inst in self.monitor.pool(Role.DECODE))
 
     def prefill_load(self, inst: Instance) -> float:
@@ -359,7 +359,7 @@ class GlobalScheduler:
     def fleet_may_prefill_within(
         self, request: Request, budget_s: float, unknown_caches: Collection[str] = ()
     ) -> bool:
-        """Whether an engine in the fleet, live or not, may prefill a request within a budget."""
+        """Whether any engine in the fleet can prefill a request within a budget."""
         for iid, inst in self.monitor.instances.items():
             if iid in self.pinned and inst.role is not Role.PREFILL:
                 continue

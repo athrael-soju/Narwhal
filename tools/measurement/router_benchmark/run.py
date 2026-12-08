@@ -53,7 +53,7 @@ def package_digest(directory: Path) -> str:
 
 
 def journal_source(path: Path) -> str:
-    """Source recorded in the metadata row of the oldest file of a journal."""
+    """Source in the metadata of the oldest journal file."""
     with journal_files(path)[0].open() as journal:
         return json.loads(journal.readline())["meta"]["source"]
 

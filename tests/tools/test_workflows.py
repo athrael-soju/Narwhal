@@ -153,7 +153,7 @@ def sign(jobs: dict) -> list[dict]:
 
 @pytest.fixture
 def run_step(tmp_path) -> Callable[..., subprocess.CompletedProcess[str]]:
-    """Function that runs the script of a step in a temporary directory with a fake `gh`."""
+    """Function that runs a workflow step with a fake `gh`."""
 
     def run(step: dict, gh: str, **env: str) -> subprocess.CompletedProcess[str]:
         commands = tmp_path / "bin"
@@ -356,9 +356,7 @@ esac
 def test_a_retry_uses_the_distributions_of_the_release(
     jobs, tmp_path, run_step, gh, verified, code, wheel
 ):
-    step = named(
-        jobs["build"]["steps"], "Use the distributions that the GitHub release already has"
-    )
+    step = named(jobs["build"]["steps"], "Reuse the files from the GitHub release")
     (tmp_path / "dist").mkdir()
     for name in ("a.whl", "a.tar.gz"):
         (tmp_path / "dist" / name).write_text("built\n")

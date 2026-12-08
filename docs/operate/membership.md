@@ -16,7 +16,7 @@ For the request and response fields, see [Control routes](../reference/http-api/
 - The fleet runs with `recovery.engine_restart_policy` set to `individual` and has a complete engine contract. A router with the `whole_wave` policy refuses every join and leave.
 - No engine is draining, drained, past its drain deadline, validating or blocked. The router refuses a join while any engine is out of service, and a leave while another engine is out of service.
 - The workstation has `curl`, and `NARWHAL_ROUTER_TOKEN` is set to the fleet's control token.
-- The router that holds the lease is reachable. On SSH hosts, forward its port as [Collecting diagnostics](diagnostics.md#forward-a-router-port) shows. On Kubernetes, replace `curl` with the `kubectl exec` command in [Call a control route on Kubernetes](state.md#call-a-control-route-on-kubernetes). The examples use `http://127.0.0.1:18000`.
+- The router that holds the lease is reachable. On SSH hosts, forward its port as [Collecting diagnostics](diagnostics.md#forward-a-router-port) shows. On Kubernetes, use the command in [Call a control route on Kubernetes](state.md#call-a-control-route-on-kubernetes). The examples use `http://127.0.0.1:18000`.
 
 ## Add an engine
 
@@ -83,9 +83,17 @@ curl -s http://127.0.0.1:18000/narwhal/engines \
 
 Stop the engine process and its sidecar after the engine has left.
 
-When the engine is still in the fleet file, `narwhal fleet status` lists it as `not a member`, and `narwhal fleet reset` joins it again.
+### Remove the engine permanently
 
-To remove the engine permanently, remove it from the fleet file and [run the deployment again](../deploy/rerun.md). On SSH hosts, the run stops every engine and starts the remaining engines again, so the fleet is unavailable during this time. If the host of the removed engine is also not in the fleet file, the run prints the command that stops the engine.
+!!! warning
+
+    On SSH hosts, this deployment restarts all engines and interrupts service.
+
+1. Remove the engine from the fleet file.
+2. [Run the deployment again](../deploy/rerun.md).
+3. If you also removed the SSH host, run the stop command from the deployment output on that host.
+
+`narwhal fleet reset` adds the engine again if it remains in the fleet file.
 
 ## Return the fleet to its fleet file
 

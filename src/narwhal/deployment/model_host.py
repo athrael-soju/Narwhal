@@ -213,7 +213,7 @@ def stage(
 
 
 def promote(checkpoint: Any, tree: Path, manifest: dict[str, Any], root: Path) -> None:
-    """Make a mounted root hold exactly the fetched tree."""
+    """Replace the files in a mounted root with the fetched tree."""
     wanted = [str(row["path"]) for row in manifest["files"]]
     scratch = root / ".cache" / "huggingface"
     scratch.mkdir(parents=True, exist_ok=True)
@@ -259,7 +259,7 @@ def promote(checkpoint: Any, tree: Path, manifest: dict[str, Any], root: Path) -
 
 
 def share(root: Path) -> None:
-    """Let every user read the files of a mounted root that this user owns."""
+    """Grant all users read access to the files that this user owns."""
     for path in root.rglob("*"):
         if _excluded(PurePosixPath(path.relative_to(root).as_posix())):
             continue

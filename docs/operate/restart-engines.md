@@ -20,7 +20,7 @@ See [Engine recovery](../reference/configuration/recovery.md) for the setting, a
 
 - Know the engine IDs and the router that holds the lease from `narwhal fleet status`. See [Checking fleet state](state.md).
 - Run the commands where `narwhal fleet` finds the fleet file. See [Commands and routes](index.md#commands-and-routes).
-- On SSH hosts, install `curl` and set `NARWHAL_ROUTER_TOKEN` to `routerToken` of the secrets file. For a router that you start by hand, use the token that it started with.
+- On SSH hosts, install `curl` and set `NARWHAL_ROUTER_TOKEN` to the `routerToken` value in the secrets file. For a manually started router, use its control token.
 - On Kubernetes, add `--target kubernetes` to each `narwhal fleet` command and omit `--wait`.
 
 ## Restart one engine
@@ -35,7 +35,9 @@ Drain the engine and wait until its requests finish:
 narwhal fleet drain n1 --wait
 ```
 
-Other engines can still pull KV from a drained engine. Before you stop it, read the lifecycle document until `engines.n1.ready_to_stop` is `true`. On SSH hosts, [forward the router port](diagnostics.md#forward-a-router-port), then run:
+Wait until `engines.n1.ready_to_stop` is `true` in the lifecycle document. Other engines can read KV data from the engine until then.
+
+On SSH hosts, [forward the router port](diagnostics.md#forward-a-router-port), then read the document:
 
 ```bash
 curl -s http://127.0.0.1:18000/narwhal/lifecycle \
@@ -48,18 +50,23 @@ For the deadline and the result of the wait, see [Draining and readmitting engin
 
 ### Restart the engine on SSH hosts
 
-On the host of the engine, find its container and stop it. Replace `<role>` with `engine-` and the number in the engine ID, such as `engine-1` for `n1`:
+1. Find the container on the engine host. This example selects engine `n1`:
 
-```bash
-docker ps --filter name=narwhal-<role>-
-docker stop <container>
-```
+    ```bash
+    docker ps --filter name=narwhal-engine-1-
+    ```
 
-Then run the deployment again:
+2. Stop the container. Replace `<container>` with the name from the previous step:
 
-```bash
-narwhal deploy run
-```
+    ```bash
+    docker stop <container>
+    ```
+
+3. Run the deployment from the workstation:
+
+    ```bash
+    narwhal deploy run
+    ```
 
 `run` finds that the recorded engine has stopped. It starts the engine, runs the stages that depend on the engine process again, and then runs `router-start`. If the router is still running, the deployment requests readmission of the restarted engine instead of restarting the router. `run` prints `router-start: readmitting <engines>` and waits until the router places requests on the new process.
 
@@ -95,14 +102,16 @@ When `status` reports that the engine needs a relaunch, the KV transfers of its 
 
 ## Restart the entire fleet under `whole_wave`
 
-This procedure applies to SSH hosts and to engines under a site supervisor. Under the `whole_wave` policy, the router changes engines only as one wave. A wave starts in one of two ways:
+Use this procedure for engines on SSH hosts or under a site supervisor.
+
+Under the `whole_wave` policy, the router changes engines only as one wave. A wave starts in one of two ways:
 
 - The operator requests a whole-wave drain.
 - The router ejects an engine, or finds that an engine process changed. It then takes every engine out of placement, marks each `blocked`, and reports `whole-wave restart required: <reason>` in the `/ready` reason.
 
 Under either policy, a router that refuses its saved handoff at a resume also requires a wave. See [Recovering a router](routers.md#check-the-resumed-router).
 
-While a wave is active, `/health` reports `maintenance`, `/ready` returns HTTP 503, and the router returns HTTP 503 for completion requests. While the router waits to retry an automatic recovery, `/health` reports `degraded`. Close the ingress of the fleet first when clients must not see these errors.
+While a wave is active, `/health` reports `maintenance`, `/ready` returns HTTP 503, and the router returns HTTP 503 for completion requests. `/health` reports `degraded` between automatic recovery attempts. Close the ingress of the fleet first when clients must not see these errors.
 
 ### Request the wave drain
 

@@ -153,7 +153,7 @@ async def _place(
     phase = Phase.PREFILL if prefill else Phase.DECODE
 
     def lost_decode() -> None:
-        # The request keeps its prefill engine busy, and only an idle engine can switch to decode.
+        # Only idle engines can switch to decode.
         scheduler = router.scheduler
         out = scheduler.ejected.keys() | scheduler.draining
         if all(
@@ -519,7 +519,7 @@ def _failure(state: RequestLifecycle, exc: Exception) -> JSONResponse:
 def _client_failure(
     state: RequestLifecycle, exc: EngineError, rejection: str, reason: str
 ) -> JSONResponse:
-    """Error response that returns an engine's rejection of the client's request."""
+    """Error response for a request rejected by an engine."""
     error_type = CLIENT_ERROR_TYPES[exc.status]
     response = error_response(exc.status, error_type, rejection)
     state.finish(

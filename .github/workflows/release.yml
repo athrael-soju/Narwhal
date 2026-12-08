@@ -10,7 +10,7 @@ on:
         required: false
 permissions:
   contents: read
-# A newer run replaces a queued run of the same group, so each commit has its own group.
+# Queue releases separately for each commit.
 concurrency:
   group: narwhal-release-${{ inputs.release_sha || github.sha }}
   cancel-in-progress: false
@@ -65,8 +65,7 @@ jobs:
       - run: make check VENV_PYTHON=python
       - run: python tools/maintenance/release.py check --release
       - run: python -m build --no-isolation
-      # File times differ in each build, so a new distribution does not match the published one.
-      - name: Use the distributions that the GitHub release already has
+      - name: Reuse the files from the GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.inspect.outputs.version }}
@@ -617,7 +616,7 @@ jobs:
           if ! python3 tools/maintenance/release.py changelog; then exit 0; fi
           version=$(python3 -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')
           blob=$(gh api "repos/$GITHUB_REPOSITORY/contents/CHANGELOG.md?ref=$branch" --jq .sha)
-          # Linux limits one command argument to 128 KiB, so gh reads the content from a file.
+          # Linux limits a command argument to 128 KiB.
           base64 -w0 CHANGELOG.md > "$RUNNER_TEMP/changelog"
           gh api -X PUT "repos/$GITHUB_REPOSITORY/contents/CHANGELOG.md" \
             -f branch="$branch" -f sha="$blob" \

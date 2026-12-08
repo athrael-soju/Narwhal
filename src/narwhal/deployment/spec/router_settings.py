@@ -462,7 +462,7 @@ def _engine_count(env: Mapping[str, str], controller: Mapping[str, Any]) -> int:
     named = re.compile(r"NARWHAL_NODE_[1-9][0-9]*_(SSH|KUBERNETES_NODE)")
     if count := sum(1 for name in env if named.fullmatch(name)):
         return count
-    # Without spec.engines.nodes, the discover stage sets the number of engines.
+    # The discover stage counts the engines if spec.engines.nodes is empty.
     floors = [controller.get(name, 1) for name in ("min_prefill", "min_decode")]
     return min(MAX_ENGINES, max(2, sum(floor for floor in floors if isinstance(floor, int))))
 

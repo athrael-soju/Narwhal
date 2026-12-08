@@ -347,7 +347,7 @@ class RoleChanges:
         return chosen
 
     def can_assign(self, changes: Mapping[str, Role]) -> bool:
-        """Whether ejected engines may take other roles."""
+        """Whether ejected engines can change roles."""
         fixed = self.scheduler.pinned | self.scheduler.availability.switching
         if self.scheduler.advisory or not fixed.isdisjoint(changes):
             return False
@@ -360,7 +360,7 @@ class RoleChanges:
         return bool(profiles.profiles_for_split(roles, prefill, len(roles) - prefill, roles))
 
     def assign(self, changes: Mapping[str, Role]) -> None:
-        """Give ejected engines the roles that they take before they return to service."""
+        """Assign roles to ejected engines before readmission."""
         for iid, role in changes.items():
             self.scheduler.monitor.instances[iid].role = role
             if role is Role.DECODE:
@@ -369,12 +369,12 @@ class RoleChanges:
             log.info("%s takes the %s role to return the fleet to service", iid, role.value)
 
     def below_decode_floor(self) -> bool:
-        """Whether too few engines serve decode or are switching to it."""
+        """Whether decode is below its minimum."""
         decode = self.scheduler.live_instances(Role.DECODE, switching=True)
         return len(decode) < self.scheduler.min_decode
 
     def busy_donors(self, role: Role) -> list[Instance]:
-        """Engines that could restore the minimum of a role if one of them were idle."""
+        """Busy engines required to restore the minimum of a role."""
         scheduler = self.scheduler
         if not scheduler.switch_requires_idle or scheduler.advisory:
             return []

@@ -209,7 +209,7 @@ OVERLOAD_STATUSES = frozenset({429, 504})
 
 
 def overloaded(row: dict) -> bool:
-    """Whether saturation explains every request of a rate that did not complete."""
+    """Whether saturation caused every incomplete request at a rate."""
     return (
         row["saturation_rejections"] > 0
         and set(row["outcomes"]) <= {"completed", "http_error"}
@@ -218,7 +218,7 @@ def overloaded(row: dict) -> bool:
 
 
 def failed_marks(rows: list[dict]) -> list[str]:
-    """Failures of a run, each with its offered rate."""
+    """Failures of a run by offered rate."""
     return [
         f"{mark} at {row['offered_rps']:g} requests/s"
         for row in rows
@@ -228,7 +228,7 @@ def failed_marks(rows: list[dict]) -> list[str]:
 
 
 def exit_code(stopped_by: str | None) -> int:
-    """Exit status of a sweep, 1 if a load client or a router failed."""
+    """Exit status of a sweep."""
     return 1 if stopped_by in ("client_failed", "sample_failed") else 0
 
 

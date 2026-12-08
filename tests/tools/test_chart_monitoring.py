@@ -1,4 +1,4 @@
-"""Tests for the values, the scrape configuration and the disruption budgets of the Helm chart."""
+"""Tests for Helm chart monitoring and disruption budgets."""
 
 from __future__ import annotations
 
