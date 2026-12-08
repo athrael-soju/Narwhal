@@ -356,7 +356,7 @@ esac
 def test_a_retry_uses_the_distributions_of_the_release(
     jobs, tmp_path, run_step, gh, verified, code, wheel
 ):
-    step = named(jobs["build"]["steps"], "Reuse the files from the GitHub release")
+    step = named(jobs["build"]["steps"], "Reuse existing distributions from the GitHub release")
     (tmp_path / "dist").mkdir()
     for name in ("a.whl", "a.tar.gz"):
         (tmp_path / "dist" / name).write_text("built\n")

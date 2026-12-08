@@ -84,8 +84,8 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument(
         "--calibration-base",
         type=Path,
-        help="calibration file from an earlier run. Reuses complete groups for unchanged engines "
-        "and measures the rest",
+        help="calibration file from an earlier run; narwhal-check reuses complete groups for "
+        "unchanged engines and measures the rest",
     )
     ap.add_argument(
         "--pairs-with",

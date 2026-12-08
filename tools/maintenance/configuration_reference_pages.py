@@ -1061,8 +1061,8 @@ PAGES: tuple[Page, ...] = (
             Section(
                 "Routers",
                 "helm:routers",
-                before="`routers.disruptionBudget.enabled` limits voluntary evictions to one "
-                "router pod at a time.",
+                before="When `routers.disruptionBudget.enabled` is `true`, the chart creates a "
+                "PodDisruptionBudget that limits voluntary evictions to one router pod at a time.",
             ),
             Section(
                 "Model volumes and runtimes",

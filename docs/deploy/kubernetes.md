@@ -93,7 +93,7 @@ With `spec.engines.model.fetch`, the `model` stage fetches the checkpoint into t
 | `hf://<owner>/<name>` | A Hugging Face Hub model repository at the `revision` commit |
 | `s3://<bucket>/<prefix>` | Every object under the prefix of an S3-compatible bucket |
 
-`fetch` needs `spec.engines.model.treeSha256`, and the `model` stage checks the fetched tree against it. `revision` is the full 40-character commit hash. If the volume already contains the model, the stage does not download it again.
+To use `fetch`, set `spec.engines.model.treeSha256`; the `model` stage verifies the downloaded files against it. Set `revision` to the full 40-character commit hash. If the volume already contains the expected model, the stage skips the download.
 
 This example fetches a Hub repository:
 
@@ -158,10 +158,10 @@ The controller runs two routers, `router-0` and `router-1`, and HAProxy in front
 | `spec.routers.storageClassName` | None | Gives each router a PersistentVolumeClaim of this class for its journal and handoff state. Without it, each router keeps them in an emptyDir on its node. Needs `spec.routers.size`. |
 | `spec.routers.size` | `1Gi` | Sets the request of the claim, or the size limit of the emptyDir. |
 | `spec.routers.args` | None | Adds `narwhal-serve` options, such as `--lease-ttl 6`. |
-| `spec.routers.requests` | `cpu: 500m`, `memory: 512Mi` | CPU and memory requests for each router container. |
+| `spec.routers.requests` | `cpu: 500m`, `memory: 512Mi` | Sets the CPU and memory requests for each router container. |
 | `spec.haproxy.replicas` | One for each engine node, at most 2 | Sets the number of HAProxy pods. |
 | `spec.haproxy.clusterDomain` | `cluster.local` | Specifies the DNS domain of the cluster. |
-| `spec.haproxy.requests` | `cpu: 100m`, `memory: 256Mi` | CPU and memory requests for each HAProxy container. |
+| `spec.haproxy.requests` | `cpu: 100m`, `memory: 256Mi` | Sets the CPU and memory requests for each HAProxy container. |
 
 For how the pair elects the serving router, see [Router lease and failover](../concepts/router-failover.md).
 

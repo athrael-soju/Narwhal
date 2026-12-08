@@ -158,7 +158,7 @@ class Exports:
             )
             self.controller.answer(fleet, {"nonce": request.nonce, "error": detail[:1024]})
         except Exception:
-            log.log.exception("failed to answer export request for %s", kubernetes_api.key(fleet))
+            log.log.exception("failed to record export error for %s", kubernetes_api.key(fleet))
 
     def _export(self, fleet: Mapping[str, Any]) -> bool:
         """Start or refuse the export Job of a request and return whether it wrote an answer."""

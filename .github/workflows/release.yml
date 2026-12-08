@@ -64,7 +64,7 @@ jobs:
       - run: make check VENV_PYTHON=python
       - run: python tools/maintenance/release.py check --release
       - run: python -m build --no-isolation
-      - name: Reuse the files from the GitHub release
+      - name: Reuse existing distributions from the GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.inspect.outputs.version }}

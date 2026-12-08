@@ -55,7 +55,7 @@ The lifecycle document reports `ready_to_stop: true` for an engine once it is `d
 
 ## Readmission checks
 
-A readmission request moves `drained` or `blocked` engines to `validating` and runs the checks. The router first revokes its trust in each engine under validation. For one engine, the checks also cover the live peers that take part in its test handoff. For a wave, they cover every engine in the wave.
+When you request readmission, the router moves `drained` or `blocked` engines to `validating`, revokes its trust in them, and runs the validation checks. For a single engine, the checks also cover the live peers that take part in its test handoff. For a wave, they cover every engine in the wave.
 
 1. **Health**: The engine responds on `/health`.
 2. **Attestation**: The sidecar's attestation matches the engine contract, and the router grants trust to the attested process.

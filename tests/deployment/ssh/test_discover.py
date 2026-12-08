@@ -166,8 +166,8 @@ def test_engine_inspect_stops_the_engines_when_one_left_the_fleet_file(
     messages, forgotten = inspect_engines()
 
     assert messages == [
-        "engine-inspect: stopped engine-1 and sidecar-1 on node-1 before a new start",
-        "engine-inspect: stopped engine-2 and sidecar-2 on node-2 before a new start",
+        "engine-inspect: stopped engine-1 and sidecar-1 on node-1 before restarting",
+        "engine-inspect: stopped engine-2 and sidecar-2 on node-2 before restarting",
         "engine-inspect: stopped engine-3 and sidecar-3 on node-2 "
         "because engine-3 is not in the fleet file",
     ]

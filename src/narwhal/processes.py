@@ -44,8 +44,8 @@ def _sysctl(name: str) -> str:
 def darwin_stats(report: str, session: dict[int, int]) -> dict[int, Stat]:
     """Stat records parsed from `ps -o pid=,state=,ppid=,pgid=,lstart=` output.
 
-    A start time counts clock ticks since the epoch because a clock correction changes the boot
-    time macOS reports. A process whose session is unknown is placed in its own
+    Start times are measured in clock ticks since the Unix epoch because clock adjustments change
+    the boot time macOS reports. A process whose session is unknown is placed in its own
     process group's session.
     """
     found = {}

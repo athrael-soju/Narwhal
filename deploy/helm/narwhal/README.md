@@ -263,6 +263,6 @@ The test requires Docker and about 3 GB of free memory. It runs two llama.cpp di
 
 **Router failover.** While requests pass through `haproxy`, the test deletes the router pod that holds the Lease. The other router must acquire the Lease. Every request must succeed within HAProxy's 10-second wait limit.
 
-**Router drain.** Drains both worker nodes at once. Passes if at least one router stays ready during the drain, both come back online afterward, and a completion request succeeds.
+**Router drain.** The test drains both worker nodes at once. It passes when one router stays ready during the drain, both routers become ready afterward, and a completion request succeeds.
 
 **Worker failure.** The test pauses the worker without the controller. When the node becomes `NotReady`, the Service must drop that worker's HAProxy pod. Once kube-proxy on the surviving worker drops the pod, every request must succeed. A replacement HAProxy pod must start on the surviving worker, and `EngineNodesReady` must name the paused node.

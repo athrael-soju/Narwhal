@@ -54,17 +54,17 @@ The router calls the health route of the engine once. When the engine responds, 
 
 When inference verification triggers, the router pauses new traffic to the engine and runs a one-token test request through a prefill-decode pair:
 
-- **Suspect decode engine:** Tests against the failed request's prefill engine first, then tries other available prefill engines.
-- **Suspect prefill engine:** Tests against available decode engines.
+- **Suspect decode engine:** The router tests it with the failed request's prefill engine first, then tries other available prefill engines.
+- **Suspect prefill engine:** The router tests it with available decode engines.
 
-If the engine is currently switching roles, verification waits until the role change finishes.
+If the engine is switching roles, the router waits until the role change finishes before running the probe.
 
 - If both legs succeed, the router clears the failure streaks and returns the engine to placement.
 - If the suspect engine fails, the router ejects it with cause `inference_probe`.
 - If the peer engine fails, the router tries the next available peer.
 - If no peer is available or verification can't run, the engine stays on hold and the router retries every `controller.monitor_interval_s * recovery.readmit_every`.
 
-Each probe writes an `engine_probe` event with its outcome to the journal.
+The router writes an `engine_probe` event with the probe's outcome to the journal.
 
 ## Holds
 
@@ -105,9 +105,9 @@ A slowdown that affects the whole fleet is no reason to remove one engine. When 
 
 Consecutive windows over the drift limit trigger probation and ejection:
 
-- After `recovery.health.probation_windows` windows over the limit, the engine enters probation. The scheduler adds `recovery.health.probation_penalty_s` to its placement score so other engines take traffic first.
+- After `recovery.health.probation_windows` windows over the limit, the engine enters probation. The scheduler adds `recovery.health.probation_penalty_s` to the engine's placement price so other engines receive traffic first.
 - After `recovery.health.evict_windows` windows over the limit, the router ejects the engine with cause `drift`.
-- An engine exits probation after `recovery.health.recovery_windows` consecutive normal windows, or as soon as its last decode stream finishes after switching to prefill.
+- An engine exits probation after `recovery.health.recovery_windows` consecutive windows within the limit, or as soon as its last decode stream finishes after switching to prefill.
 
 `probation` in the state lists the engines on probation. `health` reports the scored and undersampled windows of each engine.
 
@@ -117,7 +117,7 @@ The router does not put an engine on hold, eject it after a failed probe or ejec
 
 Ejection for connection failures and for liveness has no such exception.
 
-Requests already running on an ejected engine finish or time out. Because SGLang engines must be idle before switching roles, the router cancels queued requests that block an urgent role change. Canceled requests are retried under the normal [retry rules](admission.md#retries).
+Requests already running on an ejected engine finish or time out. Because SGLang engines must be idle before switching roles, the router cancels requests waiting for their first token on an ejected engine if they block an urgent role change, and retries them under the normal [retry rules](admission.md#retries).
 
 ## Readmission
 
