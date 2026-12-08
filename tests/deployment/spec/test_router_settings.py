@@ -8,6 +8,7 @@ import pytest
 
 from narwhal.deployment.spec import router_settings
 from narwhal.deployment.spec.router_settings import ENV
+from narwhal.serving.policy import ServingPolicy
 
 
 def test_sections_gives_the_fleet_file_keys_and_values_of_the_spec_settings():
@@ -152,3 +153,12 @@ def test_schema_describes_each_setting_of_a_section_by_its_camel_case_field():
     assert schema["properties"]["admission"]["enum"] == ["predictive", "open"]
     assert schema["properties"]["prefillOnDecode"]["type"] == "boolean"
     assert schema["properties"]["requestTimeoutS"]["type"] == "string"
+
+
+def test_schema_journal_minimum_is_the_smallest_limit_the_router_accepts():
+    schema = router_settings.schema("serving", "Serving")
+    minimum = schema["properties"]["maxJournalBytes"]["minimum"]
+
+    ServingPolicy(max_journal_bytes=minimum).validate()
+    with pytest.raises(ValueError, match="max_journal_bytes"):
+        ServingPolicy(max_journal_bytes=minimum - 1).validate()

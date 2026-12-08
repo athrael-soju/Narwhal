@@ -156,3 +156,15 @@ async def test_ask_measures_the_first_token_and_the_interval_after_it(router):
 )
 def test_percentile_takes_the_nearest_rank(values, fraction, expected):
     assert ask.percentile(values, fraction) == expected
+
+
+def test_ask_reads_the_engines_from_a_rotated_journal(launched, router):
+    root = launched()
+    (root / "run-1" / "journal.jsonl.1").write_text(
+        json.dumps({"rid": "r1", "prefill_iid": "n1", "decode_iid": "n2"}) + "\n"
+    )
+    (root / "run-1" / "journal.jsonl").write_text(json.dumps({"rid": "r2"}) + "\n")
+
+    found = ask.run(root, prompt="Hi", transport=router(answered))
+
+    assert found["engines"] == {"prefill": "n1", "decode": "n2"}

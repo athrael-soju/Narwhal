@@ -199,8 +199,8 @@ def _aborted(event: SseEvent) -> bool:
     )
 
 
-def sse_finish_reason(event: SseEvent) -> str | None:
-    """Finish reason of the first choice that has one, with its message when it carries one."""
+def sse_finish_reason(event: SseEvent) -> tuple[str, str] | None:
+    """Finish reason and message of the first choice that has a finish reason."""
     obj = event.data
     choices = obj.get("choices") if obj is not None else None
     if not isinstance(choices, list):
@@ -208,10 +208,9 @@ def sse_finish_reason(event: SseEvent) -> str | None:
     for choice in choices:
         reason = choice.get("finish_reason") if isinstance(choice, dict) else None
         if isinstance(reason, str) and reason:
-            return reason
+            return reason, ""
         if isinstance(reason, dict) and reason:
-            kind, message = reason.get("type"), reason.get("message")
-            return ": ".join(str(part) for part in (kind, message) if part) or json.dumps(reason)
+            return str(reason.get("type") or "unknown"), str(reason.get("message") or "")
     return None
 
 

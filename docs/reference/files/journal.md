@@ -20,7 +20,7 @@ For the schema versions that this build writes and reads, see [Command results a
 Every response to a completion request carries the request ID that the router assigned in the `x-request-id` header, except the HTTP 500 of an unhandled error, whose row has `"reason": "internal"`. The request row records it as `rid`. Search the journal of the router that responded:
 
 ```sh
-grep -F '"rid": "<request ID>"' journal.jsonl
+grep -hF '"rid": "<request ID>"' journal.jsonl*
 ```
 
 The row of a completed request has `"terminal": "completed"` and `"status": 200`. `prefill_iid` and `decode_iid` identify the engines that served it, and `ttft_s`, `tpot_s` and `duration_s` give its times. To search by an ID that the client chose, send it as `x-request-id` on the request and search for `"client_rid": "<client ID>"`.
@@ -32,10 +32,10 @@ The row of a completed request has `"terminal": "completed"` and `"status": 200`
 | Target | Journal file |
 | --- | --- |
 | SSH hosts | `journal.jsonl` in the attempt directory of the `router-start` stage, under `~/Narwhal-deploy/<run_id>/` on each router host. The `journal` field of that stage's `router.json` records the path relative to `~/Narwhal-deploy/<run_id>/`. |
-| Kubernetes | `/narwhal-router/journal.jsonl` in each router pod, on the `router-state` volume. |
+| Kubernetes | `/narwhal-router/journal.jsonl` and the rotated `/narwhal-router/journal.jsonl.1` in each router pod, on the `router-state` volume. |
 | Local | `journal.jsonl` in the `run-<id>` directory of the [run directory](run-directory.md). |
 
-The router creates the parent directory and opens the file for appending. It queues each row when its event occurs, and a background writer appends queued rows in order. `flush` waits until the writer has processed the rows queued before the call. Graceful shutdown drains the queue before closing the file. Abrupt termination can lose queued rows, and a file write error can prevent a row from reaching disk. The router never rotates or truncates the file.
+The router creates the parent directory and opens the file for appending. It queues each row when its event occurs, and a background writer appends queued rows in order. `flush` waits until the writer has processed the rows queued before the call. Graceful shutdown drains the queue before closing the file. Abrupt termination can lose queued rows, and a file write error can prevent a row from reaching disk. When a row would take the file past half of `serving.max_journal_bytes`, the writer renames the file to `journal.jsonl.1`, replacing an earlier `journal.jsonl.1`, and starts a new file with a metadata row. The two files together stay within `serving.max_journal_bytes`, 256 MiB by default, which fits the 1Gi `router-state` volume on Kubernetes. Read `journal.jsonl.1` before `journal.jsonl` to keep the rows in order. The writer puts a row larger than half the limit in a file of its own. At startup, the router trims a file larger than half the limit to its newest rows.
 
 ## Metadata row
 
@@ -93,7 +93,7 @@ The router writes one request row when a client request ends, whatever its outco
 | `cached_tokens` | object | Prompt tokens that each engine held as a resident prefix, by engine ID. |
 | `cache_placement` | object or null | Record of a cache-aware placement. See [Cache placement](#cache-placement). |
 | `token_accounting` | string | Source of `output_len`: `token_ids`, `reported` or `unavailable`. |
-| `error` | string or null | Error text. |
+| `error` | string or null | Error text. For an error response from an engine, it contains the phase, the engine URL and the status of the error. |
 | `status` | integer or null | HTTP status. `200` once output started. Null for a request cancelled before output. |
 | `error_type` | string or null | Error type sent to the client. Null on a completed request. |
 | `error_code` | string or null | Error code sent to the client. |
@@ -148,7 +148,7 @@ For the status codes and error types of each outcome, see [Completion routes](..
 | `reason` | string | Failure reason label. |
 | `prefill_iid`, `decode_iid` | string or null | Engines of the attempt. |
 | `error_type` | string | Class name of the exception. |
-| `error_message` | string | First 240 characters of the error. |
+| `error_message` | string | First 240 characters of the error, without the message of the engine. |
 | `status` | integer or null | HTTP status of the engine error. |
 | `transient` | boolean | Whether the error is retryable. |
 | `output_started` | boolean | Whether the client had received output. |

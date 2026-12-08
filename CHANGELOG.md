@@ -4,8 +4,13 @@ All notable changes to Narwhal are documented in this file. Releases after 0.52.
 
 ## [Unreleased]
 
+### Added
+
+- `serving.max_journal_bytes` limits the total size of `journal.jsonl` and the rotated `journal.jsonl.1`. The default is 256 MiB. At startup, the router trims a larger journal to its newest rows.
+
 ### Fixed
 
+- The journal omits the messages of engine error responses, because an engine can repeat the request in them. The journal keeps the engine, the phase and the status.
 - If an engine rejects an invalid request, the client receives the engine's 400, 413 or 422 error.
 - If you remove an engine from the fleet file but keep its SSH host, `narwhal deploy run` stops the engine and its sidecar.
 - If a router, witness or sidecar fails to start on an SSH host, its container stays on the host, and `docker logs` shows its output.
@@ -18,6 +23,7 @@ All notable changes to Narwhal are documented in this file. Releases after 0.52.
 - On macOS, `narwhal deploy` commands find the processes of a local fleet after a clock correction.
 - **Breaking:** On macOS, stop each local fleet with `narwhal deploy down --target local` before you upgrade. The new release cannot find the processes of a fleet that an earlier release started.
 - If a request body contains `NaN`, `Infinity`, an unpaired surrogate, a number with too many digits or values nested more than 500 levels deep, the client receives a 400 error.
+- If a request contains more than one prompt or an empty prompt array, the client receives a 400 error. A request with one prompt in an array returns 200.
 - On SGLang, `max_tokens` applies when `max_completion_tokens` is null or 0.
 - On SGLang, a chat completion without text returns 200.
 - If a client cancels a request while SGLang prefill is open, the journal records the request as cancelled.

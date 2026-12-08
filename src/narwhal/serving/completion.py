@@ -37,6 +37,14 @@ def cacheable_render(body: dict[str, Any]) -> bool:
     )
 
 
+def one_prompt(prompt: list[Any]) -> bool:
+    """Whether a prompt array contains one prompt."""
+    if len(prompt) == 1 and isinstance(prompt[0], str):
+        return True
+    token_ids = prompt[0] if len(prompt) == 1 and isinstance(prompt[0], list) else prompt
+    return set(map(type, token_ids)) == {int}
+
+
 def completion_body_error(
     body: Any, reserved: tuple[str, ...] = ()
 ) -> tuple[str, str | None] | None:
@@ -58,6 +66,12 @@ def completion_body_error(
     prompt = body.get("prompt")
     if prompt is not None and not isinstance(prompt, str | list):
         return "prompt must be a string or an array", "prompt"
+    if isinstance(prompt, list) and not one_prompt(prompt):
+        return "prompt must contain one string or one array of token IDs", "prompt"
+    embeds = body.get("prompt_embeds")
+    # The OpenAI client requires a prompt, so clients send an empty string with prompt_embeds.
+    if embeds and (prompt or (isinstance(embeds, list) and len(embeds) > 1)):
+        return "prompt_embeds must be the only prompt", "prompt_embeds"
     messages = body.get("messages")
     if messages is not None:
         if not isinstance(messages, list):

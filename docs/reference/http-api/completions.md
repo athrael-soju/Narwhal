@@ -27,7 +27,9 @@ The router checks these rules before it places a request, and returns HTTP 400 w
 - The body is a JSON object of at most `serving.max_request_bytes` bytes.
 - Each number is finite, all text is valid Unicode, and values are nested at most 500 levels deep.
 - `model` is a string, `stream` is a boolean, and `n`, `best_of`, `max_tokens` and `max_completion_tokens` are 64-bit integers.
-- `prompt` is a string or an array. `messages` is an array of objects.
+- `prompt` contains one prompt: a string, an array of token IDs or an array with one of these.
+- `prompt_embeds` contains one prompt, and `prompt` is then absent or empty.
+- `messages` is an array of objects.
 - `n` and `best_of` are at most 1: the prefill leg runs with `max_tokens=1`, and the two legs would sample differently.
 - The output limit, `max_completion_tokens` or else `max_tokens`, is not below the smallest output limit of the backend.
 - Without `stream`, `audio` is absent, `modalities` is absent or `["text"]`, and `tools` is an array of objects of type `function`.

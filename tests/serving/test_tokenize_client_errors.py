@@ -30,19 +30,19 @@ URL = "http://10.0.0.5:8000"
     ],
 )
 def test_tokenize_client_errors(status: int, detail: str, expected: str | None) -> None:
-    exc = EngineError("tokenize", URL, status, detail)
+    exc = EngineError("tokenize", URL, status, reply=detail)
     assert client_rejection(exc, {"kv_transfer_params"}) == expected
 
 
 def test_tokenize_transport_error_is_not_client() -> None:
-    exc = EngineError("tokenize", URL, 400, "connection reset")
+    exc = EngineError("tokenize", URL, 400, reply="connection reset")
     exc.__cause__ = OSError("reset")
     assert client_rejection(exc, ()) is None
 
 
 @pytest.mark.parametrize("text", ["a-", "a."])
 def test_a_long_rejection_does_not_block_the_router(text: str) -> None:
-    exc = EngineError("prefill", URL, 400, f"Tool '{text * 20_000}' not found")
+    exc = EngineError("prefill", URL, 400, reply=f"Tool '{text * 20_000}' not found")
     start = time.perf_counter()
 
     reason = client_rejection(exc, {"kv_transfer_params"})

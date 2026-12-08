@@ -15,6 +15,7 @@ import httpx
 
 from narwhal.deployment.ssh.reconcile import reconcile
 from narwhal.files import digest as file_digest
+from narwhal.observability.journal import rotated_path
 from tools.measurement.rows import client_row
 
 
@@ -57,15 +58,26 @@ def cursor(path: Path) -> dict:
 
 def read_journal(path: Path, start: dict, end: dict) -> tuple[list[dict], list[dict]]:
     """Journal rows written between two cursors, with diagnostics for a replaced or cut journal."""
-    diagnostics = []
-    if (start["device"], start["inode"]) != (end["device"], end["inode"]):
-        return [], [{"kind": "journal_replaced", "from": start, "to": end}]
-    if end["offset"] < start["offset"]:
+    if (start["device"], start["inode"]) == (end["device"], end["inode"]):
+        spans = [(path, start["offset"], end["offset"])]
+    else:
+        rotated = rotated_path(path)
+        try:
+            moved = rotated.stat()
+        except FileNotFoundError:
+            return [], [{"kind": "journal_replaced", "from": start, "to": end}]
+        if (moved.st_dev, moved.st_ino) != (start["device"], start["inode"]):
+            return [], [{"kind": "journal_replaced", "from": start, "to": end}]
+        spans = [(rotated, start["offset"], moved.st_size), (path, 0, end["offset"])]
+    if any(stop < begin for _, begin, stop in spans):
         return [], [{"kind": "journal_truncated", "from": start, "to": end}]
-    with path.open("rb") as stream:
-        stream.seek(start["offset"])
-        content = stream.read(end["offset"] - start["offset"])
+    content = b""
+    for file, begin, stop in spans:
+        with file.open("rb") as stream:
+            stream.seek(begin)
+            content += stream.read(stop - begin)
     rows = []
+    diagnostics = []
     for number, line in enumerate(content.splitlines(), 1):
         try:
             rows.append(json.loads(line))

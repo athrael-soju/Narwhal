@@ -146,7 +146,8 @@ def create_app(
     )
     lease = router_lease(lease, options, standby, router_id, control_token)
     journal = RunJournal(
-        path=Path(journal_path) if journal_path else cfg.profiles_path.parent / "journal.jsonl"
+        path=Path(journal_path) if journal_path else cfg.profiles_path.parent / "journal.jsonl",
+        max_bytes=cfg.serving.max_journal_bytes,
     )
     router = NarwhalRouter(cfg, journal, max_concurrent=max_concurrent)
     router.lifecycle_transport = lifecycle_transport
@@ -440,6 +441,9 @@ async def _completion_body(
             return _invalid_refusal(
                 state, f"{name} is not supported on {request.url.path} by {dialect.name}", name
             )
+    match raw.get("prompt"):
+        case [str() | list() as prompt]:
+            raw["prompt"] = prompt
     return raw
 
 
