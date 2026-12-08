@@ -22,6 +22,8 @@ All notable changes to Narwhal are documented in this file. Releases after 0.52.
 - If a fleet of three or more engines slows down as a whole, its engines stay in service.
 - If an engine on probation moves to prefill, it leaves probation when its last decode stream ends.
 - TTFT estimates leave out decode engines that completed no handoff.
+- If the response to a non-streaming request contains an unpaired surrogate or an infinite log probability, the client receives a 502 error, and the journal records the request as `failed`.
+- On SGLang, if a drain starts before the router sends a request to the engines, the router does not send the prefill request.
 - If a request body contains `NaN`, `Infinity`, an unpaired surrogate, a number with too many digits or values nested more than 500 levels deep, the client receives a 400 error.
 - If a request contains more than one prompt or an empty prompt array, the client receives a 400 error. A request with one prompt in an array returns 200.
 - On SGLang, `max_tokens` applies when `max_completion_tokens` is null or 0.
