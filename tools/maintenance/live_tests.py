@@ -108,8 +108,8 @@ def label_changes(current: set[str], names: Collection[str]) -> tuple[set[str], 
     return wanted - current, current & {NONE, *FLEET_ENGINES} - wanted
 
 
-def passed_on_head(number: int, sha: str) -> bool:
-    """Whether a maintainer accepted the live test results after the last push."""
+def acceptance_status(number: int, sha: str) -> str:
+    """Acceptance status of live test results for the head commit."""
     events = [event for page in pages(f"issues/{number}/timeline?per_page=100") for event in page]
     accepted = max(
         (
@@ -119,18 +119,29 @@ def passed_on_head(number: int, sha: str) -> bool:
         ),
         default="",
     )
+    if not accepted:
+        return "missing"
     if any(
         event.get("event") == "head_ref_force_pushed" and event["created_at"] >= accepted
         for event in events
     ):
-        return False
+        return "force_pushed"
     # Git lets authors set any commit date, so use the time of the commit's first workflow run.
     runs = [
         run["created_at"]
         for page in pages(f"actions/runs?head_sha={sha}&event=pull_request&per_page=100")
         for run in page["workflow_runs"]
     ]
-    return bool(runs) and min(runs) < accepted
+    if not runs:
+        return "no_run"
+    if min(runs) >= accepted:
+        return "outdated"
+    return "accepted"
+
+
+def passed_on_head(number: int, sha: str) -> bool:
+    """Whether a maintainer accepted the live test results after the last push."""
+    return acceptance_status(number, sha) == "accepted"
 
 
 def issue_labels(body: str) -> set[str]:
