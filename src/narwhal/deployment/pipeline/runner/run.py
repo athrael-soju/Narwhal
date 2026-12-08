@@ -380,7 +380,8 @@ class Run:
             record = run_record.read(self.directory)
             if record["target"] != self.runner.target:
                 raise ValueError(f"{self.directory} holds a {record['target']} run")
-            if record["lock"] is not None:
+            # If the last record write of a run fails, its lock stays in the record.
+            if record["lock"] is not None and not run_record.owned_here(record["lock"]["owner"]):
                 stale = record["lock"]["owner"]
                 if run_record.owner_running(stale):
                     raise RunLocked(
@@ -505,8 +506,26 @@ class Run:
         """Instances of the stage that produces a fact."""
         return self.instances_of(self.graph.stages[self.graph.producer(fact.name)])
 
+    def _retire(self, spec: Stage, instances: Sequence[str]) -> None:
+        """Invalidate entries of instances that left the fleet before the stage passed."""
+        left = [
+            entry
+            for entry in self.record["stages"].values()
+            if entry["stage"] == spec.name
+            and entry["instance"] not in instances
+            and entry["status"] != PASSED
+            and not run_record.departed(entry)
+        ]
+        if not left:
+            return
+        with self.writing():
+            for entry in left:
+                entry.update(status=INVALIDATED, failure=None, invalidation=run_record.LEFT_FLEET)
+            run_record.write(self.directory, self.record)
+
     def _sweep(self, spec: Stage) -> None:
         instances = self.instances_of(spec)
+        self._retire(spec, instances)
         self.runner.observer.stage(spec.name, instances)
         if self._concurrent(spec, instances):
             self.scheduler.together(spec, instances, first=True)

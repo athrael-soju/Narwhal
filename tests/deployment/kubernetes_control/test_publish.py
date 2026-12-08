@@ -5,6 +5,7 @@ from __future__ import annotations
 import pytest
 
 from narwhal.deployment.kubernetes.controller.publish import progress, stage_order
+from narwhal.deployment.pipeline.run_record import LEFT_FLEET
 from narwhal.deployment.spec.fleet_resource.identity import STAGES
 
 ACCESS = "stage.narwhal-inference.com/access"
@@ -121,6 +122,15 @@ def test_engines_count_only_checks_since_discover_stopped_the_engines():
 
     assert found.engines == "1/2"
     assert found.reached == "engine-check"
+
+
+def test_a_failed_check_of_an_engine_that_left_the_fleet_does_not_count():
+    left = entry("engine-check", "invalidated", instance="engine-2", invalidation=LEFT_FLEET)
+    entries = [entry("engine-check", instance="engine-1"), left]
+
+    found = progress(record(*entries), until=None, engines=1)
+
+    assert (found.settled, found.engines, found.stages["engine-check"]["total"]) == (True, "1/1", 1)
 
 
 def test_an_empty_record_reports_no_stage():

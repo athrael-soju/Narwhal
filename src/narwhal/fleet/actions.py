@@ -167,9 +167,17 @@ async def status(
     timeout_s: float,
 ) -> dict[str, Any]:
     """Report the routers, the lease, the membership and the differences from the fleet file."""
-    deadline = time.monotonic() + min(timeout_s, READ_SECONDS)
+    limit_s = min(timeout_s, READ_SECONDS)
+
+    async def controlled() -> dict[str, Any] | FleetError:
+        try:
+            return await view(client, time.monotonic() + limit_s)
+        except FleetError as error:
+            return error
+
+    answers, found = await asyncio.gather(client.each(READY_PATH, limit_s), controlled())
     routers = []
-    for url, response in await client.each(READY_PATH, min(timeout_s, READ_SECONDS)):
+    for url, response in answers:
         body = _document(response) if response is not None else {}
         routers.append(
             {
@@ -181,10 +189,8 @@ async def status(
             }
         )
     document: dict[str, Any] = {"action": "status", "routers": routers}
-    try:
-        found = await view(client, deadline)
-    except FleetError as error:
-        return {**document, "router": None, "outcome": FAILED, "error": str(error)}
+    if isinstance(found, FleetError):
+        return {**document, "router": None, "outcome": FAILED, "error": str(found)}
     rows = engine_rows(found)
     membership = found["membership"]
     document |= {

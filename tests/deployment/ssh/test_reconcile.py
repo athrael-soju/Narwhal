@@ -169,11 +169,35 @@ def test_reconcile_records_each_pool_change_and_new_flip_in_the_role_timeline():
     result = reconcile("p1", [], [], [first, second], 1.0)
 
     assert result["role_timeline"] == [
-        {"observed_at": 0, "pools": {"p": 1}},
-        {"observed_at": 1, "pools": {"p": 2}},
-        {"observed_at": 1, "flip": new},
+        {"observed_at": 0, "router": None, "pools": {"p": 1}},
+        {"observed_at": 1, "router": None, "pools": {"p": 2}},
+        {"observed_at": 1, "router": None, "flip": new},
     ]
     assert "role_history_gap" not in kinds(result)
+
+
+def test_reconcile_compares_each_router_of_a_pair_with_its_own_first_sample():
+    old, new = ({"at": at, "iid": "e1", "to": "decode"} for at in (0, 5))
+    views = [("a", {"p": 1}, []), ("b", {"p": 2}, [old])]
+    before = [
+        {**sample(0, ZERO, run=name, state={"pools": pools, "flips": flips}), "router": name}
+        for name, pools, flips in views
+    ]
+    after = [
+        {
+            **sample(1, ZERO, run=name, state={"pools": pools, "flips": [*flips, *added]}),
+            "router": name,
+        }
+        for (name, pools, flips), added in zip(views, ([], [new]), strict=True)
+    ]
+
+    result = reconcile("p1", [], [], [*before, *after], 1.0)
+
+    assert result["role_timeline"] == [
+        {"observed_at": 0, "router": "a", "pools": {"p": 1}},
+        {"observed_at": 0, "router": "b", "pools": {"p": 2}},
+        {"observed_at": 1, "router": "b", "flip": new},
+    ]
 
 
 def test_reconcile_names_flips_the_counter_saw_and_no_sample_showed():
