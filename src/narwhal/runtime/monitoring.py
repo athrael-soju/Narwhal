@@ -18,6 +18,7 @@ from .lifecycle.identity import allow_profile_recovery, check_process_identities
 from .lifecycle.leave import complete_leaves
 from .lifecycle.readmission import validate_readmission
 from .lifecycle.records import ValidationOutcome
+from .lifecycle.recovery import RecoveryGroup, next_group
 from .release import release_peers
 from .standby import controls_fleet
 from .transfer_refresh import refresh_consumers
@@ -208,7 +209,8 @@ async def readmit(router: NarwhalRouter, after_s: float) -> list[str]:
         due += [iid for iid in router.membership.ids if router.lifecycle.recovery_held(iid)]
         if set(due) != set(router.membership.ids):
             return []
-    router.lifecycle.retry_started(due)
+    else:
+        router.lifecycle.retry_started(due)
     answers = await asyncio.gather(
         *(router.engines.healthy(router.monitor.instances[iid].url) for iid in due),
         return_exceptions=True,
@@ -217,20 +219,8 @@ async def readmit(router: NarwhalRouter, after_s: float) -> list[str]:
     if router.cfg.engine_contract is not None:
         healthy = await attested(router, healthy)
     back: list[str] = []
-    if recovery_wave:
-        # A retry leaves out the engines that failed, so one broken engine cannot block the rest.
-        passed = [iid for iid in healthy if iid not in router.lifecycle.failed_wave]
-        fewest = min(2, len(router.membership))
-        healthy = next(
-            (
-                group
-                for group in (passed, healthy)
-                if len(group) >= fewest and cover_roles(router, group)
-            ),
-            [],
-        )
-        if not healthy:
-            return []
+    if not healthy:
+        return back
     groups = [healthy] if recovery_wave else [[iid] for iid in healthy]
     for engines in groups:
         iid = engines[0]
@@ -253,8 +243,13 @@ async def readmit(router: NarwhalRouter, after_s: float) -> list[str]:
         async with router.lifecycle.lock:
             if not controls_fleet(router):
                 break
+            group = next_group(router, engines) if recovery_wave else RecoveryGroup((iid,))
+            if group is None:
+                break
+            engines, iid = list(group.engines), group.engines[0]
             if not router.lifecycle.start_recovery_validation(engines, wave=recovery_wave):
                 continue
+            router.scheduler.roles.assign(group.roles)
             try:
                 outcome = await validate_readmission(
                     router,
@@ -274,6 +269,8 @@ async def readmit(router: NarwhalRouter, after_s: float) -> list[str]:
                 log.info("readmitted %s: recovery validation passed", ", ".join(engines))
             else:
                 router.lifecycle.validation_failed(outcome)
+                if recovery_wave:
+                    router.lifecycle.wave_tried(group.pair)
                 wait = min(router.lifecycle.retry_later(iid) for iid in engines)
                 log.warning(
                     "held %s out: recovery validation failed: %s; trying again in %.0fs",
@@ -283,16 +280,6 @@ async def readmit(router: NarwhalRouter, after_s: float) -> list[str]:
                     wait,
                 )
     return back
-
-
-def cover_roles(router: NarwhalRouter, engines: list[str]) -> bool:
-    """Whether the recovering engines can serve both roles, after a role change if necessary."""
-    scheduler = router.scheduler
-    if not scheduler.availability.roles_bound or len(engines) < 2:
-        return True
-    instances = [router.monitor.instances[iid] for iid in engines]
-    missing = {Role.PREFILL, Role.DECODE} - {inst.role for inst in instances}
-    return not missing or scheduler.roles.reassign(missing.pop(), instances)
 
 
 async def attested(router: NarwhalRouter, engines: list[str]) -> list[str]:

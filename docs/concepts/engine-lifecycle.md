@@ -87,11 +87,11 @@ A whole-wave drain blocks the fleet. From the moment the wave starts until every
 
 With an engine contract, the router runs the same checks, without the restart requirement, before an ejected engine returns. Once the engine's `/health` and its sidecar respond to the recovery probe, the router validates it. An engine that fails stays `blocked`, and the router validates it again after 5, 10, 20, 40 and then every 60 seconds. When the only failures are fabric handoffs, the lifecycle document sets `relaunch: true` for the engine.
 
-When every engine is ejected, the router validates the engines that respond as one wave. The wave needs at least two engines, or the only engine of a single-engine fleet. After the wave returns to service, the router validates each remaining engine on its own.
+When every engine is ejected, the router validates the engines that respond as one wave. The wave needs two engines that can serve prefill and decode together, or the only engine of a single-engine fleet. After the wave returns to service, the router validates each remaining engine on its own.
 
-With engine-held or fixed roles, the wave needs a prefill engine and a decode engine. If one of these roles is missing and the engines hold their roles, the router gives the role to an unpinned engine of the wave. If the engines are pinned or have fixed roles, or the controller is advisory, the router waits for an engine with the missing role.
+If the wave fails, the router tries one pair of engines at a time until a pair passes. It waits 5 seconds after each attempt. When no pair passes, the router starts another round with the full wave. The wait increases to 10, 20, 40 and then 60 seconds with each round. Between attempts, `/health` reports `degraded`.
 
-If a check fails, the router repeats the validation after the same waits. The next wave leaves out the engines that failed if the others can serve both roles. Between attempts, `/health` reports `degraded`.
+When the engines hold their roles and the engines that respond all have the same role, the router gives one of them the missing role. It changes no role if the engines are pinned, if the controller is advisory, or if a shared-device group has no profiles for the new split. The router then waits for an engine with the missing role.
 
 During operation, the router also attests each engine in service on every liveness sweep. It ejects an engine whose process start time changed, whose attestation fails, whose attested launch differs from its profiles, or whose role cannot be restored after a process change, and records a `process_excluded` event. `recovery.readmit_every` sets the interval of the recovery probe and `recovery.liveness_every` the interval of the sweep. With `liveness_every` at 0 and an engine contract, the router attests every 10 monitoring passes. See [Engine recovery](../reference/configuration/recovery.md).
 

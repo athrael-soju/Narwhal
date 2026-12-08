@@ -18,7 +18,7 @@ All notable changes to Narwhal are documented in this file. Releases after 0.52.
 
 - The journal omits the messages of engine error responses, because an engine can repeat the request in them. The journal keeps the engine, the phase and the status.
 - If an engine rejects an invalid request, the client receives the engine's 400, 413 or 422 error.
-- If every engine fails, the router retries the recovery until the fleet can serve requests. The healthy engines return to service while other engines are down.
+- If every engine fails, the router retries the recovery until the fleet can serve requests. Two or more healthy engines return to service while other engines are down.
 - The router responds to requests and health checks when fewer than `controller.min_decode` decode engines are available.
 - If an SGLang engine holds KV memory for aborted requests, a role change waits up to 45 seconds for the engine.
 - If every prefill engine or every decode engine of an SGLang fleet fails, a spare engine of the other role takes over.

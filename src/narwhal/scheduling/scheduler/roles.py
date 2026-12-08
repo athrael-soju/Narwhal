@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 from collections import Counter
+from collections.abc import Mapping
 from typing import TYPE_CHECKING
 
 from ...types import Instance, Phase, Role
@@ -345,18 +346,26 @@ class RoleChanges:
         self.scheduler.refresh_floor_state()
         return chosen
 
-    def reassign(self, target: Role, ejected: list[Instance]) -> bool:
-        """Give the least busy unpinned ejected engine a role, and return whether one took it."""
-        pool = [inst for inst in ejected if inst.iid not in self.scheduler.pinned]
-        if not pool or self.scheduler.advisory:
+    def can_assign(self, changes: Mapping[str, Role]) -> bool:
+        """Whether ejected engines may take other roles."""
+        if self.scheduler.advisory or not self.scheduler.pinned.isdisjoint(changes):
             return False
-        chosen = min(pool, key=lambda inst: len(inst.prefill) + len(inst.decode))
-        chosen.role = target
-        if target is Role.DECODE:
-            self.scheduler.monitor.cold_start(chosen.iid)
-        self._last_flip[chosen.iid] = self.scheduler._clock()
-        log.info("%s takes the %s role for a whole-fleet recovery", chosen.iid, target.value)
-        return True
+        profiles = self.scheduler.profiles
+        if not any(profile.colocated_group for profile in profiles.all_profiles()):
+            return True
+        roles = {iid: inst.role for iid, inst in self.scheduler.monitor.instances.items()}
+        roles |= changes
+        prefill = sum(role is Role.PREFILL for role in roles.values())
+        return bool(profiles.profiles_for_split(roles, prefill, len(roles) - prefill, roles))
+
+    def assign(self, changes: Mapping[str, Role]) -> None:
+        """Give ejected engines the roles that they take before they return to service."""
+        for iid, role in changes.items():
+            self.scheduler.monitor.instances[iid].role = role
+            if role is Role.DECODE:
+                self.scheduler.monitor.cold_start(iid)
+            self._last_flip[iid] = self.scheduler._clock()
+            log.info("%s takes the %s role to return the fleet to service", iid, role.value)
 
     def below_decode_floor(self) -> bool:
         """Whether too few engines serve decode or are switching to it."""

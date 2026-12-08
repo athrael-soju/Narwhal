@@ -372,9 +372,9 @@ def test_a_drained_leaving_engine_leaves_the_membership(contract_router):
     assert actions(router)[-1] == "left"
 
 
-@pytest.mark.parametrize("engines", [ALL, ["d0", "d1"]], ids=["all", "healthy-engines"])
-def test_a_router_replaced_during_a_whole_fleet_recovery_can_retry_it(router, replacement, engines):
-    for iid in ALL:
+def test_a_router_replaced_during_a_whole_fleet_recovery_can_retry_it(router, replacement):
+    engines = list(router.membership.ids)
+    for iid in engines:
         router.scheduler.eject(iid, "liveness")
         replacement.scheduler.eject(iid, "liveness")
     assert router.lifecycle.start_recovery_validation(engines, wave=True)
