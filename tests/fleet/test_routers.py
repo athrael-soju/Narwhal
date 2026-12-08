@@ -48,6 +48,15 @@ async def test_read_finds_the_router_that_holds_the_lease_and_get_stays_with_it(
 
 
 @pytest.mark.anyio
+async def test_read_leaves_time_for_the_holder_when_the_other_router_never_answers(slow_fleet):
+    client = slow_fleet.client(STANDBY, HOLDER)
+
+    response = await client.read("/narwhal/state", slow_fleet.clock() + 10)
+
+    assert (response.status_code, client.url) == (200, HOLDER)
+
+
+@pytest.mark.anyio
 async def test_read_raises_the_last_error_when_no_router_answers(fleet):
     fleet.down = set(fleet.urls)
 

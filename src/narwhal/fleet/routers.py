@@ -74,8 +74,9 @@ class RouterClient:
         while True:
             refused: httpx.Response | None = None
             failure: httpx.HTTPError | None = None
-            for index in self._order():
-                timeout = max(deadline - time.monotonic(), 0.05)
+            for tried, index in enumerate(self._order()):
+                share = (deadline - time.monotonic()) / (len(self.urls) - tried)
+                timeout = max(share, 0.05)
                 try:
                     response = await self._client.get(self.urls[index] + path, timeout=timeout)
                 except httpx.HTTPError as exc:

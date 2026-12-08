@@ -153,21 +153,23 @@ def reconcile(
 
     timeline = []
     observed_flips = set()
-    baseline_flips = {
-        (flip.get("at"), flip.get("iid"), flip.get("to"))
-        for flip in (samples[0].get("state", {}).get("flips", []) if samples else [])
-    }
-    previous_pools = None
+    baseline_flips: dict[Any, set[tuple]] = {}
+    previous_pools: dict[Any, Any] = {}
     for sample in samples:
         state = sample.get("state")
         if state:
+            router = sample.get("router")
             pools = state.get("pools")
-            if pools != previous_pools:
+            if pools != previous_pools.get(router):
                 timeline.append({"observed_at": sample["at"], "pools": pools})
-                previous_pools = pools
-            for flip in state.get("flips", []):
-                key = (flip.get("at"), flip.get("iid"), flip.get("to"))
-                if key not in observed_flips and key not in baseline_flips:
+                previous_pools[router] = pools
+            flips = {
+                (flip.get("at"), flip.get("iid"), flip.get("to")): flip
+                for flip in state.get("flips", [])
+            }
+            baseline = baseline_flips.setdefault(router, set(flips))
+            for key, flip in flips.items():
+                if key not in observed_flips and key not in baseline:
                     observed_flips.add(key)
                     timeline.append({"observed_at": sample["at"], "flip": flip})
     flip_count = sum(values.get("narwhal_flips_total", 0) for values in deltas.values())

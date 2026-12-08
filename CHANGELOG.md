@@ -7,6 +7,9 @@ All notable changes to Narwhal are documented in this file. Releases after 0.52.
 ### Fixed
 
 - If the fabric interface of a local fleet is unavailable, the error message lists the network interfaces on the host.
+- A standby that loses the lease during a takeover restarts as the standby.
+- `narwhal fleet` commands reach the lease holder when the other router does not respond.
+- The role timeline of a capacity trial lists only the role changes of its own rate.
 
 ## [0.55.0] - 2026-12-07
 

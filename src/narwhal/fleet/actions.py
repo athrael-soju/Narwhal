@@ -167,7 +167,6 @@ async def status(
     timeout_s: float,
 ) -> dict[str, Any]:
     """Report the routers, the lease, the membership and the differences from the fleet file."""
-    deadline = time.monotonic() + min(timeout_s, READ_SECONDS)
     routers = []
     for url, response in await client.each(READY_PATH, min(timeout_s, READ_SECONDS)):
         body = _document(response) if response is not None else {}
@@ -182,7 +181,7 @@ async def status(
         )
     document: dict[str, Any] = {"action": "status", "routers": routers}
     try:
-        found = await view(client, deadline)
+        found = await view(client, time.monotonic() + min(timeout_s, READ_SECONDS))
     except FleetError as error:
         return {**document, "router": None, "outcome": FAILED, "error": str(error)}
     rows = engine_rows(found)

@@ -6,13 +6,14 @@ import functools
 import json
 from collections.abc import Callable
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import httpx
 import pytest
 
 from narwhal import command
-from narwhal.fleet import cli
+from narwhal.fleet import actions, cli, routers
 from narwhal.fleet.routers import RouterClient
 
 HOLDER = "http://r0:8000"
@@ -121,6 +122,37 @@ class Fleet:
 def fleet() -> Fleet:
     """Fake router pair with one prefill engine and one decode engine."""
     return Fleet()
+
+
+class SlowFleet(Fleet):
+    """Fake router pair whose standby never answers and whose holder answers after a second."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.now = 0.0
+
+    def clock(self) -> float:
+        """Time in seconds that the requests took."""
+        return self.now
+
+    def handle(self, request: httpx.Request) -> httpx.Response:
+        """Answer as the holder after one second, or pass the read timeout of the request."""
+        timeout = request.extensions["timeout"]["read"]
+        hangs = request.url.host == httpx.URL(STANDBY).host
+        self.now += timeout if hangs else min(timeout, 1.0)
+        if hangs or timeout < 1.0:
+            raise httpx.ReadTimeout("no answer", request=request)
+        return super().handle(request)
+
+
+@pytest.fixture
+def slow_fleet(monkeypatch: pytest.MonkeyPatch) -> SlowFleet:
+    """Fake router pair with a standby that never answers, on a fake clock."""
+    fleet = SlowFleet()
+    clock = SimpleNamespace(monotonic=fleet.clock)
+    monkeypatch.setattr(actions, "time", clock)
+    monkeypatch.setattr(routers, "time", clock)
+    return fleet
 
 
 @pytest.fixture
