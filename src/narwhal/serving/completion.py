@@ -69,9 +69,8 @@ def completion_body_error(
     if isinstance(prompt, list) and not one_prompt(prompt):
         return "prompt must contain one string or one array of token IDs", "prompt"
     embeds = body.get("prompt_embeds")
-    if embeds is not None and (
-        prompt is not None or (isinstance(embeds, list) and len(embeds) > 1)
-    ):
+    # The OpenAI client requires a prompt, so clients send an empty string with prompt_embeds.
+    if embeds and (prompt or (isinstance(embeds, list) and len(embeds) > 1)):
         return "prompt_embeds must be the only prompt", "prompt_embeds"
     messages = body.get("messages")
     if messages is not None:

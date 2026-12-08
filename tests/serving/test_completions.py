@@ -508,6 +508,13 @@ async def test_several_prompts_in_prompt_embeds_answer_400(client, engines, fiel
     assert engines.requests == []
 
 
+async def test_prompt_embeds_with_an_empty_prompt_reach_the_engine(client, engines):
+    response = await client.post("/v1/completions", json={"prompt": "", "prompt_embeds": ["a"]})
+
+    assert response.status_code == 200
+    assert engines.legs("d0")[0]["prompt_embeds"] == ["a"]
+
+
 @pytest.mark.parametrize(
     ("prompt", "sent"),
     [("hi", "hi"), (["hi"], "hi"), ([1, 2], [1, 2]), ([[1, 2]], [1, 2]), ([7], [7])],
