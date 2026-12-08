@@ -319,3 +319,16 @@ def test_a_rejection_crosses_a_process_boundary_whole():
     found = pickle.loads(pickle.dumps(rejection))
 
     assert (str(found), found.remeasure, found.kept) == ("e0 rejected", False, kept)
+
+
+def test_an_http_error_of_a_lane_crosses_a_process_boundary(monkeypatch):
+    async def run(*_, **__):
+        request = httpx.Request("GET", "http://e0:8000/version")
+        httpx.Response(503, request=request).raise_for_status()
+
+    monkeypatch.setattr(fleet_probe, "run", run)
+
+    with pytest.raises(Exception, match="503 Service Unavailable") as failure:
+        fleet_probe._lane_worker(None, {"e0"}, None, None, None, None, [])
+
+    assert "/version" in str(pickle.loads(pickle.dumps(failure.value)))

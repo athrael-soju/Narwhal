@@ -13,7 +13,7 @@ from narwhal.deployment import load_trial as trial
 from .cpus import Allocation
 from .files import open_private
 from .render import comparison_text
-from .report import VERSION
+from .report import VERSION, failed_marks
 from .run import Run
 
 COMPARISON_KIND = "narwhal-router-benchmark-comparison"
@@ -46,17 +46,22 @@ def comparison(runs: list[dict], base_label: str, branch_label: str) -> dict:
         "version": VERSION,
         "order": [run["label"] for run in runs],
         "runs": [
-            {key: run[key] for key in ("label", "out", "router_source", "point")} for run in runs
+            {key: run[key] for key in ("label", "out", "router_source", "point", "failed")}
+            for run in runs
         ],
         "versions": versions,
         "ratio": branch / base if branch is not None and base else None,
     }
 
 
-def verdict(ratio: float | None, min_ratio: float | None) -> str | None:
+def verdict(doc: dict, min_ratio: float | None) -> str | None:
     """Reason that a comparison fails its lowest accepted ratio, or None when it passes."""
     if min_ratio is None:
         return None
+    for run in doc["runs"]:
+        if run["failed"]:
+            return f"{run['out']} reports {', '.join(run['failed'])}"
+    ratio = doc["ratio"]
     if ratio is None:
         return "the comparison has no ratio"
     if ratio < min_ratio:
@@ -84,6 +89,7 @@ def compare(args: argparse.Namespace, allocation: Allocation) -> int:
                     "router_src": report["router_src"],
                     "router_source": report["router_source"],
                     "point": report["point"],
+                    "failed": failed_marks(report["rates"]),
                 }
             )
     doc = comparison(runs, args.base_label, args.branch_label)
@@ -92,7 +98,7 @@ def compare(args: argparse.Namespace, allocation: Allocation) -> int:
     with open_private(args.out / "comparison.txt") as out:
         out.write(text)
     print(text, end="", flush=True)
-    if failure := verdict(doc["ratio"], args.min_ratio):
+    if failure := verdict(doc, args.min_ratio):
         print(f"Router benchmark failed: {failure}.", file=sys.stderr)
         return REGRESSED
     return 0

@@ -20,6 +20,7 @@ def compared(tmp_path, monkeypatch):
         """Fake run that reports the efficiency of its label."""
 
         points: ClassVar[dict[str, float | None]] = {}
+        marks: ClassVar[dict[str, list[str]]] = {}
 
         def __init__(self, args, source, label, directory: Path, allocation) -> None:
             self.label, self.directory = label, directory
@@ -29,14 +30,17 @@ def compared(tmp_path, monkeypatch):
             frames = self.points[self.label]
             point = frames and {"offered_rps": 1.0, "relayed_frames_per_router_cpu_s": frames}
             self.directory.mkdir()
+            rate = {"offered_rps": 1.0, "saturation_rejections": 0, "marks": self.marks[self.label]}
             report = {"router_src": "src", "router_source": "sha256:x", "point": point}
+            report["rates"] = [rate]
             (self.directory / "report.json").write_text(json.dumps(report))
             return 0
 
     monkeypatch.setattr(comparison, "Run", Run)
 
-    def compare(branch: float | None, min_ratio: float | None) -> int:
+    def compare(branch: float | None, min_ratio: float | None, marks: tuple[str, ...] = ()) -> int:
         Run.points = {"base": 100.0, "branch": branch}
+        Run.marks = {"base": ["client_lag"], "branch": list(marks)}
         sources = {"base_src": "a", "branch_src": "b", "base_label": "base"}
         args = argparse.Namespace(
             out=tmp_path / "out", runs=1, branch_label="branch", min_ratio=min_ratio, **sources
@@ -54,6 +58,14 @@ def compared(tmp_path, monkeypatch):
 def test_a_comparison_exits_3_below_its_lowest_ratio(compared, tmp_path, branch, min_ratio, code):
     assert compared(branch, min_ratio) == code
     assert (tmp_path / "out/comparison.json").exists()
+
+
+@pytest.mark.parametrize("mark", ["incomplete", "refused", "ejected", "drain_timeout"])
+def test_a_comparison_with_a_minimum_ratio_exits_3_when_the_branch_fails_work(
+    compared, capsys, mark
+):
+    assert compared(100.0, 0.97, (mark,)) == 3
+    assert f"2-branch reports {mark} at 1 requests/s" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize("value", ["nan", "0", "-1", "inf"])

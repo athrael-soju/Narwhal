@@ -1078,19 +1078,28 @@ def check_rbac(run: Run, namespace: str, release: str) -> list[str]:
 
 
 def check_admission(
-    run: Run, namespace: str, release: str, engines: Mapping[str, Any] | None = None
+    run: Run,
+    namespace: str,
+    release: str,
+    policy: Mapping[str, Sequence[str]],
+    engines: Mapping[str, Any] | None = None,
 ) -> list[str]:
     """Problems with the admission policy: a case wrongly admitted or refused."""
     found = []
-    for name, case in admitted(namespace, release, engines).items():
-        ok, error = _create(run, namespace, case)
-        if not ok:
-            found.append(f"refused {name}: {error}")
+    accepted = admitted(namespace, release, engines)
     cases = {
         **refused(release, namespace),
         **forged(release),
         **workstation_refused(release),
     }
+    if not allows(policy, CLAIM):
+        print("Skipped these admission cases, because the policy refuses their model volume:")
+        print("\n".join(f"- {name}" for name in (*accepted, *cases)))
+        return []
+    for name, case in accepted.items():
+        ok, error = _create(run, namespace, case)
+        if not ok:
+            found.append(f"refused {name}: {error}")
     for name, case in cases.items():
         ok, error = _create(run, namespace, case)
         if ok:
@@ -1365,7 +1374,7 @@ def check(
     with _fixtures(run, namespace, release):
         return [
             *check_rbac(run, namespace, release),
-            *(check_admission(run, namespace, release, engines) if allows(policy, CLAIM) else []),
+            *check_admission(run, namespace, release, policy, engines),
             *check_relabel(run, namespace),
             *check_ephemeral(run, namespace, release),
             *check_volumes(run, namespace, policy),

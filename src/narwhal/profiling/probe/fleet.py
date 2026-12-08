@@ -201,20 +201,23 @@ def _lane_worker(
     done: MutableSequence[str],
 ) -> int:
     """Profile one lane in a worker process."""
-    return asyncio.run(
-        run(
-            cfg,
-            only,
-            sweep,
-            overwrite=True,
-            limits_path=limits_path,
-            observation_timeout_s=observation_timeout_s,
-            split_lanes=False,
-            phases=phases,
-            done=done,
-            drain_checked=True,
-        )
+    lane = run(
+        cfg,
+        only,
+        sweep,
+        overwrite=True,
+        limits_path=limits_path,
+        observation_timeout_s=observation_timeout_s,
+        split_lanes=False,
+        phases=phases,
+        done=done,
+        drain_checked=True,
     )
+    try:
+        return asyncio.run(lane)
+    except httpx.HTTPError as error:
+        # The parent process cannot unpickle an httpx.HTTPStatusError.
+        raise RuntimeError(f"{type(error).__name__}: {error}") from None
 
 
 def _stand_in(phases: Any) -> None:

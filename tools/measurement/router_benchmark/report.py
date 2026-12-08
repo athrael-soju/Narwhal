@@ -204,6 +204,25 @@ def stop_reason(row: dict, client_failed: bool) -> str | None:
     return None
 
 
+FAILED_MARKS = frozenset({"incomplete", "refused", "ejected", "drain_timeout"})
+
+
+def failed_marks(rows: list[dict]) -> list[str]:
+    """Marks of failed work at the rates without saturation rejections, with their rates."""
+    return [
+        f"{mark} at {row['offered_rps']:g} requests/s"
+        for row in rows
+        if row["saturation_rejections"] == 0
+        for mark in row["marks"]
+        if mark in FAILED_MARKS
+    ]
+
+
+def exit_code(stopped_by: str | None) -> int:
+    """Exit status of a sweep, 1 if a load client or a router failed."""
+    return 1 if stopped_by in ("client_failed", "sample_failed") else 0
+
+
 def select_point(rows: list[dict]) -> dict | None:
     """Reported point of a run, the highest rate without saturation rejections."""
     return highest_clean(rows, POINT_FIELDS)
