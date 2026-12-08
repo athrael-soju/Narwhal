@@ -224,6 +224,7 @@ def test_a_failed_automatic_recovery_is_retried_with_a_growing_wait(clocked_rout
     assert manager.due_retries() == []
     clock.advance(RECOVERY_RETRY_S[0])
     assert manager.due_retries() == ["d0"]
+    manager.retry_started(["d0"])
     assert manager.retry_later("d0") == RECOVERY_RETRY_S[1]
 
 

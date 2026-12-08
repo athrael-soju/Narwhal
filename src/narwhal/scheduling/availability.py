@@ -224,10 +224,7 @@ class EngineAvailability:
         exclude: set[str] | frozenset[str] = frozenset(),
         switching: bool = False,
     ) -> list[Instance]:
-        """Engines eligible for placement, optionally in one role.
-
-        With `switching`, idle engines in a role change or a transfer refresh are included.
-        """
+        """Engines eligible for placement, optionally with idle engines that are switching."""
         now = self._clock()
         self._sweep_quarantine(now)
         return [

@@ -250,6 +250,49 @@ async def test_an_operator_can_readmit_the_fleet_after_a_failed_recovery(
     assert (router.lifecycle.wave_id, len(router.scheduler.live_instances())) == ("", 3)
 
 
+@pytest.mark.parametrize(
+    ("starts", "state"),
+    [pytest.param(1500.0, "drained", id="known"), pytest.param(None, "blocked", id="unreadable")],
+)
+@pytest.mark.anyio
+async def test_a_wave_drain_after_a_failed_recovery_holds_the_fleet(
+    attested_router, validations, starts, state
+):
+    router = attested_router
+    validations += [["handoff failed"]]
+    engines = list(router.membership.ids)
+    for iid in engines:
+        router.scheduler.eject(iid, "liveness")
+    assert await readmit(router, 0.0) == []
+
+    assert router.lifecycle.begin(engines, wave=True, deadline_s=30.0)
+    for iid in engines:
+        router.lifecycle.record_old_identity(iid, starts)
+    router.lifecycle.refresh()
+
+    assert router.lifecycle_blocked.startswith("whole-wave drain")
+    assert {router.lifecycle.records[iid].state for iid in engines} == {state}
+    assert not any(router.lifecycle.recovery_held(iid) for iid in engines)
+
+
+@pytest.mark.anyio
+async def test_a_recovery_that_cannot_start_keeps_its_retry_due(
+    attested_router, validations, clock
+):
+    router = attested_router
+    validations += [["handoff failed"], []]
+    router.scheduler.eject("p0", "liveness")
+    assert await readmit(router, 0.0) == []
+    for iid in ("d0", "d1"):
+        router.scheduler.availability.hold_unattested(iid)
+    clock.advance(RECOVERY_RETRY_S[0])
+    assert await readmit(router, 0.0) == []
+    for iid in ("d0", "d1"):
+        router.scheduler.availability.attested_again(iid)
+
+    assert await readmit(router, 0.0) == ["p0"]
+
+
 @pytest.mark.anyio
 async def test_a_whole_fleet_recovery_includes_an_engine_that_failed_recovery_alone(
     attested_router, validations, clock

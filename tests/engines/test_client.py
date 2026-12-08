@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from typing import Any, ClassVar
 
+import anyio
 import httpx
 import pytest
 
@@ -319,6 +321,38 @@ async def test_a_concurrent_prefill_failure_fails_the_decode_with_its_error(make
         await events(client.decode_handoff(legs, URL, "/v1/completions", {}, {}, 5.0))
 
     assert raised.value.leg == "prefill"
+
+
+@pytest.fixture
+async def unopened(make_client, engine):
+    """Decode leg without response headers, and the future of its prefill leg."""
+    prefill = asyncio.get_running_loop().create_future()
+    client = make_client(kv=MooncakeConnector())
+    stream = client.decode(URL, "/v1/completions", {}, {}, None, 0.05, prefill=prefill)
+    decode = asyncio.create_task(events(stream))
+    while not engine.sent:
+        await anyio.lowlevel.checkpoint()
+    return decode, prefill
+
+
+async def test_a_decode_whose_headers_arrive_after_the_first_token_limit_succeeds(unopened, engine):
+    decode, prefill = unopened
+    prefill.set_result(None)
+    await asyncio.wait({decode}, timeout=0.1)
+
+    engine.peers[0].sendall(http(200, chunks=[sse(token(), "[DONE]")]))
+
+    assert (await decode)[-1] == "data: [DONE]"
+
+
+async def test_a_prefill_failure_ends_a_decode_without_response_headers(unopened):
+    decode, prefill = unopened
+    prefill.set_exception(RuntimeError("prefill down"))
+
+    with pytest.raises(EngineError) as raised:
+        await asyncio.wait_for(decode, 1.0)
+
+    assert (raised.value.leg, raised.value.status) == ("decode", 502)
 
 
 def completions(prefill: httpx.Response, decode: bytes) -> httpx.MockTransport:

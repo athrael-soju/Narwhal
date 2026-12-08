@@ -682,7 +682,7 @@ class GlobalScheduler:
             expected = profile.token_interval(tokens, requests)
             if observed > 0.0 and expected > 0.0:
                 self.health.note(inst.iid, observed / expected)
-        for verdict, iid in self.health.tick():
+        for verdict, iid in self.health.tick(self.ejected):
             if verdict == "evict" and self.role_covered_without(iid) and self.eject(iid, "drift"):
                 self.health.evicted(iid)
                 log.warning(

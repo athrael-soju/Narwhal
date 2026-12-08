@@ -155,9 +155,10 @@ async def _place(
     def lost_decode() -> None:
         # The request keeps its prefill engine busy, and only an idle engine can switch to decode.
         scheduler = router.scheduler
-        if not scheduler.live_instances(Role.DECODE) and scheduler.roles.needs_idle_donor(
-            Role.DECODE
-        ):
+        out = scheduler.ejected.keys() | scheduler.draining
+        if all(
+            inst.iid in out for inst in router.monitor.pool(Role.DECODE)
+        ) and scheduler.roles.busy_donors(Role.DECODE):
             raise NoEngine("no schedulable engines for the decode role")
 
     hold = placement_hold(router, phase)

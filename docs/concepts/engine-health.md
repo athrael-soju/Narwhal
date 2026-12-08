@@ -96,7 +96,7 @@ Each engine has a baseline, which is a moving average of its scores while it is 
 limit = recovery.health.drift_band * max(baseline, 1.0)
 ```
 
-A slowdown that affects the whole fleet is no reason to remove one engine. When at least three engines have a score from the last two windows and half or more of the other engines are also over their band, the window does not count against the engine. The window counts again when the score of the engine exceeds `recovery.health.relative_band` times the median score of the others. A `relative_band` of zero turns this exception for fleet-wide slowdowns off.
+A slowdown that affects the whole fleet is no reason to remove one engine. When at least three engines in service have a score from the last two windows and half or more of the other engines are also over their band, the window does not count against the engine. The window counts again when the score of the engine exceeds `recovery.health.relative_band` times the median score of the others. A `relative_band` of zero turns this exception for fleet-wide slowdowns off.
 
 The tracker counts consecutive windows over the band:
 
@@ -116,14 +116,17 @@ Ejection for connection failures and for liveness has no such exception.
 
 Requests on an ejected engine stay there until they finish or time out. An SGLang engine must be idle to change roles, and a request that waits for an ejected engine can keep a healthy engine busy.
 
-The router ends a waiting request when all of these conditions apply:
+In an SGLang fleet, the router ends a waiting request when all of these conditions apply:
 
 - The request has no output.
 - The engine was ejected with the cause `connection`, `liveness`, `health_probe` or `inference_probe`.
-- The ejection left a role below its minimum.
-- An engine of the other role can take over.
+- A role is below its minimum.
+- The other role has more engines than its minimum, and each of its unpinned engines is busy.
+- The request keeps one of these unpinned engines busy.
 
-The request then follows the normal [retry rules](admission.md).
+The request then follows the [retry rules](admission.md#retries).
+
+A queued request can hold a prefill engine while it waits for a decode engine. If every decode engine is ejected or draining and no unpinned prefill engine is idle, the router returns HTTP 503 for this request.
 
 ## Readmission
 

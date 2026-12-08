@@ -184,3 +184,17 @@ def test_engines_with_staggered_windows_are_compared(tracker, clock, residuals, 
         verdicts += tracker.tick()
 
     assert {iid for verdict, iid in verdicts if verdict == "evict"} == ejected
+
+
+def test_the_scores_of_ejected_engines_do_not_excuse_a_slow_engine(tracker, run, clock):
+    run(dict.fromkeys(("e0", "e1", "e2"), 1.0))
+    assert run(dict.fromkeys(("e0", "e1", "e2"), 4.0)) == []
+
+    verdicts = []
+    for _ in range(2):
+        tracker.note("e0", 4.0)
+        tracker.note("e0", 4.0)
+        clock.advance(tracker.window_s)
+        verdicts += tracker.tick({"e1", "e2"})
+
+    assert verdicts == [("probation", "e0")]

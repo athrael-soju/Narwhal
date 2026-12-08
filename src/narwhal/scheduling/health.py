@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 import time
 from collections import deque
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from dataclasses import dataclass, field
 
 log = logging.getLogger("narwhal.health")
@@ -115,8 +115,8 @@ class DriftTracker:
             for iid, e in self._engines.items()
         }
 
-    def tick(self) -> list[tuple[str, str]]:
-        """Close the drift windows that are due and return their verdicts."""
+    def tick(self, ejected: Collection[str] = ()) -> list[tuple[str, str]]:
+        """Close the drift windows that are due and compare engines in service."""
         now = self._clock()
         scored: dict[str, float] = {}
         for iid, e in self._engines.items():
@@ -137,7 +137,8 @@ class DriftTracker:
         recent = {
             iid: e.score
             for iid, e in self._engines.items()
-            if e.score is not None
+            if iid not in ejected
+            and e.score is not None
             and e.last_scored_at is not None
             and now - e.last_scored_at < 2 * self.window_s
         }

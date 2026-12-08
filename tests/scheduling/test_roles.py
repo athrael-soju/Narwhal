@@ -331,17 +331,22 @@ def test_a_busy_decode_engine_held_for_a_refresh_leaves_decode_below_its_minimum
 
 
 @pytest.mark.parametrize(
-    ("roles", "ejected", "requires_idle", "needed"),
+    ("roles", "busy", "requires_idle", "donors"),
     [
-        pytest.param("PPD", "d2", True, True, id="spare-prefill"),
-        pytest.param("PD", "d1", True, False, id="last-prefill"),
-        pytest.param("PPDD", "d2", True, False, id="decode-left"),
-        pytest.param("PPD", "d2", False, False, id="busy-engines-switch"),
+        pytest.param("PPD", ["p0", "p1"], True, ["p0", "p1"], id="busy-prefill"),
+        pytest.param("PPD", ["p0"], True, [], id="idle-prefill"),
+        pytest.param("PD", ["p0"], True, [], id="last-prefill"),
+        pytest.param("PPDD", ["p0", "p1"], True, [], id="decode-left"),
+        pytest.param("PPD", ["p0", "p1"], False, [], id="busy-engines-switch"),
     ],
 )
-def test_a_lost_decode_role_needs_an_idle_donor(fleet, roles, ejected, requires_idle, needed):
+def test_busy_donors_are_the_engines_that_a_lost_decode_role_waits_for(
+    fleet, request_for, roles, busy, requires_idle, donors
+):
     scheduler = fleet(roles)
     scheduler.switch_requires_idle = requires_idle
-    scheduler.eject(ejected, "liveness")
+    for iid in busy:
+        scheduler.monitor.dispatched(iid, request_for(f"r-{iid}"))
+    scheduler.eject(f"d{roles.index('D')}", "liveness")
 
-    assert scheduler.roles.needs_idle_donor(Role.DECODE) is needed
+    assert [inst.iid for inst in scheduler.roles.busy_donors(Role.DECODE)] == donors

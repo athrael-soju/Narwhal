@@ -5,7 +5,9 @@ from __future__ import annotations
 import httpx
 import pytest
 
+from narwhal.backends.sglang import role_switch
 from narwhal.backends.sglang.identity import SglangIdentity
+from narwhal.backends.sglang.runtime import PENDING_RELEASES
 from narwhal.config import EngineContract, EngineSpec
 from narwhal.engines.attestation import AttestationDocument, EngineIdentity
 from narwhal.engines.attestation_server import build_app
@@ -32,6 +34,7 @@ class Fleet(httpx.AsyncBaseTransport):
 
     def __init__(self, tmp_path, *, fenced: bool = True) -> None:
         self.writes: list[str] = []
+        self.refusals: list[str] = []
         self.sent: list[httpx.Request] = []
         self.marks = {iid: FenceMark(tmp_path / f"{iid}-fence.json") for iid, _ in ENGINES}
         self.sidecars = {
@@ -54,8 +57,11 @@ class Fleet(httpx.AsyncBaseTransport):
         }
 
     def engine(self, request: httpx.Request) -> httpx.Response:
-        """Response of an engine: the prefill role, and success for each role switch."""
+        """Response of an engine: the prefill role, and success after the queued refusals."""
         if request.url.path == SWITCH:
+            if self.refusals:
+                message = self.refusals.pop()
+                return httpx.Response(400, json={"success": False, "message": message})
             self.writes.append(request.url.host)
             return httpx.Response(200, json={"success": True})
         return httpx.Response(
@@ -124,6 +130,21 @@ async def test_a_role_write_of_the_lease_holder_reaches_the_engine_through_its_s
     written = [r for r in fleet.sent if r.url.path.endswith(SWITCH)]
     assert [(r.url.port, r.url.path) for r in written] == [(8010, WRITE_PATH + SWITCH)]
     assert fleet.marks["d0"].epoch == 2
+
+
+async def test_a_controller_switch_waits_for_the_kv_releases_of_the_engine(
+    fleet, make_sglang, monkeypatch
+):
+    monkeypatch.setattr(role_switch, "IDLE_WAIT_S", 0.001)
+    monkeypatch.setattr(role_switch, "IDLE_POLL_S", 0.002)
+    router = make_sglang(fleet)
+    fleet.raise_fence(2)
+    fleet.refusals = [PENDING_RELEASES] * 3
+
+    await router._apply_switch("d0", Role.DECODE)
+
+    assert fleet.writes == ["d0"]
+    assert "d0" not in router.scheduler.ejected
 
 
 async def test_a_former_primary_refused_by_a_sidecar_treats_it_as_a_lost_lease(

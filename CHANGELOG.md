@@ -10,11 +10,11 @@ All notable changes to Narwhal are documented in this file. Releases after 0.52.
 - If every engine fails, the router retries the recovery until the fleet can serve requests.
 - The router responds to requests and health checks when fewer than `controller.min_decode` decode engines are available.
 - If an SGLang engine holds KV memory for aborted requests, a role change waits up to 45 seconds for the engine.
-- If every prefill engine or every decode engine of an SGLang fleet fails, an engine of the other role takes over.
+- If every prefill engine or every decode engine of an SGLang fleet fails, a spare engine of the other role takes over.
 - An engine that is changing roles counts toward the minimum of its new role.
-- If the whole fleet slows down, its engines stay in service.
+- If a fleet of three or more engines slows down as a whole, its engines stay in service.
 - If an engine on probation moves to prefill, it leaves probation when its last decode stream ends.
-- Idle engines do not lower TTFT estimates.
+- TTFT estimates leave out decode engines that completed no handoff.
 
 ## [0.55.1] - 2026-12-07
 

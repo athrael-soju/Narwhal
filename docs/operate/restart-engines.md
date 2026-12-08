@@ -85,7 +85,7 @@ Under the `whole_wave` policy, the router changes engines only as one wave. A wa
 
 Under either policy, a router that refuses its saved handoff at a resume also requires a wave. See [Recovering a router](routers.md#check-the-resumed-router).
 
-While a wave is active, `/health` reports `maintenance`, `/ready` returns HTTP 503, and the router returns HTTP 503 for completion requests. Close the ingress of the fleet first when clients must not see these errors.
+While a wave is active, `/health` reports `maintenance`, or `degraded` while the router waits to retry an automatic recovery, `/ready` returns HTTP 503, and the router returns HTTP 503 for completion requests. Close the ingress of the fleet first when clients must not see these errors.
 
 ### Request the wave drain
 

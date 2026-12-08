@@ -7,6 +7,7 @@ import asyncio
 import anyio
 import pytest
 
+from narwhal.runtime.monitoring import run_controller
 from narwhal.serving.policy import ServingPolicy
 from narwhal.types import Role
 
@@ -115,32 +116,74 @@ async def test_a_failed_producer_leg_runs_a_probe_through_a_consumer(
     assert (row["iid"], row["outcome"]) == ("p0", "passed")
 
 
+@pytest.fixture
+def sglang(build, connect, make_config):
+    """Return a function that connects to an SGLang fleet with the given roles."""
+
+    async def start(roles, **options):
+        specs = [(iid, Role(role)) for iid, role in roles.items()]
+        app = build(make_config(specs, backend="sglang", connector="mooncake", **options))
+        return await connect(app), app.state.router
+
+    return start
+
+
+async def occupy(client, router, donors, settled):
+    """Start one request on each donor and return the requests."""
+    switching = router.scheduler.availability.switching
+    requests = []
+    for donor in donors:
+        others = set(donors) - {donor}
+        switching |= others
+        requests.append(asyncio.create_task(client.post("/v1/completions", json=PROMPT)))
+        await settled(len(requests))
+        switching -= others
+    return requests
+
+
+SPARE_PREFILL = {"p0": "prefill", "p1": "prefill", "d0": "decode"}
+SPARE_DECODE = {"p0": "prefill", "d0": "decode", "d1": "decode"}
+
+
 @pytest.mark.parametrize(
-    ("roles", "lost", "donor"),
+    ("roles", "lost"),
     [
-        pytest.param({"p0": "prefill", "p1": "prefill", "d0": "decode"}, "d0", "p0", id="decode"),
-        pytest.param({"p0": "prefill", "d0": "decode", "d1": "decode"}, "p0", "d0", id="prefill"),
+        pytest.param(SPARE_PREFILL, "d0", id="decode"),
+        pytest.param(SPARE_DECODE, "p0", id="prefill"),
     ],
 )
 async def test_a_lost_role_frees_the_engines_of_requests_without_output(
-    build, connect, make_config, engines, roles, lost, donor
+    sglang, engines, roles, lost
 ):
-    specs = [(iid, Role(role)) for iid, role in roles.items()]
-    app = build(make_config(specs, backend="sglang", connector="mooncake"))
-    client, router = await connect(app), app.state.router
-    for iid in (lost, donor):
+    client, router = await sglang(roles)
+    for iid in (*roles, lost):
         engines.queue(iid, HANG)
-    request = asyncio.create_task(client.post("/v1/completions", json=PROMPT))
-    await engines.arrived(2)
-    instance = router.monitor.instances[donor]
-    assert instance.prefill or instance.decode
+    donors = [inst for iid, inst in router.monitor.instances.items() if iid != lost]
+    requests = await occupy(
+        client, router, [inst.iid for inst in donors], lambda count: engines.arrived(2 * count)
+    )
+    assert all(inst.prefill or inst.decode for inst in donors)
 
     router.scheduler.eject(lost, "liveness")
-    router.free_role_donors()
+    run_controller(router)
 
-    assert (await asyncio.wait_for(request, 1.0)).status_code >= 500
-    assert not instance.prefill
-    assert not instance.decode
+    responses = await asyncio.wait_for(asyncio.gather(*requests), 1.0)
+    assert all(response.status_code >= 500 for response in responses)
+    assert not any(inst.prefill or inst.decode for inst in donors)
+
+
+async def test_a_request_stays_on_a_lost_engine_while_another_engine_can_take_over(sglang, engines):
+    client, router = await sglang(SPARE_PREFILL)
+    answer = asyncio.Event()
+    engines.queue("d0", answer)
+    request = asyncio.create_task(client.post("/v1/completions", json=PROMPT))
+    await engines.arrived(2)
+
+    router.scheduler.eject("d0", "liveness")
+    router.free_role_donors()
+    answer.set()
+
+    assert (await asyncio.wait_for(request, 1.0)).status_code == 200
 
 
 @pytest.mark.parametrize("cause", ["drift", "liveness"])
@@ -162,26 +205,31 @@ async def test_a_request_stays_on_an_ejected_engine_when_no_role_needs_a_donor(
     assert not engines.legs("d1")
 
 
-async def test_a_lost_decode_role_frees_the_prefill_engine_of_a_request_that_waits_for_a_seat(
-    build, connect, make_config, engines
-):
+@pytest.mark.parametrize("lost", [True, False], ids=["ejected", "refreshing"])
+async def test_a_request_waits_for_a_seat_only_while_a_decode_engine_remains(sglang, engines, lost):
     serving = ServingPolicy(queue_capacity=4, queue_timeout_s=60.0)
-    specs = [("p0", Role.PREFILL), ("p1", Role.PREFILL), ("d0", Role.DECODE)]
-    app = build(make_config(specs, backend="sglang", connector="mooncake", serving=serving))
-    client, router = await connect(app), app.state.router
+    client, router = await sglang(SPARE_PREFILL, serving=serving)
     router.sequence_limits["d0"] = 1
+    answer = asyncio.Event()
     for iid in ("p0", "p1", "d0"):
-        engines.queue(iid, HANG)
-    requests = [asyncio.create_task(client.post("/v1/completions", json=PROMPT)) for _ in range(2)]
-    await engines.arrived(2)
-    await anyio.wait_all_tasks_blocked()
+        engines.queue(iid, HANG if lost else answer)
+    requests = await occupy(
+        client, router, ["p0", "p1"], lambda count: anyio.wait_all_tasks_blocked()
+    )
     prefills = [router.monitor.instances[iid].prefill for iid in ("p0", "p1")]
-    assert sum(map(len, prefills)) == 2
+    assert [len(prefill) for prefill in prefills] == [1, 1]
 
-    router.scheduler.eject("d0", "liveness")
-    router.free_role_donors()
+    if lost:
+        router.scheduler.eject("d0", "liveness")
+        run_controller(router)
+    else:
+        router.scheduler.availability.switching.add("d0")
+    router.dispatcher.notify()
+    await anyio.wait_all_tasks_blocked()
+    router.scheduler.availability.switching.discard("d0")
+    answer.set()
     router.dispatcher.notify()
 
     responses = await asyncio.wait_for(asyncio.gather(*requests), 1.0)
-    assert all(response.status_code >= 500 for response in responses)
+    assert [response.status_code >= 500 for response in responses] == [lost, lost]
     assert not any(prefills)

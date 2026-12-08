@@ -114,7 +114,7 @@ class RequestLifecycle:
         try:
             async with timer:
                 if engine is not None:
-                    waits[timer] = engine
+                    waits[timer] = (engine, self.request.rid)
                 return await operation()
         except TimeoutError as exc:
             if not timer.expired():

@@ -6,6 +6,7 @@ import asyncio
 import math
 import time
 import uuid
+from collections.abc import Iterable
 from dataclasses import asdict, dataclass
 from typing import TYPE_CHECKING, Any
 
@@ -68,7 +69,11 @@ class LifecycleManager:
 
         held = {iid for iid, rec in self.records.items() if rec.state != "active"}
         if held:
-            promote = wave and not self.wave_id and not self.router.scheduler.live_instances()
+            promote = (
+                wave
+                and not self.router.scheduler.live_instances()
+                and (not self.wave_id or all(self.recovery_held(iid) for iid in held))
+            )
             if not promote:
                 same_wave_shape = wave == bool(self.wave_id)
                 missing_identity = any(self.records[iid].old_process_start is None for iid in held)
@@ -165,13 +170,18 @@ class LifecycleManager:
                 continue
             if iid not in self.retries:
                 self.retry_later(iid)
-            retry = self.retries[iid]
-            if retry.due_at > now:
-                continue
-            retry.attempts += 1
-            retry.due_at = now + RECOVERY_RETRY_S[min(retry.attempts, len(RECOVERY_RETRY_S) - 1)]
-            due.append(iid)
+            if self.retries[iid].due_at <= now:
+                due.append(iid)
         return due
+
+    def retry_started(self, engines: Iterable[str]) -> None:
+        """Schedule the next automatic readmission retry of engines that are tried now."""
+        now = self.router._clock()
+        for iid in engines:
+            if (retry := self.retries.get(iid)) is not None:
+                retry.attempts += 1
+                wait = RECOVERY_RETRY_S[min(retry.attempts, len(RECOVERY_RETRY_S) - 1)]
+                retry.due_at = now + wait
 
     def record_old_identity(self, iid: str, process_start: float | None, error: str = "") -> None:
         """Record the process start of a draining engine, or block the drain when it is unknown."""

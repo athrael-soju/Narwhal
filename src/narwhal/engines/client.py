@@ -701,10 +701,13 @@ class EngineClient:
             deadline = loop.time() + budget_s if budget_s > 0 else None
         first = True
 
-        def prefill_finished(leg: asyncio.Future[Any]) -> None:
-            nonlocal waiting, deadline
+        def check_prefill(leg: asyncio.Future[Any]) -> None:
             if leg.cancelled() or leg.exception() is not None:
                 raise EngineError("decode", url, 502, PREFILL_FAILED_DETAIL)
+
+        def prefill_finished(leg: asyncio.Future[Any]) -> None:
+            nonlocal waiting, deadline
+            check_prefill(leg)
             waiting = False
             deadline = loop.time() + budget_s if budget_s > 0 else None
 
@@ -772,7 +775,7 @@ class EngineClient:
                                 {opened, prefill}, return_when=asyncio.FIRST_COMPLETED
                             )
                             if not opened.done():
-                                prefill_finished(prefill)
+                                check_prefill(prefill)
                         r = await opened
                     finally:
                         if not opened.done():

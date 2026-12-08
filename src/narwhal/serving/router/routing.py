@@ -185,7 +185,7 @@ class NarwhalRouter:
             self.scheduler.on_eject = lambda iid: self.lifecycle.require_restart_wave(
                 f"engine {iid} was excluded"
             )
-        self.first_output_waits: dict[asyncio.Timeout, str] = {}
+        self.first_output_waits: dict[asyncio.Timeout, tuple[str, str]] = {}
         self.lifecycle_transport = transport
         self.residency_client = httpx.AsyncClient(timeout=cfg.health_timeout_s, transport=transport)
         self.backend = load_backend(cfg.backend)
@@ -458,14 +458,18 @@ class NarwhalRouter:
 
     def free_role_donors(self) -> None:
         """End requests on lost engines so that another engine can take over a role."""
-        roles, lost = self.scheduler.roles, self.scheduler.availability.lost
-        if not any(roles.needs_idle_donor(role) for role in Role):
-            return
-        now = asyncio.get_running_loop().time()
-        for timer in [t for t, engine in self.first_output_waits.items() if engine in lost]:
-            del self.first_output_waits[timer]
-            if not timer.expired():
-                timer.reschedule(now)
+        lost = self.scheduler.availability.lost
+        residents = {
+            rid
+            for role in Role
+            for donor in self.scheduler.roles.busy_donors(role)
+            for rid in (*donor.prefill, *donor.decode)
+        }
+        for timer, (engine, rid) in list(self.first_output_waits.items()):
+            if engine in lost and rid in residents:
+                del self.first_output_waits[timer]
+                if not timer.expired():
+                    timer.reschedule(asyncio.get_running_loop().time())
 
     def _begin_switch(self, inst: Instance, role: Role) -> None:
         self.scheduler.availability.switching.add(inst.iid)
