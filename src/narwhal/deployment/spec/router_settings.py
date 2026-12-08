@@ -219,7 +219,7 @@ SETTINGS: tuple[Setting, ...] = (
         "serving.max_journal_bytes",
         "int",
         256 * 1024 * 1024,
-        "Largest total size of the request journal and its rotated file",
+        "Maximum combined size of the request journal and its rotated file",
         minimum=1024 * 1024,
     ),
     _s(

@@ -28,7 +28,8 @@ DESCRIPTION = (
     "also stop the standby with SIGTERM and restart both routers at once, each a standby of the "
     "other. Print one JSON report. Exit 1 when a client request got a status other than 200 or "
     "429, when a stream did not complete, when both routers reported ready at once, or when a "
-    "takeover had no request in its --interval. A stream that started before a SIGKILL may fail."
+    "takeover received no requests during its --interval. A stream that started before a SIGKILL "
+    "may fail."
 )
 
 ROOT = Path(__file__).resolve().parents[2]

@@ -81,7 +81,7 @@ narwhal diagnostics collect [-h] [--format {text,json}] --router ROUTER --out OU
 | `--instance` | path | | Run directory of a local fleet, such as runs/dev. The bundle includes its instance.json, lifecycle.json and fleet.json, and the files of the run in lifecycle.json. |
 | `--run` | path | | Run directory whose logs, stage records and engine files go into the bundle. |
 | `--artifact` | path, repeatable | | Additional regular file to copy. Repeat the option for each file. |
-| `--include-request-content` | flag | | Include journal.jsonl, journal.jsonl.1, completion.json and the request and response fields that redaction otherwise removes. |
+| `--include-request-content` | flag | | Include journal.jsonl, journal.jsonl.1, completion.json, and request/response fields normally stripped by redaction. |
 | `--source-timeout` | float | `5.0` | Seconds allowed for each source. |
 | `--timeout` | float | `30.0` | Seconds allowed for the whole collection. |
 | `--max-source-bytes` | integer | `8388608` | Byte limit of each source. The bundle keeps the first bytes of a longer source. |

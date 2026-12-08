@@ -170,7 +170,7 @@ class ResidencySubscriptions:
         """Replace a view with the full snapshot of its sidecar."""
         response = await client.get(base + RESIDENCY_PATH)
         if response.status_code == 404:
-            view.forget("engine publishes no cache events", supported=False)
+            view.forget("engine does not publish cache events", supported=False)
             return
         response.raise_for_status()
         snapshot: dict[str, Any] = response.json()

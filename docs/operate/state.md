@@ -123,22 +123,22 @@ monitoring_identity: holds
 | --- | --- |
 | `holds` | The recorded fact is still current. |
 | `restarted and checked` | The process restarted and passed its check. `status` records the new process in the run record. |
-| `restarted, not checked` | The process restarted during another `narwhal deploy` command. Run `status` again after the command ends. |
+| `restarted, not checked` | The process restarted while another `narwhal deploy` command was running. Re-run `status` once that command finishes. |
 | `changed` | The recorded fact is not current. |
 | `gone` | The recorded process or fact does not exist. |
 | `unreadable` | `status` could not read the fact from the host. |
-| `not observed` | Another command is using the run directory. Run `status` again after the command ends. |
-| `not recorded` | The deployment record is from an earlier Narwhal release. Run `narwhal deploy run` to update it. |
+| `not observed` | Another command holds the run directory. Re-run `status` once that command finishes. |
+| `not recorded` | The deployment record was created by an older Narwhal release. Run `narwhal deploy run` to update it. |
 
 `status` also prints the SLO targets of the fleet, and each container on a host that the run never recorded. The next `narwhal deploy run` or `narwhal deploy down` removes such a container.
 
-On SSH hosts, `status` exits with 1 when a stage failed or timed out, and with 3 when a live check is in a state other than `holds`, `restarted and checked` and `not recorded`. `narwhal deploy run` starts again whatever is gone or changed. See [Rerunning a deployment](../deploy/rerun.md).
+On SSH hosts, `status` exits with 1 if any stage failed or timed out, and with 3 if any live check reports a state other than `holds`, `restarted and checked`, or `not recorded`. Run `narwhal deploy run` to restart missing or changed processes. See [Rerunning a deployment](../deploy/rerun.md).
 
 On Kubernetes, `status` first prints one line with the conditions of the NarwhalFleet, its current stage, its engine count and whether it serves. A stalled fleet shows a `Stalled:` line with the reason and the message. `status` also copies the run record and the finished attempts from the cluster into the run directory. For the conditions, see [NarwhalFleet status](../reference/configuration/status.md).
 
 ## Read the state of a router
 
-Each router reports its own state on `/health` and `/ready`. On SSH hosts, call the routes from the router host, or forward the router port to the workstation as [Collecting diagnostics](diagnostics.md#forward-a-router-port) shows. On Kubernetes, call the routes from the router pod. Replace `<namespace>` with the fleet namespace:
+Each router exposes `/health` and `/ready`. On SSH hosts, call them from the router host or forward the port to your workstation (see [Collecting diagnostics](diagnostics.md#forward-a-router-port)). On Kubernetes, query them from inside the router pod, replacing `<namespace>` with your fleet namespace:
 
 ```bash
 kubectl exec --namespace <namespace> router-0 -c router -- python3 -c \
@@ -159,7 +159,7 @@ Enclose IPv6 addresses in brackets.
 | `standby` | The router is the standby. |
 | `degraded` | The router controls the fleet and cannot serve. |
 
-`/health` returns HTTP 503 after a failed lease renewal or a lease rejection by an engine sidecar. Other states return HTTP 200.
+`/health` returns HTTP 503 if lease renewal fails or an engine sidecar rejects the lease, and HTTP 200 in all other states.
 
 ### `/ready`
 
@@ -182,7 +182,7 @@ While a router is not ready, it returns HTTP 503 for completion requests. For th
 
 ## Call a control route on Kubernetes
 
-Run this command to read the lifecycle document. Replace `<namespace>` with the fleet namespace and `<router pod>` with the pod that holds the lease:
+To read the lifecycle document on Kubernetes, run this command (replacing `<namespace>` with your fleet namespace and `<router pod>` with the lease-holding pod):
 
 ```bash
 kubectl exec --namespace <namespace> <router pod> -c router -- python3 -c '
@@ -199,4 +199,4 @@ print(response.status_code, response.text)
 ' GET /narwhal/lifecycle
 ```
 
-For other requests, change `GET` and `/narwhal/lifecycle`. Add a JSON body as the last argument.
+To call another endpoint, replace `GET` and `/narwhal/lifecycle`, and pass a JSON body as the final argument if required.

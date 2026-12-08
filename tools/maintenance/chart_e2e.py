@@ -2365,7 +2365,7 @@ def live_routers(cluster: Cluster) -> set[str]:
 
 
 def router_drain(cluster: Cluster, model: dict, summary: Summary) -> None:
-    """Check router availability during a drain of both router nodes."""
+    """Check router availability while draining both router nodes."""
     both = set(objects.ROUTER_PODS)
     wait_for("both routers to be ready", lambda: live_routers(cluster) == both, 180)
     budget = f"{RELEASE}-routers"

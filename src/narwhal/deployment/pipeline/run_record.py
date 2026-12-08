@@ -137,7 +137,7 @@ def owned_here(recorded: Mapping[str, Any]) -> bool:
 
 
 def departed(entry: Mapping[str, Any]) -> bool:
-    """Whether the stage of a removed instance is incomplete."""
+    """Whether a removed instance's stage entry is incomplete."""
     return entry["status"] == INVALIDATED and entry.get("invalidation") == LEFT_FLEET
 
 

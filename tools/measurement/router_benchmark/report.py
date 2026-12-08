@@ -218,7 +218,7 @@ def overloaded(row: dict) -> bool:
 
 
 def failed_marks(rows: list[dict]) -> list[str]:
-    """Failures of a run by offered rate."""
+    """Run failures by offered rate."""
     return [
         f"{mark} at {row['offered_rps']:g} requests/s"
         for row in rows

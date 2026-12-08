@@ -143,9 +143,13 @@ The router repeats an inference probe that did not pass every `recovery.readmit_
 
 ## An engine is on probation
 
-`probation` of `/narwhal/state` lists the engine, and `narwhal_probation_instances{iid="<engine>"}` is 1. The engine stays in placement. The scheduler sends it fewer requests.
+When an engine is on probation, it appears under `probation` in `/narwhal/state` and `narwhal_probation_instances{iid="<engine>"}` is 1. It stays in placement, but the scheduler routes less traffic to it.
 
-The router log has `health: probation <engine> - drift <score>x over its own <band>x band, <n> windows`. The score is the observed decode token interval divided by the interval that the engine's profile predicts. An engine enters probation after `recovery.health.probation_windows` consecutive windows above its band. It leaves probation after `recovery.health.recovery_windows` consecutive windows within the band, and the log has `health: <engine> recovered`. In the prefill role, probation ends with the last decode stream. The log then has `health: <engine> left probation in the prefill role`. After `recovery.health.evict_windows` consecutive windows above the band, the router ejects the engine with the cause `drift`.
+The router logs `health: probation <engine> - drift <score>x over its own <band>x band, <n> windows`, where `<score>` is the observed decode token interval divided by the profiled interval:
+
+- **Entering probation:** Triggered after `recovery.health.probation_windows` consecutive windows above the drift band.
+- **Exiting probation:** Occurs after `recovery.health.recovery_windows` consecutive windows within the band (logged as `health: <engine> recovered`), or once the last decode stream ends after switching to prefill (logged as `health: <engine> left probation in the prefill role`).
+- **Ejection:** Triggered after `recovery.health.evict_windows` consecutive windows above the band, with cause `drift`.
 
 1. Compare the engine with its peers. When most engines drift together, the router reaches no verdict against one of them, and the cause is the load or the profile of the whole fleet.
 2. Check the engine host for another workload on the same GPU.

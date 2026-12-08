@@ -16,7 +16,7 @@ For the request and response fields, see [Control routes](../reference/http-api/
 - The fleet runs with `recovery.engine_restart_policy` set to `individual` and has a complete engine contract. A router with the `whole_wave` policy refuses every join and leave.
 - No engine is draining, drained, past its drain deadline, validating or blocked. The router refuses a join while any engine is out of service, and a leave while another engine is out of service.
 - The workstation has `curl`, and `NARWHAL_ROUTER_TOKEN` is set to the fleet's control token.
-- The router that holds the lease is reachable. On SSH hosts, forward its port as [Collecting diagnostics](diagnostics.md#forward-a-router-port) shows. On Kubernetes, use the command in [Call a control route on Kubernetes](state.md#call-a-control-route-on-kubernetes). The examples use `http://127.0.0.1:18000`.
+- You can reach the lease-holding router. On SSH hosts, forward its port first (see [Collecting diagnostics](diagnostics.md#forward-a-router-port)). On Kubernetes, use the command in [Call a control route on Kubernetes](state.md#call-a-control-route-on-kubernetes). The examples below assume `http://127.0.0.1:18000`.
 
 ## Add an engine
 
@@ -87,7 +87,7 @@ Stop the engine process and its sidecar after the engine has left.
 
     On SSH hosts, the next deployment restarts every engine and interrupts service.
 
-To remove the engine permanently, remove it from the fleet file and [run the deployment again](../deploy/rerun.md). If it stays in the fleet file, `narwhal fleet reset` adds it back. If you also removed its SSH host, the deployment prints the command that stops the engine.
+To remove an engine permanently, delete it from the fleet file and [run the deployment again](../deploy/rerun.md). Leaving it in the fleet file means `narwhal fleet reset` will add it back. If you also removed its SSH host, `narwhal deploy run` prints the command to stop the engine.
 
 ## Return the fleet to its fleet file
 

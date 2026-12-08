@@ -85,9 +85,9 @@ A `slot_wait` refusal is also a signal for the role controller. See [Role contro
 
 ### Refusal response
 
-A refusal returns HTTP 429 with the type `server_overloaded_error` and a message that states the price and the budget. A `queue` refusal sets `retry-after` to the seconds by which the placement price exceeds the budget, rounded up and at least 1. The other causes set `retry-after: 1`.
+When the fleet is overloaded, the router returns HTTP 429 (`server_overloaded_error`) with the projected TTFT and budget in the error message. For `queue` refusals, `retry-after` is set to the number of seconds over budget, rounded up (at least 1). All other 429 refusals set `retry-after: 1`.
 
-If the prompt is too long for every engine in the fleet, the response is HTTP 400 `invalid_request_error`. Shorten the prompt or increase `slo.ttft_s`.
+If a prompt is too long to fit within the TTFT budget on any engine in the fleet, the router returns HTTP 400 (`invalid_request_error`). Shorten the prompt or raise `slo.ttft_s`.
 
 Each request's journal row records the terms of the projection in `admission_price`.
 

@@ -35,7 +35,7 @@ Drain the engine and wait until its requests finish:
 narwhal fleet drain n1 --wait
 ```
 
-Other engines may still be reading KV data from the drained engine. Before you stop it, check that `engines.n1.ready_to_stop` is `true`. On SSH hosts, [forward the router port](diagnostics.md#forward-a-router-port) and run:
+Other engines may still be pulling KV cache from the drained engine. Before stopping it, check that `engines.n1.ready_to_stop` is `true`. On SSH hosts, [forward the router port](diagnostics.md#forward-a-router-port) and query `/narwhal/lifecycle`:
 
 ```bash
 curl -s http://127.0.0.1:18000/narwhal/lifecycle \
@@ -109,7 +109,7 @@ Under the `whole_wave` policy, the router changes engines only as one wave. A wa
 
 Under either policy, a router that refuses its saved handoff at a resume also requires a wave. See [Recovering a router](routers.md#check-the-resumed-router).
 
-While a wave is active, `/health` reports `maintenance`, `/ready` returns HTTP 503, and the router returns HTTP 503 for completion requests. `/health` reports `degraded` between automatic recovery attempts. Close the ingress of the fleet first when clients must not see these errors.
+During an active wave, `/health` reports `maintenance`, `/ready` returns HTTP 503, and completion requests return HTTP 503. Between automatic recovery attempts, `/health` reports `degraded`. Close your fleet ingress first if clients shouldn't see 503 errors.
 
 ### Request the wave drain
 
@@ -139,7 +139,7 @@ curl -s http://127.0.0.1:18000/narwhal/lifecycle \
 
 ### Restart every engine
 
-On SSH hosts, stop the container of every engine as in [Restart the engine on SSH hosts](#restart-the-engine-on-ssh-hosts), then run `narwhal deploy run`. `run` starts the engines and asks the router to readmit the wave.
+On SSH hosts, stop every engine container (see [Restart the engine on SSH hosts](#restart-the-engine-on-ssh-hosts)), then run `narwhal deploy run` to start them back up and readmit the wave.
 
 For engines under a site supervisor, stop every engine process tree through the supervisor, and check that only the intended processes use accelerator memory. Launch every engine from the same immutable image, and start a new attestation sidecar for each engine.
 

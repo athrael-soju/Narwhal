@@ -25,7 +25,7 @@ def rotated_path(path: Path) -> Path:
 
 
 def journal_files(path: Path) -> list[Path]:
-    """Existing files of a journal, oldest first."""
+    """Existing journal files, oldest first."""
     return [file for file in (rotated_path(path), path) if file.exists()]
 
 

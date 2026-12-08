@@ -42,7 +42,7 @@ The trial file is a `narwhal.capacity-trial` JSON document. It sets the prompt a
 }
 ```
 
-Select input and output token counts within the measured ranges of the engine profiles. `decode_max_output_tokens` in `profiles.json` sets the maximum output length. The default sweep usually measures 64 tokens. The stage fails before it offers load when a length is outside an engine's profiled range, or when one request has more tokens than the profiled resident KV tokens.
+Choose `input_tokens` and `output_tokens` within your engines' profiled ranges. The maximum output length comes from `decode_max_output_tokens` in `profiles.json` (64 tokens in the default sweep). The trial fails before sending traffic if either length is outside a profiled range or if a single request exceeds the profiled resident KV cache limit.
 
 ### Run the stage
 
@@ -107,7 +107,7 @@ python -m narwhal.deployment.load_trial prepare --base http://127.0.0.1:8000 \
 
 ### Offer one rate
 
-`run` waits until the router state shows no work, sends one warmup request, then offers `--requests` requests at `--rate` requests per second.
+`run` waits until the router is idle, sends one warmup request, and then sends `--requests` requests at `--rate` requests per second.
 
 Set `NARWHAL_ROUTER_TOKEN` to the router control token, then run:
 
@@ -128,4 +128,4 @@ The client does not send a request that is due more than `--max-lag` seconds lat
 | 2 | The attainment is below `--attainment`, or the client missed its schedule. |
 | 1 | The run could not start or finish, for example because the warmup request failed or the router did not become idle. |
 
-When `--base` is a load balancer that forwards only the serving routes, pass `--state-base` with the origin of the router, where the client reads `/narwhal/state` with the token from `--router-token-env`. When the serving endpoint needs a bearer token of its own, pass the environment variable that contains it with `--api-key-env`.
+If `--base` points to a load balancer that forwards only serving routes, pass the router URL with `--state-base` so the client can query `/narwhal/state` using the token in `--router-token-env`. If the serving endpoint requires a separate bearer token, pass its environment variable name with `--api-key-env`.

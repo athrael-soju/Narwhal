@@ -37,7 +37,7 @@ def write_once(path: Path, data: bytes | str, mismatch: str) -> None:
 
 
 def pending_names(name: str) -> re.Pattern[str]:
-    """Pattern of the temporary files of `replace_private`."""
+    """Filename pattern for temporary files created by `replace_private`."""
     return re.compile(rf"\.{re.escape(name)}\.\d+\.[0-9a-f]{{16}}")
 
 

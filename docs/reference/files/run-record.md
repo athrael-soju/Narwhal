@@ -133,7 +133,7 @@ The key of an entry is the stage name, or `<stage>[<instance>]` for a stage that
 | `interrupted` | A later runner found the attempt still `running` after its runner ended, or the action stopped part-way. | set | set |
 | `invalidated` | A passed or interrupted attempt is not current: the output of an earlier stage changed, a product of another instance of the stage changed, or a fact the attempt produced was spent. | set | null |
 
-When you remove an engine, host or network path, its unfinished attempts also become `invalidated`. `Ready` and `narwhal deploy status` ignore them.
+Removing an engine, host, or network path marks its unfinished attempts as `invalidated`, and both `Ready` and `narwhal deploy status` ignore them.
 
 Only an `invalidated` entry has `invalidation`. Only a `passed` or `invalidated` entry can have `reused`.
 
@@ -155,11 +155,11 @@ For the metrics that the router derives from it, see [Deployment and process met
 | `target` | string | `ssh` or `kubernetes`. |
 | `run_id` | string | ID of the run. |
 | `updated_at` | float | Latest end or start time of the covered stage entries. |
-| `last_passed_at` | float or null | Latest end time of the stages, taken when the last stage ran and every covered entry in `stages` passed. Otherwise the value of the previous document. |
+| `last_passed_at` | float or null | Latest stage end time once the final stage finishes and every covered entry in `stages` passes; otherwise carried over from the previous status document. |
 | `qualified_at` | float or null | Time of the latest passed `preflight`. |
 | `profiled_at` | float or null | Time of the latest passed `profile`. |
 | `calibrated_at` | float or null | Time of the latest passed `calibrate`. |
-| `stages` | list | One row for each covered stage entry, in stage order. Excludes removed engines, hosts and network paths. |
+| `stages` | list | One entry per covered stage in execution order, excluding removed engines, hosts, and network paths. |
 | `fabric` | list | One row for each passed `fabric-edge` entry whose attempt directory contains `edge-results.json`, sorted by edge. |
 | `engines` | list | One row for each passed `attest-capture` entry, sorted by engine ID. |
 | `engine_nodes` | list | Kubernetes only: `iid`, `node` and `ready` of each engine, sorted by engine ID. |

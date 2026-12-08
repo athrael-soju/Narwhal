@@ -73,7 +73,7 @@ To restart a router on SSH hosts:
     narwhal deploy run
     ```
 
-When Docker restarts a router after a failure, `narwhal deploy status` shows `restarted and checked`. In a pair, `narwhal fleet status` confirms that the recovered router is shadowing the lease holder. It exits with 0 when every engine matches the fleet file.
+If Docker restarts a router after a crash, `narwhal deploy status` shows `restarted and checked`. For a router pair, run `narwhal fleet status` to verify the recovered router is shadowing the primary; it exits with 0 when all engines match the fleet file.
 
 Before starting the primary, `router-start` checks the standby. If the standby uses different lease options, the stage removes its container. If it uses the same lease options but serves a different fleet file or different engines, the stage stops the container and keeps it. After a successful primary start, the stage removes the retained container.
 
@@ -86,7 +86,7 @@ If primary startup fails, the stage reports the failure. What happens to the ret
 | A router is still running on the primary host | The standby remains stopped. The error gives the `docker start` command for its container. |
 | The standby container has been removed, replaced or is already running | The error identifies the standby host. Run `docker ps -a` there to check the container's state. |
 
-When the stage restarts the retained standby after confirming that no router is running on the primary host, it prints this line before the error:
+If `router-start` confirms no router is running on the primary host and restarts the retained standby, it prints this line before the error:
 
 ```text
 router-start: <primary>'s router did not start; started <standby>'s halted router again, which takes the lease and serves when its takeover checks pass

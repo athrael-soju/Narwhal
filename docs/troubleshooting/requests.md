@@ -29,7 +29,7 @@ For the serving setting names in a NarwhalFleet and in a router fleet file, see 
 
 ## HTTP 429 with a projected TTFT
 
-Predictive admission rejects requests that exceed the TTFT or decode limits. The response is HTTP 429 `server_overloaded_error`. Prompts over the TTFT budget of every engine return HTTP 400 `invalid_request_error`. `narwhal_refused_total` counts both responses. Find the `cause` label and message in this table:
+Predictive admission rejects requests that exceed TTFT or decode limits with HTTP 429 (`server_overloaded_error`). Prompts too long to meet the TTFT budget on any engine return HTTP 400 (`invalid_request_error`). Both increment `narwhal_refused_total`. Match the `cause` label and error message below:
 
 | `cause` | Message | Action |
 | --- | --- | --- |

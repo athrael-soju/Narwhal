@@ -58,7 +58,7 @@ These values set the PersistentVolumeClaim of the state volume, where the contro
 | --- | --- | --- | --- |
 | `haproxy` | | Object | The cluster domain of the HAProxy Service's DNS name, and the HAProxy disruption budget. Required. |
 | `haproxy.clusterDomain` | `"cluster.local"` | DNS subdomain name | The cluster's DNS domain. Required. |
-| `haproxy.disruptionBudget` | | Object | The PodDisruptionBudget of the HAProxy pods. |
+| `haproxy.disruptionBudget` | | Object | PodDisruptionBudget settings for the HAProxy pods. |
 | `haproxy.disruptionBudget.enabled` | `true` | `true` or `false` | Render the HAProxy pods' PodDisruptionBudget. |
 
 ## Routers
@@ -68,7 +68,7 @@ These values set the PersistentVolumeClaim of the state volume, where the contro
 | Value | Default | Values | Meaning |
 | --- | --- | --- | --- |
 | `routers` | | Object | The router pods. |
-| `routers.disruptionBudget` | | Object | The PodDisruptionBudget of the router pods. |
+| `routers.disruptionBudget` | | Object | PodDisruptionBudget settings for the router pods. |
 | `routers.disruptionBudget.enabled` | `true` | `true` or `false` | Limit voluntary evictions to one router pod at a time. |
 
 ## Model volumes and runtimes

@@ -1100,7 +1100,7 @@ def check_admission(
         **workstation_refused(release),
     }
     if not allows(policy, CLAIM):
-        print("Skipped these admission cases, because the policy refuses their model volume:")
+        print("Skipped these admission cases because the policy refuses their model volume:")
         for group in (accepted, cases):
             for name in [name for name, case in group.items() if mounts_claim(case)]:
                 print(f"- {name}")

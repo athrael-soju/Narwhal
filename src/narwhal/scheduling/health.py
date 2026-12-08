@@ -83,7 +83,7 @@ class DriftTracker:
         return {iid for iid, e in self._engines.items() if e.on_probation}
 
     def end_probation(self, iid: str) -> None:
-        """End the probation of an engine without decode work."""
+        """End probation for an engine with no decode work."""
         engine = self._engines.get(iid)
         if engine is not None and engine.on_probation:
             engine.on_probation = False

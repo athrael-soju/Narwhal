@@ -255,7 +255,7 @@ def promote(checkpoint: Any, tree: Path, manifest: dict[str, Any], root: Path) -
         return
     found = checkpoint.inspect_checkpoint(root)
     if found["model_tree_sha256"] != manifest["model_tree_sha256"]:
-        raise ValueError("the tree in place differs from the one fetched")
+        raise ValueError("the existing model tree differs from the fetched tree")
 
 
 def share(root: Path) -> None:

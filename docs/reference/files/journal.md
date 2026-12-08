@@ -37,7 +37,7 @@ The row of a completed request has `"terminal": "completed"` and `"status": 200`
 
 The router creates the parent directory and opens the file for appending. It queues each row when its event occurs, and a background writer appends queued rows in order. `flush` waits until the writer has processed the rows queued before the call. Graceful shutdown drains the queue before closing the file. Abrupt termination can lose queued rows, and a file write error can prevent a row from reaching disk.
 
-When `journal.jsonl` reaches half of `serving.max_journal_bytes`, the router renames it to `journal.jsonl.1` and starts a new file. The older rows are in `journal.jsonl.1`. The default limit for both files together is 256 MiB.
+Once `journal.jsonl` grows to half of `serving.max_journal_bytes`, the router rotates it to `journal.jsonl.1` and opens a fresh `journal.jsonl`. Older rows stay in `journal.jsonl.1`. The default combined cap across both files is 256 MiB.
 
 ## Metadata row
 
@@ -95,7 +95,7 @@ The router writes one request row when a client request ends, whatever its outco
 | `cached_tokens` | object | Prompt tokens that each engine held as a resident prefix, by engine ID. |
 | `cache_placement` | object or null | Record of a cache-aware placement. See [Cache placement](#cache-placement). |
 | `token_accounting` | string | Source of `output_len`: `token_ids`, `reported` or `unavailable`. |
-| `error` | string or null | Error text. Engine errors include the phase, engine URL and status. |
+| `error` | string or null | Error details. Engine errors include the phase, engine URL, and HTTP status. |
 | `status` | integer or null | HTTP status. `200` once output started. Null for a request cancelled before output. |
 | `error_type` | string or null | Error type sent to the client. Null on a completed request. |
 | `error_code` | string or null | Error code sent to the client. |
@@ -150,7 +150,7 @@ For the status codes and error types of each outcome, see [Completion routes](..
 | `reason` | string | Failure reason label. |
 | `prefill_iid`, `decode_iid` | string or null | Engines of the attempt. |
 | `error_type` | string | Class name of the exception. |
-| `error_message` | string | First 240 characters of the error. Excludes engine messages. |
+| `error_message` | string | First 240 characters of the error, excluding raw engine error messages. |
 | `status` | integer or null | HTTP status of the engine error. |
 | `transient` | boolean | Whether the error is retryable. |
 | `output_started` | boolean | Whether the client had received output. |
