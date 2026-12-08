@@ -970,6 +970,7 @@ class Session:
                     "plan compares with the run record of its last pass"
                 )
         entries = list((record or {}).get("stages", {}).values()) if live is not None else []
+        entries = [entry for entry in entries if not run_record.departed(entry)]
         decisions = []
         recorded = {entry["stage"] for entry in entries}
         for position, stage in enumerate(order):

@@ -8,6 +8,7 @@ import pytest
 
 from narwhal.deployment.pipeline import deployment_status
 from narwhal.deployment.pipeline.deploy_graph import DEPLOY_GRAPH
+from narwhal.deployment.pipeline.run_record import LEFT_FLEET
 
 ORDER = DEPLOY_GRAPH.order()
 
@@ -71,6 +72,16 @@ def test_build_keeps_the_previous_last_passed_after_a_failed_run(tmp_path, passe
     document = build(passed, tmp_path, previous={"last_passed_at": 7.0})
 
     assert document["last_passed_at"] == 7.0
+
+
+def test_build_leaves_out_the_failed_stage_of_an_instance_that_left(tmp_path, passed):
+    left = entry("engine-check", "engine-9", "invalidated", invalidation=LEFT_FLEET)
+    passed["stages"]["engine-check[engine-9]"] = left
+
+    found = build(passed, tmp_path)
+
+    assert found["last_passed_at"] is not None
+    assert "engine-9" not in [stage["instance"] for stage in found["stages"]]
 
 
 def test_build_dates_reused_evidence_by_its_measurement(tmp_path):

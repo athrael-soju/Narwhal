@@ -7,6 +7,10 @@ All notable changes to Narwhal are documented in this file. Releases after 0.52.
 ### Fixed
 
 - If an engine rejects an invalid request, the client receives the engine's 400, 413 or 422 error.
+- If `discover` stops the engines and is then interrupted, the NarwhalFleet reports that it is not serving.
+- If an engine fails a check and you remove it from the fleet, `Ready` and `narwhal deploy status` ignore the failure.
+- If the Kubernetes controller cannot export a run, the client receives the error.
+- After the Kubernetes controller fails to write the run record, its next pass continues the run.
 - If a takeover fails or is refused, the standby router does not become the primary.
 - If the lease of a standby router expires during a takeover, the router exits with status 3, and its supervisor starts it again as the standby.
 - `narwhal fleet` commands work when one router of a pair does not respond.
