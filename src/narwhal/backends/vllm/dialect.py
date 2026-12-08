@@ -32,7 +32,7 @@ class VllmDialect(EngineDialect):
         return {"x-request-id": rid}, {}
 
     def refused_request(self, endpoint: str, body: dict[str, Any]) -> tuple[str, str] | None:
-        """Message and parameter of a request that hides the token IDs, or None."""
+        """Error message and parameter for a request that hides token IDs, or None."""
         if endpoint == "/v1/chat/completions" and body.get("include_reasoning", True) is not True:
             return "include_reasoning must be true", "include_reasoning"
         return None

@@ -62,11 +62,11 @@ class EngineDialect(ABC):
         return ()
 
     def refused_request(self, endpoint: str, body: dict[str, Any]) -> tuple[str, str] | None:
-        """Message and parameter of a request that Narwhal cannot split, or None."""
+        """Error message and parameter for a request that can't be split, or None."""
         return None
 
     def counts_by_usage(self, endpoint: str) -> bool:
-        """Whether only the usage frame gives the output token count on an endpoint."""
+        """Whether output tokens can only be counted from the usage frame."""
         return False
 
     def streams_token_ids(self, endpoint: str) -> bool:
@@ -135,7 +135,7 @@ class EngineDialect(ABC):
 
     @staticmethod
     def usage_output_tokens(payload: dict[str, Any]) -> int | None:
-        """Output token count in the usage of a stream frame."""
+        """Output token count from a usage frame."""
         usage = payload.get("usage")
         count = usage.get("completion_tokens") if isinstance(usage, dict) else None
         return count if type(count) is int and count >= 0 else None

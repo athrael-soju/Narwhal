@@ -161,7 +161,7 @@ def test_trtllm_discovery_records_the_backend_and_connector(setting):
     assert "kv_events" not in record
 
 
-def test_trtllm_discovery_reads_the_guided_decoding_input(setting):
+def test_trtllm_discovery_reads_guided_decoding(setting):
     record = discover("trtllm", setting, {"GUIDED_DECODING": "false"})
 
     assert record["guided_decoding"] is False

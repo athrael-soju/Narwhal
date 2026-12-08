@@ -106,7 +106,7 @@ def test_validate_runtime_rejects_an_extra_argument_a_runtime_field_sets(
         ("trtllm", ["--tool_parser", "qwen3"]),
     ],
 )
-def test_a_launcher_accepts_the_tool_call_options_of_its_engine(runtime, name, args):
+def test_launcher_accepts_tool_call_options(runtime, name, args):
     validate(name, runtime(name, extra_args=args))
 
 

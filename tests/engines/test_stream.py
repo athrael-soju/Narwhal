@@ -134,7 +134,7 @@ def test_an_sglang_chat_frame_that_ends_the_answer_counts_as_output(reason, bear
     assert sse_token_bearing(event, SglangDialect(), "/v1/chat/completions") is bearing
 
 
-def test_an_empty_sglang_chat_chunk_with_logprobs_counts_as_output():
+def test_empty_sglang_chunk_with_logprobs_counts_as_output():
     event = SseEvent("", {"choices": [{"delta": {"content": None}, "logprobs": {"content": [{}]}}]})
 
     assert sse_token_bearing(event, SglangDialect(), "/v1/chat/completions")

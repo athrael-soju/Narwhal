@@ -60,7 +60,7 @@ async def test_a_chat_completion_returns_the_assistant_message(client):
 
 
 def tool_call_stream() -> bytes:
-    """Engine stream with one tool call whose arguments arrive in two chunks."""
+    """Engine stream with tool call arguments split across two chunks."""
     start = {"index": 0, "id": "call-1", "type": "function"}
     deltas = [
         {"role": "assistant", "tool_calls": [{**start, "function": {"name": "weather"}}]},
@@ -72,7 +72,7 @@ def tool_call_stream() -> bytes:
     return sse(*({"id": "cmpl-1", "choices": [choice]} for choice in choices))
 
 
-async def test_a_buffered_response_contains_the_complete_tool_call(client, engines):
+async def test_buffered_response_contains_tool_call(client, engines):
     engines.queue("d0", (200, tool_call_stream()))
 
     response = await client.post("/v1/chat/completions", json=TOOL_CHAT)
@@ -83,7 +83,7 @@ async def test_a_buffered_response_contains_the_complete_tool_call(client, engin
     assert choice["finish_reason"] == "tool_calls"
 
 
-async def test_a_streamed_response_relays_each_part_of_a_tool_call(client, engines):
+async def test_stream_relays_tool_call_chunks(client, engines):
     engines.queue("d0", (200, tool_call_stream()))
 
     response = await client.post("/v1/chat/completions", json={**TOOL_CHAT, "stream": True})
@@ -96,7 +96,7 @@ async def test_a_streamed_response_relays_each_part_of_a_tool_call(client, engin
 
 
 @pytest.mark.parametrize("stream", [False, True], ids=["buffered", "streamed"])
-async def test_both_engines_receive_the_tools_and_the_response_format(client, engines, stream):
+async def test_both_engines_receive_tools_and_response_format(client, engines, stream):
     schema = {"name": "city", "schema": {"type": "object"}}
     extra = {"response_format": {"type": "json_schema", "json_schema": schema}, "stream": stream}
 
@@ -120,7 +120,7 @@ USAGE = {"choices": [], "usage": {"prompt_tokens": 1, "completion_tokens": 80, "
 
 
 @pytest.mark.parametrize("stream", [False, True], ids=["buffered", "streamed"])
-async def test_trtllm_chunks_held_back_by_a_tool_parser_count_as_output(
+async def test_trtllm_held_back_chunks_count_as_output(
     build, connect, make_config, engines, journal, stream
 ):
     held = [{"choices": [{"index": 0, "delta": {"content": None}}]}] * 80
@@ -138,7 +138,7 @@ async def test_trtllm_chunks_held_back_by_a_tool_parser_count_as_output(
     assert (row["terminal"], row["attempts"], row["output_len"]) == ("completed", 1, 80)
 
 
-async def test_an_sglang_tool_call_reports_the_token_count_of_the_engine(
+async def test_sglang_tool_call_uses_engine_token_count(
     build, connect, make_config, engines, journal
 ):
     engines.queue("d0", (200, sse(ROLE, tool_call("tool_calls"), USAGE)))
@@ -153,7 +153,7 @@ async def test_an_sglang_tool_call_reports_the_token_count_of_the_engine(
     assert (row["output_len"], row["token_accounting"]) == (80, "reported")
 
 
-async def test_a_stream_relays_the_sglang_extension_chunk(build, connect, make_config, engines):
+async def test_stream_relays_sglang_extension_chunk(build, connect, make_config, engines):
     extension = {"choices": [], "usage": None, "sglext": {"cached_tokens_details": {}}}
     engines.queue("d0", (200, sse(ROLE, tool_call("tool_calls"), extension, USAGE)))
     client = await connect(build(make_config(backend="sglang", connector="mooncake")))
@@ -177,7 +177,7 @@ async def test_a_stream_relays_the_sglang_extension_chunk(build, connect, make_c
     ],
     ids=["trtllm-named-function", "vllm-hidden-reasoning", "vllm-zero"],
 )
-async def test_a_request_that_the_backend_cannot_split_returns_400(
+async def test_unsupported_split_request_returns_400(
     build, connect, make_config, engines, fleet, field, value
 ):
     client = await connect(build(make_config(**fleet)))

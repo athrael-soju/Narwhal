@@ -221,7 +221,7 @@ A model file must be a `.gguf` file, and `expected_packages` must then include `
 
 Each option appears at most once. Environment prefixes: `SGLANG_`, `MOONCAKE_`, `MC_`, `UCX_`, `NIXL_`, `NCCL_`, `PYTORCH_` and `SAFETENSORS_`. The launcher also owns `SGLANG_HOST_IP`, `SGLANG_DISAGGREGATION_BOOTSTRAP_TIMEOUT`, `NARWHAL_SGLANG_BOOTSTRAP_HOST`, `NARWHAL_SGLANG_BOOTSTRAP_PORT` and `NARWHAL_SGLANG_API_KEY`.
 
-Some SGLang tool parsers, such as `pythonic` and `deepseekv3`, send a tool call only when the call or its arguments are complete. If that takes longer than `engine.decode_read_timeout_s`, 10 seconds by default, the request fails. `narwhal deploy` uses the default. For longer calls, choose a parser that streams the arguments.
+Some SGLang tool parsers, such as `pythonic` and `deepseekv3`, wait for the complete call or its arguments before sending anything. If that takes longer than `engine.decode_read_timeout_s` (10 seconds by default, and always 10 with `narwhal deploy`), the request fails. For long calls, choose a parser that streams arguments.
 
 An SGLang engine takes a model directory. A model file is refused.
 
@@ -251,7 +251,7 @@ SGLang requires an admin key for requests that change an engine's role. Narwhal 
 
 The launcher passes `--max_num_tokens 8192` unless `extra_args` contains the option. Environment prefixes: `TRTLLM_`, `TLLM_`, `UCX_`, `NIXL_`, `NCCL_`, `PYTORCH_` and `SAFETENSORS_`. The launcher also owns `TRTLLM_UCX_INTERFACE`, `NARWHAL_TRTLLM_TRANSFER_HOST`, `NARWHAL_TRTLLM_TRANSFER_PORT` and `NARWHAL_TRTLLM_API_KEY`.
 
-Structured output needs `guided_decoding`. The engine stops at startup if `xgrammar` does not support the tokenizer, or if the model directory contains no tokenizer. For such a model, set `guided_decoding` to `false`. The engine then ignores `response_format`.
+Structured output requires `guided_decoding`. If `xgrammar` doesn't support the model's tokenizer, or the model directory doesn't include one, the engine fails to start. Set `guided_decoding` to `false` for those models. The engine then ignores `response_format`.
 
 A TensorRT-LLM engine takes a model directory. A model file is refused.
 

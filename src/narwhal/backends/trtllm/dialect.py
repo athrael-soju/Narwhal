@@ -41,15 +41,15 @@ class TrtllmDialect(EngineDialect):
         return {"model": model, "prompt": body.get("prompt", "")}
 
     def stream_output_tokens(self, payload: dict[str, Any]) -> int | None:
-        """Output token count in the usage of a stream frame."""
+        """Output token count from a usage frame."""
         return self.usage_output_tokens(payload)
 
     def counts_by_usage(self, endpoint: str) -> bool:
-        """Whether only the usage frame gives the output token count on an endpoint."""
+        """Whether output tokens can only be counted from the usage frame."""
         return True
 
     def refused_request(self, endpoint: str, body: dict[str, Any]) -> tuple[str, str] | None:
-        """Message and parameter of a request that names a function to call, or None."""
+        """Error message and parameter for a named function in `tool_choice`, or None."""
         if isinstance(body.get("tool_choice"), dict):
             return (
                 "a named function in tool_choice is not supported on TensorRT-LLM",

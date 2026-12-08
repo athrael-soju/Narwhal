@@ -55,11 +55,11 @@ class SglangDialect(EngineDialect):
         return endpoint != "/v1/chat/completions"
 
     def counts_by_usage(self, endpoint: str) -> bool:
-        """Whether only the usage frame gives the output token count on an endpoint."""
+        """Whether output tokens can only be counted from the usage frame."""
         return not self.streams_token_ids(endpoint)
 
     def stream_output_tokens(self, payload: dict[str, Any]) -> int | None:
-        """Output token count in the usage of a stream frame."""
+        """Output token count from a usage frame."""
         return self.usage_output_tokens(payload)
 
     def context_limit(self, payload: dict[str, Any], model: str) -> int | None:

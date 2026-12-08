@@ -271,7 +271,7 @@ async def test_a_decode_without_a_first_token_in_time_fails_with_504(
     assert first_output_timeout(raised.value)
 
 
-async def test_an_sglang_role_chunk_ends_the_first_token_limit(make_client, engine):
+async def test_sglang_role_chunk_ends_first_token_limit(make_client, engine):
     engine.reply(
         http(200, chunks=[sse({"choices": [{"delta": {"role": "assistant"}}]})], end=False)
     )
@@ -283,7 +283,7 @@ async def test_an_sglang_role_chunk_ends_the_first_token_limit(make_client, engi
     assert first_output_timeout(raised.value)
 
 
-async def test_an_aborted_sglang_stream_without_text_fails(make_client, engine):
+async def test_aborted_sglang_stream_without_text_fails(make_client, engine):
     role = {"choices": [{"delta": {"role": "assistant"}}]}
     abort = {"choices": [{"delta": {}, "finish_reason": "abort"}]}
     engine.reply(http(200, chunks=[sse(role, abort, "[DONE]")]))

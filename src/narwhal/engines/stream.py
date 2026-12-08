@@ -236,8 +236,8 @@ def sse_token_bearing(event: SseEvent, dialect: EngineDialect, endpoint: str | N
         return ids is None or bool(ids)
     if sse_token_count(event) > 0:
         return True
-    # TensorRT-LLM, and SGLang with logprobs, send an empty chunk for each token that a tool
-    # parser holds back.
+    # While a tool parser holds back text, TensorRT-LLM sends an empty chunk per token.
+    # SGLang does the same when logprobs are on.
     held_back = not sse_finished(event) and _chat_deltas(event, role=False)
     if held_back and (dialect.empty_chat_chunks or _has_logprobs(event)):
         return True

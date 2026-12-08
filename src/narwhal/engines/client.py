@@ -871,7 +871,7 @@ class EngineClient:
                         else:
                             metadata += 1
                             ended = sse_finish_reason(event) or ended
-                            # A tool parser of SGLang can hold back the text after this chunk.
+                            # SGLang tool parsers can hold back text after this chunk.
                             if self.dialect.role_chunk_with_output and sse_role_chunk(event):
                                 started, waiting, deadline = True, False, None
                     relayed.append(event)

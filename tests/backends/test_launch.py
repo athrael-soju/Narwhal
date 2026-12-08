@@ -222,7 +222,7 @@ def test_trtllm_config_file_sets_the_transceiver_and_cache(runtime, fields, tran
     assert config["guided_decoding_backend"] == "xgrammar"
 
 
-def test_a_trtllm_launch_can_turn_guided_decoding_off(runtime):
+def test_trtllm_guided_decoding_can_be_disabled(runtime):
     record = {"runtime": runtime("trtllm", guided_decoding=False)}
 
     files, _ = launcher("trtllm").config_files(record, "/hook")
