@@ -38,7 +38,7 @@ from ...pipeline.runner.context import StageContext
 from ...pipeline.runner.contract import Cancelled, Interrupted, Outcome
 from ...provision import discovery
 from ...provision.engine_launch import check_hardware, load_launches, profiling_limits
-from ...spec import fleet_env, topology
+from ...spec import fleet_env, router_settings, topology
 from ...spec.fleet_resource import identity as fleet_resource
 from ...spec.fleet_resource.identity import FABRIC_IMAGE_ENV
 from ...spec.hosts import Host
@@ -371,6 +371,7 @@ class Nodes:
         problems = [
             *port_problems(merged, nodes, named=bool(engine_nodes(env))),
             *transport_problems(merged, nodes),
+            *router_settings.problems(merged),
         ]
         if problems:
             raise ValueError("; ".join(fleet_env.fleet_terms(p) for p in problems))

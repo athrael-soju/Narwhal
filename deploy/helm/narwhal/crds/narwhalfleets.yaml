@@ -7,7 +7,7 @@ metadata:
     "app.kubernetes.io/name": "narwhal"
     "app.kubernetes.io/part-of": "narwhal"
   annotations:
-    "narwhal-inference.com/schema-sha256": "fc71356f3723261e1107df3c21ef1065d2acb2bf077f5ee5c6b611dd5d2bb45c"
+    "narwhal-inference.com/schema-sha256": "147e3753b7856c3c8a3dc315a04806b2a952863212b2e72f65caf9031d098c62"
 spec:
   group: "narwhal-inference.com"
   names:
@@ -310,7 +310,7 @@ spec:
                       properties:
                         gidIndex:
                           type: "integer"
-                          description: "The GID index of the HCA port"
+                          description: "The GID index of the HCA port. By default, discover selects the RoCE v2 GID that matches the fabric address, or GID 0 of an InfiniBand port"
                           minimum: 0
                           maximum: 255
                         roceMode:
@@ -373,7 +373,7 @@ spec:
                             properties:
                               gidIndex:
                                 type: "integer"
-                                description: "The GID index of the HCA port"
+                                description: "The GID index of the HCA port. By default, discover selects the RoCE v2 GID that matches the fabric address, or GID 0 of an InfiniBand port"
                                 minimum: 0
                                 maximum: 255
                               roceMode:

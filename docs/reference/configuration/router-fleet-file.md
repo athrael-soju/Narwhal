@@ -64,7 +64,7 @@ The reader rejects an unknown key at every level, so that a typo cannot fall bac
 | Key | Default | Values | Meaning |
 | --- | --- | --- | --- |
 | `engines[].iid` | | Text, unique in the fleet | Engine ID, such as `n1`. Required. |
-| `engines[].url` | | URL, or an endpoint that the environment resolves | Base URL of the engine's OpenAI-compatible server. Required. |
+| `engines[].url` | | `http://HOST:PORT`, or an endpoint that the environment resolves | Base URL of the engine's OpenAI-compatible server. Required. |
 | `engines[].role` | `"decode"` | `prefill` or `decode` | Initial role of the engine. |
 | `engines[].pin` | `false` | `true` or `false` | Keep the engine in its initial role. A connector that fixes engine roles needs it on every engine. |
 | `engines[].attestation_url` | `""` | URL | Attestation endpoint of the engine's sidecar. Empty when the engine has none. |

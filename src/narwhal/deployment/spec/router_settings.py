@@ -446,6 +446,15 @@ def lease_safety_margin(args: Sequence[str] = ()) -> float:
 _CONTRACT_SUPPLIED = "recovery.engine_restart_policy whole_wave requires a complete engine_contract"
 
 
+def _engine_count(env: Mapping[str, str], controller: Mapping[str, Any]) -> int:
+    named = re.compile(r"NARWHAL_NODE_[1-9][0-9]*_(SSH|KUBERNETES_NODE)")
+    if count := sum(1 for name in env if named.fullmatch(name)):
+        return count
+    # A Kubernetes fleet can leave its engines to discover, which checks their count.
+    floors = [controller.get(name, 1) for name in ("min_prefill", "min_decode")]
+    return max(2, sum(floor for floor in floors if isinstance(floor, int)))
+
+
 def problems(env: Mapping[str, str]) -> list[str]:
     """Problems of the settings in the environment, in the terms of the fleet spec."""
     try:
@@ -461,8 +470,8 @@ def problems(env: Mapping[str, str]) -> list[str]:
         "schema_version": 2,
         "model": "check",
         "engines": [
-            {"iid": f"n{n}", "url": f"http://127.0.0.1:{n}", "role": role}
-            for n, role in ((1, "prefill"), (2, "decode"))
+            {"iid": f"n{n}", "url": f"http://n{n}:8000", "role": "decode" if n else "prefill"}
+            for n in range(_engine_count(env, found.get("controller") or {}))
         ],
         "slo": {"ttft_s": 1.0, "tpot_s": 0.1},
     }

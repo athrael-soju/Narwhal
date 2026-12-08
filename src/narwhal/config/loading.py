@@ -9,6 +9,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import MISSING, fields
 from pathlib import Path
 from typing import Any, NoReturn
+from urllib.parse import urlsplit
 
 from ..backends import load as load_backend
 from ..contracts import FLEET, ContractVersionError, validate_document
@@ -88,7 +89,7 @@ def load(path: str | Path) -> FleetConfig:
         "engine.attestation_key_path",
         sections["engine"].get("attestation_key_path", ""),
     )
-    model = _read_str(problems, "model", raw["model"])
+    model = _read_name(problems, "model", raw["model"])
     cfg = FleetConfig(
         model=model,
         engines=engines,
@@ -243,13 +244,28 @@ def _read_contract(
     )
 
 
-def _read_endpoint(problems: list[str], field: str, raw: object) -> str:
-    value = _read_str(problems, field, raw)
+def _read_endpoint(problems: list[str], field: str, raw: object, schemes: tuple[str, ...]) -> str:
     try:
-        return resolve_endpoint(value, field)
+        value = resolve_endpoint(_read_str(problems, field, raw), field)
     except ValueError as exc:
         problems.append(str(exc))
         return ""
+    try:
+        parts = urlsplit(value)
+        valid = parts.scheme in schemes and bool(parts.hostname) and parts.port != 0
+    except ValueError:
+        valid = False
+    if not valid and isinstance(raw, str):
+        starts = " or ".join(f"{scheme}://" for scheme in schemes)
+        problems.append(f"{field} must start with {starts} and name a host, got {value!r}")
+    return value
+
+
+def _read_name(problems: list[str], field: str, raw: object) -> str:
+    value = _read_str(problems, field, raw)
+    if isinstance(raw, str) and not value.strip():
+        problems.append(f"{field} must not be empty")
+    return value
 
 
 _KNOWN_KEYS = {
@@ -297,8 +313,9 @@ def _read_engine(
     if not isinstance(pin, bool):
         problems.append(f"{label}.pin must be a boolean")
         return None
-    iid = _read_str(problems, f"{label}.iid", e["iid"])
-    url = _read_endpoint(problems, f"{label}.url", e["url"])
+    iid = _read_name(problems, f"{label}.iid", e["iid"])
+    url = _read_endpoint(problems, f"{label}.url", e["url"], ("http",))
+    attestation = e.get("attestation_url", _ENGINE["attestation_url"])
     role_name = _read_str(problems, f"{label}.role", e.get("role", _ENGINE["role"].value))
     try:
         role = Role(role_name)
@@ -310,10 +327,10 @@ def _read_engine(
         url=url.rstrip("/"),
         role=role,
         pin=pin,
-        attestation_url=_read_endpoint(
-            problems,
-            f"{label}.attestation_url",
-            e.get("attestation_url", _ENGINE["attestation_url"]),
+        attestation_url=(
+            _read_endpoint(problems, f"{label}.attestation_url", attestation, ("http", "https"))
+            if attestation != ""
+            else ""
         ),
         shared_device=_read_shared_device(problems, label, e.get("shared_device")),
     )

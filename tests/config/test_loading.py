@@ -166,6 +166,23 @@ def test_load_rejects_a_fleet_without_a_required_field(complete_fleet, write_fle
         load(write_fleet(complete_fleet))
 
 
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("engines.0.url", "node0:8000"),
+        ("engines.0.url", "https://node0:8000"),
+        ("engines.0.url", "http://:8000"),
+        ("engines.0.url", "http://node0:port"),
+        ("engines.0.attestation_url", "node0:8010/v1/attestation"),
+        ("engines.0.iid", ""),
+        ("model", " "),
+    ],
+)
+def test_load_rejects_an_endpoint_without_a_host_and_an_empty_name(fleet_with, field, value):
+    with pytest.raises(ValueError, match=field.replace("engines.0", r"engines\[0\]")):
+        load(fleet_with({field: value}))
+
+
 def test_load_rejects_a_repeated_iid(fleet_with):
     path = fleet_with({"engines.1.iid": "p0"})
 
@@ -178,7 +195,7 @@ def test_load_resolves_environment_references_that_fill_a_whole_endpoint(fleet_w
     path = fleet_with(
         {
             "engines.0.url": "${NARWHAL_TEST_URL}",
-            "engines.1.url": "$NARWHAL_TEST_URL",
+            "engines.1.url": "http://$NARWHAL_TEST_URL",
             "model": "${NARWHAL_TEST_URL}",
             "profiles.path": "${NARWHAL_TEST_URL}/profiles.json",
         }
@@ -187,7 +204,10 @@ def test_load_resolves_environment_references_that_fill_a_whole_endpoint(fleet_w
     config = load(path)
 
     assert config.engines[0].url == "http://resolved:9000"
-    assert (config.engines[1].url, config.model) == ("$NARWHAL_TEST_URL", "${NARWHAL_TEST_URL}")
+    assert (config.engines[1].url, config.model) == (
+        "http://$NARWHAL_TEST_URL",
+        "${NARWHAL_TEST_URL}",
+    )
     assert config.profiles_path == Path("${NARWHAL_TEST_URL}/profiles.json")
 
 

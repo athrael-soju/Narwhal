@@ -45,6 +45,8 @@ spec:
   local:  # required
 ```
 
+On SSH hosts, `narwhal deploy` refuses a fleet file that sets a Kubernetes-only field.
+
 A local fleet file has `local` in place of `engines`, and of the other sections only those in [Local target and dev templates](local.md#other-sections).
 
 | Field | Values | Meaning |
