@@ -138,15 +138,21 @@ async def test_a_stream_holds_metadata_frames_until_the_first_token(client, engi
 @pytest.mark.parametrize(
     ("host", "reply", "status", "phase", "detail"),
     [
-        ("p0", (500, "boom"), 502, "prefill", "boom"),
-        ("p0", (504, "slow"), 504, "prefill", "slow"),
+        ("p0", (500, "boom"), 502, "prefill", "http://p0:8000 failed (500)"),
+        ("p0", (504, "slow"), 504, "prefill", "http://p0:8000 failed (504)"),
         ("p0", (200, {"choices": []}), 502, "prefill", "no handoff"),
         ("p0", None, 502, "prefill", "peer closed"),
-        ("d0", (500, "boom"), 502, "decode", "boom"),
+        ("d0", (500, "boom"), 502, "decode", "http://d0:8000 failed (500)"),
         ("d0", (200, sse()), 502, "decode", "[DONE] before any token"),
         ("d0", (200, sse(chunk("a", 1), done=False)), 502, "decode", "before the [DONE]"),
-        ("d0", (200, sse({"error": {"message": "oom", "code": 503}})), 502, "decode", "oom"),
-        ("d0", (408, "late"), 504, "decode", "late"),
+        (
+            "d0",
+            (200, sse({"error": {"message": "oom", "code": 503}})),
+            502,
+            "decode",
+            "d0:8000 failed (503)",
+        ),
+        ("d0", (408, "late"), 504, "decode", "http://d0:8000 failed (408)"),
     ],
     ids=[
         "prefill-error",
@@ -788,6 +794,77 @@ async def test_a_long_tokenize_rejection_gives_only_the_engine_message(
 
     assert response.status_code == 400
     assert response.json()["error"]["message"] == message
+
+
+ABORT_REASON = {"type": "abort", "message": "zebra"}
+ABORT = {"choices": [{"index": 0, "text": "", "finish_reason": ABORT_REASON}]}
+ENGINE_ERRORS = {
+    "text-400": (400, "zebra"),
+    "json-400": (400, {"error": {"message": "zebra"}}),
+    "text-500": (500, "zebra"),
+    "json-500": (500, {"error": {"message": "zebra"}}),
+}
+STREAM_ERRORS = {
+    "error-event": (200, sse({"error": {"message": "zebra"}})),
+    "error-after-output": (200, sse(chunk("a", 1), {"error": {"message": "zebra"}})),
+    "abort": (200, sse(ABORT)),
+}
+
+
+@pytest.mark.parametrize("stream", [False, True], ids=["buffered", "streamed"])
+@pytest.mark.parametrize(
+    ("host", "phase", "reply"),
+    [
+        *(pytest.param("p0", "prefill", r, id=f"prefill-{i}") for i, r in ENGINE_ERRORS.items()),
+        *(
+            pytest.param("d0", "decode", r, id=f"decode-{i}")
+            for i, r in (ENGINE_ERRORS | STREAM_ERRORS).items()
+        ),
+    ],
+)
+async def test_the_journal_and_the_log_omit_the_message_of_an_engine(
+    build, connect, make_config, engines, journal, caplog, tmp_path, host, phase, reply, stream
+):
+    caplog.set_level("DEBUG")
+    client = await connect(build(make_config(serving=_serving(max_attempts=1))))
+    engines.queue(host, reply)
+
+    await client.post("/v1/completions", json={"prompt": "zebra", "stream": stream})
+
+    [failure] = journal()[0]["attempt_failures"]
+    assert "zebra" not in (tmp_path / "journal.jsonl").read_text() + caplog.text
+    assert (failure["phase"], failure[f"{phase}_iid"]) == (phase, host)
+    assert failure["reason"]
+    assert failure["status"] in ((reply[0],) if reply[0] != 200 else (500, 502))
+
+
+@pytest.mark.parametrize("reply", ENGINE_ERRORS.values(), ids=ENGINE_ERRORS)
+async def test_the_journal_omits_the_message_of_a_tokenize_error(
+    build, connect, make_config, engines, journal, caplog, reply
+):
+    caplog.set_level("DEBUG")
+    client = await connect(build(make_config([("p0", Role.PREFILL)], tokenize=True)))
+    engines.queue("p0/tokenize", reply)
+
+    await client.post("/v1/completions", json={"prompt": "zebra"})
+
+    [row] = journal()
+    assert "zebra" not in json.dumps(row) + caplog.text
+    assert f"tokenize leg against http://p0:8000 failed ({reply[0]})" in row["error"]
+
+
+async def test_the_journal_omits_the_message_of_an_engine_after_a_retry(
+    build, connect, engines, journal, router_two_prefills
+):
+    client = await connect(build(router_two_prefills))
+    engines.queue("p0", (500, "zebra"))
+
+    response = await client.post("/v1/completions", json={"prompt": "zebra"})
+
+    [row] = journal()
+    assert (response.status_code, row["attempts"]) == (200, 2)
+    assert "zebra" not in json.dumps(row)
+    assert [f["status"] for f in row["attempt_failures"]] == [500]
 
 
 async def test_a_body_at_the_nesting_limit_reaches_the_engine(client, engines):

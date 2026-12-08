@@ -131,6 +131,7 @@ class _Attempt:
     def fail(self, exc: Exception, deadline: asyncio.Timeout) -> None:
         """Record the failure status of the attempt."""
         expired = first_output_timeout(exc) and exc.status == 504
+        message = exc.with_reply if isinstance(exc, EngineError) else str(exc)
         self.row.update(
             status=(
                 "request_expired"
@@ -143,7 +144,7 @@ class _Attempt:
                 if self.phase == "prefill"
                 else "failed_transfer"
             ),
-            error=f"{type(exc).__name__}: {exc}",
+            error=f"{type(exc).__name__}: {message}",
         )
 
 

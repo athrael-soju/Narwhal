@@ -159,12 +159,12 @@ def client_rejection(
         and exc.__cause__ is None
     ):
         return None
-    location = _error_location(exc.detail)
+    location = _error_location(exc.reply)
     # SGLang writes the field bootstrap_room as "bootstrap room" in its messages.
     names = "|".join(re.escape(name).replace("_", "[_ ]") for name in router_fields)
     if names and re.search(rf"\b(?:{names})\b", location, re.IGNORECASE):
         return None
-    reason = _ADDRESS.sub("<engine>", _engine_message(exc.detail)[:_MAX_SEARCHED])
+    reason = _ADDRESS.sub("<engine>", _engine_message(exc.reply)[:_MAX_SEARCHED])
     hosts = {urlsplit(url).hostname for url in (exc.url, *engine_urls)} - {None}
     for host in sorted(map(str, hosts), key=len, reverse=True):
         engine = rf"(?<![\w.-]){re.escape(host)}(?::\d{{1,5}})?(?![\w-]|\.\w)"
