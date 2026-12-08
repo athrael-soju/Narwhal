@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import time
 
 import httpx
@@ -55,6 +56,33 @@ async def test_read_finds_the_holder_while_the_other_router_never_answers(slow_c
 
     assert (response.status_code, slow_client.url) == (200, HOLDER)
     assert time.monotonic() - began < 1
+
+
+@pytest.mark.parametrize("status", [401, 502])
+@pytest.mark.anyio
+async def test_read_waits_for_the_holder_after_an_error_of_the_other_router(fleet, status):
+    failed = asyncio.Event()
+
+    async def respond(request):
+        if str(request.url).startswith(STANDBY):
+            failed.set()
+            return httpx.Response(status)
+        await failed.wait()
+        answered = asyncio.Event()
+        asyncio.get_running_loop().call_later(0.02, answered.set)
+        await answered.wait()
+        return fleet.handle(request)
+
+    client = RouterClient(
+        [HOLDER, STANDBY],
+        timeout_s=1.0,
+        transport=httpx.MockTransport(respond),
+        headers={"Authorization": f"Bearer {TOKEN}"},
+        retry_s=0,
+    )
+
+    assert (await client.read("/narwhal/state", time.monotonic() + 1)).status_code == 200
+    assert client.url == HOLDER
 
 
 @pytest.mark.anyio

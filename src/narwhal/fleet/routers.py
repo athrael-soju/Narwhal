@@ -70,7 +70,7 @@ class RouterClient:
         return self.urls[self._current]
 
     async def read(self, path: str, deadline: float) -> httpx.Response:
-        """Response of the first router that does not answer 503, retried until the deadline."""
+        """Successful response of any router, retried after a 503 until the deadline."""
         order = self._order()
         last: dict[int, httpx.Response | httpx.HTTPError] = {}
         requests = {asyncio.create_task(self._ask(index, path, deadline)): index for index in order}
@@ -78,14 +78,17 @@ class RouterClient:
             while requests:
                 done, _ = await asyncio.wait(requests, return_when=asyncio.FIRST_COMPLETED)
                 last |= {requests.pop(task): task.result() for task in done}
-                for index in order:
-                    found = last.get(index)
-                    if isinstance(found, httpx.Response) and found.status_code != 503:
+                responses = {
+                    index: found
+                    for index in order
+                    if isinstance(found := last.get(index), httpx.Response)
+                }
+                for index, found in responses.items():
+                    answered = len(last) == len(order) and found.status_code != 503
+                    if found.is_success or answered:
                         self._current = index
                         return found
-                if len(last) == len(order) and not any(
-                    isinstance(found, httpx.Response) for found in last.values()
-                ):
+                if len(last) == len(order) and not responses:
                     break
                 remaining = deadline - time.monotonic()
                 if remaining > 0:

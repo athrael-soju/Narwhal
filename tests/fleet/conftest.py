@@ -128,7 +128,7 @@ class SlowFleet(Fleet):
     """Fake router pair whose standby never answers and whose holder answers after 0.1 s."""
 
     async def respond(self, request: httpx.Request) -> httpx.Response:
-        """Answer as the holder after 0.1 s, or pass the read timeout of the request."""
+        """Answer as the holder after 0.1 s, or raise a read timeout."""
         limit_s = request.extensions["timeout"]["read"]
         hangs = request.url.host == httpx.URL(STANDBY).host
         never = asyncio.ensure_future(asyncio.Event().wait())
