@@ -380,10 +380,10 @@ class Run:
             record = run_record.read(self.directory)
             if record["target"] != self.runner.target:
                 raise ValueError(f"{self.directory} holds a {record['target']} run")
-            if record["lock"] is not None:
+            # If the last record write of a run fails, its lock stays in the record.
+            if record["lock"] is not None and not run_record.owned_here(record["lock"]["owner"]):
                 stale = record["lock"]["owner"]
-                # If the last record write of a run fails, its lock stays in the record.
-                if run_record.owner_running(stale) and not run_record.owned_here(stale):
+                if run_record.owner_running(stale):
                     raise RunLocked(
                         self.directory, stale, "the recorded owner runs without holding run.lock"
                     )

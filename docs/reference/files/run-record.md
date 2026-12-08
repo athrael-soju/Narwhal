@@ -155,11 +155,11 @@ For the metrics that the router derives from it, see [Deployment and process met
 | `target` | string | `ssh` or `kubernetes`. |
 | `run_id` | string | ID of the run. |
 | `updated_at` | float | Latest end or start time of the covered stage entries. |
-| `last_passed_at` | float or null | Latest end time of the stages, taken when the last stage ran and every covered entry passed. Otherwise the value of the previous document. |
+| `last_passed_at` | float or null | Latest end time of the stages, taken when the last stage ran and every covered entry in `stages` passed. Otherwise the value of the previous document. |
 | `qualified_at` | float or null | Time of the latest passed `preflight`. |
 | `profiled_at` | float or null | Time of the latest passed `profile`. |
 | `calibrated_at` | float or null | Time of the latest passed `calibrate`. |
-| `stages` | list | One row for each covered stage entry, in stage order. |
+| `stages` | list | One row for each covered stage entry, in stage order. The list omits each entry whose `invalidation` is `the last run did not include this instance`. |
 | `fabric` | list | One row for each passed `fabric-edge` entry whose attempt directory contains `edge-results.json`, sorted by edge. |
 | `engines` | list | One row for each passed `attest-capture` entry, sorted by engine ID. |
 | `engine_nodes` | list | Kubernetes only: `iid`, `node` and `ready` of each engine, sorted by engine ID. |

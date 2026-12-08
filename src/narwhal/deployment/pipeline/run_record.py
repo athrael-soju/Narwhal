@@ -37,7 +37,7 @@ FAILED = "failed"
 CANCELLED = "cancelled"
 TIMEOUT = "timeout"
 INVALIDATED = "invalidated"
-LEFT_FLEET = "the last run did not include it"
+LEFT_FLEET = "the last run did not include this instance"
 INTERRUPTED = "interrupted"
 STATUSES = (RUNNING, PASSED, FAILED, CANCELLED, TIMEOUT, INVALIDATED, INTERRUPTED)
 

@@ -165,7 +165,7 @@ class Nodes:
         )
         return inspect_gate, interfaces, selected
 
-    def stop_engines(self, cluster: Cluster, stopped: Callable[[], None] | None = None) -> bool:
+    def stop_engines(self, cluster: Cluster, marker: Path) -> bool:
         """Delete the engine StatefulSets and their pods and return whether any existed."""
         component = {kubernetes_objects.COMPONENT_LABEL: kubernetes_objects.ENGINE}
         pods = {
@@ -173,21 +173,32 @@ class Nodes:
             for pod in cluster.list(POD, component)
             if self.deployment.controls(cluster, pod)
         }
-        sets = [
-            item["metadata"]["name"]
+        sets = {
+            item["metadata"]["name"]: item["metadata"]["uid"]
             for item in cluster.list(STATEFUL_SET, component)
             if controlled(self.deployment.owner(), item)
-        ]
+        }
         if not pods and not sets:
             return False
         self.deployment.announce(
             "discover: stopping the engines, whose pods hold the GPUs it inspects"
         )
         # The controller can stop during the deletions, so record them first.
-        if stopped is not None:
-            stopped()
-        for name in sets:
-            self.deployment.remove(cluster, STATEFUL_SET, name)
+        written = not marker.exists()
+        if written:
+            write_json(marker, {"at": self.deployment.clock(), "wall": _wall()})
+        try:
+            for name in sets:
+                self.deployment.remove(cluster, STATEFUL_SET, name)
+        except KubernetesError:
+            live = {
+                item["metadata"]["name"]: item["metadata"]["uid"]
+                for item in cluster.list(STATEFUL_SET, component)
+                if not item["metadata"].get("deletionTimestamp")
+            }
+            if written and sets.items() <= live.items():
+                marker.unlink()
+            raise
         self.deployment.gates.wait_gone(
             "the engine pods",
             lambda: any(pod["metadata"].get("uid") in pods for pod in cluster.list(POD, component)),
@@ -392,13 +403,7 @@ class Nodes:
             gates.extend(pending[role][1] for role in node_roles)
 
         def stop() -> None:
-            marker = context.directory / placement.ENGINES_STOPPED_FILE
-
-            def stopped() -> None:
-                if not marker.exists():
-                    write_json(marker, {"at": self.deployment.clock(), "wall": _wall()})
-
-            self.stop_engines(cluster, stopped)
+            self.stop_engines(cluster, context.directory / placement.ENGINES_STOPPED_FILE)
 
         self._nodes_hold(cluster, list(by_node))
         finished = self._discovery_jobs(context, cluster, gates, stop)

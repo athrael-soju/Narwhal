@@ -769,7 +769,8 @@ def test_a_failed_stage_of_an_instance_that_left_the_fleet_is_invalidated(
     assert entries["start[h2]"]["status"] == "passed"
 
     fleet.failures.clear()
-    assert ran(make_runner().run(inputs))["check[h2]"] == ("the last run did not include it",)
+    reason = "the last run did not include this instance"
+    assert ran(make_runner().run(inputs))["check[h2]"] == (reason,)
 
 
 def test_a_stage_forgets_the_record_of_an_instance_the_fleet_dropped(

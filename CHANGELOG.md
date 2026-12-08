@@ -10,7 +10,7 @@ All notable changes to Narwhal are documented in this file. Releases after 0.52.
 - If `discover` stops the engines and is then interrupted, the NarwhalFleet reports that it is not serving.
 - If an engine fails a check and you remove it from the fleet, `Ready` and `narwhal deploy status` ignore the failure.
 - If the Kubernetes controller cannot export a run, the client receives the error.
-- If the Kubernetes controller cannot write the run record, its next pass continues without a pod restart.
+- After the Kubernetes controller fails to write the run record, its next pass continues the run.
 
 ## [0.55.1] - 2026-12-07
 

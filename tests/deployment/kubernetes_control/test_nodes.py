@@ -12,7 +12,7 @@ from narwhal.deployment.kubernetes.target.deployment import FLEET
 from narwhal.deployment.kubernetes.target.nodes import TREE_PIN_FILE
 from narwhal.deployment.pipeline import run_record
 from narwhal.deployment.pipeline.runner.contract import Interrupted, StageFailed
-from narwhal.runtime.kubernetes_api import NODE, STATEFUL_SET
+from narwhal.runtime.kubernetes_api import NODE, STATEFUL_SET, KubernetesError
 
 from .conftest import GPU, KEY_REPORT, OWNER, condition, gate_log, status
 
@@ -153,25 +153,47 @@ def test_pinned_tree_refuses_a_pin_file_with_no_digest(deployment):
         deployment.nodes.pinned_tree()
 
 
-def test_stop_engines_deletes_the_engine_statefulset(deployment, api):
-    cluster = deployment.cluster()
-    assert deployment.nodes.stop_engines(cluster) is False
-    api.put(
-        STATEFUL_SET,
-        {
-            "metadata": {
-                "name": "engines",
-                "labels": {"app.kubernetes.io/component": "engine"},
-                "ownerReferences": [OWNER],
-            }
-        },
-    )
-    deleted_before = []
+@pytest.fixture
+def engine_set(api):
+    """StatefulSet of the engines in the fake API."""
+    labels = {"app.kubernetes.io/component": "engine"}
+    metadata = {"name": "engines", "labels": labels, "ownerReferences": [OWNER]}
+    return api.put(STATEFUL_SET, {"metadata": metadata})
 
-    def stopped():
-        deleted_before.append(api.deleted("StatefulSet"))
 
-    assert deployment.nodes.stop_engines(cluster, stopped) is True
+def test_stop_engines_returns_false_without_engines(deployment, tmp_path):
+    marker = tmp_path / "marker.json"
 
+    assert deployment.nodes.stop_engines(deployment.cluster(), marker) is False
+    assert not marker.exists()
+
+
+def test_stop_engines_records_the_stop_before_it_deletes_the_statefulset(
+    deployment, api, engine_set, tmp_path, monkeypatch
+):
+    marker = tmp_path / "marker.json"
+    recorded = []
+    remove = deployment.remove
+
+    def record_first(*args):
+        recorded.append(marker.exists())
+        remove(*args)
+
+    monkeypatch.setattr(deployment, "remove", record_first)
+
+    assert deployment.nodes.stop_engines(deployment.cluster(), marker) is True
     assert api.deleted("StatefulSet") == ["engines"]
-    assert deleted_before == [[]]
+    assert recorded == [True]
+
+
+def test_a_refused_deletion_of_the_engines_leaves_no_record_of_a_stop(
+    deployment, api, engine_set, tmp_path
+):
+    marker = tmp_path / "marker.json"
+    api.fail("delete", "StatefulSet", KubernetesError(403, "Forbidden", "forbidden"))
+
+    with pytest.raises(KubernetesError, match="forbidden"):
+        deployment.nodes.stop_engines(deployment.cluster(), marker)
+
+    assert api.deleted("StatefulSet") == []
+    assert not marker.exists()
