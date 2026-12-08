@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import json
 import shlex
+import threading
 from collections.abc import Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -39,6 +40,8 @@ class Engines:
 
     def __init__(self, deployment: Deployment) -> None:
         self.deployment = deployment
+        self._former_lock = threading.Lock()
+        self._former_stopped = False
 
     def roles(self, context: StageContext) -> Outcome:
         """Write the role files of every host and copy the files of this host to it."""
@@ -70,6 +73,11 @@ class Engines:
         """Inspect the engine host after stopping the engine and sidecar of this run."""
         role = context.instance
         work = self.deployment.remote(context)
+        with self._former_lock:
+            if not self._former_stopped:
+                ssh = self.deployment.ssh(context)
+                self.deployment.supervised.stop_former_engines(context, ssh)
+                self._former_stopped = True
         self._release_role(context, role)
         self.deployment.step(
             context,
@@ -247,7 +255,8 @@ class Engines:
             stage,
             f"remove the {name} container",
             f"state=$(docker inspect --format '{{{{.State.Running}}}}' {cid} 2> /dev/null) || "
-            f"{{ echo gone; exit 0; }}; docker rm --force {cid} > /dev/null && "
+            f"{{ {remote.REQUIRE_DOCKER}; echo gone; exit 0; }}; "
+            f"docker rm --force {cid} > /dev/null && "
             f'{{ test "$state" = true && echo running || echo stopped; }}',
         )
         return None if output.strip() in ("", "gone") else output.strip()
@@ -260,7 +269,8 @@ class Engines:
             stage,
             "read the engine container",
             "docker inspect --format '{{.State.Running}} {{.State.StartedAt}}' "
-            f"{shlex.quote(identity['container_id'])} 2> /dev/null || echo 'gone'",
+            f"{shlex.quote(identity['container_id'])} 2> /dev/null || "
+            f"{{ {remote.REQUIRE_DOCKER}; echo gone; }}",
         )
         return identity if output == f"true {identity['started_at']}" else None
 
@@ -291,7 +301,7 @@ test -e {launch}/container.id || {{ echo unstarted; exit 0; }}
 cid=$(cat {launch}/container.id)
 echo "container $cid"
 docker inspect --format '{{{{.State.Running}}}} {{{{.State.StartedAt}}}}' "$cid" 2> /dev/null ||
-  echo gone
+  {{ {remote.REQUIRE_DOCKER}; echo gone; }}
 cat {launch}/container-start.json 2> /dev/null || echo '{{}}'
 """
         output = (

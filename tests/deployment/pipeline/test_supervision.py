@@ -226,12 +226,12 @@ def test_start_refuses_credentials_without_their_directory(tmp_path, containers)
         containers.start(spec(tmp_path, credentials={"ROUTER_TOKEN": "t"}))
 
 
-def test_start_discards_a_container_that_stopped_after_its_start(tmp_path, docker, containers):
-    docker.started = {"running": False, "status": "exited"}
+def test_start_keeps_the_container_whose_logs_its_error_names(tmp_path, docker, containers):
+    docker.started = {"status": "restarting", "restarting": True, "restarts": 1}
 
-    with pytest.raises(SupervisionError, match="did not keep running"):
+    with pytest.raises(SupervisionError, match=f"docker logs {NAME} holds its output"):
         containers.start(spec(tmp_path))
-    assert docker.containers == {}
+    assert not docker.containers[NAME]["running"]
 
 
 def test_start_refuses_a_container_that_another_start_replaced(tmp_path, docker, containers):
@@ -289,6 +289,11 @@ def test_check_refuses_a_container_of_another_run(containers, recorded):
     ("answer", "match"),
     [
         pytest.param(done(1, stderr="permission denied"), "could not read", id="refused"),
+        pytest.param(
+            done(1, stderr="dial unix /var/run/docker.sock: connect: no such file or directory"),
+            "could not read",
+            id="no-socket",
+        ),
         pytest.param(done(0, "a\nb\n"), "in 2 fields, not 8", id="fields"),
         pytest.param(done(0, "a\nb\nc\nd\ne\nf\nmany\nr\n"), "with invalid literal", id="count"),
     ],

@@ -34,6 +34,7 @@ from narwhal.deployment.pipeline.runner.contract import (
     Unobserved,
     stage_result,
 )
+from narwhal.files import replace_private
 
 ALL = ("fetch", "start[h1]", "start[h2]", "check[h1]", "check[h2]", "report")
 
@@ -546,6 +547,22 @@ def test_run_refuses_a_directory_that_holds_files_but_no_record(make_runner, inp
         make_runner().run(inputs)
 
 
+def test_run_removes_the_temporary_record_of_a_killed_first_write(
+    make_runner, inputs, run_dir, monkeypatch
+):
+    run_dir.mkdir(mode=0o700)
+    written = []
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "replace", lambda source, target: written.append(source))
+        replace_private(run_dir / run_record.RECORD, "{}")
+    [left] = written
+    left.write_text("{")
+
+    make_runner().run(inputs)
+
+    assert not left.exists()
+
+
 def test_run_refuses_a_run_directory_of_another_target(make_runner, inputs):
     make_runner(target="dev").run(inputs)
 
@@ -773,7 +790,7 @@ def test_a_failed_stage_of_an_instance_that_left_the_fleet_is_invalidated(
     assert ran(make_runner().run(inputs))["check[h2]"] == (reason,)
 
 
-def test_a_stage_forgets_the_record_of_an_instance_the_fleet_dropped(
+def test_a_forgotten_instance_that_returns_gets_a_new_attempt_directory(
     make_runner, fleet, inputs, run_dir
 ):
     make_runner().run(inputs)
@@ -783,6 +800,11 @@ def test_a_stage_forgets_the_record_of_an_instance_the_fleet_dropped(
     smaller.run({**inputs, "tuning": Input.value(2, "flag")})
 
     assert "check[h2]" not in run_record.read(run_dir)["stages"]
+
+    fleet.hooks.clear()
+    make_runner().run(inputs)
+
+    assert run_record.read(run_dir)["stages"]["check[h2]"]["attempt"] == 2
 
 
 @pytest.mark.parametrize(

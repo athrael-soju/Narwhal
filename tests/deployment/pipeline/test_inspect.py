@@ -2,15 +2,20 @@
 
 from __future__ import annotations
 
+import threading
+import time
+
 import pytest
 
 from narwhal.deployment.pipeline import run_record
+from narwhal.deployment.pipeline.commands import current_interruption
 from narwhal.deployment.pipeline.runner.contract import (
     Refreshed,
     StageFailed,
     StaticTopology,
     Unobserved,
 )
+from narwhal.deployment.pipeline.runner.run import at_once
 
 RECORDED = {"host": "h1", "generation": 1}
 LATER = {"host": "h1", "generation": 2}
@@ -70,7 +75,7 @@ def test_inspect_reports_the_state_of_each_live_fact(started, fleet, current, st
     assert states(checks) == {"process[h1]": state, "process[h2]": "holds"}
 
 
-def test_inspect_reports_a_live_fact_that_an_older_record_lacks_as_not_observed(started, run_dir):
+def test_inspect_reports_a_live_fact_that_an_older_record_lacks_as_not_recorded(started, run_dir):
     record = run_record.read(run_dir)
     del record["stages"]["start[h1]"]["products"]["process"]
     record["stages"]["start[h1]"]["observed_at"].pop("process", None)
@@ -78,7 +83,7 @@ def test_inspect_reports_a_live_fact_that_an_older_record_lacks_as_not_observed(
 
     _, checks = started.inspect(refresh=False)
 
-    assert states(checks) == {"process[h1]": "not observed", "process[h2]": "holds"}
+    assert states(checks) == {"process[h1]": "not recorded", "process[h2]": "holds"}
 
 
 def test_inspect_skips_a_live_fact_that_an_older_record_lacks_on_a_dropped_instance(
@@ -151,6 +156,33 @@ def test_inspect_tells_a_watcher_about_each_check(started):
 
     assert watcher.planned_keys == ["process[h1]", "process[h2]"]
     assert sorted(watcher.checked_keys) == ["process[h1]", "process[h2]"]
+
+
+def test_an_interrupted_inspection_ends_the_running_checks_and_skips_the_queued_ones():
+    running, idle, ended = threading.Event(), threading.Event(), []
+
+    def interrupted():
+        assert running.wait(2)
+        raise KeyboardInterrupt
+
+    def check():
+        interruption = current_interruption()
+        if interruption is not None:
+            interruption._enter("ssh")
+        running.set()
+        deadline = time.monotonic() + 2
+        while time.monotonic() < deadline:
+            if interruption is not None and interruption._interrupted("ssh"):
+                ended.append("interrupted")
+                return
+            idle.wait(0.001)
+        ended.append("time limit")
+
+    with pytest.raises(KeyboardInterrupt):
+        at_once([interrupted, check, check, check], 2)
+
+    assert set(ended) == {"interrupted"}
+    assert len(ended) < 3
 
 
 def test_inspect_checks_concurrent_instances_at_once(make_runner, started, fleet):
