@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import signal
 import time
+from types import SimpleNamespace
 
 import pytest
 
@@ -73,6 +74,19 @@ def test_darwin_stats_count_start_ticks_from_the_epoch_and_keep_the_state_letter
     assert found[412] == processes.Stat("R", 1, 412, 400, (first + 50) * ticks)
     assert not found[413].running
     assert set(found) == {1, 412, 413}
+
+
+def test_a_darwin_start_time_stays_the_same_when_the_boot_time_changes(monkeypatch):
+    boots = iter((1_764_745_000, 1_764_745_009))
+
+    def run(argv, **_):
+        ps = argv[0] == "/bin/ps"
+        return SimpleNamespace(stdout=DARWIN_PS if ps else f"{{ sec = {next(boots)}, usec = 0 }}")
+
+    monkeypatch.setattr(processes, "DARWIN", True)
+    monkeypatch.setattr(processes.subprocess, "run", run)
+
+    assert processes.stat(412) == processes.stat(412)
 
 
 def test_signal_started_without_pidfd_kills_only_the_process_that_started_then(monkeypatch):

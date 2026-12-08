@@ -188,7 +188,7 @@ def at_once(calls: Sequence[Callable[[], Any]], limit: int) -> list[tuple[bool, 
                 with contextlib.suppress(KeyboardInterrupt):
                     for interruption in interruptions:
                         interruption.interrupt()
-                    wait(futures)
+                    wait([future for future in futures if not future.cancelled()])
             raise
         finally:
             pool.shutdown()

@@ -163,4 +163,4 @@ The operation `start HAProxy` fails with one of these causes:
 
 Run `narwhal deploy run` again. It runs the stages whose recorded facts are not current. See [Rerunning a deployment](../deploy/rerun.md).
 
-`status` also prints `<container> on <host>, the <name>: <running|exited>, from a start the run never recorded; the next narwhal deploy run or down removes it` for a container that an interrupted start left on a host.
+`status` also prints `<container> on <host>, the <name>: <running|exited>, from a start the run never recorded; the next narwhal deploy run or down removes it` for a container that an interrupted or failed start left on a host.

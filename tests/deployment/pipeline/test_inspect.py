@@ -14,6 +14,7 @@ from narwhal.deployment.pipeline.runner.contract import (
     StaticTopology,
     Unobserved,
 )
+from narwhal.deployment.pipeline.runner.run import at_once
 
 RECORDED = {"host": "h1", "generation": 1}
 LATER = {"host": "h1", "generation": 2}
@@ -133,13 +134,14 @@ def test_inspect_tells_a_watcher_about_each_check(started):
     assert sorted(watcher.checked_keys) == ["process[h1]", "process[h2]"]
 
 
-def test_an_interrupted_inspection_interrupts_the_checks_that_still_run(make_runner, started):
+def test_an_interrupted_inspection_ends_the_running_checks_and_skips_the_queued_ones():
     running, idle, ended = threading.Event(), threading.Event(), []
 
-    def check(instance, recorded):
-        if instance == "h1":
-            assert running.wait(2)
-            raise KeyboardInterrupt
+    def interrupted():
+        assert running.wait(2)
+        raise KeyboardInterrupt
+
+    def check():
         interruption = current_interruption()
         if interruption is not None:
             interruption._enter("ssh")
@@ -148,18 +150,15 @@ def test_an_interrupted_inspection_interrupts_the_checks_that_still_run(make_run
         while time.monotonic() < deadline:
             if interruption is not None and interruption._interrupted("ssh"):
                 ended.append("interrupted")
-                return None
+                return
             idle.wait(0.001)
         ended.append("time limit")
-        return None
-
-    runner = make_runner(concurrency=2)
-    runner.probes["process"] = check
 
     with pytest.raises(KeyboardInterrupt):
-        runner.inspect(refresh=False)
+        at_once([interrupted, check, check, check], 2)
 
-    assert ended == ["interrupted"]
+    assert set(ended) == {"interrupted"}
+    assert len(ended) < 3
 
 
 def test_inspect_checks_concurrent_instances_at_once(make_runner, started, fleet):

@@ -228,7 +228,6 @@ def mount_options(script: str) -> list[list[str]]:
     return found
 
 
-# Ends a host script with an error when Docker does not respond.
 REQUIRE_DOCKER = (
     "docker version > /dev/null 2>&1 || "
     f"{{ echo '{HOST_CAUSE}the SSH user cannot reach the Docker daemon' >&2; exit 4; }}"

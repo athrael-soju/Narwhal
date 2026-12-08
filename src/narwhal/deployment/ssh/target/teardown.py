@@ -319,8 +319,10 @@ class Teardown:
             'ids=$(cat "$launch/container.id" 2> /dev/null); '
             'owner=$(sed -n \'s/^{"label": "\\([0-9a-f]\\{32\\}\\)"}$/\\1/p\' '
             '"$launch/docker-owner.json" 2> /dev/null); '
-            'test -z "$owner" || ids="$ids $(docker ps -aq --no-trunc --filter '
-            '"label=io.narwhal.launch=$owner" 2> /dev/null)"; '
+            'test -z "$owner" || { owned=$(docker ps -aq --no-trunc --filter '
+            '"label=io.narwhal.launch=$owner" 2> /dev/null) || '
+            f"{{ {remote.REQUIRE_DOCKER}; }}; "
+            'ids="$ids $owned"; }; '
             'for cid in $ids; do case "$cid" in *[!0-9a-f]*) continue;; esac; '
             "state=$(docker inspect --format '{{.State.Running}}' \"$cid\" 2> /dev/null) || "
             f"{{ {remote.REQUIRE_DOCKER}; continue; }}; "

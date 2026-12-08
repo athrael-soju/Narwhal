@@ -243,14 +243,22 @@ class Supervised:
         }
         current = self.deployment.engines()
         former = [role for role in used if role not in current and used[role] <= hosts.keys()]
-        if not any(used[role] for role in former):
-            return
+        remote_dir = images.remote_dir(context.run_id)
+        present = any(
+            self.deployment.teardown.remove_launched(
+                ssh, hosts[name], remote_dir, record, role, remove=False
+            )
+            for role in former
+            for name in used[role]
+        )
         # Engine numbers follow the fleet file, so a remaining engine can get the GPUs of another.
-        for role in sorted(used, key=lambda role: (role not in former, node_number(role))):
+        # A retry repeats every stop while a former engine is present, so stop these last.
+        remaining = [role for role in used if role not in former] if present else []
+        for role in (*sorted(remaining, key=node_number), *sorted(former, key=node_number)):
             why = (
-                "which is not in the fleet file"
-                if role not in current
-                else "which this run starts again"
+                "to start it again"
+                if role in current
+                else f"because {role} is not in the fleet file"
             )
             for host in (hosts[name] for name in sorted(used[role] & hosts.keys())):
                 self._stop_engine(context, ssh, host, record, role, why)
@@ -269,7 +277,7 @@ class Supervised:
     ) -> None:
         sidecar = f"sidecar-{node_number(role)}"
         units = self.supervisor(ssh, host, context.stage, context.run_id)
-        stopped = [sidecar] if units.discard(sidecar) else []
+        stopped = units.discard(sidecar)
         self.remove_credentials(context, ssh, host, sidecar)
         started = record["stages"].get(run_key("engine-start", role)) or {}
         removed = [
@@ -279,11 +287,11 @@ class Supervised:
         ]
         remote_dir = images.remote_dir(context.run_id)
         left = self.deployment.teardown.remove_launched(ssh, host, remote_dir, record, role)
-        if any(removed) or left:
-            stopped.append(role)
-        if stopped:
-            names = " and ".join(stopped)
-            self.deployment.announce(f"{context.stage}: stopped {names} on {host.id}, {why}")
+        names = [role] * (any(removed) or bool(left)) + [sidecar] * stopped
+        if names:
+            self.deployment.announce(
+                f"{context.stage}: stopped {' and '.join(names)} on {host.id} {why}"
+            )
 
     @staticmethod
     def stop_earlier(context: StageContext, units: supervision.Containers, name: str) -> bool:

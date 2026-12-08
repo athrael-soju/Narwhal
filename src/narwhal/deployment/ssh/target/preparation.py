@@ -136,9 +136,8 @@ class Preparation:
         return Outcome({"staged_model": staged})
 
     def discover(self, context: StageContext) -> Outcome:
-        """Discover the engine hosts, record the topology and stop engines that left the fleet."""
-        ssh = self.deployment.ssh(context)
-        self._check_homes(context, ssh)
+        """Discover the engine hosts and record the fleet topology."""
+        self._check_homes(context, self.deployment.ssh(context))
         config = context.directory / "config"
         config.mkdir(mode=0o700)
         env = {
@@ -155,7 +154,6 @@ class Preparation:
                 login, lambda host: self.deployment.container_of(context, host, gpus="auto")
             ),
         )
-        self.deployment.supervised.stop_former_engines(context, ssh)
         return Outcome({"topology": topology.product(ssh_target.read_json(out / "topology.json"))})
 
     def _check_homes(self, context: StageContext, ssh: SSH) -> None:

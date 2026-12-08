@@ -32,6 +32,7 @@ from ..capacity.estimate import priced as price_env
 from ..launch_engine.plan import launch_dtype, unloadable_dtype
 from ..pipeline import deployment_status, progress, run_record, supervision
 from ..pipeline.command_rows import (
+    HEALTHY,
     RUNS,
     access_logs,
     decision_rows,
@@ -1098,7 +1099,7 @@ def _status(args: argparse.Namespace, env: dict[str, str]) -> int:
     rows, stopped = stage_rows(record, directory, quiet=console is not None)
     live = live_rows(checks, quiet=console is not None)
     if checking is not None:
-        checking.finish(live, ("holds", "restarted and checked"))
+        checking.finish(live, HEALTHY)
     slo = slo_row(record, directory)
     left = _strays(deployment) if args.target == "ssh" else (None, [])
     if console is not None:

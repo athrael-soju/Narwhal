@@ -7,7 +7,7 @@ All notable changes to Narwhal are documented in this file. Releases after 0.52.
 ### Fixed
 
 - If an engine rejects an invalid request, the client receives the engine's 400, 413 or 422 error.
-- If you remove an engine from the fleet file of an SSH fleet, `narwhal deploy run` stops the engine and its sidecar.
+- If you remove an engine from the fleet file but keep its SSH host, `narwhal deploy run` stops the engine and its sidecar.
 - If a router, witness or sidecar fails to start on an SSH host, its container stays on the host, and `docker logs` shows its output.
 - If the first write of `run.json` is interrupted, the next `narwhal deploy run` can use the run directory.
 - Ctrl+C stops the live checks of `narwhal deploy run` and `narwhal deploy status`.
