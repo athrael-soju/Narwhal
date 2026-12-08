@@ -161,21 +161,23 @@ Until the CustomResourceDefinition matches the schema of the controller, the fle
 
     `helm uninstall` keeps the state claim, the router Lease `narwhal-router`, the controller's Lease `controller.narwhal-inference.com`, and the admission policy `<namespace>-narwhal` with its binding.
 
-3. Delete the policy and its binding:
+3. If you don't plan to deploy the fleet again, delete the state claim, because its run directories contain the salt for every run. You can delete the namespace instead, but that also deletes any model claim in it.
+
+    !!! warning
+
+        This command deletes the evidence from every run, so new fleets can't reuse those profiles.
+
+    ```bash
+    kubectl delete pvc narwhal-state --namespace narwhal
+    ```
+
+    If the volume's reclaim policy is `Retain`, as it is by default for volumes you create by hand, also delete the PersistentVolume and the files in its directory.
+
+4. Once the fleet's pods are gone, delete the admission policy and its binding. If you kept the state claim, keep the policy too, because it stops other pods from mounting the claim:
 
     ```bash
     kubectl delete validatingadmissionpolicybinding narwhal-narwhal
     kubectl delete validatingadmissionpolicy narwhal-narwhal
-    ```
-
-4. If you don't plan to deploy the fleet again, delete the state claim. Its run directories contain the salt for every run.
-
-    !!! warning
-
-        This command deletes the evidence from every run, so new fleets can't reuse those profiles. Deleting the whole namespace also deletes any model claim in it.
-
-    ```bash
-    kubectl delete pvc narwhal-state --namespace narwhal
     ```
 
 5. If Narwhal isn't used in any other namespace, delete the CustomResourceDefinition:

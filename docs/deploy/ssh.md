@@ -86,7 +86,7 @@ Each field of the fleet file has a comment above it with the source of its value
 
 The secrets file contains `routerToken` for router control and `attestationKey` for attestation. It also contains `engineKey` if you select SGLang or pass `--engine-key`, and `modelToken` if you pass `--model-token-env`. `init` writes it at mode `0600`. Every later command refuses a secrets file that belongs to another user or whose mode grants its group or other users any access. On the hosts, the containers receive the control token and the engine key as read-only files, so `docker inspect` shows neither. See [Credentials in containers](../concepts/security.md#credentials-in-containers).
 
-`init` and the first `run --hosts` need a key or an SSH agent. For password-only hosts, see [SSH host preparation](ssh-hosts.md#record-the-host-keys). For every key, see [SSH target](../reference/configuration/ssh.md).
+`init` and the first `run --hosts` need a key or an SSH agent. For password-only hosts, see [SSH host preparation](ssh-hosts.md#record-the-host-keys). For the secrets file fields, see [SSH target](../reference/configuration/ssh.md#secrets-file).
 
 ## Add a router pair
 

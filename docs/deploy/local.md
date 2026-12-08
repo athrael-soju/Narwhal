@@ -66,7 +66,7 @@ Add any of these options to change the fleet:
 - **`cuda`**: The engines run on an NVIDIA GPU whose driver supports CUDA 13.5. `auto` never selects this build.
 - **`metal`**: The engines run on the GPU of an Apple silicon Mac through Metal.
 
-For a fleet of eight Qwen3.5-0.8B engines on the CPU, run this command instead of the first `init`:
+For a fleet of eight Qwen3.5-0.8B engines on the CPU, run this command instead of the first `init`. The fleet needs 5,600 MiB of available memory:
 
 ```bash
 narwhal deploy init --target local --template direct-qwen35-08b-v1.json --engine-count 8 --accelerator none

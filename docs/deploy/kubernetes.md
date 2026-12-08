@@ -259,4 +259,4 @@ narwhal deploy down --target kubernetes --fleet narwhal-fleet.yaml
 narwhal deploy down --target kubernetes --fleet narwhal-fleet.yaml --delete
 ```
 
-The state claim and the model volume stay. The run directory stays tied to the deleted fleet, so pass a new one with `--run` when you deploy another fleet, and use it in every later command. To remove the controller as well, see [Uninstall the chart](helm-chart.md#uninstall-the-chart).
+The state claim and the model volume stay. The run directory on the workstation stays tied to the deleted fleet. When you deploy another fleet, pass a new directory with `--run`, and use it in every later command. To remove the controller as well, see [Uninstall the chart](helm-chart.md#uninstall-the-chart).
