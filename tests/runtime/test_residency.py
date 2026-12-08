@@ -153,7 +153,7 @@ async def test_refresh_takes_a_new_snapshot_after_lost_changes(
 @pytest.mark.parametrize(
     ("answer", "reason"),
     [
-        pytest.param(httpx.Response(404), "engine publishes no cache events", id="no-events"),
+        pytest.param(httpx.Response(404), "engine does not publish cache events", id="no-events"),
         pytest.param(httpx.Response(500), "residency refresh failed: HTTP 500", id="server-error"),
         pytest.param(
             httpx.ConnectError("down"), "residency refresh failed: ConnectError", id="down"

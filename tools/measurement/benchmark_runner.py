@@ -243,7 +243,7 @@ CLIENT_GRACE_S = 10.0
 
 
 def stop_client(process: subprocess.Popen) -> None:
-    """Stop the process group of the client, with SIGKILL after a grace period."""
+    """Stop the client process group."""
     try:
         with contextlib.suppress(ProcessLookupError, subprocess.TimeoutExpired):
             os.killpg(process.pid, signal.SIGTERM)

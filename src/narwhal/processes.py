@@ -32,7 +32,6 @@ class Stat(NamedTuple):
 
 
 DARWIN = sys.platform == "darwin"
-# Ticks per second of a start time, which counts from boot on Linux and from the epoch on macOS.
 CLOCK_TICKS = os.sysconf("SC_CLK_TCK")
 
 
@@ -45,8 +44,8 @@ def _sysctl(name: str) -> str:
 def darwin_stats(report: str, session: dict[int, int]) -> dict[int, Stat]:
     """Stat records parsed from `ps -o pid=,state=,ppid=,pgid=,lstart=` output.
 
-    A start time counts clock ticks since the epoch, because a clock correction changes the boot
-    time that macOS reports. A process whose session is unknown is placed in its own
+    A start time counts clock ticks since the epoch because a clock correction changes the boot
+    time macOS reports. A process whose session is unknown is placed in its own
     process group's session.
     """
     found = {}

@@ -328,7 +328,7 @@ async def test_a_long_prompt_in_the_admission_queue_is_retryable(
     gate.set()
     await first
     assert (response.status_code, response.headers["retry-after"]) == (429, "1")
-    assert "the prompt length is an estimate" in response.json()["error"]["message"]
+    assert "retry after the router measures the prompt" in response.json()["error"]["message"]
 
 
 @pytest.mark.parametrize("queue_capacity", [0, 2], ids=["no-queue", "queue"])
@@ -370,7 +370,7 @@ async def test_predictive_admission_prices_queued_prefills_with_one_curve_consta
     ("cause", "retry_after", "refused_cause", "words"),
     [
         ("queue", "2", "queue", "cheapest placement prices TTFT at 3.50s"),
-        ("prompt", "1", "prompt", "the prompt length is an estimate"),
+        ("prompt", "1", "prompt", "retry after the router measures the prompt"),
         ("aggregate_unpriced", "1", "aggregate_unpriced", "zero resident decode work"),
         ("slot_wait", "1", "decode", "retry as decode work drains"),
         ("kv_capacity", "1", "decode", "measured decode concurrency"),

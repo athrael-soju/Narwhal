@@ -27,8 +27,8 @@ The router checks these rules before it places a request, and returns HTTP 400 w
 - The body is a JSON object of at most `serving.max_request_bytes` bytes.
 - Each number is finite, all text is valid Unicode, and values are nested at most 500 levels deep.
 - `model` is a string, `stream` is a boolean, and `n`, `best_of`, `max_tokens` and `max_completion_tokens` are 64-bit integers.
-- `prompt` contains one prompt: a string, an array of token IDs or an array with one of these.
-- `prompt_embeds` contains one prompt, and `prompt` is then absent or empty.
+- `prompt` contains one prompt: a string, an array of token IDs, or a single-element array wrapping one of those.
+- `prompt_embeds` contains one prompt; when set, `prompt` must be absent or empty.
 - `messages` is an array of objects.
 - `n` and `best_of` are at most 1: the prefill leg runs with `max_tokens=1`, and the two legs would sample differently.
 - The output limit, `max_completion_tokens` or else `max_tokens`, is not below the smallest output limit of the backend.
@@ -58,11 +58,11 @@ Every response carries `x-request-id`, the request ID the router assigns, except
 
 ## Errors
 
-An error response has the body `{"error": {"message": ..., "type": ...}}`. If a body check fails, the 400 response adds `param`. If the router is not ready, the 503 response adds `code` and `reason`.
+Error responses use the body `{"error": {"message": ..., "type": ...}}`. Failed body checks add `param` to the 400 response, and unready routers add `code` and `reason` to the 503 response.
 
-If an engine rejects an invalid request, `message` contains up to 500 characters of the engine's error message. The router replaces engine addresses with `<engine>`.
+When an engine rejects an invalid request, `message` includes up to 500 characters of the engine error, with engine addresses replaced by `<engine>`.
 
-The `Retry-After` header gives the number of seconds to wait before a retry. For a `queue` refusal of [predictive admission](../../concepts/admission.md#predictive-admission), the router estimates this time from the work ahead of the request. In any other response that has this header, the value is 1.
+The `Retry-After` header tells clients how many seconds to wait before retrying. For a [predictive admission](../../concepts/admission.md#predictive-admission) `queue` refusal, the router estimates this delay from queued work ahead of the request. All other responses with this header set it to 1.
 
 | Outcome | Status | Error type | Retry-After |
 | --- | --- | --- | --- |
@@ -72,7 +72,7 @@ The `Retry-After` header gives the number of seconds to wait before a retry. For
 | Router in-flight limit and `serving.queue_capacity` are full | 429 | `server_overloaded_error` | yes |
 | Event-loop lag or request sizing delay reached the saturation threshold | 429 | `server_overloaded_error` | yes |
 | In predictive admission, no engine in the fleet can prefill the prompt within the TTFT budget | 400 | `invalid_request_error` | |
-| Any other refusal of predictive admission | 429 | `server_overloaded_error` | yes |
+| Any other predictive admission refusal | 429 | `server_overloaded_error` | yes |
 | The router does not hold the lease | 503 | `standby` | yes |
 | The active router is not ready | 503 | `not_ready` | yes |
 | The router controls the fleet and no engine is available | 503 | `backend_unavailable` | yes |
@@ -81,6 +81,6 @@ The `Retry-After` header gives the number of seconds to wait before a retry. For
 | The admission queue wait reached `serving.queue_timeout_s` | 504 | `queue_expired` | |
 | A queue wait expired during placement | 504 | `expired` | |
 | The KV handoff bound passed before decode dispatch | 504 | `handoff_expired` | |
-| An engine rejected an invalid request with HTTP 400, 413 or 422 | 400, 413 or 422 | `invalid_request_error`, or `request_too_large` for 413 | |
+| An engine rejected an invalid request with HTTP 400, 413, or 422 | 400, 413, or 422 | `invalid_request_error`, or `request_too_large` for 413 | |
 | An engine timed out, or returned HTTP 408 or 504 | 504 | `admission`, `prefill` or `decode` | |
 | Any other engine failure, including HTTP 401 and 403, or an invalid engine response | 502 | `admission`, `prefill` or `decode` | |

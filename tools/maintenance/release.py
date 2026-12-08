@@ -240,7 +240,7 @@ def verify_assets(assets: list[dict], files: dict[str, Path]) -> set[str]:
 
 
 def verify_distributions(release: dict, files: dict[str, Path]) -> set[str]:
-    """Names of the distributions that a release has, each checked against its local file."""
+    """Names of the verified distributions in a release."""
     assets = [asset for asset in release["assets"] if asset["name"] not in MANIFEST_ASSETS]
     return verify_assets(assets, files)
 

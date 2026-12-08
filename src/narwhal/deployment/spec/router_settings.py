@@ -219,7 +219,7 @@ SETTINGS: tuple[Setting, ...] = (
         "serving.max_journal_bytes",
         "int",
         256 * 1024 * 1024,
-        "Largest total size of the request journal and its rotated file",
+        "Maximum combined size of the request journal and its rotated file",
         minimum=1024 * 1024,
     ),
     _s(
@@ -462,7 +462,6 @@ def _engine_count(env: Mapping[str, str], controller: Mapping[str, Any]) -> int:
     named = re.compile(r"NARWHAL_NODE_[1-9][0-9]*_(SSH|KUBERNETES_NODE)")
     if count := sum(1 for name in env if named.fullmatch(name)):
         return count
-    # Without spec.engines.nodes, the discover stage sets the number of engines.
     floors = [controller.get(name, 1) for name in ("min_prefill", "min_decode")]
     return min(MAX_ENGINES, max(2, sum(floor for floor in floors if isinstance(floor, int))))
 

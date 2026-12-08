@@ -430,7 +430,6 @@ def readmit(base: str, engines: list[str], seconds: float) -> int:
                 if set(members) - set(baseline) and not any(
                     engines_now[iid].get("restart_required") for iid in members
                 ):
-                    # The router recovers the fleet itself, with the restarted engines.
                     held = members = []
                 elif lifecycle.get("wave", {}).get("active"):
                     if wave_sent or not members:

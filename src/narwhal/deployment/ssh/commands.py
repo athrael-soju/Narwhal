@@ -822,14 +822,13 @@ _READY = re.compile(r"monitoring: (\w+) ready at (\S+)")
 
 
 def monitoring_tunnels(scope: str, env: Mapping[str, str]) -> list[str]:
-    """Tunnel command for each address on which Prometheus or Grafana listens."""
+    """Tunnel commands for Prometheus and Grafana."""
     defaults = deploy_inputs.MONITORING_DEFAULTS
     listeners = {name: env.get(name) or default for name, default in defaults.items()}
     services: dict[str, list[tuple[str, str]]] = {}
     for local, service in zip((19090, 13000), configured_services(listeners), strict=True):
         address = str(urlsplit(service.listener.url).hostname)
         address = "127.0.0.1" if address == "localhost" else address
-        # `narwhal deploy tunnel` accepts only an IP address.
         if not is_address(address):
             continue
         forward = f" --forward {local}:{service.listener.port}"

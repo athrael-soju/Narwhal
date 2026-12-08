@@ -1078,7 +1078,7 @@ def check_rbac(run: Run, namespace: str, release: str) -> list[str]:
 
 
 def mounts_claim(case: Case) -> bool:
-    """Whether an object of a case mounts the model volume claim."""
+    """Whether a test case mounts the model volume claim."""
     return f'"claimName": "{CLAIM["persistentVolumeClaim"]["claimName"]}"' in json.dumps(
         case.document
     )
@@ -1100,7 +1100,7 @@ def check_admission(
         **workstation_refused(release),
     }
     if not allows(policy, CLAIM):
-        print("Skipped these admission cases, because the policy refuses their model volume:")
+        print("Skipped these admission cases because the policy refuses their model volume:")
         for group in (accepted, cases):
             for name in [name for name, case in group.items() if mounts_claim(case)]:
                 print(f"- {name}")

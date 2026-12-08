@@ -20,7 +20,7 @@ Every lifecycle and membership request needs a complete `engine_contract`, and o
 | `drained` | No resident requests remain, and the router has recorded the engine's process start time. |
 | `deadline_exceeded` | Resident requests remained when the drain deadline expired. |
 | `validating` | The readmission checks are running. |
-| `blocked` | A check failed, the router could not read the engine's process identity, a router takeover interrupted a validation, the engine is not part of the current whole-fleet recovery attempt, or the `whole_wave` policy requires a restart. `error` gives the reason. |
+| `blocked` | Validation failed, the router couldn't read the engine's process identity, a router takeover interrupted validation, fleet recovery is validating other engines, or `whole_wave` requires a restart. Check `error` for details. |
 
 A `deadline_exceeded` engine becomes `drained` once its last resident request ends.
 
@@ -55,7 +55,7 @@ The lifecycle document reports `ready_to_stop: true` for an engine once it is `d
 
 ## Readmission checks
 
-A readmission request moves `drained` or `blocked` engines to `validating` and runs the checks. The router first revokes its trust in each engine under validation. For one engine, the checks also cover the live peers that take part in its test handoff. For a wave, they cover every engine of the wave.
+A readmission request moves `drained` or `blocked` engines to `validating` and runs the checks. The router first revokes its trust in each engine under validation. For one engine, the checks also cover the live peers that take part in its test handoff. For a wave, they cover every engine in the wave.
 
 1. **Health**: The engine responds on `/health`.
 2. **Attestation**: The sidecar's attestation matches the engine contract, and the router grants trust to the attested process.
@@ -70,7 +70,7 @@ A readmission request moves `drained` or `blocked` engines to `validating` and r
 The router chooses the pairs of the fabric check from the role model of the backend:
 
 - **Router-assigned roles, one engine**: The engine hands off to the first live peer that can decode, and the first live peer that can prefill hands off to the engine. A `pin` decides what an engine can do, and its current role does not.
-- **Engine-held or fixed roles, one engine**: The router pairs the engine with a live peer in the opposite role, and the handoff runs from the prefill engine to the decode engine. With no such peer, the validation fails with `fabric validation requires a peer in the opposite role`. In an SGLang fleet, a role change of the prefill engine makes the KV transfer state of its decode peers out of date. If every decode peer is out of date, the validation fails with `<peer> must refresh its transfer state for <engine>`. The router then refreshes an idle peer. If every peer is busy, it holds one out of placement until its requests end, unless that peer is the only decode engine and another prefill engine is in service. The router repeats an automatic validation. After an operator request, send the request again.
+- **Engine-held or fixed roles, one engine**: The router pairs the engine with a live peer in the opposite role and runs a test handoff from prefill to decode. Without a live peer in the opposite role, validation fails with `fabric validation requires a peer in the opposite role`. After a prefill engine changes roles, an SGLang decode peer must refresh its KV transfer state before validation can pass; until then, validation fails with `<peer> must refresh its transfer state for <engine>`. The router refreshes the peer automatically once its running requests finish. If you triggered readmission manually, run it again afterward.
 - **Wave**: Every engine that can prefill hands off at least once, and every engine that can decode receives at least once. With engine-held or fixed roles, only the pairs from a prefill engine to a decode engine run.
 
 A fleet of one engine with router-assigned roles skips the fabric check.
@@ -87,13 +87,11 @@ A whole-wave drain blocks the fleet. From the moment the wave starts until every
 
 With an engine contract, the router runs the same checks, without the restart requirement, before an ejected engine returns. Once the engine's `/health` and its sidecar respond to the recovery probe, the router validates it. An engine that fails stays `blocked`, and the router validates it again after 5, 10, 20, 40 and then every 60 seconds. When the only failures are fabric handoffs, the lifecycle document sets `relaunch: true` for the engine.
 
-When every engine is ejected, the router validates the engines that respond as one wave. The wave needs two engines that can serve prefill and decode together, or the only engine of a single-engine fleet. After the wave returns to service, the router validates each remaining engine on its own.
-
-If the wave fails, the router tries one pair of engines at a time until a pair passes. It waits 5 seconds after each attempt. When no pair passes, the router starts another round with the full wave. The wait increases to 10, 20, 40 and then 60 seconds with each round. Between attempts, `/health` reports `degraded`.
-
-With engine-held roles, an attempt can include only engines of one role. The router then gives one of them the missing role before the validation. It changes no role if the engines are pinned, if the controller is advisory, or if a shared-device group has no profiles for the new split. If no attempt is possible, the router waits for an engine with the missing role.
-
 During operation, the router also attests each engine in service on every liveness sweep. It ejects an engine whose process start time changed, whose attestation fails, whose attested launch differs from its profiles, or whose role cannot be restored after a process change, and records a `process_excluded` event. `recovery.readmit_every` sets the interval of the recovery probe and `recovery.liveness_every` the interval of the sweep. With `liveness_every` at 0 and an engine contract, the router attests every 10 monitoring passes. See [Engine recovery](../reference/configuration/recovery.md).
+
+If every engine is ejected, the router tries to recover all responding engines together first. When that fails, it validates prefill-decode pairs one at a time. The first working group returns to service, and remaining engines rejoin one by one. In an SGLang fleet missing all engines in one role, the router switches an unpinned engine into that role.
+
+The router waits 5 seconds between attempts, backing off to 10, 20, 40, and 60 seconds after each full round. While waiting, `/health` reports `degraded`.
 
 ## Restart policy
 

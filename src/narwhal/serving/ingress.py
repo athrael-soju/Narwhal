@@ -37,7 +37,6 @@ OPEN_READS = {
     "control token. It returns only the served model.",
 }
 CONTROL_BODY_LIMIT = 64 * 1024
-# Python can parse deeper values than it can encode.
 MAX_JSON_DEPTH = 500
 
 
@@ -202,7 +201,7 @@ def _too_deep(value: Any) -> bool:
 
 
 def parsed_json(body: bytes) -> Any:
-    """Value of a JSON body that the router can encode again for an engine."""
+    """Parsed JSON body."""
     text = body.decode(json.detect_encoding(body))
     value = json.loads(text, parse_float=_finite, parse_constant=_finite)
     if text.count("[") + text.count("{") > MAX_JSON_DEPTH and _too_deep(value):

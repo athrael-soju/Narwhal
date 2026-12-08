@@ -320,7 +320,6 @@ def _output(result: subprocess.CompletedProcess[str]) -> str:
 
 
 def _missing(result: subprocess.CompletedProcess[str]) -> bool:
-    """Whether `docker inspect` found no container."""
     output = (result.stderr + result.stdout).lower()
     return "no such container" in output or "no such object" in output
 
