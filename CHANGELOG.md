@@ -12,6 +12,14 @@ All notable changes to Narwhal are documented in this file. Releases after 0.52.
 - **Breaking:** `narwhal config validate` and the router refuse an engine URL without `http://`, a host or a valid port, an empty engine ID, an empty model name and a negative `recovery.liveness_every`. Change an `https://` engine URL to `http://`.
 - On Kubernetes, the first-token estimate of `narwhal deploy plan --model` uses `gpusPerEngine` and the transport in the fleet file.
 - **Breaking:** On SSH hosts, `narwhal deploy` refuses a fleet file that sets a Kubernetes-only field. Remove the field.
+- If `discover` stops the engines and is then interrupted, the NarwhalFleet reports that it is not serving.
+- If an engine fails a check and you remove it from the fleet, `Ready` and `narwhal deploy status` ignore the failure.
+- If the Kubernetes controller cannot export a run, the client receives the error.
+- After the Kubernetes controller fails to write the run record, its next pass continues the run.
+- If a takeover fails or is refused, the standby router does not become the primary.
+- If the lease of a standby router expires during a takeover, the router exits with status 3, and its supervisor starts it again as the standby.
+- `narwhal fleet` commands work when one router of a pair does not respond.
+- For each request rate, a capacity trial lists only the role changes at that rate.
 
 ## [0.55.1] - 2026-12-07
 

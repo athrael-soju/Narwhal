@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from ...contracts import DEPLOYMENT_STATUS, versioned
+from . import run_record
 from .run_record import PASSED
 
 HOST_PATH = "runs/deployment/deployment-status.json"
@@ -67,7 +68,11 @@ def build(
 ) -> dict[str, Any]:
     """Deployment status document of a run, up to its last stage."""
     covered = set(order[: order.index(last_stage) + 1])
-    entries = [entry for entry in record["stages"].values() if entry["stage"] in covered]
+    entries = [
+        entry
+        for entry in record["stages"].values()
+        if entry["stage"] in covered and not run_record.departed(entry)
+    ]
     stages = [
         {
             "stage": entry["stage"],

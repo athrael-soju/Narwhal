@@ -219,7 +219,11 @@ def test_limits_fleet_sets_the_deadline_targets_and_router_paths(tmp_path):
     found = []
 
     def limits(context):
-        env = {router_settings.ENV: json.dumps({"serving": {"queue_capacity": 4}})}
+        env = {
+            router_settings.ENV: json.dumps(
+                {"serving": {"queue_capacity": 4, "queue_timeout_s": 1}}
+            )
+        }
         found.append(target_stages.limits_fleet(context, SETTINGS, env, "/work", "/state.json"))
 
     limits_runner(tmp_path / "run", calibrated(1.25), limits).run(SWEEP)

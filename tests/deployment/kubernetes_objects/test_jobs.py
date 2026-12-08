@@ -267,7 +267,7 @@ def test_fresh_removes_each_quoted_output_first():
     assert jobs.fresh("/w d", "a.json", "b") == "rm -f -- '/w d/a.json' '/w d/b'\n"
 
 
-def test_empty_removes_files_and_directories_without_following_links(tmp_path):
+def test_empty_removes_all_but_the_kept_name_without_following_links(tmp_path):
     kept = tmp_path / "kept"
     kept.mkdir()
     (kept / "file").write_text("x")
@@ -275,10 +275,11 @@ def test_empty_removes_files_and_directories_without_following_links(tmp_path):
     (attempt / "sub").mkdir(parents=True)
     (attempt / "out.json").write_text("{}")
     (attempt / "link").symlink_to(kept)
+    (attempt / "marker.json").write_text("{}")
 
-    jobs.empty(attempt)
+    jobs.empty(attempt, keep="marker.json")
 
-    assert list(attempt.iterdir()) == []
+    assert list(attempt.iterdir()) == [attempt / "marker.json"]
     assert (kept / "file").exists()
 
 

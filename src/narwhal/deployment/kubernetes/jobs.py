@@ -425,9 +425,11 @@ def fresh(work: str, *names: str) -> str:
     return "rm -f -- " + " ".join(shlex.quote(f"{work}/{name}") for name in names) + "\n"
 
 
-def empty(directory: Path) -> None:
-    """Delete everything inside a directory."""
+def empty(directory: Path, keep: str) -> None:
+    """Delete everything in a directory except one entry."""
     for path in directory.iterdir():
+        if path.name == keep:
+            continue
         if path.is_dir() and not path.is_symlink():
             shutil.rmtree(path)
         else:
