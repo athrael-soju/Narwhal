@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import asyncio
-from typing import TYPE_CHECKING
+import json
+import math
+from typing import TYPE_CHECKING, Any
 
 from fastapi import Request
 from fastapi.responses import JSONResponse, Response
@@ -35,6 +37,8 @@ OPEN_READS = {
     "control token. It returns only the served model.",
 }
 CONTROL_BODY_LIMIT = 64 * 1024
+# Python can parse deeper values than it can encode.
+MAX_JSON_DEPTH = 500
 
 
 class BodyTooLarge(Exception):
@@ -174,6 +178,38 @@ async def bounded_body(request: Request, limit: int) -> bytes:
             raise BodyTooLarge
         body.extend(chunk)
     return bytes(body)
+
+
+def _finite(text: str) -> float:
+    value = float(text)
+    if not math.isfinite(value):
+        raise ValueError(f"{text} is not a finite number")
+    return value
+
+
+def _too_deep(value: Any) -> bool:
+    level = [value]
+    for _ in range(MAX_JSON_DEPTH):
+        level = [
+            child
+            for parent in level
+            for child in (parent.values() if isinstance(parent, dict) else parent)
+            if isinstance(child, dict | list)
+        ]
+        if not level:
+            return False
+    return True
+
+
+def parsed_json(body: bytes) -> Any:
+    """Value of a JSON body that the router can encode again for an engine."""
+    text = body.decode(json.detect_encoding(body))
+    value = json.loads(text, parse_float=_finite, parse_constant=_finite)
+    if text.count("[") + text.count("{") > MAX_JSON_DEPTH and _too_deep(value):
+        raise ValueError("the body is nested too deeply")
+    if "\\ud" in text or "\\uD" in text:
+        json.dumps(value, ensure_ascii=False).encode()
+    return value
 
 
 async def serve_connected(

@@ -10,8 +10,9 @@ on:
         required: false
 permissions:
   contents: read
+# A newer run replaces a queued run of the same group, so each commit has its own group.
 concurrency:
-  group: narwhal-release
+  group: narwhal-release-${{ inputs.release_sha || github.sha }}
   cancel-in-progress: false
 jobs:
   inspect:
@@ -64,6 +65,27 @@ jobs:
       - run: make check VENV_PYTHON=python
       - run: python tools/maintenance/release.py check --release
       - run: python -m build --no-isolation
+      # File times differ in each build, so a new distribution does not match the published one.
+      - name: Use the distributions that the GitHub release already has
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.inspect.outputs.version }}
+        run: |
+          set -euo pipefail
+          if ! gh release view "v$VERSION" --repo "$GITHUB_REPOSITORY" --json assets \
+            --jq '.assets[].name' > "$RUNNER_TEMP/attached" 2> "$RUNNER_TEMP/release-error"; then
+            if grep -q "release not found" "$RUNNER_TEMP/release-error"; then exit 0; fi
+            cat "$RUNNER_TEMP/release-error" >&2
+            exit 1
+          fi
+          for file in dist/*; do
+            if grep -qxF "${file##*/}" "$RUNNER_TEMP/attached"; then
+              gh release download "v$VERSION" --repo "$GITHUB_REPOSITORY" \
+                --pattern "${file##*/}" --dir dist --clobber
+              gh attestation verify "$file" --repo "$GITHUB_REPOSITORY" --source-ref refs/heads/main \
+                --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml" > /dev/null
+            fi
+          done
       - run: twine check dist/*
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -545,8 +567,10 @@ jobs:
       always() && needs.inspect.result == 'success' &&
       (needs.publish.result == 'success' || needs.publish.result == 'skipped') &&
       (needs.pypi.result == 'success' || needs.pypi.result == 'skipped') &&
-      !inputs.release_sha &&
       (needs.inspect.outputs.release != 'true' || needs.publish.result == 'success')
+    concurrency:
+      group: narwhal-release-pr
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -593,10 +617,12 @@ jobs:
           if ! python3 tools/maintenance/release.py changelog; then exit 0; fi
           version=$(python3 -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')
           blob=$(gh api "repos/$GITHUB_REPOSITORY/contents/CHANGELOG.md?ref=$branch" --jq .sha)
+          # Linux limits one command argument to 128 KiB, so gh reads the content from a file.
+          base64 -w0 CHANGELOG.md > "$RUNNER_TEMP/changelog"
           gh api -X PUT "repos/$GITHUB_REPOSITORY/contents/CHANGELOG.md" \
             -f branch="$branch" -f sha="$blob" \
             -f message="docs: add the $version release notes" \
-            -f content="$(base64 -w0 CHANGELOG.md)" > /dev/null
+            -F content=@"$RUNNER_TEMP/changelog" > /dev/null
 
   # A workflow that GITHUB_TOKEN dispatches is the only way CI runs on a PR that the token opened.
   release-pr-ci:
