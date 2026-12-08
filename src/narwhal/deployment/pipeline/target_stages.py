@@ -147,6 +147,8 @@ def limits_fleet(
     targets = limits_slo(values, fleet, artifact, profiled / "profiles.json", context)
     engine["first_token_calibration_path"] = f"{work}/first-token-calibration.json"
     fleet["profiles"]["path"] = f"{work}/profiles.json"
+    if problems := router_settings.problems(env, len(fleet["engines"])):
+        raise ValueError("; ".join(problems))
     router_settings.merge(fleet, router_settings.read(env))
     fleet.setdefault("recovery", {})["state_path"] = state_path
     return fleet, candidate, targets

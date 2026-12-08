@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import re
 import sys
 from collections.abc import Mapping
 from pathlib import Path
@@ -28,6 +29,7 @@ from ..pipeline.run_record import RunLocked
 from ..pipeline.runner.contract import check_directory
 from ..spec import fleet_env as spec_fleet_env
 from ..spec import inputs as deploy_inputs
+from ..spec import topology
 from ..spec.fleet_resource import identity as fleet_resource
 from . import cli as kubernetes_cli
 from . import cluster as cluster_client
@@ -113,6 +115,10 @@ def _recorded_env(directory: Path, env: Mapping[str, str]) -> tuple[dict[str, st
             "engines' GPUs and transport from the nodes, which the workstation does not read, "
             f"and the run directory holds no passed discover yet; {UNDERIVED}"
         )
+    if topology.gpus_per_engine(env):
+        recorded = {
+            k: v for k, v in recorded.items() if not re.fullmatch(fleet_resource.GPU_IDS_ENTRY, k)
+        }
     priced = {**recorded, **env}
     return priced, price_env(priced, "the run's last discover derived")
 

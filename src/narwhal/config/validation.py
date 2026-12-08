@@ -70,6 +70,7 @@ def _check_limits(config: FleetConfig, problems: list[str]) -> None:
         ("serving.graceful_timeout_s", config.graceful_timeout_s),
         ("engine.decode_read_timeout_s", config.decode_read_timeout_s),
         ("controller.thresholds.flip_resident_guard", config.thresholds.flip_resident_guard),
+        ("recovery.liveness_every", config.liveness_every),
     ]
     for name, value in not_negative:
         if value < 0:

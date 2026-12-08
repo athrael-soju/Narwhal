@@ -97,6 +97,26 @@ def test_problems_accepts_settings_the_router_accepts(spec):
     assert router_settings.problems(router_settings.env(spec)) == []
 
 
+HOSTS = {f"NARWHAL_NODE_{n}_SSH": f"node-{n}" for n in range(1, 5)}
+
+
+@pytest.mark.parametrize(
+    ("hosts", "floors", "problem"),
+    [
+        pytest.param(HOSTS, (2, 2), "", id="large-enough"),
+        pytest.param(HOSTS, (2, 3), "exceeds the fleet size 4", id="too-small"),
+        pytest.param({}, (2, 2), "", id="unknown-size"),
+        pytest.param({}, (2**31 - 1, 1), "in a fleet of 64", id="above-the-maximum"),
+    ],
+)
+def test_problems_compares_the_role_minimums_with_the_number_of_engines(hosts, floors, problem):
+    prefill, decode = floors
+    env = router_settings.env({"controller": {"minPrefill": prefill, "minDecode": decode}})
+
+    assert problem in "; ".join(router_settings.problems(env | hosts))
+    assert bool(router_settings.problems(env | hosts)) is bool(problem)
+
+
 def test_problems_reports_a_malformed_variable():
     assert router_settings.problems({ENV: json.dumps({"other": {}})})[0].startswith(ENV)
 
