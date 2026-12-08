@@ -55,10 +55,14 @@ Every response carries `x-request-id`, the request ID the router assigns, except
 
 ## Errors
 
-An error response has the body `{"error": {"message": ..., "type": ...}}`. A 503 response for an unready router adds `code` and `reason`, and a 400 response adds `param`. Responses marked with `Retry-After` carry `Retry-After: 1`, except a queue refusal of predictive admission, which carries the seconds until the priced queue fits the TTFT budget.
+An error response has the body `{"error": {"message": ..., "type": ...}}`. If a body check fails, the 400 response adds `param`. If the router is not ready, the 503 response adds `code` and `reason`.
+
+If an engine rejects an invalid request, `message` contains up to 500 characters of the engine's error message. The router replaces engine addresses with `<engine>`.
+
+The `Retry-After` header gives the number of seconds to wait before a retry. For a `queue` refusal of [predictive admission](../../concepts/admission.md#predictive-admission), the router estimates this time from the work ahead of the request. In any other response that has this header, the value is 1.
 
 | Outcome | Status | Error type | Retry-After |
-| --- | :---: | --- | --- |
+| --- | --- | --- | --- |
 | A body check failed | 400 | `invalid_request_error` | |
 | `model` is another model | 404 | `invalid_request_error` | |
 | Body larger than `serving.max_request_bytes` | 413 | `request_too_large` | |
@@ -73,5 +77,6 @@ An error response has the body `{"error": {"message": ..., "type": ...}}`. A 503
 | The admission queue wait reached `serving.queue_timeout_s` | 504 | `queue_expired` | |
 | A queue wait expired during placement | 504 | `expired` | |
 | The KV handoff bound passed before decode dispatch | 504 | `handoff_expired` | |
+| An engine rejected an invalid request with HTTP 400, 413 or 422 | 400, 413 or 422 | `invalid_request_error`, or `request_too_large` for 413 | |
 | An engine timed out, or returned HTTP 408 or 504 | 504 | `admission`, `prefill` or `decode` | |
-| Any other engine failure or invalid engine response | 502 | `admission`, `prefill` or `decode` | |
+| Any other engine failure, including HTTP 401 and 403, or an invalid engine response | 502 | `admission`, `prefill` or `decode` | |

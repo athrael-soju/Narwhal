@@ -7,6 +7,7 @@ All notable changes to Narwhal are documented in this file. Releases after 0.52.
 ### Fixed
 
 - If the fabric interface of a local fleet is unavailable, the error message lists the network interfaces on the host.
+- If an engine rejects an invalid request, the client receives the engine's 400, 413 or 422 error.
 - After every engine fails, the router retries a failed recovery until the fleet serves again.
 - The router responds to requests and health checks while decode is below its minimum.
 - SGLang engines that hold KV memory for aborted requests stay in the fleet during a role change.
