@@ -189,7 +189,7 @@ FACTS = (
         WORKSTATION,
         "Narwhal release",
         "The SHA-256 of the installed package's Python files, which build every object",
-        (Rerun("discover", onward=True),),
+        (Rerun("model", onward=True),),
     ),
     Fact(
         "credential",

@@ -32,7 +32,7 @@ from .processes import (
     router_argv,
     router_env,
 )
-from .report import client_totals, highest_clean, loop_busy_share, per
+from .report import client_totals, exit_code, highest_clean, loop_busy_share, per
 from .run import Run, settings_of
 
 SCALE_KIND = "narwhal-router-scale"
@@ -276,7 +276,7 @@ class ScaleRun:
         trial.private_json(out / "report.json", report)
         text = scale_text(report)
         publish_text(out / "report.txt", text)
-        return 1 if stopped_by == "client_failed" else 0
+        return exit_code(stopped_by)
 
     async def start_routers(self, http: httpx.AsyncClient, fleet: Path) -> str:
         """Start every router with an active controller and return their common source."""
