@@ -364,7 +364,7 @@ def test_sglang_serves_with_the_engine_key_as_its_api_and_admin_key(monkeypatch)
 
     launched: list[list[str]] = []
     monkeypatch.setattr(sglang_runtime, "keep_mooncake_registrations", lambda: None)
-    monkeypatch.setattr(sglang_runtime, "warm_up_sampling", lambda: None)
+    monkeypatch.setattr(sglang_runtime, "warm_up_sampling", lambda: launched.append(["warm-up"]))
     monkeypatch.setattr(sglang_runtime, "redact_output", lambda key: None)
     monkeypatch.setattr(
         sglang_runtime.runpy, "run_module", lambda *args, **kwargs: launched.append(sys.argv[1:])
@@ -375,4 +375,5 @@ def test_sglang_serves_with_the_engine_key_as_its_api_and_admin_key(monkeypatch)
 
     sglang_runtime.serve(["--model-path", "/model"])
 
-    assert launched[0][-4:] == ["--api-key", "k" * 64, "--admin-api-key", "k" * 64]
+    assert launched[0] == ["warm-up"]
+    assert launched[1][-4:] == ["--api-key", "k" * 64, "--admin-api-key", "k" * 64]
