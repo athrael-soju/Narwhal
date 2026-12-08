@@ -370,18 +370,28 @@ async def test_a_stopping_router_does_not_claim_back_the_lease_it_released(route
 
 
 @pytest.mark.parametrize("step", ["_takeover_problem", "announce_epoch", "identities"])
+@pytest.mark.parametrize("renewed", [True, False], ids=["renewal-fails", "lease-expires"])
 @pytest.mark.anyio
-async def test_a_standby_that_loses_its_lease_during_a_takeover_exits_without_serving(
-    standby, handoff, lease, wall, token, monkeypatch, step
+async def test_a_standby_that_loses_its_lease_during_a_takeover_repeats_the_takeover(
+    standby, handoff, lease, clock, wall, token, monkeypatch, step, renewed
 ):
+    lease = FileLease(
+        lease.path, lease.holder, 5.0, wall_clock=wall, monotonic_clock=clock, sleep=clock.advance
+    )
+    controlled = []
+
     async def lose(*_args: object, **_kwargs: object) -> str:
-        if standby.lease_lost or lease.epoch == 3:
+        controlled.append(lease.epoch)
+        if len(controlled) > 1:
             return ""
         wall.advance(5.0)
-        renewal = asyncio.create_task(lease_renew_loop(standby, 0.001))
-        while not (renewal.done() or lease.epoch == 3):
-            await asyncio.wait({renewal}, timeout=0.01)
-        renewal.cancel()
+        if renewed:
+            renewal = asyncio.create_task(lease_renew_loop(standby, 0.001))
+            while lease.owned and lease.epoch == 2:
+                await asyncio.wait({renewal}, timeout=0.01)
+            await asyncio.wait({renewal}, timeout=0.05)
+            renewal.cancel()
+        clock.advance(5.0)
         return ""
 
     if step == "identities":
@@ -392,8 +402,32 @@ async def test_a_standby_that_loses_its_lease_during_a_takeover_exits_without_se
 
     await asyncio.wait_for(shadow(standby, lease, Primary(READY, handoff), token), 2.0)
 
-    assert (standby.standby, standby.lease_lost, lease.owned) == (True, True, False)
-    assert standby.exit_status == LEASE_LOST_EXIT
+    assert (controlled[0], controlled[-1], standby.lease_epoch) == (2, 3, 3)
+    assert (standby.standby, standby.failover_blocked, standby.lease_lost) == (False, "", False)
+    assert standby.served == 12
+
+
+@pytest.mark.anyio
+async def test_a_standby_does_not_repeat_a_takeover_after_another_router_held_the_lease(
+    standby, handoff, lease, lease_path, clock, wall, token, monkeypatch
+):
+    lease = FileLease(lease_path, lease.holder, 5.0, wall_clock=wall, monotonic_clock=clock)
+
+    async def lose(*_args: object) -> str:
+        for _ in range(2):
+            wall.advance(5.0)
+            FileLease(lease_path, "router-c:1", 5.0, wall_clock=wall).claim()
+        wall.advance(5.0)
+        clock.advance(5.0)
+        return ""
+
+    monkeypatch.setattr(standby_module, "_takeover_problem", lose)
+    standby.lease = lease
+
+    await asyncio.wait_for(shadow(standby, lease, Primary(READY, handoff), token), 2.0)
+
+    assert standby.standby
+    assert standby.failover_blocked == "handoff epoch 1 cannot precede claimed epoch 5"
 
 
 @pytest.mark.anyio

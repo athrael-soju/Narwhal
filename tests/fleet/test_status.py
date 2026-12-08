@@ -26,8 +26,8 @@ async def test_a_fleet_that_matches_its_file_with_a_standby_is_ok(fleet, client,
 
 
 @pytest.mark.anyio
-async def test_status_reports_the_holder_when_the_other_router_never_answers(slow_fleet):
-    found = await status(slow_fleet.client(STANDBY, HOLDER), None, timeout_s=30.0)
+async def test_status_reports_the_holder_when_the_other_router_never_answers(slow_client):
+    found = await status(slow_client, None, timeout_s=1.0)
 
     assert (found["router"], found["outcome"]) == (HOLDER, "degraded")
     assert found["error"] == f"no router stands by to take over: {STANDBY} is no answer"

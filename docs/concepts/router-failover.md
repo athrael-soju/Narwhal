@@ -47,7 +47,7 @@ Pausing a router's virtual machine can suspend its guest clock and prevent it fr
 
 A renewal fails when the store reports another holder or epoch. With a lease file or a witness, it also fails when the store has no lease or counts the lease as expired. With a Kubernetes Lease, it also fails when the Lease was deleted. With a witness or a Kubernetes Lease, a store that cannot be reached fails the renewal once the local deadline passes. With a lease file, any error on the file fails the renewal at once. On a failed renewal, the router fences itself: it stops controlling the fleet, `/health` returns HTTP 503 with `status: fenced`, and `/ready` reports `reason: lease renewal failed`.
 
-The fenced router then waits for the store to respond. When the store still reports it as the holder at the same epoch, the router claims the lease again and resumes as the primary. When the store has no lease or reports another holder or epoch, the fenced router exits with status 3, and its supervisor starts it again as the standby. A standby whose renewal fails during its takeover also exits with status 3.
+The fenced router then waits for the store to respond. When the store still reports it as the holder at the same epoch, the router claims the lease again and resumes as the primary. When the store has no lease or reports another holder or epoch, the fenced router exits with status 3, and its supervisor starts it again as the standby.
 
 ## Engine-side fence
 
@@ -114,7 +114,7 @@ After `--standby-takeover-after` consecutive failed probes, the standby attempts
 6. It checks the process identity of every engine when the fleet has an engine contract. See [Engine attestation](attestation.md).
 7. It confirms that its lease is still valid, then serves as the primary.
 
-The router logs `TAKEOVER:` or `COLD START:` with the claimed epoch and the seconds since the last probe that passed. When step 1 fails, the standby tries again on the next probe. When a later step fails, the standby releases the lease, stays not ready and stops probing.
+The router logs `TAKEOVER:` or `COLD START:` with the claimed epoch and the seconds since the last probe that passed. When step 1 fails, the standby tries again on the next probe. When its lease expires during a later step, the standby probes again and repeats the takeover with the same handoff, unless another router claimed the lease. When a later step fails for another reason, it releases the lease, stays not ready and stops probing.
 
 ### Requests after a takeover
 

@@ -8,7 +8,7 @@ All notable changes to Narwhal are documented in this file. Releases after 0.52.
 
 - If the fabric interface of a local fleet is unavailable, the error message lists the network interfaces on the host.
 - If an engine rejects an invalid request, the client receives the engine's 400, 413 or 422 error.
-- A standby that loses the lease during a takeover restarts as the standby.
+- A standby that loses the lease during a takeover starts the takeover again, and a refused takeover never ends with the standby as the primary.
 - `narwhal fleet` commands reach the lease holder when the other router does not respond.
 - The role timeline of a capacity trial lists only the role changes of its own rate.
 

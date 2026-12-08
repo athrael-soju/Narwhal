@@ -71,27 +71,47 @@ class RouterClient:
 
     async def read(self, path: str, deadline: float) -> httpx.Response:
         """Response of the first router that does not answer 503, retried until the deadline."""
-        while True:
-            refused: httpx.Response | None = None
-            failure: httpx.HTTPError | None = None
-            for tried, index in enumerate(self._order()):
-                share = (deadline - time.monotonic()) / (len(self.urls) - tried)
-                timeout = max(share, 0.05)
-                try:
-                    response = await self._client.get(self.urls[index] + path, timeout=timeout)
-                except httpx.HTTPError as exc:
-                    failure = exc
-                    continue
-                if response.status_code != 503:
-                    self._current = index
-                    return response
-                refused = response
-            if refused is None:
-                raise failure or httpx.TransportError("no router answered")
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                return refused
-            await asyncio.sleep(min(self._retry_s, remaining))
+        order = self._order()
+        last: dict[int, httpx.Response | httpx.HTTPError] = {}
+        requests = {asyncio.create_task(self._ask(index, path, deadline)): index for index in order}
+        try:
+            while requests:
+                done, _ = await asyncio.wait(requests, return_when=asyncio.FIRST_COMPLETED)
+                last |= {requests.pop(task): task.result() for task in done}
+                for index in order:
+                    found = last.get(index)
+                    if isinstance(found, httpx.Response) and found.status_code != 503:
+                        self._current = index
+                        return found
+                if len(last) == len(order) and not any(
+                    isinstance(found, httpx.Response) for found in last.values()
+                ):
+                    break
+                remaining = deadline - time.monotonic()
+                if remaining > 0:
+                    wait_s = min(self._retry_s, remaining)
+                    for index in set(order) - set(requests.values()):
+                        again = asyncio.create_task(self._ask(index, path, deadline, wait_s))
+                        requests[again] = index
+        finally:
+            for task in requests:
+                task.cancel()
+            await asyncio.gather(*requests, return_exceptions=True)
+        refused = [found for found in last.values() if isinstance(found, httpx.Response)]
+        if refused:
+            return refused[-1]
+        raise next(found for found in last.values() if isinstance(found, httpx.HTTPError))
+
+    async def _ask(
+        self, index: int, path: str, deadline: float, wait_s: float = 0.0
+    ) -> httpx.Response | httpx.HTTPError:
+        """Response of one router after a wait, or the error of the request."""
+        await asyncio.sleep(wait_s)
+        timeout = max(deadline - time.monotonic(), 0.05)
+        try:
+            return await self._client.get(self.urls[index] + path, timeout=timeout)
+        except httpx.HTTPError as exc:
+            return exc
 
     async def get(self, path: str, timeout_s: float) -> httpx.Response:
         """Response of the current router to a GET."""

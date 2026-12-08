@@ -2,18 +2,18 @@
 
 from __future__ import annotations
 
+import asyncio
 import functools
 import json
 from collections.abc import Callable
 from pathlib import Path
-from types import SimpleNamespace
 from typing import Any
 
 import httpx
 import pytest
 
 from narwhal import command
-from narwhal.fleet import actions, cli, routers
+from narwhal.fleet import cli
 from narwhal.fleet.routers import RouterClient
 
 HOLDER = "http://r0:8000"
@@ -125,34 +125,32 @@ def fleet() -> Fleet:
 
 
 class SlowFleet(Fleet):
-    """Fake router pair whose standby never answers and whose holder answers after a second."""
+    """Fake router pair whose standby never answers and whose holder answers after 0.1 s."""
 
-    def __init__(self) -> None:
-        super().__init__()
-        self.now = 0.0
-
-    def clock(self) -> float:
-        """Time in seconds that the requests took."""
-        return self.now
-
-    def handle(self, request: httpx.Request) -> httpx.Response:
-        """Answer as the holder after one second, or pass the read timeout of the request."""
-        timeout = request.extensions["timeout"]["read"]
+    async def respond(self, request: httpx.Request) -> httpx.Response:
+        """Answer as the holder after 0.1 s, or pass the read timeout of the request."""
+        limit_s = request.extensions["timeout"]["read"]
         hangs = request.url.host == httpx.URL(STANDBY).host
-        self.now += timeout if hangs else min(timeout, 1.0)
-        if hangs or timeout < 1.0:
+        never = asyncio.ensure_future(asyncio.Event().wait())
+        try:
+            await asyncio.wait({never}, timeout=limit_s if hangs else min(limit_s, 0.1))
+        finally:
+            never.cancel()
+        if hangs or limit_s < 0.1:
             raise httpx.ReadTimeout("no answer", request=request)
-        return super().handle(request)
+        return self.handle(request)
 
 
 @pytest.fixture
-def slow_fleet(monkeypatch: pytest.MonkeyPatch) -> SlowFleet:
-    """Fake router pair with a standby that never answers, on a fake clock."""
-    fleet = SlowFleet()
-    clock = SimpleNamespace(monotonic=fleet.clock)
-    monkeypatch.setattr(actions, "time", clock)
-    monkeypatch.setattr(routers, "time", clock)
-    return fleet
+def slow_client() -> RouterClient:
+    """Router client over a pair whose first router never answers."""
+    return RouterClient(
+        [STANDBY, HOLDER],
+        timeout_s=1.0,
+        transport=httpx.MockTransport(SlowFleet().respond),
+        headers={"Authorization": f"Bearer {TOKEN}"},
+        retry_s=0,
+    )
 
 
 @pytest.fixture

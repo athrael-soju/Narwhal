@@ -8,7 +8,7 @@ import logging
 import time
 from collections import Counter
 from collections.abc import Callable
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any
 
 import httpx
 from fastapi.responses import JSONResponse, StreamingResponse
@@ -101,7 +101,7 @@ class NarwhalRouter:
         self.standby = False
         self.stopping = False
         self.primary_seen = False
-        self.takeover: Literal["", "running", "refused"] = ""
+        self.taking_over = False
         self.takeover_gap_s: float | None = None
         self.lease: RouterLease | None = None
         self.lease_epoch = 0

@@ -9,7 +9,7 @@ import pytest
 
 from narwhal.fleet.routers import NoController, RouterClient, refusal
 
-from .conftest import HOLDER, REFUSAL, STANDBY
+from .conftest import HOLDER, REFUSAL, STANDBY, TOKEN
 
 
 def test_a_client_needs_a_router():
@@ -48,12 +48,36 @@ async def test_read_finds_the_router_that_holds_the_lease_and_get_stays_with_it(
 
 
 @pytest.mark.anyio
-async def test_read_leaves_time_for_the_holder_when_the_other_router_never_answers(slow_fleet):
-    client = slow_fleet.client(STANDBY, HOLDER)
+async def test_read_finds_the_holder_while_the_other_router_never_answers(slow_client):
+    began = time.monotonic()
 
-    response = await client.read("/narwhal/state", slow_fleet.clock() + 10)
+    response = await slow_client.read("/narwhal/state", began + 1)
 
-    assert (response.status_code, client.url) == (200, HOLDER)
+    assert (response.status_code, slow_client.url) == (200, HOLDER)
+    assert time.monotonic() - began < 1
+
+
+@pytest.mark.anyio
+async def test_read_finds_a_router_that_takes_control_before_the_deadline(fleet):
+    fleet.holder, fleet.down = None, {HOLDER}
+    refusals = []
+
+    def handle(request):
+        if len(refusals) == 3:
+            fleet.holder = STANDBY
+        refusals.append(request)
+        return fleet.handle(request)
+
+    client = RouterClient(
+        fleet.urls,
+        timeout_s=1.0,
+        transport=httpx.MockTransport(handle),
+        headers={"Authorization": f"Bearer {TOKEN}"},
+        retry_s=0,
+    )
+
+    assert (await client.read("/narwhal/state", time.monotonic() + 1)).status_code == 200
+    assert client.url == STANDBY
 
 
 @pytest.mark.anyio

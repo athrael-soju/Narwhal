@@ -154,17 +154,15 @@ async def _renew_until_lost(router: NarwhalRouter, lease: RouterLease, interval_
             # The standby requires its claimed epoch to be one above the epoch in its last
             # handoff. A claim here would advance the lease again and invalidate that check.
             return
-        if router.takeover == "refused":
-            # The refused takeover released the lease while this renewal was in flight.
+        if router.standby or router.taking_over:
+            # The takeover checks the lease itself, and a router that does not control the fleet
+            # takes control only through a takeover.
             continue
         epoch = lease.epoch
-        controlled = not router.standby and router.takeover != "running"
         router.standby = True
         router.lease_lost = True
         router.failover_blocked = "lease renewal failed"
         log.error("router fenced: lease renewal failed for epoch %d", epoch)
-        if not controlled:
-            return
         kept = None
         while kept is None:
             record = await _lease_store_answers(lease, interval_s)
@@ -318,6 +316,7 @@ async def _shadow(
     earlier_holder = ""
     misses = 0
     transient = ""
+    lapsed: int | None = None
     last_good = time.monotonic()
     async with httpx.AsyncClient(
         timeout=probe_interval_s * 0.8, transport=transport, headers=control_token.headers(token)
@@ -385,6 +384,7 @@ async def _shadow(
                         earlier_holder,
                     )
                 doc, misses, refused, incompatible, failed_status = fresh, 0, "", "", 0
+                lapsed = None
                 accepted_at = float(fresh["at"])
                 router.primary_seen = True
                 last_good = time.monotonic()
@@ -412,10 +412,18 @@ async def _shadow(
                     router.failover_blocked = transient = f"lease unavailable: {exc}"
                 else:
                     if claimed:
-                        await _take_control(
-                            router, lease, None if cold else doc, misses=misses, last_good=last_good
-                        )
-                        return
+                        if await _take_control(
+                            router,
+                            lease,
+                            None if cold else doc,
+                            misses=misses,
+                            last_good=last_good,
+                            lapsed=lapsed,
+                        ):
+                            return
+                        lapsed = lease.epoch
+                        transient = router.failover_blocked
+                        log.warning("takeover at epoch %d stopped: %s", lapsed, transient)
             await asyncio.sleep(probe_interval_s)
 
 
@@ -442,21 +450,28 @@ async def _take_control(
     *,
     misses: int,
     last_good: float,
-) -> None:
-    """Apply the handoff, check the engine identities and start serving as the primary."""
-    router.takeover = "running"
+    lapsed: int | None = None,
+) -> bool:
+    """Apply the handoff, check the engine identities and start serving as the primary.
+
+    Return False when the lease lapsed meanwhile, so that the standby can try again. `lapsed` is
+    the epoch of such an earlier try with the same handoff.
+    """
+    router.taking_over = True
     try:
         report = handoff_state.HandoffReport(applied=False, why="cold start")
         if doc is None and not getattr(lease, "cold_start", False):
             router.failover_blocked = "no handoff after lease claim"
-            return
+            return True
         if doc is not None:
             previous_epoch = int(doc.get("epoch", 0))
-            if previous_epoch != lease.epoch - 1:
+            if lease.epoch - 1 != previous_epoch and (
+                lapsed is None or lease.epoch not in (lapsed, lapsed + 1)
+            ):
                 router.failover_blocked = (
                     f"handoff epoch {previous_epoch} cannot precede claimed epoch {lease.epoch}"
                 )
-                return
+                return True
         if delay := lease.serving_delay():
             log.warning(
                 "claimed epoch %d; waiting %.1fs for any unseen holder's lease to lapse",
@@ -468,20 +483,18 @@ async def _take_control(
             report = handoff_state.apply(router, doc)
             if not report.applied:
                 router.failover_blocked = report.why
-                return
+                return True
         if problem := await _takeover_problem(router, report):
             router.failover_blocked = problem
-            return
-        if router.lease_lost or not lease.valid():
+            return True
+        if not lease.valid():
             router.failover_blocked = "lease expired while applying handoff"
-            return
+            return False
         router.lease_epoch = lease.epoch
         router.lease_holder = lease.holder
         if problem := await announce_epoch(router):
             router.failover_blocked = problem
-            return
-        if router.lease_lost:
-            return
+            return True
         from .lifecycle.identity import allow_profile_recovery, check_process_identities
 
         router.lifecycle.identities_ready = False
@@ -500,10 +513,12 @@ async def _take_control(
             router.standby = True
             router.failover_blocked = "identity validation interrupted"
             raise
-        if router.lease_lost or not lease.valid():
+        if router.lease_lost:
+            return True
+        if not lease.valid():
             router.standby = True
             router.failover_blocked = "lease expired during identity validation"
-            return
+            return False
         router.failover_blocked = ""
         router.takeover_gap_s = time.monotonic() - last_good
         if doc is None:
@@ -524,7 +539,8 @@ async def _take_control(
                 report.roles_applied,
                 router.takeover_gap_s,
             )
+        return True
     finally:
-        router.takeover = "refused" if router.standby else ""
+        router.taking_over = False
         if router.standby:
             await asyncio.to_thread(lease.release)

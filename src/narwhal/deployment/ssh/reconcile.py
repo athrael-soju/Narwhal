@@ -161,7 +161,7 @@ def reconcile(
             router = sample.get("router")
             pools = state.get("pools")
             if pools != previous_pools.get(router):
-                timeline.append({"observed_at": sample["at"], "pools": pools})
+                timeline.append({"observed_at": sample["at"], "router": router, "pools": pools})
                 previous_pools[router] = pools
             flips = {
                 (flip.get("at"), flip.get("iid"), flip.get("to")): flip
@@ -171,7 +171,7 @@ def reconcile(
             for key, flip in flips.items():
                 if key not in observed_flips and key not in baseline:
                     observed_flips.add(key)
-                    timeline.append({"observed_at": sample["at"], "flip": flip})
+                    timeline.append({"observed_at": sample["at"], "router": router, "flip": flip})
     flip_count = sum(values.get("narwhal_flips_total", 0) for values in deltas.values())
     if flip_count > len(observed_flips):
         diagnostics.append(
