@@ -71,7 +71,7 @@ Each attestation sidecar exposes the engine contract and process start time of i
 
 ### Write the attestation document
 
-Copy `config/engine-attestation.example.json` from the repository for each engine. Replace every value of `contract` with the value of the running engine, and every value of `sources` with where that value comes from. For the fields, see [Attestation and fabric evidence](../reference/files/evidence.md).
+Download [`config/engine-attestation.example.json`](https://github.com/athrael-soju/Narwhal/blob/main/config/engine-attestation.example.json) and make a copy for each engine. Under `contract`, enter the running engine's values. Under `sources`, enter where each value came from. For the fields, see [Attestation and fabric evidence](../reference/files/evidence.md).
 
 ### Start a sidecar beside each engine
 
