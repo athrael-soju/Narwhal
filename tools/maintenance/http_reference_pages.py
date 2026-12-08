@@ -124,7 +124,10 @@ COMPLETIONS = Page(
                     "most 500 levels deep.",
                     "`model` is a string, `stream` is a boolean, and `n`, `best_of`, "
                     "`max_tokens` and `max_completion_tokens` are 64-bit integers.",
-                    "`prompt` is a string or an array. `messages` is an array of objects.",
+                    "`prompt` contains one prompt: a string, an array of token IDs or an array "
+                    "with one of these.",
+                    "`prompt_embeds` contains one prompt, and `prompt` is then absent or empty.",
+                    "`messages` is an array of objects.",
                     "`n` and `best_of` are at most 1: the prefill leg runs with "
                     "`max_tokens=1`, and the two legs would sample differently.",
                     "The output limit, `max_completion_tokens` or else `max_tokens`, is not "

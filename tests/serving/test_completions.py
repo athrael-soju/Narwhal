@@ -475,6 +475,68 @@ async def test_decode_output_without_token_ids_fails_the_attempt(
     assert response.status_code == 502
 
 
+@pytest.mark.parametrize("tokenize", [False, True], ids=["estimate", "tokenize"])
+@pytest.mark.parametrize("stream", [False, True], ids=["buffered", "streamed"])
+@pytest.mark.parametrize(
+    "prompt",
+    [["a", "b"], [[1, 2], [3]], ["a", [1]], [["a", "b"]], [[[1], [2]]], [], [[]]],
+    ids=[
+        "strings",
+        "token-arrays",
+        "mixed",
+        "nested-strings",
+        "nested-token-arrays",
+        "empty",
+        "nested-empty",
+    ],
+)
+async def test_an_array_without_exactly_one_prompt_answers_400_without_an_engine_request(
+    build, connect, make_config, engines, prompt, stream, tokenize
+):
+    client = await connect(build(make_config(tokenize=tokenize)))
+    body = {"prompt": prompt, "stream": stream, "max_tokens": 4}
+
+    response = await client.post("/v1/completions", json=body)
+
+    assert (response.status_code, response.json()["error"]["param"]) == (400, "prompt")
+    assert engines.requests == []
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [{"prompt": "a", "prompt_embeds": "b"}, {"prompt_embeds": ["a", "b"]}],
+    ids=["with-prompt", "several"],
+)
+async def test_several_prompts_in_prompt_embeds_answer_400(client, engines, fields):
+    response = await client.post("/v1/completions", json=fields)
+
+    assert (response.status_code, response.json()["error"]["param"]) == (400, "prompt_embeds")
+    assert engines.requests == []
+
+
+async def test_prompt_embeds_with_an_empty_prompt_reach_the_engine(client, engines):
+    response = await client.post("/v1/completions", json={"prompt": "", "prompt_embeds": ["a"]})
+
+    assert response.status_code == 200
+    assert engines.legs("d0")[0]["prompt_embeds"] == ["a"]
+
+
+@pytest.mark.parametrize(
+    ("prompt", "sent"),
+    [("hi", "hi"), (["hi"], "hi"), ([1, 2], [1, 2]), ([[1, 2]], [1, 2]), ([7], [7])],
+    ids=["string", "one-string", "token-ids", "one-token-array", "one-token-id"],
+)
+async def test_one_prompt_reaches_the_engines(build, connect, make_config, engines, prompt, sent):
+    client = await connect(build(make_config(tokenize=True)))
+    for host in ("p0", "d0"):
+        engines.queue(f"{host}/tokenize", (200, {"count": 1}))
+
+    response = await client.post("/v1/completions", json={"prompt": prompt})
+
+    assert response.status_code == 200
+    assert all(body["prompt"] == sent for _, _, body in engines.requests)
+
+
 async def test_token_counts_come_from_the_engine_when_tokenize_is_on(
     build, connect, make_config, engines, journal
 ):
