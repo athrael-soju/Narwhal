@@ -22,7 +22,7 @@ For how the router excludes and readmits engines, see [Engine health](../../conc
 | Metric | Type | Labels | Description |
 | --- | --- | --- | --- |
 | `narwhal_instance_role` | gauge | `iid`, `role` | Role of each engine (1 = in this role). While the prefill pool is empty, each decode engine also has a prefill series. |
-| `narwhal_prefill_below_floor` | gauge | | 1 while the live prefill pool is below min_prefill. |
+| `narwhal_prefill_below_floor` | gauge | | 1 while the live prefill pool is below `min_prefill`. |
 | `narwhal_prefill_below_floor_events_total` | counter | | Prefill floor breaches. |
 | `narwhal_prefill_below_floor_seconds_total` | counter | | Seconds spent below the prefill floor. |
 | `narwhal_pool_instances` | gauge | `role` | Instances in each pool. |
