@@ -34,6 +34,7 @@ The router checks these rules before it places a request, and returns HTTP 400 w
 - The output limit, `max_completion_tokens` or else `max_tokens`, is not below the smallest output limit of the backend.
 - Without `stream`, `audio` is absent, `modalities` is absent or `["text"]`, and `tools` is an array of objects of type `function`.
 - The body sets no field that the backend reserves.
+- The backend supports the request. See [Request limits](../backends.md#request-limits).
 
 A `model` that differs from the served model gets HTTP 404 with code `model_not_found`.
 

@@ -36,13 +36,14 @@ def values(args, expected):
 @pytest.mark.parametrize("name", ["vllm", "sglang", "trtllm"])
 def test_dev_runtime_builds_a_record_the_launcher_accepts(runtime, tmp_path, name):
     extra = {"max_model_len": 4096, "max_num_seqs": 8, "environment": {}, "memory_reserve_mib": 1}
-    template = {**runtime(name), **extra}
+    template = {**runtime(name), **extra, "guided_decoding": False}
 
     record = launcher(name).dev_runtime(template, tmp_path, 0.4)
 
     launcher(name).validate_runtime(record)
     assert launcher(name).memory_fraction(record["extra_args"]) == "0.4"
     assert (record["context_length"], record["max_sequences"]) == (4096, 8)
+    assert record.get("guided_decoding") is (False if name == "trtllm" else None)
 
 
 def test_vllm_serve_configures_nixl_with_the_runtime_lease(runtime):
@@ -219,6 +220,15 @@ def test_trtllm_config_file_sets_the_transceiver_and_cache(runtime, fields, tran
     assert config["kv_cache_config"] == cache
     assert config["cuda_graph_config"] == {"max_batch_size": 16, "enable_padding": True}
     assert config["disable_overlap_scheduler"] is True
+    assert config["guided_decoding_backend"] == "xgrammar"
+
+
+def test_trtllm_guided_decoding_can_be_disabled(runtime):
+    record = {"runtime": runtime("trtllm", guided_decoding=False)}
+
+    files, _ = launcher("trtllm").config_files(record, "/hook")
+
+    assert "guided_decoding_backend" not in json.loads(files["engine.json"])
 
 
 def test_trtllm_attested_configuration_gives_the_router_its_lease(runtime):

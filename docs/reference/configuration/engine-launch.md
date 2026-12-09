@@ -72,6 +72,7 @@ The launch entry of each engine in the generated document then has the value as 
 | `KV_EVENTS` | Unset | vLLM, SGLang | `true` or `false`. Value of `runtime.kv_events`. TensorRT-LLM accepts only `false`. |
 | `TOKENIZER` | Unset. `/model` for a GGUF model on vLLM | All | Value of `runtime.tokenizer`. |
 | `LANGUAGE_MODEL_ONLY` | Unset | vLLM | `true` or `false`. For a multimodal GGUF model, discovery adds `--language-model-only` unless the value is `false`. Fleet-wide only. |
+| `GUIDED_DECODING` | Unset | TensorRT-LLM | `true` or `false`. Value of `runtime.guided_decoding`. |
 | `ENGINE_ARGS` | `["--gpu-memory-utilization", "0.9", "--enforce-eager"]` for vLLM, `[]` for the others | All | JSON array that becomes `runtime.extra_args`. |
 | `ENGINE_ENV` | `{}` | All | JSON object of variables that override the environment carried over from the engine image. |
 | `DECODE_CUDA_GRAPH_MEMORY_GB` | None. Required. `narwhal deploy init` writes `2` for SGLang | SGLang | Value of `runtime.decode_cuda_graph_memory_gb`. |
@@ -190,8 +191,8 @@ The launcher owns these variables for every backend and refuses them in `environ
 
 | `extra_args` | Options |
 | --- | --- |
-| With a value | `--gpu-memory-utilization`, `--max-num-batched-tokens`, `--reasoning-parser`, `--attention-backend`, `--hf-config-path`, `--load-format` |
-| Flags | `--trust-remote-code`, `--language-model-only`, `--enforce-eager`, `--async-scheduling`, `--no-disable-hybrid-kv-cache-manager`, `--disable-hybrid-kv-cache-manager`, `--no-enable-extensible-kv-cache` |
+| With a value | `--gpu-memory-utilization`, `--max-num-batched-tokens`, `--reasoning-parser`, `--tool-call-parser`, `--attention-backend`, `--hf-config-path`, `--load-format` |
+| Flags | `--trust-remote-code`, `--enable-auto-tool-choice`, `--language-model-only`, `--enforce-eager`, `--async-scheduling`, `--no-disable-hybrid-kv-cache-manager`, `--disable-hybrid-kv-cache-manager`, `--no-enable-extensible-kv-cache` |
 
 From 0.34.0, vLLM grows its KV cache after warm-up when the engine process can open an NVIDIA IMEX channel, and keeps a fixed cache under NIXL otherwise. `--no-enable-extensible-kv-cache` keeps it fixed on every host.
 
@@ -215,10 +216,12 @@ A model file must be a `.gguf` file, and `expected_packages` must then include `
 
 | `extra_args` | Options |
 | --- | --- |
-| With a value | `--mem-fraction-static`, `--chunked-prefill-size`, `--max-total-tokens`, `--max-prefill-tokens`, `--reasoning-parser`, `--load-format`, `--disaggregation-ib-device`, `--mamba-ssm-dtype`, `--max-mamba-cache-size`, `--mamba-radix-cache-strategy`, `--decode-attention-backend` |
+| With a value | `--mem-fraction-static`, `--chunked-prefill-size`, `--max-total-tokens`, `--max-prefill-tokens`, `--reasoning-parser`, `--tool-call-parser`, `--load-format`, `--disaggregation-ib-device`, `--mamba-ssm-dtype`, `--max-mamba-cache-size`, `--mamba-radix-cache-strategy`, `--decode-attention-backend` |
 | Flags | `--trust-remote-code`, `--disable-decode-cuda-graph`, `--disable-prefill-cuda-graph`, `--enable-mixed-chunk`, `--disable-overlap-schedule` |
 
 Each option appears at most once. Environment prefixes: `SGLANG_`, `MOONCAKE_`, `MC_`, `UCX_`, `NIXL_`, `NCCL_`, `PYTORCH_` and `SAFETENSORS_`. The launcher also owns `SGLANG_HOST_IP`, `SGLANG_DISAGGREGATION_BOOTSTRAP_TIMEOUT`, `NARWHAL_SGLANG_BOOTSTRAP_HOST`, `NARWHAL_SGLANG_BOOTSTRAP_PORT` and `NARWHAL_SGLANG_API_KEY`.
+
+Some SGLang tool parsers, such as `qwen3_coder`, `pythonic`, and `deepseekv3`, send nothing until an argument or the whole call is complete. For chat requests with `tools`, the router keeps waiting after `engine.decode_read_timeout_s`, up to `serving.request_timeout_s`. If the [liveness sweep](../../concepts/engine-health.md#liveness-sweep) ejects the engine, the router stops waiting at the next `engine.decode_read_timeout_s` interval. It waits for the full request timeout if the engine stops responding while draining, or if `recovery.liveness_every` or `engine.decode_read_timeout_s` is 0.
 
 An SGLang engine takes a model directory. A model file is refused.
 
@@ -238,6 +241,7 @@ SGLang requires an admin key for requests that change an engine's role. Narwhal 
 | `kv_events` | Off | `false` | None. The server publishes no event stream |
 | `kv_lease_s` | `60` | Integer, at least 6 | `kv_transfer_timeout_ms` of the engine configuration file |
 | `memory_reserve_mib` | `8192` | Integer, at least 1 | Memory reserve in MiB of an engine with `shared_device` or `bound_kv_cache` |
+| `guided_decoding` | `true` | `true` or `false` | `guided_decoding_backend` of the engine configuration file, set to `xgrammar` when `true` |
 | `bound_kv_cache` | `false` | `true` or `false` | `true` needs `--free_gpu_memory_fraction` once in `extra_args`, above 0 and at most 1 |
 
 | `extra_args` | Options |
@@ -246,6 +250,8 @@ SGLang requires an admin key for requests that change an engine's role. Narwhal 
 | Flags | `--trust_remote_code` |
 
 The launcher passes `--max_num_tokens 8192` unless `extra_args` contains the option. Environment prefixes: `TRTLLM_`, `TLLM_`, `UCX_`, `NIXL_`, `NCCL_`, `PYTORCH_` and `SAFETENSORS_`. The launcher also owns `TRTLLM_UCX_INTERFACE`, `NARWHAL_TRTLLM_TRANSFER_HOST`, `NARWHAL_TRTLLM_TRANSFER_PORT` and `NARWHAL_TRTLLM_API_KEY`.
+
+Structured output requires `guided_decoding`. If `xgrammar` doesn't support the model's tokenizer, or the model directory doesn't include one, the engine fails to start. Set `guided_decoding` to `false` for those models. The engine then ignores `response_format`.
 
 A TensorRT-LLM engine takes a model directory. A model file is refused.
 

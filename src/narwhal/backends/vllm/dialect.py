@@ -31,6 +31,12 @@ class VllmDialect(EngineDialect):
         """Headers and body fields that carry a request ID to the engine."""
         return {"x-request-id": rid}, {}
 
+    def refused_request(self, endpoint: str, body: dict[str, Any]) -> tuple[str, str] | None:
+        """Error message and parameter for a request that hides token IDs, or None."""
+        if endpoint == "/v1/chat/completions" and body.get("include_reasoning", True) is not True:
+            return "include_reasoning must be true", "include_reasoning"
+        return None
+
     def token_id_fields(self) -> dict[str, Any]:
         """Body fields that make the engine return token IDs with each token."""
         return {"return_token_ids": True, "stream_interval": 1}

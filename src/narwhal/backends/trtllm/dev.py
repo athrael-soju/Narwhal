@@ -20,11 +20,11 @@ def runtime(template: dict, model_dir: Path, memory_fraction: float) -> dict:
         "environment": template["environment"],
         "context_length": template["max_model_len"],
         **({"max_sequences": template["max_num_seqs"]} if "max_num_seqs" in template else {}),
-        **(
-            {"memory_reserve_mib": template["memory_reserve_mib"]}
-            if "memory_reserve_mib" in template
-            else {}
-        ),
+        **{
+            name: template[name]
+            for name in ("memory_reserve_mib", "guided_decoding")
+            if name in template
+        },
         "tokenizer": str(model_dir),
         "bound_kv_cache": True,
         "extra_args": [

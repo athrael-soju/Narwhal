@@ -300,6 +300,8 @@ def backend_tables(found: Sequence[EngineBackend]) -> list[str]:
         "## Role models",
         _table(["Role model", "Description"], models, set()),
         text.ROLE_MODELS,
+        "## Request limits",
+        text.REQUEST_LIMITS,
         "## Engines and images",
         _table(
             [

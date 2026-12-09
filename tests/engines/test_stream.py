@@ -105,9 +105,19 @@ def test_token_ids_collects_the_ids_of_every_choice_with_output(choices, ids):
         ({"usage": {}}, VllmDialect(), False),
         ({"choices": [{"delta": {"content": "a"}}]}, TrtllmDialect(), True),
         ({"choices": [{"delta": {}, "finish_reason": "stop"}]}, TrtllmDialect(), True),
-        ({"choices": [{"delta": {}}]}, TrtllmDialect(), False),
+        ({"choices": [{"delta": {"role": "assistant"}}]}, TrtllmDialect(), False),
+        ({"choices": [{"delta": {"content": None}}]}, TrtllmDialect(), True),
     ],
-    ids=["ids", "empty-ids", "unreadable-ids", "usage", "text", "finish", "role-frame"],
+    ids=[
+        "ids",
+        "empty-ids",
+        "unreadable-ids",
+        "usage",
+        "text",
+        "finish",
+        "role-frame",
+        "held-back",
+    ],
 )
 def test_sse_token_bearing_detects_a_frame_with_output(data, dialect, bearing):
     assert sse_token_bearing(SseEvent("", data), dialect) is bearing
@@ -122,6 +132,12 @@ def test_an_sglang_chat_frame_that_ends_the_answer_counts_as_output(reason, bear
     event = SseEvent("", {"choices": [{"delta": {}, "finish_reason": reason}]})
 
     assert sse_token_bearing(event, SglangDialect(), "/v1/chat/completions") is bearing
+
+
+def test_empty_sglang_chunk_with_logprobs_counts_as_output():
+    event = SseEvent("", {"choices": [{"delta": {"content": None}, "logprobs": {"content": [{}]}}]})
+
+    assert sse_token_bearing(event, SglangDialect(), "/v1/chat/completions")
 
 
 def test_sse_token_count_counts_the_choices_with_text():

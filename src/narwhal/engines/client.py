@@ -37,6 +37,7 @@ from .stream import (
     sse_error,
     sse_events,
     sse_finish_reason,
+    sse_role_chunk,
     sse_token_bearing,
 )
 from .trust import EngineTrust, ProcessRead, Trace, check_process, endpoint, on_connect
@@ -691,6 +692,7 @@ class EngineClient:
         rendezvous: dict[str, Any] | None = None,
         trailer: bool = False,
         prefill: asyncio.Future[Any] | None = None,
+        lost: Callable[[], bool] | None = None,
     ) -> AsyncGenerator[list[SseEvent], None]:
         """Stream the decode leg as batches of SSE events, within its first-token limit."""
         try:
@@ -742,8 +744,29 @@ class EngineClient:
                     with suppress(asyncio.CancelledError, StopAsyncIteration, httpx.HTTPError):
                         await pending
 
+        started = False
+        silent_tools = lost is not None and self.dialect.silent_tools(endpoint, leg)
+
         def gap() -> float | None:
-            return None if first and deadline is not None else self._read_timeout
+            if (first and deadline is not None) or (silent_tools and (started or not first)):
+                return None
+            return self._read_timeout
+
+        async def tool_batch(batches: AsyncIterator[list[SseEvent]]) -> list[SseEvent]:
+            pending = asyncio.ensure_future(anext(batches))
+            try:
+                while True:
+                    await asyncio.wait({pending}, timeout=self._read_timeout)
+                    if pending.done():
+                        return pending.result()
+                    if lost is not None and lost():
+                        detail = f"{STREAM_SILENCE_DETAIL} and was ejected as lost"
+                        raise EngineError("decode", url, 504, detail)
+            finally:
+                if not pending.done():
+                    pending.cancel()
+                    with suppress(asyncio.CancelledError, StopAsyncIteration, httpx.HTTPError):
+                        await pending
 
         async with AsyncExitStack() as stack:
             if self.kv.staged:
@@ -809,12 +832,21 @@ class EngineClient:
                 try:
                     if first and (deadline is not None or waiting):
                         batch = await first_batch(batches)
+                    elif silent_tools and (started or not first):
+                        batch = await tool_batch(batches)
                     else:
                         try:
                             batch = await anext(batches)
                         except httpx.ReadTimeout as exc:
-                            if first:
+                            if first and not started:
                                 raise
+                            if first:
+                                raise EngineError(
+                                    "decode",
+                                    url,
+                                    504,
+                                    _first_token_detail(self._read_timeout or 0.0, metadata),
+                                ) from exc
                             detail = STREAM_SILENCE_DETAIL
                             if self._read_timeout is not None:
                                 detail += (
@@ -862,6 +894,9 @@ class EngineClient:
                         else:
                             metadata += 1
                             ended = sse_finish_reason(event) or ended
+                            # SGLang tool parsers can hold back text after this chunk.
+                            if self.dialect.role_chunk_with_output and sse_role_chunk(event):
+                                started, waiting, deadline = True, False, None
                     relayed.append(event)
                 yield relayed
 

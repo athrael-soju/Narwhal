@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import importlib
 import io
 import json
@@ -46,6 +47,19 @@ class MooncakeKVManager:
     "srt/disaggregation/decode.py": """class DecodeTransferQueue:
     def has_pending_deferred_releases(self):
         return False
+""",
+    "srt/entrypoints/http_server.py": """from types import SimpleNamespace
+FAKE_BOOTSTRAP_HOST, posts = "fake", []
+def post(url, *, json, headers, verify, timeout):
+    posts.append((url, json["routed_dp_rank"], json["sampling_params"]["temperature"], headers))
+    return SimpleNamespace(status_code=503 if json["routed_dp_rank"] else 200)
+requests = SimpleNamespace(post=post)
+async def _send_disaggregation_warmup_requests(url, headers, ssl_verify, timeout):
+    return [200, 200]
+async def warm_up():
+    return await _send_disaggregation_warmup_requests(
+        url="http://e", headers={"k": "v"}, ssl_verify=True, timeout=9
+    )
 """,
 }
 
@@ -187,6 +201,22 @@ def test_role_switch_waits_for_deferred_kv_releases(sglang_tree, rejection, pend
     assert module._reject_reason(scheduler, "decode") == result
 
 
+def test_sglang_warm_up_samples_on_each_rank(sglang_tree):
+    sglang.warm_up_sampling()
+    server = importlib.import_module("sglang.srt.entrypoints.http_server")
+
+    assert asyncio.run(server.warm_up()) == [200, 200, 200, 503]
+    assert server.posts == [("http://e/generate", rank, 1.0, {"k": "v"}) for rank in (0, 1)]
+
+
+def test_sglang_without_warm_up_function_is_reported(sglang_tree, capsys):
+    (sglang_tree / "srt" / "entrypoints" / "http_server.py").write_text("x = 1\n")
+    sglang.warm_up_sampling()
+
+    assert importlib.import_module("sglang.srt.entrypoints.http_server").x == 1
+    assert "has no _send_disaggregation_warmup_requests" in capsys.readouterr().err
+
+
 @pytest.mark.parametrize(
     ("files", "size"),
     [
@@ -264,6 +294,14 @@ def test_vllm_engine_arguments_leave_out_the_entrypoint_and_http_listener():
     assert vllm.engine_arguments(plan) == ["--model", "/m", "--block-size", "16"]
 
 
+def test_vllm_engine_arguments_leave_out_tool_options():
+    tools = ["--tool-call-parser", "hermes", "--enable-auto-tool-choice"]
+    listener = ["--host", "127.0.0.1", "--port", "8000"]
+    plan = {"args": ["-m", "server", *listener, *tools, "--enforce-eager", *tools]}
+
+    assert vllm.engine_arguments(plan) == ["--enforce-eager"]
+
+
 def spec(kind, **fields):
     """Fake cache spec of a layer kind."""
     return type(kind, (), {"block_size": 16, "page_size_bytes": 4096, **fields})()
@@ -334,6 +372,7 @@ def test_sglang_serves_with_the_engine_key_as_its_api_and_admin_key(monkeypatch)
 
     launched: list[list[str]] = []
     monkeypatch.setattr(sglang_runtime, "keep_mooncake_registrations", lambda: None)
+    monkeypatch.setattr(sglang_runtime, "warm_up_sampling", lambda: launched.append(["warm-up"]))
     monkeypatch.setattr(sglang_runtime, "redact_output", lambda key: None)
     monkeypatch.setattr(
         sglang_runtime.runpy, "run_module", lambda *args, **kwargs: launched.append(sys.argv[1:])
@@ -344,4 +383,5 @@ def test_sglang_serves_with_the_engine_key_as_its_api_and_admin_key(monkeypatch)
 
     sglang_runtime.serve(["--model-path", "/model"])
 
-    assert launched[0][-4:] == ["--api-key", "k" * 64, "--admin-api-key", "k" * 64]
+    assert launched[0] == ["warm-up"]
+    assert launched[1][-4:] == ["--api-key", "k" * 64, "--admin-api-key", "k" * 64]

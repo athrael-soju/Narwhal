@@ -19,12 +19,14 @@ VALUE_OPTIONS = {
     "--gpu-memory-utilization",
     "--max-num-batched-tokens",
     "--reasoning-parser",
+    "--tool-call-parser",
     "--attention-backend",
     "--hf-config-path",
     "--load-format",
 }
 FLAG_OPTIONS = {
     "--trust-remote-code",
+    "--enable-auto-tool-choice",
     "--language-model-only",
     "--enforce-eager",
     "--async-scheduling",
@@ -101,7 +103,10 @@ def validate_runtime(runtime: dict) -> None:
             "must both be SHA-256 digests"
         )
     check_settings(runtime, SETTINGS)
-    check_extra_args(runtime.get("extra_args", []), VALUE_OPTIONS, FLAG_OPTIONS)
+    extra_args = runtime.get("extra_args", [])
+    check_extra_args(extra_args, VALUE_OPTIONS, FLAG_OPTIONS)
+    if "--enable-auto-tool-choice" in extra_args and "--tool-call-parser" not in extra_args:
+        raise ValueError("--enable-auto-tool-choice requires --tool-call-parser")
     check_environment(
         runtime.get("environment", {}),
         MANAGED_ENV,

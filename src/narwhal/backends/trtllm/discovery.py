@@ -25,6 +25,13 @@ def runtime(observed: dict, setting: Callable[[str, str], str], connector: str) 
         )
     if observed.get("requires_trust_remote_code") and "--trust_remote_code" not in args:
         args.append("--trust_remote_code")
+    guided = setting("GUIDED_DECODING", "")
+    if guided not in ("", "true", "false"):
+        raise ValueError(
+            "set the spec.engines.launch entry NARWHAL_GUIDED_DECODING to true or false"
+        )
+    if guided:
+        fields["guided_decoding"] = guided == "true"
     record = discovered_record(
         "trtllm", connector, observed, dtype, context_length, fields, setting
     )
