@@ -192,7 +192,7 @@ def render_controller(state: dict) -> Iterator[Metric]:
             )
         yield gauge(
             "narwhal_controller_decode_tokens_per_engine",
-            "Projected decode tokens per engine and profiled SLO capacity",
+            "Projected decode tokens per engine, profiled SLO capacity and KV capacity",
             decode_capacity,
         )
         decode_requests: list[tuple[dict[str, str], float]] = []

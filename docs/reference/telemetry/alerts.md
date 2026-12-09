@@ -25,7 +25,7 @@ The monitoring stack and the Helm chart load the same rules. The table groups th
 | Requests | `NarwhalExpiredRising` | `warn` | 5m | Deadlines expired {{ $value \| humanizePercentage }} of offered requests over 5m. |
 | Requests | `NarwhalRetryDeniedRising` | `warn` | 5m | The retry quota denied retries for {{ $value \| humanizePercentage }} of offered requests over 5m. |
 | Requests | `NarwhalUnservedRising` | `warn` | 10m | Request placement exceeds the configured SLO. |
-| Pools | `NarwhalPoolStarved` | `warn` | 2m | A pool contains fewer than one engine. |
+| Pools | `NarwhalPoolStarved` | `warn` | 2m | The {{ $labels.role }} pool has no engine. |
 | Pools | `NarwhalPrefillBelowFloor` | `warn` | 1m | Live prefill capacity is below min_prefill. |
 | Pools | `NarwhalDecodeBelowFloor` | `warn` | 1m | Live decode capacity is below min_decode. |
 
@@ -49,7 +49,7 @@ up{job="engines"} == 0
 
 ## `NarwhalHostDown`
 
-The attestation sidecar does not respond to its scrape: the host, its engine or the sidecar is down. After a reboot, run narwhal deploy run to start them again.
+The attestation sidecar does not respond to its scrape: the host, its engine or the sidecar is down. On SSH hosts, run narwhal deploy run after a reboot to restart the engine and its sidecar. On Kubernetes, read the log of the attestation container in the engine pod.
 
 ```promql
 up{job="sidecars"} == 0
@@ -81,7 +81,7 @@ No router controls the fleet. Check the router process, its metrics endpoint and
 
 ## `NarwhalStandbyRouterDown`
 
-The active router serves, and the pair has no standby to take over. Restart the stopped router with --standby-of set to the active router.
+The active router serves, and the pair has no standby to take over. On SSH hosts, restart the stopped router with --standby-of set to the active router. On Kubernetes, the StatefulSet restarts the router pod, which rejoins as the standby. If the pod does not come back, read its log.
 
 ```promql
 (up{job="narwhal-router"} == 0 and on (fleet, instance) (timestamp(up{job="narwhal-router"}) > time() - 30)) and on (fleet) (timestamp(narwhal_router_role{job="narwhal-router",role="active"}) > time() - 30 and narwhal_router_role{job="narwhal-router",role="active"} == 1)
@@ -97,7 +97,7 @@ Every router of the fleet that responds to its scrape returns HTTP 503 for /read
 
 ## `NarwhalMultipleRoutersReady`
 
-Only the lease holder may admit traffic. Compare narwhal_router_lease_epoch and the lease holder in each router's /ready, and check that both routers share one lease path.
+Only the lease holder may admit traffic. Compare narwhal_router_lease_epoch and the lease holder in each router's /ready, and check that both routers use the same lease: one lease file, one witness or one Kubernetes Lease.
 
 ```promql
 count by (fleet) (timestamp(narwhal_router_ready{job="narwhal-router"}) > time() - 30 and narwhal_router_ready{job="narwhal-router"} == 1) > 1
@@ -145,8 +145,10 @@ sum without (instance) (rate(narwhal_unserved_total[10m])) > 0.2
 
 ## `NarwhalPoolStarved`
 
+Every engine is in the other pool. Check the pools and the controller decisions in /narwhal/state.
+
 ```promql
-narwhal_pool_instances < 1 and on (fleet, instance) ((narwhal_router_lease_epoch{job="narwhal-router"} and on (fleet, instance) (timestamp(narwhal_router_lease_epoch{job="narwhal-router"}) > time() - 30)) == on (fleet) group_left max by (fleet) ((narwhal_router_lease_epoch{job="narwhal-router"} and on (fleet, instance) (timestamp(narwhal_router_lease_epoch{job="narwhal-router"}) > time() - 30))))
+narwhal_pool_instances < 1 and on (fleet, instance) sum by (fleet, instance) (narwhal_pool_instances) > 1 and on (fleet, instance) ((narwhal_router_lease_epoch{job="narwhal-router"} and on (fleet, instance) (timestamp(narwhal_router_lease_epoch{job="narwhal-router"}) > time() - 30)) == on (fleet) group_left max by (fleet) ((narwhal_router_lease_epoch{job="narwhal-router"} and on (fleet, instance) (timestamp(narwhal_router_lease_epoch{job="narwhal-router"}) > time() - 30))))
 ```
 
 ## `NarwhalPrefillBelowFloor`
