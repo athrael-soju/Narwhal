@@ -26,8 +26,8 @@ body:
     id: config
     attributes:
       label: Fleet config, sanitized
-      description: Include the SLOs, thresholds, and timeouts from your fleet JSON. Remove credentials, live addresses, and private paths.
-      render: json
+      description: Include the SLOs, thresholds, and timeouts from your NarwhalFleet file or router fleet file. Remove credentials, live addresses, and private paths.
+      render: yaml
   - type: textarea
     id: topology
     attributes:

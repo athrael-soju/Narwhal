@@ -22,9 +22,9 @@ Serves a chat completion request. The prompt is the `messages` array. Without `s
 
 ## Request body
 
-The router checks these rules before it places a request, and returns HTTP 400 with `invalid_request_error` for the first rule that fails. `param` identifies the field.
+The router checks these rules before it places a request, and returns HTTP 400 with `invalid_request_error` for the first rule that fails.
 
-- The body is a JSON object of at most `serving.max_request_bytes` bytes.
+- The body is a JSON object.
 - Each number is finite, all text is valid Unicode, and values are nested at most 500 levels deep.
 - `model` is a string, `stream` is a boolean, and `n`, `best_of`, `max_tokens` and `max_completion_tokens` are 64-bit integers.
 - `prompt` contains one prompt: a string, an array of token IDs, or a single-element array wrapping one of those.
@@ -34,8 +34,9 @@ The router checks these rules before it places a request, and returns HTTP 400 w
 - The output limit, `max_completion_tokens` or else `max_tokens`, is not below the smallest output limit of the backend.
 - Without `stream`, `audio` is absent, `modalities` is absent or `["text"]`, and `tools` is an array of objects of type `function`.
 - The body sets no field that the backend reserves.
+- The backend supports the request. See [Request limits](../backends.md#request-limits).
 
-A `model` that differs from the served model gets HTTP 404 with code `model_not_found`.
+The router returns HTTP 413 if the request body exceeds `serving.max_request_bytes`, and HTTP 404 (`model_not_found`) if `model` does not match the served model.
 
 ## Backend fields and output limits
 
@@ -50,7 +51,10 @@ The router sets the reserved fields in the requests that it sends to the engines
 
 ## Responses
 
-With `stream: true`, the router relays the server-sent events of the decode engine as `text/event-stream`. When the request deadline, `serving.request_timeout_s`, expires after the stream has started, the stream ends with one `data:` event whose `error` object has the phase as `type` and `expired` as `code`.
+With `stream: true`, the router relays the server-sent events of the decode engine as `text/event-stream`. When a request fails after the stream has started, the HTTP status is already 200, so clients must check the stream for an error. The stream ends with one `data:` event whose `error` object has a `message`, the leg that failed (`prefill` or `decode`) as `type`, and one of these values as `code`:
+
+- `expired`: The request deadline, `serving.request_timeout_s`, passed.
+- `failed`: The request failed for another reason, such as an engine failure.
 
 Without `stream`, the router reads the decode stream and returns one JSON object with one choice, in the form of the route. A decode stream with more than one output sequence fails the request with HTTP 502.
 
@@ -58,7 +62,11 @@ Every response carries `x-request-id`, the request ID the router assigns, except
 
 ## Errors
 
-Error responses use the body `{"error": {"message": ..., "type": ...}}`. The router adds `param` to 400 responses from body validation failures, and adds `code` and `reason` to 503 responses when the router is not ready.
+Error responses use `{"error": {"message": ..., "type": ...}}`. Depending on the error, `error` may also include:
+
+- `param`: The invalid request field, or null for whole-body errors such as malformed JSON. Omitted when `n` or `best_of` exceeds 1, or when the output token limit is below the backend minimum.
+- `code`: `model_not_found` for an unknown model, null on responses that include `param`, or the same value as `type` on HTTP 502, 503, and 504 responses (except `request_expired` and `queue_expired`, which omit `code`).
+- `reason`: Why the router is not ready on HTTP 503 responses. Omitted if the router was ready when it accepted the request, then had no available engine for placement.
 
 When an engine rejects an invalid request, `message` includes up to 500 characters of the engine error, with engine addresses replaced by `<engine>`.
 
@@ -74,7 +82,7 @@ The `Retry-After` header specifies how many seconds to wait before retrying. For
 | In predictive admission, no engine in the fleet can prefill the prompt within the TTFT budget | 400 | `invalid_request_error` | |
 | Any other predictive admission refusal | 429 | `server_overloaded_error` | yes |
 | The router does not hold the lease | 503 | `standby` | yes |
-| The active router is not ready | 503 | `not_ready` | yes |
+| The router is not ready | 503 | `not_ready` | yes |
 | The router controls the fleet and no engine is available | 503 | `backend_unavailable` | yes |
 | No engine can be placed: before the first attempt, or after one | 503 | `no_schedulable_engines` or `backend_unavailable` | yes |
 | `serving.request_timeout_s` expired before any output | 504 | `request_expired` | |

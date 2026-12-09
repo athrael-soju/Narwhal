@@ -300,6 +300,8 @@ def backend_tables(found: Sequence[EngineBackend]) -> list[str]:
         "## Role models",
         _table(["Role model", "Description"], models, set()),
         text.ROLE_MODELS,
+        "## Request limits",
+        text.REQUEST_LIMITS,
         "## Engines and images",
         _table(
             [
@@ -427,7 +429,7 @@ def _example() -> list[str]:
     command = " ".join([text.EXAMPLE_COMMAND, *text.EXAMPLE_ARGUMENTS])
     return [
         text.EXAMPLE_INTRO.format(exit_code=document["exit_code"]),
-        f"```sh\n{command}\n```",
+        f"```bash\n{command}\n```",
         f"```json\n{json.dumps(document, indent=2, sort_keys=True)}\n```",
         text.EXAMPLE_NOTES,
     ]

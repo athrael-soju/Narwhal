@@ -50,6 +50,7 @@ from tools.maintenance.configuration_reference_pages import (
     Page,
     Section,
 )
+from tools.maintenance.markdown_spans import outside_code
 
 __all__ = ["PAGES", "Page", "Section", "Table", "covered", "main", "render", "table"]
 
@@ -64,6 +65,8 @@ STAGE = "<stage>"
 SHARED = "Kubernetes and SSH hosts"
 INT32 = 2**31 - 1
 LITERAL_WORDS = {"true", "false"}
+# Field names that rule messages also use as plain nouns, as in "a router pair".
+PLAIN_FIELDS = {"attestation", "engine", "router"}
 PROPER = ("Kubernetes", "CamelCase")
 IDENTIFIER = re.compile(r"[_.\d:/]")
 CODE = re.compile(
@@ -74,6 +77,7 @@ CODE = re.compile(
     r"|[a-z][a-z0-9]*(?:[A-Z][a-z0-9]*)+"
     r"|[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+"
     r"|<stage>"
+    r"|(?<=\s)\.\.?(?=\s)"
     r")(?![\w`/>-])"
 )
 NUMBER = re.compile(r"-?\d+(\.\d+)?")
@@ -104,6 +108,7 @@ class Entry:
     required: bool
     covers: tuple[str, ...]
     stages: tuple[str, ...] = ()
+    values: tuple[str, ...] = ()
 
 
 def render(page: Page) -> str:
@@ -193,18 +198,22 @@ def _child(path: str, root: str) -> str:
 
 def _prose(text: str, literals: Sequence[str] = ()) -> str:
     """Table cell text with code names and literals marked and Markdown characters escaped."""
-    parts = []
-    last = 0
     found = CODE
     if literals:
         words = "|".join(re.escape(literal) for literal in sorted(literals, key=len, reverse=True))
         found = re.compile(rf"{CODE.pattern}|(?<![\w`])({words})(?![\w`])")
-    for match in found.finditer(text):
-        parts.append(_escape(text[last : match.start()]))
-        parts.append(_code(match[1] or match[2]))
-        last = match.end()
-    parts.append(_escape(text[last:]))
-    return "".join(parts)
+
+    def mark(plain: str) -> str:
+        parts = []
+        last = 0
+        for match in found.finditer(plain):
+            parts.append(_escape(plain[last : match.start()]))
+            parts.append(_code(match[1] or match[2]))
+            last = match.end()
+        parts.append(_escape(plain[last:]))
+        return "".join(parts)
+
+    return outside_code(text, mark, lambda span: span.replace("|", "\\|"))
 
 
 def _escape(text: str) -> str:
@@ -272,11 +281,25 @@ def _entries(node: Mapping[str, Any], path: str, stages: tuple[str, ...] = ()) -
         if "description" in first:
             child["description"] = first["description"].replace(named[0], STAGE)
         properties, stages = {STAGE: child}, named
+    values = _named_values(properties)
     for name, child in properties.items():
         found = f"{path}.{name}" if path else name
         covers = tuple(found.replace(STAGE, stage) for stage in stages) if stages else (found,)
-        yield Entry(found, child, name in required, covers, stages)
+        yield Entry(found, child, name in required, covers, stages, values)
         yield from _entries(child, found, stages)
+
+
+def _named_values(properties: Mapping[str, Any]) -> tuple[str, ...]:
+    """Return permitted field values that a description can refer to by name, such as `Exists`."""
+    found = (str(value) for child in properties.values() for value in child.get("enum") or ())
+    return tuple(dict.fromkeys(value for value in found if value[:1].isupper()))
+
+
+def _fields(node: Mapping[str, Any]) -> tuple[str, ...]:
+    """Field names and named values of an object, which its rule messages refer to."""
+    properties = node.get("properties") or {}
+    names = [name for name in properties if name not in PLAIN_FIELDS]
+    return (*names, *_named_values(properties))
 
 
 def _children(node: Mapping[str, Any], path: str) -> list[str]:
@@ -402,7 +425,8 @@ def _target(path: str, description: str) -> str:
 def _meaning(entry: Entry, prefix: str) -> str:
     node = entry.node
     description = node.get("description") or ""
-    parts = [_sentence(description, [str(value) for value in node.get("enum") or ()])]
+    literals = [*(str(value) for value in node.get("enum") or ()), *entry.values]
+    parts = [_sentence(description, literals)]
     if node.get("type") not in ("object", "array") and node.get("pattern") != DECIMAL:
         parts += [_sentence(message) for message in _rules(node) if message.startswith("must ")]
     if entry.required:
@@ -426,13 +450,13 @@ def _notes(entries: Sequence[Entry]) -> tuple[str, ...]:
             notes.append(f"{_code(entry.path)} is one of {_and([str(v) for v in values])}.")
         scalar = node.get("type") not in ("object", "array")
         notes += [
-            f"{_code(entry.path)}: {_prose(message)}."
+            f"{_code(entry.path)}: {_prose(message, _fields(node))}."
             for message in _rules(node)
             if not scalar or not (message.startswith("must ") or node.get("pattern") == DECIMAL)
         ]
         if node.get("type") == "array":
             notes += [
-                f"{_code(entry.path + '[]')}: {_prose(message)}."
+                f"{_code(entry.path + '[]')}: {_prose(message, _fields(node.get('items') or {}))}."
                 for message in _rules(node.get("items") or {})
             ]
     stages = next((entry.stages for entry in entries if entry.stages), ())

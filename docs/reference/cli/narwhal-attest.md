@@ -10,7 +10,7 @@ description: "Every option of the narwhal-attest sidecar, with types and default
 - `--document` is the attestation document of the engine.
 - `--engine-base` is the engine's HTTP API, and `--engine-key-env` is the variable with its API key when the engine requires one.
 - `--engine-container`, `--engine-pid` or `--engine-pod-container` identifies the engine process. A backend whose engine does not report its process start requires one of them.
-- `--kv-events` with `--model` turns on the residency routes, and `--hca` turns on the HCA counter route.
+- `--kv-events` with `--model` turns on the residency routes, and `--hca` turns on the counter route of the host channel adapter (HCA).
 
 For the routes and their responses, see [Attestation sidecar routes](../http-api/sidecar.md). To start a sidecar by hand, see [Running a router with existing engines](../../deploy/manual.md).
 

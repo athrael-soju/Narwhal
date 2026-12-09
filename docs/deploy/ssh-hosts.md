@@ -67,7 +67,7 @@ The deployment inspects each engine host from a container that Docker starts wit
 
 On a host with ROCm GPUs, the container receives `/dev/kfd` and `/dev/dri`. The engine image must give its user the group of those devices, `render` or `video`, with the group ID of the host, unless the devices grant access to every user.
 
-The device nodes of the GPUs, and the transfer devices of an RDMA fleet, must grant the engine user access through their owner, group or other mode bits. The `engine-inspect` stage refuses a device that carries a POSIX access control list.
+GPU device nodes must grant the engine user access through their owner, group or other mode bits. In a fleet that uses remote direct memory access (RDMA), the transfer devices must too. The `engine-inspect` stage refuses a device that carries a POSIX access control list.
 
 ## Provide the images
 
@@ -113,13 +113,13 @@ To move a port, see [Engines and model](../reference/configuration/engines.md) a
 
 ### Keep the UCX ports out of the ephemeral range
 
-`plan` refuses a UCX TCP port range that shares ports with `net.ipv4.ip_local_port_range` of its host. Outgoing connections take their source ports from that range and keep them in TIME-WAIT for about one minute after an engine stops. Reserve the UCX ports as root on each engine host that keeps them inside the range:
+`plan` refuses a UCX TCP port range that shares ports with `net.ipv4.ip_local_port_range` of its host. Outgoing connections take their source ports from that range and keep them in TIME-WAIT for about one minute after an engine stops. If the UCX ports fall inside that range on an engine host, reserve them there as root. The command replaces the whole list, so include any ports already shown by `sysctl net.ipv4.ip_local_reserved_ports`:
 
 ```bash
 sudo sysctl -w net.ipv4.ip_local_reserved_ports=20000-20199
 ```
 
-The example covers engines 1 and 2 with the default ranges.
+The example covers engines 1 and 2 with the default ranges. To keep the setting after a reboot, add it to a file in `/etc/sysctl.d/`.
 
 ### Open the firewall
 
@@ -129,6 +129,7 @@ The example covers engines 1 and 2 with the default ranges.
 | Engine hosts | Each other | The KV side-channel ports and the UCX TCP port ranges |
 | Engine hosts | Each other, on the fabric addresses | The fabric test port |
 | Router hosts and the load balancer host | Router hosts | The ports of both routers |
+| Clients | The router host, in a fleet with one router | The router port |
 | Clients | The load balancer host | The load balancer port. With `spec.ssh.loadBalancer.tls`, the TLS port only |
 | The primary router host | The load balancer host | The load balancer port, which the monitoring stack reads |
 | Router hosts | The witness host | The witness port, open to both router hosts only |
@@ -146,7 +147,7 @@ ip -brief -4 address
 The transport of the KV handoff adds a rule:
 
 - **`ucx_tcp`**: The interface is not a bridge such as `docker0`. UCX does not list a bridge as a TCP device.
-- **`ucx_rdma`**: Every engine host has an HCA port in the `ACTIVE` state with a verbs device.
+- **`ucx_rdma`**: Every engine host has a host channel adapter (HCA) port in the `ACTIVE` state with a verbs device.
 
 ## Synchronize the clocks
 
@@ -196,4 +197,4 @@ Print the fingerprint of each key and compare it with a trusted source, such as 
 ssh-keygen -lf ssh.known_hosts
 ```
 
-A host that logs in with a key needs the key in the SSH agent of the workstation when the key has a passphrase. A host that logs in with a password reads it from `sshPasswords` in the secrets file. See [SSH target](../reference/configuration/ssh.md).
+If your SSH key has a passphrase, load the key into the workstation's SSH agent. `init` and the first `run --hosts` can't log in with a password. For password-only hosts, write the fleet file and secrets file by hand and put the password in `sshPasswords`. See [SSH target](../reference/configuration/ssh.md).

@@ -114,12 +114,11 @@ COMPLETIONS = Page(
         (
             "Request body",
             "The router checks these rules before it places a request, and returns HTTP 400 with "
-            "`invalid_request_error` for the first rule that fails. `param` identifies the "
-            "field.\n\n"
+            "`invalid_request_error` for the first rule that fails.\n\n"
             + "\n".join(
                 f"- {rule}"
                 for rule in (
-                    "The body is a JSON object of at most `serving.max_request_bytes` bytes.",
+                    "The body is a JSON object.",
                     "Each number is finite, all text is valid Unicode, and values are nested at "
                     "most 500 levels deep.",
                     "`model` is a string, `stream` is a boolean, and `n`, `best_of`, "
@@ -136,10 +135,13 @@ COMPLETIONS = Page(
                     "Without `stream`, `audio` is absent, `modalities` is absent or "
                     '`["text"]`, and `tools` is an array of objects of type `function`.',
                     "The body sets no field that the backend reserves.",
+                    "The backend supports the request. See "
+                    "[Request limits](../backends.md#request-limits).",
                 )
             )
-            + "\n\nA `model` that differs from the served model gets HTTP 404 with code "
-            "`model_not_found`.",
+            + "\n\nThe router returns HTTP 413 if the request body exceeds "
+            "`serving.max_request_bytes`, and HTTP 404 (`model_not_found`) if `model` does not "
+            "match the served model.",
         ),
         (
             "Backend fields and output limits",
@@ -152,21 +154,32 @@ COMPLETIONS = Page(
         (
             "Responses",
             "With `stream: true`, the router relays the server-sent events of the decode engine "
-            "as `text/event-stream`. When the request deadline, `serving.request_timeout_s`, "
-            "expires after the stream has started, the stream ends with one `data:` event whose "
-            "`error` object has the phase as `type` and `expired` as `code`.\n\nWithout `stream`, "
-            "the router reads the decode stream and returns one JSON object with one choice, in "
-            "the form of the route. A decode stream with more than one output sequence fails the "
-            "request with HTTP 502.\n\nEvery response carries `x-request-id`, the request ID the "
-            "router assigns, except the HTTP 500 of an unhandled error. The router forwards an "
-            "`x-request-id` header of the client to the "
-            "engines and records it in the journal as `client_rid`.",
+            "as `text/event-stream`. When a request fails after the stream has started, the HTTP "
+            "status is already 200, so clients must check the stream for an error. The stream "
+            "ends with one `data:` event whose `error` object has a `message`, the leg that "
+            "failed (`prefill` or `decode`) as `type`, and one of these values as `code`:\n\n"
+            "- `expired`: The request deadline, `serving.request_timeout_s`, passed.\n"
+            "- `failed`: The request failed for another reason, such as an engine failure.\n\n"
+            "Without `stream`, the router reads the decode stream and returns one JSON object "
+            "with one choice, in the form of the route. A decode stream with more than one output "
+            "sequence fails the request with HTTP 502.\n\nEvery response carries `x-request-id`, "
+            "the request ID the router assigns, except the HTTP 500 of an unhandled error. The "
+            "router forwards an `x-request-id` header of the client to the engines and records it "
+            "in the journal as `client_rid`.",
         ),
         (
             "Errors",
-            'Error responses use the body `{"error": {"message": ..., "type": ...}}`. The router '
-            "adds `param` to 400 responses from body validation failures, and adds `code` and "
-            "`reason` to 503 responses when the router is not ready.\n\n"
+            'Error responses use `{"error": {"message": ..., "type": ...}}`. Depending on the '
+            "error, `error` may also include:\n\n"
+            "- `param`: The invalid request field, or null for whole-body errors such as "
+            "malformed JSON. Omitted when `n` or `best_of` exceeds 1, or when the output token "
+            "limit is below the backend minimum.\n"
+            "- `code`: `model_not_found` for an unknown model, null on responses that include "
+            "`param`, or the same value as `type` on HTTP 502, 503, and 504 responses (except "
+            "`request_expired` and `queue_expired`, which omit `code`).\n"
+            "- `reason`: Why the router is not ready on HTTP 503 responses. Omitted if the "
+            "router was ready when it accepted the request, then had no available engine for "
+            "placement.\n\n"
             "When an engine rejects an invalid request, `message` includes up to 500 characters "
             "of the engine error, with engine addresses replaced by `<engine>`.\n\n"
             "The `Retry-After` header specifies how many seconds to wait before retrying. For "
@@ -209,7 +222,7 @@ COMPLETIONS = Page(
                     "`standby`",
                     "yes",
                 ),
-                ("The active router is not ready", "503", "`not_ready`", "yes"),
+                ("The router is not ready", "503", "`not_ready`", "yes"),
                 (
                     "The router controls the fleet and no engine is available",
                     "503",
@@ -567,7 +580,11 @@ CONTROL = Page(
                 STATUS,
                 ("The engine joined", "200"),
                 ("No control token", "401"),
-                ("The engine failed a join check", "409"),
+                (
+                    "The router refused the engine, or the engine failed a check. See "
+                    "[Join](../../concepts/engine-lifecycle.md#join)",
+                    "409",
+                ),
                 ("The body is not JSON, or not a valid engine entry", "422"),
                 ("The router does not control the fleet, or lost control during the join", "503"),
             ),
@@ -584,7 +601,11 @@ CONTROL = Page(
                 ("The engine is draining and leaves when its work ends", "202"),
                 ("No control token", "401"),
                 ("The engine is not in the membership", "404"),
-                ("`deadline_s` is not positive, or a lifecycle action holds the engine", "409"),
+                (
+                    "`deadline_s` is not positive, or the router refused the removal. See "
+                    "[Leave](../../concepts/engine-lifecycle.md#leave)",
+                    "409",
+                ),
                 ("`deadline_s` is not a number", "422"),
                 (
                     "The router does not control the fleet, lost control during the removal, "
@@ -638,6 +659,7 @@ IDENTITY = (
 )
 
 FENCE_REFUSALS = (
+    ("`Content-Length` is missing or above 65536 bytes", "413"),
     ("`X-Narwhal-Lease-Epoch` or `X-Narwhal-Fence-At` is missing or malformed", "400"),
     (
         "The signature is not under the engine API key, is more than 30 seconds from the "
@@ -651,8 +673,8 @@ SIDECAR = Page(
     path="reference/http-api/sidecar.md",
     title="Attestation sidecar routes",
     description=(
-        "The attestation, process, residency, HCA, evidence, metrics, health and lease fence "
-        "routes of narwhal-attest, with their fields and status codes."
+        "The attestation, process, residency, host channel adapter (HCA), evidence, metrics, "
+        "health and lease fence routes of narwhal-attest, with their fields and status codes."
     ),
     intro=(
         "`narwhal-attest` exposes attestation and monitoring routes for one engine process. It "
@@ -698,8 +720,8 @@ SIDECAR = Page(
             "its own clock. The sidecar accepts a request whose epoch is at least the fence, and "
             "persists a higher epoch to the file before it responds. A request with a lower "
             'epoch returns HTTP 409 with `{"detail": "<message>", "code": "stale_lease_epoch", '
-            '"epoch": <fence>}`. Every response of the two routes carries the fence in the '
-            "`X-Narwhal-Lease-Fence` header.",
+            '"epoch": <fence>}`. When the sidecar has a fence, every response of the two routes '
+            "carries it in the `X-Narwhal-Lease-Fence` header.",
         ),
     ),
     routes=(
@@ -800,7 +822,9 @@ SIDECAR = Page(
                 ("The changes were read", "200"),
                 ("The sidecar runs without `--kv-events`", "404"),
                 (
-                    "The sidecar has dropped the changes after `after`: read `/v1/residency` again",
+                    "The sidecar has dropped the changes after `after`, `after` is above the "
+                    "latest sequence number, or the cache state is unknown: read `/v1/residency` "
+                    "again",
                     "410",
                 ),
                 ("`after` is missing or not an integer", "422"),
@@ -843,7 +867,7 @@ SIDECAR = Page(
                 IDENTITY,
                 ("The port or the boot ID cannot be read", "503"),
             ),
-            group="HCA counter",
+            group="Host channel adapter (HCA) counter",
         ),
         Route(
             "GET",
@@ -864,7 +888,11 @@ SIDECAR = Page(
             table(
                 STATUS,
                 ("The engine returned its metrics", "200"),
-                ("The engine is unreachable or returned another status", "503"),
+                (
+                    "The engine is unreachable or returned another status, or the backend needs "
+                    "the key and the engine process changed or cannot be read",
+                    "503",
+                ),
             ),
             group="Metrics",
         ),

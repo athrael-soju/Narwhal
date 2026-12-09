@@ -88,6 +88,8 @@ def validate_runtime(runtime: dict) -> None:
     if type(reserve) is not int or reserve < 1:
         raise ValueError("runtime.memory_reserve_mib must be a positive integer")
     bound = runtime.get("bound_kv_cache", False)
+    if type(runtime.get("guided_decoding", True)) is not bool:
+        raise ValueError("runtime.guided_decoding must be true or false")
     if type(bound) is not bool:
         raise ValueError("runtime.bound_kv_cache must be true or false")
     if bound:
@@ -115,7 +117,7 @@ def engine_config(runtime: dict) -> dict:
     }
     if "block_size" in runtime:
         kv_cache["tokens_per_block"] = runtime["block_size"]
-    return {
+    config = {
         "dtype": runtime["model_dtype"],
         "disable_overlap_scheduler": True,
         "enable_chunked_prefill": True,
@@ -132,6 +134,9 @@ def engine_config(runtime: dict) -> dict:
         },
         "kv_cache_config": kv_cache,
     }
+    if runtime.get("guided_decoding", True):
+        config["guided_decoding_backend"] = "xgrammar"
+    return config
 
 
 def config_files(record: dict, directory: str) -> tuple[dict[str, str], list[str]]:

@@ -31,7 +31,8 @@ class EngineDialect(ABC):
     token_ids: ClassVar[bool] = True
     one_token_chunks: ClassVar[bool] = False
     reports_output_tokens: ClassVar[bool] = False
-    usage_frame_counts: ClassVar[bool] = False
+    empty_chat_chunks: ClassVar[bool] = False
+    role_chunk_with_output: ClassVar[bool] = False
     keepalive_expiry_s: ClassVar[float] = 4.0
     engine_output_fields: ClassVar[tuple[str, ...]] = ("token_ids", "prompt_token_ids")
     choice_fields: ClassVar[tuple[str, ...]] = ()
@@ -59,6 +60,18 @@ class EngineDialect(ABC):
     def stream_refused_fields(self, endpoint: str) -> tuple[str, ...]:
         """Body fields that the engine refuses on a streaming endpoint."""
         return ()
+
+    def refused_request(self, endpoint: str, body: dict[str, Any]) -> tuple[str, str] | None:
+        """Return the error message and parameter if the request cannot be split, or None."""
+        return None
+
+    def silent_tools(self, endpoint: str, body: dict[str, Any]) -> bool:
+        """Return whether the engine may generate a tool call without emitting any output."""
+        return False
+
+    def counts_by_usage(self, endpoint: str) -> bool:
+        """Whether output tokens can only be counted from the usage frame."""
+        return False
 
     def streams_token_ids(self, endpoint: str) -> bool:
         """Whether the engine streams token IDs on an endpoint."""
@@ -123,6 +136,13 @@ class EngineDialect(ABC):
     def stream_output_tokens(self, payload: dict[str, Any]) -> int | None:
         """Output token count reported in a stream frame."""
         return None
+
+    @staticmethod
+    def usage_output_tokens(payload: dict[str, Any]) -> int | None:
+        """Output token count from a usage frame."""
+        usage = payload.get("usage")
+        count = usage.get("completion_tokens") if isinstance(usage, dict) else None
+        return count if type(count) is int and count >= 0 else None
 
     def decode_probe_extras(self, tokens: int) -> dict[str, Any]:
         """Body fields that make a probe decode an exact number of tokens."""

@@ -19,6 +19,7 @@ from ..engines.stream import (
     SseEvent,
     rewrite_sse,
     sse_finished,
+    sse_role_chunk,
     sse_token_bearing,
     sse_token_count,
     sse_token_ids,
@@ -613,7 +614,9 @@ async def serve_request(
 
 def _usage_frame(event: SseEvent) -> bool:
     data = event.data
-    return isinstance(data, dict) and "usage" in data and not data.get("choices")
+    return (
+        isinstance(data, dict) and isinstance(data.get("usage"), dict) and not data.get("choices")
+    )
 
 
 async def _decode_attempt(
@@ -641,7 +644,8 @@ async def _decode_attempt(
     asked_usage = bool(
         body.get("stream") and isinstance(options, dict) and options.get("include_usage")
     )
-    added_usage = dialect.usage_frame_counts and not asked_usage
+    added_usage = dialect.counts_by_usage(endpoint) and not asked_usage
+    silent_tools = dialect.silent_tools(endpoint, body)
     if added_usage:
         engine_body = {
             **engine_body,
@@ -661,6 +665,7 @@ async def _decode_attempt(
         request_id=state.leg_id("decode"),
         rendezvous=handoff.rendezvous,
         prefill=handoff.task,
+        lost=lambda: prepared.decode.iid in router.scheduler.availability.lost,
     )
     metadata: list[str] = []
     held: list[SseEvent] = []
@@ -692,24 +697,31 @@ async def _decode_attempt(
                             "decode output lacks valid token_ids",
                         )
                     n = len(ids) if ids is not None else sse_token_count(event)
-                    if sse_token_bearing(event, dialect, endpoint):
-                        now = router._clock()
+                    bearing = sse_token_bearing(event, dialect, endpoint)
+                    starts = silent_tools and sse_role_chunk(event)
+                    now = router._clock()
+                    if (bearing or starts) and state.slot_wait_first_s is not None:
+                        router.scheduler.slot_headroom.note(
+                            now - state.arrived - state.slot_wait_first_s
+                        )
+                        state.slot_wait_first_s = None
+                    if bearing:
                         if state.first_at is None:
                             state.first_at = now
-                            if state.slot_wait_first_s is not None:
-                                router.scheduler.slot_headroom.note(
-                                    now - state.arrived - state.slot_wait_first_s
-                                )
                         state.last_at = now
-                    for _ in range(n):
+                    if starts:
+                        router.monitor.output_started(prepared.decode.iid, state.rid)
+                    held_back = bearing and not n and not streams_ids and not sse_finished(event)
+                    for _ in range(1 if held_back else n):
                         router.monitor.output_token(prepared.decode.iid, state.rid)
                     if sse_finished(event):
                         router.monitor.output_ended(state.rid)
                     state.tokens += n
-                    if dialect.reports_output_tokens and event.data is not None:
+                    if dialect.reports_output_tokens and not streams_ids and event.data:
                         reported = dialect.stream_output_tokens(event.data)
                         if reported is not None:
                             state.reported_tokens = reported
+                            router.monitor.output_counted(prepared.decode.iid, state.rid, reported)
                     state.decode_tokens_observed += n
                     router.decode_tokens_observed += n
                     if added_usage and body.get("stream") and _usage_frame(event):

@@ -109,7 +109,7 @@ See [Running preflight and calibration](../../measure/preflight.md).
 | `repeats` | integer | Transfers of each pair, at least 1. |
 | `pairs` | list | One record for each transfer. |
 | `failed`, `skipped` | list of strings | Failed and skipped gates of the preflight. |
-| `hca_unchecked` | list of strings | Engines with a same-host peer whose HCA has no counter files. Their same-host KV traffic was not checked. |
+| `hca_unchecked` | list of strings | Engines with a same-host peer whose host channel adapter (HCA) has no counter files. Their same-host KV traffic was not checked. |
 | `status` | string | `passed` when `failed` and `skipped` are empty, `failed` otherwise. |
 
 Each record of `pairs` has these fields:
@@ -250,7 +250,7 @@ The `fabric-edge` stage runs once for each directed pair of engine hosts, named 
 
 | File in `edge/<sample>/` | Content |
 | --- | --- |
-| `source.json`, `destination.json` | Probe of each host: `host`, `tool_version`, `route` and, over RDMA, `gid`. |
+| `source.json`, `destination.json` | Probe of each host: `host`, `tool_version`, `route` and, over remote direct memory access (RDMA), `gid`. |
 | `link.json` | Link record. |
 | `sample.json` | iperf3 report of a `ucx_tcp` sample. |
 | `sample.txt` | perftest report of a `ucx_rdma` sample. |

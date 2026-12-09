@@ -21,7 +21,7 @@ class TrtllmDialect(EngineDialect):
     token_ids = False
     one_token_chunks = True
     reports_output_tokens = True
-    usage_frame_counts = True
+    empty_chat_chunks = True
     transfer_report_headers: ClassVar[Mapping[str, str]] = MappingProxyType(
         {"X-TRTLLM-return-metrics": "1"}
     )
@@ -41,10 +41,21 @@ class TrtllmDialect(EngineDialect):
         return {"model": model, "prompt": body.get("prompt", "")}
 
     def stream_output_tokens(self, payload: dict[str, Any]) -> int | None:
-        """Output token count in the usage of a stream frame."""
-        usage = payload.get("usage")
-        count = usage.get("completion_tokens") if isinstance(usage, dict) else None
-        return count if type(count) is int and count >= 0 else None
+        """Output token count from a usage frame."""
+        return self.usage_output_tokens(payload)
+
+    def counts_by_usage(self, endpoint: str) -> bool:
+        """Whether output tokens can only be counted from the usage frame."""
+        return True
+
+    def refused_request(self, endpoint: str, body: dict[str, Any]) -> tuple[str, str] | None:
+        """Error message and parameter for a named function in `tool_choice`, or None."""
+        if isinstance(body.get("tool_choice"), dict):
+            return (
+                "a named function in tool_choice is not supported on TensorRT-LLM",
+                "tool_choice",
+            )
+        return None
 
     def leg_transfer_seconds(self, payloads: list[dict[str, Any]]) -> float | None:
         """KV transfer time in the Server-Timing header of a leg."""

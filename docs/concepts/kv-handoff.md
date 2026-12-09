@@ -79,7 +79,7 @@ A decode leg that misses the limit fails the attempt. The router also records th
 
 A deployment calibrates the limit from measured handoffs. See [Running preflight and calibration](../measure/preflight.md).
 
-After the first token, the decode leg fails when the engine sends nothing for `engine.decode_read_timeout_s`.
+After the first token, or the first chat chunk on SGLang, the decode leg fails when the engine sends nothing for `engine.decode_read_timeout_s`. SGLang chat requests with `tools` are an exception. See [SGLang](../reference/configuration/engine-launch.md#sglang).
 
 ## Stale handoff paths
 
@@ -98,6 +98,6 @@ Backends with router-assigned roles have no stale paths.
 A deployment launches the engines with one of two KV transports:
 
 - **`ucx_tcp`**: UCX over TCP.
-- **`ucx_rdma`**: UCX over RDMA, through the host channel adapter (HCA) of each engine machine.
+- **`ucx_rdma`**: UCX over remote direct memory access (RDMA), through the host channel adapter (HCA) of each engine machine.
 
 The `discover` stage of a deployment chooses `ucx_rdma` when the engines span machines and every one of those machines has an active HCA port. It chooses `ucx_tcp` otherwise. A fleet can set the transport itself. For the fields, see [Engine launch settings](../reference/configuration/engine-launch.md). For the checks that a transport must pass before a fleet serves, see [Fabric qualification](fabric-qualification.md).

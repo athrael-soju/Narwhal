@@ -23,6 +23,11 @@ pytestmark = pytest.mark.anyio
 
 PROMPT = {"prompt": "hi", "max_tokens": 4}
 CHAT = {"messages": [{"role": "user", "content": "hi"}], "max_tokens": 4}
+TOOL_CHAT = {
+    **CHAT,
+    "tools": [{"type": "function", "function": {"name": "weather"}}],
+    "tool_choice": "auto",
+}
 
 
 def events(text: str) -> list[object]:
@@ -52,6 +57,218 @@ async def test_a_chat_completion_returns_the_assistant_message(client):
     body = response.json()
     assert body["object"] == "chat.completion"
     assert body["choices"][0]["message"] == {"role": "assistant", "content": "Hello"}
+
+
+def tool_call_stream() -> bytes:
+    """Engine stream with tool call arguments split across two chunks."""
+    start = {"index": 0, "id": "call-1", "type": "function"}
+    deltas = [
+        {"role": "assistant", "tool_calls": [{**start, "function": {"name": "weather"}}]},
+        {"tool_calls": [{"index": 0, "function": {"arguments": '{"city": '}}]},
+        {"tool_calls": [{"index": 0, "function": {"arguments": '"Oslo"}'}}]},
+    ]
+    choices = [{"index": 0, "delta": d, "token_ids": [i]} for i, d in enumerate(deltas)]
+    choices[-1]["finish_reason"] = "tool_calls"
+    return sse(*({"id": "cmpl-1", "choices": [choice]} for choice in choices))
+
+
+async def test_buffered_response_contains_tool_call(client, engines):
+    engines.queue("d0", (200, tool_call_stream()))
+
+    response = await client.post("/v1/chat/completions", json=TOOL_CHAT)
+
+    [choice] = response.json()["choices"]
+    [call] = choice["message"]["tool_calls"]
+    assert call["function"] == {"name": "weather", "arguments": '{"city": "Oslo"}'}
+    assert choice["finish_reason"] == "tool_calls"
+
+
+async def test_stream_relays_tool_call_chunks(client, engines):
+    engines.queue("d0", (200, tool_call_stream()))
+
+    response = await client.post("/v1/chat/completions", json={**TOOL_CHAT, "stream": True})
+
+    *frames, done = events(response.text)
+    parts = [f["choices"][0]["delta"]["tool_calls"][0]["function"] for f in frames]
+    assert parts == [{"name": "weather"}, {"arguments": '{"city": '}, {"arguments": '"Oslo"}'}]
+    assert frames[-1]["choices"][0]["finish_reason"] == "tool_calls"
+    assert done == "[DONE]"
+
+
+@pytest.mark.parametrize("stream", [False, True], ids=["buffered", "streamed"])
+async def test_both_engines_receive_tools_and_response_format(client, engines, stream):
+    schema = {"name": "city", "schema": {"type": "object"}}
+    extra = {"response_format": {"type": "json_schema", "json_schema": schema}, "stream": stream}
+
+    await client.post("/v1/chat/completions", json={**TOOL_CHAT, **extra})
+
+    [prefill], [decode] = engines.legs("p0"), engines.legs("d0")
+    for leg in (prefill, decode):
+        assert leg["response_format"] == extra["response_format"]
+        assert (leg["tools"], leg["tool_choice"]) == (TOOL_CHAT["tools"], "auto")
+
+
+def tool_call(finish: str | None = None) -> dict[str, object]:
+    """Chat chunk with a complete tool call."""
+    function = {"name": "weather", "arguments": '{"city": "Oslo"}'}
+    call = {"index": 0, "id": "call-1", "type": "function", "function": function}
+    return {"choices": [{"index": 0, "delta": {"tool_calls": [call]}, "finish_reason": finish}]}
+
+
+ROLE = {"choices": [{"index": 0, "delta": {"role": "assistant"}}]}
+USAGE = {"choices": [], "usage": {"prompt_tokens": 1, "completion_tokens": 80, "total_tokens": 81}}
+
+
+@pytest.mark.parametrize("stream", [False, True], ids=["buffered", "streamed"])
+async def test_trtllm_held_back_chunks_count_as_output(
+    build, connect, make_config, engines, journal, stream
+):
+    held = [{"choices": [{"index": 0, "delta": {"content": None}}]}] * 80
+    params = {"ctx_request_id": 11, "first_gen_tokens": [5]}
+    prefilled = {"choices": [{"index": 0, "disaggregated_params": params}], "prompt_token_ids": [1]}
+    engines.queue("p0", (200, prefilled))
+    engines.queue("d0", (200, sse(ROLE, *held, tool_call("tool_calls"), USAGE)))
+    client = await connect(build(make_config(backend="trtllm", connector="ucx")))
+
+    response = await client.post("/v1/chat/completions", json={**TOOL_CHAT, "stream": stream})
+
+    assert response.status_code == 200
+    assert "Oslo" in response.text
+    [row] = journal()
+    assert (row["terminal"], row["attempts"], row["output_len"]) == ("completed", 1, 80)
+
+
+async def test_sglang_tool_call_uses_engine_token_count(
+    build, connect, make_config, engines, journal
+):
+    engines.queue("d0", (200, sse(ROLE, tool_call("tool_calls"), USAGE)))
+    client = await connect(build(make_config(backend="sglang", connector="mooncake")))
+
+    response = await client.post("/v1/chat/completions", json=TOOL_CHAT)
+
+    assert response.json()["usage"]["completion_tokens"] == 80
+    [decode] = engines.legs("d0")
+    assert decode["stream_options"] == {"include_usage": True}
+    [row] = journal()
+    assert (row["output_len"], row["token_accounting"]) == (80, "reported")
+
+
+HELD = {"choices": [{"index": 0, "delta": {"content": None}}]}
+
+
+@pytest.mark.parametrize(
+    ("fleet", "started", "gap", "gaps"),
+    [
+        ({"backend": "trtllm", "connector": "ucx"}, [ROLE, HELD], 0.01, 1),
+        ({"backend": "sglang", "connector": "mooncake"}, [ROLE], 3.0, 79),
+    ],
+    ids=["trtllm", "sglang"],
+)
+async def test_held_back_tool_call_is_not_a_stall(
+    build, connect, make_config, engines, monkeypatch, fleet, started, gap, gaps
+):
+    app = build(make_config(**fleet))
+    monitor, now, release, stalled = app.state.router.monitor, [1000.0], asyncio.Event(), []
+    record = monitor.output_token
+    monkeypatch.setattr(monitor, "_clock", lambda: now[0])
+
+    def hold() -> None:
+        if not release.is_set():
+            now[0] += gap
+            stalled.append(monitor.stalled_gap("d0"))
+            release.set()
+
+    def output_token(iid: str, rid: str) -> None:
+        record(iid, rid)
+        asyncio.get_running_loop().call_soon(hold)
+
+    monkeypatch.setattr(monitor, "output_token", output_token)
+    params = {"ctx_request_id": 11, "first_gen_tokens": [5]}
+    prefilled = {"choices": [{"index": 0, "disaggregated_params": params}], "prompt_token_ids": [1]}
+    if fleet["backend"] == "trtllm":
+        engines.queue("p0", (200, prefilled))
+    call = sse(tool_call("tool_calls"), USAGE)
+    engines.queue("d0", (200, [sse(*started, done=False), release, call]))
+    client = await connect(app)
+
+    request = client.post("/v1/chat/completions", json=TOOL_CHAT)
+    response = await asyncio.wait_for(request, 1)
+
+    assert response.status_code == 200
+    assert stalled[0] < 0.02
+    assert monitor.current_token_interval("d0") == pytest.approx(gap / gaps)
+
+
+@pytest.mark.parametrize(("cause", "served_by"), [("liveness", "d1"), ("drift", "d0")])
+async def test_silent_tool_call_retries_only_on_lost_engine(
+    build, connect, make_config, engines, journal, monkeypatch, cause, served_by
+):
+    fleet = [(f"p{i}", Role.PREFILL) for i in (0, 1)] + [(f"d{i}", Role.DECODE) for i in (0, 1)]
+    fields = {"backend": "sglang", "connector": "mooncake", "decode_read_timeout_s": 0.05}
+    app = build(make_config(fleet, **fields))
+    router, release, call = app.state.router, asyncio.Event(), sse(tool_call("tool_calls"), USAGE)
+
+    def eject(iid: str, rid: str) -> None:
+        router.scheduler.eject(iid, cause)
+        asyncio.get_running_loop().call_later(0.2, release.set)
+
+    monkeypatch.setattr(router.monitor, "output_started", eject)
+    engines.queue("d0", (200, [sse(ROLE, done=False), release, call]))
+    engines.queue("d1", (200, call))
+    client = await connect(app)
+
+    response = await client.post("/v1/chat/completions", json=TOOL_CHAT)
+
+    assert "Oslo" in response.text
+    [row] = journal()
+    assert (row["terminal"], row["decode_iid"]) == ("completed", served_by)
+
+
+async def test_sglang_completion_counts_token_ids(build, connect, make_config, engines, journal):
+    engines.queue("d0", (200, sse(chunk("a", 1), chunk("b", 2, finish_reason="stop"), USAGE)))
+    client = await connect(build(make_config(backend="sglang", connector="mooncake")))
+    options = {"stream": True, "stream_options": {"include_usage": True}}
+
+    await client.post("/v1/completions", json={**PROMPT, **options})
+
+    [row] = journal()
+    assert (row["decode_tokens_observed"], row["token_accounting"]) == (2, "token_ids")
+
+
+async def test_stream_relays_sglang_extension_chunk(build, connect, make_config, engines):
+    extension = {"choices": [], "usage": None, "sglext": {"cached_tokens_details": {}}}
+    engines.queue("d0", (200, sse(ROLE, tool_call("tool_calls"), extension, USAGE)))
+    client = await connect(build(make_config(backend="sglang", connector="mooncake")))
+
+    response = await client.post("/v1/chat/completions", json={**TOOL_CHAT, "stream": True})
+
+    assert "sglext" in response.text
+    assert "completion_tokens" not in response.text
+
+
+@pytest.mark.parametrize(
+    ("fleet", "field", "value"),
+    [
+        (
+            {"backend": "trtllm", "connector": "ucx"},
+            "tool_choice",
+            {"type": "function", "function": {"name": "weather"}},
+        ),
+        ({}, "include_reasoning", False),
+        ({}, "include_reasoning", 0),
+    ],
+    ids=["trtllm-named-function", "vllm-hidden-reasoning", "vllm-zero"],
+)
+async def test_unsupported_split_request_returns_400(
+    build, connect, make_config, engines, fleet, field, value
+):
+    client = await connect(build(make_config(**fleet)))
+
+    response = await client.post("/v1/chat/completions", json={**TOOL_CHAT, field: value})
+
+    assert response.status_code == 400
+    assert response.json()["error"]["param"] == field
+    assert not engines.requests
 
 
 async def test_the_prefill_leg_asks_one_token_and_decode_receives_its_descriptor(client, engines):

@@ -11,7 +11,7 @@ hide:
   <img src="assets/social-preview.png" alt="The Narwhal logo, a black narwhal with a teal spiral tusk above the wordmark">
 </div>
 
-Narwhal serves LLM requests with separate prefill and decode engines. The router sends each request to a prefill engine, which processes the prompt, and then to a decode engine, which takes the prompt's KV cache from the prefill engine and generates the reply. As traffic changes, an engine can change roles while its model weights stay loaded.
+Narwhal serves large language model (LLM) requests with separate prefill and decode engines. The router sends each request to a prefill engine, which processes the prompt, and then to a decode engine, which takes the prompt's KV cache from the prefill engine and generates the reply. As traffic changes, an engine can change roles while its model weights stay loaded.
 
 | Component | Description |
 | --- | --- |
@@ -40,13 +40,13 @@ To run it on your own hosts, see the [SSH quick start](get-started/ssh-quick-sta
 
 ## Try it on one machine
 
-With Narwhal [installed](get-started/index.md) on a Linux or WSL2 machine, this command starts four llama.cpp engines and a router, then changes the load so that the engines change roles:
+With Narwhal [installed](get-started/index.md) on a Linux, WSL2, or Apple silicon macOS machine, this command starts four llama.cpp engines and a router, then changes the load so that the engines change roles:
 
 ```bash
 narwhal dev demo
 ```
 
-It runs on an NVIDIA GPU or on the CPU alone. The [local quick start](get-started/local-quick-start.md) covers the rest.
+It runs on an NVIDIA GPU, an Apple silicon GPU, or the CPU alone. The [local quick start](get-started/local-quick-start.md) covers the rest.
 
 ## Documentation
 

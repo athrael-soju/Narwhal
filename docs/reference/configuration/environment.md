@@ -45,6 +45,7 @@ Some settings accept the name of an environment variable, and the command reads 
 | `--engine-key-env` | `narwhal-attest` | Engine API key that the sidecar sends to its engine. |
 | `--model-token-env` | `narwhal deploy init` and `narwhal deploy run` | Token of a private `hf://` or `s3://` checkpoint source. |
 | `--api-key-env` | `python -m narwhal.deployment.load_trial` | Bearer token of the trial requests. |
+| `--router-token-env` | `python -m narwhal.deployment.load_trial` | Router control token for the requests to `/narwhal/state`. |
 
 ### Monitoring stack
 
@@ -93,7 +94,7 @@ The command sets `NARWHAL_PROMETHEUS_URL`, `NARWHAL_GRAFANA_URL`, `NARWHAL_GRAFA
 
 For an SGLang engine, `narwhal deploy` also sets `NARWHAL_TRANSFER_MEASURE_TOOL` and `NARWHAL_TRANSFER_MEASURE_SHA256`, the path and SHA-256 of the transfer measurement tool. The `transfer-measure` stage checks the digest before it runs the tool, and the tool reads the engine API key from `NARWHAL_ENGINE_API_KEY`.
 
-`narwhal-engine prepare --backend kubernetes` also reads these variables. For the fleet fields behind the GPU resource, the RDMA resource, the model volume, the API key Secret and the RuntimeClass, see [Kubernetes target](#kubernetes-target). The other variables have no fleet field.
+`narwhal-engine prepare --backend kubernetes` also reads these variables. For the fleet fields behind the GPU resource, the remote direct memory access (RDMA) resource, the model volume, the API key Secret and the RuntimeClass, see [Kubernetes target](#kubernetes-target). The other variables have no fleet field.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
@@ -172,7 +173,8 @@ When the fleet sets no port for an engine, `narwhal deploy` assigns engine `<n>`
 | `NARWHAL_LOAD_BALANCER_TLS_URL`, `NARWHAL_LOAD_BALANCER_TLS_BIND`, `NARWHAL_LOAD_BALANCER_TLS_CERTIFICATE` | `spec.ssh.loadBalancer.tls.url`, `spec.ssh.loadBalancer.tls.bind`, `spec.ssh.loadBalancer.tls.certificate` |
 | `NARWHAL_WITNESS_SSH` | `spec.ssh.lease.witnessHost` |
 | `NARWHAL_WITNESS_URL` | The address of `spec.ssh.lease.witnessHost`, at port 8470 |
-| `NARWHAL_NODE_<n>_SSH_PASSWORD`, `NARWHAL_ROUTER_SSH_PASSWORD`, `NARWHAL_STANDBY_ROUTER_SSH_PASSWORD`, `NARWHAL_LOAD_BALANCER_SSH_PASSWORD` | `sshPasswords.<host>` in the secrets file |
+| `NARWHAL_NODE_<n>_SSH_PASSWORD`, `NARWHAL_ROUTER_SSH_PASSWORD`, `NARWHAL_STANDBY_ROUTER_SSH_PASSWORD`, `NARWHAL_LOAD_BALANCER_SSH_PASSWORD`, `NARWHAL_WITNESS_SSH_PASSWORD` | `sshPasswords.<host>` in the secrets file |
+| `NARWHAL_ATTESTATION_KEY` | `attestationKey` in the secrets file |
 | `NARWHAL_MODEL_DIR`, `NARWHAL_NODE_<n>_MODEL_DIR` | `spec.ssh.modelDir`, `spec.ssh.engines[engine=<n>].modelDir` |
 | `NARWHAL_NODE_<n>_MODEL_PATH` | `spec.engines.model.file`, below `spec.ssh.engines[engine=<n>].modelDir` when that differs from `spec.ssh.modelDir` |
 | `NARWHAL_MODEL_SOURCE_TOKEN_ENV`, `FLEET_MODEL_TOKEN` | `modelToken` in the secrets file. `NARWHAL_MODEL_SOURCE_TOKEN_ENV` is set to the name `FLEET_MODEL_TOKEN`, and `FLEET_MODEL_TOKEN` is set to the token |

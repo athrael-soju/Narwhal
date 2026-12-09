@@ -9,11 +9,11 @@ A client sends one request to the router. A prefill engine processes the prompt 
 
 ## Disaggregated serving with role changes
 
-An LLM request has two phases. Prefill processes the prompt and builds the key-value (KV) cache. Decode generates the output tokens from that cache. The two phases load an engine differently, so a fleet can serve them on the same engines or on separate ones.
+A large language model (LLM) request has two phases. Prefill processes the prompt and builds the key-value (KV) cache. Decode generates the output tokens from that cache. The two phases load an engine differently, so a fleet can serve them on the same engines or on separate ones.
 
 An aggregated fleet runs both phases on every engine, where they compete for the same compute.
 
-![Requests pass through a round-robin router to four identical replicas, and each replica serves both prefill and decode.](../assets/architectures/aggregated.svg)
+![Requests pass through a round-robin router to four identical engines, and each engine serves both prefill and decode.](../assets/architectures/aggregated.svg)
 
 A disaggregated fleet runs each phase on its own engines, and the prefill engine hands each request's KV cache to a decode engine. With a fixed split, one pool can sit idle while the other is overloaded.
 

@@ -47,8 +47,8 @@ def test_discovery_trusts_remote_code_that_the_checkpoint_ships(setting, name, f
 def test_vllm_discovery_starts_from_the_documented_defaults(setting):
     record = discover("vllm", setting, model_dtype="float16", image_environment={"VLLM_A": "1"})
 
-    assert record["extra_args"] == ["--gpu-memory-utilization", "0.9", "--enforce-eager"]
-    assert (record["block_size"], record["max_sequences"]) == (128, 8)
+    assert record["extra_args"] == ["--gpu-memory-utilization", "0.9"]
+    assert (record["block_size"], record["max_sequences"]) == (128, 64)
     assert record["model_dtype"] == "float16"
     assert record["environment"] == {"VLLM_A": "1"}
 
@@ -93,6 +93,17 @@ def test_vllm_discovery_launches_a_gguf_file_with_its_configuration_and_pins(
     assert ("--language-model-only" in args) is text_only
     assert record["tokenizer"] == "/model"
     assert record["gguf_plugin_python_sha256"] == record["gguf_plugin_extension_sha256"] == PIN
+
+
+@pytest.mark.parametrize(
+    ("values", "eager"),
+    [(GGUF_PINS, True), ({**GGUF_PINS, "ENGINE_ARGS": "[]"}, False)],
+    ids=["default", "engine-args"],
+)
+def test_vllm_discovery_starts_a_gguf_model_eager_by_default(setting, values, eager):
+    record = discover("vllm", setting, values, model_file="/m/q4.gguf")
+
+    assert ("--enforce-eager" in record["extra_args"]) is eager
 
 
 @pytest.mark.parametrize(
@@ -159,3 +170,12 @@ def test_trtllm_discovery_records_the_backend_and_connector(setting):
     assert (record["backend"], record["connector"]) == ("trtllm", "ucx")
     assert record["prefix_caching"] is False
     assert "kv_events" not in record
+
+
+def test_trtllm_discovery_reads_guided_decoding(setting):
+    record = discover("trtllm", setting, {"GUIDED_DECODING": "false"})
+
+    assert record["guided_decoding"] is False
+    load("trtllm").engine_launcher().validate_runtime(record)
+    with pytest.raises(ValueError, match="NARWHAL_GUIDED_DECODING"):
+        discover("trtllm", setting, {"GUIDED_DECODING": "no"})

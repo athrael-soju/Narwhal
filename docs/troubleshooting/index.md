@@ -27,7 +27,7 @@ Find the first thing that you see, and follow its link. A deployment that stoppe
 | [`<run directory>: degraded`](local.md#status-reports-degraded) | `narwhal deploy status` with `--target local` |
 | **A router** | |
 | [`narwhal-serve` exits with `configure router from`, `load fleet` or `a startup check failed`](routers.md#router-startup-failures) | `narwhal-serve` on stderr |
-| [`no router stands by to take over`](routers.md#the-active-router-has-no-standby) | `narwhal fleet status` |
+| [`no router stands by to take over`](routers.md#the-primary-has-no-standby) | `narwhal fleet status` |
 | [Two routers report `narwhal_router_ready` 1, and `NarwhalMultipleRoutersReady` fires](routers.md#two-routers-are-ready) | The router metrics and alerts |
 | **An engine** | |
 | [An engine is `out of placement` with the flag `ejected`](engines.md#an-engine-is-ejected) | `narwhal fleet status` |

@@ -15,6 +15,7 @@ For every field of the resource, see [NarwhalFleet](../reference/configuration/n
 - Complete [Get started](../get-started/index.md) on the workstation.
 - Install `kubectl` on the workstation. `narwhal deploy` runs `kubectl` in the current kubeconfig context, or in the context that `NARWHAL_KUBERNETES_CONTEXT` names.
 - Bind the Role `<release>-fleet-editor` to the workstation's identity, as in [Grant write access to the fleet](helm-chart.md#grant-write-access-to-the-fleet). The identity also needs `get` on `pods` and `pods/log` in the namespace, because `narwhal deploy` reads the evidence of a run from the log of an export Job's pod.
+- To send the test request through a port-forward, also grant `get` on `services`, `get` and `list` on `pods`, and `create` on `pods/portforward`.
 - Create a volume that every engine node can mount for the checkpoint, such as a PersistentVolumeClaim in the namespace.
 
 ## Write the fleet file
@@ -63,7 +64,7 @@ Configure the following fields in `spec.engines` to control engine placement:
 | `gpusPerEngine` | Sets the GPU request of each engine pod. Each node runs as many engines as its GPUs allow. |
 | `nodes` | Specifies the node of each engine, in place of the engines that `discover` derives. |
 | `resources.gpu` | Specifies the extended resource of the GPU device plugin when the nodes offer more than one `<domain>/gpu` resource. |
-| `resources.rdma` | Specifies the extended resource of the RDMA device plugin, which `ucx_rdma` engines need. |
+| `resources.rdma` | Specifies the extended resource of the remote direct memory access (RDMA) device plugin, which `ucx_rdma` engines need. |
 | `resources.runtimeClassName` | Specifies the RuntimeClass to use when the default container runtime does not expose GPUs. |
 
 For the types and rules, see [Engines and model](../reference/configuration/engines.md).
@@ -145,7 +146,16 @@ spec:
       key: <key>
 ```
 
-To rotate a value, specify a new Secret. The pods read each value from a file of its Secret, not from an environment variable. For what each credential protects and which pods receive it, see [Security model](../concepts/security.md#credentials-in-containers).
+If you set `spec.controlTokenSecret`, point `monitoring.controlTokenSecret` in the chart at the same Secret and key so Prometheus can scrape the routers. Replace `<version>` with the installed chart version:
+
+```bash
+helm upgrade narwhal oci://ghcr.io/athrael-soju/charts/narwhal --version <version> \
+  --namespace narwhal --reset-then-reuse-values \
+  --set monitoring.controlTokenSecret.name=<secret> \
+  --set monitoring.controlTokenSecret.key=<key>
+```
+
+To rotate a value, specify a new Secret. If you rotate the control token, update `monitoring.controlTokenSecret` too. The pods read each value from a file of its Secret, not from an environment variable. For what each credential protects and which pods receive it, see [Security model](../concepts/security.md#credentials-in-containers).
 
 ## Set the routers and HAProxy
 
@@ -163,7 +173,7 @@ The controller runs two routers, `router-0` and `router-1`, and HAProxy in front
 | `spec.haproxy.clusterDomain` | `cluster.local` | Specifies the DNS domain of the cluster. |
 | `spec.haproxy.requests` | `cpu: 100m`, `memory: 256Mi` | Sets the CPU and memory requests for each HAProxy container. |
 
-For how the pair elects the serving router, see [Router lease and failover](../concepts/router-failover.md).
+For how the pair elects the primary, see [Router lease and failover](../concepts/router-failover.md).
 
 ## Deploy the fleet
 
@@ -221,13 +231,13 @@ Forward a workstation port to HAProxy in one terminal:
 kubectl port-forward --address 127.0.0.1 --namespace narwhal svc/haproxy 18000:8000
 ```
 
-Ask the serving router whether it is ready in a second terminal:
+In a second terminal, check through HAProxy that the fleet is ready:
 
 ```bash
 curl -fsS http://127.0.0.1:18000/ready
 ```
 
-HAProxy forwards `POST /v1/completions`, `POST /v1/chat/completions`, `GET /v1/models`, `GET /health`, `GET /ready` and `GET /narwhal/targets` to the serving router, and returns HTTP 404 for every other request. `GET /narwhal/targets` needs the control token, which the fleet's Prometheus sends. For the request bodies, see [Completion routes](../reference/http-api/completions.md).
+HAProxy forwards `POST /v1/completions`, `POST /v1/chat/completions`, `GET /v1/models`, `GET /health`, `GET /ready` and `GET /narwhal/targets` to the primary, and returns HTTP 404 for every other request. `GET /narwhal/targets` needs the control token, which the fleet's Prometheus sends. For the request bodies, see [Completion routes](../reference/http-api/completions.md).
 
 ## Remove the fleet
 
@@ -249,4 +259,4 @@ narwhal deploy down --target kubernetes --fleet narwhal-fleet.yaml
 narwhal deploy down --target kubernetes --fleet narwhal-fleet.yaml --delete
 ```
 
-The state claim and the model volume stay. To remove the controller as well, see [Uninstall the chart](helm-chart.md#uninstall-the-chart).
+The state claim and the model volume stay. The run directory on the workstation stays tied to the deleted fleet. When you deploy another fleet, pass a new directory with `--run`, and use it in every later command. To remove the controller as well, see [Uninstall the chart](helm-chart.md#uninstall-the-chart).

@@ -1,0 +1,1 @@
+The router returns HTTP 400 for vLLM chat requests where `include_reasoning` is not `true`, and for TensorRT-LLM chat requests that name a function in `tool_choice`. Remove `include_reasoning` or set it to `true`, or set `tool_choice` to `auto`.

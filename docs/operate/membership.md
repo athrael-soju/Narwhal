@@ -26,9 +26,8 @@ Before the request, the new engine must meet these conditions:
 
 - The engine and its attestation sidecar must be running, and the attestation must match the fleet's engine contract. The entry sets the sidecar in `attestation_url`.
 - The router's profiles file has a profile for the engine. See [Profiling engines](../measure/profiling.md).
-- The engine has its own `iid` and its own URL. The `iid` can contain only letters, digits, `.`, `_` and `-`.
+- The engine has its own `iid`, URL and `attestation_url`. The `iid` can contain only letters, digits, `.`, `_` and `-`.
 - The engine belongs to no shared-device group.
-- In a fleet whose engines keep fixed roles, the entry sets `pin`.
 
 ### Send the join request
 

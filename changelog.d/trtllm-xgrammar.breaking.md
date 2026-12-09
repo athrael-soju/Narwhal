@@ -1,0 +1,1 @@
+TensorRT-LLM engines load `xgrammar` by default. They fail to start if `xgrammar` doesn't support the model's tokenizer, or if the model directory has no tokenizer. For those models, set `NARWHAL_GUIDED_DECODING` to `false` in `spec.engines.launch`.

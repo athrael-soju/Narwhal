@@ -26,7 +26,7 @@ narwhal [-h] [--version] [--format {text,json}] {config,diagnostics,deploy,fleet
 | Option | Type | Default | Description |
 | --- | --- | --- | --- |
 | `--version` | flag | | Print the version of the installed narwhal-inference distribution and exit. |
-| `--format` | `text` or `json` | `text` | Output format. json prints one command result document on stdout and all other output on stderr. |
+| `--format` | `text` or `json` | `text` | Output format. `json` prints one command result document on stdout and all other output on stderr. |
 
 `--format` is accepted before or after the subcommand.
 
@@ -36,7 +36,7 @@ narwhal [-h] [--version] [--format {text,json}] {config,diagnostics,deploy,fleet
 
 | Option | Type | Default | Description |
 | --- | --- | --- | --- |
-| `--format` | `text` or `json` | `text` | Output format. json prints one command result document on stdout and all other output on stderr. |
+| `--format` | `text` or `json` | `text` | Output format. `json` prints one command result document on stdout and all other output on stderr. |
 
 ## `narwhal config validate`
 
