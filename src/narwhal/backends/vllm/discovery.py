@@ -14,7 +14,7 @@ from .plan import GGUF_PLUGIN_PINS
 
 IMAGE_PACKAGES = r"vllm|torch|nixl|nixl-rocm"
 GGUF_PLUGIN = "vllm-gguf-plugin"
-DEFAULT_ARGS = ["--gpu-memory-utilization", "0.9", "--enforce-eager"]
+DEFAULT_ARGS = ["--gpu-memory-utilization", "0.9"]
 GGUF_ARGS = (("--load-format", "gguf"), ("--hf-config-path", MODEL_MOUNT))
 LANGUAGE_MODEL_ONLY = "--language-model-only"
 FLEET_SETTINGS = frozenset({"LANGUAGE_MODEL_ONLY"})
@@ -66,7 +66,7 @@ def runtime(observed: dict, setting: Callable[[str, str], str]) -> dict:
         "kv_cache_dtype": "auto",
         "block_size": int(setting("BLOCK_SIZE", "128")),
         "context_length": context_length,
-        "max_sequences": int(setting("MAX_SEQUENCES", "8")),
+        "max_sequences": int(setting("MAX_SEQUENCES", "64")),
         **launch,
         "environment": environment,
         "extra_args": args,

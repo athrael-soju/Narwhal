@@ -1,0 +1,1 @@
+vLLM engines accept 64 sequences by default instead of 8, and start without `--enforce-eager`. To keep the old values, set `NARWHAL_MAX_SEQUENCES` to `8` and add `--enforce-eager` to `NARWHAL_ENGINE_ARGS` in `spec.engines.launch`.

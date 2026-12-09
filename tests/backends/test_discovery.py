@@ -47,8 +47,8 @@ def test_discovery_trusts_remote_code_that_the_checkpoint_ships(setting, name, f
 def test_vllm_discovery_starts_from_the_documented_defaults(setting):
     record = discover("vllm", setting, model_dtype="float16", image_environment={"VLLM_A": "1"})
 
-    assert record["extra_args"] == ["--gpu-memory-utilization", "0.9", "--enforce-eager"]
-    assert (record["block_size"], record["max_sequences"]) == (128, 8)
+    assert record["extra_args"] == ["--gpu-memory-utilization", "0.9"]
+    assert (record["block_size"], record["max_sequences"]) == (128, 64)
     assert record["model_dtype"] == "float16"
     assert record["environment"] == {"VLLM_A": "1"}
 
