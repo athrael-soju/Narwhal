@@ -88,6 +88,21 @@ def journal_rows_command(journal: str, run_id: str) -> str:
     )
 
 
+def output_check_command(fleet_file: str, router_url: str, journal: str) -> str:
+    """Shell command that runs the output check on a router host."""
+    options = ["--fleet", fleet_file, "--router-url", router_url, "--journal", journal]
+    return shlex.join(["narwhal-check", "--check-output", *options, "--format", "json"])
+
+
+def journal_path(context: StageContext, router: str) -> str:
+    """Journal path that router-start recorded for a router."""
+    started = ssh_target.read_json(context.outputs("router-start", router) / "router.json")
+    journal = started.get("journal")
+    if not isinstance(journal, str):
+        raise ValueError(f"router-start[{router}] didn't record a journal path; restart the router")
+    return journal
+
+
 class TrialRun:
     """Capacity trial offered from the workstation through SSH forwards."""
 
@@ -100,7 +115,13 @@ class TrialRun:
             raise ValueError("the trial stage runs only with --trial")
         definition = capacity.load(self.deployment.trial_snapshot)
         write_private(context.directory / "trial.json", self.deployment.trial_snapshot.data)
-        result: dict[str, Any] = {"passed": False, "rates": [], "series": [], "ring": None}
+        result: dict[str, Any] = {
+            "passed": False,
+            "rates": [],
+            "series": [],
+            "ring": None,
+            "output": None,
+        }
         try:
             self._trial(context, definition, result)
         except Exception as error:
@@ -215,9 +236,22 @@ class TrialRun:
             f"> {work}/ring.json",
             host_id=self.deployment.primary(),
         )
-        result.update(ring="passed", passed=True)
+        result["ring"] = "passed"
+        router = str(result["rates"][-1]["control"]["after"]["router"])
+        url = self.deployment.router_url(router)
+        self.deployment.routers.router_step(
+            context,
+            "check the output of split requests",
+            # Each step fetches the whole directory, and the first one already fetched ring.json.
+            f"rm -f {work}/ring.json && "
+            f"{output_check_command(fleet_file, url, journal_path(context, router))} "
+            f"> {work}/output.json",
+            host_id=router,
+        )
+        result.update(output="passed", passed=True)
         self.deployment.announce(
-            "trial: every rate, the reconciliation, the series and the KV ring passed"
+            "trial: every rate, the reconciliation, the series, the KV ring and the output check "
+            "passed"
         )
 
     def _offer(
@@ -401,12 +435,7 @@ class TrialRun:
         ssh = self.deployment.ssh(context, env)
         rows = []
         for router in self.deployment.topology().instances(ROUTER):
-            started = ssh_target.read_json(context.outputs("router-start", router) / "router.json")
-            journal = started.get("journal")
-            if not isinstance(journal, str):
-                raise ValueError(
-                    f"router-start[{router}] recorded no journal path; start its router again"
-                )
+            journal = journal_path(context, router)
             output = ssh.run(
                 self.deployment.host(router),
                 context.stage,

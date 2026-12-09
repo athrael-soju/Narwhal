@@ -96,15 +96,17 @@ The stage writes these files to its attempt directory in the [run directory](run
 | `rate-<rate>-samples-before.json` | Router samples, written only for a router pair when no single router controlled the fleet before the rate. |
 | `series.json` | Prometheus query, samples and verdict of each required series. |
 | `host/ring.json` | Result of `narwhal-check --ring --format json` on the primary router host after the load. |
+| `host/output.json` | Result of `narwhal-check --check-output --format json` on the host of the router that controls the fleet. |
 
 ### `trial-result.json`
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `passed` | boolean | Whether every rate, the reconciliation, the series and the KV ring passed. |
+| `passed` | boolean | Whether every rate, the reconciliation, the series, the KV ring and the output check passed. |
 | `rates` | list | One row for each rate that ran. |
 | `series` | list | `series` and `passed` of each Prometheus series check, one row for each check. A series with several checks has several rows. |
 | `ring` | string or null | `passed` after the KV ring check passed. |
+| `output` | string or null | `passed` after the output check passed. |
 | `failure` | string | Error that ended the trial. Written on failure. |
 
 Each row of `rates` has `rate_rps`, the summary fields `offered`, `within_candidate_limits`, `attainment`, `required_attainment`, `client_schedule_valid`, `ttft_s` and `tpot_s`, and these:

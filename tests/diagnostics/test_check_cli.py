@@ -11,6 +11,7 @@ from narwhal.diagnostics.check.cli import main
 
 FLEET = "--fleet f.json"
 CALIBRATE = f"{FLEET} --calibrate-first-token --input-tokens 128 --observation-timeout-s 5"
+OUTPUT = f"{FLEET} --check-output --router-url http://r --journal j.jsonl"
 
 
 @pytest.mark.parametrize(
@@ -41,6 +42,9 @@ CALIBRATE = f"{FLEET} --calibrate-first-token --input-tokens 128 --observation-t
         pytest.param(
             f"{FLEET} --verify-evidence v.json --metrics-url http://h:1", "--metrics", id="verify"
         ),
+        pytest.param(f"{FLEET} --check-output", "--journal", id="output-inputs"),
+        pytest.param(f"{FLEET} --journal j.jsonl", "--check-output", id="journal-alone"),
+        pytest.param(f"{OUTPUT} --ring", "--check-output accepts only", id="output-ring"),
     ],
 )
 def test_conflicting_or_incomplete_options_exit_2_with_a_usage_error(capsys, argv, identifier):
