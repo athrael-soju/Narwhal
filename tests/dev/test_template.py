@@ -266,11 +266,9 @@ def torch_build(tmp_path, monkeypatch, launched_template):
 @pytest.mark.parametrize(
     ("pin", "installed"),
     [("2.13.0", "2.13.0+cu130"), ("2.13.0", "2.13.0"), ("2.13.0+cu130", "2.13.0+cu130")],
-    ids=["local-label", "release", "labelled-pin"],
+    ids=["local-label", "release", "labeled-pin"],
 )
-def test_materialize_matches_the_local_version_label_of_a_pin(
-    gpus, materialize, torch_build, pin, installed
-):
+def test_materialize_accepts_torch_label(gpus, materialize, torch_build, pin, installed):
     gpus(CARD)
     torch_build(pin, installed)
 
@@ -282,9 +280,7 @@ def test_materialize_matches_the_local_version_label_of_a_pin(
     [("2.13.0", "2.14.0+cu130"), ("2.13.0+cu130", "2.13.0+cu129")],
     ids=["other-release", "other-label"],
 )
-def test_materialize_refuses_a_build_that_differs_from_the_pin(
-    gpus, materialize, torch_build, pin, installed
-):
+def test_materialize_refuses_other_torch_build(gpus, materialize, torch_build, pin, installed):
     gpus(CARD)
     torch_build(pin, installed)
 

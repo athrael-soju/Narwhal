@@ -23,7 +23,7 @@ TORCH_BUILDS = pytest.mark.parametrize(
         ("2.13.0+cu130", "2.13.0+cu130", True),
         ("2.13.0+cu130", "2.13.0+cu129", False),
     ],
-    ids=["local-label", "other-release", "labelled-pin", "other-label"],
+    ids=["local-label", "other-release", "labeled-pin", "other-label"],
 )
 
 
@@ -204,9 +204,7 @@ def test_trtllm_check_fails_for_an_image_that_differs_from_the_plan(
 
 
 @TORCH_BUILDS
-def test_trtllm_check_matches_the_local_version_label_of_a_pin(
-    trtllm_image, distribution, capsys, pin, installed, accepted
-):
+def test_trtllm_check_torch_label(trtllm_image, distribution, capsys, pin, installed, accepted):
     distribution("torch", installed)
     expected = {"tensorrt_llm": "1.4.0", "torch": pin}
     config = trtllm_image / "engine.json"
@@ -222,9 +220,7 @@ def test_trtllm_check_matches_the_local_version_label_of_a_pin(
 
 
 @TORCH_BUILDS
-def test_sglang_check_matches_the_local_version_label_of_a_pin(
-    distribution, capsys, pin, installed, accepted
-):
+def test_sglang_check_torch_label(distribution, capsys, pin, installed, accepted):
     distribution("torch", installed)
 
     with pytest.raises(SystemExit):
@@ -234,9 +230,7 @@ def test_sglang_check_matches_the_local_version_label_of_a_pin(
 
 
 @TORCH_BUILDS
-def test_vllm_runtime_probe_matches_the_local_version_label_of_a_pin(
-    tmp_path, distribution, pin, installed, accepted
-):
+def test_vllm_probe_torch_label(tmp_path, distribution, pin, installed, accepted):
     site = distribution("torch", installed)
     context = vllm_context(tmp_path, {"layer_types": ["attention"]}, packages={"torch": pin})
     argv = load("vllm").engine_launcher().runtime_probe(context)
