@@ -66,14 +66,14 @@ The launch entry of each engine in the generated document then has the value as 
 | `TENSOR_PARALLEL_SIZE` | The number of GPUs of the engine | All | Tensor parallel size. |
 | `MODEL_DTYPE` | The dtype of the checkpoint, or `bfloat16` when the checkpoint sets none | All | Model dtype: `bfloat16` or `float16`. |
 | `CONTEXT_LENGTH` | `max_position_embeddings` of the checkpoint, at most 16384 | All | Context length in tokens. |
-| `MAX_SEQUENCES` | `8` for vLLM. Unset for SGLang and TensorRT-LLM | All | Value of `runtime.max_sequences`. |
+| `MAX_SEQUENCES` | `64` for vLLM. Unset for SGLang and TensorRT-LLM | All | Value of `runtime.max_sequences`. |
 | `BLOCK_SIZE` | `128` | vLLM | Value of `runtime.block_size`. |
 | `PREFIX_CACHING` | Unset | All | `true` or `false`. Value of `runtime.prefix_caching`. |
 | `KV_EVENTS` | Unset | vLLM, SGLang | `true` or `false`. Value of `runtime.kv_events`. TensorRT-LLM accepts only `false`. |
 | `TOKENIZER` | Unset. `/model` for a GGUF model on vLLM | All | Value of `runtime.tokenizer`. |
 | `LANGUAGE_MODEL_ONLY` | Unset | vLLM | `true` or `false`. For a multimodal GGUF model, discovery adds `--language-model-only` unless the value is `false`. Fleet-wide only. |
 | `GUIDED_DECODING` | Unset | TensorRT-LLM | `true` or `false`. Value of `runtime.guided_decoding`. |
-| `ENGINE_ARGS` | `["--gpu-memory-utilization", "0.9", "--enforce-eager"]` for vLLM, `[]` for the others | All | JSON array that becomes `runtime.extra_args`. |
+| `ENGINE_ARGS` | `["--gpu-memory-utilization", "0.9"]` for vLLM, plus `"--enforce-eager"` for GGUF models, `[]` for the others | All | JSON array that becomes `runtime.extra_args`. |
 | `ENGINE_ENV` | `{}` | All | JSON object of variables that override the environment carried over from the engine image. |
 | `DECODE_CUDA_GRAPH_MEMORY_GB` | None. Required. `narwhal deploy init` writes `2` for SGLang | SGLang | Value of `runtime.decode_cuda_graph_memory_gb`. |
 | `GGUF_PLUGIN_PYTHON_SHA256`, `GGUF_PLUGIN_EXTENSION_SHA256` | None. Required for a GGUF model | vLLM | SHA-256 digests of the GGUF plugin, as 64 hexadecimal digits. |
