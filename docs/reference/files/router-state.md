@@ -120,7 +120,7 @@ The lease directory can also contain `.<name>.<pid>.<hex>.tmp` and `.<name>.<pid
 | Path | `narwhal-witness --state`. On SSH hosts, `~/Narwhal-deploy/<run_id>/witness/lease.json` on the witness host. See [Run directory](run-directory.md). |
 | Written by | The lease witness |
 
-The witness writes and syncs the file before it responds to each grant of a new epoch, each grant with a changed TTL and each release. A renewal does not write it.
+The witness writes and syncs the file before it responds to each grant of a new epoch, each grant with a changed time to live (TTL) and each release. A renewal does not write it.
 
 | Field | Type | Meaning |
 | --- | --- | --- |

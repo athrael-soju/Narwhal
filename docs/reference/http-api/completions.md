@@ -82,7 +82,7 @@ The `Retry-After` header specifies how many seconds to wait before retrying. For
 | In predictive admission, no engine in the fleet can prefill the prompt within the TTFT budget | 400 | `invalid_request_error` | |
 | Any other predictive admission refusal | 429 | `server_overloaded_error` | yes |
 | The router does not hold the lease | 503 | `standby` | yes |
-| The active router is not ready | 503 | `not_ready` | yes |
+| The router is not ready | 503 | `not_ready` | yes |
 | The router controls the fleet and no engine is available | 503 | `backend_unavailable` | yes |
 | No engine can be placed: before the first attempt, or after one | 503 | `no_schedulable_engines` or `backend_unavailable` | yes |
 | `serving.request_timeout_s` expired before any output | 504 | `request_expired` | |

@@ -146,7 +146,11 @@ GATE_ROWS = (
         "The tokenize route of each live engine returns an exact token count. The gate is "
         "skipped when `engine.tokenize` is off or the dialect has no such route.",
     ),
-    ("hca", "Each engine with a KV peer on the same host publishes readable HCA counters."),
+    (
+        "hca",
+        "Each engine with a KV peer on the same host publishes readable host channel adapter "
+        "(HCA) counters.",
+    ),
     ("produce", "A prefill probe on each live engine returns handoff parameters."),
     (
         "consume",
@@ -456,7 +460,8 @@ PAGES: tuple[Page, ...] = (
                     "another engine is out of `active`. It prints one line, as "
                     "`drain <engine> at <router>: <outcome>`, with the reason of the router "
                     "after an outcome other than `ok`. The line omits ` at <router>` after a "
-                    "failure before a controlling router was found.\n\n" + DRAIN_OUTCOMES,
+                    "failure before the router that controls the fleet was found.\n\n"
+                    + DRAIN_OUTCOMES,
                 ),
                 (
                     "readmit",
@@ -883,7 +888,7 @@ PAGES: tuple[Page, ...] = (
                     "identifies the engine process. A backend whose engine does not report its "
                     "process start requires one of them.",
                     "`--kv-events` with `--model` turns on the residency routes, and `--hca` "
-                    "turns on the HCA counter route.",
+                    "turns on the counter route of the host channel adapter (HCA).",
                 ),
                 "For the routes and their responses, see "
                 "[Attestation sidecar routes](../http-api/sidecar.md). To start a sidecar by "

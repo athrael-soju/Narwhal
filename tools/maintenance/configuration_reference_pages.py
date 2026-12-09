@@ -538,8 +538,8 @@ REASONS: tuple[tuple[str, str, str], ...] = (
     (
         "Stalled",
         "SchemaStale",
-        "The installed CRD does not have the controller's schema. Apply the CRD of the release's "
-        "chart with `kubectl apply --server-side`.",
+        "The installed custom resource definition (CRD) does not have the controller's "
+        "schema. Apply the CRD of the release's chart with `kubectl apply --server-side`.",
     ),
     (
         "Stalled",
@@ -651,8 +651,8 @@ PAGES: tuple[Page, ...] = (
             Section(
                 "Cross-field rules",
                 "spec-rules:",
-                before="The NarwhalFleet CRD enforces these rules, so the API server refuses a "
-                "fleet that breaks one:",
+                before="The NarwhalFleet custom resource definition (CRD) enforces these rules, "
+                "so the API server refuses a fleet that breaks one:",
             ),
             Section("`spec.release`", "spec:release"),
             Section("`spec.images`", "spec:images"),
@@ -968,7 +968,7 @@ PAGES: tuple[Page, ...] = (
         "prints.",
         "A router loads its configuration from a fleet file, a `narwhal.fleet` JSON document. "
         "`narwhal deploy` writes it from the NarwhalFleet; for a manually started router, the "
-        "operator writes it. For that path, see [Running a router over existing "
+        "operator writes it. For that path, see [Running a router with existing "
         "engines](../../deploy/manual.md).",
         (
             Section(
@@ -1023,9 +1023,10 @@ PAGES: tuple[Page, ...] = (
         "Helm chart values",
         "Every value of the narwhal chart, with its default, allowed values and the objects "
         "that it renders.",
-        "The narwhal chart installs the NarwhalFleet CRD, the controller and the objects that "
-        "a fleet's namespace needs. Helm validates every value against `values.schema.json`. For "
-        "the task, see [Helm chart installation](../../deploy/helm-chart.md).",
+        "The narwhal chart installs the NarwhalFleet custom resource definition (CRD), the "
+        "controller and the objects that a fleet's namespace needs. Helm validates every value "
+        "against `values.schema.json`. For the task, see [Helm chart "
+        "installation](../../deploy/helm-chart.md).",
         (
             Section(
                 "Objects",

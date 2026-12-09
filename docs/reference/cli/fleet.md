@@ -15,8 +15,8 @@ Every `narwhal fleet` subcommand accepts these options:
 
 | Option | Type | Default | Description |
 | --- | --- | --- | --- |
-| `--format` | `text` or `json` | `text` | Output format. json prints one command result document on stdout and all other output on stderr. |
-| `--target` | `ssh` or `kubernetes` | `ssh` | Target that runs the fleet. With ssh, the command calls the routers over SSH. With kubernetes, the fleet controller runs the request. |
+| `--format` | `text` or `json` | `text` | Output format. `json` prints one command result document on stdout and all other output on stderr. |
+| `--target` | `ssh` or `kubernetes` | `ssh` | Target that runs the fleet. With `ssh`, the command calls the routers over SSH. With `kubernetes`, the fleet controller runs the request. |
 | `--fleet` | path | narwhal-fleet.yaml when it exists and `--router`, `--namespace` and `--run` are absent | Fleet file that narwhal deploy reads. On SSH hosts, it lists the routers and its secrets file has the control token. On Kubernetes, its metadata.namespace identifies the fleet. |
 | `--run` | path | the run directory that narwhal deploy creates for the fleet, when it exists | Run directory of narwhal deploy run. On SSH hosts, it contains the fleet file the routers loaded, which status compares with the fleet and reset returns the fleet to. drain, readmit and reset append to its action log. |
 | `--router` | string, repeatable | | Base URL of a router to call directly, such as the local end of a tunnel. Applies on SSH hosts and replaces the routers in the fleet file. Repeat the option for each router of a pair. |
@@ -57,7 +57,7 @@ narwhal fleet drain [-h] [--format {text,json}] [--target {ssh,kubernetes}] [--f
 
 The target rules of `status` apply. `--deadline` is positive and at most 86400. `--wait` is rejected with `--target kubernetes`. `--timeout` is positive.
 
-`drain` accepts one engine, because the router refuses a drain while another engine is out of `active`. It prints one line, as `drain <engine> at <router>: <outcome>`, with the reason of the router after an outcome other than `ok`. The line omits ` at <router>` after a failure before a controlling router was found.
+`drain` accepts one engine, because the router refuses a drain while another engine is out of `active`. It prints one line, as `drain <engine> at <router>: <outcome>`, with the reason of the router after an outcome other than `ok`. The line omits ` at <router>` after a failure before the router that controls the fleet was found.
 
 | Outcome | Exit status | Cause |
 | --- | --- | --- |

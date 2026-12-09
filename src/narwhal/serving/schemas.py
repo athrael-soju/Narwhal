@@ -493,7 +493,9 @@ class DecodeFloorOut(BaseModel):
 
     min_decode: int = Field(
         default=1,
-        description="Minimum of decode engines available for placement, `controller.min_decode`",
+        description=(
+            "Minimum number of decode engines available for placement, `controller.min_decode`"
+        ),
     )
     live_decode: int = Field(default=0, description="Decode engines available for placement")
     below_floor: bool = Field(
@@ -770,8 +772,8 @@ class ControllerDecisionOut(BaseModel):
         description=(
             "Predicted prefill time in seconds for queued requests. The router assigns each "
             "request to the prefill engine where it would finish first. If the request's curve "
-            "constant exceeds the largest constant already counted for that engine, add only "
-            "the difference. Otherwise add no extra constant. Null when the decision has "
+            "constant exceeds the largest constant already counted for that engine, the router "
+            "adds only the difference. Otherwise it adds no constant. Null when the decision has "
             "neither scored demand nor a TTFT projection"
         ),
     )
@@ -1615,11 +1617,15 @@ class StateOut(BaseModel):
     )
     min_prefill: int = Field(
         default=1,
-        description="Minimum of prefill engines available for placement, `controller.min_prefill`",
+        description=(
+            "Minimum number of prefill engines available for placement, `controller.min_prefill`"
+        ),
     )
     min_decode: int = Field(
         default=1,
-        description="Minimum of decode engines available for placement, `controller.min_decode`",
+        description=(
+            "Minimum number of decode engines available for placement, `controller.min_decode`"
+        ),
     )
     below_floor: BelowFloorOut = Field(
         description="Breaches of `controller.min_prefill` and the time spent below it"

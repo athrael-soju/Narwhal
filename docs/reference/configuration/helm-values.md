@@ -5,7 +5,7 @@ description: "Every value of the narwhal chart, with its default, allowed values
 
 # Helm chart values
 
-The narwhal chart installs the NarwhalFleet CRD, the controller and the objects that a fleet's namespace needs. Helm validates every value against `values.schema.json`. For the task, see [Helm chart installation](../../deploy/helm-chart.md).
+The narwhal chart installs the NarwhalFleet custom resource definition (CRD), the controller and the objects that a fleet's namespace needs. Helm validates every value against `values.schema.json`. For the task, see [Helm chart installation](../../deploy/helm-chart.md).
 
 ## Objects
 

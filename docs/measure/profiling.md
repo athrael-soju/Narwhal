@@ -82,7 +82,7 @@ Using `--only` with `--overwrite` creates a partial store containing profiles fo
 
 With a connector that runs the prefill and decode legs at the same time, as the SGLang backend does, the sweep pairs each engine with a peer engine and switches the roles of both. It restores the roles when it ends. A sweep with `--only` on such a fleet needs one of these options:
 
-- **`--router-url URL`**: The command reads `/narwhal/engines` and `/narwhal/lifecycle` from the active router, with the control token from `NARWHAL_ROUTER_TOKEN`, and fails unless the router shows the selected engines and their peers as drained or outside the fleet. Drain them first, as in [Draining and readmitting engines](../operate/drain.md).
+- **`--router-url URL`**: The command reads `/narwhal/engines` and `/narwhal/lifecycle` from the router that controls the fleet, with the control token from `NARWHAL_ROUTER_TOKEN`, and fails unless the router shows the selected engines and their peers as drained or outside the fleet. Drain them first, as in [Draining and readmitting engines](../operate/drain.md).
 - **`--no-router`**: Declares that no router serves the engines of the fleet.
 
 This command profiles one drained engine of a running fleet:

@@ -86,7 +86,7 @@ A local fleet file has `local` in place of `engines`, and of the other sections 
 
 ## Cross-field rules
 
-The NarwhalFleet CRD enforces these rules, so the API server refuses a fleet that breaks one:
+The NarwhalFleet custom resource definition (CRD) enforces these rules, so the API server refuses a fleet that breaks one:
 
 - A namespace holds one NarwhalFleet, and it is named fleet.
 - `spec.engines.modelVolume` is required on Kubernetes.

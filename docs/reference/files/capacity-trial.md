@@ -138,8 +138,8 @@ Each entry has `series`, `meaning`, the PromQL `query`, the returned `samples`, 
 | `engine` | Every engine's scrape target was up at every scrape. |
 | `request` | The routers served requests. |
 | `token` | The routers observed decode tokens, and the engines computed prompt tokens and generated output tokens. |
-| `role` | The controlling router reported every engine in a pool at every scrape. |
-| `pool-load` | The controlling router reported the prefill and decode pool loads at every scrape. |
+| `role` | The router that controls the fleet reported every engine in a pool at every scrape. |
+| `pool-load` | The router that controls the fleet reported the prefill and decode pool loads at every scrape. |
 
 ## Files of `load_trial`
 

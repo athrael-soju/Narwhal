@@ -19,7 +19,7 @@ For the schema versions that this build writes and reads, see [Command results a
 
 Every response to a completion request carries the request ID that the router assigned in the `x-request-id` header, except the HTTP 500 of an unhandled error, whose row has `"reason": "internal"`. The request row records it as `rid`. Search the journal of the router that responded:
 
-```sh
+```bash
 grep -hF '"rid": "<request ID>"' journal.jsonl*
 ```
 
