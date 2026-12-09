@@ -96,7 +96,7 @@ A dev template is a JSON document. A template whose `start` is `direct` download
 | `runtime.slots` | Requests each engine serves at once. The context size of an engine is `context_tokens` times `slots`. |
 | `runtime.memory_mib` | Memory each engine needs, in MiB, checked against the free memory before the engines start. |
 | `runtime.extra_args` | More engine server arguments. |
-| `runtime.expected_packages.<name>` | Exact version of each Python package that the engine runtime requires. |
+| `runtime.expected_packages.<name>` | Version of each Python package that the engine runtime requires. A version without a local label matches the same release with any label, such as `2.13.0+cu130` for `2.13.0`. A version with a label matches only that label. |
 | `runtime.model_dtype` | Model data type. |
 | `runtime.kv_cache_dtype` | KV cache data type. |
 | `runtime.block_size` | KV cache block size in tokens. |

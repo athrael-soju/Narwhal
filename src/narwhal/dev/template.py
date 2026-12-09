@@ -137,7 +137,7 @@ def _check_packages(packages: dict[str, str]) -> None:
             found = metadata.version(name)
         except metadata.PackageNotFoundError as exc:
             raise ValueError(f"native runtime requires installed {name}=={expected}") from exc
-        if found != expected:
+        if (found if "+" in expected else found.split("+", 1)[0]) != expected:
             raise ValueError(f"native runtime requires {name}=={expected}; found {found}")
 
 
