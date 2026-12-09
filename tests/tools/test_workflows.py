@@ -683,16 +683,77 @@ def test_ci_runs_every_job_on_each_pull_request_that_is_ready_for_review():
     jobs = dict(workflow["jobs"])
     ready = "github.event_name != 'pull_request' || !github.event.pull_request.draft"
     report = jobs.pop("report")
-    gates = jobs.pop("gates")
+    summary = jobs.pop("summary")
 
     assert triggers(workflow)["pull_request"] == {
         "branches": ["main", "integration"],
         "types": ["opened", "synchronize", "reopened", "ready_for_review"],
     }
+    assert "gates" not in workflow["jobs"]
     assert {job["if"] for job in jobs.values()} == {ready}
-    assert gates["if"] == "always()"
-    assert set(needs(gates)) == set(jobs)
-    assert needs(report) == ["gates"]
+    assert summary["if"] == f"always() && ({ready})"
+    assert set(needs(summary)) == set(jobs)
+    assert needs(report) == ["summary"]
+
+
+def test_ci_gate_reports_gates_only_for_completed_ready_pull_request_runs():
+    workflow = load("ci-gate.yml")
+    report = workflow["jobs"]["report"]
+    condition = " ".join(report["if"].split())
+
+    assert triggers(workflow) == {"workflow_run": {"workflows": ["ci"], "types": ["completed"]}}
+    assert workflow["permissions"] == {}
+    assert workflow["concurrency"] == {
+        "group": "ci-gate-${{ github.event.workflow_run.head_sha }}",
+        "cancel-in-progress": False,
+    }
+    assert report["permissions"] == {"actions": "read", "statuses": "write"}
+    assert "github.event.workflow_run.event == 'pull_request'" in condition
+    assert "github.event.workflow_run.conclusion == 'success'" in condition
+    assert "github.event.workflow_run.conclusion == 'failure'" in condition
+    assert all("uses" not in step for step in report["steps"])
+
+
+@pytest.mark.parametrize(
+    ("conclusion", "summary", "expected"),
+    [
+        ("success", "success", "state=success"),
+        ("failure", "failure", "state=failure"),
+        ("success", "", "state=failure"),
+        ("failure", "", "state=failure"),
+        ("success", "skipped", None),
+    ],
+    ids=["passed", "failed", "missing-summary", "failed-before-summary", "skipped-summary"],
+)
+def test_ci_gate_posts_the_right_gates_status(tmp_path, run_step, conclusion, summary, expected):
+    [step] = load("ci-gate.yml")["jobs"]["report"]["steps"]
+    gh = f"""
+if [ "$1" = api ] && [ "$2" != --method ]; then
+  printf '%s' {summary!r}
+else
+  printf '%s\\n' "$@" > posted
+fi
+"""
+
+    result = run_step(
+        step,
+        gh,
+        RUN_ID="42",
+        HEAD_SHA="a" * 40,
+        RUN_URL="https://github.com/example/repo/actions/runs/42",
+        CONCLUSION=conclusion,
+    )
+
+    assert result.returncode == 0, result.stderr
+    posted = tmp_path / "posted"
+    if expected is None:
+        assert not posted.exists()
+    else:
+        args = posted.read_text().splitlines()
+        assert f"repos/example/repo/statuses/{'a' * 40}" in args
+        assert expected in args
+        assert "context=gates" in args
+        assert "target_url=https://github.com/example/repo/actions/runs/42" in args
 
 
 @pytest.mark.parametrize(
@@ -975,7 +1036,7 @@ def test_ci_builds_every_image_target_the_release_pushes_and_pushes_none(jobs):
     assert loop in build
     assert 'docker build --target "$target"' in build
     assert not re.search(r"docker (?:push|login)", build)
-    assert "image" in needs(ci["gates"])
+    assert "image" in needs(ci["summary"])
 
 
 @pytest.fixture
@@ -1028,5 +1089,5 @@ def test_ci_runs_the_local_end_to_end_check_only_for_a_change_that_reaches_it():
     assert "|| true" not in changes["run"].split("reached=")[0]
     assert [step["run"] for step in gated][-1] == "make local-e2e VENV_PYTHON=python"
     assert {step["if"] for step in gated} == {"steps.changes.outputs.run == 'true'"}
-    assert "local-e2e" in needs(ci["gates"])
-    assert 'test "$LOCAL_E2E_RESULT" = success' in script(ci["gates"])
+    assert "local-e2e" in needs(ci["summary"])
+    assert 'test "$LOCAL_E2E_RESULT" = success' in script(ci["summary"])
