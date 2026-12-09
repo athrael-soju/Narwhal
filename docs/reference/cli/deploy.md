@@ -71,7 +71,7 @@ narwhal deploy init [-h] [--format {text,json}] [--target {ssh,local}] [--out OU
 | `--model` | string | | Checkpoint directory at one absolute path on every engine host, or the hf://OWNER/NAME or s3://BUCKET/PREFIX source to fetch. With `--target local`, the GGUF file or checkpoint directory that matches the checksums of the template, written as spec.local.model. |
 | `--engine-key` | flag | | Generate an engine API key in the secrets file. Applies with `--target ssh`. |
 | `--backend` | string | the backend of the launch policy | Engine backend, written as the launch entry `NARWHAL_ENGINE_BACKEND`. Applies with `--target ssh`. |
-| `--transport` | `ucx_tcp` or `ucx_rdma` | | Transport of the KV handoff, written as the launch entry `NARWHAL_TRANSFER_TRANSPORT`. `ucx_tcp` caps the context at 8192 tokens. Applies with `--target ssh` (default: none written, and discover derives `ucx_rdma` when the engines span machines that each have a host channel adapter (HCA), and `ucx_tcp` otherwise). |
+| `--transport` | `ucx_tcp` or `ucx_rdma` | none written, and discover derives `ucx_rdma` when the engines span machines that each have a host channel adapter (HCA), and `ucx_tcp` otherwise | Transport of the KV handoff, written as the launch entry `NARWHAL_TRANSFER_TRANSPORT`. `ucx_tcp` caps the context at 8192 tokens. Applies with `--target ssh`. |
 
 With `--target ssh`:
 

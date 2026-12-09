@@ -46,7 +46,7 @@ INLINE_CHOICES = 4
 # Parsers read their defaults from these variables when they are built.
 ENVIRONMENT_PREFIX = "NARWHAL_"
 BACKENDS_GROUP = "narwhal.backends"
-STATED_DEFAULT = re.compile(r"\s*\(default: ([^()]*)\)\s*$")
+STATED_DEFAULT = re.compile(r"\s*\(default: (.*)\)\s*$")
 OPTION_NAME = re.compile(r"(?<![\w`-])(--[a-z][\w-]*)(?: (\w[\w-]*))?")
 SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
 VARIABLE = re.compile(r"(?<![\w`$])([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)(?![\w`])")
