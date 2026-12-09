@@ -86,7 +86,7 @@
       "type": "gauge"
     },
     "narwhal_attainment_evidence_outcomes": {
-      "help": "Completed-request outcomes currently held as SLO outcome diagnostics",
+      "help": "Outcomes of completed, refused, failed and expired requests held as SLO outcome diagnostics",
       "series": {
         "narwhal_attainment_evidence_outcomes": []
       },
@@ -162,7 +162,7 @@
       "type": "gauge"
     },
     "narwhal_controller_decode_tokens_per_engine": {
-      "help": "Projected decode tokens per engine and profiled SLO capacity",
+      "help": "Projected decode tokens per engine, profiled SLO capacity and KV capacity",
       "series": {
         "narwhal_controller_decode_tokens_per_engine": [
           "value"
@@ -488,7 +488,7 @@
       "type": "gauge"
     },
     "narwhal_engine_draining": {
-      "help": "1 while an operator drain excludes the engine from new placement",
+      "help": "1 while a drain, a recovery or a removal excludes the engine from new placement",
       "series": {
         "narwhal_engine_draining": [
           "iid"
@@ -789,7 +789,7 @@
       "type": "gauge"
     },
     "narwhal_instance_role": {
-      "help": "Current pool assignment for each engine (1 = assigned this role)",
+      "help": "Role of each engine (1 = in this role). While the prefill pool is empty, each decode engine also has a prefill series",
       "series": {
         "narwhal_instance_role": [
           "iid",
@@ -861,7 +861,7 @@
       "type": "counter"
     },
     "narwhal_offered": {
-      "help": "Original completion requests received, including early refusals",
+      "help": "Original completion requests received, including refused and invalid requests",
       "series": {
         "narwhal_offered_total": []
       },

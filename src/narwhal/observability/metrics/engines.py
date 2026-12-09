@@ -14,7 +14,8 @@ def render_roles(state: dict) -> Iterator[Metric]:
     """Metric families for the role of each engine."""
     yield gauge(
         "narwhal_instance_role",
-        "Current pool assignment for each engine (1 = assigned this role)",
+        "Role of each engine (1 = in this role). While the prefill pool is empty, each decode "
+        "engine also has a prefill series",
         [
             ({"iid": iid, "role": role}, 1)
             for role in ("prefill", "decode")
