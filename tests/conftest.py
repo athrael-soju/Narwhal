@@ -1,4 +1,4 @@
-"""Slow test timeout, fake subprocesses, disk syncs, asyncio backend, metrics and signing keys."""
+"""Slow test timeout, fake subprocesses, disk syncs, asyncio, metrics, signing keys, promtool."""
 
 from __future__ import annotations
 
@@ -7,6 +7,8 @@ import hashlib
 import hmac
 import json
 import os
+import shutil
+import subprocess
 import threading
 from collections.abc import Callable
 from importlib.metadata import version
@@ -17,6 +19,8 @@ import pytest
 from prometheus_client.parser import text_string_to_metric_families
 from pytest_subprocess.fake_process import FakeProcess
 from pytest_subprocess.process_dispatcher import ProcessDispatcher
+
+from narwhal.observability.stack.start.services import PROMETHEUS_IMAGE
 
 SLOW_TIMEOUT_S = 30
 SERIES = Path(__file__).parent / "data" / "metric_series.json"
@@ -161,3 +165,37 @@ def earlier_signature() -> Callable[[dict[str, Any], bytes, str], str]:
         return f"sha256={digest}"
 
     return sign
+
+
+@pytest.fixture
+def promtool() -> Callable[..., subprocess.CompletedProcess[bytes]]:
+    """Runner for promtool from the pinned Prometheus image, or from PATH without the image."""
+    docker = shutil.which("docker")
+    image = (
+        docker is not None
+        and subprocess.run(
+            [docker, "image", "inspect", PROMETHEUS_IMAGE], capture_output=True, check=False
+        ).returncode
+        == 0
+    )
+    local = shutil.which("promtool")
+    if not image and local is None:
+        missing = f"neither the {PROMETHEUS_IMAGE} image nor a promtool is present"
+        if "promtool" in os.environ.get("NARWHAL_REQUIRE_TOOLS", "").split(","):
+            pytest.fail(missing)
+        pytest.skip(missing)
+
+    def run(
+        *args: str, stdin: bytes | None = None, folder: Path | None = None
+    ) -> subprocess.CompletedProcess[bytes]:
+        command = [str(local), *args]
+        if image:
+            mount = (
+                ["--volume", f"{folder}:{folder}:ro", "--workdir", str(folder)] if folder else []
+            )
+            container = [str(docker), "run", "--rm", "--interactive", "--network", "none"]
+            container += ["--user", f"{os.getuid()}:{os.getgid()}", *mount]
+            command = [*container, "--entrypoint", "promtool", PROMETHEUS_IMAGE, *args]
+        return subprocess.run(command, input=stdin, capture_output=True, check=False, cwd=folder)
+
+    return run

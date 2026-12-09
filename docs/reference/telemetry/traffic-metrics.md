@@ -9,7 +9,7 @@ These metrics count completion requests: each request that the router receives, 
 
 ## Request outcomes
 
-`narwhal_offered_total` counts every original request. The other counters split them by outcome: completed, refused before dispatch, failed, expired or cancelled by the client.
+`narwhal_offered_total` counts every original request except the refusals of a standby, which `narwhal_standby_refusals_total` counts. The other counters split the requests by outcome: completed, invalid, refused before dispatch, failed, expired or cancelled by the client.
 
 | Metric | Type | Labels | Description |
 | --- | --- | --- | --- |
@@ -80,7 +80,7 @@ One request can take more than one prefill attempt. These metrics count the HTTP
 | --- | --- | --- | --- |
 | `narwhal_contract_info` | gauge | `contract`, `version` | Machine-readable Narwhal metrics contract version. |
 | `narwhal_attainment_evidence_covered_seconds` | gauge | | Observed SLO outcome span, oldest bucket to now, capped at the retained span. |
-| `narwhal_attainment_evidence_outcomes` | gauge | | Completed-request outcomes currently held as SLO outcome diagnostics. |
+| `narwhal_attainment_evidence_outcomes` | gauge | | Outcomes of completed, failed and expired requests held as SLO outcome diagnostics. |
 | `narwhal_attainment_evidence_buckets` | gauge | | Time buckets that currently have SLO outcome diagnostics. |
 | `narwhal_attainment_evidence_pruned_total` | counter | `kind` | Attainment evidence dropped after aging beyond the retained span. |
 | `narwhal_slo_seconds` | gauge | `metric`, `slo`, `origin` | Service-level latency budget in seconds, configured or derived as origin says. |

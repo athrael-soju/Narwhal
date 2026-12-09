@@ -275,7 +275,7 @@ def render_outcomes(state: dict) -> Iterator[Metric]:
     )
     yield gauge(
         "narwhal_attainment_evidence_outcomes",
-        "Completed-request outcomes currently held as SLO outcome diagnostics",
+        "Outcomes of completed, failed and expired requests held as SLO outcome diagnostics",
         [({}, attainment.get("outcomes", 0))],
     )
     yield gauge(

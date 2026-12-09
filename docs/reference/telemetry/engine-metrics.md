@@ -21,7 +21,7 @@ For how the router excludes and readmits engines, see [Engine health](../../conc
 
 | Metric | Type | Labels | Description |
 | --- | --- | --- | --- |
-| `narwhal_instance_role` | gauge | `iid`, `role` | Current pool assignment for each engine (1 = assigned this role). |
+| `narwhal_instance_role` | gauge | `iid`, `role` | Role of each engine (1 = in this role). While the prefill pool is empty, each decode engine also has a prefill series. |
 | `narwhal_prefill_below_floor` | gauge | | 1 while the live prefill pool is below min_prefill. |
 | `narwhal_prefill_below_floor_events_total` | counter | | Prefill floor breaches. |
 | `narwhal_prefill_below_floor_seconds_total` | counter | | Seconds spent below the prefill floor. |
@@ -76,7 +76,7 @@ For how the router excludes and readmits engines, see [Engine health](../../conc
 
 | Metric | Type | Labels | Description |
 | --- | --- | --- | --- |
-| `narwhal_engine_draining` | gauge | `iid` | 1 while an operator drain excludes the engine from new placement. |
+| `narwhal_engine_draining` | gauge | `iid` | 1 while a drain, a recovery or a removal excludes the engine from new placement. |
 | `narwhal_engine_leaving` | gauge | `iid` | 1 while a removal drains the engine before it leaves the membership. |
 | `narwhal_engine_ready_to_stop` | gauge | `iid` | 1 after a drained engine has no resident work and a recorded process identity. |
 | `narwhal_engine_lifecycle_state` | gauge | `iid`, `state` | 1 for the engine's current lifecycle state. |
