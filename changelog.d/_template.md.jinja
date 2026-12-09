@@ -10,6 +10,13 @@
 {%- endif -%}
 {{- "- " ~ text ~ newline -}}
 {%- endmacro -%}
+{%- if data.get("highlight") -%}
+### Highlights{{ newline }}{{ newline }}
+{%- for text in data["highlight"] -%}
+{{- render_item(text) -}}
+{%- endfor -%}
+{{ newline }}
+{%- endif -%}
 {%- if data.get("added") -%}
 ### Added{{ newline }}{{ newline }}
 {%- for text in data["added"] -%}

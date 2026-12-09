@@ -44,7 +44,7 @@ TOWNCRIER_START = "<!-- towncrier release notes start -->"
 UNRELEASED_LINK = re.compile(rf"^\[Unreleased\]: \S+/compare/v({VERSION})\.\.\.HEAD$", re.M)
 FRAGMENTS_DIR = "changelog.d"
 FRAGMENT_TYPES = frozenset(
-    {"breaking", "added", "changed", "deprecated", "removed", "security", "fixed"}
+    {"highlight", "breaking", "added", "changed", "deprecated", "removed", "security", "fixed"}
 )
 FRAGMENT_IGNORE = frozenset({"README.md", "_template.md.jinja", ".gitkeep"})
 CREATE_COMMIT_MUTATION = """\
