@@ -18,7 +18,7 @@ Whoever submits the pull request is responsible for reviewing every line, runnin
 - Keep your diff focused on the code and text the task requires.
 - When updating a generated file, edit its source and run `make generate`.
 - Update the docs whenever a command, setting, route, metric, or journal field changes.
-- Never put credentials, network addresses, hardware details, or run outputs in commits, issues, or pull requests.
+- Never put credentials, network addresses, private paths, or raw run outputs in commits, issues, or pull requests. You may share GPU and hardware details (such as GPU model, count, and driver) and public model names in issues and pull requests.
 
 ## Verifying changes
 
