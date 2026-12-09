@@ -45,10 +45,10 @@ These values set the PersistentVolumeClaim of the state volume, where the contro
 
 | Value | Default | Values | Meaning |
 | --- | --- | --- | --- |
-| `state` | | Object | The ReadWriteMany claim that engine pods, routers and gate Jobs share. Required. |
+| `state` | | Object | The ReadWriteMany claim that the controller and its gate Jobs share. Required. |
 | `state.storageClassName` | | DNS subdomain name | StorageClass of the state volume; without one, the cluster's default StorageClass. |
 | `state.size` | `"200Gi"` | Kubernetes quantity, such as `200Gi` | Requested size of the state volume, such as 10Gi. Required. |
-| `state.claimName` | `"narwhal-state"` | DNS subdomain name | The state claim's name, which the controller passes to the engines and gate Jobs. Required. |
+| `state.claimName` | `"narwhal-state"` | DNS subdomain name | The state claim's name, which the controller passes to its gate Jobs. Required. |
 
 ## HAProxy
 

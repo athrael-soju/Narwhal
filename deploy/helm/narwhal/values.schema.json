@@ -322,7 +322,7 @@
     },
     "state": {
       "type": "object",
-      "description": "The ReadWriteMany claim that engine pods, routers and gate Jobs share",
+      "description": "The ReadWriteMany claim that the controller and its gate Jobs share",
       "additionalProperties": false,
       "properties": {
         "storageClassName": {
@@ -338,7 +338,7 @@
         "claimName": {
           "type": "string",
           "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$",
-          "description": "The state claim's name, which the controller passes to the engines and gate Jobs"
+          "description": "The state claim's name, which the controller passes to its gate Jobs"
         }
       },
       "required": [
