@@ -153,7 +153,9 @@ COMMAND_RESULTS = Page(
     "A command run with `--format json` prints one `narwhal.command-result` document on stdout "
     "and all other output on stderr. The sections below list its fields, the status and exit "
     "code of each outcome, the action log of `narwhal fleet` and the schema version of every "
-    "document Narwhal reads and writes. For the commands that accept `--format`, see the "
+    "registered contract. The calibration, profiling limits and fabric files have their own "
+    "versions: see [Profile and calibration files](profiles.md) and [Attestation and fabric "
+    "evidence](evidence.md). For the commands that accept `--format`, see the "
     "[CLI reference](../index.md).",
 )
 
@@ -239,8 +241,9 @@ A command records its own error codes. An exception that ends a command records 
 | Other OS, attribute, runtime or subprocess error | `error` | `operation_failed` |"""
 
 ACTION_LOG = (
-    "Each `narwhal fleet` action other than `status` and `watch` that is run with `--run` "
-    "appends one line to `fleet/actions.jsonl` of the run directory. The line is the document "
+    "Each `narwhal fleet` action other than `status` and `watch` appends one line to "
+    "`fleet/actions.jsonl` of the run directory. Without `--run`, it uses the default run "
+    "directory if that exists. The line is the document "
     "that the command reports in `data`: the action document of the router or the fleet "
     "controller, with `target`, `run`, `at` and `finished_at` added, and `nonce` and `namespace` "
     "on Kubernetes. The file has mode 0600 in a directory that the user owns. For the action "

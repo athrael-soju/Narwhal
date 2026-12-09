@@ -185,7 +185,9 @@ A router that starts with no `--standby-of` while the other router holds the lea
 
 `narwhal deploy run` starts the routers of a pair with these options. See [Recovering a router](../operate/routers.md).
 
-## The active router has no standby
+<a id="the-active-router-has-no-standby"></a>
+
+## The primary has no standby
 
 `narwhal fleet status` ends with the outcome `degraded` and this error, or the `NarwhalStandbyRouterDown` alert fires:
 
@@ -195,7 +197,7 @@ no router stands by to take over: <url> is <reason>
 
 `<reason>` is `no answer` for a router that did not respond, and the router's `/ready` reason otherwise. Every reason other than `shadowing` counts as no standby.
 
-1. For `no answer`, start the stopped router with `--standby-of` set to the active router.
+1. For `no answer`, start the stopped router with `--standby-of` set to the primary.
 2. For another reason, find it in [`/ready` returns HTTP 503](#ready-returns-http-503).
 
 ## Two routers are ready

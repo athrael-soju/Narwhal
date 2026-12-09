@@ -66,9 +66,9 @@ Current router and scheduler state.
 | `first_token_timeout_s` | number | Seconds a decode leg may take to return its first token, `engine.first_token_timeout_s`. |
 | `first_token_calibration` | object | First-token deadline calibration and its status on each engine. |
 | `resident` | map of objects | Legs resident on each engine in each phase, by engine ID. |
-| `pinned` | list of strings | Engines that keep their role: those with `pin` set, or every engine when the backend has fixed roles. |
-| `min_prefill` | integer | Minimum of prefill engines available for placement, `controller.min_prefill`. |
-| `min_decode` | integer | Minimum of decode engines available for placement, `controller.min_decode`. |
+| `pinned` | list of strings | Engines that keep their role because `pin` is set. |
+| `min_prefill` | integer | Minimum number of prefill engines available for placement, `controller.min_prefill`. |
+| `min_decode` | integer | Minimum number of decode engines available for placement, `controller.min_decode`. |
 | `below_floor` | object | Breaches of `controller.min_prefill` and the time spent below it. |
 | `ejected` | list of strings | Engines ejected from placement until a readmission check passes, sorted. |
 | `peer_release` | map of objects | Peer release rounds of each engine that is ejected or `drained`, `deadline_exceeded`, `validating` or `blocked`, by engine ID. Empty under the `whole_wave` restart policy. |
@@ -158,7 +158,7 @@ One role controller decision with the measurements behind it.
 | `ttft_slo_s` | number or null | TTFT target in seconds, `slo.ttft_s`. Null outside an urgent evaluation on projected TTFT. |
 | `trigger_projected_ttft_ratio` | number or null | `projected_ttft_s` divided by `ttft_slo_s`. Null outside an urgent evaluation on projected TTFT. |
 | `resident_prefill_s` | number or null | Predicted time in seconds to prefill the prompts already on the prefill engines. For each engine, the estimate includes the largest fixed prefill cost among its resident prompts once. Null outside an urgent evaluation based on projected TTFT. |
-| `queued_prefill_s` | number or null | Predicted prefill time in seconds for queued requests. The router assigns each request to the prefill engine where it would finish first. If the request's curve constant exceeds the largest constant already counted for that engine, add only the difference. Otherwise add no extra constant. Null when the decision has neither scored demand nor a TTFT projection. |
+| `queued_prefill_s` | number or null | Predicted prefill time in seconds for queued requests. The router assigns each request to the prefill engine where it would finish first. If the request's curve constant exceeds the largest constant already counted for that engine, the router adds only the difference. Otherwise it adds no constant. Null when the decision has neither scored demand nor a TTFT projection. |
 | `waiting_prefill` | integer or null | Requests waiting for prefill. Null outside an urgent evaluation on projected TTFT. |
 | `initial_projected_ttft_s` | number or null | Highest projected TTFT, in seconds, among the signals that armed the urgent evaluation. Null outside an urgent evaluation on projected TTFT. |
 | `urgent_signals` | integer or null | Signals that armed the urgent evaluation: arrivals projected to miss `slo.ttft_s`, or `slot_wait` refusals. Null outside an urgent evaluation. |
@@ -683,7 +683,7 @@ Decode engine minimum and the moves made to restore it.
 
 | Field | Type | Description |
 | --- | --- | --- |
-| `min_decode` | integer | Minimum of decode engines available for placement, `controller.min_decode`. |
+| `min_decode` | integer | Minimum number of decode engines available for placement, `controller.min_decode`. |
 | `live_decode` | integer | Decode engines available for placement. |
 | `below_floor` | boolean | Whether `live_decode` is below `min_decode`. |
 | `restoration_moves` | integer | Prefill engines moved to decode to restore `min_decode`. |

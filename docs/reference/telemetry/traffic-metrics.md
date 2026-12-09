@@ -9,13 +9,13 @@ These metrics count completion requests: each request that the router receives, 
 
 ## Request outcomes
 
-`narwhal_offered_total` counts every original request. The other counters split them by outcome: completed, refused before dispatch, failed, expired or cancelled by the client.
+`narwhal_offered_total` counts every original request except the requests a standby refuses for retry on its primary, which `narwhal_standby_refusals_total` counts. The other counters split the requests by outcome: completed, invalid, refused before dispatch, failed, expired or cancelled by the client.
 
 | Metric | Type | Labels | Description |
 | --- | --- | --- | --- |
 | `narwhal_served_total` | counter | | Requests completed without error. |
 | `narwhal_slo_met_total` | counter | | Requests completed within the TTFT and TPOT SLOs. |
-| `narwhal_offered_total` | counter | | Original completion requests received, including early refusals. |
+| `narwhal_offered_total` | counter | | Original completion requests received, including refused and invalid requests. |
 | `narwhal_unsized_offered_total` | counter | | Original requests terminated before input sizing. |
 | `narwhal_expired_total` | counter | `reason` | Original requests terminated by their admission or total deadline, by reason. |
 | `narwhal_served_after_retry_total` | counter | | Requests completed by an attempt after the first. |
@@ -51,14 +51,14 @@ One request can take more than one prefill attempt. These metrics count the HTTP
 | `narwhal_http_retained_limit` | gauge | | Maximum retained completion HTTP requests. |
 | `narwhal_http_retained_high_water` | gauge | | Largest number of retained completion HTTP requests. |
 | `narwhal_admission_inflight` | gauge | | Requests with an admission seat. |
-| `narwhal_admission_inflight_limit` | gauge | | Router in-flight limit: --max-concurrent, else serving.max_connections. |
+| `narwhal_admission_inflight_limit` | gauge | | Router in-flight limit: `--max-concurrent`, else `serving.max_connections`. |
 | `narwhal_router_loop_lag_seconds` | gauge | | Latest router event-loop wake-up lateness. |
 | `narwhal_request_sizing_delay_seconds` | gauge | | Median request sizing delay over the trailing window. |
 | `narwhal_saturation_threshold_seconds` | gauge | | Loop lag or sizing delay at which ingress returns a saturation 429. |
-| `narwhal_admission_info` | gauge | `mode` | Admission mode set by serving.admission. |
-| `narwhal_admission_margin` | gauge | | Fraction serving.admission_margin adds to the TTFT budget. |
+| `narwhal_admission_info` | gauge | `mode` | Admission mode set by `serving.admission`. |
+| `narwhal_admission_margin` | gauge | | Fraction `serving.admission_margin` adds to the TTFT budget. |
 | `narwhal_queued` | gauge | | Requests in the admission queue. |
-| `narwhal_queue_capacity` | gauge | | Capacity of the admission queue, serving.queue_capacity. |
+| `narwhal_queue_capacity` | gauge | | Capacity of the admission queue, `serving.queue_capacity`. |
 | `narwhal_queue_high_water` | gauge | | Most requests the admission queue has held. |
 | `narwhal_waiting_prefill` | gauge | | Requests that wait for a prefill seat. |
 | `narwhal_waiting_decode` | gauge | | Requests that wait for a decode seat. |
@@ -80,7 +80,7 @@ One request can take more than one prefill attempt. These metrics count the HTTP
 | --- | --- | --- | --- |
 | `narwhal_contract_info` | gauge | `contract`, `version` | Machine-readable Narwhal metrics contract version. |
 | `narwhal_attainment_evidence_covered_seconds` | gauge | | Observed SLO outcome span, oldest bucket to now, capped at the retained span. |
-| `narwhal_attainment_evidence_outcomes` | gauge | | Completed-request outcomes currently held as SLO outcome diagnostics. |
+| `narwhal_attainment_evidence_outcomes` | gauge | | Outcomes of completed, refused, failed and expired requests held as SLO outcome diagnostics. |
 | `narwhal_attainment_evidence_buckets` | gauge | | Time buckets that currently have SLO outcome diagnostics. |
 | `narwhal_attainment_evidence_pruned_total` | counter | `kind` | Attainment evidence dropped after aging beyond the retained span. |
 | `narwhal_slo_seconds` | gauge | `metric`, `slo`, `origin` | Service-level latency budget in seconds, configured or derived as origin says. |

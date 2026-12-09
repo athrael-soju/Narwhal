@@ -117,7 +117,7 @@ def load_contract(
         if targets in routers:
             raise ValueError(
                 f"--targets-url or {TARGETS_URL_ENV} names router {targets}; give the load "
-                "balancer origin that reaches the active router, or leave it unset for a single "
+                "balancer origin that reaches the primary, or leave it unset for a single "
                 "router"
             )
     elif len(routers) == 1:
@@ -125,7 +125,7 @@ def load_contract(
     else:
         raise ValueError(
             f"a router pair requires --targets-url or {TARGETS_URL_ENV}: "
-            "the load balancer origin that reaches the active router"
+            "the load balancer origin that reaches the primary"
         )
     fleet = fleet or DEFAULT_FLEET
     if not FLEET_NAME.fullmatch(fleet):
@@ -182,8 +182,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--targets-url",
-        help="origin of the load balancer that reaches the active router. A router pair requires "
-        "it",
+        help="origin of the load balancer that reaches the primary. A router pair requires it",
     )
     parser.add_argument(
         "--output-dir",

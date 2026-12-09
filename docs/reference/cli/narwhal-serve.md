@@ -48,7 +48,7 @@ narwhal-serve [-h] [--version] --fleet FLEET [--host HOST] [--port PORT]
 | `--lease-path` | string | | Lease file on storage that the primary and the standby share. |
 | `--lease-witness` | string | | Marker file on the storage of `--lease-path`. The router reads and writes the lease only while the file exists. |
 | `--kubernetes-lease` | string | | Name of the coordination.k8s.io Lease that elects the primary. The router reaches it in the namespace of its pod with the ServiceAccount of the pod. Excludes `--lease-path` and `--lease-url`. |
-| `--lease-url` | string | | Address of the narwhal-witness whose lease elects the primary, as http://HOST:PORT. The router signs its requests with NARWHAL_ROUTER_TOKEN. Excludes `--lease-path` and `--kubernetes-lease`. |
+| `--lease-url` | string | | Address of the narwhal-witness whose lease elects the primary, as http://HOST:PORT. The router signs its requests with `NARWHAL_ROUTER_TOKEN`. Excludes `--lease-path` and `--kubernetes-lease`. |
 | `--router-id` | string | the host name and the port, as HOST:PORT | Router name at the start of its lease holder name. |
 | `--lease-ttl` | float | `5.0` | Lease lifetime in seconds. It must exceed `--lease-renew-interval` plus `--lease-safety-margin`. With `--kubernetes-lease` it must be a whole number. |
 | `--lease-renew-interval` | float | `1.0` | Seconds between lease renewals. Positive. |

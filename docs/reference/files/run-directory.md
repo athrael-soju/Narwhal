@@ -81,6 +81,7 @@ The run directory is on the workstation.
 | Entry | Content |
 | --- | --- |
 | `deployment-status.json` | The deployment status document. |
+| `fleet/actions.jsonl` | Log of the `drain`, `readmit` and `reset` actions of `narwhal fleet` that used this run directory. See [Fleet action log](command-results.md#fleet-action-log). |
 | `live/<instance>/<host>.log` | SSH log of the live probes that `plan`, `status` and `run` make outside a stage. |
 | `logs/<host>.log` | SSH log of `narwhal deploy shell --run`. |
 | `stages/.../attempt-<n>/logs/<host>.log` | SSH log of every command that the attempt ran on a host. |
@@ -149,6 +150,7 @@ The run directory on the workstation follows one fleet. The `narwhal deploy` com
 | --- | --- |
 | `kubernetes-fleet.json` | Fleet that the directory follows: `namespace`, `name`, `uid` and `context`. A fleet with another UID needs a new run directory. |
 | `kubernetes-export.json` | Attempt numbers already copied, by stage directory. |
+| `fleet/actions.jsonl` | Log of the `drain`, `readmit` and `reset` actions of `narwhal fleet` that used this run directory. See [Fleet action log](command-results.md#fleet-action-log). |
 | `kubectl/<time>-<pid>/` | Logs of the `kubectl` calls of one command. |
 | `live/` | Logs of live probes. |
 | `run.json`, `stages/` | Copied from the state volume. |

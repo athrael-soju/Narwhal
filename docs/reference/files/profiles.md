@@ -51,7 +51,8 @@ A reader rejects any other top-level field, a non-finite number, an unknown row 
 | `tpot_slope` | float | Seconds per output token for each KV token in the decode batch. A value of zero needs `decode_max_requests` and `decode_max_kv_tokens`. |
 | `tpot_request_slope` | float | Seconds per output token for each request in the decode batch. `0.0` when unset. |
 | `tpot_intercept` | float | Seconds per output token of an empty batch. |
-| `decode_min_requests`, `decode_max_requests` | integer | Smallest and largest decode concurrency measured. Required. |
+| `decode_min_requests` | integer | Smallest decode concurrency measured. Required. |
+| `decode_max_requests` | integer | Concurrency of the measured decode point with the most KV tokens. It can be below the largest concurrency measured, when that concurrency fit in the KV cache only with shorter inputs. Required. |
 | `decode_min_kv_tokens`, `decode_max_kv_tokens` | integer | Smallest and largest KV token batch measured. Required. |
 | `decode_min_output_tokens`, `decode_max_output_tokens` | integer | Shortest and longest output measured. |
 | `decode_fit_mape`, `decode_cv_mape` | float | Mean absolute percentage error of the decode fit, and its cross-validated value. Required. |

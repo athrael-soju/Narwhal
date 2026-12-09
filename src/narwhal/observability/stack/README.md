@@ -28,7 +28,7 @@ The headline **Requests** and **Latency** tables sum `increase()` over the displ
 
 Panels that show router state, such as pools, admission, queues and retry credits, read the active router. The active router is the selected router that answered its last scrape and reports ready. When there is none, it is the scraped router with the highest `narwhal_router_lease_epoch`.
 
-A router scrape failure withdraws the role, resident-request, pool and router-reported engine-state series. Deployment client samples establish end-to-end SLO attainment over offered requests.
+A router scrape failure withdraws the role, resident-request, pool and router-reported engine-state series. The router metrics cover only the requests that reach the router, and measure latency there. To measure SLO attainment over every offered request, use the request records of a load client, as the capacity trial does.
 
 ## Dashboard maintenance
 
@@ -76,12 +76,12 @@ Validate changed queries against traffic, idle engines, failed scrapes, router r
 
 ## Tool scrape job
 
-The `narwhal-tools` job in `src/narwhal/observability/stack/prometheus.yml` scrapes `narwhal-check` and `narwhal-profile` during preflight, first-token calibration and a live sweep. It scrapes the address that `make observe` reads from `NARWHAL_TOOL_METRICS_URL`. The Probing, Calibrating, Profiling and Preflight states of the engine table read its `narwhal_tool_engine_in_use`. The target is down between those operations, so the target-down alerts select only the `engines` and `narwhal-router` jobs.
+The `narwhal-tools` job in `src/narwhal/observability/stack/prometheus.yml` scrapes `narwhal-check` and `narwhal-profile` during preflight, first-token calibration and a live sweep. It scrapes the address that `make observe` reads from `NARWHAL_TOOL_METRICS_URL`. The Probing, Calibrating, Profiling and Preflight states of the engine table read its `narwhal_tool_engine_in_use`. The target is down between those operations, so the target-down alerts select only the `engines`, `narwhal-router` and `sidecars` jobs.
 
 ## Alert rules
 
 Alert rules in `src/narwhal/observability/stack/prometheus-alerts.yml`:
 
 - Prometheus publishes firing rules through `ALERTS` to the dashboard's **Fleet events** timeline.
-- Production monitoring loads the same rule file and routes page and warning severities through the deployment's alert manager.
+- Production monitoring loads the same rule file and routes page and warning severities through the deployment's alert manager. `NarwhalWatchdog` has the severity `watchdog` and always fires: route it to a dead man's switch.
 - Engine targets carry `job="engines"`, their `iid` and the `backend` label from the router's `/narwhal/targets` for engine reachability, scoped alert rows and the engine table's **Backend** column.

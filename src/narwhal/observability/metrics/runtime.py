@@ -84,7 +84,7 @@ def render_runtime(state: dict) -> Iterator[Metric]:
     lifecycle_engines = lifecycle.get("engines") or {}
     yield gauge(
         "narwhal_engine_draining",
-        "1 while an operator drain excludes the engine from new placement",
+        "1 while a drain, a recovery or a removal excludes the engine from new placement",
         [
             ({"iid": iid}, 1 if entry.get("draining") else 0)
             for iid, entry in lifecycle_engines.items()

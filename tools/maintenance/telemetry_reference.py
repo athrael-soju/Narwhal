@@ -25,6 +25,22 @@ from prometheus_client.core import Metric
 
 from tools.maintenance.http_reference import router_app
 from tools.maintenance.http_reference_pages import table
+from tools.maintenance.markdown_spans import outside_code
+
+# Metric names, settings, routes, options, commands and alert names in help and alert text.
+LITERAL = re.compile(
+    r"(?<![\w`/.:$-])("
+    r"narwhal_[a-z0-9_]+(?:\{[^}`]*\})?"
+    r"|[a-z_]+\.[a-z_][a-z_.]*[a-z_]"
+    r"|[a-z]+_[a-z0-9_]*[a-z0-9]"
+    r"|/[a-z][a-z0-9_/{}-]*[a-z0-9_}]"
+    r"|--[a-z][a-z-]*[a-z]"
+    r"|narwhal (?:deploy|dev|fleet) [a-z]+(?: --[a-z][a-z-]*(?:[ =][a-z0-9][\w.:/-]*)?)*"
+    r"|Narwhal(?!Fleet\b)[A-Z][A-Za-z]+"
+    r"|(?<=: |, )[a-z][a-z_]*(?= means )"
+    r"|(?<=and )[a-z][a-z_]*(?= means )"
+    r")(?![\w`])"
+)
 
 __all__ = [
     "ALERTS",
@@ -133,9 +149,11 @@ PAGES = (
         sections=(
             Section(
                 "Request outcomes",
-                "`narwhal_offered_total` counts every original request. The other counters "
-                "split them by outcome: completed, refused before dispatch, failed, expired or "
-                "cancelled by the client.",
+                "`narwhal_offered_total` counts every original request except the requests a "
+                "standby refuses for retry on its primary, which `narwhal_standby_refusals_total` "
+                "counts. The other counters split "
+                "the requests by outcome: completed, invalid, refused before dispatch, failed, "
+                "expired or cancelled by the client.",
                 "traffic",
                 "narwhal_(offered|unsized_offered|served|slo_met|served_after_retry|refused|"
                 "rejected|standby_refusals|invalid_requests|failed|expired|cancelled)_total",
@@ -599,7 +617,7 @@ def render_alerts(page: AlertPage, rules: Sequence[Alert]) -> str:
     parts += [table(header, *rows), page.after]
     for rule in rules:
         parts.append(f"## `{rule.name}`")
-        parts += [rule.description] if rule.description else []
+        parts += [_literals(rule.description)] if rule.description else []
         parts.append(f"```promql\n{rule.expr}\n```")
     return "\n\n".join(parts) + "\n"
 
@@ -654,9 +672,14 @@ def _merged(base: Mapping[str, Any], extra: Mapping[str, Any]) -> dict[str, Any]
 
 def _sentence(text: str) -> str:
     text = " ".join(text.split())
-    if text and text[0].islower():
+    if text and text[0].islower() and not LITERAL.match(text):
         text = text[0].upper() + text[1:]
-    return (text if not text or text[-1] in ".!?" else text + ".").replace("|", "\\|")
+    return _literals(text if not text or text[-1] in ".!?" else text + ".").replace("|", "\\|")
+
+
+def _literals(text: str) -> str:
+    """Text with its literals in backticks, outside the inline code and links it already has."""
+    return outside_code(text, lambda plain: LITERAL.sub(lambda match: f"`{match[1]}`", plain))
 
 
 if __name__ == "__main__":

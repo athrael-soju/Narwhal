@@ -71,7 +71,7 @@ The lease routes return these fields with HTTP 200 and HTTP 409. An HTTP 409 res
 | `epoch` | integer | Epoch of the lease, its fencing token. `0` before the first grant. |
 | `holder` | string | Holder name of the latest grant. Empty before the first grant. |
 | `router` | string | Router ID in the holder name: the text before its last colon, or the whole name when it has no colon. |
-| `ttl_s` | number | TTL of the lease in seconds. |
+| `ttl_s` | number | Time to live (TTL) of the lease in seconds. |
 | `remaining_s` | number | Seconds until the lease expires. Zero or negative for an expired or released lease, and `0.0` before the first grant. |
 | `hold_s` | number | Seconds for which the witness still grants no lease after a start without its state file. |
 

@@ -123,7 +123,7 @@ When moving or removing a page, map the old path to its replacement under `redir
 
 ## Checks
 
-The documentation checks read Git-tracked files, so stage new Markdown files with `git add` first. Run the checks from the repository root:
+The documentation checks read Git-tracked files, so stage new Markdown files with `git add` first. Run `make docs-setup` once, then run the checks from the repository root:
 
 ```bash
 make links docs-lint docs-build

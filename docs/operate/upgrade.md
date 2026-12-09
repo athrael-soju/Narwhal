@@ -5,7 +5,7 @@ type: guide
 
 # Upgrading a fleet
 
-On SSH hosts, pin the new release in the fleet file and run the deployment again. On Kubernetes, apply the CRD of the new release, then upgrade the chart, then update the fleet.
+On SSH hosts, pin the new release in the fleet file and run the deployment again. On Kubernetes, apply the custom resource definition (CRD) of the new release, then upgrade the chart, then update the fleet.
 
 For how to verify a release and read its manifest digest, see [Verifying a release](../deploy/release.md). For the chart values, see [Helm chart installation](../deploy/helm-chart.md).
 
