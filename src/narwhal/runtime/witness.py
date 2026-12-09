@@ -540,8 +540,9 @@ def build_parser() -> argparse.ArgumentParser:
         "--max-ttl",
         type=float,
         default=DEFAULT_MAX_TTL_S,
-        help="longest lease TTL in seconds that a router can request. A witness that starts "
-        "without its state file grants no lease for this many seconds (default: %(default)s)",
+        help="longest lease time to live (TTL) in seconds that a router can request. A witness "
+        "that starts without its state file grants no lease for this many seconds "
+        "(default: %(default)s)",
     )
     parser.add_argument(
         "--log-level",

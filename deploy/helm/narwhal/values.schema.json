@@ -638,7 +638,7 @@
               "pattern": "^[-._a-zA-Z0-9]+$"
             }
           },
-          "description": "The Secret with the fleet's control token, which Prometheus sends to the routers: spec.controlTokenSecret of the NarwhalFleet, or narwhal-router-token, key token, which the controller generates"
+          "description": "The Secret with the fleet's control token, which Prometheus sends to the routers: `spec.controlTokenSecret` of the NarwhalFleet, or the Secret `narwhal-router-token` that the controller generates, with the token under `token`"
         },
         "serviceMonitors": {
           "type": "object",

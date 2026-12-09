@@ -22,7 +22,7 @@ narwhal-witness [-h] [--version] --state STATE [--host HOST] [--port PORT] [--ma
 | `--state` | string | | Lease state file on local disk. The witness writes it before it responds to each grant and release. Required. |
 | `--host` | string | `127.0.0.1` | Bind address. |
 | `--port` | integer | `8470` | TCP port. |
-| `--max-ttl` | float | `30.0` | Longest lease TTL in seconds that a router can request. A witness that starts without its state file grants no lease for this many seconds. |
+| `--max-ttl` | float | `30.0` | Longest lease time to live (TTL) in seconds that a router can request. A witness that starts without its state file grants no lease for this many seconds. |
 | `--log-level` | `debug`, `info`, `warning` or `error` | `info` | Logging threshold. |
 
 `--port` is from 0 to 65535. `--max-ttl` is finite and positive. The witness reads the router control token from `NARWHAL_ROUTER_TOKEN`.

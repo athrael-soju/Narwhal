@@ -407,8 +407,10 @@ FACTS = (
         PRODUCT,
         WORKSTATION,
         "Topology that discover derived",
-        "Each engine's host, GPU IDs, ports, fabric interface, transport, HCA port, GID index "
-        "and RoCE mode, and the source of each derived value",
+        "Each engine's host, GPU IDs, ports, fabric interface and transport, the source of each "
+        "derived value and, for remote direct memory access (RDMA), the host channel adapter "
+        "(HCA) port, the global identifier (GID) index and the mode of RDMA over Converged "
+        "Ethernet (RoCE)",
         (_onward("roles"),),
     ),
     Fact(

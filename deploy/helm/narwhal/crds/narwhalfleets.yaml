@@ -7,7 +7,7 @@ metadata:
     "app.kubernetes.io/name": "narwhal"
     "app.kubernetes.io/part-of": "narwhal"
   annotations:
-    "narwhal-inference.com/schema-sha256": "45e66dc2d64700016fe973a22850ac3d9b5a482904350a6fd470cf2e68145d11"
+    "narwhal-inference.com/schema-sha256": "0db2f9f7c8beb6a827518830533bbd0de7bd6ac09883dc627eba741f938089c3"
 spec:
   group: "narwhal-inference.com"
   names:
@@ -269,7 +269,7 @@ spec:
                             - "driver"
                       x-kubernetes-validations:
                         - rule: "[has(self.persistentVolumeClaim), has(self.hostPath), has(self.nfs), has(self.csi)].filter(set, set).size() == 1"
-                          message: "set exactly one of persistentVolumeClaim, hostPath, nfs, csi"
+                          message: "set exactly one of persistentVolumeClaim, hostPath, nfs or csi"
                     resources:
                       type: "object"
                       description: "The device plugins' extended resources, and the engine pods' RuntimeClass"
@@ -284,7 +284,7 @@ spec:
                               message: "the kubernetes.io and k8s.io domains are reserved"
                         rdma:
                           type: "string"
-                          description: "The RDMA device plugin's extended resource name, which ucx_rdma engines need. On each engine node it exposes only the HCA in the engine's NARWHAL_TRANSFER_NET_DEVICES, shared by the engine pods and the fabric Jobs"
+                          description: "The extended resource name of the remote direct memory access (RDMA) device plugin, which ucx_rdma engines need. On each engine node it exposes only the host channel adapter (HCA) in the engine's NARWHAL_TRANSFER_NET_DEVICES, shared by the engine pods and the fabric Jobs"
                           maxLength: 316
                           pattern: "^[a-z0-9]([-a-z0-9.]*[a-z0-9])?/[A-Za-z0-9]([-A-Za-z0-9_.]*[A-Za-z0-9])?$"
                           x-kubernetes-validations:
@@ -310,7 +310,7 @@ spec:
                       properties:
                         gidIndex:
                           type: "integer"
-                          description: "The GID index of the HCA port. By default, discover selects the RoCE v2 GID that matches the fabric address, or GID 0 of an InfiniBand port"
+                          description: "The global identifier (GID) index of the HCA port. By default, discover selects the GID for RDMA over Converged Ethernet (RoCE) v2 that matches the fabric address, or GID 0 of an InfiniBand port"
                           minimum: 0
                           maximum: 255
                         roceMode:
@@ -373,7 +373,7 @@ spec:
                             properties:
                               gidIndex:
                                 type: "integer"
-                                description: "The GID index of the HCA port. By default, discover selects the RoCE v2 GID that matches the fabric address, or GID 0 of an InfiniBand port"
+                                description: "The global identifier (GID) index of the HCA port. By default, discover selects the GID for RDMA over Converged Ethernet (RoCE) v2 that matches the fabric address, or GID 0 of an InfiniBand port"
                                 minimum: 0
                                 maximum: 255
                               roceMode:
@@ -487,7 +487,7 @@ spec:
                       x-kubernetes-list-type: "atomic"
                     apiKeySecret:
                       type: "object"
-                      description: "The Secret with the engines' API key. The key check refuses a key under 32 random bytes before any engine starts. Name a new Secret to rotate the key. Without it, the controller generates the Secret narwhal-engine-key, key key, which the fleet owns"
+                      description: "The Secret with the engines' API key. The key check refuses a key under 32 random bytes before any engine starts. Name a new Secret to rotate the key. Without it, the controller generates the Secret `narwhal-engine-key`, which the fleet owns, and stores the key under `key`"
                       properties:
                         name:
                           type: "string"
@@ -1107,7 +1107,7 @@ spec:
                       message: "spec.routers.size is required with spec.routers.storageClassName"
                 controlTokenSecret:
                   type: "object"
-                  description: "The Secret with the routers' control token, which the routes that change membership, trust or lifecycle require: at least 32 random bytes, as 64 hex digits or 43 base64url characters. Name a new Secret to rotate the token. Without it, the controller generates the Secret narwhal-router-token, key token, which the fleet owns"
+                  description: "The Secret with the routers' control token, which the routes that change membership, trust or lifecycle require: at least 32 random bytes, as 64 hex digits or 43 base64url characters. Name a new Secret to rotate the token. Without it, the controller generates the Secret `narwhal-router-token`, which the fleet owns, and stores the token under `token`"
                   properties:
                     name:
                       type: "string"

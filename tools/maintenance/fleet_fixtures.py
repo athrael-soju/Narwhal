@@ -248,7 +248,7 @@ REFUSED: dict[str, Refusal] = {
     "two model volume sources": _rule(
         lambda d: _volume(d).update(hostPath={"path": "/models", "type": "Directory"}),
         "spec.engines.modelVolume",
-        "set exactly one of persistentVolumeClaim, hostPath, nfs, csi",
+        "set exactly one of persistentVolumeClaim, hostPath, nfs or csi",
     ),
     "a writable model volume": _rule(
         lambda d: _volume(d)["persistentVolumeClaim"].update(readOnly=False),

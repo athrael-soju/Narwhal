@@ -47,6 +47,7 @@ RUN_AS_GROUP_ENV = "NARWHAL_KUBERNETES_RUN_AS_GROUP"
 DEFAULT_RUN_AS = 10001
 ENGINE_USER = 0
 MODEL_VOLUME_SOURCES = ("persistentVolumeClaim", "hostPath", "nfs", "csi")
+MODEL_VOLUME_CHOICE = ", ".join(MODEL_VOLUME_SOURCES[:-1]) + " or " + MODEL_VOLUME_SOURCES[-1]
 POD_FILES = {
     "pod.py": Path(pod.__file__),
     "checkpoint.py": Path(checkpoint_module.__file__),
