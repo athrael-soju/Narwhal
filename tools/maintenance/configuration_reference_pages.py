@@ -804,7 +804,8 @@ PAGES: tuple[Page, ...] = (
                 before="TTFT is the time to first token of a request and TPOT its time per "
                 "output token. Both targets are in seconds.",
                 after="Set `spec.slo.ttftS` and `spec.slo.tpotS` together or not at all. "
-                "Without them, `fleet-limits` derives both from the profiles and calibration. "
+                "Without them, on SSH hosts and Kubernetes, `fleet-limits` derives both from the "
+                "profiles and calibration. A local fleet uses the targets of its template. "
                 "The fleet file requires `slo.ttft_s` and `slo.tpot_s`.",
             ),
             Section(

@@ -121,7 +121,7 @@ CAPABILITIES = {
 BACKEND_CAPABILITIES = (
     "`cache-capture` and `transfer-measure` run only for a backend with that capability. "
     "`narwhal deploy` runs a backend without an engine launcher only in a local fleet that starts "
-    "its engines directly. The Helm chart can also start such a backend, through "
+    "its engines directly. The Helm chart can also start such a backend through "
     "[`directEngines`](configuration/helm-values.md#direct-engines)."
 )
 

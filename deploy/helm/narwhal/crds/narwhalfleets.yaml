@@ -7,7 +7,7 @@ metadata:
     "app.kubernetes.io/name": "narwhal"
     "app.kubernetes.io/part-of": "narwhal"
   annotations:
-    "narwhal-inference.com/schema-sha256": "01675c6665d2ede4f7fa506fd91a48499677ba87d717ee111708b69389ebb0c2"
+    "narwhal-inference.com/schema-sha256": "45e66dc2d64700016fe973a22850ac3d9b5a482904350a6fd470cf2e68145d11"
 spec:
   group: "narwhal-inference.com"
   names:
@@ -516,7 +516,7 @@ spec:
                             pattern: "^NARWHAL_[A-Z0-9_]+$"
                             x-kubernetes-validations:
                               - rule: "!self.matches(r'^NARWHAL_(NODE_[0-9]+_)?(KUBERNETES_.*|KUBECTL|HELM|ENGINE_(IMAGE|MODEL_NAME|PORT|LAUNCH_CONFIG)|ATTEST_PORT|KV_SIDE_CHANNEL_PORT|UCX_TCP_PORT_RANGE|MODEL_(TREE_SHA256|PATH|SHA256|DIR|SOURCE(_.*)?)|URL|ATTESTATION_URL|IP|FABRIC_.*|RDMA_.*|RUN_DIR|ROUTER_.*|TTFT_S|TPOT_S|FIRST_TOKEN_MARGIN_S|PROFILE_.*|CALIBRATION_.*|STAGE_.*|TRIAL_.*|SSH.*|HOSTS|FLEET(_.*)?|LAUNCH_CONFIG|WHEEL.*|REQUIREMENTS.*|TOOLS_COMMIT|DEPLOYMENT_.*|ROLE|POD_.*|NODE_NAME|GPUS_PER_ENGINE|.*(SECRET|PASSWORD|PASSWD|CREDENTIAL|APIKEY).*|(.*_)?(TOKENS?|KEYS?|CREDS)(_.*)?)$')"
-                                message: "must not be a variable that another fleet field sets, or a credential, which belongs in engines.apiKeySecret or controlTokenSecret"
+                                message: "must not name a variable that another fleet field sets, or look like a credential: put credentials in engines.apiKeySecret or controlTokenSecret"
                           value:
                             type: "string"
                             description: "The variable's value"

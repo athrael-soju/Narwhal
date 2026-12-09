@@ -338,7 +338,7 @@ LOCAL_SPEC = object_field(
         "slo": {
             **SLO,
             "description": "The fleet's service-level objective, in seconds. Without ttftS and "
-            "tpotS, the fleet uses the targets of its template",
+            "tpotS, the router uses the SLO targets of the template",
         },
         "controller": router_settings.schema("controller", "The router's role controller"),
         "serving": router_settings.schema("serving", "The router's admission and queue"),
