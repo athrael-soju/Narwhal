@@ -322,7 +322,7 @@
     },
     "state": {
       "type": "object",
-      "description": "The ReadWriteMany claim that the controller and its gate Jobs share",
+      "description": "ReadWriteMany PersistentVolumeClaim shared by the controller and its gate Jobs",
       "additionalProperties": false,
       "properties": {
         "storageClassName": {
@@ -338,7 +338,7 @@
         "claimName": {
           "type": "string",
           "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$",
-          "description": "The state claim's name, which the controller passes to its gate Jobs"
+          "description": "Name of the state PersistentVolumeClaim mounted by the controller and its gate Jobs"
         }
       },
       "required": [

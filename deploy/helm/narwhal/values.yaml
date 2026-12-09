@@ -28,7 +28,7 @@ sidecarUser: 10002
 # For chart tests and development clusters on CPUs. Their fleet has no engine_contract.
 directEngines: {}
 
-# Must offer ReadWriteMany: the controller and its gate Jobs on different nodes share it.
+# Use a StorageClass that supports ReadWriteMany. The controller and gate Jobs mount this claim across nodes.
 # helm uninstall keeps the claim.
 state:
   claimName: narwhal-state

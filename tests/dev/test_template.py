@@ -246,7 +246,7 @@ def test_materialize_refuses_a_directory_that_holds_an_instance(materialize, tmp
 
 @pytest.fixture
 def torch_build(launched_template, distribution):
-    """Function that installs a torch build beside pinned vLLM and NIXL releases and pins torch."""
+    """Installer for pinned vLLM, NIXL, and torch package metadata."""
 
     def install(pin, version):
         pins = {"torch": pin, "vllm": "0.30.0", "nixl": "1.4.1"}

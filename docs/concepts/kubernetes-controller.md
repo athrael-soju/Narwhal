@@ -102,7 +102,7 @@ When a pass shows no progress for 600 seconds, the controller stops renewing the
 
 For a fleet request, the controller runs a `router-check` Job that sends the `status`, `drain`, `readmit` or `reset` to the routers, and writes the result to `status.fleetRequests`. The controller appends each `drain`, `readmit` and `reset` to the action log in the run directory. For the commands, see [Draining and readmitting engines](../operate/drain.md).
 
-For an export, the controller renders the run record and the finished attempts that the workstation lacks, and stores them in ConfigMaps owned by the export Job. The Job prints them to its log. The controller writes the name of the Job to `status.exports`, and then the SHA-256 and size of the log once the Job succeeds. The workstation reads the log and checks it against that digest. For the commands, see [Collecting diagnostics](../operate/diagnostics.md).
+For an export, the controller writes the run record and any finished attempts missing from the workstation into ConfigMaps owned by an export Job. The Job prints those ConfigMaps to its log without mounting the state volume. The controller writes the Job name to `status.exports`, then records the log's SHA-256 digest and byte size once the Job succeeds. The workstation reads the log and verifies both values. For the commands, see [Collecting diagnostics](../operate/diagnostics.md).
 
 Both kinds of request share these rules:
 

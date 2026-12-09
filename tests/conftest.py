@@ -1,4 +1,4 @@
-"""Slow test timeout, fake subprocesses, disk syncs, asyncio, metrics, signing keys, promtool."""
+"""Shared fixtures for timeouts, subprocesses, syncs, metrics, signing, promtool, and packages."""
 
 from __future__ import annotations
 
