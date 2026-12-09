@@ -17,7 +17,7 @@ The scheduler places requests only on available engines. An engine is unavailabl
 | On hold | The router keeps the engine out of placement for a set time or until an inference probe passes. | `holds`, `quarantined` |
 | Draining | An operator or a restart drains the engine. | `draining` |
 | Changing role | An engine-side role change or transfer refresh is in progress. | |
-| Unattested | With `engine_contract`, the router couldn't connect to the engine, and the engine must attest again. | |
+| Unattested | With `engine_contract`, the router couldn't connect to the engine or verify its process. The engine must attest again. | |
 
 Engines on probation remain eligible for placement but have a higher placement price. For draining and readmission checks, see [Engine lifecycle and membership](engine-lifecycle.md). For attestation, see [Engine attestation](attestation.md).
 
@@ -25,9 +25,7 @@ When an engine becomes unavailable, existing requests continue running, but the 
 
 ## Failure classes
 
-Each failed leg of a request counts against its engine in one failure class. The router tracks consecutive failures for each engine and failure class. Below `recovery.eject_after` consecutive failures, the engine keeps taking new placements, unless a [timed hold](#holds) is configured. At that number, the streak triggers the action of the class.
-
-In a fleet with `engine_contract`, one failed connection stops new placements on the engine until it attests again. A connection that times out only counts toward the streak.
+Each failed leg of a request counts against its engine in one failure class. The router tracks consecutive failures for each engine and failure class. Below `recovery.eject_after` consecutive failures, the engine keeps taking new placements, unless a [timed hold](#holds) is configured. At that number, the streak triggers the action of the class:
 
 | Class | Failures | Action | New placements on the engine |
 | --- | --- | --- | --- |
@@ -37,6 +35,8 @@ In a fleet with `engine_contract`, one failed connection stops new placements on
 | `inference_status` | The engine returned 401 or a 5xx status. | [Inference verification](#inference-verification) | Stop at once, on a hold, until the inference probe passes. A failed probe ejects the engine. |
 | `kv_handoff` | The prefill response did not contain KV handoff parameters. | [Inference verification](#inference-verification) | The same as `inference_status`. |
 | `stream` | The decode stream stopped producing data or ended without its expected terminator. | [Inference verification](#inference-verification) | The same as `inference_status`. |
+
+In a fleet with `engine_contract`, one failed connection stops new placements on the engine until it attests again. A connection that times out only counts toward the streak.
 
 !!! note "A first-token timeout does not eject the engine"
 
@@ -56,15 +56,15 @@ The router calls the health route of the engine once. When the engine responds, 
 
 When inference verification triggers, the router pauses new traffic to the engine and runs a one-token test request through a prefill-decode pair:
 
-- **Router-assigned roles:** If a decode stream failed, the router tests the engine with that request's prefill engine first, then with another available one. If those peers fail, or the failure involved no prefill engine, the suspect runs both legs itself.
-- **Engine-held roles:** The router tests a suspect decode engine with the failed request's prefill engine first, then with another available one. It tests a suspect prefill engine with the available decode engines.
+- **Router-assigned roles:** After a decode stream failure, the router tests the engine with that request's prefill engine, then with one other available prefill engine. If neither can complete the test, or after any other failure, the suspect runs both legs itself.
+- **Engine-held roles:** The router tests a suspect decode engine with an available prefill engine. After a stream failure, it tries the failed request's prefill engine first. It tests a suspect prefill engine with the available decode engines.
 
 If the engine is switching roles, the router waits until the role change finishes before running the probe.
 
 - If both legs succeed, the router clears the failure streaks and returns the engine to placement.
 - If the suspect engine fails, the router ejects it with cause `inference_probe`.
 - If the peer engine fails, the router tries the next available peer.
-- If engine-held roles leave the suspect without a peer, or verification can't run, the engine stays on hold and the router retries every `controller.monitor_interval_s * recovery.readmit_every`.
+- If an engine with an engine-held role has no available peer, or verification can't run, the engine stays on hold and the router retries every `controller.monitor_interval_s * recovery.readmit_every`.
 
 The router writes an `engine_probe` event with the probe's outcome to the journal.
 
@@ -117,7 +117,7 @@ Consecutive windows over the drift limit trigger probation and ejection:
 
 The router does not put an engine on hold, eject it after a failed probe or eject it for drift when no other available engine can serve its role. It logs that the engine stays in service. When an ejection or a drain leaves a held engine as the only one for its role, the router ends that hold with the cause `uncovered`.
 
-This protection doesn't cover connection failures, liveness, process identity, profile generation or failed role changes. The router ejects the engine in those cases even if it is the last one in its role. It also stops placing requests on an unattested engine.
+This protection doesn't cover connection failures, liveness, process identity, profile generation or failed role changes. The router ejects the engine in those cases even if it is the last one in its role. It also stops placing requests on the last engine if that engine is unattested.
 
 Requests already running on an ejected engine finish or time out. Because SGLang engines must be idle before switching roles, the router cancels requests waiting for their first token on an ejected engine if they block an urgent role change, and retries them under the normal [retry rules](admission.md#retries).
 

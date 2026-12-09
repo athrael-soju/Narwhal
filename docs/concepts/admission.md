@@ -85,7 +85,7 @@ A `slot_wait` refusal is also a signal for the role controller. See [Role contro
 
 ### Refusal response
 
-For temporary refusals, the router returns HTTP 429 (`server_overloaded_error`). The error message of a `queue` or `prompt` refusal gives the projected time and the budget. Other messages say which capacity is used up. For `queue` refusals, the router sets `retry-after` to the number of seconds over budget, rounded up to at least 1. For all other 429 refusals, the router sets `retry-after: 1`.
+For temporary refusals, the router returns HTTP 429 (`server_overloaded_error`). The error message of a `queue` or `prompt` refusal gives the projected time and the budget. Other messages say only that the engines are busy with decode work. To see which check failed, read `reason` in the journal row. For `queue` refusals, the router sets `retry-after` to the number of seconds over budget, rounded up to at least 1. For all other 429 refusals, the router sets `retry-after: 1`.
 
 If a prompt is too long to fit within the TTFT budget on any engine in the fleet, the router returns HTTP 400 (`invalid_request_error`). Shorten the prompt or raise `slo.ttft_s`.
 
@@ -112,7 +112,7 @@ The backoff before attempt `n + 1` is a random time between zero and this bound:
 bound = min(serving.retry_cap_s, serving.retry_base_s * 2 ^ (n - 1))
 ```
 
-The new attempt places both legs again, but never runs a leg on an engine that already failed that leg. An engine that couldn't be reached or dropped the connection is excluded from both legs. If the decode leg connected and then failed before any output, the retry also avoids the prefill engine of that attempt. When these exclusions rule out every engine for a leg, the request fails with HTTP 503 `backend_unavailable`.
+The new attempt places both legs again, but never runs a leg on an engine that already failed that leg. An engine that couldn't be reached or dropped the connection is excluded from both legs. If the decode leg connected and then failed before any output reached the client, the retry also avoids the prefill engine of that attempt. When these exclusions rule out every engine for a leg, the request fails with HTTP 503 `backend_unavailable`.
 
 In `predictive` mode, a retry skips the TTFT check and keeps the decode checks.
 
