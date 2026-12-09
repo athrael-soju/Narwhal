@@ -1,7 +1,4 @@
 name: ci-gate
-# GitHub gives pull request workflows from forks a read-only token, and treats a skipped required
-# check as passing. Reporting `gates` from a workflow_run workflow keeps `gates` absent on drafts
-# so drafts do not fail CI and cannot merge on a skipped check after leaving draft.
 on:
   workflow_run:
     workflows: [ci]
