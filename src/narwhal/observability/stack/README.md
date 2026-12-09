@@ -28,7 +28,7 @@ The headline **Requests** and **Latency** tables sum `increase()` over the displ
 
 Panels that show router state, such as pools, admission, queues and retry credits, read the active router. The active router is the selected router that answered its last scrape and reports ready. When there is none, it is the scraped router with the highest `narwhal_router_lease_epoch`.
 
-A router scrape failure withdraws the role, resident-request, pool and router-reported engine-state series. The router metrics measure latency at the router. To measure SLO attainment end to end, over every offered request, use the samples of a load client, as the capacity trial does.
+A router scrape failure withdraws the role, resident-request, pool and router-reported engine-state series. The router metrics cover only the requests that reach the router, and measure latency there. To measure SLO attainment over every offered request, use the request records of a load client, as the capacity trial does.
 
 ## Dashboard maintenance
 

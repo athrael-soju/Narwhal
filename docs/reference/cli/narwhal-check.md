@@ -76,7 +76,7 @@ narwhal-check [-h] [--version] [--format {text,json}] [--fleet FLEET] [--ring]
 | `model` | `/v1/models` of each live engine lists the model of the fleet. |
 | `pace` | A timed prefill on each live engine takes at most 1.5 times the fleet median, when three or more engines respond, and at most 1.5 times the time its own profile predicts. |
 | `tokenize` | The tokenize route of each live engine returns an exact token count. The gate is skipped when `engine.tokenize` is off or the dialect has no such route. |
-| `hca` | Each engine with a KV peer on the same host publishes readable HCA counters. |
+| `hca` | Each engine with a KV peer on the same host publishes readable host channel adapter (HCA) counters. |
 | `produce` | A prefill probe on each live engine returns handoff parameters. |
 | `consume` | Each probed engine pair moves the KV cache, and the consumer decodes tokens. A pair on one host must also send bytes through the HCA of the producer. |
 | `slo` | Each profiled engine meets the TPOT target at its measured bounds, and the TTFT target is not below its single-token prefill time. |

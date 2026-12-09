@@ -25,6 +25,7 @@ from prometheus_client.core import Metric
 
 from tools.maintenance.http_reference import router_app
 from tools.maintenance.http_reference_pages import table
+from tools.maintenance.markdown_spans import outside_code
 
 # Metric names, settings, routes, options, commands and alert names in help and alert text.
 LITERAL = re.compile(
@@ -34,8 +35,10 @@ LITERAL = re.compile(
     r"|[a-z]+_[a-z0-9_]*[a-z0-9]"
     r"|/[a-z][a-z0-9_/{}-]*[a-z0-9_}]"
     r"|--[a-z][a-z-]*[a-z]"
-    r"|narwhal (?:deploy|dev|fleet) [a-z]+"
-    r"|Narwhal[A-Z][A-Za-z]+"
+    r"|narwhal (?:deploy|dev|fleet) [a-z]+(?: --[a-z][a-z-]*(?:[ =][a-z0-9][\w.:/-]*)?)*"
+    r"|Narwhal(?!Fleet\b)[A-Z][A-Za-z]+"
+    r"|(?<=: |, )[a-z][a-z_]*(?= means )"
+    r"|(?<=and )[a-z][a-z_]*(?= means )"
     r")(?![\w`])"
 )
 
@@ -675,11 +678,8 @@ def _sentence(text: str) -> str:
 
 
 def _literals(text: str) -> str:
-    """Text with its literals in backticks, outside the inline code it already has."""
-    parts = text.split("`")
-    for index in range(0, len(parts), 2):
-        parts[index] = LITERAL.sub(lambda match: f"`{match[1]}`", parts[index])
-    return "`".join(parts)
+    """Text with its literals in backticks, outside the inline code and links it already has."""
+    return outside_code(text, lambda plain: LITERAL.sub(lambda match: f"`{match[1]}`", plain))
 
 
 if __name__ == "__main__":

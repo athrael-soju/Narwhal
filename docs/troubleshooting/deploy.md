@@ -47,8 +47,8 @@ The exit status shows the kind of failure:
 
 | Exit status | Meaning |
 | :---: | --- |
-| 1 | A check of the stage failed, a command of the stage exited with status 1, or a fabric edge measured below its bandwidth budget. |
-| 4 | Another error stopped the stage, such as a command that could not run or exited with another status, or the stage exceeded its time limit. |
+| 1 | A check of the stage failed, a command of the stage exited with status 1, or the measured bandwidth of a fabric edge was below its budget. |
+| 4 | The stage stopped for another reason: a command could not run or exited with a status other than 1, or the stage exceeded its time limit. |
 | 130 | The run was interrupted. |
 
 1. Read the file in the `Log` row, which the message gives after `inspect`. It has each script the stage ran on the host, its exit status and its output.

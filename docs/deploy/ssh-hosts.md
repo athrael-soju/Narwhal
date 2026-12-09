@@ -67,7 +67,7 @@ The deployment inspects each engine host from a container that Docker starts wit
 
 On a host with ROCm GPUs, the container receives `/dev/kfd` and `/dev/dri`. The engine image must give its user the group of those devices, `render` or `video`, with the group ID of the host, unless the devices grant access to every user.
 
-The device nodes of the GPUs, and the transfer devices of a fleet that uses remote direct memory access (RDMA), must grant the engine user access through their owner, group or other mode bits. The `engine-inspect` stage refuses a device that carries a POSIX access control list.
+GPU device nodes must grant the engine user access through their owner, group or other mode bits. In a fleet that uses remote direct memory access (RDMA), the transfer devices must too. The `engine-inspect` stage refuses a device that carries a POSIX access control list.
 
 ## Provide the images
 

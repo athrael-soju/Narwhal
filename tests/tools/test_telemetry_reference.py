@@ -319,3 +319,21 @@ def test_alert_text_marks_metrics_settings_routes_options_and_commands():
         "Read `narwhal_open{shop=...}` and `/narwhal/state`, check `serving.queue_capacity`, "
         "restart with `--standby-of` or `narwhal deploy run`, and see `NarwhalShopClosed`."
     ) in text
+
+
+def test_alert_text_leaves_links_code_and_fleet_names_alone():
+    page = AlertPage(ALERTS.path, ALERTS.title, ALERTS.description, ALERTS.intro, ALERTS.after)
+    rule = Alert(
+        "ShopFull",
+        "shop_open > 1",
+        "",
+        "warn",
+        "Shop is full",
+        "See [drain](../drain.md) and ``a `max_open` b``, fix the NarwhalFleet, run "
+        "narwhal deploy down --target local, and split by reason: full means no room.",
+    )
+    text = render_alerts(page, [rule])
+    assert (
+        "See [drain](../drain.md) and ``a `max_open` b``, fix the NarwhalFleet, run "
+        "`narwhal deploy down --target local`, and split by reason: `full` means no room."
+    ) in text

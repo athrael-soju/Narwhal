@@ -50,6 +50,7 @@ from tools.maintenance.configuration_reference_pages import (
     Page,
     Section,
 )
+from tools.maintenance.markdown_spans import outside_code
 
 __all__ = ["PAGES", "Page", "Section", "Table", "covered", "main", "render", "table"]
 
@@ -197,18 +198,22 @@ def _child(path: str, root: str) -> str:
 
 def _prose(text: str, literals: Sequence[str] = ()) -> str:
     """Table cell text with code names and literals marked and Markdown characters escaped."""
-    parts = []
-    last = 0
     found = CODE
     if literals:
         words = "|".join(re.escape(literal) for literal in sorted(literals, key=len, reverse=True))
         found = re.compile(rf"{CODE.pattern}|(?<![\w`])({words})(?![\w`])")
-    for match in found.finditer(text):
-        parts.append(_escape(text[last : match.start()]))
-        parts.append(_code(match[1] or match[2]))
-        last = match.end()
-    parts.append(_escape(text[last:]))
-    return "".join(parts)
+
+    def mark(plain: str) -> str:
+        parts = []
+        last = 0
+        for match in found.finditer(plain):
+            parts.append(_escape(plain[last : match.start()]))
+            parts.append(_code(match[1] or match[2]))
+            last = match.end()
+        parts.append(_escape(plain[last:]))
+        return "".join(parts)
+
+    return outside_code(text, mark, lambda span: span.replace("|", "\\|"))
 
 
 def _escape(text: str) -> str:

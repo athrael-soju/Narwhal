@@ -57,7 +57,7 @@ narwhal fleet drain [-h] [--format {text,json}] [--target {ssh,kubernetes}] [--f
 
 The target rules of `status` apply. `--deadline` is positive and at most 86400. `--wait` is rejected with `--target kubernetes`. `--timeout` is positive.
 
-`drain` accepts one engine, because the router refuses a drain while another engine is out of `active`. It prints one line, as `drain <engine> at <router>: <outcome>`, with the reason of the router after an outcome other than `ok`. The line omits ` at <router>` after a failure before a controlling router was found.
+`drain` accepts one engine, because the router refuses a drain while another engine is out of `active`. It prints one line, as `drain <engine> at <router>: <outcome>`, with the reason of the router after an outcome other than `ok`. The line omits ` at <router>` after a failure before the router that controls the fleet was found.
 
 | Outcome | Exit status | Cause |
 | --- | --- | --- |

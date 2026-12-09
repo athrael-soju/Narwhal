@@ -317,3 +317,20 @@ def test_rules_and_descriptions_mark_field_names_and_values(monkeypatch):
     assert meanings["`taint.key`"] == "Without it, operator `Exists` matches all."
     assert meanings["`taint.path`"] == "Must not hold a `.` or `..` segment."
     assert found.notes == ("`taint`: a taint without a `key` needs `operator` `Exists`.",)
+
+
+def test_rules_leave_plain_fields_and_existing_code_alone(monkeypatch):
+    pair = {
+        "type": "object",
+        "properties": {
+            "router": {"type": "string", "description": "Set ``a `b` c`` or see [it](a.md)"},
+            "port": {"type": "integer"},
+        },
+        "x-kubernetes-validations": [{"rule": "true", "message": "a router pair needs port"}],
+    }
+    monkeypatch.setattr(configuration_reference, "spec_fields", lambda: {"pair": pair})
+    found = configuration_reference.table("spec:pair")
+
+    meanings = {row[0]: row[3] for row in found.rows}
+    assert meanings["`pair.router`"] == "Set ``a `b` c`` or see [it](a.md)."
+    assert found.notes == ("`pair`: a router pair needs `port`.",)

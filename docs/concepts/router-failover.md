@@ -152,7 +152,7 @@ With `--lease-witness`, the router reads and writes the lease only while the nam
 
 `narwhal-witness` is a small HTTP server on a third host that grants the lease to one router at a time. The routers send claims, renewals and releases as requests signed with the control token, and the witness signs each response. A router treats a response whose signature does not match as a failed lease operation. For the routes and the signed headers, see [Witness routes](../reference/http-api/witness.md).
 
-The witness writes the epoch and the holder to its state file before it responds to a claim by a new holder or a release. After a restart it reads the file and keeps a held lease for one full TTL. A witness that starts without its state file grants no lease for `--max-ttl` seconds, which outlasts any lease that it granted before. For the options, see [`narwhal-witness`](../reference/cli/narwhal-witness.md).
+The witness writes the epoch and the holder to its state file before it responds to a claim by a new holder or a release. After a restart it reads the file and keeps a held lease for one full time to live (TTL). A witness that starts without its state file grants no lease for `--max-ttl` seconds, which outlasts any lease that it granted before. For the options, see [`narwhal-witness`](../reference/cli/narwhal-witness.md).
 
 ### Kubernetes Lease
 

@@ -93,6 +93,7 @@ def odd_parser() -> argparse.ArgumentParser:
     parser.add_argument("--mode", choices=("auto", "none"), help="auto for a fitting build")
     parser.add_argument("--peer", help="narwhal-witness origin")
     parser.add_argument("--store", help="read from NARWHAL_STORE_PATH")
+    parser.add_argument("--place", choices=("local", "ssh"), help="start a local fleet, or ssh")
     parser.add_argument("--listen", help="http://host:port address of a listener")
     parser.add_argument(
         "--name", default=os.environ.get("NARWHAL_TEST_NAME", "default"), help="fleet name"
@@ -276,8 +277,9 @@ def test_option_and_its_choice_share_one_code_span():
         ("`--listen`", "http://host:port address of a listener."),
         ("`--name`", "Fleet name."),
         ("`--store`", "Read from `NARWHAL_STORE_PATH`."),
+        ("`--place`", "Start a local fleet, or `ssh`."),
     ],
-    ids=["option", "underscore", "dot", "choice", "command", "url", "word", "variable"],
+    ids=["option", "underscore", "dot", "choice", "command", "url", "word", "variable", "article"],
 )
 def test_description_starts_with_a_capital_unless_its_first_word_is_a_literal(option, description):
     assert row(option).description == description

@@ -19,7 +19,7 @@ To deploy a fleet after the installation, see [Deploying to Kubernetes](kubernet
 | Storage | A StorageClass that offers ReadWriteMany for the state claim. The claim requests 200Gi by default. |
 | Shared storage ownership | The storage preserves the numeric user and group IDs that each client sets on a file. |
 | GPU device plugin | On every engine node |
-| RDMA device plugin | On every engine node, for a fleet whose engines use `ucx_rdma` |
+| Remote direct memory access (RDMA) device plugin | On every engine node, for a fleet whose engines use `ucx_rdma` |
 | Network plugin | One that enforces NetworkPolicy |
 | Pod Security | The `privileged` level in the namespace |
 

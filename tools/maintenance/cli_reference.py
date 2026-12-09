@@ -22,6 +22,7 @@ for entry in (ROOT, ROOT / "src"):
         sys.path.insert(0, str(entry))
 
 from tools.maintenance.cli_reference_pages import PAGES, Command, Page
+from tools.maintenance.markdown_spans import outside_code
 
 __all__ = ["PAGES", "Command", "Page", "Row", "Section", "load", "main", "render", "sections"]
 
@@ -313,12 +314,16 @@ def _values(text: str, listed: Sequence[str]) -> str:
     patterns = [VARIABLE]
     if listed:
         words = "|".join(re.escape(value) for value in sorted(listed, key=len, reverse=True))
-        patterns.append(re.compile(rf"(?<![\w`.-])({words})(?![\w`-])"))
-    parts = text.split("`")
-    for index in range(0, len(parts), 2):
+        # A value after an article is an ordinary word, as in "a local fleet".
+        after = r"(?<![\w`.-])(?<!\ba )(?<!\ban )(?<!\bthe )"
+        patterns.append(re.compile(rf"{after}({words})(?![\w`-])"))
+
+    def mark(plain: str) -> str:
         for pattern in patterns:
-            parts[index] = pattern.sub(lambda match: _code(match[1]), parts[index])
-    return "`".join(parts)
+            plain = pattern.sub(lambda match: _code(match[1]), plain)
+        return plain
+
+    return outside_code(text, mark)
 
 
 def _capitalized(text: str, literals: Sequence[str]) -> str:

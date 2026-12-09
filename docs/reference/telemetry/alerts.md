@@ -113,7 +113,7 @@ sum without (instance, reason) (rate(narwhal_failed_total[5m])) > 0.5
 
 ## `NarwhalRejectedRising`
 
-Rejected requests alone exceed 1% of offered requests, the share at which the dashboard's Dropped headline turns yellow. Split `narwhal_rejected_total` by reason: `inflight_limit` means requests filled the router in-flight limit and `serving.queue_capacity`, saturated means event-loop lag or request sizing delay reached the saturation threshold, and `not_ready` means the router was not ready to serve.
+Rejected requests alone exceed 1% of offered requests, the share at which the dashboard's Dropped headline turns yellow. Split `narwhal_rejected_total` by reason: `inflight_limit` means requests filled the router in-flight limit and `serving.queue_capacity`, `saturated` means event-loop lag or request sizing delay reached the saturation threshold, and `not_ready` means the router was not ready to serve.
 
 ```promql
 sum without (instance, reason) (rate(narwhal_rejected_total[5m])) / sum without (instance) (rate(narwhal_offered_total[5m])) > 0.01
@@ -121,7 +121,7 @@ sum without (instance, reason) (rate(narwhal_rejected_total[5m])) / sum without 
 
 ## `NarwhalExpiredRising`
 
-Expired requests alone exceed 1% of offered requests, the share at which the dashboard's Dropped headline turns yellow. Split `narwhal_expired_total` by reason: `queue_timeout` means a queue wait reached `serving.queue_timeout_s`, deadline means `serving.request_timeout_s` expired, and handoff means a prefilled request reached its KV handoff bound before decode dispatch. Compare queue depth and wait by stage on the dashboard.
+Expired requests alone exceed 1% of offered requests, the share at which the dashboard's Dropped headline turns yellow. Split `narwhal_expired_total` by reason: `queue_timeout` means a queue wait reached `serving.queue_timeout_s`, `deadline` means `serving.request_timeout_s` expired, and `handoff` means a prefilled request reached its KV handoff bound before decode dispatch. Compare queue depth and wait by stage on the dashboard.
 
 ```promql
 sum without (instance, reason) (rate(narwhal_expired_total[5m])) / sum without (instance) (rate(narwhal_offered_total[5m])) > 0.01

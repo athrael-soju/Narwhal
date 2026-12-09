@@ -115,7 +115,7 @@ The `engine-start` stage fails with `<node>: <role> start exited <status>: <caus
 | --- | --- |
 | The image pull message of the container | Correct `spec.engines.image` or the pull credentials of the namespace. |
 | `the engine pod's runtime check refused: <line>` | Correct the launch setting in the line. See [Engine launch settings](../reference/configuration/engine-launch.md). |
-| `no node can schedule the pod: <message>` | Free the GPU or RDMA resource the scheduler reports on the node. |
+| `no node can schedule the pod: <message>` | Free the GPU or remote direct memory access (RDMA) resource the scheduler reports on the node. |
 | `the engine container did not become ready within <seconds>s` | Read the engine log, then raise the `engine-start` limit in `spec.timeouts.stages` when the model needs longer to load. |
 
 Read the log of an engine that did not become ready:

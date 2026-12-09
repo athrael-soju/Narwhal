@@ -219,7 +219,7 @@ COMPLETIONS = Page(
                     "`standby`",
                     "yes",
                 ),
-                ("The active router is not ready", "503", "`not_ready`", "yes"),
+                ("The router is not ready", "503", "`not_ready`", "yes"),
                 (
                     "The router controls the fleet and no engine is available",
                     "503",
@@ -670,8 +670,8 @@ SIDECAR = Page(
     path="reference/http-api/sidecar.md",
     title="Attestation sidecar routes",
     description=(
-        "The attestation, process, residency, HCA, evidence, metrics, health and lease fence "
-        "routes of narwhal-attest, with their fields and status codes."
+        "The attestation, process, residency, host channel adapter (HCA), evidence, metrics, "
+        "health and lease fence routes of narwhal-attest, with their fields and status codes."
     ),
     intro=(
         "`narwhal-attest` exposes attestation and monitoring routes for one engine process. It "

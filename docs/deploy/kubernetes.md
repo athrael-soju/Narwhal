@@ -64,7 +64,7 @@ Configure the following fields in `spec.engines` to control engine placement:
 | `gpusPerEngine` | Sets the GPU request of each engine pod. Each node runs as many engines as its GPUs allow. |
 | `nodes` | Specifies the node of each engine, in place of the engines that `discover` derives. |
 | `resources.gpu` | Specifies the extended resource of the GPU device plugin when the nodes offer more than one `<domain>/gpu` resource. |
-| `resources.rdma` | Specifies the extended resource of the RDMA device plugin, which `ucx_rdma` engines need. |
+| `resources.rdma` | Specifies the extended resource of the remote direct memory access (RDMA) device plugin, which `ucx_rdma` engines need. |
 | `resources.runtimeClassName` | Specifies the RuntimeClass to use when the default container runtime does not expose GPUs. |
 
 For the types and rules, see [Engines and model](../reference/configuration/engines.md).
@@ -231,7 +231,7 @@ Forward a workstation port to HAProxy in one terminal:
 kubectl port-forward --address 127.0.0.1 --namespace narwhal svc/haproxy 18000:8000
 ```
 
-Ask the primary whether it is ready in a second terminal:
+In a second terminal, check through HAProxy that the fleet is ready:
 
 ```bash
 curl -fsS http://127.0.0.1:18000/ready

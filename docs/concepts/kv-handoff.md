@@ -98,6 +98,6 @@ Backends with router-assigned roles have no stale paths.
 A deployment launches the engines with one of two KV transports:
 
 - **`ucx_tcp`**: UCX over TCP.
-- **`ucx_rdma`**: UCX over RDMA, through the host channel adapter (HCA) of each engine machine.
+- **`ucx_rdma`**: UCX over remote direct memory access (RDMA), through the host channel adapter (HCA) of each engine machine.
 
 The `discover` stage of a deployment chooses `ucx_rdma` when the engines span machines and every one of those machines has an active HCA port. It chooses `ucx_tcp` otherwise. A fleet can set the transport itself. For the fields, see [Engine launch settings](../reference/configuration/engine-launch.md). For the checks that a transport must pass before a fleet serves, see [Fabric qualification](fabric-qualification.md).

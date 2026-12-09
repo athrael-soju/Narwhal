@@ -42,7 +42,7 @@ The command prints the fleet size, the model and the SLO targets, then one headi
 | `model` | Each engine serves the model of the fleet file. |
 | `pace` | The faster of two timed prefills on each engine stays within 1.5 times the fleet median when three or more engines respond, and within 1.5 times the prediction of its own profile. |
 | `tokenize` | Each engine returns an exact token count. |
-| `hca` | Each engine whose sidecar publishes HCA port counters has readable counters when it shares a host with a KV peer. |
+| `hca` | Each engine whose sidecar publishes the counters of a host channel adapter (HCA) port has readable counters when it shares a host with a KV peer. |
 | `produce` | A prefill probe on each engine returns handoff parameters. |
 | `consume` | KV transfers between eligible engine pairs produce decoded output tokens on the receiving engine. |
 | `slo` | Each profiled engine meets `slo.tpot_s` at its measured bounds, and the first-token deadline, the slowest prefill and `slo.router_overhead_s` together fit `slo.ttft_s`. |
