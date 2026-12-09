@@ -12,7 +12,7 @@ To report a security vulnerability, follow the [security policy](SECURITY.md).
 
 ## Getting set up
 
-You need Git, Make and Python 3.11 or newer, installed as `python3`. Fork [Narwhal](https://github.com/athrael-soju/Narwhal), clone your fork, and run:
+You need Git, Make, and Python 3.11 or newer, installed as `python3`. Fork [Narwhal](https://github.com/athrael-soju/Narwhal), clone your fork, and run:
 
 ```bash
 make setup
@@ -21,7 +21,7 @@ make docs-setup
 make check
 ```
 
-To create the environment with another interpreter, run `make setup PYTHON=<interpreter>`.
+To use another interpreter, pass `PYTHON=<interpreter>` to both `make setup` and `make check`.
 
 ## Guides
 
@@ -37,7 +37,7 @@ Target `integration` for milestone tasks, and `main` for everything else.
 
 Keep each branch focused on one change, and open a draft pull request while work is still in progress. Before marking it ready for review, run `make check` and the tests listed in the issue.
 
-Use a Conventional Commit prefix in the PR title, such as `fix: preserve queued requests`. The title check accepts the types `feat`, `fix`, `perf`, `docs`, `ci`, `build`, `test`, `refactor`, `chore` and `revert`.
+Use a Conventional Commit prefix in the PR title, such as `fix: preserve queued requests`. The title check accepts the types `feat`, `fix`, `perf`, `docs`, `ci`, `build`, `test`, `refactor`, `chore`, and `revert`.
 
 In the PR description:
 
