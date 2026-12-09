@@ -95,9 +95,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     ap.add_argument(
         "--router-url",
-        help="URL of the active router. The calibration fails unless the router reports every "
-        "measured engine as drained or outside the fleet. The requests send the control token "
-        "in NARWHAL_ROUTER_TOKEN",
+        help="URL of the router that controls the fleet. The calibration fails unless the "
+        "router reports every measured engine as drained or outside the fleet. The requests "
+        "send the control token in NARWHAL_ROUTER_TOKEN",
     )
     ap.add_argument(
         "--repeats",

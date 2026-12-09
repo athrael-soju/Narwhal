@@ -84,9 +84,11 @@ def odd_parser() -> argparse.ArgumentParser:
     parser.add_argument("--format", choices=("text", "json"), default="text", help="output")
     parser.add_argument("--label", action="append", default=[], help="label (default: none)")
     parser.add_argument("--journal", default="", help="journal file (default: beside the store)")
+    parser.add_argument("--cache", help="cache directory (default: the host cache (HC))")
     parser.add_argument("--until", choices=STAGES, help="last stage. Prints --format json")
     parser.add_argument("--forward", type=ports, metavar="LOCAL:REMOTE", action="append")
     parser.add_argument("--pair", type=ports, nargs=2, metavar="LOCAL:REMOTE")
+    parser.add_argument("--engine", nargs=1, help="engine ID")
     parser.add_argument("--wait", type=seconds, metavar="SECONDS", help="--until is reached first")
     parser.add_argument("--limit", type=int, help="max_jobs of the store")
     parser.add_argument("--layout", type=Path, help="cache.json of the engine")
@@ -240,6 +242,10 @@ def test_empty_default_gives_way_to_the_default_in_the_help():
     assert row("`--journal`") == Row("`--journal`", "string", "beside the store", "Journal file.")
 
 
+def test_stated_default_can_hold_parentheses():
+    assert row("`--cache`") == Row("`--cache`", "string", "the host cache (HC)", "Cache directory.")
+
+
 def test_long_choice_list_goes_below_the_table():
     assert row("`--until`") == Row(
         "`--until`",
@@ -253,6 +259,10 @@ def test_long_choice_list_goes_below_the_table():
         "name. |\n\n`--until` is one of `fetch`, `check`, `start`, `probe` and `serve`.\n\nA"
         in (render(page, load(page)))
     )
+
+
+def test_single_value_is_not_a_list():
+    assert row("`--engine`").type == "string"
 
 
 def test_custom_type_takes_its_return_type_or_its_metavar():

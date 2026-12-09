@@ -160,8 +160,10 @@ def add_commands(commands: Any) -> None:
             "--timeout",
             type=positive_seconds,
             metavar="SECONDS",
-            help="seconds allowed for each router request, for the wait of --wait and for the "
-            f"response of the fleet controller (default: {TIMEOUT_SECONDS:g})",
+            help="seconds allowed for each router request"
+            + (", for the drain to finish with --wait" if name == "drain" else "")
+            + " and for the response of the fleet controller "
+            f"(default: {TIMEOUT_SECONDS:g})",
         )
 
 
