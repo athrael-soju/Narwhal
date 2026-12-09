@@ -15,7 +15,7 @@ description: "The attestation, process, residency, HCA, evidence, metrics, healt
 | Process identity | `GET /v1/pod-evidence` | The pod evidence of a Kubernetes engine pod. |
 | Cache observations | `GET /v1/residency` | The prefix blocks resident in the engine cache. |
 | Cache observations | `GET /v1/residency/events` | The cache changes after a sequence number. |
-| HCA counter | `GET /v1/hca` | The transmit counter of the engine's HCA port. |
+| Host channel adapter (HCA) counter | `GET /v1/hca` | The transmit counter of the engine's HCA port. |
 | Metrics | `GET /metrics` | The restart counts of this sidecar and its engine pod. |
 | Metrics | `GET /v1/engine-metrics` | The engine's metrics, read with its key. |
 | Lease fence | `POST /v1/fence` | Raise the lease-epoch fence to the epoch of a router write. |

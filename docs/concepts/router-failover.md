@@ -56,7 +56,7 @@ An engine accepts any request that carries the engine API key. The attestation s
 The fence covers the role changes of engines that hold their own role, which are SGLang engines with the `mooncake` connector. A router sends its role changes through the fence when it has a lease store, the fleet sets `engine_api_key_env` and the engine has an `attestation_url`:
 
 - The router sends each role change to `POST /v1/engine-write/<route>` of the engine's sidecar, signed under the engine API key with its lease epoch. The sidecar passes it to the engine only when the epoch is at least the fence. The router reads the engine's role from the engine.
-- When a router claims the lease, at start or in a takeover, it sends `POST /v1/fence` with its epoch to every sidecar before it serves. It sends them in parallel, each limited to `health_timeout_s`. A sidecar that does not respond keeps its fence until the router's next role change on that engine raises it.
+- When a router claims the lease, at start or in a takeover, it sends `POST /v1/fence` with its epoch to every sidecar before it serves. It sends them in parallel, each limited to `engine.health_timeout_s`. A sidecar that does not respond keeps its fence until the router's next role change on that engine raises it.
 
 A sidecar refuses an epoch below its fence with HTTP 409 and the code `stale_lease_epoch`. Each router acts on the refusal:
 

@@ -85,7 +85,7 @@ On Kubernetes, the workstation needs write access to the NarwhalFleet, as in [He
 
     ---
 
-    Move a fleet to a new release, and upgrade the Helm chart and its CRD.
+    Move a fleet to a new release, and upgrade the Helm chart and its custom resource definition (CRD).
 
 -   [Collecting diagnostics](diagnostics.md)
 

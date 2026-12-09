@@ -123,7 +123,7 @@ This procedure applies to manually started engines with a launch record in each 
 2. Start a [whole-wave drain](../operate/restart-engines.md#request-the-wave-drain).
 3. Wait until `wave.ready_to_stop` is `true` in `/narwhal/lifecycle`.
 4. Restart all engines with the same launch settings.
-5. Run calibration with `--router-url <router URL>`, using the active router's address.
+5. Run calibration with `--router-url <router URL>`, using the address of the router that controls the fleet.
 6. [Readmit the wave](../operate/restart-engines.md#readmit-the-wave).
 
 ### Set the deadline

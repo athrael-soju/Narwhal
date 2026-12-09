@@ -83,7 +83,7 @@ The Service `haproxy` forwards the completion routes to the router that controls
 kubectl port-forward --address 127.0.0.1 --namespace narwhal svc/haproxy 18000:8000
 ```
 
-Ask the serving router whether it is ready:
+Ask the primary whether it is ready:
 
 ```bash
 curl -fsS http://127.0.0.1:18000/ready

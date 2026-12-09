@@ -45,7 +45,7 @@ The router serves these metrics in Prometheus text format at `/metrics`. For how
 | Metric | Type | Labels | Description |
 | --- | --- | --- | --- |
 | `narwhal_decode_floor` | gauge | | Configured minimum live decode engines. |
-| `narwhal_decode_below_floor` | gauge | | 1 while live decode capacity is below min_decode. |
+| `narwhal_decode_below_floor` | gauge | | 1 while live decode capacity is below `min_decode`. |
 | `narwhal_decode_floor_restorations_total` | counter | | Moves made to restore the live decode floor. |
 
 ## Demand evidence

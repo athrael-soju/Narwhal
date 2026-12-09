@@ -48,6 +48,7 @@ BACKENDS_GROUP = "narwhal.backends"
 STATED_DEFAULT = re.compile(r"\s*\(default: ([^()]*)\)\s*$")
 OPTION_NAME = re.compile(r"(?<![\w`-])(--[a-z][\w-]*)(?: (\w[\w-]*))?")
 SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
+VARIABLE = re.compile(r"(?<![\w`$])([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)(?![\w`])")
 IDENTIFIER = re.compile(r"[_.\d:/]")
 
 Choices = Mapping[str, frozenset[str]]
@@ -307,6 +308,19 @@ def _code(text: str) -> str:
     return "`" + text.replace("|", "\\|") + "`"
 
 
+def _values(text: str, listed: Sequence[str]) -> str:
+    """Mark environment variables and the option's own values outside inline code."""
+    patterns = [VARIABLE]
+    if listed:
+        words = "|".join(re.escape(value) for value in sorted(listed, key=len, reverse=True))
+        patterns.append(re.compile(rf"(?<![\w`.-])({words})(?![\w`-])"))
+    parts = text.split("`")
+    for index in range(0, len(parts), 2):
+        for pattern in patterns:
+            parts[index] = pattern.sub(lambda match: _code(match[1]), parts[index])
+    return "`".join(parts)
+
+
 def _capitalized(text: str, literals: Sequence[str]) -> str:
     first = text.split(" ", 1)[0].rstrip(",.:;")
     commands = {command.name for page in PAGES for command in page.commands}
@@ -339,7 +353,7 @@ def _row(action: argparse.Action, prog: str, choices: Choices) -> Row:
     stated = STATED_DEFAULT.search(text)
     if stated:
         text = text[: stated.start()]
-        default = default or _prose(stated[1], choices)
+        default = default or _values(_prose(stated[1], choices), listed)
     if text:
         text = _capitalized(text, listed)
         text += "" if text[-1] in ".!?" else "."
@@ -349,7 +363,7 @@ def _row(action: argparse.Action, prog: str, choices: Choices) -> Row:
     note = ""
     if len(listed) > INLINE_CHOICES:
         note = f"{name.split(', ')[-1]} is one of {_and(listed)}."
-    return Row(name, _type(action, listed), default, _prose(text, choices), note)
+    return Row(name, _type(action, listed), default, _values(_prose(text, choices), listed), note)
 
 
 def _option(action: argparse.Action) -> str:

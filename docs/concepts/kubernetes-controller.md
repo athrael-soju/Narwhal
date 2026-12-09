@@ -41,7 +41,7 @@ One worker runs one pass at a time. A pass makes these decisions in order:
 The deploy checks of step 2 refuse a fleet in these cases:
 
 - The fleet is not named `fleet`, the only name a namespace allows.
-- The installed CRD does not have this controller's schema.
+- The installed custom resource definition (CRD) does not have this controller's schema.
 - The admission policy of the chart or its binding is missing, or the binding does not deny.
 - An input of the fleet is invalid, or `spec.engines.resources.runtimeClassName` is a RuntimeClass the chart values do not allow.
 - `spec.routers` changes the storage of the existing router StatefulSet.

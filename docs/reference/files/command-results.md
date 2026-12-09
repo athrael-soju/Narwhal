@@ -9,7 +9,7 @@ A command run with `--format json` prints one `narwhal.command-result` document 
 
 This command specifies a fleet file that does not exist. It prints the document below on one line, shown here indented, and exits with status 2:
 
-```sh
+```bash
 narwhal-check --format json --fleet no-such-fleet.json
 ```
 

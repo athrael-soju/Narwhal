@@ -864,7 +864,7 @@ SIDECAR = Page(
                 IDENTITY,
                 ("The port or the boot ID cannot be read", "503"),
             ),
-            group="HCA counter",
+            group="Host channel adapter (HCA) counter",
         ),
         Route(
             "GET",

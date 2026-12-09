@@ -173,7 +173,7 @@ The controller runs two routers, `router-0` and `router-1`, and HAProxy in front
 | `spec.haproxy.clusterDomain` | `cluster.local` | Specifies the DNS domain of the cluster. |
 | `spec.haproxy.requests` | `cpu: 100m`, `memory: 256Mi` | Sets the CPU and memory requests for each HAProxy container. |
 
-For how the pair elects the serving router, see [Router lease and failover](../concepts/router-failover.md).
+For how the pair elects the primary, see [Router lease and failover](../concepts/router-failover.md).
 
 ## Deploy the fleet
 
@@ -231,13 +231,13 @@ Forward a workstation port to HAProxy in one terminal:
 kubectl port-forward --address 127.0.0.1 --namespace narwhal svc/haproxy 18000:8000
 ```
 
-Ask the serving router whether it is ready in a second terminal:
+Ask the primary whether it is ready in a second terminal:
 
 ```bash
 curl -fsS http://127.0.0.1:18000/ready
 ```
 
-HAProxy forwards `POST /v1/completions`, `POST /v1/chat/completions`, `GET /v1/models`, `GET /health`, `GET /ready` and `GET /narwhal/targets` to the serving router, and returns HTTP 404 for every other request. `GET /narwhal/targets` needs the control token, which the fleet's Prometheus sends. For the request bodies, see [Completion routes](../reference/http-api/completions.md).
+HAProxy forwards `POST /v1/completions`, `POST /v1/chat/completions`, `GET /v1/models`, `GET /health`, `GET /ready` and `GET /narwhal/targets` to the primary, and returns HTTP 404 for every other request. `GET /narwhal/targets` needs the control token, which the fleet's Prometheus sends. For the request bodies, see [Completion routes](../reference/http-api/completions.md).
 
 ## Remove the fleet
 

@@ -40,7 +40,7 @@ Follow the section for what the conditions show:
 
 ## The API server refuses the fleet
 
-`run` prints `narwhal: deploy run: the API server refused the fleet: <message>` and exits with status 2. The message identifies the field the CRD schema or an admission policy rejects. Correct the field and run again. See [NarwhalFleet](../reference/configuration/narwhalfleet.md).
+`run` prints `narwhal: deploy run: the API server refused the fleet: <message>` and exits with status 2. The message identifies the field the custom resource definition (CRD) schema or an admission policy rejects. Correct the field and run again. See [NarwhalFleet](../reference/configuration/narwhalfleet.md).
 
 `run` exits with status 4 and prints `other field managers own fields this apply sets: <field> (<manager>), ...` when another client set a field of the fleet's spec. Change those fields through that client, or remove them from the fleet there.
 

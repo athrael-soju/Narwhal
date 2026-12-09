@@ -103,7 +103,7 @@ State the controller observed. Per-instance detail stays in the run record.
 | `Reconciling` | `Stalled` | The fleet waits for an edit. |
 | `Reconciling` | `Stopped` | The fleet is stopped. |
 | `Stalled` | `NameRefused` | The fleet is not named `fleet`. |
-| `Stalled` | `SchemaStale` | The installed CRD does not have the controller's schema. Apply the CRD of the release's chart with `kubectl apply --server-side`. |
+| `Stalled` | `SchemaStale` | The installed custom resource definition (CRD) does not have the controller's schema. Apply the CRD of the release's chart with `kubectl apply --server-side`. |
 | `Stalled` | `AdmissionPolicyMissing` | An admission policy of the chart, or its binding that denies, is missing. |
 | `Stalled` | `InputRefused` | An input of the fleet is refused. The message lists each. |
 | `Stalled` | `RouterStorageImmutable` | The edit changes `spec.routers` storage that the router StatefulSet cannot change. |

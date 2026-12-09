@@ -51,14 +51,14 @@ One request can take more than one prefill attempt. These metrics count the HTTP
 | `narwhal_http_retained_limit` | gauge | | Maximum retained completion HTTP requests. |
 | `narwhal_http_retained_high_water` | gauge | | Largest number of retained completion HTTP requests. |
 | `narwhal_admission_inflight` | gauge | | Requests with an admission seat. |
-| `narwhal_admission_inflight_limit` | gauge | | Router in-flight limit: --max-concurrent, else serving.max_connections. |
+| `narwhal_admission_inflight_limit` | gauge | | Router in-flight limit: `--max-concurrent`, else `serving.max_connections`. |
 | `narwhal_router_loop_lag_seconds` | gauge | | Latest router event-loop wake-up lateness. |
 | `narwhal_request_sizing_delay_seconds` | gauge | | Median request sizing delay over the trailing window. |
 | `narwhal_saturation_threshold_seconds` | gauge | | Loop lag or sizing delay at which ingress returns a saturation 429. |
-| `narwhal_admission_info` | gauge | `mode` | Admission mode set by serving.admission. |
-| `narwhal_admission_margin` | gauge | | Fraction serving.admission_margin adds to the TTFT budget. |
+| `narwhal_admission_info` | gauge | `mode` | Admission mode set by `serving.admission`. |
+| `narwhal_admission_margin` | gauge | | Fraction `serving.admission_margin` adds to the TTFT budget. |
 | `narwhal_queued` | gauge | | Requests in the admission queue. |
-| `narwhal_queue_capacity` | gauge | | Capacity of the admission queue, serving.queue_capacity. |
+| `narwhal_queue_capacity` | gauge | | Capacity of the admission queue, `serving.queue_capacity`. |
 | `narwhal_queue_high_water` | gauge | | Most requests the admission queue has held. |
 | `narwhal_waiting_prefill` | gauge | | Requests that wait for a prefill seat. |
 | `narwhal_waiting_decode` | gauge | | Requests that wait for a decode seat. |

@@ -188,7 +188,7 @@ curl -fsS http://127.0.0.1:3000/api/health
 
 ### Name a router pair and set the other options
 
-For a router pair, name both routers, the load balancer that forwards to the active router and the witness. The ports in this command are examples:
+For a router pair, name both routers, the load balancer that forwards to the primary and the witness. The ports in this command are examples:
 
 ```bash
 python -m narwhal.observability.stack.start.cli \

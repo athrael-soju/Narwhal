@@ -300,3 +300,22 @@ def test_the_committed_alert_page_matches_the_rule_file():
     committed = (telemetry_reference.DOCS / ALERTS.path).read_text(encoding="utf-8")
 
     assert committed == render_alerts(ALERTS, alerts())
+
+
+def test_alert_text_marks_metrics_settings_routes_options_and_commands():
+    page = AlertPage(ALERTS.path, ALERTS.title, ALERTS.description, ALERTS.intro, ALERTS.after)
+    rule = Alert(
+        "ShopFull",
+        "shop_open > 1",
+        "",
+        "warn",
+        "Shop {{ $labels.instance }} is above max_open",
+        "Read narwhal_open{shop=...} and /narwhal/state, check serving.queue_capacity, "
+        "restart with --standby-of or narwhal deploy run, and see NarwhalShopClosed.",
+    )
+    text = render_alerts(page, [rule])
+    assert "| Shop {{ $labels.instance }} is above `max_open`. |" in text
+    assert (
+        "Read `narwhal_open{shop=...}` and `/narwhal/state`, check `serving.queue_capacity`, "
+        "restart with `--standby-of` or `narwhal deploy run`, and see `NarwhalShopClosed`."
+    ) in text

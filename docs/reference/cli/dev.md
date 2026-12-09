@@ -21,7 +21,7 @@ Every `narwhal dev` subcommand accepts these options:
 
 | Option | Type | Default | Description |
 | --- | --- | --- | --- |
-| `--format` | `text` or `json` | `text` | Output format. json prints one command result document on stdout and all other output on stderr. |
+| `--format` | `text` or `json` | `text` | Output format. `json` prints one command result document on stdout and all other output on stderr. |
 | `--run` | path | `runs/dev` | Run directory of the fleet. |
 
 ## `narwhal dev ask`

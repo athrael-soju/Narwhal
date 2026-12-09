@@ -12,7 +12,7 @@ For the fleet itself, see [Deploying to Kubernetes](kubernetes.md). For the comp
 ## Prerequisites
 
 - Deploy a fleet that is ready to serve inference requests, as in [Deploying to Kubernetes](kubernetes.md).
-- Run a Gateway API implementation in the cluster. The chart is tested with Istio 1.32.0, the Gateway API v1.7.0 standard-channel CRDs and the Inference Extension v1.6.2 `InferencePool` CRD.
+- Run a Gateway API implementation in the cluster. The chart is tested with Istio 1.32.0, the Gateway API v1.7.0 standard-channel custom resource definitions (CRDs) and the Inference Extension v1.6.2 `InferencePool` CRD.
 - Use a workstation with `helm`, `kubectl` and, for Istio, `istioctl`.
 
 ## Choose a mode
@@ -21,7 +21,7 @@ For the fleet itself, see [Deploying to Kubernetes](kubernetes.md). For the comp
 
 | Mode | You supply | The chart creates | Path of a request |
 | --- | --- | --- | --- |
-| `httpRoute` | A Gateway that accepts routes from the namespace of the fleet | The `HTTPRoute` with the Service `haproxy` on port 8000 as its backend | Gateway, HAProxy, serving router |
+| `httpRoute` | A Gateway that accepts routes from the namespace of the fleet | The `HTTPRoute` with the Service `haproxy` on port 8000 as its backend | Gateway, HAProxy, primary |
 | `inferencePool` | A Gateway whose implementation supports the Gateway API Inference Extension, the `InferencePool` CRD and, with `networkPolicy.enabled`, the Gateway's pods in `gateway.peers` | The `HTTPRoute` with the `InferencePool` `<release>` as its backend, the pool itself, which selects the two router pods, and the Deployment, Service, ServiceAccount, Role and RoleBinding `<release>-endpoint-picker`, with a NetworkPolicy under `networkPolicy.enabled` and a PodMonitor under `monitoring.serviceMonitors.enabled` | The Gateway forwards requests directly to the router selected by the endpoint picker, bypassing HAProxy |
 
 The `HTTPRoute` matches the following HTTP methods and exact paths. The Gateway returns HTTP 404 for every other path, `/narwhal/*` included:
@@ -153,7 +153,7 @@ Read the address of the Gateway's Service:
 kubectl get service --namespace gateway
 ```
 
-Ask the serving router whether it is ready through the Gateway, from a host with network connectivity to that address:
+Ask the primary whether it is ready through the Gateway, from a host with network connectivity to that address:
 
 ```bash
 curl -fsS http://<gateway address>/ready
