@@ -46,7 +46,7 @@ In the PR description:
 
 Add a release note fragment under `changelog.d/` for every user-visible change; see [changelog.d/README.md](changelog.d/README.md). Use `.breaking.md` for breaking changes and include `!` in the PR title, and use `feat:` when adding `.added.md` fragments.
 
-Strip credentials, network addresses, private paths, and hardware or model names from any logs or configuration you share.
+Strip credentials, network addresses, and private paths from any logs or configuration you share, and keep raw run outputs out of commits, issues, and pull requests. You may share GPU and hardware details (such as GPU model, count, and driver) and public model names in issues and pull requests.
 
 If you use an AI agent, review every line yourself and be ready to explain it. Agents should follow [AGENTS.md](AGENTS.md).
 
