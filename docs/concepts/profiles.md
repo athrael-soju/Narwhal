@@ -60,7 +60,7 @@ With `serving.prefill_on_decode` set, the sweep also measures decode under concu
 
 ## Measured domain
 
-A fit is valid only where it was measured, so the profile records the bounds of each sweep: `prefill_min_tokens` and `prefill_max_tokens`, `decode_min_requests` and `decode_max_requests`, `decode_min_kv_tokens` and `decode_max_kv_tokens`, and `decode_min_output_tokens` and `decode_max_output_tokens`. The profile caps a decode batch at the smaller of `kv_capacity_tokens` and `decode_max_kv_tokens`, and at `decode_max_requests`.
+A fit is valid only where it was measured, so the profile records the bounds of each sweep: `prefill_min_tokens` and `prefill_max_tokens`, `decode_min_requests` and `decode_max_requests`, `decode_min_kv_tokens` and `decode_max_kv_tokens`, and `decode_min_output_tokens` and `decode_max_output_tokens`. `decode_max_requests` is the concurrency of the measured point with the most KV tokens, which can be below the largest concurrency in the sweep. The profile caps a decode batch at the smaller of `kv_capacity_tokens` and `decode_max_kv_tokens`, and at `decode_max_requests`.
 
 For example, a ninth concurrent request falls outside the measured domain when `decode_max_requests` is 8. The profile reports no headroom for that batch, so no decode price on the engine meets the budget, and the role controller scores a split that would put nine streams on the engine with an infinite TPOT ratio. See [Role control](role-control.md#split-score). To serve that workload, profile the engines again with a sweep that covers it. See [Profiling engines](../measure/profiling.md).
 

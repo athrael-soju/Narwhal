@@ -37,7 +37,7 @@ A router signs each request to these routes with three headers:
 | `X-Narwhal-Fence-At` | Unix time of the signature in seconds. |
 | `X-Narwhal-Fence-Signature` | Hexadecimal HMAC-SHA256 under the engine API key of these lines, joined by newlines: `narwhal.lease-fence`, `POST`, the route path and query the signature covers, the epoch, the `X-Narwhal-Fence-At` value and the hexadecimal SHA-256 of the body. |
 
-The signature of `POST /v1/fence` covers `/v1/fence`, and the signature of `POST /v1/engine-write/{path}` covers the engine route `/{path}` with its query. The sidecar accepts a signature once while it runs, and only within 30 seconds of its own clock. The sidecar accepts a request whose epoch is at least the fence, and persists a higher epoch to the file before it responds. A request with a lower epoch returns HTTP 409 with `{"detail": "<message>", "code": "stale_lease_epoch", "epoch": <fence>}`. Every response of the two routes carries the fence in the `X-Narwhal-Lease-Fence` header.
+The signature of `POST /v1/fence` covers `/v1/fence`, and the signature of `POST /v1/engine-write/{path}` covers the engine route `/{path}` with its query. The sidecar accepts a signature once while it runs, and only within 30 seconds of its own clock. The sidecar accepts a request whose epoch is at least the fence, and persists a higher epoch to the file before it responds. A request with a lower epoch returns HTTP 409 with `{"detail": "<message>", "code": "stale_lease_epoch", "epoch": <fence>}`. When the sidecar has a fence, every response of the two routes carries it in the `X-Narwhal-Lease-Fence` header.
 
 ## `GET /health`
 
@@ -117,7 +117,7 @@ Returns the cache changes after the sequence number `after`, with `epoch`, `sequ
 | --- | :---: |
 | The changes were read | 200 |
 | The sidecar runs without `--kv-events` | 404 |
-| The sidecar has dropped the changes after `after`: read `/v1/residency` again | 410 |
+| The sidecar has dropped the changes after `after`, `after` is above the latest sequence number, or the cache state is unknown: read `/v1/residency` again | 410 |
 | `after` is missing or not an integer | 422 |
 | The engine process changed, or the sidecar cannot read the engine identity | 503 |
 
@@ -153,7 +153,7 @@ Returns the metrics of the engine, read from the engine with its API key when th
 | Outcome | Status |
 | --- | :---: |
 | The engine returned its metrics | 200 |
-| The engine is unreachable or returned another status | 503 |
+| The engine is unreachable or returned another status, or the backend needs the key and the engine process changed or cannot be read | 503 |
 
 ## `POST /v1/fence`
 
@@ -163,6 +163,7 @@ Raises the fence to the epoch of the request and returns `{"epoch": <fence>}`. A
 | --- | :---: |
 | The epoch passed the fence | 200 |
 | The sidecar runs without a fence | 404 |
+| `Content-Length` is missing or above 65536 bytes | 413 |
 | `X-Narwhal-Lease-Epoch` or `X-Narwhal-Fence-At` is missing or malformed | 400 |
 | The signature is not under the engine API key, is more than 30 seconds from the sidecar's clock, or was accepted before | 401 |
 | `stale_lease_epoch`: the epoch is below the fence | 409 |
@@ -177,6 +178,7 @@ Sends the body to the engine route `/{path}`, with the query and the engine API 
 | The engine responded | Engine's status |
 | The sidecar runs without a fence | 404 |
 | The route is not a role write of the backend | 403 |
+| `Content-Length` is missing or above 65536 bytes | 413 |
 | `X-Narwhal-Lease-Epoch` or `X-Narwhal-Fence-At` is missing or malformed | 400 |
 | The signature is not under the engine API key, is more than 30 seconds from the sidecar's clock, or was accepted before | 401 |
 | `stale_lease_epoch`: the epoch is below the fence | 409 |

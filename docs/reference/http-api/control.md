@@ -201,7 +201,7 @@ An engine entry sent over HTTP cannot reference environment variables with `${..
 | --- | :---: |
 | The engine joined | 200 |
 | No control token | 401 |
-| The engine failed a join check | 409 |
+| The router refused the engine, or the engine failed a check. See [Join](../../concepts/engine-lifecycle.md#join) | 409 |
 | The body is not JSON, or not a valid engine entry | 422 |
 | The router does not control the fleet, or lost control during the join | 503 |
 
@@ -224,7 +224,7 @@ The response has the fields of `GET /narwhal/engines`.
 | The engine is draining and leaves when its work ends | 202 |
 | No control token | 401 |
 | The engine is not in the membership | 404 |
-| `deadline_s` is not positive, or a lifecycle action holds the engine | 409 |
+| `deadline_s` is not positive, or the router refused the removal. See [Leave](../../concepts/engine-lifecycle.md#leave) | 409 |
 | `deadline_s` is not a number | 422 |
 | The router does not control the fleet, lost control during the removal, or the removal is blocked | 503 |
 
