@@ -146,9 +146,11 @@ PAGES = (
         sections=(
             Section(
                 "Request outcomes",
-                "`narwhal_offered_total` counts every original request. The other counters "
-                "split them by outcome: completed, refused before dispatch, failed, expired or "
-                "cancelled by the client.",
+                "`narwhal_offered_total` counts every original request except the requests a "
+                "standby refuses for retry on its primary, which `narwhal_standby_refusals_total` "
+                "counts. The other counters split "
+                "the requests by outcome: completed, invalid, refused before dispatch, failed, "
+                "expired or cancelled by the client.",
                 "traffic",
                 "narwhal_(offered|unsized_offered|served|slo_met|served_after_retry|refused|"
                 "rejected|standby_refusals|invalid_requests|failed|expired|cancelled)_total",

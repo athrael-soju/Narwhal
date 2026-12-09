@@ -27,7 +27,7 @@ The router serves these metrics in Prometheus text format at `/metrics`. For how
 | `narwhal_controller_projected_slo_ratio` | gauge | `phase` | Projected SLO ratio after the most recent proposal. |
 | `narwhal_controller_phase_work_engines` | gauge | `phase` | Measured phase work in engine equivalents. |
 | `narwhal_controller_objective` | gauge | `value` | Candidate pressure and improvement over the current split. |
-| `narwhal_controller_decode_tokens_per_engine` | gauge | `value` | Projected decode tokens per engine and profiled SLO capacity. |
+| `narwhal_controller_decode_tokens_per_engine` | gauge | `value` | Projected decode tokens per engine, profiled SLO capacity and KV capacity. |
 | `narwhal_controller_decode_requests_per_engine` | gauge | | Projected active decode requests per engine. |
 | `narwhal_controller_decode_model` | gauge | `value` | Live decode correction and measured-domain coverage. |
 

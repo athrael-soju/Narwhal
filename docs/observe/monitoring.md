@@ -63,6 +63,8 @@ spec:
 
 Run `narwhal deploy run` again. The changed setting reruns the stages that depend on it, and Prometheus restarts with the new configuration.
 
+In your Alertmanager, route `NarwhalWatchdog` to a dead man's switch. The rule always fires, so the switch notifies you when the alert stops arriving, for example because Prometheus or its host is down. See [Alert rules](../reference/telemetry/alerts.md).
+
 ### Render the dashboard as an image
 
 Grafana renders a dashboard or a panel to an image through the renderer, at the path `/render/d/narwhal-router/narwhal-orchestrator`. The renderer's default maximum image height, set by `BROWSER_MAX_HEIGHT`, is 3,000 pixels. At a width of 1,600 pixels, the complete dashboard is about 3,800 pixels high and exceeds that limit, so a render of the whole dashboard stops in the **Deployment** row. Render the lower rows as single panels.
@@ -107,7 +109,7 @@ The routers' `/metrics` and `/narwhal/targets` need the control token. The chart
 
 ### Send alerts to an Alertmanager
 
-Set the chart value `monitoring.alertmanagerUrl`. The chart refuses the value together with `monitoring.serviceMonitors.enabled`, because the cluster's Prometheus then sends the alerts to the Alertmanager of its own configuration.
+Set the chart value `monitoring.alertmanagerUrl`. The chart refuses the value together with `monitoring.serviceMonitors.enabled`, because the cluster's Prometheus then sends the alerts to the Alertmanager of its own configuration. Route `NarwhalWatchdog` to a dead man's switch, as on [SSH hosts](#send-alerts-to-an-alertmanager).
 
 ### Use the cluster's Prometheus and Grafana
 
