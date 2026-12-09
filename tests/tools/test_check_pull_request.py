@@ -139,6 +139,7 @@ def test_fragment_types_must_match_the_pr_title_bump(title, fragment, expected):
         ("feat!: drop flag", "changelog.d/12.breaking.md"),
         ("fix!: drop flag", "changelog.d/12.breaking.md"),
         ("feat: add flag", "changelog.d/12.added.md"),
+        ("docs: add highlights", "changelog.d/01-vllm.highlight.md"),
     ],
 )
 def test_matching_fragment_types_and_pr_titles_pass(title, fragment):
