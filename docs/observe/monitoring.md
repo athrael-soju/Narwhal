@@ -113,7 +113,7 @@ Set `monitoring.alertmanagerUrl` in your Helm values. Don't combine it with `mon
 
 ### Use the cluster's Prometheus and Grafana
 
-On a cluster that runs the Prometheus Operator and Grafana, the chart can leave both to them. With `monitoring.serviceMonitors.enabled`, the chart runs no Prometheus and renders `ServiceMonitor`, `PodMonitor`, `ScrapeConfig` and `PrometheusRule` objects. With `monitoring.dashboardConfigMap.enabled`, it runs no Grafana and renders the dashboard as a ConfigMap for the Grafana dashboard sidecar. `monitoring.serviceMonitors` needs `monitoring.dashboardConfigMap`, because the chart's Grafana reads only the chart's Prometheus.
+If your cluster already runs the Prometheus Operator and Grafana, you can use them instead of deploying Narwhal's bundled stack. Set `monitoring.serviceMonitors.enabled` to `true` to skip the bundled Prometheus and render `ServiceMonitor`, `PodMonitor`, `ScrapeConfig`, and `PrometheusRule` resources. Set `monitoring.dashboardConfigMap.enabled` to `true` to skip the bundled Grafana and render the dashboard as a ConfigMap for the Grafana sidecar. `monitoring.serviceMonitors.enabled` requires `monitoring.dashboardConfigMap.enabled`, because Narwhal's bundled Grafana reads only from the bundled Prometheus.
 
 The tested setup is kube-prometheus-stack 94.2.2 with Prometheus v3.16.0 and Grafana 13.3.2. Its Prometheus selects monitors by the label `release: <helm release name>` in every namespace, and its dashboard sidecar searches every namespace.
 

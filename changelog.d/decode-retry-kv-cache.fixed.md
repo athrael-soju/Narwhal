@@ -1,1 +1,1 @@
-`narwhal-profile` skips a decode concurrency point when its longer retry does not fit in the KV cache, instead of stopping deployment with `insufficient complete-cohort intervals`.
+When `narwhal-profile` needs longer outputs to measure a decode concurrency level and those outputs don't fit in the KV cache, `narwhal-profile` drops that concurrency level instead of failing the deployment with `insufficient complete-cohort intervals`.

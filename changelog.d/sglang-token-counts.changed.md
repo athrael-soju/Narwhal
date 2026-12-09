@@ -1,1 +1,1 @@
-The router counts output tokens in SGLang chat responses from the engine's `usage` field, recording `token_accounting` as `reported` and `decode_tokens_observed` as `null` in the request journal.
+For SGLang chat completions, the router reads output token counts from the engine's `usage` field. In the request journal, these requests log `token_accounting` as `reported` and `decode_tokens_observed` as `null`.

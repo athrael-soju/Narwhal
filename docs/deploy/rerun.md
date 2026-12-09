@@ -159,6 +159,6 @@ Each run directory on the workstation is tied to one NarwhalFleet. If that fleet
 narwhal deploy run --target kubernetes --run .narwhal/runs/<new-name> --reuse-from <uid>
 ```
 
-`run` refuses a `--reuse-from` that differs from a `spec.reuseFrom` in the fleet file. After the run, it prints `<stage>: reuses run <id>'s evidence` for each stage that copied.
+`narwhal deploy run` fails if `--reuse-from` doesn't match `spec.reuseFrom` in the fleet file. After the run, it prints `<stage>: reuses run <id>'s evidence` for each stage that reused existing evidence.
 
 The controller keeps `spec.retainRuns` run directories for a namespace, the current one included, and deletes the oldest beyond that count. It never deletes the `spec.reuseFrom` directory. When that directory is already gone, the controller logs a warning and measures again. For both fields, see [NarwhalFleet](../reference/configuration/narwhalfleet.md).

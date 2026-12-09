@@ -108,14 +108,14 @@ The membership is the ordered set of engine entries that the router serves, with
 
 ### Join
 
-`POST /narwhal/engines` accepts one engine entry. The router refuses it with HTTP 409 before any check when one of these is true:
+`POST /narwhal/engines` accepts one engine entry. The router rejects the request with HTTP 409 before running checks if any of these conditions apply:
 
 - The restart policy is `whole_wave`, or the engine contract is missing or incomplete.
-- The `iid`, the URL or the `attestation_url` already belongs to a member.
-- The entry has no `attestation_url`, or it belongs to a shared-device group.
-- Any engine is out of `active`.
+- Another member already uses the `iid`, URL, or `attestation_url`.
+- The entry doesn't set `attestation_url`, or the engine belongs to a shared-device group.
+- Any engine is not in the `active` state.
 
-The router then reads the candidate's attestation against the engine contract, checks its profiles and calibration against the proposed engine set, and runs the [readmission checks](#readmission-checks) on it as for one engine. The candidate joins only when every check passes and neither the membership nor router control changed meanwhile. The router adopts the candidate's profiles with the new generation. A refused candidate leaves no state in the router.
+The router then verifies the candidate's attestation against the engine contract, checks its profiles and calibration against the proposed engine set, and runs the single-engine [readmission checks](#readmission-checks). The candidate joins only if every check passes and neither fleet membership nor router leadership changes during validation. Once joined, the router adopts the candidate's profiles under the new generation. If a candidate fails validation, the router leaves its existing state unchanged.
 
 ### Leave
 

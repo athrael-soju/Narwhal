@@ -155,7 +155,7 @@ helm upgrade narwhal oci://ghcr.io/athrael-soju/charts/narwhal --version <versio
   --set monitoring.controlTokenSecret.key=<key>
 ```
 
-To rotate a value, specify a new Secret. If you rotate the control token, update `monitoring.controlTokenSecret` too. The pods read each value from a file of its Secret, not from an environment variable. For what each credential protects and which pods receive it, see [Security model](../concepts/security.md#credentials-in-containers).
+To rotate a credential, specify a new Secret. If you rotate the control token, update `monitoring.controlTokenSecret` as well. Pods read each credential from a mounted Secret file rather than an environment variable. For what each credential protects and which pods receive it, see [Security model](../concepts/security.md#credentials-in-containers).
 
 ## Set the routers and HAProxy
 

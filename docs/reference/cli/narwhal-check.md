@@ -54,19 +54,18 @@ narwhal-check [-h] [--version] [--format {text,json}] [--fleet FLEET] [--ring]
 | `--print-example-config` | flag | | Print the annotated example fleet config and exit. Takes precedence over `--print-contract-versions`. |
 | `--print-contract-versions` | flag | | Print the versions of every contract that this build writes and reads, as JSON, and exit. |
 
-- `--fleet` is required unless `--print-example-config` or `--print-contract-versions` is given.
-- `--calibrate-first-token` requires `--input-tokens`, `--observation-timeout-s` and `--calibration-out`.
-- `--calibrate-first-token` rejects `--evidence-out`, `--verify-evidence`, `--ring`, `--no-kv` and a `--repeats` other than 1.
-- `--input-tokens`, `--calibration-out`, `--calibration-base`, `--pairs-with`, `--observation-timeout-s` and a `--samples` other than 10 require `--calibrate-first-token`.
+- Pass `--fleet` unless you use `--print-example-config` or `--print-contract-versions`.
+- With `--calibrate-first-token`, pass `--input-tokens`, `--observation-timeout-s`, and `--calibration-out`, and don't combine it with `--evidence-out`, `--verify-evidence`, `--ring`, `--no-kv`, or a `--repeats` value other than 1.
+- Pass `--input-tokens`, `--calibration-out`, `--calibration-base`, `--pairs-with`, `--observation-timeout-s`, or a `--samples` value other than 10 only with `--calibrate-first-token`.
 - Pass `--router-url` only with `--calibrate-first-token` or `--check-output`.
 - With `--check-output`, pass `--router-url` and `--journal`, and use only `--fleet`, `--router-url`, `--journal`, and `--format`.
 - Pass `--journal` only with `--check-output`.
-- `--input-tokens` lists distinct positive counts. `--samples` is at least 1.
-- `--observation-timeout-s` is above `engine.first_token_timeout_s` and at most `serving.request_timeout_s`.
-- `--router-url` is an `http://` or `https://` URL. `--pairs-with` is an engine of the fleet file.
-- `--evidence-out` rejects `--ring`, `--no-kv` and `--verify-evidence`, and requires `engine_contract` in the fleet file.
-- `--verify-evidence` rejects `--metrics-url`.
-- `--calibration-out` and `--evidence-out` name paths that do not exist.
+- Set `--input-tokens` to distinct positive counts and `--samples` to at least 1.
+- Set `--observation-timeout-s` above `engine.first_token_timeout_s` and at most `serving.request_timeout_s`.
+- Set `--router-url` to an `http://` or `https://` URL, and `--pairs-with` to an engine ID from the fleet file.
+- Don't combine `--evidence-out` with `--ring`, `--no-kv`, or `--verify-evidence`. It requires `engine_contract` in the fleet file.
+- Don't combine `--verify-evidence` with `--metrics-url`.
+- Choose output paths for `--calibration-out` and `--evidence-out` that don't already exist.
 
 ## Gates
 
