@@ -56,7 +56,7 @@ The scheduler removes these engines from the candidates when others remain:
 - With engine-held roles, a pair of engines whose handoff path is stale. See [KV handoff](kv-handoff.md).
 - For a decode leg, an engine that missed a first-token deadline and still has a leg waiting for its first token.
 
-The engine becomes a candidate again when any waiting leg gets its first token. When no leg is waiting, the scheduler sends one new leg to test the engine. After a takeover, an engine can miss these deadlines because it is still decoding requests from the former primary, which the new router cannot see.
+After a missed first-token deadline, the engine becomes a candidate again when any waiting leg gets its first token. When no leg is waiting, the scheduler sends one new leg to test the engine. After a takeover, an engine can miss these deadlines because it is still decoding requests from the former primary, which the new router cannot see.
 
 A retry also excludes engines that failed in earlier attempts of the request. See [Retries](admission.md#retries).
 
