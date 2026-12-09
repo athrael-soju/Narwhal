@@ -62,11 +62,11 @@ class EngineDialect(ABC):
         return ()
 
     def refused_request(self, endpoint: str, body: dict[str, Any]) -> tuple[str, str] | None:
-        """Error message and parameter for a request that can't be split, or None."""
+        """Return the error message and parameter if the request cannot be split, or None."""
         return None
 
     def silent_tools(self, endpoint: str, body: dict[str, Any]) -> bool:
-        """Whether the engine can send nothing while it generates a tool call for a request."""
+        """Return whether the engine may generate a tool call without emitting any output."""
         return False
 
     def counts_by_usage(self, endpoint: str) -> bool:

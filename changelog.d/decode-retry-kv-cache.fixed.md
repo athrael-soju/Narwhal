@@ -1,1 +1,1 @@
-Profiling skips a decode concurrency point when its longer retry would not fit in the KV cache. Previously, the deployment stopped with `insufficient complete-cohort intervals`.
+`narwhal-profile` skips a decode concurrency point when its longer retry would not fit in the KV cache, instead of failing with `insufficient complete-cohort intervals`.

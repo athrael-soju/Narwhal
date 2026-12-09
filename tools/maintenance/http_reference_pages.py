@@ -139,8 +139,9 @@ COMPLETIONS = Page(
                     "[Request limits](../backends.md#request-limits).",
                 )
             )
-            + "\n\nA body larger than `serving.max_request_bytes` gets HTTP 413. A `model` that "
-            "differs from the served model gets HTTP 404 with code `model_not_found`.",
+            + "\n\nThe router returns HTTP 413 if the request body exceeds "
+            "`serving.max_request_bytes`, and HTTP 404 (`model_not_found`) if `model` does not "
+            "match the served model.",
         ),
         (
             "Backend fields and output limits",
@@ -168,15 +169,17 @@ COMPLETIONS = Page(
         ),
         (
             "Errors",
-            'Error responses use the body `{"error": {"message": ..., "type": ...}}`. Some '
-            "responses add these fields:\n\n"
-            "- `param`: The field that failed a body check, or null when the body as a whole is "
-            "invalid. Absent when `n` or `best_of` is above 1 or the output limit is too small.\n"
-            "- `code`: `model_not_found` when `model` is another model. In 502, 503 and 504 "
-            "responses, `code` repeats the error type, except that `request_expired` and "
-            "`queue_expired` responses omit it. In a response with `param`, `code` is null.\n"
-            "- `reason`: Why the router is not ready. Absent when the router accepted the request "
-            "and then found no engine to place it on.\n\n"
+            'Error responses use `{"error": {"message": ..., "type": ...}}`. Depending on the '
+            "error, `error` may also include:\n\n"
+            "- `param`: The invalid request field, or null for whole-body errors such as "
+            "malformed JSON. Omitted when `n` or `best_of` exceeds 1, or when the output token "
+            "limit is below the backend minimum.\n"
+            "- `code`: `model_not_found` for an unknown model, null on responses that include "
+            "`param`, or the same value as `type` on HTTP 502, 503, and 504 responses (except "
+            "`request_expired` and `queue_expired`, which omit `code`).\n"
+            "- `reason`: Why the router is not ready on HTTP 503 responses. Omitted if the "
+            "router was ready when it accepted the request, then had no available engine for "
+            "placement.\n\n"
             "When an engine rejects an invalid request, `message` includes up to 500 characters "
             "of the engine error, with engine addresses replaced by `<engine>`.\n\n"
             "The `Retry-After` header specifies how many seconds to wait before retrying. For "

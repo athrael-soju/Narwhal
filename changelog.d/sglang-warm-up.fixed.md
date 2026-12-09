@@ -1,1 +1,1 @@
-New SGLang engines compile their softmax kernels before `/health` returns 200. On SGLang 1.0.0, an engine stopped responding for 7 to 9 seconds on its first request with a `temperature` above 0, and the router could eject it.
+SGLang engines run a warm-up request at `temperature: 1.0` during startup so they compile their softmax kernels before reporting healthy on `/health`. Otherwise, compiling those kernels on the first request with `temperature` above 0 can stall the engine long enough for the router to eject it.

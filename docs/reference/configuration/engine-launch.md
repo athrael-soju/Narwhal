@@ -221,7 +221,7 @@ A model file must be a `.gguf` file, and `expected_packages` must then include `
 
 Each option appears at most once. Environment prefixes: `SGLANG_`, `MOONCAKE_`, `MC_`, `UCX_`, `NIXL_`, `NCCL_`, `PYTORCH_` and `SAFETENSORS_`. The launcher also owns `SGLANG_HOST_IP`, `SGLANG_DISAGGREGATION_BOOTSTRAP_TIMEOUT`, `NARWHAL_SGLANG_BOOTSTRAP_HOST`, `NARWHAL_SGLANG_BOOTSTRAP_PORT` and `NARWHAL_SGLANG_API_KEY`.
 
-Some SGLang tool parsers, such as `qwen3_coder`, `pythonic`, and `deepseekv3`, send nothing until an argument or the whole call is complete. For chat requests with `tools`, the router keeps waiting after `engine.decode_read_timeout_s`, up to `serving.request_timeout_s`. If the [liveness sweep](../../concepts/engine-health.md#liveness-sweep) ejects the engine, the router stops waiting at the next `engine.decode_read_timeout_s` interval. It waits for the full request timeout if the engine stops responding while draining, or if `recovery.liveness_every` or `engine.decode_read_timeout_s` is 0.
+Some SGLang tool parsers, such as `qwen3_coder`, `pythonic`, and `deepseekv3`, buffer output until an argument or the entire tool call is complete. For chat requests with `tools` (unless `tool_choice` is `none`), the router waits past `engine.decode_read_timeout_s`, up to `serving.request_timeout_s`. If the [liveness sweep](../../concepts/engine-health.md#liveness-sweep) ejects the engine, the router stops waiting at the next `engine.decode_read_timeout_s` interval. If the engine stops responding while draining, or if `recovery.liveness_every` or `engine.decode_read_timeout_s` is 0, the router waits until `serving.request_timeout_s`.
 
 An SGLang engine takes a model directory. A model file is refused.
 

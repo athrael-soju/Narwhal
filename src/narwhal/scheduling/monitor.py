@@ -453,7 +453,7 @@ class InstanceMonitor:
         self._prune_lent(iid)
 
     def _timed(self, iid: str) -> list[str]:
-        """Ids of the started requests on an engine that are timed token by token."""
+        """Return IDs of started requests on `iid` for which the monitor records token timings."""
         return [
             rid
             for rid in self.instances[iid].decode

@@ -770,10 +770,10 @@ class ControllerDecisionOut(BaseModel):
     queued_prefill_s: float | None = Field(
         default=None,
         description=(
-            "Predicted prefill time in seconds for queued requests. The router assigns each "
-            "request to the prefill engine where it would finish first. If the request's curve "
-            "constant exceeds the largest constant already counted for that engine, the router "
-            "adds only the difference. Otherwise it adds no constant. Null when the decision has "
+            "Estimated prefill time for queued requests, in seconds. The estimate assumes "
+            "that each request runs on the prefill engine that can complete it earliest. "
+            "For each engine, the estimate includes only the largest curve constant among "
+            "the requests assigned to it. The value is null if the decision includes "
             "neither scored demand nor a TTFT projection"
         ),
     )

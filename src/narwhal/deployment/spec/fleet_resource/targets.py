@@ -237,10 +237,10 @@ SSH = object_field(
                     pattern=PRINTABLE,
                 ),
                 "targetsUrl": string_field(
-                    "The NARWHAL_TARGETS_URL value in the router role files, for a monitoring "
-                    "stack that you start by hand. The monitoring stage ignores it: its Prometheus "
-                    "reads the engine targets from the load balancer of a router pair, or from "
-                    "the only router",
+                    "Origin written to NARWHAL_TARGETS_URL in the router role files, used only "
+                    "when you run the monitoring stack outside narwhal deploy. During deployment, "
+                    "Prometheus reads engine targets from the load balancer in a router pair, or "
+                    "from the router in a single-router fleet",
                     256,
                     pattern=PRINTABLE,
                 ),

@@ -1,1 +1,1 @@
-`NarwhalPoolStarved` fires only in fleets of two or more engines, and its summary names the empty pool. A fleet of one engine always has an empty pool, so the alert fired all the time.
+Prometheus fires `NarwhalPoolStarved` only when a fleet has two or more engines, because one engine cannot fill both the prefill and decode pools.
