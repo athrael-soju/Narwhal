@@ -105,6 +105,37 @@ def test_vllm_serve_passes_the_cache_event_configuration(runtime, fields, kv_eve
     assert json.loads(value(args, "--kv-events-config")) == config
 
 
+def test_vllm_limits_media_hosts(runtime):
+    args, _ = serve("vllm", runtime("vllm", media_domains=["a.example", "b.example"]))
+
+    start = args.index("--allowed-media-domains")
+    assert args[start + 1 : start + 4] == ["a.example", "b.example", "--kv-transfer-config"]
+    env = launcher("vllm").engine_env("10.0.0.7", 5600, "")
+    assert env["VLLM_MEDIA_URL_ALLOW_REDIRECTS"] == "0"
+    assert env["VLLM_MEDIA_CONNECTOR"] == "http"
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"environment": {"VLLM_MEDIA_URL_ALLOW_REDIRECTS": "1"}},
+        {"environment": {"VLLM_MEDIA_CONNECTOR": "other"}},
+        {"extra_args": ["--allowed-media-domains", "b.example"]},
+        {"media_domains": ["--trust-remote-code"]},
+    ],
+    ids=["redirects", "connector", "extra-arg", "flag"],
+)
+def test_vllm_rejects_media_override(runtime, fields):
+    with pytest.raises(ValueError, match=r"(?i)media"):
+        launcher("vllm").validate_runtime(runtime("vllm", **fields))
+
+
+@pytest.mark.parametrize("name", ["sglang", "trtllm"])
+def test_media_domains_require_vllm(runtime, name):
+    with pytest.raises(ValueError, match="engines cannot limit the hosts"):
+        launcher(name).validate_runtime(runtime(name, media_domains=["a.example"]))
+
+
 SGLANG_FLAGS = {"--page-size": "1", "--attention-backend": "triton", "--stream-interval": "1",
                 "--max-running-requests": "256", "--disaggregation-mode": "prefill",
                 "--disaggregation-transfer-backend": "mooncake"}  # fmt: skip
@@ -135,7 +166,8 @@ def test_sglang_serve_with_prefix_caching_off_disables_both_radix_caches(runtime
 @pytest.mark.parametrize(
     ("name", "variables"),
     [
-        ("vllm", {"NIXL_HOST_IP", "VLLM_NIXL_SIDE_CHANNEL_HOST", "VLLM_NIXL_SIDE_CHANNEL_PORT"}),
+        ("vllm", {"NIXL_HOST_IP", "VLLM_NIXL_SIDE_CHANNEL_HOST", "VLLM_NIXL_SIDE_CHANNEL_PORT",
+                  "VLLM_MEDIA_CONNECTOR", "VLLM_MEDIA_URL_ALLOW_REDIRECTS"}),
         ("sglang", {"NARWHAL_SGLANG_BOOTSTRAP_HOST", "NARWHAL_SGLANG_BOOTSTRAP_PORT",
                     "SGLANG_HOST_IP", "SGLANG_DISAGGREGATION_BOOTSTRAP_TIMEOUT"}),
         ("trtllm", {"NARWHAL_TRTLLM_TRANSFER_HOST", "NARWHAL_TRTLLM_TRANSFER_PORT"}),

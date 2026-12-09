@@ -1,0 +1,1 @@
+The router returns HTTP 400 for image, video and audio URLs in `messages` unless they are `data:` URLs. To let vLLM engines download media, list the allowed hosts in `spec.serving.mediaDomains`, or in `serving.media_domains` for a router you start yourself.

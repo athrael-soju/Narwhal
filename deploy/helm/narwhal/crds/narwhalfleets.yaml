@@ -7,7 +7,7 @@ metadata:
     "app.kubernetes.io/name": "narwhal"
     "app.kubernetes.io/part-of": "narwhal"
   annotations:
-    "narwhal-inference.com/schema-sha256": "3a1865b677fc6d931738abe9bd73f3f10f723e0f0dce450d1d0f656be7745b2c"
+    "narwhal-inference.com/schema-sha256": "f62ad725fa586bd6f8c2b9d65a52c4b23929385c492acbd2bdea4b9df5549a7a"
 spec:
   group: "narwhal-inference.com"
   names:
@@ -515,7 +515,7 @@ spec:
                             maxLength: 128
                             pattern: "^NARWHAL_[A-Z0-9_]+$"
                             x-kubernetes-validations:
-                              - rule: "!self.matches(r'^NARWHAL_(NODE_[0-9]+_)?(KUBERNETES_.*|KUBECTL|HELM|ENGINE_(IMAGE|MODEL_NAME|PORT|LAUNCH_CONFIG)|ATTEST_PORT|KV_SIDE_CHANNEL_PORT|UCX_TCP_PORT_RANGE|MODEL_(TREE_SHA256|PATH|SHA256|DIR|SOURCE(_.*)?)|URL|ATTESTATION_URL|IP|FABRIC_.*|RDMA_.*|RUN_DIR|ROUTER_.*|TTFT_S|TPOT_S|FIRST_TOKEN_MARGIN_S|PROFILE_.*|CALIBRATION_.*|STAGE_.*|TRIAL_.*|SSH.*|HOSTS|FLEET(_.*)?|LAUNCH_CONFIG|WHEEL.*|REQUIREMENTS.*|TOOLS_COMMIT|DEPLOYMENT_.*|ROLE|POD_.*|NODE_NAME|GPUS_PER_ENGINE|.*(SECRET|PASSWORD|PASSWD|CREDENTIAL|APIKEY).*|(.*_)?(TOKENS?|KEYS?|CREDS)(_.*)?)$')"
+                              - rule: "!self.matches(r'^NARWHAL_(NODE_[0-9]+_)?(KUBERNETES_.*|KUBECTL|HELM|ENGINE_(IMAGE|MODEL_NAME|PORT|LAUNCH_CONFIG)|ATTEST_PORT|KV_SIDE_CHANNEL_PORT|UCX_TCP_PORT_RANGE|MODEL_(TREE_SHA256|PATH|SHA256|DIR|SOURCE(_.*)?)|URL|ATTESTATION_URL|IP|FABRIC_.*|RDMA_.*|RUN_DIR|ROUTER_.*|TTFT_S|TPOT_S|FIRST_TOKEN_MARGIN_S|PROFILE_.*|CALIBRATION_.*|STAGE_.*|TRIAL_.*|SSH.*|HOSTS|FLEET(_.*)?|LAUNCH_CONFIG|WHEEL.*|REQUIREMENTS.*|TOOLS_COMMIT|DEPLOYMENT_.*|ROLE|POD_.*|NODE_NAME|GPUS_PER_ENGINE|MEDIA_DOMAINS|.*(SECRET|PASSWORD|PASSWD|CREDENTIAL|APIKEY).*|(.*_)?(TOKENS?|KEYS?|CREDS)(_.*)?)$')"
                                 message: "another field of the fleet sets this variable, or it names a credential, which belongs in engines.apiKeySecret or controlTokenSecret"
                           value:
                             type: "string"
@@ -800,6 +800,16 @@ spec:
                     prefillOnDecode:
                       type: "boolean"
                       description: "Let a prefill leg run on a decode engine inside its profiled envelope. Default false"
+                    mediaDomains:
+                      type: "array"
+                      description: "Hosts that engines may download images, video and audio from. Default []"
+                      items:
+                        type: "string"
+                        description: "A lowercase host name"
+                        maxLength: 253
+                        pattern: "^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$"
+                      maxItems: 64
+                      x-kubernetes-list-type: "atomic"
                     requestTimeoutS:
                       type: "string"
                       description: "Seconds a request may take. Default \"600.0\""

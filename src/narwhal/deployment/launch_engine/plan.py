@@ -18,6 +18,7 @@ from urllib.parse import urlsplit
 from narwhal.files import digest, regular_file_digest, write_private
 
 from ...runtime.control_token import ROUTER_TOKEN_ENV
+from ...serving.policy import check_media_domains
 from .. import credential_files
 from .backend import (
     EngineLauncher,
@@ -66,6 +67,18 @@ def check_versions_and_dtype(runtime: dict) -> None:
         or runtime.get("kv_cache_dtype") != "auto"
     ):
         raise ValueError("this launcher uses a two-byte model dtype with kv_cache_dtype=auto")
+
+
+def check_media_support(runtime: dict) -> None:
+    """Reject media domains that are invalid or that the engine backend cannot enforce."""
+    domains = runtime.get("media_domains", [])
+    check_media_domains("runtime.media_domains", domains)
+    backend = engine_backend(runtime.get("backend"))
+    if domains and not backend.media_domains:
+        raise ValueError(
+            f"runtime.media_domains must be empty: {backend.label} engines cannot limit "
+            "the hosts they fetch media from"
+        )
 
 
 def check_extra_args(args: list[str], value_options: set[str], flag_options: set[str]) -> None:

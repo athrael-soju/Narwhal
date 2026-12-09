@@ -2,12 +2,17 @@
 
 from __future__ import annotations
 
+import re
+from collections.abc import Sequence
 from typing import Any
 
 from ..engines.stream import SseEvent
 
 _INTEGER_FIELDS = ("n", "best_of", "max_tokens", "max_completion_tokens")
 MAX_INTEGER = 2**63 - 1
+MEDIA_FIELDS = ("image_url", "video_url", "audio_url")
+# Stricter than URL parsers, so that the engine cannot read another host from the same text.
+_WEB_URL = re.compile(r"https?://([a-z0-9.-]+)(?::[0-9]+)?(?:[/?#][^\s\\]*)?", re.ASCII | re.I)
 UNCOUNTED_RENDER_FIELDS = ("truncate_prompt_tokens", "documents", "reasoning_effort")
 
 
@@ -45,8 +50,33 @@ def one_prompt(prompt: list[Any]) -> bool:
     return set(map(type, token_ids)) == {int}
 
 
+def _media_allowed(url: Any, domains: Sequence[str]) -> bool:
+    if not url:
+        return True
+    if not isinstance(url, str):
+        return False
+    web = _WEB_URL.fullmatch(url)
+    return url[:5].lower() == "data:" or (web is not None and web[1].lower() in domains)
+
+
+def _media_error(messages: list[dict[str, Any]], domains: Sequence[str]) -> str | None:
+    for message in messages:
+        content = message.get("content")
+        for part in content if isinstance(content, list) else [content]:
+            if not isinstance(part, dict):
+                continue
+            # Engines read these fields whatever the type of the part.
+            for name in MEDIA_FIELDS:
+                value = part.get(name)
+                url = value.get("url") if isinstance(value, dict) else value
+                if not _media_allowed(url, domains):
+                    allowed = " or use a host in serving.media_domains" if domains else ""
+                    return f"{name} in messages must be a data: URL{allowed}"
+    return None
+
+
 def completion_body_error(
-    body: Any, reserved: tuple[str, ...] = ()
+    body: Any, reserved: tuple[str, ...] = (), media_domains: Sequence[str] = ()
 ) -> tuple[str, str | None] | None:
     """Message and parameter of the first invalid field in a completion body, or None."""
     if not isinstance(body, dict):
@@ -78,6 +108,8 @@ def completion_body_error(
             return "messages must be an array", "messages"
         if any(not isinstance(item, dict) for item in messages):
             return "every item in messages must be an object", "messages"
+        if problem := _media_error(messages, media_domains):
+            return problem, "messages"
     for dotted in reserved:
         parent, _, key = dotted.partition(".")
         group = body.get(parent)

@@ -1,5 +1,5 @@
 ---
-description: Control token, engine key and process check, secrets file, redaction, and the chart's admission and network policies.
+description: Media URLs, control token, engine key and process check, secrets file, redaction, and the chart's admission and network policies.
 type: concept
 ---
 
@@ -25,6 +25,16 @@ To report a vulnerability, open a [GitHub security advisory](https://github.com/
 - Terminates TLS and authenticates the client. HAProxy on SSH hosts and a Gateway on Kubernetes can terminate TLS: see [Serve over TLS](../deploy/ssh.md#serve-over-tls) and [Create the Gateway](../deploy/gateway.md#create-the-gateway). Neither authenticates the client.
 - Removes the credentials and the internal request IDs that the client sent, and sets the trusted values.
 - Forwards only the completion routes. `/narwhal/*`, `/metrics`, the engine APIs and the attestation sidecars stay on the private network. HAProxy's TLS listener and the chart's HTTPRoute also forward `GET /v1/models`, `GET /health` and `GET /ready`; an ingress that needs them private must deny them.
+
+## Media URLs
+
+An engine downloads the image, video and audio URLs in a chat request from its own network, where a client could point it at private services. By default, the router accepts only `data:` URLs for media and returns HTTP 400 for any other URL before it contacts an engine.
+
+To let vLLM engines download media, list the hosts in `spec.serving.mediaDomains`. The router then also accepts HTTP and HTTPS URLs on those hosts, on any port. A listed host does not include its subdomains. `narwhal deploy` starts the engines with the same list and turns off redirects. SGLang and TensorRT-LLM cannot limit the hosts they download from, so `narwhal deploy` refuses the setting for them.
+
+The list checks host names, not the addresses they resolve to. List only hosts whose DNS records and content you trust.
+
+If you start vLLM yourself, set `serving.media_domains` in the router fleet file, pass the same hosts to `--allowed-media-domains`, and set `VLLM_MEDIA_URL_ALLOW_REDIRECTS=0`. The router cannot check these engine settings. Requests sent directly to an engine skip the router's check.
 
 ## Control token
 

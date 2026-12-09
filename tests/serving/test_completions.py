@@ -1246,3 +1246,72 @@ async def test_a_request_that_both_sglang_engines_reject_answers_400(
 
     assert response.status_code == 400
     assert response.json()["error"]["message"] == "temperature must be non-negative"
+
+
+def media_chat(part: object, *, stream: bool = False) -> dict[str, object]:
+    """Chat request with one content part after a text part."""
+    content = [{"type": "text", "text": "hi"}, part]
+    return {**CHAT, "messages": [{"role": "user", "content": content}], "stream": stream}
+
+
+WEB = "https://media.example/a"
+
+
+@pytest.mark.parametrize("stream", [False, True], ids=["buffered", "streamed"])
+@pytest.mark.parametrize(
+    "part",
+    [
+        pytest.param({"type": "image_url", "image_url": {"url": WEB}}, id="image"),
+        pytest.param({"type": "video_url", "video_url": {"url": WEB}}, id="video"),
+        pytest.param({"type": "audio_url", "audio_url": {"url": WEB}}, id="audio"),
+        pytest.param({"type": "input_image", "image_url": WEB}, id="string"),
+        pytest.param({"image_url": WEB}, id="no-type"),
+        pytest.param({"type": "text", "text": "a", "uuid": "1", "video_url": WEB}, id="other-type"),
+        pytest.param({"type": "image_url", "image_url": {"url": "file:///a.png"}}, id="file"),
+        pytest.param({"image_url": {"url": {"url": WEB}}}, id="nested"),
+    ],
+)
+async def test_media_url_rejected_by_default(build, make_config, connect, engines, part, stream):
+    app = build(make_config(tokenize=True))
+
+    client = await connect(app)
+    response = await client.post("/v1/chat/completions", json=media_chat(part, stream=stream))
+
+    assert response.status_code == 400
+    assert response.json()["error"]["param"] == "messages"
+    assert engines.requests == []
+
+
+async def test_data_url_reaches_engines(client, engines):
+    body = media_chat({"type": "image_url", "image_url": {"url": "data:image/png;base64,AA=="}})
+
+    response = await client.post("/v1/chat/completions", json=body)
+
+    assert response.status_code == 200
+    assert [engines.legs(host)[0]["messages"] for host in ("p0", "d0")] == [body["messages"]] * 2
+
+
+@pytest.mark.parametrize(
+    ("url", "status"),
+    [
+        (WEB, 200),
+        ("HTTP://Media.Example:8080?a=1", 200),
+        ("https://other.example/a", 400),
+        ("https://sub.media.example/a", 400),
+        ("https://media.example@other.example/a", 400),
+        ("https://other.example\\@media.example/a", 400),
+        ("https://media.example\\@other.example/a", 400),
+        ("ftp://media.example/a", 400),
+        ("file://media.example/a", 400),
+        (f" {WEB}", 400),
+    ],
+)
+async def test_media_domains(build, make_config, connect, engines, url, status):
+    app = build(make_config(serving=ServingPolicy(media_domains=["media.example"])))
+
+    client = await connect(app)
+    body = media_chat({"image_url": {"url": url}})
+    response = await client.post("/v1/chat/completions", json=body)
+
+    assert response.status_code == status
+    assert bool(engines.requests) is (status == 200)

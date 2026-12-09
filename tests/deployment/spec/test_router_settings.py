@@ -7,6 +7,7 @@ import json
 import pytest
 
 from narwhal.deployment.spec import router_settings
+from narwhal.deployment.spec.inputs import digested_by
 from narwhal.deployment.spec.router_settings import ENV
 from narwhal.serving.policy import ServingPolicy
 
@@ -44,6 +45,24 @@ def test_env_carries_the_fit_limits_in_their_own_variable():
         "serving": {"max_connections": 5},
         "profiles": {"max_decode_fit_mape": 0.08},
     }
+
+
+def test_media_domains_reach_router_and_launch():
+    env = router_settings.env({"serving": {"mediaDomains": ["a.example"]}})
+
+    assert router_settings.read(env) == {"serving": {"media_domains": ["a.example"]}}
+    assert json.loads(env[router_settings.MEDIA_ENV]) == ["a.example"]
+    assert digested_by(router_settings.MEDIA_ENV) == ("discovery",)
+    assert router_settings.problems(env) == []
+
+
+@pytest.mark.parametrize("backend", ["sglang", "trtllm"])
+def test_media_domains_require_vllm(backend):
+    env = router_settings.env({"serving": {"mediaDomains": ["a.example"]}})
+
+    [problem] = router_settings.problems({**env, "NARWHAL_ENGINE_BACKEND": backend})
+
+    assert problem.startswith("spec.serving.mediaDomains must be empty")
 
 
 def test_read_refuses_a_variable_with_a_section_the_router_lacks():

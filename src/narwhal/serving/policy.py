@@ -3,16 +3,28 @@
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+import re
+from dataclasses import dataclass, field
+from typing import Any
 
 from .retry import RetryPolicy
 
 MIN_JOURNAL_BYTES = 1024 * 1024
+_LABEL = r"[a-z0-9]([-a-z0-9]*[a-z0-9])?"
+_HOST = re.compile(rf"{_LABEL}(\.{_LABEL})*")
+
+
+def check_media_domains(name: str, value: Any) -> None:
+    """Reject a setting that is not a list of lowercase host names."""
+    if not isinstance(value, list) or not all(
+        isinstance(host, str) and _HOST.fullmatch(host) for host in value
+    ):
+        raise ValueError(f"{name} must be a list of lowercase host names without a scheme or port")
 
 
 @dataclass(frozen=True)
 class ServingPolicy:
-    """Queue, retry, body size and prefill placement settings of the serving path."""
+    """Queue, retry, body size, prefill placement and media settings of the serving path."""
 
     queue_capacity: int = 0
     queue_timeout_s: float = 0.0
@@ -25,6 +37,7 @@ class ServingPolicy:
     max_response_bytes: int = 16 * 1024 * 1024
     max_journal_bytes: int = 256 * 1024 * 1024
     prefill_on_decode: bool = False
+    media_domains: list[str] = field(default_factory=list)
 
     def validate(self) -> None:
         """Reject serving settings that are out of range."""
@@ -57,6 +70,7 @@ class ServingPolicy:
             raise ValueError("serving.retry_replenish must not exceed one credit per request")
         if type(self.prefill_on_decode) is not bool:
             raise ValueError("serving.prefill_on_decode must be a boolean")
+        check_media_domains("serving.media_domains", self.media_domains)
 
     def retry_policy(self) -> RetryPolicy:
         """Retry policy built from the serving settings."""
