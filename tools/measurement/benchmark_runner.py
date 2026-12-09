@@ -26,6 +26,7 @@ DESCRIPTION = (
 )
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from narwhal import backends
 from narwhal.deployment.load_trial import poll_drain
 from narwhal.files import digest as file_digest
 from tools.measurement.attainment import (
@@ -36,7 +37,7 @@ from tools.measurement.attainment import (
     trace_rate,
 )
 from tools.measurement.benchmark_evidence import EvidenceCollector
-from tools.measurement.engine_spread import EngineSpread
+from tools.measurement.engine_checks import Engines
 
 
 def now() -> str:
@@ -241,6 +242,9 @@ def wait_for_drain(
 
 
 CLIENT_GRACE_S = 10.0
+# Shorter than the 5 s keep-alive of the engine and router servers, so no request reuses a
+# connection that the server is closing.
+KEEPALIVE = httpx.Limits(keepalive_expiry=4.0)
 
 
 def stop_client(process: subprocess.Popen) -> None:
@@ -349,7 +353,7 @@ def run(
     rates: dict[str, dict] | None = None,
     state_base: str | None = None,
     router: dict[str, str] | None = None,
-    engines: EngineSpread | None = None,
+    engines: Engines | None = None,
 ) -> int:
     """Run each point in order and stop at the first that does not complete."""
     rates = trace_rates(plan) if rates is None else rates
@@ -379,8 +383,6 @@ def run(
                 record["condition"] = "initial_drain_" + record["initial_drain"]["condition"]
             else:
                 command = command_for(point, base, model, directory)
-                if engines:
-                    engines.take_counts()
                 collector = None
                 try:
                     if plan.get("evidence"):
@@ -390,8 +392,6 @@ def run(
                         collector.start()
                     record["client"] = run_client(command, directory, point["client_timeout_s"])
                     record["drain"] = drained(point["drain_timeout_s"])
-                    if engines:
-                        record["engine_requests"] = engines.take_counts()
                     if collector:
                         evidence = collector.finish()
                         record["evidence"] = {
@@ -439,17 +439,27 @@ def run(
 def main(argv: list[str] | None = None) -> int:
     """Validate the plan and the options, write the manifest and run the points."""
     parser = argparse.ArgumentParser(description=DESCRIPTION)
-    target = parser.add_mutually_exclusive_group(required=True)
-    target.add_argument(
-        "--base", help="URL of the router, or of the load balancer of a router pair"
+    parser.add_argument(
+        "--base",
+        required=True,
+        help="URL of the router, of the load balancer of a router pair, or of the load balancer "
+        "in front of the --engine engines",
     )
-    target.add_argument(
+    parser.add_argument(
         "--engine",
         action="append",
         dest="engines",
         metavar="URL",
-        help="URL of an aggregated engine, repeated for each engine. The runner serves the client "
-        "on a local port and sends each request to the next engine in turn",
+        help="URL of an aggregated engine behind --base, repeated for each engine. The runner "
+        "checks each engine's model and waits for its queues to empty, instead of the router "
+        "checks",
+    )
+    parser.add_argument(
+        "--backend",
+        default=backends.DEFAULT_BACKEND,
+        choices=backends.names(),
+        help="engine backend of the --engine engines, which sets their metrics path and queue "
+        "gauges",
     )
     parser.add_argument(
         "--state-base",
@@ -480,6 +490,8 @@ def main(argv: list[str] | None = None) -> int:
     urls += [("--engine", url) for url in args.engines or []]
     if args.engines and (args.state_base or args.router_token_env):
         parser.error("--state-base and --router-token-env need a Narwhal router, not --engine")
+    if len(set(args.engines or [])) != len(args.engines or []):
+        parser.error("each --engine URL must be different")
     for option, value in urls:
         url = urlsplit(value or "http://unset")
         if (
@@ -496,13 +508,12 @@ def main(argv: list[str] | None = None) -> int:
     if not args.model:
         parser.error("--model must be nonempty")
     signal.signal(signal.SIGTERM, interrupt)
-    engines = None
     try:
         plan = load_plan(args.plan)
         if args.engines and plan.get("evidence"):
             raise ValueError("evidence reads a router journal, so it can't run with --engine")
-        engines = EngineSpread(args.engines) if args.engines else None
-        base = "http://127.0.0.1" if engines else args.base.rstrip("/")
+        engines = Engines(args.engines, args.backend) if args.engines else None
+        base = args.base.rstrip("/")
         state_base = args.state_base.rstrip("/") if args.state_base else base
         out = args.out.resolve()
         for point in plan["points"]:
@@ -519,16 +530,15 @@ def main(argv: list[str] | None = None) -> int:
                 parser.error("named router token environment variable is empty")
             router["authorization"] = "Bearer " + os.environ[args.router_token_env]
         out.mkdir(mode=0o700, parents=True, exist_ok=False)
-        if engines:
-            engines.start()
-            base = engines.base
         write_json(
             out / "manifest.json",
             {
                 "schema": 1,
                 "started_at": now(),
                 "router": None if engines else base,
+                "load_balancer": base if engines else None,
                 "engines": args.engines,
+                "backend": args.backend if engines else None,
                 "state_base": None if engines else state_base,
                 "expected_model": args.model,
                 "api_key_env": args.api_key_env,
@@ -539,14 +549,11 @@ def main(argv: list[str] | None = None) -> int:
                 "plan": plan,
             },
         )
-        with httpx.Client(headers=headers, timeout=10, trust_env=False) as client:
+        with httpx.Client(headers=headers, timeout=10, trust_env=False, limits=KEEPALIVE) as client:
             return run(plan, base, args.model, out, client, rates, state_base, router, engines)
     except (OSError, ValueError, KeyError, TypeError, json.JSONDecodeError) as error:
         print(f"Benchmark blocked: {error}", file=sys.stderr)
         return 1
-    finally:
-        if engines:
-            engines.stop()
 
 
 if __name__ == "__main__":

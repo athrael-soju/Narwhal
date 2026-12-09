@@ -3,18 +3,22 @@
 from __future__ import annotations
 
 import json
+import socket
 import sys
+import threading
 from collections.abc import Callable, Iterator
 from pathlib import Path
 
+import httpx
 import pytest
+import uvicorn
 from starlette.applications import Starlette
 from starlette.requests import Request
-from starlette.responses import JSONResponse, PlainTextResponse
+from starlette.responses import JSONResponse, PlainTextResponse, Response
 from starlette.routing import Route
 
 from tools.measurement import benchmark_runner
-from tools.measurement.engine_spread import LocalServer, queued
+from tools.measurement.engine_checks import Engines, queued
 
 MODEL = "m"
 CLIENT = """
@@ -32,19 +36,45 @@ IDLE_STATE = {
     "serving": {"http_retained": 0},
     "resident": {},
 }
+IDLE = "vllm:num_requests_running 0.0\nvllm:num_requests_waiting 0.0\n"
+BUSY = 'vllm:num_requests_running{model_name="m"} 1.0\nvllm:num_requests_waiting 0.0\n'
 
 
-def fake_server(status: int = 200, router: bool = False) -> tuple[Starlette, list[str]]:
+class Server:
+    """Starlette app on a free local port, run in a background thread.
+
+    The socket listens before the thread starts, so a request made before the server is up waits
+    in the backlog.
+    """
+
+    def __init__(self, app: Starlette):
+        listener = socket.create_server(("127.0.0.1", 0))
+        self.base = f"http://127.0.0.1:{listener.getsockname()[1]}"
+        self._server = uvicorn.Server(uvicorn.Config(app, log_level="warning"))
+        self._thread = threading.Thread(
+            target=self._server.run, kwargs={"sockets": [listener]}, daemon=True
+        )
+        self._thread.start()
+
+    def stop(self) -> None:
+        """Stop the server."""
+        self._server.should_exit = True
+        self._thread.join()
+
+
+def fake_server(
+    router: bool = False, metrics: Callable[[], Response] | None = None
+) -> tuple[Starlette, list[str]]:
     seen: list[str] = []
 
     async def completion(request: Request) -> JSONResponse:
         seen.append((await request.json())["model"])
-        return JSONResponse({"choices": [{"message": {"content": "ok"}}]}, status_code=status)
+        return JSONResponse({"choices": [{"message": {"content": "ok"}}]})
 
     routes = [
         Route("/v1/chat/completions", completion, methods=["POST"]),
         Route("/v1/models", lambda _: JSONResponse({"data": [{"id": MODEL}]})),
-        Route("/metrics", lambda _: PlainTextResponse("vllm:num_requests_running 0.0\n")),
+        Route("/metrics", lambda _: metrics() if metrics else PlainTextResponse(IDLE)),
     ]
     if router:
         routes += [
@@ -57,13 +87,11 @@ def fake_server(status: int = 200, router: bool = False) -> tuple[Starlette, lis
 @pytest.fixture
 def serve() -> Iterator[Callable[[Starlette], str]]:
     """Starter of local HTTP servers for fake engines and routers, stopped after the test."""
-    servers: list[LocalServer] = []
+    servers: list[Server] = []
 
     def start(app: Starlette) -> str:
-        server = LocalServer(app)
-        server.start()
-        servers.append(server)
-        return server.base
+        servers.append(Server(app))
+        return servers[-1].base
 
     yield start
     for server in servers:
@@ -104,50 +132,85 @@ def test_router_run(tmp_path, serve):
     assert len(seen) == 4
 
 
-def test_engines_share_requests(tmp_path, serve):
-    first, first_seen = fake_server()
-    second, second_seen = fake_server()
+def test_engine_run(tmp_path, serve):
+    balancer, seen = fake_server()
     plan, statuses = plan_file(tmp_path)
-    argv = ["--engine", serve(first), "--engine", serve(second), "--model", MODEL]
-    assert benchmark_runner.main([*argv, "--plan", str(plan), "--out", str(tmp_path / "out")]) == 0
-    record = result(tmp_path / "out")
+    engines = [serve(fake_server()[0]), serve(fake_server()[0])]
+    argv = ["--base", serve(balancer), "--engine", engines[0], "--engine", engines[1]]
+    out = tmp_path / "out"
+    argv += ["--model", MODEL, "--plan", str(plan), "--out", str(out)]
+    assert benchmark_runner.main(argv) == 0
+    record = result(out)
     assert record["condition"] == "completed"
-    assert record["engine_requests"] == [2, 2]
+    assert [e["models"] for e in record["readiness"]["engines"]] == [[MODEL], [MODEL]]
     assert record["drain"]["condition"] == "idle"
-    assert len(first_seen) == len(second_seen) == 2
+    assert record["drain"]["started_at"] <= record["drain"]["finished_at"]
+    assert len(seen) == 4
     assert json.loads(statuses.read_text()) == [200] * 4
-
-
-def test_engine_refusals_reach_client(tmp_path, serve):
-    refusing, _ = fake_server(status=429)
-    plan, statuses = plan_file(tmp_path)
-    argv = ["--engine", serve(refusing), "--model", MODEL, "--plan", str(plan)]
-    assert benchmark_runner.main([*argv, "--out", str(tmp_path / "out")]) == 0
-    assert json.loads(statuses.read_text()) == [429] * 4
 
 
 def test_wrong_engine_model_blocks_run(tmp_path, serve):
     app, seen = fake_server()
     plan, _ = plan_file(tmp_path)
-    argv = ["--engine", serve(app), "--model", "other", "--plan", str(plan)]
+    url = serve(app)
+    argv = ["--base", url, "--engine", url, "--model", "other", "--plan", str(plan)]
     assert benchmark_runner.main([*argv, "--out", str(tmp_path / "out")]) == 1
     assert result(tmp_path / "out")["condition"] == "model_mismatch"
     assert seen == []
 
 
-def test_engines_reject_router_options(tmp_path):
-    argv = ["--engine", "http://127.0.0.1:1", "--router-token-env", "T", "--model", MODEL]
+def test_idle_wait_holds_while_queued(serve):
+    pages = iter([BUSY, BUSY, BUSY])
+    app, _ = fake_server(metrics=lambda: PlainTextResponse(next(pages, IDLE)))
+    with httpx.Client() as client:
+        record = Engines([serve(app)], "vllm").wait_idle(client, timeout=5, poll_s=0.01)
+    assert record["condition"] == "idle"
+    assert record["polls"] == 4
+
+
+@pytest.mark.parametrize(
+    ("status", "page"),
+    [(404, "not found"), (200, "vllm:num_requests_running 0.0\n"), (200, "{not prometheus}")],
+)
+def test_missing_gauge_is_not_idle(serve, status, page):
+    app, _ = fake_server(metrics=lambda: PlainTextResponse(page, status_code=status))
+    with httpx.Client() as client:
+        record = Engines([serve(app)], "vllm").wait_idle(client, timeout=0.05, poll_s=0.01)
+    assert record["condition"] == "metrics_missing"
+    assert record["last"] == {"e1": None}
+
+
+@pytest.mark.parametrize(
+    ("option", "message"),
+    [
+        (["--state-base", "http://127.0.0.1:2"], "need a Narwhal router"),
+        (["--router-token-env", "TOKEN"], "need a Narwhal router"),
+        (["--engine", "http://127.0.0.1:1"], "must be different"),
+    ],
+)
+def test_engines_refuse_router_options(tmp_path, capsys, option, message):
+    argv = ["--base", "http://127.0.0.1:3", "--engine", "http://127.0.0.1:1", *option]
     with pytest.raises(SystemExit):
-        benchmark_runner.main([*argv, "--plan", "p", "--out", str(tmp_path / "out")])
+        benchmark_runner.main([*argv, "--model", MODEL, "--plan", "p", "--out", str(tmp_path)])
+    assert message in capsys.readouterr().err
+
+
+def test_engines_refuse_evidence(tmp_path, capsys, monkeypatch):
+    plan = {"schema": 1, "points": [], "evidence": {"journal_path": "j"}}
+    monkeypatch.setattr(benchmark_runner, "load_plan", lambda _: plan)
+    argv = ["--base", "http://127.0.0.1:3", "--engine", "http://127.0.0.1:1", "--model", MODEL]
+    assert benchmark_runner.main([*argv, "--plan", "p", "--out", str(tmp_path / "out")]) == 1
+    assert "evidence reads a router journal" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize(
     ("page", "expected"),
     [
         ('vllm:num_requests_running{model_name="m"} 2.0\nvllm:num_requests_waiting 1.0\n', 3.0),
-        ("sglang:num_running_reqs 0.0\nsglang:num_queue_reqs 0.0\n", 0.0),
+        (IDLE, 0.0),
+        ("vllm:num_requests_running 0.0\n", None),
         ("process_cpu_seconds_total 4.0\n", None),
     ],
 )
 def test_queued(page, expected):
-    assert queued(page) == expected
+    assert queued(page, ("vllm:num_requests_running", "vllm:num_requests_waiting")) == expected
