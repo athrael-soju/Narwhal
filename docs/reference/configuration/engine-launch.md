@@ -157,7 +157,7 @@ These fields are common to the three backends:
 | --- | --- | --- |
 | `backend` | `vllm`, `sglang` or `trtllm` | Engine backend. The default is `vllm`. |
 | `connector` | See each backend | KV connector. |
-| `expected_packages` | Object of package names and version strings | Package versions that the runtime check expects in the engine image. Each version is a resolved string. A version without a local label matches any label of its release, such as the `+cu130` of a CUDA build of torch. A version with a label matches only that label. |
+| `expected_packages` | Object of package names and version strings | Package versions that the runtime check expects in the engine image. Each version is a resolved string. A version without a local label matches the same release with any label, such as `2.13.0+cu130` for `2.13.0`. A version with a label matches only that label. |
 | `model_dtype` | `bfloat16` or `float16` | Model dtype. |
 | `kv_cache_dtype` | `auto` | KV cache dtype. |
 | `context_length` | Integer, at least 1 | Context length in tokens. |
