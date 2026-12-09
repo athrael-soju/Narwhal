@@ -49,7 +49,7 @@ up{job="engines"} == 0
 
 ## `NarwhalHostDown`
 
-The attestation sidecar does not respond to its scrape: the host, its engine or the sidecar is down. On SSH hosts, run narwhal deploy run after a reboot to start them again. On Kubernetes, read the log of the attestation container in the engine pod.
+The attestation sidecar does not respond to its scrape: the host, its engine or the sidecar is down. On SSH hosts, run narwhal deploy run after a reboot to restart the engine and its sidecar. On Kubernetes, read the log of the attestation container in the engine pod.
 
 ```promql
 up{job="sidecars"} == 0
@@ -81,7 +81,7 @@ No router controls the fleet. Check the router process, its metrics endpoint and
 
 ## `NarwhalStandbyRouterDown`
 
-The active router serves, and the pair has no standby to take over. On SSH hosts, restart the stopped router with --standby-of set to the active router. On Kubernetes, the router StatefulSet restarts the pod as the standby: read its log if it does not return.
+The active router serves, and the pair has no standby to take over. On SSH hosts, restart the stopped router with --standby-of set to the active router. On Kubernetes, the StatefulSet restarts the router pod, which rejoins as the standby. If the pod does not come back, read its log.
 
 ```promql
 (up{job="narwhal-router"} == 0 and on (fleet, instance) (timestamp(up{job="narwhal-router"}) > time() - 30)) and on (fleet) (timestamp(narwhal_router_role{job="narwhal-router",role="active"}) > time() - 30 and narwhal_router_role{job="narwhal-router",role="active"} == 1)
@@ -145,7 +145,7 @@ sum without (instance) (rate(narwhal_unserved_total[10m])) > 0.2
 
 ## `NarwhalPoolStarved`
 
-Every engine of the fleet has the other role. Read the pools and the controller decisions in /narwhal/state.
+Every engine is in the other pool. Check the pools and the controller decisions in /narwhal/state.
 
 ```promql
 narwhal_pool_instances < 1 and on (fleet, instance) sum by (fleet, instance) (narwhal_pool_instances) > 1 and on (fleet, instance) ((narwhal_router_lease_epoch{job="narwhal-router"} and on (fleet, instance) (timestamp(narwhal_router_lease_epoch{job="narwhal-router"}) > time() - 30)) == on (fleet) group_left max by (fleet) ((narwhal_router_lease_epoch{job="narwhal-router"} and on (fleet, instance) (timestamp(narwhal_router_lease_epoch{job="narwhal-router"}) > time() - 30))))

@@ -105,7 +105,10 @@ def render_admission(state: dict) -> Iterator[Metric]:
         [({}, state.get("slo_met", 0))],
     )
     for field_name, help_text in (
-        ("offered", "Original completion requests received, including early refusals"),
+        (
+            "offered",
+            "Original completion requests received, including refused and invalid requests",
+        ),
         ("unsized_offered", "Original requests terminated before input sizing"),
     ):
         yield counter(f"narwhal_{field_name}_total", help_text, [({}, state.get(field_name, 0))])
@@ -275,7 +278,8 @@ def render_outcomes(state: dict) -> Iterator[Metric]:
     )
     yield gauge(
         "narwhal_attainment_evidence_outcomes",
-        "Outcomes of completed, failed and expired requests held as SLO outcome diagnostics",
+        "Outcomes of completed, refused, failed and expired requests held as SLO outcome "
+        "diagnostics",
         [({}, attainment.get("outcomes", 0))],
     )
     yield gauge(

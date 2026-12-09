@@ -63,7 +63,7 @@ spec:
 
 Run `narwhal deploy run` again. The changed setting reruns the stages that depend on it, and Prometheus restarts with the new configuration.
 
-In your Alertmanager, route `NarwhalWatchdog` to a dead man's switch. The rule always fires, so the switch notifies you when the alert stops arriving because Prometheus or its host is down. See [Alert rules](../reference/telemetry/alerts.md).
+In your Alertmanager, route `NarwhalWatchdog` to a dead man's switch. The rule always fires, so the switch notifies you when the alert stops arriving, for example because Prometheus or its host is down. See [Alert rules](../reference/telemetry/alerts.md).
 
 ### Render the dashboard as an image
 

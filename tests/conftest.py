@@ -188,7 +188,6 @@ def promtool() -> Callable[..., subprocess.CompletedProcess[bytes]]:
     def run(
         *args: str, stdin: bytes | None = None, folder: Path | None = None
     ) -> subprocess.CompletedProcess[bytes]:
-        command = [str(local), *args]
         if image:
             mount = (
                 ["--volume", f"{folder}:{folder}:ro", "--workdir", str(folder)] if folder else []
@@ -196,6 +195,8 @@ def promtool() -> Callable[..., subprocess.CompletedProcess[bytes]]:
             container = [str(docker), "run", "--rm", "--interactive", "--network", "none"]
             container += ["--user", f"{os.getuid()}:{os.getgid()}", *mount]
             command = [*container, "--entrypoint", "promtool", PROMETHEUS_IMAGE, *args]
+        else:
+            command = [str(local), *args]
         return subprocess.run(command, input=stdin, capture_output=True, check=False, cwd=folder)
 
     return run

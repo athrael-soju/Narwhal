@@ -86,7 +86,7 @@
       "type": "gauge"
     },
     "narwhal_attainment_evidence_outcomes": {
-      "help": "Outcomes of completed, failed and expired requests held as SLO outcome diagnostics",
+      "help": "Outcomes of completed, refused, failed and expired requests held as SLO outcome diagnostics",
       "series": {
         "narwhal_attainment_evidence_outcomes": []
       },
@@ -861,7 +861,7 @@
       "type": "counter"
     },
     "narwhal_offered": {
-      "help": "Original completion requests received, including early refusals",
+      "help": "Original completion requests received, including refused and invalid requests",
       "series": {
         "narwhal_offered_total": []
       },
