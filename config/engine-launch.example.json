@@ -36,12 +36,11 @@
         "kv_cache_dtype": "auto",
         "block_size": 128,
         "context_length": 16384,
-        "max_sequences": 8,
+        "max_sequences": 64,
         "environment": {},
         "extra_args": [
           "--gpu-memory-utilization",
-          "0.9",
-          "--enforce-eager"
+          "0.9"
         ]
       }
     }

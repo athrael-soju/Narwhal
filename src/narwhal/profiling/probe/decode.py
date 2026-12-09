@@ -530,17 +530,20 @@ async def probe_decode(
                 observed, state = await _retried_cohort(
                     client, url, model, prompt, input_len, c, used, dialect
                 )
-                limit = max_model_len - input_len if max_model_len is not None else None
+                context = max_model_len - input_len if max_model_len is not None else None
+                limit = context
                 if kv_capacity_tokens is not None:
                     fits = _retry_kv_limit(
                         kv_capacity_tokens, c, input_len, block_tokens, reserved_blocks
                     )
                     limit = fits if limit is None else min(limit, fits)
+                exceeds_kv = False
                 for _ in range(DECODE_RETRIES):
                     if len(observed) >= 2 * c:
                         break
                     retry = _overlapping_tokens(state, used, limit)
                     if retry is None:
+                        exceeds_kv = _overlapping_tokens(state, used, context) is not None
                         break
                     used = retry
                     observed, state = await _retried_cohort(
@@ -558,7 +561,7 @@ async def probe_decode(
                             f"runs fewer than {c} sequences at once: pass --limits with the "
                             "max_num_seqs of each engine"
                         )
-                    if c in concurrency:
+                    if c in concurrency and not exceeds_kv:
                         raise RuntimeError(problem)
                     dropped[(input_len, c)] = problem
                     measured.pop((input_len, c), None)
