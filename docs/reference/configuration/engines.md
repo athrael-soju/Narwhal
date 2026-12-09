@@ -49,7 +49,7 @@ What the engines run and serve, and on Kubernetes the volume with the checkpoint
 - `engines.model`: set `treeSha256` with `fetch`: the model stage checks the fetched tree against it.
 - `engines.model.fetch`: set `revision` for an hf:// `source`, and only for one.
 - `engines.model.fetch`: set `region` only for an s3:// `source`.
-- `engines.modelVolume`: set exactly one of `persistentVolumeClaim`, `hostPath`, `nfs`, `csi`.
+- `engines.modelVolume`: set exactly one of `persistentVolumeClaim`, `hostPath`, `nfs` or `csi`.
 - `engines.modelVolume.persistentVolumeClaim.readOnly`: the model volume is mounted read-only.
 - `engines.modelVolume.nfs.readOnly`: the model volume is mounted read-only.
 - `engines.modelVolume.csi.readOnly`: the model volume is mounted read-only.
@@ -63,11 +63,11 @@ What discover reads to place the engines on nodes and GPUs, and the interface, p
 | --- | --- | --- | --- |
 | `engines.resources` | | Object | The device plugins' extended resources, and the engine pods' RuntimeClass. Kubernetes only. |
 | `engines.resources.gpu` | | Extended resource name, `<domain>/<name>`, at most 316 characters | The GPU device plugin's extended resource name, &lt;domain&gt;/&lt;name&gt;. Without it, access uses the one &lt;domain&gt;/gpu resource the engine nodes offer. |
-| `engines.resources.rdma` | | Extended resource name, `<domain>/<name>`, at most 316 characters | The RDMA device plugin's extended resource name, which `ucx_rdma` engines need. On each engine node it exposes only the HCA in the engine's `NARWHAL_TRANSFER_NET_DEVICES`, shared by the engine pods and the fabric Jobs. |
+| `engines.resources.rdma` | | Extended resource name, `<domain>/<name>`, at most 316 characters | The extended resource name of the remote direct memory access (RDMA) device plugin, which `ucx_rdma` engines need. On each engine node it exposes only the host channel adapter (HCA) in the engine's `NARWHAL_TRANSFER_NET_DEVICES`, shared by the engine pods and the fabric Jobs. |
 | `engines.resources.runtimeClassName` | | DNS subdomain name, at most 253 characters | The RuntimeClass of nodes whose default container runtime exposes no GPUs. |
 | `engines.fabricInterface` | | Network interface name, 1 to 15 characters | The network interface that carries every engine's KV transfers, unless its entry of nodes sets its own. Without either, discover derives each engine's: the chosen HCA's interface for `ucx_rdma`, else the default route's. |
 | `engines.rdma` | | Object | The RDMA port settings of every `ucx_rdma` engine, unless its entry of nodes sets its own. Without either, discover derives each engine's from its HCA port. |
-| `engines.rdma.gidIndex` | | 0 to 255 | The GID index of the HCA port. By default, discover selects the RoCE v2 GID that matches the fabric address, or GID 0 of an InfiniBand port. |
+| `engines.rdma.gidIndex` | | 0 to 255 | The global identifier (GID) index of the HCA port. By default, discover selects the GID for RDMA over Converged Ethernet (RoCE) v2 that matches the fabric address, or GID 0 of an InfiniBand port. |
 | `engines.rdma.roceMode` | | `v2`, `v1` or `infiniband` | `v2` or `v1` for RoCE, or `infiniband` for a native InfiniBand port. |
 | `engines.ports` | | Object | The ports every engine serves on, unless its entry of nodes sets its own. Engine n, the first being 1, uses by default engine port 8000+n, attestation port 9000+n, side channel port 5600+n and the UCX TCP ports from 20000+100(n-1) for 100 ports, so engines that share a host never share a port. |
 | `engines.ports.engine` | | 1 to 65535 | The engine's HTTP port. |
@@ -78,7 +78,7 @@ What discover reads to place the engines on nodes and GPUs, and the interface, p
 | `engines.nodes[].node` | | DNS subdomain name, at most 253 characters | On SSH hosts, the name of the engine's host in `spec.ssh.hosts`; on Kubernetes, the node its pod runs on. Required. |
 | `engines.nodes[].fabricInterface` | | Network interface name, 1 to 15 characters | The network interface that carries this engine's KV transfers, in place of `engines.fabricInterface` and the one discover derives. |
 | `engines.nodes[].rdma` | | Object | This engine's RDMA port settings, in place of `engines.rdma` and those discover derives. |
-| `engines.nodes[].rdma.gidIndex` | | 0 to 255 | The GID index of the HCA port. By default, discover selects the RoCE v2 GID that matches the fabric address, or GID 0 of an InfiniBand port. |
+| `engines.nodes[].rdma.gidIndex` | | 0 to 255 | The global identifier (GID) index of the HCA port. By default, discover selects the GID for RDMA over Converged Ethernet (RoCE) v2 that matches the fabric address, or GID 0 of an InfiniBand port. |
 | `engines.nodes[].rdma.roceMode` | | `v2`, `v1` or `infiniband` | `v2` or `v1` for RoCE, or `infiniband` for a native InfiniBand port. |
 | `engines.nodes[].ports` | | Object | This engine's ports in place of `engines.ports`. Engines that share a host or node need ports no other engine there uses: engine pods run on the node's host network, and the controller checks them. |
 | `engines.nodes[].ports.engine` | | 1 to 65535 | The engine's HTTP port. |
@@ -94,7 +94,7 @@ What discover reads to place the engines on nodes and GPUs, and the interface, p
 | `engines.tolerations[].value` | | Label value | The taint value `Equal` matches. |
 | `engines.tolerations[].effect` | | `NoSchedule`, `PreferNoSchedule` or `NoExecute` | The taint effect it matches. Without it, every effect. |
 | `engines.tolerations[].tolerationSeconds` | | 0 to 604800 | With effect `NoExecute`, how long a pod stays on its node once the taint appears. Without it, the pod stays. |
-| `engines.apiKeySecret` | | Object | The Secret with the engines' API key. The key check refuses a key under 32 random bytes before any engine starts. Name a new Secret to rotate the key. Without it, the controller generates the Secret narwhal-engine-key, key key, which the fleet owns. Kubernetes only. |
+| `engines.apiKeySecret` | | Object | The Secret with the engines' API key. The key check refuses a key under 32 random bytes before any engine starts. Name a new Secret to rotate the key. Without it, the controller generates the Secret `narwhal-engine-key`, which the fleet owns, and stores the key under `key`. Kubernetes only. |
 | `engines.apiKeySecret.name` | | DNS subdomain name, at most 253 characters | The Secret's name. Required. |
 | `engines.apiKeySecret.key` | | Secret key name, at most 253 characters | The key in the Secret. Required. |
 
@@ -118,7 +118,5 @@ For the inputs that an entry may name and the launch document that discover writ
 | Field | Default | Values | Meaning |
 | --- | --- | --- | --- |
 | `engines.launch` | | List of up to 64, unique by `name` | More launch inputs of the engine backend, as the variables discovery reads, such as `NARWHAL_ENGINE_BACKEND` or `NARWHAL_TRANSFER_NET_DEVICES`. A name that another field of the fleet sets, or that looks like a credential, is refused. |
-| `engines.launch[].name` | | `NARWHAL_` and upper-case letters, digits and underscores, at most 128 characters | The variable's name. Required. |
+| `engines.launch[].name` | | `NARWHAL_` and upper-case letters, digits and underscores, at most 128 characters | The variable's name. Must not name a variable that another fleet field sets, or look like a credential: put credentials in `engines.apiKeySecret` or `controlTokenSecret`. Required. |
 | `engines.launch[].value` | | Printable text, at most 4096 characters | The variable's value. Required. |
-
-- `engines.launch[].name`: another field of the fleet sets this variable, or it names a credential, which belongs in `engines.apiKeySecret` or `controlTokenSecret`.

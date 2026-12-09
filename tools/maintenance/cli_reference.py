@@ -46,7 +46,7 @@ INLINE_CHOICES = 4
 # Parsers read their defaults from these variables when they are built.
 ENVIRONMENT_PREFIX = "NARWHAL_"
 BACKENDS_GROUP = "narwhal.backends"
-STATED_DEFAULT = re.compile(r"\s*\(default: ([^()]*)\)\s*$")
+STATED_DEFAULT = re.compile(r"\s*\(default: (.*)\)\s*$")
 OPTION_NAME = re.compile(r"(?<![\w`-])(--[a-z][\w-]*)(?: (\w[\w-]*))?")
 SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
 VARIABLE = re.compile(r"(?<![\w`$])([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)(?![\w`])")
@@ -385,7 +385,8 @@ def _type(action: argparse.Action, listed: Sequence[str]) -> str:
         name, word = " or ".join(_and(listed).rsplit(" and ", 1)), False
     else:
         name, word = _type_word(action)
-    if action.nargs in ("*", "+", argparse.REMAINDER) or isinstance(action.nargs, int):
+    several = isinstance(action.nargs, int) and action.nargs > 1
+    if several or action.nargs in ("*", "+", argparse.REMAINDER):
         return f"list of {name}s" if word else f"list of {name}"
     if isinstance(action, argparse._AppendAction):
         return f"{name}, repeatable"

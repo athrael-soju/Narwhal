@@ -12,6 +12,7 @@ from ..capacity import fabric_budget
 from ..launch_engine.kubernetes import (
     API_KEY_SECRET_ENV,
     GPU_RESOURCE_ENV,
+    MODEL_VOLUME_CHOICE,
     MODEL_VOLUME_ENV,
     MODEL_VOLUME_SOURCES,
     RDMA_RESOURCE_ENV,
@@ -254,9 +255,7 @@ def check_model_volume(fleet: Mapping[str, Any], policy: VolumePolicy) -> None:
     """Check the model volume of a fleet against the policy of the cluster admin."""
     source = block(block(block(fleet, "spec"), "engines"), "modelVolume")
     if len(source) != 1 or next(iter(source)) not in MODEL_VOLUME_SOURCES:
-        raise ValueError(
-            "engines.modelVolume: set exactly one of " + ", ".join(MODEL_VOLUME_SOURCES)
-        )
+        raise ValueError("engines.modelVolume: set exactly one of " + MODEL_VOLUME_CHOICE)
     [(kind, settings)] = source.items()
     settings = settings if isinstance(settings, Mapping) else {}
     if kind not in policy.sources:
