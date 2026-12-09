@@ -66,7 +66,7 @@ Current router and scheduler state.
 | `first_token_timeout_s` | number | Seconds a decode leg may take to return its first token, `engine.first_token_timeout_s`. |
 | `first_token_calibration` | object | First-token deadline calibration and its status on each engine. |
 | `resident` | map of objects | Legs resident on each engine in each phase, by engine ID. |
-| `pinned` | list of strings | Engines that keep their role: those with `pin` set, or every engine when the backend has fixed roles. |
+| `pinned` | list of strings | Engines that keep their role because `pin` is set. |
 | `min_prefill` | integer | Minimum of prefill engines available for placement, `controller.min_prefill`. |
 | `min_decode` | integer | Minimum of decode engines available for placement, `controller.min_decode`. |
 | `below_floor` | object | Breaches of `controller.min_prefill` and the time spent below it. |

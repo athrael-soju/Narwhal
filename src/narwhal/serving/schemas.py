@@ -1611,8 +1611,7 @@ class StateOut(BaseModel):
     )
     pinned: list[str] = Field(
         default=[],
-        description="Engines that keep their role: those with `pin` set, or every engine when "
-        "the backend has fixed roles",
+        description="Engines that keep their role because `pin` is set",
     )
     min_prefill: int = Field(
         default=1,

@@ -19,11 +19,11 @@ prefill price = resident prefill seconds + prefill seconds of the request + prob
 
 The profile of the engine predicts the prefill time in seconds from the prompt length. When the engine caches a prefix of the prompt, the profile predicts the shorter time of a prefill that reuses the prefix. See [Prefix residency](prefix-residency.md) and [Profiles and cost models](profiles.md).
 
-An engine prefills resident prompts in shared batches. To estimate their total prefill time, subtract each prompt's constant from its predicted time, sum the results and add back the largest constant once. Use `cached_ttft_c` for a warm prefill and `ttft_c` otherwise. Add the full predicted time for the incoming request. The decode-slot projection, role control and [prefill on decode engines](#prefill-on-decode-engines) use the same estimate.
+An engine prefills resident prompts in shared batches. To estimate their total prefill time, the scheduler subtracts each prompt's constant from its predicted time, sums the results and adds back the largest constant once. The constant is `cached_ttft_c` for a warm prefill and `ttft_c` otherwise. The scheduler then adds the full predicted time of the incoming request. The decode-slot projection, role control and [prefill on decode engines](#prefill-on-decode-engines) use the same estimate.
 
 A price meets the budget when it is at most `slo.ttft_s`. Among the engines that meet the budget, the scheduler picks the one with the fewest resident decode tokens, then the lowest price.
 
-Suppose two resident prompts have predicted prefill times of 0.25 s and 0.20 s, each with a 0.05 s constant. Together they account for (0.25 - 0.05) + (0.20 - 0.05) + 0.05 = 0.40 s. The incoming prompt adds 0.30 s. With no probation penalty, the total is 0.70 s, within the 2 s `slo.ttft_s` budget.
+Suppose two resident prompts have predicted prefill times of 0.25 s and 0.20 s, each with a 0.05 s constant. Together they account for (0.25 - 0.05) + (0.20 - 0.05) + 0.05 = 0.40 s. The incoming prompt adds 0.30 s. With no probation penalty, the total is 0.70 s, which meets a `slo.ttft_s` of 2 s.
 
 ## Decode price
 
@@ -37,7 +37,7 @@ The headroom is the largest number of tokens the profile predicts the engine can
 
 Among the engines that meet the budget, the scheduler picks the one with the fewest resident prefill tokens, then the one that would use the smallest share of its headroom.
 
-A request counts its prompt tokens plus the output tokens it has produced, so the request being placed counts its prompt tokens, and each resident request grows as it decodes. For example, take a decode engine that carries 6,000 tokens, a headroom of 10,000 tokens with one more stream, and the same request with 1,200 tokens. The price is 6,000 + 1,200 - 10,000 = -2,800 tokens, which meets the budget, and the request would bring the engine to 72% of its headroom.
+A request counts its prompt tokens plus the output tokens it has produced, so the request being placed counts its prompt tokens, and each resident request grows as it decodes. For example, take a request with a prompt of 1,200 tokens and a decode engine that carries 6,000 tokens and has a headroom of 10,000 tokens with one more stream. The price is 6,000 + 1,200 - 10,000 = -2,800 tokens, which meets the budget, and the request would bring the engine to 72% of its headroom.
 
 ### Decode correction
 
@@ -54,15 +54,17 @@ The scheduler removes these engines from the candidates when others remain:
 - An engine the role controller has reserved for a role change.
 - For a decode leg, the engine that ran the prefill of the same request.
 - With engine-held roles, a pair of engines whose handoff path is stale. See [KV handoff](kv-handoff.md).
-- If a decode leg misses its first-token deadline, the scheduler excludes that engine while one of its legs is still waiting for a token. A token from any waiting leg clears the exclusion. When no leg is waiting, the scheduler sends one new leg to test the engine. After a takeover, the engine may still be decoding requests from the former primary. The new router cannot see those requests, and that hidden load can make its new legs miss their deadlines.
+- For a decode leg, an engine that missed a first-token deadline and still has a leg waiting for its first token.
 
-A new attempt of a request never uses an engine on which an earlier attempt of that request failed.
+A first token from any waiting leg clears the last exclusion. When no leg is waiting, the scheduler sends one new leg to test the engine. After a takeover, an engine can miss these deadlines because it is still decoding requests from the former primary, which the new router cannot see.
+
+A retry also excludes engines that failed in earlier attempts of the request. See [Retries](admission.md#retries).
 
 With router-assigned roles, when no available engine has a role, any available engine without a pin takes work for that role.
 
 ## Requests that fit no engine
 
-When no candidate meets the budget, the scheduler still places the request on the cheapest one and adds 1 to `unserved` in the state. In `predictive` admission mode, the router checks the projected time to first token of the chosen prefill engine and refuses the request before the prefill starts. See [Admission and retries](admission.md).
+When no candidate meets the budget, the scheduler still places the request and adds 1 to `unserved` in the state. It picks the engine with the fewest resident tokens of the other phase, then the lowest price. In `predictive` admission mode, the router checks the projected time to first token of the chosen prefill engine and refuses the request before the prefill starts. See [Admission and retries](admission.md).
 
 ## Seats
 
