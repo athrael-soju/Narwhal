@@ -5,7 +5,7 @@ description: "The narwhal.command-result document of --format json, its statuses
 
 # Command results and contract versions
 
-A command run with `--format json` prints one `narwhal.command-result` document on stdout and all other output on stderr. The sections below list its fields, the status and exit code of each outcome, the action log of `narwhal fleet` and the schema version of every document Narwhal reads and writes. For the commands that accept `--format`, see the [CLI reference](../index.md).
+A command run with `--format json` prints one `narwhal.command-result` document on stdout and all other output on stderr. The sections below list its fields, the status and exit code of each outcome, the action log of `narwhal fleet` and the schema version of every registered contract. The calibration, profiling limits and fabric files have their own versions: see [Profile and calibration files](profiles.md) and [Attestation and fabric evidence](evidence.md). For the commands that accept `--format`, see the [CLI reference](../index.md).
 
 This command specifies a fleet file that does not exist. It prints the document below on one line, shown here indented, and exits with status 2:
 

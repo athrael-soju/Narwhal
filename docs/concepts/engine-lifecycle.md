@@ -110,6 +110,7 @@ The membership is the ordered set of engine entries that the router serves, with
 
 `POST /narwhal/engines` accepts one engine entry. The router refuses it with HTTP 409 before any check when one of these is true:
 
+- The restart policy is `whole_wave`, or the engine contract is missing or incomplete.
 - The `iid`, the URL or the `attestation_url` already belongs to a member.
 - The entry has no `attestation_url`, or it belongs to a shared-device group.
 - Any engine is out of `active`.
@@ -121,6 +122,7 @@ The router then reads the candidate's attestation against the engine contract, c
 `DELETE /narwhal/engines/{iid}` drains the engine and marks its record `leaving`. The route returns HTTP 404 for an engine outside the membership. The router refuses the request with HTTP 409 in these cases:
 
 - `deadline_s` is not a positive number.
+- The restart policy is `whole_wave`, or the engine contract is missing or incomplete.
 - The engine belongs to a shared-device group.
 - Any engine is already out of `active`. An engine that is already `drained`, `deadline_exceeded` or `blocked` on its own can leave without a new drain.
 - The engine is the last one eligible for placement.

@@ -260,4 +260,4 @@ A `client_schedule_miss` record has only `sequence`, `client_rid`, `scheduled_mo
 | `client_cpu_s` | float | CPU seconds of the client process during the load. |
 | `client_max_rss_kib` | integer | Peak resident memory of the client process. |
 
-`run` exits with status 0 when `candidate_pass` is true and with status 2 otherwise. Both commands exit with status 1 on an error and with status 130 on an interrupt.
+`run` exits with status 0 when `candidate_pass` is true and with status 2 when it is false. Both commands also exit with status 2 on an invalid option, before they create `--out`. They exit with status 1 on any other error and with status 130 on an interrupt.

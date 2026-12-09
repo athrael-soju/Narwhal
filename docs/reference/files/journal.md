@@ -35,7 +35,7 @@ The row of a completed request has `"terminal": "completed"` and `"status": 200`
 | Kubernetes | `/narwhal-router/journal.jsonl` and the rotated `/narwhal-router/journal.jsonl.1` in each router pod, on the `router-state` volume. |
 | Local | `journal.jsonl` in the `run-<id>` directory of the [run directory](run-directory.md). |
 
-The router creates the parent directory and opens the file for appending. It queues each row when its event occurs, and a background writer appends queued rows in order. `flush` waits until the writer has processed the rows queued before the call. Graceful shutdown drains the queue before closing the file. Abrupt termination can lose queued rows, and a file write error can prevent a row from reaching disk.
+The router creates the parent directory and opens the file for appending. It queues each row when its event occurs, and a background writer appends queued rows in order. Graceful shutdown drains the queue before closing the file. Abrupt termination can lose queued rows, and a file write error can prevent a row from reaching disk.
 
 Once `journal.jsonl` grows to half of `serving.max_journal_bytes`, the router rotates it to `journal.jsonl.1` and opens a fresh `journal.jsonl`. Older rows stay in `journal.jsonl.1`. The default combined cap across both files is 256 MiB.
 
@@ -110,7 +110,7 @@ A request row also has these fields when they apply:
 | `cancelled` | `true` | `terminal` is `cancelled`. |
 | `cancelled_phase` | string | `terminal` is `cancelled`. Phase of the request when the client left. |
 | `refused_cause` | string | An admission check refused the request: `prompt`, `queue`, `aggregate_unpriced` or `decode`. |
-| `readiness_reason` | string | The router was not ready. The value is the reason that `/ready` reports. |
+| `readiness_reason` | string | The router was not ready. The value is the `reason` of the HTTP 503 response. It matches the reason that `/ready` reports, except `shadowing` and `lease expired`: for these, the value is `engine identity validation pending` or `standby: the primary router is serving`. |
 | `standby_refusal` | `true` | A router that retries refusals on its peer rejected the request before counting it as offered. |
 
 ### Terminal outcomes
@@ -120,10 +120,10 @@ A request row also has these fields when they apply:
 | `completed` | The request produced its output. |
 | `failed` | The request failed after the router accepted it. |
 | `refused` | An admission check refused the request with HTTP 429 or 400. |
-| `rejected` | The router rejected the request before admission: the in-flight limit, or a router that is not ready. |
+| `rejected` | The router rejected the request because its in-flight limit was full, it was saturated, or it was not ready. |
 | `expired` | The request passed its deadline. A cancellation at or after the deadline is recorded as `expired`. |
 | `cancelled` | The client disconnected. |
-| `invalid` | The request body was invalid or too large. |
+| `invalid` | The request body was invalid or too large, or `model` was not the served model. |
 
 For the status codes and error types of each outcome, see [Completion routes](../http-api/completions.md).
 

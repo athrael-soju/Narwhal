@@ -21,7 +21,7 @@ The command creates the `--out` directory with mode `0700`. The directory must n
 
 `<nnnn>` is the four-digit index of the source in `sources` of the manifest. Files come first, in selection order, then the five router responses.
 
-Every saved file is redacted, and so are the `source`, `error` and `content_type` fields of the manifest. Redaction removes credentials always, and request and response content unless `policy.include_request_content` of the manifest is `true`. Credential files are never copied. Before you share a bundle, check that policy field, and read the saved files against the rules in [Redaction](#redaction): the rules match known secrets and credential patterns, and a secret in neither form stays in the file.
+Every saved file is redacted, and so are the `source`, `error` and `content_type` fields of the manifest. Redaction removes credentials always, and request and response content unless `policy.include_request_content` of the manifest is `true`. Credential files are never copied. Before you share a bundle, check that policy field, and read the saved files against the rules in [Redaction](#redaction): the rules match known secrets and credential patterns, and a secret in neither form stays in the file. Redaction also keeps the host names, addresses and commands in stage records and logs.
 
 The command sends each router request with the header `x-narwhal-diagnostic: true`, so a router that does not control the fleet still returns its own documents. It follows no redirect and reads no proxy settings from the environment.
 
@@ -89,7 +89,8 @@ From a run directory, the command collects `fleet.json`, `profiles.json`, `teard
 *.log  *.stdout  *.stderr  *.command.json  *.stage.json
 engine-*/*.json  engine-*/*.log  engine-*/*.stdout  engine-*/*.stderr
 verify-*/*.json  verify-*/*.log  verify-*/*.stdout  verify-*/*.stderr
-launch/run.json
+deployment-status.json  run.json  launch/run.json
+stages/**/*.json  stages/**/*.log  stages/**/*.stdout  stages/**/*.stderr
 launch/stages/**/*.json  launch/stages/**/*.log  launch/stages/**/*.stdout  launch/stages/**/*.stderr
 ```
 
@@ -101,7 +102,7 @@ It excludes a credential file, which is a file with one of these names:
 
 - A name whose stem ends in `-secrets`
 - `.env`, a name that starts with `.env.`, or a name with the suffix `.env`, `.pem`, `.key`, `.p12` or `.pfx`
-- `id_rsa`, `id_ed25519`, `authorized_keys`, `credentials` or `credentials.json`
+- `id_rsa`, `id_ed25519`, `authorized_keys`, `credentials`, `credentials.json` or `credential.json`
 
 By default (without `--include-request-content`), `collect` excludes `journal.jsonl`, `journal.jsonl.1`, and `completion.json`.
 

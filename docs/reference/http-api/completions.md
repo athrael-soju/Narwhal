@@ -22,9 +22,9 @@ Serves a chat completion request. The prompt is the `messages` array. Without `s
 
 ## Request body
 
-The router checks these rules before it places a request, and returns HTTP 400 with `invalid_request_error` for the first rule that fails. `param` identifies the field.
+The router checks these rules before it places a request, and returns HTTP 400 with `invalid_request_error` for the first rule that fails.
 
-- The body is a JSON object of at most `serving.max_request_bytes` bytes.
+- The body is a JSON object.
 - Each number is finite, all text is valid Unicode, and values are nested at most 500 levels deep.
 - `model` is a string, `stream` is a boolean, and `n`, `best_of`, `max_tokens` and `max_completion_tokens` are 64-bit integers.
 - `prompt` contains one prompt: a string, an array of token IDs, or a single-element array wrapping one of those.
@@ -36,7 +36,7 @@ The router checks these rules before it places a request, and returns HTTP 400 w
 - The body sets no field that the backend reserves.
 - The backend supports the request. See [Request limits](../backends.md#request-limits).
 
-A `model` that differs from the served model gets HTTP 404 with code `model_not_found`.
+A body larger than `serving.max_request_bytes` gets HTTP 413. A `model` that differs from the served model gets HTTP 404 with code `model_not_found`.
 
 ## Backend fields and output limits
 
@@ -51,7 +51,10 @@ The router sets the reserved fields in the requests that it sends to the engines
 
 ## Responses
 
-With `stream: true`, the router relays the server-sent events of the decode engine as `text/event-stream`. When the request deadline, `serving.request_timeout_s`, expires after the stream has started, the stream ends with one `data:` event whose `error` object has the phase as `type` and `expired` as `code`.
+With `stream: true`, the router relays the server-sent events of the decode engine as `text/event-stream`. When a request fails after the stream has started, the HTTP status is already 200, so clients must check the stream for an error. The stream ends with one `data:` event whose `error` object has a `message`, the phase as `type`, and one of these values as `code`:
+
+- `expired`: The request deadline, `serving.request_timeout_s`, passed.
+- `failed`: The request failed for another reason, such as an engine failure.
 
 Without `stream`, the router reads the decode stream and returns one JSON object with one choice, in the form of the route. A decode stream with more than one output sequence fails the request with HTTP 502.
 
@@ -59,7 +62,11 @@ Every response carries `x-request-id`, the request ID the router assigns, except
 
 ## Errors
 
-Error responses use the body `{"error": {"message": ..., "type": ...}}`. The router adds `param` to 400 responses from body validation failures, and adds `code` and `reason` to 503 responses when the router is not ready.
+Error responses use the body `{"error": {"message": ..., "type": ...}}`. Some responses add these fields:
+
+- `param`: The field that failed a body check, or null when the body as a whole is invalid. Absent when `n` or `best_of` is above 1 or the output limit is too small.
+- `code`: `model_not_found` for another model. The error type in every 502 and 503 response, and in a 504 response other than `request_expired` and `queue_expired`. Null in a response with `param`.
+- `reason`: Why the router is not ready, in the 503 response of a router that is not ready or has no available engine.
 
 When an engine rejects an invalid request, `message` includes up to 500 characters of the engine error, with engine addresses replaced by `<engine>`.
 
