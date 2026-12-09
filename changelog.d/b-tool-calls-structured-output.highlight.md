@@ -1,0 +1,1 @@
+Split prefill and decode requests support tool calls on vLLM and SGLang (`--tool-call-parser` on both, plus `--enable-auto-tool-choice` on vLLM) and `json_schema` structured output on TensorRT-LLM (`xgrammar` loads by default).

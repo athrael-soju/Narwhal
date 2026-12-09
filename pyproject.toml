@@ -211,6 +211,11 @@ issue_format = ""
 underlines = ["", "", ""]
 
 [[tool.towncrier.type]]
+directory = "highlight"
+name = "Highlights"
+showcontent = true
+
+[[tool.towncrier.type]]
 directory = "breaking"
 name = "Breaking"
 showcontent = true
