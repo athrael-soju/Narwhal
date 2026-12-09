@@ -155,8 +155,8 @@ COMPLETIONS = Page(
             "With `stream: true`, the router relays the server-sent events of the decode engine "
             "as `text/event-stream`. When a request fails after the stream has started, the HTTP "
             "status is already 200, so clients must check the stream for an error. The stream "
-            "ends with one `data:` event whose `error` object has a `message`, the phase as "
-            "`type`, and one of these values as `code`:\n\n"
+            "ends with one `data:` event whose `error` object has a `message`, the leg that "
+            "failed (`prefill` or `decode`) as `type`, and one of these values as `code`:\n\n"
             "- `expired`: The request deadline, `serving.request_timeout_s`, passed.\n"
             "- `failed`: The request failed for another reason, such as an engine failure.\n\n"
             "Without `stream`, the router reads the decode stream and returns one JSON object "
@@ -172,11 +172,11 @@ COMPLETIONS = Page(
             "responses add these fields:\n\n"
             "- `param`: The field that failed a body check, or null when the body as a whole is "
             "invalid. Absent when `n` or `best_of` is above 1 or the output limit is too small.\n"
-            "- `code`: `model_not_found` for another model. The error type in every 502 and 503 "
-            "response, and in a 504 response other than `request_expired` and `queue_expired`. "
-            "Null in a response with `param`.\n"
-            "- `reason`: Why the router is not ready, in the 503 response of a router that is "
-            "not ready or has no available engine.\n\n"
+            "- `code`: `model_not_found` when `model` is another model. In 502, 503 and 504 "
+            "responses, `code` repeats the error type, except that `request_expired` and "
+            "`queue_expired` responses omit it. In a response with `param`, `code` is null.\n"
+            "- `reason`: Why the router is not ready. Absent when the router accepted the request "
+            "and then found no engine to place it on.\n\n"
             "When an engine rejects an invalid request, `message` includes up to 500 characters "
             "of the engine error, with engine addresses replaced by `<engine>`.\n\n"
             "The `Retry-After` header specifies how many seconds to wait before retrying. For "
@@ -656,7 +656,7 @@ IDENTITY = (
 )
 
 FENCE_REFUSALS = (
-    ("`Content-Length` is missing, not a decimal number or above 65536", "413"),
+    ("`Content-Length` is missing or above 65536 bytes", "413"),
     ("`X-Narwhal-Lease-Epoch` or `X-Narwhal-Fence-At` is missing or malformed", "400"),
     (
         "The signature is not under the engine API key, is more than 30 seconds from the "
@@ -886,8 +886,8 @@ SIDECAR = Page(
                 STATUS,
                 ("The engine returned its metrics", "200"),
                 (
-                    "The engine is unreachable or returned another status. When the backend "
-                    "needs the key, also when the engine process changed or cannot be read",
+                    "The engine is unreachable or returned another status, or the backend needs "
+                    "the key and the engine process changed or cannot be read",
                     "503",
                 ),
             ),

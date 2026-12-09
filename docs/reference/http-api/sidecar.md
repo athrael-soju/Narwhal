@@ -153,7 +153,7 @@ Returns the metrics of the engine, read from the engine with its API key when th
 | Outcome | Status |
 | --- | :---: |
 | The engine returned its metrics | 200 |
-| The engine is unreachable or returned another status. When the backend needs the key, also when the engine process changed or cannot be read | 503 |
+| The engine is unreachable or returned another status, or the backend needs the key and the engine process changed or cannot be read | 503 |
 
 ## `POST /v1/fence`
 
@@ -163,7 +163,7 @@ Raises the fence to the epoch of the request and returns `{"epoch": <fence>}`. A
 | --- | :---: |
 | The epoch passed the fence | 200 |
 | The sidecar runs without a fence | 404 |
-| `Content-Length` is missing, not a decimal number or above 65536 | 413 |
+| `Content-Length` is missing or above 65536 bytes | 413 |
 | `X-Narwhal-Lease-Epoch` or `X-Narwhal-Fence-At` is missing or malformed | 400 |
 | The signature is not under the engine API key, is more than 30 seconds from the sidecar's clock, or was accepted before | 401 |
 | `stale_lease_epoch`: the epoch is below the fence | 409 |
@@ -178,7 +178,7 @@ Sends the body to the engine route `/{path}`, with the query and the engine API 
 | The engine responded | Engine's status |
 | The sidecar runs without a fence | 404 |
 | The route is not a role write of the backend | 403 |
-| `Content-Length` is missing, not a decimal number or above 65536 | 413 |
+| `Content-Length` is missing or above 65536 bytes | 413 |
 | `X-Narwhal-Lease-Epoch` or `X-Narwhal-Fence-At` is missing or malformed | 400 |
 | The signature is not under the engine API key, is more than 30 seconds from the sidecar's clock, or was accepted before | 401 |
 | `stale_lease_epoch`: the epoch is below the fence | 409 |

@@ -51,7 +51,7 @@ The router sets the reserved fields in the requests that it sends to the engines
 
 ## Responses
 
-With `stream: true`, the router relays the server-sent events of the decode engine as `text/event-stream`. When a request fails after the stream has started, the HTTP status is already 200, so clients must check the stream for an error. The stream ends with one `data:` event whose `error` object has a `message`, the phase as `type`, and one of these values as `code`:
+With `stream: true`, the router relays the server-sent events of the decode engine as `text/event-stream`. When a request fails after the stream has started, the HTTP status is already 200, so clients must check the stream for an error. The stream ends with one `data:` event whose `error` object has a `message`, the leg that failed (`prefill` or `decode`) as `type`, and one of these values as `code`:
 
 - `expired`: The request deadline, `serving.request_timeout_s`, passed.
 - `failed`: The request failed for another reason, such as an engine failure.
@@ -65,8 +65,8 @@ Every response carries `x-request-id`, the request ID the router assigns, except
 Error responses use the body `{"error": {"message": ..., "type": ...}}`. Some responses add these fields:
 
 - `param`: The field that failed a body check, or null when the body as a whole is invalid. Absent when `n` or `best_of` is above 1 or the output limit is too small.
-- `code`: `model_not_found` for another model. The error type in every 502 and 503 response, and in a 504 response other than `request_expired` and `queue_expired`. Null in a response with `param`.
-- `reason`: Why the router is not ready, in the 503 response of a router that is not ready or has no available engine.
+- `code`: `model_not_found` when `model` is another model. In 502, 503 and 504 responses, `code` repeats the error type, except that `request_expired` and `queue_expired` responses omit it. In a response with `param`, `code` is null.
+- `reason`: Why the router is not ready. Absent when the router accepted the request and then found no engine to place it on.
 
 When an engine rejects an invalid request, `message` includes up to 500 characters of the engine error, with engine addresses replaced by `<engine>`.
 

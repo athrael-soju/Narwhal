@@ -241,8 +241,9 @@ A command records its own error codes. An exception that ends a command records 
 | Other OS, attribute, runtime or subprocess error | `error` | `operation_failed` |"""
 
 ACTION_LOG = (
-    "Each `narwhal fleet` action other than `status` and `watch` that is run with `--run` "
-    "appends one line to `fleet/actions.jsonl` of the run directory. The line is the document "
+    "Each `narwhal fleet` action other than `status` and `watch` appends one line to "
+    "`fleet/actions.jsonl` of the run directory. Without `--run`, it uses the default run "
+    "directory if that exists. The line is the document "
     "that the command reports in `data`: the action document of the router or the fleet "
     "controller, with `target`, `run`, `at` and `finished_at` added, and `nonce` and `namespace` "
     "on Kubernetes. The file has mode 0600 in a directory that the user owns. For the action "
