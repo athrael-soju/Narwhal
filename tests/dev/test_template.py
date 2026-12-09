@@ -245,20 +245,14 @@ def test_materialize_refuses_a_directory_that_holds_an_instance(materialize, tmp
 
 
 @pytest.fixture
-def torch_build(tmp_path, monkeypatch, launched_template):
+def torch_build(launched_template, distribution):
     """Function that installs a torch build beside pinned vLLM and NIXL releases and pins torch."""
-    site = tmp_path / "site"
-    monkeypatch.syspath_prepend(str(site))
 
     def install(pin, version):
         pins = {"torch": pin, "vllm": "0.30.0", "nixl": "1.4.1"}
         launched_template["runtime"]["expected_packages"] = pins
         for name, installed in {**pins, "torch": version}.items():
-            info = site / f"{name}-{installed}.dist-info"
-            info.mkdir(parents=True)
-            (info / "METADATA").write_text(
-                f"Metadata-Version: 2.1\nName: {name}\nVersion: {installed}\n"
-            )
+            distribution(name, installed)
 
     return install
 
