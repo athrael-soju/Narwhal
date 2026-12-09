@@ -112,7 +112,7 @@ The backoff before attempt `n + 1` is a random time between zero and this bound:
 bound = min(serving.retry_cap_s, serving.retry_base_s * 2 ^ (n - 1))
 ```
 
-On a retry, the router places both legs again and never runs a leg on an engine that already failed that leg. It excludes an engine that couldn't be reached or dropped the connection from both legs. If the decode leg connected and then failed before any output reached the client, the router also excludes the prefill engine of that attempt. When these exclusions rule out every engine for a leg, the request fails with HTTP 503 `backend_unavailable`.
+On a retry, the router picks new prefill and decode engines and skips any engine that already failed that phase. If an engine couldn't be reached or dropped the connection, the router excludes it from both prefill and decode. If the decode engine connected and then failed before sending any output, the router also excludes that attempt's prefill engine. If no eligible engine remains for either phase, the router returns HTTP 503 `backend_unavailable`.
 
 In `predictive` mode, a retry skips the TTFT check and keeps the decode checks.
 

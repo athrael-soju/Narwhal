@@ -16,7 +16,7 @@ description: "Every option of narwhal-check, with types and defaults, and every 
 
 `--print-example-config` and `--print-contract-versions` print a document and exit without a fleet.
 
-The exit status distinguishes a failed gate from invalid or missing input. A failed gate, a failed output check, an evidence problem or an incomplete calibration exits with status 1, and so does a skipped gate with `--evidence-out`. A missing or conflicting option exits with status 2 and a usage message, before any engine is contacted. A fleet file that does not load or an option value the fleet rejects also exits with status 2. An I/O or HTTP error during the checks exits with status 1. For the procedure, see [Running preflight and calibration](../../measure/preflight.md).
+`narwhal-check` exits with status 1 on a failed gate, a failed output check, an evidence problem, an incomplete calibration, an I/O or HTTP error, or a skipped gate with `--evidence-out`. `narwhal-check` exits with status 2 on a missing or conflicting option (printing a usage message before contacting any engine), an unreadable fleet file, or an option value invalid for the fleet. For the procedure, see [Running preflight and calibration](../../measure/preflight.md).
 
 ## Options
 
@@ -58,9 +58,9 @@ narwhal-check [-h] [--version] [--format {text,json}] [--fleet FLEET] [--ring]
 - `--calibrate-first-token` requires `--input-tokens`, `--observation-timeout-s` and `--calibration-out`.
 - `--calibrate-first-token` rejects `--evidence-out`, `--verify-evidence`, `--ring`, `--no-kv` and a `--repeats` other than 1.
 - `--input-tokens`, `--calibration-out`, `--calibration-base`, `--pairs-with`, `--observation-timeout-s` and a `--samples` other than 10 require `--calibrate-first-token`.
-- `--router-url` requires `--calibrate-first-token` or `--check-output`.
-- `--check-output` requires `--router-url` and `--journal`, and accepts only `--fleet`, `--router-url`, `--journal` and `--format`.
-- `--journal` requires `--check-output`.
+- Pass `--router-url` only with `--calibrate-first-token` or `--check-output`.
+- With `--check-output`, pass `--router-url` and `--journal`, and use only `--fleet`, `--router-url`, `--journal`, and `--format`.
+- Pass `--journal` only with `--check-output`.
 - `--input-tokens` lists distinct positive counts. `--samples` is at least 1.
 - `--observation-timeout-s` is above `engine.first_token_timeout_s` and at most `serving.request_timeout_s`.
 - `--router-url` is an `http://` or `https://` URL. `--pairs-with` is an engine of the fleet file.

@@ -369,7 +369,7 @@ _TOLERATION = object_field(
         cel_rule(
             "!has(self.operator) || self.operator != 'Exists' || !has(self.value) "
             "|| self.value == ''",
-            "operator Exists does not take a value, so leave value out",
+            "leave value unset when operator is Exists",
         ),
         cel_rule(
             "!has(self.tolerationSeconds) || (has(self.effect) && self.effect == 'NoExecute')",

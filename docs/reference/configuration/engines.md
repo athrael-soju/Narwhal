@@ -108,7 +108,7 @@ What discover reads to place the engines on nodes and GPUs, and the interface, p
 - `engines.nodes[].ports`: the engine, attestation and side channel ports must lie outside the UCX TCP port range.
 - `engines.nodeSelector`: a label key holds at most 317 characters.
 - `engines.tolerations[]`: a toleration without a `key` needs `operator` `Exists`.
-- `engines.tolerations[]`: `operator` `Exists` does not take a `value`, so leave `value` out.
+- `engines.tolerations[]`: leave `value` unset when `operator` is `Exists`.
 - `engines.tolerations[]`: `tolerationSeconds` needs `effect` `NoExecute`.
 
 ### Launch inputs

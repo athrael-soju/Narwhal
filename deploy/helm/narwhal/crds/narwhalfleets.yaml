@@ -7,7 +7,7 @@ metadata:
     "app.kubernetes.io/name": "narwhal"
     "app.kubernetes.io/part-of": "narwhal"
   annotations:
-    "narwhal-inference.com/schema-sha256": "05e23e9cc32181251dfa35fa51daab3dd2de025cafe1464794d8e5447e28bf3c"
+    "narwhal-inference.com/schema-sha256": "6a523e865d5faded7ceb221d173fc254010d1d06a60f04536790a64635500c9a"
 spec:
   group: "narwhal-inference.com"
   names:
@@ -480,7 +480,7 @@ spec:
                           - rule: "has(self.key) || (has(self.operator) && self.operator == 'Exists')"
                             message: "a toleration without a key needs operator Exists"
                           - rule: "!has(self.operator) || self.operator != 'Exists' || !has(self.value) || self.value == ''"
-                            message: "operator Exists does not take a value, so leave value out"
+                            message: "leave value unset when operator is Exists"
                           - rule: "!has(self.tolerationSeconds) || (has(self.effect) && self.effect == 'NoExecute')"
                             message: "tolerationSeconds needs effect NoExecute"
                       maxItems: 16
