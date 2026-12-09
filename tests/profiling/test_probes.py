@@ -291,6 +291,25 @@ async def test_a_cohort_that_never_decodes_together_names_the_sequence_limit(cli
         await probe_decode(client, URL, "m", VLLM.dialect, (1, 2), 3, input_lens=(5, 10))
 
 
+@pytest.mark.anyio
+async def test_decode_probe_drops_a_cohort_whose_retry_exceeds_the_kv_cache(client, monkeypatch):
+    async def staggered(client, url, model, prompt, input_len, c, tokens, dialect):
+        if c < 4:
+            return [(float(c), float(c * input_len), 0.01)] * 2 * c, {}
+        return [], {"first_at": 0.0, "last_join_at": 2.0, "left_at": 1.0}
+
+    monkeypatch.setattr(decode, "_retried_cohort", staggered)
+    skipped: list[dict] = []
+
+    samples = await probe_decode(
+        client, URL, "m", VLLM.dialect, (1, 2, 4), 6, input_lens=(50, 60),
+        max_model_len=1000, kv_capacity_tokens=270, skipped=skipped,
+    )  # fmt: skip
+
+    assert [requests for requests, _, _ in samples] == [1, 2, 1, 2]
+    assert [(row["input_tokens"], row["concurrency"]) for row in skipped] == [(50, 4), (60, 4)]
+
+
 @pytest.mark.parametrize(
     ("capacity", "cells"),
     [(None, (1, 2, 8)), (10_000, (1, 2, 8)), (900, (1, 2, 6)), (150, ())],

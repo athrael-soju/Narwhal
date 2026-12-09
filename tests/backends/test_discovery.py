@@ -96,6 +96,17 @@ def test_vllm_discovery_launches_a_gguf_file_with_its_configuration_and_pins(
 
 
 @pytest.mark.parametrize(
+    ("values", "eager"),
+    [(GGUF_PINS, True), ({**GGUF_PINS, "ENGINE_ARGS": "[]"}, False)],
+    ids=["default", "engine-args"],
+)
+def test_vllm_discovery_starts_a_gguf_model_eager_by_default(setting, values, eager):
+    record = discover("vllm", setting, values, model_file="/m/q4.gguf")
+
+    assert ("--enforce-eager" in record["extra_args"]) is eager
+
+
+@pytest.mark.parametrize(
     ("values", "observed", "problem"),
     [
         pytest.param(GGUF_PINS, {"model_file": "/m/model.bin"}, "NARWHAL_MODEL_PATH", id="bin"),
