@@ -123,8 +123,8 @@ budget       = deadline + prefill + router overhead
 
 The estimate splits the KV of a prompt into three parts:
 
-- **`kv_bytes_per_token`**. Full-attention layers store KV for every token. For a compressed layer with compression ratio R, count one entry per R tokens. If the model sets `index_head_dim`, also count the index keys. In a layer that retains every token, each token adds `index_head_dim` bytes of FP8 keys plus a 4-byte scale per 128 dimensions. In a compressed layer with ratio 4, each group of four tokens adds `index_head_dim` values at the model's element width.
-- **`window_bytes`**. For each window layer, count the tokens the layer retains, up to the prompt length. The limit is `sliding_window` for sliding-window and compressed layers and `attention_chunk_size` for chunked-attention layers. When configured, a sliding-window layer uses `swa_num_key_value_heads` KV heads, each with dimension `swa_head_dim`.
+- **`kv_bytes_per_token`**: Full-attention layers store KV for every token. A compressed layer with compression ratio R stores one entry per R tokens. If the model sets `index_head_dim`, the estimator also counts the index keys. In a layer that retains every token, each token adds `index_head_dim` bytes of FP8 keys plus a 4-byte scale per 128 dimensions. In a compressed layer with ratio 4, each group of four tokens adds `index_head_dim` values at the model's element width.
+- **`window_bytes`**: For each window layer, the estimator counts the tokens the layer retains, up to the prompt length. The limit is `sliding_window` for sliding-window and compressed layers and `attention_chunk_size` for chunked-attention layers. When configured, a sliding-window layer uses `swa_num_key_value_heads` KV heads, each with dimension `swa_head_dim`.
 - **`kv_fixed_bytes`**: The state of each linear-attention or Mamba layer, which does not grow with the prompt.
 
 The estimate reads the layer layout from these `config.json` fields:
@@ -138,7 +138,7 @@ The estimate reads the layer layout from these `config.json` fields:
 
 The final `num_kv_shared_layers` layers reuse KV from earlier layers and add no KV storage.
 
-Treat a model as LongCat if its architecture or `model_type` starts with `Longcat` or `longcat`. Each decoder layer contains two attention layers, two dense MLPs of width `ffn_hidden_size` and `moe_topk` experts of width `expert_ffn_hidden_size`. The estimator uses these sizes to count active parameters. `num_layers` counts decoder layers. If present, `num_hidden_layers` counts attention layers.
+The estimator treats a model as LongCat if its architecture or `model_type` starts with `Longcat` or `longcat`. Each decoder layer contains two attention layers, two dense MLPs of width `ffn_hidden_size` and `moe_topk` experts of width `expert_ffn_hidden_size`. The estimator uses these sizes to count active parameters. `num_layers` counts decoder layers. If present, `num_hidden_layers` counts attention layers.
 
 If `config.json` omits the layout fields listed above, the estimator assumes full attention. Any of the following settings makes the layout unrecognized instead.
 
@@ -152,8 +152,8 @@ The estimator also uses the fallback below when any of the following conditions 
 - The list names a layer type other than `full_attention`, `attention`, `sliding_attention`, `chunked_attention`, `linear_attention`, `mamba`, `mlp` or `moe`.
 - `hybrid_override_pattern` contains a character other than `*`, `M`, `-` or `E`.
 - In `linear_attn_config`, the combined `full_attn_layers` and `kda_layers` lists omit a layer number or list one more than once. Layer numbers start at 1 and end at the layer count.
-- A `compress_ratios` list shorter than the layer count or with an entry that is not a non-negative integer.
-- A layout whose window size, chunk size or state fields are missing.
+- The `compress_ratios` list is shorter than the layer count or has an entry that is not a non-negative integer.
+- The window size, chunk size or state fields of the layout are missing.
 
 For an unrecognized layout, the estimator treats every layer as full attention. It uses the larger of the two KV head counts (`num_key_value_heads`, `swa_num_key_value_heads`) and the larger of the two head dimensions (`head_dim`, `swa_head_dim`). If `index_head_dim` is set, it includes index keys in every layer. Without signs of recurrence, the command reports an upper bound. With signs of recurrence, it warns that omitting recurrent state can underestimate the total.
 
