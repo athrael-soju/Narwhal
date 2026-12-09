@@ -6,6 +6,34 @@ All notable changes to Narwhal are documented in this file. Releases after 0.52.
 
 <!-- towncrier release notes start -->
 
+## [0.57.0] - 2026-12-09
+
+### Highlights
+
+- vLLM engines default to 64 sequences (instead of 8) and enable CUDA graphs for non-GGUF models. On an 8-engine fleet from an unedited `narwhal deploy init` file, SLO attainment reached 100% at 20 requests/s (up from 67.6% to 69.3%) and 93.8% to 97.3% on the sustained load (up from 15.7% to 16.8%).
+- Split prefill and decode requests support tool calls on vLLM and SGLang (`--tool-call-parser` on both, plus `--enable-auto-tool-choice` on vLLM) and `json_schema` structured output on TensorRT-LLM (`xgrammar` loads by default).
+- `narwhal-check --check-output` checks response content across separate prefill and decode engines, and `narwhal deploy run --trial` runs it after the capacity trial.
+- SGLang engines warm up at `temperature: 1.0` during startup so softmax kernels compile before `/health` reports ready, cutting first output on a new SGLang 1.0.0 engine pair from about 15 seconds to 0.1 to 0.16 seconds and avoiding router ejections.
+
+### Added
+
+- `narwhal-check --check-output` verifies response output when prefill and decode run on different engines. `narwhal deploy run --trial` runs this check at the end of the capacity trial.
+- Tool calls on vLLM and SGLang. To enable them, add `--tool-call-parser` to `extra_args` on both backends, plus `--enable-auto-tool-choice` on vLLM.
+- Structured output on TensorRT-LLM with `json_schema` in `response_format`.
+
+### Changed
+
+- **Breaking:** The router returns HTTP 400 for vLLM chat requests where `include_reasoning` is not `true`, and for TensorRT-LLM chat requests that name a function in `tool_choice`. Remove `include_reasoning` or set it to `true`, or set `tool_choice` to `auto`.
+- **Breaking:** TensorRT-LLM engines load `xgrammar` by default. They fail to start if `xgrammar` doesn't support the model's tokenizer, or if the model directory has no tokenizer. For those models, set `NARWHAL_GUIDED_DECODING` to `false` in `spec.engines.launch`.
+- The router counts output tokens in SGLang chat responses from the engine's `usage` field.
+- vLLM engines accept 64 sequences by default instead of 8, and only GGUF models start with `--enforce-eager`. If your fleet uses the old defaults, its next deployment profiles and calibrates the engines again. To keep the old values, set `NARWHAL_MAX_SEQUENCES` to `8` and `NARWHAL_ENGINE_ARGS` to `["--gpu-memory-utilization", "0.9", "--enforce-eager"]` in `spec.engines.launch`.
+
+### Fixed
+
+- `narwhal-profile` skips a decode concurrency point when its longer retry would not fit in the KV cache, instead of failing with `insufficient complete-cohort intervals`.
+- Prometheus fires `NarwhalPoolStarved` only when a fleet has two or more engines, because one engine cannot fill both the prefill and decode pools.
+- SGLang engines run a warm-up request at `temperature: 1.0` during startup so they compile their softmax kernels before reporting healthy on `/health`. Otherwise, compiling those kernels on the first request with `temperature` above 0 can stall the engine long enough for the router to eject it.
+
 ## [0.56.0] - 2026-12-08
 
 ### Added
@@ -596,7 +624,8 @@ Narwhal's initial public release routes LLM inference across prefill and decode 
 
 See the configuration reference for defaults and the measurement guide for deployment requirements.
 
-[Unreleased]: https://github.com/athrael-soju/Narwhal/compare/v0.56.0...HEAD
+[Unreleased]: https://github.com/athrael-soju/Narwhal/compare/v0.57.0...HEAD
+[0.57.0]: https://github.com/athrael-soju/Narwhal/compare/v0.56.0...v0.57.0
 [0.56.0]: https://github.com/athrael-soju/Narwhal/compare/v0.55.1...v0.56.0
 [0.55.1]: https://github.com/athrael-soju/Narwhal/compare/v0.55.0...v0.55.1
 [0.55.0]: https://github.com/athrael-soju/Narwhal/compare/v0.54.0...v0.55.0

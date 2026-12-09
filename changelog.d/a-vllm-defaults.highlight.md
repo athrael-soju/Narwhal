@@ -1,1 +1,0 @@
-vLLM engines default to 64 sequences (instead of 8) and enable CUDA graphs for non-GGUF models. On an 8-engine fleet from an unedited `narwhal deploy init` file, SLO attainment reached 100% at 20 requests/s (up from 67.6% to 69.3%) and 93.8% to 97.3% on the sustained load (up from 15.7% to 16.8%).

@@ -1,1 +1,0 @@
-SGLang engines warm up at `temperature: 1.0` during startup so softmax kernels compile before `/health` reports ready, cutting first output on a new SGLang 1.0.0 engine pair from about 15 seconds to 0.1 to 0.16 seconds and avoiding router ejections.
