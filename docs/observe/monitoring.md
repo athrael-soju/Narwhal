@@ -109,7 +109,7 @@ The routers' `/metrics` and `/narwhal/targets` need the control token. The chart
 
 ### Send alerts to an Alertmanager
 
-Set the chart value `monitoring.alertmanagerUrl`. The chart refuses the value together with `monitoring.serviceMonitors.enabled`, because the cluster's Prometheus then sends the alerts to the Alertmanager of its own configuration. Route `NarwhalWatchdog` to a dead man's switch, as on [SSH hosts](#send-alerts-to-an-alertmanager).
+Set the chart value `monitoring.alertmanagerUrl`. The chart refuses the value together with `monitoring.serviceMonitors.enabled`, because the cluster's Prometheus then sends the alerts to the Alertmanager of its own configuration. Route `NarwhalWatchdog` to a dead man's switch, as in [Send alerts to an Alertmanager](#send-alerts-to-an-alertmanager) for SSH hosts.
 
 ### Use the cluster's Prometheus and Grafana
 

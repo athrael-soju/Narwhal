@@ -706,8 +706,12 @@ PAGES: tuple[Page, ...] = (
                         "`--calibrate-first-token` rejects `--evidence-out`, `--verify-evidence`, "
                         "`--ring`, `--no-kv` and a `--repeats` other than 1.",
                         "`--input-tokens`, `--calibration-out`, `--calibration-base`, "
-                        "`--pairs-with`, `--router-url`, `--observation-timeout-s` and a "
-                        "`--samples` other than 10 require `--calibrate-first-token`.",
+                        "`--pairs-with`, `--observation-timeout-s` and a `--samples` other than "
+                        "10 require `--calibrate-first-token`.",
+                        "`--router-url` requires `--calibrate-first-token` or `--check-output`.",
+                        "`--check-output` requires `--router-url` and `--journal`, and accepts "
+                        "only `--fleet`, `--router-url`, `--journal` and `--format`.",
+                        "`--journal` requires `--check-output`.",
                         "`--input-tokens` lists distinct positive counts. `--samples` is at "
                         "least 1.",
                         "`--observation-timeout-s` is above `engine.first_token_timeout_s` and at "
@@ -727,7 +731,7 @@ PAGES: tuple[Page, ...] = (
         ),
         intro="\n\n".join(
             (
-                "`narwhal-check` runs in one of three modes on the running engines of a fleet. "
+                "`narwhal-check` runs in one of four modes on the running engines of a fleet. "
                 "The options select the mode:",
                 _table(
                     ("Mode", "Select with", "Result"),
@@ -746,6 +750,12 @@ PAGES: tuple[Page, ...] = (
                         "the calibration file.",
                     ),
                     (
+                        "Output check",
+                        "`--check-output` with `--router-url` and `--journal`.",
+                        "Verifies that split requests served by two engines return the expected "
+                        "codes.",
+                    ),
+                    (
                         "Evidence verification",
                         "`--verify-evidence`.",
                         "Checks a saved directed KV evidence file against the current fleet, "
@@ -755,9 +765,10 @@ PAGES: tuple[Page, ...] = (
                 "`--print-example-config` and `--print-contract-versions` print a document and "
                 "exit without a fleet.",
                 "The exit status distinguishes a failed gate from invalid or missing input. A "
-                "failed gate, an evidence problem or an incomplete calibration exits with status "
-                "1, and so does a skipped gate with `--evidence-out`. A missing or conflicting "
-                "option exits with status 2 and a usage message, before any engine is contacted. A "
+                "failed gate, a failed output check, an evidence problem or an incomplete "
+                "calibration exits with status 1, and so does a skipped gate with "
+                "`--evidence-out`. A missing or conflicting option exits with status 2 and a "
+                "usage message, before any engine is contacted. A "
                 "fleet file that does not load or an option value the fleet rejects also exits "
                 "with status 2. An I/O or HTTP error during the checks exits with status 1. For "
                 "the procedure, see [Running preflight and "

@@ -269,11 +269,11 @@ _FETCH = object_field(
     rules=[
         cel_rule(
             "self.source.startsWith('hf://') == has(self.revision)",
-            "set revision for an hf:// source, and only for one",
+            "set revision only when source starts with `hf://`",
         ),
         cel_rule(
             "!has(self.region) || self.source.startsWith('s3://')",
-            "set region only for an s3:// source",
+            "set region only when source starts with `s3://`",
         ),
     ],
 )
@@ -369,7 +369,7 @@ _TOLERATION = object_field(
         cel_rule(
             "!has(self.operator) || self.operator != 'Exists' || !has(self.value) "
             "|| self.value == ''",
-            "operator Exists matches no value, so leave value out",
+            "operator Exists does not take a value, so leave value out",
         ),
         cel_rule(
             "!has(self.tolerationSeconds) || (has(self.effect) && self.effect == 'NoExecute')",

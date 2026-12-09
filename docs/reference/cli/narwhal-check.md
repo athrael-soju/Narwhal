@@ -5,17 +5,18 @@ description: "Every option of narwhal-check, with types and defaults, and every 
 
 # `narwhal-check`
 
-`narwhal-check` runs in one of three modes on the running engines of a fleet. The options select the mode:
+`narwhal-check` runs in one of four modes on the running engines of a fleet. The options select the mode:
 
 | Mode | Select with | Result |
 | --- | --- | --- |
 | Preflight | `--fleet` and none of the options below. `--ring`, `--no-kv` and `--repeats` narrow or repeat the KV probes. | Runs the [gates](#gates) and prints each check. With `--evidence-out`, also writes the directed KV evidence file. |
 | First-token calibration | `--calibrate-first-token` with `--input-tokens`, `--observation-timeout-s` and `--calibration-out`. | Measures the first-token time of every directed engine pair and writes the calibration file. |
+| Output check | `--check-output` with `--router-url` and `--journal`. | Verifies that split requests served by two engines return the expected codes. |
 | Evidence verification | `--verify-evidence`. | Checks a saved directed KV evidence file against the current fleet, profiles and engine processes. |
 
 `--print-example-config` and `--print-contract-versions` print a document and exit without a fleet.
 
-The exit status distinguishes a failed gate from invalid or missing input. A failed gate, an evidence problem or an incomplete calibration exits with status 1, and so does a skipped gate with `--evidence-out`. A missing or conflicting option exits with status 2 and a usage message, before any engine is contacted. A fleet file that does not load or an option value the fleet rejects also exits with status 2. An I/O or HTTP error during the checks exits with status 1. For the procedure, see [Running preflight and calibration](../../measure/preflight.md).
+The exit status distinguishes a failed gate from invalid or missing input. A failed gate, a failed output check, an evidence problem or an incomplete calibration exits with status 1, and so does a skipped gate with `--evidence-out`. A missing or conflicting option exits with status 2 and a usage message, before any engine is contacted. A fleet file that does not load or an option value the fleet rejects also exits with status 2. An I/O or HTTP error during the checks exits with status 1. For the procedure, see [Running preflight and calibration](../../measure/preflight.md).
 
 ## Options
 
@@ -56,7 +57,10 @@ narwhal-check [-h] [--version] [--format {text,json}] [--fleet FLEET] [--ring]
 - `--fleet` is required unless `--print-example-config` or `--print-contract-versions` is given.
 - `--calibrate-first-token` requires `--input-tokens`, `--observation-timeout-s` and `--calibration-out`.
 - `--calibrate-first-token` rejects `--evidence-out`, `--verify-evidence`, `--ring`, `--no-kv` and a `--repeats` other than 1.
-- `--input-tokens`, `--calibration-out`, `--calibration-base`, `--pairs-with`, `--router-url`, `--observation-timeout-s` and a `--samples` other than 10 require `--calibrate-first-token`.
+- `--input-tokens`, `--calibration-out`, `--calibration-base`, `--pairs-with`, `--observation-timeout-s` and a `--samples` other than 10 require `--calibrate-first-token`.
+- `--router-url` requires `--calibrate-first-token` or `--check-output`.
+- `--check-output` requires `--router-url` and `--journal`, and accepts only `--fleet`, `--router-url`, `--journal` and `--format`.
+- `--journal` requires `--check-output`.
 - `--input-tokens` lists distinct positive counts. `--samples` is at least 1.
 - `--observation-timeout-s` is above `engine.first_token_timeout_s` and at most `serving.request_timeout_s`.
 - `--router-url` is an `http://` or `https://` URL. `--pairs-with` is an engine of the fleet file.

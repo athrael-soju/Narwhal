@@ -142,3 +142,26 @@ def test_a_calibration_with_a_router_url_needs_the_control_token(
 
     assert status == 2
     assert "NARWHAL_ROUTER_TOKEN" in capsys.readouterr().err
+
+
+def test_check_output_ignores_tool_metrics_url_env(
+    write_fleet, fleet, tmp_path, monkeypatch, capsys
+):
+    monkeypatch.setenv("NARWHAL_TOOL_METRICS_URL", "not-a-url")
+    path = write_fleet(fleet)
+    missing = tmp_path / "missing.jsonl"
+
+    status = main(
+        [
+            "--fleet",
+            str(path),
+            "--check-output",
+            "--router-url",
+            "http://127.0.0.1:8000",
+            "--journal",
+            str(missing),
+        ]
+    )
+
+    assert status == 2
+    assert "is not a journal file" in capsys.readouterr().err

@@ -47,8 +47,8 @@ What the engines run and serve, and on Kubernetes the volume with the checkpoint
 
 - `engines.model`: set `file` and `fileSha256` together.
 - `engines.model`: set `treeSha256` with `fetch`: the model stage checks the fetched tree against it.
-- `engines.model.fetch`: set `revision` for an hf:// `source`, and only for one.
-- `engines.model.fetch`: set `region` only for an s3:// `source`.
+- `engines.model.fetch`: set `revision` only when `source` starts with `hf://`.
+- `engines.model.fetch`: set `region` only when `source` starts with `s3://`.
 - `engines.modelVolume`: set exactly one of `persistentVolumeClaim`, `hostPath`, `nfs` or `csi`.
 - `engines.modelVolume.persistentVolumeClaim.readOnly`: the model volume is mounted read-only.
 - `engines.modelVolume.nfs.readOnly`: the model volume is mounted read-only.
@@ -108,7 +108,7 @@ What discover reads to place the engines on nodes and GPUs, and the interface, p
 - `engines.nodes[].ports`: the engine, attestation and side channel ports must lie outside the UCX TCP port range.
 - `engines.nodeSelector`: a label key holds at most 317 characters.
 - `engines.tolerations[]`: a toleration without a `key` needs `operator` `Exists`.
-- `engines.tolerations[]`: `operator` `Exists` matches no `value`, so leave `value` out.
+- `engines.tolerations[]`: `operator` `Exists` does not take a `value`, so leave `value` out.
 - `engines.tolerations[]`: `tolerationSeconds` needs `effect` `NoExecute`.
 
 ### Launch inputs

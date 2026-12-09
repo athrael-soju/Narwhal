@@ -96,7 +96,7 @@ REQUEST_LIMITS = (
     "| Backend | Request |\n"
     "| --- | --- |\n"
     "| `trtllm` | `tool_choice` names a function |\n"
-    "| `vllm` | `include_reasoning` is `false` |"
+    "| `vllm` | `include_reasoning` is not `true` |"
 )
 
 # Capabilities that no launcher interface class describes.

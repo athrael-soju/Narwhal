@@ -150,7 +150,7 @@ narwhal-check --fleet fleet.json --calibrate-first-token \
 
 Use `--check-output` to verify that responses are still correct when prefill and decode run on different engines. Each prompt contains a random code that the response must repeat. The check supports vLLM, SGLang, and TensorRT-LLM.
 
-Set `engine.first_token_calibration_path` in the fleet file and `NARWHAL_ROUTER_TOKEN` to the router's control token, then run the command on the active router's host:
+Set `engine.first_token_calibration_path` in the fleet file and `NARWHAL_ROUTER_TOKEN` to the router's control token, then run the command on the host of the router that controls the fleet:
 
 ```bash
 narwhal-check --fleet fleet.json --check-output \

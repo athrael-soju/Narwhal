@@ -773,8 +773,8 @@ class ControllerDecisionOut(BaseModel):
             "Predicted prefill time in seconds for queued requests. The router assigns each "
             "request to the prefill engine where it would finish first. If the request's curve "
             "constant exceeds the largest constant already counted for that engine, the router "
-            "adds only the difference. Otherwise it adds no constant. Null when the decision has "
-            "neither scored demand nor a TTFT projection"
+            "adds only the difference. Otherwise it does not add a constant. Null when the "
+            "decision has neither scored demand nor a TTFT projection"
         ),
     )
     waiting_prefill: int | None = Field(

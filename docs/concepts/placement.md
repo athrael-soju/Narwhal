@@ -23,7 +23,7 @@ An engine prefills resident prompts in shared batches. To estimate their total p
 
 A price meets the budget when it is at most `slo.ttft_s`. Among the engines that meet the budget, the scheduler picks the one with the fewest resident decode tokens, then the lowest price.
 
-Suppose two resident prompts have predicted prefill times of 0.25 s and 0.20 s, each with a 0.05 s constant. Together they account for (0.25 - 0.05) + (0.20 - 0.05) + 0.05 = 0.40 s. The incoming prompt adds 0.30 s. With no probation penalty, the total is 0.70 s, which meets a `slo.ttft_s` of 2 s.
+Suppose two resident prompts have predicted prefill times of 0.25 s and 0.20 s, each with a 0.05 s constant. Together they account for (0.25 - 0.05) + (0.20 - 0.05) + 0.05 = 0.40 s. The incoming prompt adds 0.30 s. With no probation penalty, the total is 0.70 s, which meets an `slo.ttft_s` of 2 s.
 
 ## Decode price
 

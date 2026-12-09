@@ -64,7 +64,7 @@ groups:
         labels:
           severity: warn
         annotations:
-          summary: "Router {{ $labels.instance }} stopped responding to its scrape while another router is active"
+          summary: "Standby router {{ $labels.instance }} stopped responding to its scrape while the primary serves"
           description: "The primary serves, and the pair has no standby to take over. On SSH hosts, restart the stopped router with --standby-of set to the primary. On Kubernetes, the StatefulSet restarts the router pod, which rejoins as the standby. If the pod does not come back, read its log."
 
       - alert: NarwhalNoRouterReady

@@ -9,7 +9,7 @@ These metrics count completion requests: each request that the router receives, 
 
 ## Request outcomes
 
-`narwhal_offered_total` counts every original request except the requests a standby refuses for retry on its primary, which `narwhal_standby_refusals_total` counts. The other counters split the requests by outcome: completed, invalid, refused before dispatch, failed, expired or cancelled by the client.
+`narwhal_offered_total` counts every original request except the requests a standby refuses for retry on its primary, which `narwhal_standby_refusals_total` counts. The other counters split the requests by outcome: completed, invalid, refused before dispatch, failed, expired or canceled by the client.
 
 | Metric | Type | Labels | Description |
 | --- | --- | --- | --- |

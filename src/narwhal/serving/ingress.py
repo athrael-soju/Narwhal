@@ -90,7 +90,9 @@ class ServingIngress:
             await self.app(scope, receive, send)
             return
         router = self.router
-        state = RequestLifecycle.offered(router, dict(Headers(scope=scope)))
+        state = RequestLifecycle.offered(
+            router, dict(Headers(scope=scope)), endpoint=scope.get("path")
+        )
         scope[LIFECYCLE] = state
         limit = router.max_concurrent + router.cfg.serving.queue_capacity
         if router.ingress_inflight >= limit:

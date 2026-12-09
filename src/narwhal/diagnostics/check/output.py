@@ -172,7 +172,9 @@ class OutputCheck:
         alone = await self.missing(await self.make(lengths, self.requests), self.ask_engine)
         if alone:
             if self.engine.iid not in await self.prefill_engines():
-                raise ValueError(f"{self.engine.iid} left the prefill role, so run the check again")
+                raise RuntimeError(
+                    f"{self.engine.iid} left the prefill role, so run the check again"
+                )
             return self.failed(
                 "output_check_invalid",
                 f"invalid run: {len(alone)} of {self.requests} prompts to {self.engine.iid} alone "
@@ -191,8 +193,9 @@ class OutputCheck:
                 )
             rows = await await_rows(self.journal, served)
             if unknown := len(served) - len(rows):
+                noun = "request" if unknown == 1 else "requests"
                 return self.failed(
-                    "output_check_failed", f"{self.journal} has no row for {unknown} requests"
+                    "output_check_failed", f"{self.journal} has no row for {unknown} {noun}"
                 )
             counted += sum(map(split, rows.values()))
             if counted >= self.requests:
@@ -223,7 +226,7 @@ class OutputCheck:
             state = response.json()
             held, ejected = state["pools"][Role.PREFILL.value], state["ejected"]
         except (ValueError, LookupError, TypeError) as error:
-            raise ValueError(f"{url} didn't return engine pools") from error
+            raise RuntimeError(f"{url} didn't return engine pools") from error
         return [iid for iid in held if iid not in ejected]
 
     async def prefill_engine(self) -> EngineSpec:
@@ -232,13 +235,13 @@ class OutputCheck:
         for spec in self.cfg.engines:
             if spec.iid in held and can_produce(spec):
                 return spec
-        raise ValueError("none of the prefill engines in the fleet file are in service")
+        raise RuntimeError("none of the prefill engines in the fleet file are in service")
 
     async def lengths(self, key: EngineKey) -> tuple[int, ...]:
         """Prompt lengths for the engine's KV block size and the fleet's calibration."""
         block = await cache_block_tokens(self.engines, self.engine.url, self.backend.metrics)
         if block is None:
-            raise ValueError(f"{self.engine.iid} didn't report a KV block size")
+            raise RuntimeError(f"{self.engine.iid} didn't report a KV block size")
         calibration = await verify_calibration(self.cfg, key=key, transport=self.transport)
         if calibration.longest_input_tokens is None:
             problems = "; ".join(calibration.problems) or calibration.status
@@ -254,14 +257,14 @@ class OutputCheck:
             json=dialect.tokenize_request(self.cfg.model, body),
         )
         if response.status_code != 200:
-            raise ValueError(
+            raise RuntimeError(
                 f"{self.engine.iid} did not tokenize a prompt: "
                 f"HTTP {response.status_code}: {response.text[:300]}"
             )
         payload = response.json()
         found = dialect.tokenize_token_ids(payload) if isinstance(payload, dict) else None
         if found is None:
-            raise ValueError(f"{self.engine.iid} didn't return token IDs")
+            raise RuntimeError(f"{self.engine.iid} didn't return token IDs")
         return found
 
     async def missing(self, prompts: Iterable[Prompt], ask: Ask) -> list[str]:

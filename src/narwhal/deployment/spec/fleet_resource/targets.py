@@ -226,13 +226,13 @@ SSH = object_field(
                 ),
                 "grafanaBindAddress": string_field(
                     "The address Grafana listens on, without a port: Grafana always listens on "
-                    f"port 3000. The default is {DEFAULT_GRAFANA_BIND_ADDRESS}",
+                    f"port 3000. The default is `{DEFAULT_GRAFANA_BIND_ADDRESS}`",
                     64,
                     pattern=PRINTABLE,
                 ),
                 "prometheusListenAddress": string_field(
                     "The address and port Prometheus listens on, ADDRESS:PORT, which the capacity "
-                    f"trial queries. The default is {DEFAULT_PROMETHEUS_LISTEN_ADDRESS}",
+                    f"trial queries. The default is `{DEFAULT_PROMETHEUS_LISTEN_ADDRESS}`",
                     64,
                     pattern=PRINTABLE,
                 ),

@@ -1,1 +1,1 @@
-Tool calls on vLLM and SGLang. Add `--tool-call-parser` to `extra_args` on both, and `--enable-auto-tool-choice` on vLLM.
+vLLM and SGLang engines support tool calls. Add `--tool-call-parser` to `NARWHAL_ENGINE_ARGS` in `spec.engines.launch` (or `runtime.extra_args` in `engine-launch.json`) on both backends, and also add `--enable-auto-tool-choice` on vLLM.

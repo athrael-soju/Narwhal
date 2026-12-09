@@ -580,9 +580,9 @@ class NarwhalRouter:
             else:
                 values[iid] = value
 
-    def _token_accounting(self) -> str:
+    def _token_accounting(self, endpoint: str | None = None) -> str:
         dialect = self.engines.dialect
-        if dialect.token_ids:
+        if dialect.token_ids and (endpoint is None or dialect.streams_token_ids(endpoint)):
             return "token_ids"
         return "reported" if dialect.reports_output_tokens else "unavailable"
 
@@ -596,7 +596,10 @@ class NarwhalRouter:
         lifecycle: RequestLifecycle | None = None,
     ) -> StreamingResponse | JSONResponse:
         """Admit one completion request, serve it and return its response."""
-        state = lifecycle or RequestLifecycle.offered(self, headers, arrived=arrived)
+        state = lifecycle or RequestLifecycle.offered(
+            self, headers, arrived=arrived, endpoint=endpoint
+        )
+        state.endpoint = endpoint
         rid, arrived = state.rid, state.arrived
         req = state.request
         req.input_len = self.sizer.estimate_length(body)

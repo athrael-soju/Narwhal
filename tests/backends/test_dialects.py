@@ -135,3 +135,10 @@ def test_llamacpp_tokenize_response_counts_the_returned_tokens(payload, count):
 )
 def test_llamacpp_context_limit_is_the_context_of_one_slot(props, limit):
     assert dialect("llamacpp").context_limit(props, "m") == limit
+
+
+def test_trtllm_refuses_named_tool_choice_only_on_chat_completions():
+    body = {"tool_choice": {"type": "function", "function": {"name": "weather"}}}
+
+    assert dialect("trtllm").refused_request("/v1/chat/completions", body) is not None
+    assert dialect("trtllm").refused_request("/v1/completions", body) is None

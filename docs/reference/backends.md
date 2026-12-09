@@ -54,7 +54,7 @@ The router returns HTTP 400 for these chat requests:
 | Backend | Request |
 | --- | --- |
 | `trtllm` | `tool_choice` names a function |
-| `vllm` | `include_reasoning` is `false` |
+| `vllm` | `include_reasoning` is not `true` |
 
 ## Engines and images
 

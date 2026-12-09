@@ -17,7 +17,7 @@ The monitoring stack and the Helm chart load the same rules. The table groups th
 | Engines | `NarwhalEngineNodeNotReady` | `page` | 1m | Engine {{ $labels.iid }} is on Kubernetes node {{ $labels.node }}, which is not Ready. |
 | Engines | `NarwhalEngineEjected` | `page` | 1m | The breaker is keeping {{ $value }} engine(s) out of scheduling. |
 | Routers | `NarwhalRouterDown` | `page` | 2m | Router {{ $labels.instance }} stopped responding to its scrape, and no router is active. |
-| Routers | `NarwhalStandbyRouterDown` | `warn` | 2m | Router {{ $labels.instance }} stopped responding to its scrape while another router is active. |
+| Routers | `NarwhalStandbyRouterDown` | `warn` | 2m | Standby router {{ $labels.instance }} stopped responding to its scrape while the primary serves. |
 | Routers | `NarwhalNoRouterReady` | `page` | 1m | No router of the fleet admits traffic. |
 | Routers | `NarwhalMultipleRoutersReady` | `page` | 30s | {{ $value }} routers admit traffic at once. |
 | Requests | `NarwhalErrorBurst` | `warn` | 5m | Requests failing at {{ $value \| printf "%.2f" }}/s over 5m. |

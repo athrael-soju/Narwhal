@@ -1,1 +1,1 @@
-Structured output on TensorRT-LLM with `json_schema` in `response_format`.
+TensorRT-LLM engines support structured output with `json_schema` in `response_format`.

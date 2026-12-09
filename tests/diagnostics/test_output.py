@@ -212,3 +212,14 @@ async def test_check_requires_journal_file(check, fake):
 
     with pytest.raises(ValueError, match="is not a journal file"):
         await check.run()
+
+
+@pytest.mark.anyio
+async def test_check_raises_runtime_error_when_engine_reports_no_block_size(check, monkeypatch):
+    async def missing(*args):
+        return None
+
+    monkeypatch.setattr(output, "cache_block_tokens", missing)
+
+    with pytest.raises(RuntimeError, match="didn't report a KV block size"):
+        await check.run()

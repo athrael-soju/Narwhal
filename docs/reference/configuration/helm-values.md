@@ -173,7 +173,7 @@ A non-empty `directEngines` renders the engines' StatefulSet, headless Service a
 
 | Value | Default | Values | Meaning |
 | --- | --- | --- | --- |
-| `directEngines` | | Object | Engines that start directly from their image, with no launch plan or attestation, as `narwhal.deployment.provision.direct_engine_set.direct_values` derives them. |
+| `directEngines` | | Object | Engines that start directly from their image without a launch plan or attestation. |
 | `directEngines.schema` | | `"narwhal.direct-engine-set"` | Schema name of the direct engine set. |
 | `directEngines.schemaVersion` | | `1` | Schema version of the direct engine set. |
 | `directEngines.backend` | | Backend name | Backend whose direct start rendered the command. |

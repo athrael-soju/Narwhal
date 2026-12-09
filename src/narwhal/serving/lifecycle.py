@@ -33,12 +33,14 @@ class RequestLifecycle:
         arrived: float,
         *,
         client_rid: str | None = None,
+        endpoint: str | None = None,
     ) -> None:
         self.router = router
         self.request = request
         self.rid = request.rid
         self.arrived = arrived
         self.client_rid = client_rid
+        self.endpoint = endpoint
         self.admitted = False
         self.deadline = arrived + router.cfg.request_timeout_s
         self.ingress_timer: asyncio.Timeout | None = None
@@ -74,7 +76,12 @@ class RequestLifecycle:
 
     @classmethod
     def offered(
-        cls, router: NarwhalRouter, headers: dict[str, str], *, arrived: float | None = None
+        cls,
+        router: NarwhalRouter,
+        headers: dict[str, str],
+        *,
+        arrived: float | None = None,
+        endpoint: str | None = None,
     ) -> RequestLifecycle:
         """Lifecycle of a request that just arrived, counted as offered demand."""
         seen = router._clock() if arrived is None else arrived
@@ -84,6 +91,7 @@ class RequestLifecycle:
             request,
             seen,
             client_rid=headers.get("x-request-id"),
+            endpoint=endpoint,
         )
         if not refusals_retried(router):
             state.counted = True
@@ -245,9 +253,17 @@ class RequestLifecycle:
             self.router.retry_budget.release()
 
     @property
+    def streams_token_ids(self) -> bool:
+        """Whether the engine streams token IDs for this request's endpoint."""
+        dialect = self.router.engines.dialect
+        return dialect.token_ids and (
+            self.endpoint is None or dialect.streams_token_ids(self.endpoint)
+        )
+
+    @property
     def measured_tokens(self) -> int | None:
         """Output tokens counted by the router or reported by the engine."""
-        if self.reported_tokens is None and self.router.engines.dialect.token_ids:
+        if self.reported_tokens is None and self.streams_token_ids:
             return self.tokens
         return self.reported_tokens
 
@@ -373,9 +389,7 @@ class RequestLifecycle:
             "attempt_failures": self.attempt_failures.copy(),
             "decode_tokens_observed": (
                 self.decode_tokens_observed
-                if measured is not None
-                and self.reported_tokens is None
-                and router.engines.dialect.token_ids
+                if measured is not None and self.reported_tokens is None and self.streams_token_ids
                 else None
             ),
             "upstream_seconds": self.upstream_seconds.copy(),
@@ -386,7 +400,9 @@ class RequestLifecycle:
             "cached_tokens": dict(req.cached_tokens),
             "cache_placement": req.cache_placement,
             "token_accounting": (
-                "reported" if self.reported_tokens is not None else router._token_accounting()
+                "reported"
+                if self.reported_tokens is not None
+                else router._token_accounting(self.endpoint)
             ),
             "error": error,
             "status": 200 if self.output_started else (None if terminal == "cancelled" else status),

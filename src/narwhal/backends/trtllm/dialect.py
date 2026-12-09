@@ -50,7 +50,7 @@ class TrtllmDialect(EngineDialect):
 
     def refused_request(self, endpoint: str, body: dict[str, Any]) -> tuple[str, str] | None:
         """Error message and parameter for a named function in `tool_choice`, or None."""
-        if isinstance(body.get("tool_choice"), dict):
+        if endpoint == "/v1/chat/completions" and isinstance(body.get("tool_choice"), dict):
             return (
                 "a named function in tool_choice is not supported on TensorRT-LLM",
                 "tool_choice",

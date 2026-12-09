@@ -1246,3 +1246,19 @@ async def test_a_request_that_both_sglang_engines_reject_answers_400(
 
     assert response.status_code == 400
     assert response.json()["error"]["message"] == "temperature must be non-negative"
+
+
+async def test_sglang_chat_without_usage_records_reported_token_accounting(
+    build, connect, make_config, engines, journal
+):
+    client = await connect(build(make_config(backend="sglang")))
+    frame = {"choices": [{"index": 0, "delta": {"content": "hi"}, "finish_reason": "stop"}]}
+    engines.queue("d0", (200, sse(frame)))
+
+    response = await client.post("/v1/chat/completions", json={**CHAT, "stream": True})
+
+    assert response.status_code == 200
+    [row] = journal()
+    assert row["token_accounting"] == "reported"
+    assert row["output_len"] is None
+    assert row["decode_tokens_observed"] is None
