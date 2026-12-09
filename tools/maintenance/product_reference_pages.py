@@ -118,7 +118,7 @@ CAPABILITIES = {
     ),
     "media domains": (
         "Media domains",
-        "Limits the hosts that engines download media from, as `serving.media_domains` requires.",
+        "Supports `serving.media_domains`, the hosts that engines may download media from.",
     ),
 }
 

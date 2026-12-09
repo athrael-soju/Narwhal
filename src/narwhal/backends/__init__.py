@@ -29,7 +29,7 @@ class EngineBackend:
     """Dialect, connectors, identity reader, metrics and launcher of one engine backend.
 
     `api_key_reason` says why a fleet of the backend needs an engine API key, when it does.
-    `media_domains` says whether the engines can limit the hosts they fetch media from.
+    `media_domains` says whether Narwhal supports `serving.media_domains` for the engines.
     """
 
     name: str

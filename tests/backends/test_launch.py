@@ -132,7 +132,7 @@ def test_vllm_rejects_media_override(runtime, fields):
 
 @pytest.mark.parametrize("name", ["sglang", "trtllm"])
 def test_media_domains_require_vllm(runtime, name):
-    with pytest.raises(ValueError, match="engines cannot limit the hosts"):
+    with pytest.raises(ValueError, match="Narwhal does not support it for"):
         launcher(name).validate_runtime(runtime(name, media_domains=["a.example"]))
 
 

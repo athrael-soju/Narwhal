@@ -70,14 +70,14 @@ def check_versions_and_dtype(runtime: dict) -> None:
 
 
 def check_media_support(runtime: dict) -> None:
-    """Reject media domains that are invalid or that the engine backend cannot enforce."""
+    """Reject media domains that are invalid or set for an unsupported backend."""
     domains = runtime.get("media_domains", [])
     check_media_domains("runtime.media_domains", domains)
     backend = engine_backend(runtime.get("backend"))
     if domains and not backend.media_domains:
         raise ValueError(
-            f"runtime.media_domains must be empty: {backend.label} engines cannot limit "
-            "the hosts they fetch media from"
+            f"runtime.media_domains must be empty: Narwhal does not support it for "
+            f"{backend.label} engines"
         )
 
 

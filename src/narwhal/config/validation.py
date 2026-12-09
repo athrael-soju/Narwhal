@@ -257,8 +257,8 @@ def _check_backend(config: FleetConfig, problems: list[str]) -> None:
                 )
         if config.serving.media_domains and not backend.media_domains:
             problems.append(
-                f"serving.media_domains must be empty: {backend.label} engines cannot limit "
-                "the hosts they fetch media from"
+                f"serving.media_domains must be empty: Narwhal does not support it for "
+                f"{backend.label} engines"
             )
         if config.dialect != backend.dialect.name:
             problems.append(
