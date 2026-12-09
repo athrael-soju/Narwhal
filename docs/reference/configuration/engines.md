@@ -118,7 +118,5 @@ For the inputs that an entry may name and the launch document that discover writ
 | Field | Default | Values | Meaning |
 | --- | --- | --- | --- |
 | `engines.launch` | | List of up to 64, unique by `name` | More launch inputs of the engine backend, as the variables discovery reads, such as `NARWHAL_ENGINE_BACKEND` or `NARWHAL_TRANSFER_NET_DEVICES`. A name that another field of the fleet sets, or that looks like a credential, is refused. |
-| `engines.launch[].name` | | `NARWHAL_` and upper-case letters, digits and underscores, at most 128 characters | The variable's name. Required. |
+| `engines.launch[].name` | | `NARWHAL_` and upper-case letters, digits and underscores, at most 128 characters | The variable's name. Must not be a variable that another fleet field sets, or a credential, which belongs in `engines.apiKeySecret` or `controlTokenSecret`. Required. |
 | `engines.launch[].value` | | Printable text, at most 4096 characters | The variable's value. Required. |
-
-- `engines.launch[].name`: another field of the fleet sets this variable, or it names a credential, which belongs in `engines.apiKeySecret` or `controlTokenSecret`.

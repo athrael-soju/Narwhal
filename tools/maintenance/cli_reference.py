@@ -366,7 +366,8 @@ def _type(action: argparse.Action, listed: Sequence[str]) -> str:
         name, word = " or ".join(_and(listed).rsplit(" and ", 1)), False
     else:
         name, word = _type_word(action)
-    if action.nargs in ("*", "+", argparse.REMAINDER) or isinstance(action.nargs, int):
+    several = isinstance(action.nargs, int) and action.nargs > 1
+    if several or action.nargs in ("*", "+", argparse.REMAINDER):
         return f"list of {name}s" if word else f"list of {name}"
     if isinstance(action, argparse._AppendAction):
         return f"{name}, repeatable"

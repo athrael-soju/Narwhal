@@ -134,8 +134,8 @@ _LAUNCH = array_field(
                 rules=[
                     cel_rule(
                         "!" + cel_match(LAUNCH_REFUSED),
-                        "another field of the fleet sets this variable, or it names a "
-                        "credential, which belongs in engines.apiKeySecret or controlTokenSecret",
+                        "must not be a variable that another fleet field sets, or a credential, "
+                        "which belongs in engines.apiKeySecret or controlTokenSecret",
                     )
                 ],
             ),

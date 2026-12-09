@@ -45,6 +45,7 @@ Some settings accept the name of an environment variable, and the command reads 
 | `--engine-key-env` | `narwhal-attest` | Engine API key that the sidecar sends to its engine. |
 | `--model-token-env` | `narwhal deploy init` and `narwhal deploy run` | Token of a private `hf://` or `s3://` checkpoint source. |
 | `--api-key-env` | `python -m narwhal.deployment.load_trial` | Bearer token of the trial requests. |
+| `--router-token-env` | `python -m narwhal.deployment.load_trial` | Router control token for the requests to `/narwhal/state`. |
 
 ### Monitoring stack
 
@@ -172,7 +173,8 @@ When the fleet sets no port for an engine, `narwhal deploy` assigns engine `<n>`
 | `NARWHAL_LOAD_BALANCER_TLS_URL`, `NARWHAL_LOAD_BALANCER_TLS_BIND`, `NARWHAL_LOAD_BALANCER_TLS_CERTIFICATE` | `spec.ssh.loadBalancer.tls.url`, `spec.ssh.loadBalancer.tls.bind`, `spec.ssh.loadBalancer.tls.certificate` |
 | `NARWHAL_WITNESS_SSH` | `spec.ssh.lease.witnessHost` |
 | `NARWHAL_WITNESS_URL` | The address of `spec.ssh.lease.witnessHost`, at port 8470 |
-| `NARWHAL_NODE_<n>_SSH_PASSWORD`, `NARWHAL_ROUTER_SSH_PASSWORD`, `NARWHAL_STANDBY_ROUTER_SSH_PASSWORD`, `NARWHAL_LOAD_BALANCER_SSH_PASSWORD` | `sshPasswords.<host>` in the secrets file |
+| `NARWHAL_NODE_<n>_SSH_PASSWORD`, `NARWHAL_ROUTER_SSH_PASSWORD`, `NARWHAL_STANDBY_ROUTER_SSH_PASSWORD`, `NARWHAL_LOAD_BALANCER_SSH_PASSWORD`, `NARWHAL_WITNESS_SSH_PASSWORD` | `sshPasswords.<host>` in the secrets file |
+| `NARWHAL_ATTESTATION_KEY` | `attestationKey` in the secrets file |
 | `NARWHAL_MODEL_DIR`, `NARWHAL_NODE_<n>_MODEL_DIR` | `spec.ssh.modelDir`, `spec.ssh.engines[engine=<n>].modelDir` |
 | `NARWHAL_NODE_<n>_MODEL_PATH` | `spec.engines.model.file`, below `spec.ssh.engines[engine=<n>].modelDir` when that differs from `spec.ssh.modelDir` |
 | `NARWHAL_MODEL_SOURCE_TOKEN_ENV`, `FLEET_MODEL_TOKEN` | `modelToken` in the secrets file. `NARWHAL_MODEL_SOURCE_TOKEN_ENV` is set to the name `FLEET_MODEL_TOKEN`, and `FLEET_MODEL_TOKEN` is set to the token |

@@ -280,6 +280,10 @@ PAGES: tuple[Page, ...] = (
                         "`--trial`, `--concurrency` and `--skip-signature-check` apply with "
                         "`--target ssh` only.",
                         "`--skip-signature-check` needs `--release-manifest`.",
+                        "With `--target ssh`, `--until` rejects `install`. With `--target "
+                        "kubernetes`, it rejects the stages that run only on SSH hosts, such as "
+                        "`monitoring`. For the stages of each target, see [Deployment "
+                        "stages](../stages.md).",
                         "`--until trial` needs `--trial`.",
                         "`--concurrency` is at least 1.",
                         "With `--target ssh`, `--reuse-from` is a directory other than the run "

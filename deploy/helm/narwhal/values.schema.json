@@ -144,7 +144,7 @@
     "directEngines": {
       "type": "object",
       "additionalProperties": false,
-      "description": "Engines that start directly from their image, with no launch plan or attestation, as direct_values derives them",
+      "description": "Engines that start directly from their image, with no launch plan or attestation, as narwhal.deployment.provision.direct_engine_set.direct_values derives them",
       "properties": {
         "schema": {
           "const": "narwhal.direct-engine-set",

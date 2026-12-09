@@ -222,7 +222,7 @@ def _rule(change: Callable[[dict], object], field: str, message: str) -> Refusal
 
 
 _LAUNCH_SET = (
-    "another field of the fleet sets this variable, or it names a credential, which belongs in "
+    "must not be a variable that another fleet field sets, or a credential, which belongs in "
     "engines.apiKeySecret or controlTokenSecret"
 )
 _SYSTEM = "must not be or lie in a node's system, kubelet or container runtime directory"
