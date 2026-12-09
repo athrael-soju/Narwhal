@@ -77,7 +77,7 @@ The launch entry of each engine in the generated document then has the value as 
 | `ENGINE_ENV` | `{}` | All | JSON object of variables that override the environment carried over from the engine image. |
 | `DECODE_CUDA_GRAPH_MEMORY_GB` | None. Required. `narwhal deploy init` writes `2` for SGLang | SGLang | Value of `runtime.decode_cuda_graph_memory_gb`. |
 | `GGUF_PLUGIN_PYTHON_SHA256`, `GGUF_PLUGIN_EXTENSION_SHA256` | None. Required for a GGUF model | vLLM | SHA-256 digests of the GGUF plugin, as 64 hexadecimal digits. |
-| `TRANSFER_TRANSPORT` | `ucx_rdma` when the engines span machines that each have an active HCA port, `ucx_tcp` otherwise | All | KV transfer transport: `ucx_tcp` or `ucx_rdma`. |
+| `TRANSFER_TRANSPORT` | `ucx_rdma` when the engines span machines that each have an active host channel adapter (HCA) port, `ucx_tcp` otherwise | All | KV transfer transport: `ucx_tcp` or `ucx_rdma`. |
 | `TRANSFER_NET_DEVICES` | The fabric interface of the engine for `ucx_tcp`. The HCA and port that discovery finds for `ucx_rdma` | All | Value of `transfer.net_devices`. |
 | `TRANSFER_DEVICES` | `[]`. The verbs device of the HCA for `ucx_rdma`, when discovery finds one | All | JSON array that becomes `transfer.devices`. |
 | `MODEL_CONFIG_SHA256` | Unset | All | SHA-256 that `config.json` of the checkpoint must have. Discovery fails when the digest differs. |

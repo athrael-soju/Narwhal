@@ -4,15 +4,11 @@ from __future__ import annotations
 
 import asyncio
 import json
-import os
-import shutil
-import subprocess
 from typing import Any
 
 import pytest
 
 from narwhal.observability import restarts
-from narwhal.observability.stack.start.services import PROMETHEUS_IMAGE
 
 pytestmark = pytest.mark.anyio
 
@@ -130,36 +126,10 @@ async def test_metrics_answer_head_without_a_length_and_stay_out_of_the_openapi_
     assert "/metrics" not in app.openapi()["paths"]
 
 
-def promtool() -> list[str] | None:
-    """Promtool command from the pinned Prometheus image, or from PATH without the image."""
-    docker = shutil.which("docker")
-    if docker is not None:
-        held = subprocess.run(
-            [docker, "image", "inspect", PROMETHEUS_IMAGE], capture_output=True, check=False
-        )
-        if held.returncode == 0:
-            run = [docker, "run", "--rm", "--interactive", "--network", "none"]
-            return [*run, "--entrypoint", "promtool", PROMETHEUS_IMAGE]
-    local = shutil.which("promtool")
-    return [local] if local is not None else None
-
-
 @pytest.mark.slow
-async def test_promtool_passes_the_metrics_text(scrape):
-    command = promtool()
-    if command is None:
-        missing = f"neither the {PROMETHEUS_IMAGE} image nor a promtool is present"
-        if "promtool" in os.environ.get("NARWHAL_REQUIRE_TOOLS", "").split(","):
-            pytest.fail(missing)
-        pytest.skip(missing)
+async def test_promtool_passes_the_metrics_text(scrape, promtool):
     text = (await scrape()).content
 
-    checked = await asyncio.to_thread(
-        subprocess.run,
-        [*command, "check", "metrics"],
-        input=text,
-        capture_output=True,
-        check=False,
-    )
+    checked = await asyncio.to_thread(promtool, "check", "metrics", stdin=text)
 
     assert checked.returncode == 0, checked.stderr.decode()

@@ -5,7 +5,7 @@ description: "The narwhal.fleet document that a router reads: its sections, the 
 
 # Router fleet file
 
-A router loads its configuration from a fleet file, a `narwhal.fleet` JSON document. `narwhal deploy` writes it from the NarwhalFleet; for a manually started router, the operator writes it. For that path, see [Running a router over existing engines](../../deploy/manual.md).
+A router loads its configuration from a fleet file, a `narwhal.fleet` JSON document. `narwhal deploy` writes it from the NarwhalFleet; for a manually started router, the operator writes it. For that path, see [Running a router with existing engines](../../deploy/manual.md).
 
 ## From a NarwhalFleet
 

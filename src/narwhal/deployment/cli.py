@@ -53,6 +53,12 @@ RUN_STAGES = DEPLOY_GRAPH.order()[: DEPLOY_GRAPH.order().index(TRIAL_STAGE) + 1]
     stage for stage in KUBERNETES_GRAPH.order() if stage not in DEPLOY_GRAPH.stages
 )
 
+ROUTER_PAIR_HELP = (
+    "add a standby router, HAProxy and the lease witness. HAProxy and the witness run on the first "
+    "host in --hosts without GPUs, or on the third host in --hosts when every host has GPUs. The "
+    "standby router runs on another host. Needs three or more hosts"
+)
+
 DESCRIPTIONS = {
     "init": "Write a NarwhalFleet file for SSH hosts or for this workstation. With --target "
     "ssh, pull the release's host image on each host and inspect the host from it. Read the "
@@ -474,8 +480,7 @@ def _first_run_options(action: argparse.ArgumentParser) -> None:
     first.add_argument(
         "--router-pair",
         action="store_true",
-        help="run a standby router on the second host, and HAProxy and the witness that grants "
-        "the lease of the pair on the third. Needs three or more hosts",
+        help=ROUTER_PAIR_HELP,
     )
     first.add_argument(
         "--model-token-env",
@@ -546,9 +551,7 @@ def _init_options(action: argparse.ArgumentParser) -> None:
     action.add_argument(
         "--router-pair",
         action="store_true",
-        help="run a standby router on the second host, and HAProxy and the witness that grants "
-        "the lease of the pair on the third. Needs three or more hosts. Applies with --target "
-        "ssh",
+        help=f"{ROUTER_PAIR_HELP}. Applies with --target ssh",
     )
     action.add_argument(
         "--model-token-env",
@@ -654,7 +657,7 @@ def _init_options(action: argparse.ArgumentParser) -> None:
         f"NARWHAL_TRANSFER_TRANSPORT. {deploy_init.TCP} caps the context at "
         f"{deploy_init.TCP_CONTEXT} tokens. Applies with --target ssh (default: none written, "
         f"and discover derives {deploy_init.RDMA} when the engines span machines that each "
-        f"have an HCA, and {deploy_init.TCP} otherwise)",
+        f"have a host channel adapter (HCA), and {deploy_init.TCP} otherwise)",
     )
 
 

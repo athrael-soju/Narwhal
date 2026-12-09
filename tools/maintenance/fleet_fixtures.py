@@ -222,8 +222,8 @@ def _rule(change: Callable[[dict], object], field: str, message: str) -> Refusal
 
 
 _LAUNCH_SET = (
-    "another field of the fleet sets this variable, or it names a credential, which belongs in "
-    "engines.apiKeySecret or controlTokenSecret"
+    "must not name a variable that another fleet field sets, or look like a credential: put "
+    "credentials in engines.apiKeySecret or controlTokenSecret"
 )
 _SYSTEM = "must not be or lie in a node's system, kubelet or container runtime directory"
 _DOTS = "must not contain a . or .. segment"
@@ -248,7 +248,7 @@ REFUSED: dict[str, Refusal] = {
     "two model volume sources": _rule(
         lambda d: _volume(d).update(hostPath={"path": "/models", "type": "Directory"}),
         "spec.engines.modelVolume",
-        "set exactly one of persistentVolumeClaim, hostPath, nfs, csi",
+        "set exactly one of persistentVolumeClaim, hostPath, nfs or csi",
     ),
     "a writable model volume": _rule(
         lambda d: _volume(d)["persistentVolumeClaim"].update(readOnly=False),

@@ -24,15 +24,15 @@ narwhal-check [-h] [--version] [--format {text,json}] [--fleet FLEET] [--ring]
               [--calibrate-first-token] [--input-tokens INPUT_TOKENS] [--samples SAMPLES]
               [--observation-timeout-s OBSERVATION_TIMEOUT_S] [--calibration-out CALIBRATION_OUT]
               [--calibration-base CALIBRATION_BASE] [--pairs-with IID] [--router-url ROUTER_URL]
-              [--repeats REPEATS] [--no-kv] [--evidence-out EVIDENCE_OUT]
-              [--verify-evidence VERIFY_EVIDENCE] [--metrics-url METRICS_URL]
-              [--print-example-config] [--print-contract-versions]
+              [--check-output] [--journal JOURNAL] [--repeats REPEATS] [--no-kv]
+              [--evidence-out EVIDENCE_OUT] [--verify-evidence VERIFY_EVIDENCE]
+              [--metrics-url METRICS_URL] [--print-example-config] [--print-contract-versions]
 ```
 
 | Option | Type | Default | Description |
 | --- | --- | --- | --- |
 | `--version` | flag | | Print the version of the installed narwhal-inference distribution and exit. |
-| `--format` | `text` or `json` | `text` | Output format. json prints one command result document on stdout and all other output on stderr. |
+| `--format` | `text` or `json` | `text` | Output format. `json` prints one command result document on stdout and all other output on stderr. |
 | `--fleet` | string | | Fleet config JSON file. Required unless `--print-example-config` or `--print-contract-versions` is given. |
 | `--ring` | flag | | Probe a ring of directed pairs that covers every engine as producer and as consumer. Without it, the check probes every directed pair. |
 | `--calibrate-first-token` | flag | | Measure the first-token time of every directed engine pair and write it to `--calibration-out`. |
@@ -42,7 +42,9 @@ narwhal-check [-h] [--version] [--format {text,json}] [--fleet FLEET] [--ring]
 | `--calibration-out` | path | | JSON path of the first-token calibration file to write. The path must not exist. |
 | `--calibration-base` | path | | Calibration file from an earlier run; narwhal-check reuses complete groups for unchanged engines and measures the rest. |
 | `--pairs-with` | string | | Engine ID. The calibration measures only the groups that include this engine and lists the other groups as unmeasured. Pass the file to a later run as `--calibration-base`. |
-| `--router-url` | string | | URL of the active router. The calibration fails unless the router reports every measured engine as drained or outside the fleet. The requests send the control token in NARWHAL_ROUTER_TOKEN. |
+| `--router-url` | string | | URL of the router that controls the fleet. The calibration fails unless the router reports every measured engine as drained or outside the fleet. `--check-output` sends its prompts to this router. The requests send the control token in `NARWHAL_ROUTER_TOKEN`. |
+| `--check-output` | flag | | Send 300 prompts with random codes to one engine, then send 300 prompts through the router to pairs of engines. The check fails if a response does not contain its code. Requires `--router-url`, `--journal` and a first-token calibration. |
+| `--journal` | path | | Request journal of the router at `--router-url`. `--check-output` uses it to find the engines that served each request. |
 | `--repeats` | integer | `1` | KV transfer probes per pair. A value below 1 counts as 1. With `--calibrate-first-token`, any value other than 1 is an error. |
 | `--no-kv` | flag | | Skip the hca, produce and consume gates. |
 | `--evidence-out` | path | no evidence file | JSON path of the directed KV evidence file to write from a full-mesh preflight. The path must not exist. Requires engine_contract in the fleet config. |
@@ -76,7 +78,7 @@ narwhal-check [-h] [--version] [--format {text,json}] [--fleet FLEET] [--ring]
 | `model` | `/v1/models` of each live engine lists the model of the fleet. |
 | `pace` | A timed prefill on each live engine takes at most 1.5 times the fleet median, when three or more engines respond, and at most 1.5 times the time its own profile predicts. |
 | `tokenize` | The tokenize route of each live engine returns an exact token count. The gate is skipped when `engine.tokenize` is off or the dialect has no such route. |
-| `hca` | Each engine with a KV peer on the same host publishes readable HCA counters. |
+| `hca` | Each engine with a KV peer on the same host publishes readable host channel adapter (HCA) counters. |
 | `produce` | A prefill probe on each live engine returns handoff parameters. |
 | `consume` | Each probed engine pair moves the KV cache, and the consumer decodes tokens. A pair on one host must also send bytes through the HCA of the producer. |
 | `slo` | Each profiled engine meets the TPOT target at its measured bounds, and the TTFT target is not below its single-token prefill time. |

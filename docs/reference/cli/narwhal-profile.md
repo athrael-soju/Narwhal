@@ -39,7 +39,7 @@ narwhal-profile [-h] [--version] [--metrics-url METRICS_URL] [--format {text,jso
 | --- | --- | --- | --- |
 | `--version` | flag | | Print the version of the installed narwhal-inference distribution and exit. |
 | `--metrics-url` | string | $NARWHAL_TOOL_METRICS_URL, or no listener when it is unset | http://host:port address of a metrics listener. Its /metrics route reports the operation, its engines and its progress while the operation runs. |
-| `--format` | `text` or `json` | `text` | Output format. json prints one command result document on stdout and all other output on stderr. |
+| `--format` | `text` or `json` | `text` | Output format. `json` prints one command result document on stdout and all other output on stderr. |
 | `--fleet` | string | | Fleet config JSON file. Required. |
 | `--only` | string, repeatable | every engine of the fleet | ID of an engine to profile. Repeat the option to select more engines. |
 | `--refit-samples` | path | | Sample sidecar that covers every engine of the fleet. The command refits the prefill curves from it, keeps the decode fits and writes the profiles to `--out`. Cannot be combined with `--only`, `--merge` or `--copy-from`. |
@@ -47,7 +47,7 @@ narwhal-profile [-h] [--version] [--metrics-url METRICS_URL] [--format {text,jso
 | `--copy-from` | string | | ID of an engine with a measured profile at profiles.path. The command copies that profile to the one engine that `--only` selects and writes the copy to `--out`. The two engines attest the same generation and report the same KV capacity. Cannot be combined with `--merge`, `--refit-samples` or `--overwrite`. |
 | `--out` | path | profiles.path of the fleet config | Profile store path to write. The path must not exist. Required with `--refit-samples`, `--merge` and `--copy-from`. The command writes the sample sidecar to the same path with the suffix .samples.json. |
 | `--limits` | path | no limit | Profiling limits file with the max_num_seqs of every engine of the fleet. A live sweep drops the decode concurrency points above the limit of an engine and adds that limit as a point. |
-| `--router-url` | string | | URL of the active router. The sweep fails unless /narwhal/engines and /narwhal/lifecycle of the router show every engine that the sweep uses as drained or outside the fleet. The reads send the control token in NARWHAL_ROUTER_TOKEN. A sweep with `--only` that switches engine roles requires this option or `--no-router`. |
+| `--router-url` | string | | URL of the router that controls the fleet. The sweep fails unless /narwhal/engines and /narwhal/lifecycle of the router show every engine that the sweep uses as drained or outside the fleet. The reads send the control token in `NARWHAL_ROUTER_TOKEN`. A sweep with `--only` that switches engine roles requires this option or `--no-router`. |
 | `--no-router` | flag | | Declare that no router serves the engines of the fleet. Applies to a sweep with `--only` that switches engine roles. |
 | `--observation-timeout-s` | float | the built-in limit of each request | HTTP timeout in seconds of the health, tokenization, prefill, decode, metrics and generation requests of a live sweep. |
 | `--overwrite` | flag | | Replace the profile store and the sample sidecar of a live sweep. With `--only`, the new store has the profiles of the selected engines only. |

@@ -60,7 +60,7 @@ To reach Grafana, send alerts to an Alertmanager, or run the stack for a local f
 
 ## Live view
 
-`narwhal dev watch` shows a local fleet. `narwhal fleet watch` shows a fleet on SSH hosts. Each command polls `/narwhal/state` and `/metrics` from the controlling router once a second. The view summarizes each engine's role, request count and health, along with TTFT, TPOT, throughput, role changes and the controller's last decision over the past 30 seconds. Use Prometheus and the dashboard to inspect longer time ranges or a Kubernetes fleet.
+`narwhal dev watch` shows a local fleet. `narwhal fleet watch` shows a fleet on SSH hosts. Each command polls `/narwhal/state` and `/metrics` from the router that controls the fleet once a second. The view summarizes each engine's role, request count and health, along with TTFT, TPOT, throughput, role changes and the controller's last decision over the past 30 seconds. Use Prometheus and the dashboard to inspect longer time ranges or a Kubernetes fleet.
 
 ## Monitoring stack
 

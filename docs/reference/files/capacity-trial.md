@@ -96,15 +96,17 @@ The stage writes these files to its attempt directory in the [run directory](run
 | `rate-<rate>-samples-before.json` | Router samples, written only for a router pair when no single router controlled the fleet before the rate. |
 | `series.json` | Prometheus query, samples and verdict of each required series. |
 | `host/ring.json` | Result of `narwhal-check --ring --format json` on the primary router host after the load. |
+| `host/output.json` | Result of `narwhal-check --check-output --format json` on the host of the router that controls the fleet. |
 
 ### `trial-result.json`
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `passed` | boolean | Whether every rate, the reconciliation, the series and the KV ring passed. |
+| `passed` | boolean | Whether every rate, the reconciliation, the series, the KV ring and the output check passed. |
 | `rates` | list | One row for each rate that ran. |
 | `series` | list | `series` and `passed` of each Prometheus series check, one row for each check. A series with several checks has several rows. |
 | `ring` | string or null | `passed` after the KV ring check passed. |
+| `output` | string or null | `passed` after the output check passed. |
 | `failure` | string | Error that ended the trial. Written on failure. |
 
 Each row of `rates` has `rate_rps`, the summary fields `offered`, `within_candidate_limits`, `attainment`, `required_attainment`, `client_schedule_valid`, `ttft_s` and `tpot_s`, and these:
@@ -138,8 +140,8 @@ Each entry has `series`, `meaning`, the PromQL `query`, the returned `samples`, 
 | `engine` | Every engine's scrape target was up at every scrape. |
 | `request` | The routers served requests. |
 | `token` | The routers observed decode tokens, and the engines computed prompt tokens and generated output tokens. |
-| `role` | The controlling router reported every engine in a pool at every scrape. |
-| `pool-load` | The controlling router reported the prefill and decode pool loads at every scrape. |
+| `role` | The router that controls the fleet reported every engine in a pool at every scrape. |
+| `pool-load` | The router that controls the fleet reported the prefill and decode pool loads at every scrape. |
 
 ## Files of `load_trial`
 
@@ -260,4 +262,4 @@ A `client_schedule_miss` record has only `sequence`, `client_rid`, `scheduled_mo
 | `client_cpu_s` | float | CPU seconds of the client process during the load. |
 | `client_max_rss_kib` | integer | Peak resident memory of the client process. |
 
-`run` exits with status 0 when `candidate_pass` is true and with status 2 otherwise. Both commands exit with status 1 on an error and with status 130 on an interrupt.
+`run` exits with status 0 when `candidate_pass` is true and with status 2 when it is false. Both commands also exit with status 2 on an invalid option, before they create `--out`. They exit with status 1 on any other error and with status 130 on an interrupt.

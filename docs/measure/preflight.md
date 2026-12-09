@@ -1,19 +1,20 @@
 ---
-description: Run the preflight gates with narwhal-check, save and verify directed KV evidence, and calibrate the first-token deadline.
+description: Run the preflight gates with narwhal-check, save and verify directed KV evidence, calibrate the first-token deadline, and check the output of split requests.
 type: guide
 ---
 
 # Running preflight and calibration
 
-`narwhal-check` supports preflight checks, directed KV transfer evidence collection and first-token calibration. All three operations require a router fleet file and running engines:
+`narwhal-check` supports preflight checks, directed KV transfer evidence collection, first-token calibration, and output checks. All four operations require a router fleet file and running engines:
 
 | Operation | Options besides `--fleet` | Result | Run it again when |
 | --- | --- | --- | --- |
 | [Preflight](#run-preflight) | None. Reads the profile store at `profiles.path` | One line for each check and the exit status | A router is about to start, or the fleet file, the profiles or an engine changed |
 | [Directed KV evidence](#save-directed-kv-evidence) | `--evidence-out` with a new path. Needs `engine_contract` and the attestation sidecars | The evidence file | `--verify-evidence` reports a problem: the fleet file, the profile store, the engine contract, the eligible pairs, an engine process or its attestation changed |
 | [First-token calibration](#calibrate-the-first-token-deadline) | `--calibrate-first-token`, `--input-tokens`, `--observation-timeout-s` and `--calibration-out` with a new path | The calibration file with `candidate_deadline_s` | An engine process restarts or an engine joins. `--calibration-base` measures only the groups of those engines |
+| [Output check](#check-the-output-of-split-requests) | `--check-output`, `--router-url` and `--journal` | One line for each step and the exit status | The engine image, the model or the KV transport changed |
 
-The `calibrate` and `preflight` stages of `narwhal deploy run` run the same command. Use these commands to repeat checks, recalibrate after an engine restart or validate a manually deployed fleet.
+The `calibrate`, `preflight` and `trial` stages of `narwhal deploy run` run the same command. Use these commands to repeat checks, recalibrate after an engine restart or validate a manually deployed fleet.
 
 For the complete option and gate reference, see [`narwhal-check`](../reference/cli/narwhal-check.md). For the files the command writes, see [Profile and calibration files](../reference/files/profiles.md) and [Attestation and fabric evidence](../reference/files/evidence.md).
 
@@ -42,7 +43,7 @@ The command prints the fleet size, the model and the SLO targets, then one headi
 | `model` | Each engine serves the model of the fleet file. |
 | `pace` | The faster of two timed prefills on each engine stays within 1.5 times the fleet median when three or more engines respond, and within 1.5 times the prediction of its own profile. |
 | `tokenize` | Each engine returns an exact token count. |
-| `hca` | Each engine whose sidecar publishes HCA port counters has readable counters when it shares a host with a KV peer. |
+| `hca` | Each engine whose sidecar publishes the counters of a host channel adapter (HCA) port has readable counters when it shares a host with a KV peer. |
 | `produce` | A prefill probe on each engine returns handoff parameters. |
 | `consume` | KV transfers between eligible engine pairs produce decoded output tokens on the receiving engine. |
 | `slo` | Each profiled engine meets `slo.tpot_s` at its measured bounds, and the first-token deadline, the slowest prefill and `slo.router_overhead_s` together fit `slo.ttft_s`. |
@@ -123,7 +124,7 @@ This procedure applies to manually started engines with a launch record in each 
 2. Start a [whole-wave drain](../operate/restart-engines.md#request-the-wave-drain).
 3. Wait until `wave.ready_to_stop` is `true` in `/narwhal/lifecycle`.
 4. Restart all engines with the same launch settings.
-5. Run calibration with `--router-url <router URL>`, using the active router's address.
+5. Run calibration with `--router-url <router URL>`, using the address of the router that controls the fleet.
 6. [Readmit the wave](../operate/restart-engines.md#readmit-the-wave).
 
 ### Set the deadline
@@ -144,6 +145,22 @@ narwhal-check --fleet fleet.json --calibrate-first-token \
 ```
 
 `--pairs-with IID` measures only the groups that include one engine and lists the other missing groups as unmeasured. The file is then `incomplete`, and a later run takes it as `--calibration-base` to measure the rest.
+
+## Check the output of split requests
+
+Use `--check-output` to verify that responses are still correct when prefill and decode run on different engines. Each prompt contains a random code that the response must repeat. The check supports vLLM, SGLang, and TensorRT-LLM.
+
+Set `engine.first_token_calibration_path` in the fleet file and `NARWHAL_ROUTER_TOKEN` to the router's control token, then run the command on the active router's host:
+
+```bash
+narwhal-check --fleet fleet.json --check-output \
+  --router-url http://127.0.0.1:8000 --journal journal.jsonl
+```
+
+1. The command sends 300 prompts to a single prefill engine. If any code is missing, it reports an invalid run, since the model or engine gets the answer wrong even without a KV transfer. This step can take several minutes on SGLang, where a prefill engine returns one token per request.
+2. The command sends 300 prompts through the router and checks the journal to see which engines served them. Only requests that used two engines without a retry count. The command replaces the rest with new prompts, up to three times.
+
+Prompts come in four lengths: one token below a KV block boundary, exactly on it, one token above it, and the longest that still leaves room for the response within the calibrated length. The command retries requests that return HTTP 429 or 503. It exits with status 1 if a code is missing or fewer than 300 requests count.
 
 ## Check the result
 
