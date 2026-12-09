@@ -153,7 +153,7 @@ Returns the metrics of the engine, read from the engine with its API key when th
 | Outcome | Status |
 | --- | :---: |
 | The engine returned its metrics | 200 |
-| The engine is unreachable or returned a non-200 status; or the backend requires an API key and the engine process changed or cannot be inspected | 503 |
+| The engine is unreachable or returned an error status, or the backend requires an API key and the engine process changed or could not be inspected | 503 |
 
 ## `POST /v1/fence`
 

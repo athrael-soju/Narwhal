@@ -365,7 +365,7 @@ class Witness:
         )
         yield gauge(
             "narwhal_witness_hold_seconds",
-            "Seconds remaining during which the witness withholds leases after starting without "
+            "Seconds remaining before the witness can grant leases after starting without "
             "its state file",
             [({}, round(view["hold_s"], 3))],
         )

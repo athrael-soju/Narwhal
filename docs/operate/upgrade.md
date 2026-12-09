@@ -122,7 +122,7 @@ narwhal deploy status --target kubernetes
 
 ## Upgrade across the control token on read routes
 
-A router of this release requires the control token for `GET /narwhal/targets`, and HAProxy of this release checks routers through `/ready`, which reports `controls_fleet`. HAProxy from the previous release checks `/narwhal/targets` without a token, and a router from the previous release does not report `controls_fleet`. While HAProxy and the primary router run different releases, HAProxy takes the primary router out of rotation and requests wait. `narwhal deploy` upgrades both in one run; expect requests to wait until the run replaces both.
+In this release, routers require the control token for `GET /narwhal/targets`, and HAProxy checks router health via `/ready` using the `controls_fleet` field. Earlier releases checked `/narwhal/targets` without a token and did not report `controls_fleet`. If HAProxy and the primary router run mismatched releases during an upgrade, HAProxy removes the primary router from rotation and incoming requests wait. `narwhal deploy` upgrades both components in a single run, so traffic resumes once both are replaced.
 
 ## Give an SSH fleet its own attestation key
 

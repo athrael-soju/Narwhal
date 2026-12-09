@@ -30,7 +30,7 @@ To report a vulnerability, open a [GitHub security advisory](https://github.com/
 
 The control token is a shared secret of at least 32 random bytes, written as at least 64 hex digits or at least 43 base64url characters. The router reads it from `NARWHAL_ROUTER_TOKEN` and refuses to start without a valid value.
 
-The router requires the token as `Authorization: Bearer <token>` on every request except the completion routes, `/v1/models`, `/health`, and `/ready`. Requests to `/metrics` and the fleet management and inspection routes under `/narwhal/*` require the token; requests without it receive HTTP 401 with the error code `router_token_required`. The router compares the token in constant time. For the full list of unauthenticated routes and why each doesn't require a token, see [Authentication](../reference/http-api/control.md#authentication).
+Clients must send `Authorization: Bearer <token>` on every request except the completion routes, `/v1/models`, `/health`, and `/ready`. This includes `/metrics` and all management and inspection routes under `/narwhal/*`. Requests missing a valid token receive HTTP 401 with error code `router_token_required`. The router compares tokens in constant time. See [Authentication](../reference/http-api/control.md#authentication) for the unauthenticated routes and why each is open.
 
 The witness of a router pair uses the same token. Each router signs its lease requests with the token, and the witness signs its responses, so both routers and the witness need the same value. See [Router lease and failover](router-failover.md).
 
@@ -55,7 +55,7 @@ A process that takes over an engine's port after the engine stops would receive 
 The fleet's `engine_contract` decides how the router trusts an engine:
 
 - **With `engine_contract`**: The router trusts an engine once the engine passes attestation, and records the process start time from that attestation. See [Engine attestation](attestation.md).
-- **Without `engine_contract`**: The router trusts every configured engine and does not check engine processes.
+- **Without `engine_contract`**: The router trusts every configured engine and skips process identity checks.
 
 In an attested fleet, the router checks each new TCP connection that carries the key. It reads the engine's process start time, from the engine or from its attestation sidecar, and compares it with the trusted value. When the value differs or cannot be read, the router closes the connection before any request leaves, withdraws its trust in the engine and excludes the engine from placement. A failed connection to an engine has the same effect. The engine receives the key again after it passes attestation. To an engine that it does not trust, the router sends requests without the key.
 

@@ -9,7 +9,7 @@ Draining prevents new requests from being placed on an engine without removing i
 
 The router maintains a lifecycle record for each engine taken out of service by an operator or by the router itself. The record has the engine's state, its drain deadline, the start time of its process before the drain and the results of its last validation. An engine with no record is `active`. The router serves the records at `GET /narwhal/lifecycle` and writes each change to the journal as an `engine_lifecycle` event. For the fields, see [Control routes](../reference/http-api/control.md) and [Router state files](../reference/files/router-state.md).
 
-Every lifecycle and membership request needs a complete `engine_contract`, and only the primary router accepts them. A standby or fenced router returns HTTP 503. See [Engine attestation](attestation.md) and [Router lease and failover](router-failover.md).
+Lifecycle and membership endpoints require a complete `engine_contract` and run only on the primary router. Standby and fenced routers return HTTP 503. See [Engine attestation](attestation.md) and [Router lease and failover](router-failover.md).
 
 ## Lifecycle states
 
@@ -71,7 +71,7 @@ The router chooses the pairs of the fabric check from the role model of the back
 
 - **Router-assigned roles, one engine**: The engine hands off to the first live peer that can decode, and the first live peer that can prefill hands off to the engine. A `pin` decides what an engine can do, and its current role does not.
 - **Engine-held roles, one engine**: The router pairs the engine with a live peer in the opposite role and runs a test handoff from prefill to decode. Without a live peer in the opposite role, validation fails with `fabric validation requires a peer in the opposite role`. After a prefill engine changes roles, an SGLang decode peer must refresh its KV transfer state before validation can pass; until then, validation fails with `<peer> must refresh its transfer state for <engine>`. The router refreshes the peer automatically once its running requests finish. If you triggered readmission manually, run it again afterward.
-- **Wave**: Every engine that can prefill hands off at least once, and every engine that can decode receives at least once. With engine-held roles, the router only tests pairs from a prefill engine to a decode engine.
+- **Wave**: Every engine that can prefill must send at least one test transfer, and every engine that can decode must receive at least one. With engine-held roles, the router tests only prefill-to-decode pairs.
 
 A fleet of one engine with router-assigned roles skips the fabric check.
 
@@ -112,10 +112,10 @@ The membership is the ordered set of engine entries that the router serves, with
 
 - The restart policy is `whole_wave`, or the engine contract is missing or incomplete.
 - Another member already uses the `iid`, URL, or `attestation_url`.
-- `attestation_url` is missing from the entry, or the engine belongs to a shared-device group.
+- The entry omits `attestation_url`, or the engine belongs to a shared-device group.
 - Any engine is not in the `active` state.
 
-The router then verifies the candidate's attestation against the engine contract, checks its profiles and calibration against the proposed engine set, and runs the single-engine [readmission checks](#readmission-checks). The candidate joins only if every check passes and neither fleet membership nor router leadership changes during validation. Once the candidate joins, the router adopts its profiles under the new generation. If validation fails, the router does not change its state.
+The router then verifies the candidate's attestation against the engine contract, checks its profiles and calibration against the proposed engine set, and runs the single-engine [readmission checks](#readmission-checks). The candidate joins only if every check passes and neither fleet membership nor router leadership changes during validation. Once the candidate joins, the router adopts its profiles under the new generation. If validation fails, the router leaves fleet state unchanged.
 
 ### Leave
 

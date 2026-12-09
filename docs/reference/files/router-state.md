@@ -120,7 +120,7 @@ The lease directory can also contain `.<name>.<pid>.<hex>.tmp` and `.<name>.<pid
 | Path | `narwhal-witness --state`. On SSH hosts, `~/Narwhal-deploy/<run_id>/witness/lease.json` on the witness host. See [Run directory](run-directory.md). |
 | Written by | The lease witness |
 
-The witness writes and syncs the file before responding to a grant for a new epoch, a grant with a changed time to live (TTL), or a release. It does not rewrite the file on renewal.
+The witness writes and syncs the file before responding to a new epoch grant, a time to live (TTL) change, or a release. Renewals do not rewrite the file.
 
 | Field | Type | Meaning |
 | --- | --- | --- |
@@ -129,7 +129,7 @@ The witness writes and syncs the file before responding to a grant for a new epo
 | `ttl_s` | float | TTL of the latest grant in seconds. |
 | `released` | boolean | Whether the holder released the lease. |
 
-The file does not record an expiry time. A witness that starts with an unreleased lease in the file treats it as held for `ttl_s` from startup. A witness that starts without the file does not grant leases for `--max-ttl` seconds.
+The file does not record an expiry time. If the witness starts with an unreleased lease on disk, it treats that lease as held for `ttl_s` from startup. If the file is missing at startup, the witness waits `--max-ttl` seconds before granting any lease.
 
 For the witness routes, see [Witness routes](../http-api/witness.md).
 

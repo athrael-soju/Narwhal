@@ -121,7 +121,7 @@ deadline     = 1.2 * first_token + 0.5 + spec.firstTokenMarginS
 budget       = deadline + prefill + router overhead
 ```
 
-The estimate splits the KV of a prompt into three parts:
+The estimator splits a prompt's KV cache into three parts:
 
 - **`kv_bytes_per_token`**: Full-attention layers store KV for every token. A compressed layer with compression ratio R stores one entry per R tokens. If `config.json` sets `index_head_dim`, the estimator also counts the index keys. In a layer that retains every token, each token adds `index_head_dim` bytes of FP8 keys plus a 4-byte scale per 128 dimensions. In a compressed layer with ratio 4, each group of four tokens adds `index_head_dim` values at the model's element width.
 - **`window_bytes`**: For each window layer, the estimator counts the tokens the layer retains, up to the prompt length. The limit is `sliding_window` for sliding-window and compressed layers and `attention_chunk_size` for chunked-attention layers. When configured, a sliding-window layer uses `swa_num_key_value_heads` KV heads, each with dimension `swa_head_dim`.
@@ -152,7 +152,7 @@ The estimator also uses the fallback below when any of the following conditions 
 - The list names a layer type other than `full_attention`, `attention`, `sliding_attention`, `chunked_attention`, `linear_attention`, `mamba`, `mlp` or `moe`.
 - `hybrid_override_pattern` contains a character other than `*`, `M`, `-` or `E`.
 - In `linear_attn_config`, the combined `full_attn_layers` and `kda_layers` lists omit a layer number or list one more than once. Layer numbers start at 1 and end at the layer count.
-- The `compress_ratios` list is shorter than the layer count or has an entry that is not an integer of 0 or greater.
+- The `compress_ratios` list is shorter than the layer count or contains a negative or non-integer entry.
 - The layout is missing its window size, chunk size, or state fields.
 
 For an unrecognized layout, the estimator treats every layer as full attention. It uses the larger of the two KV head counts (`num_key_value_heads`, `swa_num_key_value_heads`) and the larger of the two head dimensions (`head_dim`, `swa_head_dim`). If `index_head_dim` is set, it includes index keys in every layer. Without signs of recurrence, the command reports an upper bound. With signs of recurrence, it warns that omitting recurrent state can underestimate the total.

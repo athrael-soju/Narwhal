@@ -12,7 +12,7 @@ For how a stage decides to run again, see [Deployment stages and reuse](../conce
 ## Prerequisites
 
 - A run directory from an earlier `narwhal deploy run`, as in [Deploying to SSH hosts](ssh.md), [Deploying to Kubernetes](kubernetes.md) or [Running a local fleet](local.md).
-- That run's fleet file. Pass the same `--target`, `--fleet`, and `--run` values from the first run to every command on this page, except in [Reuse the profiles of an earlier run](#reuse-the-profiles-of-an-earlier-run), where you pass a new `--run` directory.
+- The fleet file from that run. Pass the same `--target`, `--fleet`, and `--run` values to every command on this page, except when [reusing profiles from an earlier run](#reuse-the-profiles-of-an-earlier-run), which requires a new `--run` directory.
 
 `--until` and `--reuse-from` apply on SSH hosts and with `--target kubernetes`. With `--target local`, `narwhal deploy` refuses both.
 
@@ -153,7 +153,7 @@ Read the UIDs from the live fleet:
 kubectl get narwhalfleets fleet --namespace <namespace> -o jsonpath='{.status.previousRuns}'
 ```
 
-Each run directory on the workstation is tied to one NarwhalFleet. If you deleted the previous fleet, pass a new directory name for `<new-name>` in `--run` here and in every later command. Replace `<uid>` with one of the listed UIDs; `narwhal deploy run` writes it to `spec.reuseFrom`:
+Each run directory on the workstation tracks one NarwhalFleet. If you deleted the previous fleet, pick a new directory name for `<new-name>` and use it with `--run` in this command and all later commands. Replace `<uid>` with one of the listed UIDs so `narwhal deploy run` writes that UID to `spec.reuseFrom`:
 
 ```bash
 narwhal deploy run --target kubernetes --run .narwhal/runs/<new-name> --reuse-from <uid>

@@ -45,7 +45,7 @@ The holder controls the fleet only before this deadline, so it stops `--lease-sa
 
 Pausing a router's virtual machine can suspend its guest clock and prevent it from detecting lease expiry. A primary that is paused past its deadline then serves again after it resumes, beside the new primary, for up to `--lease-renew-interval` seconds until its next renewal fails. During this interval, the attestation sidecars reject role changes from the former primary, as [Engine-side fence](#engine-side-fence) describes, but the engines may continue processing its inference requests. Router hosts must not be paused by the hypervisor.
 
-Renewal fails immediately if the store reports another holder or epoch, or if the lease was deleted. With a lease file or witness, renewal also fails immediately if the lease has expired or the lease file uses an unsupported schema. If the router can't reach the store, or can't read, lock, or write the lease file, renewal fails only after the local deadline passes. On a failed renewal, the router fences itself: it stops controlling the fleet, `/health` returns HTTP 503 with `status: fenced`, and `/ready` reports `reason: lease renewal failed`.
+Renewal fails immediately if the store reports another holder or epoch, or if the lease was deleted. With a lease file or witness, renewal also fails immediately if the lease has expired or the lease file uses an unsupported schema. If the router can't reach the store, or can't read, lock, or write the lease file, renewal fails only after the local deadline passes. On a failed renewal, the router fences itself: it stops serving as primary, `/health` returns HTTP 503 with `status: fenced`, and `/ready` reports `reason: lease renewal failed`.
 
 The fenced router then waits for the store to respond. When the store still reports it as the holder at the same epoch, the router claims the lease again and resumes as the primary. When the store has no lease or reports another holder or epoch, the fenced router exits with status 3, and its supervisor starts it again as the standby.
 
@@ -106,14 +106,14 @@ A primary of this release responds to a standby of this release with version 3 o
 
 After `--standby-takeover-after` consecutive failed probes, the standby attempts a takeover on every probe:
 
-1. It requires a handoff that is at most `--standby-max-handoff-age` seconds old. With a witness or a Kubernetes Lease, it also proceeds without a handoff when no lease exists in the store or the lease expired longer ago than that age. This is a cold start, and the router serves the engines from its own configuration.
-2. It claims the lease, failing if another router still holds an unexpired lease.
-3. It checks that the claimed epoch is one higher than the handoff epoch. With a Kubernetes Lease, it then waits out the [Kubernetes Lease](#kubernetes-lease) serving delay.
-4. It restores the handoff state: membership, roles, ejections, suspects, lifecycle records, counters, and demand risk.
-5. It checks that the profile store covers the engine set and, when the set differs from the one checked at startup, verifies the first-token calibration again. It then confirms that its lease is still valid.
-6. It sets each engine sidecar's lease fence to the claimed epoch, as in [Engine-side fence](#engine-side-fence).
-7. It checks the process identity of every engine when the fleet has an engine contract. See [Engine attestation](attestation.md).
-8. It confirms that its lease is still valid, then serves as the primary.
+1. Checks for a handoff that is at most `--standby-max-handoff-age` seconds old. With a witness or Kubernetes Lease, the standby can also cold-start without a handoff if no lease exists or the lease expired longer ago than `--standby-max-handoff-age`, serving the engines from its own configuration.
+2. Claims the lease, failing if another router holds an unexpired lease.
+3. Verifies that the claimed epoch is one higher than the handoff epoch. With a Kubernetes Lease, the standby then waits out the [Kubernetes Lease](#kubernetes-lease) serving delay.
+4. Restores the handoff state: membership, roles, ejections, suspects, lifecycle records, counters, and demand risk.
+5. Verifies that the profile store covers the engine set and, if the set differs from startup, re-verifies first-token calibration. Confirms that its lease is still valid.
+6. Updates each engine sidecar's lease fence to the claimed epoch (see [Engine-side fence](#engine-side-fence)).
+7. Verifies every engine's process identity when `engine_contract` is configured (see [Engine attestation](attestation.md)).
+8. Confirms that its lease is still valid, then begins serving as the primary.
 
 The router logs `TAKEOVER:` or `COLD START:` with the claimed epoch and how many seconds have passed since the last successful probe. If step 1 or 2 fails, the standby retries on the next probe. If the lease expires during step 5 or 8, the standby exits with status 3. If any other later step fails, the standby releases the lease, stays not ready, and stops probing.
 
@@ -125,12 +125,12 @@ When a primary loses or releases its lease, it stops accepting connections. Requ
 
 - During step 7, new requests wait up to `engine.health_timeout_s`. If the router is still not ready, it returns HTTP 503 `not_ready`.
 - Requests queued at a load balancer during failover arrive all at once and go through normal admission. Under `predictive` admission, the router rejects requests that exceed the TTFT budget. See [Admission and retries](admission.md).
-- A decode leg placed on an engine that is still decoding the former primary's streams can miss its first-token deadline, which fails the attempt. The scheduler then excludes that engine from new decode legs while one of its legs awaits a first token and another decode engine is eligible. See [Placement](placement.md#candidates).
-- If decode fails before any output, the router retries the request on another engine. The new primary starts with a full retry budget. See [Admission and retries](admission.md).
+- A decode request assigned to an engine that is still decoding the former primary's streams can miss its first-token deadline and fail. The scheduler then excludes that engine from new decode requests while any request on it awaits a first token and another decode engine is eligible. See [Placement](placement.md#candidates).
+- If decode fails before producing output, the router retries the request on another engine. The new primary starts with a full retry budget. See [Admission and retries](admission.md).
 
-A larger `serving.retry_budget` permits more of these retries but does not guarantee that every request succeeds.
+A larger `serving.retry_budget` allows more retries, though it does not guarantee every request succeeds.
 
-A handoff in a schema version the standby does not support blocks the takeover, such as when the two routers do not share a handoff version. Upgrade both routers together, as in [Upgrading a fleet](../operate/upgrade.md#upgrade-manually-started-routers).
+Takeover is blocked if the standby does not support the handoff schema version. Upgrade both routers together, as in [Upgrading a fleet](../operate/upgrade.md#upgrade-manually-started-routers).
 
 ## Lease stores
 

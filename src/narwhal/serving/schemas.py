@@ -771,9 +771,9 @@ class ControllerDecisionOut(BaseModel):
         default=None,
         description=(
             "Predicted prefill time in seconds for queued requests. The router assigns each "
-            "request to the prefill engine where it would finish first. If the request's curve "
-            "constant exceeds the largest constant already counted for that engine, the router "
-            "adds only the difference; otherwise, the router skips the constant. Null when the "
+            "request to the prefill engine where it would finish first. For each engine, the "
+            "router counts only the largest curve constant among its queued requests, adding "
+            "the difference only when a new request has a larger constant. Null when the "
             "decision has neither scored demand nor a TTFT projection"
         ),
     )

@@ -13,7 +13,7 @@ These guides are for a fleet that already serves on SSH hosts or on Kubernetes. 
 
 `narwhal fleet` sends each request to the primary router. Run the commands from the directory that contains the fleet file, or add `--fleet FILE`. On SSH hosts, it connects to each router in the fleet file through an SSH forward and reads the control token from the secrets file. On Kubernetes, the fleet controller runs the request in a Job. For the options, see [`narwhal fleet`](../reference/cli/fleet.md).
 
-The three tasks with a route do not have a CLI command. Send the request directly to the primary router with the control token as a bearer token.
+The three route-based tasks do not have CLI commands. Send those HTTP requests directly to the primary router using the control token as a bearer token.
 
 Check state. These commands leave the fleet as it is:
 

@@ -36,7 +36,7 @@ Each failed leg of a request counts against its engine in one failure class. The
 | `kv_handoff` | The prefill response did not contain KV handoff parameters. | [Inference verification](#inference-verification) | The same as `inference_status`. |
 | `stream` | The decode stream stopped producing data or ended without its expected terminator. | [Inference verification](#inference-verification) | The same as `inference_status`. |
 
-In a fleet with `engine_contract`, a single connection failure causes the router to stop routing new requests to that engine until it attests again. Connection timeouts don't trigger this; they only increment the `connection` failure streak.
+In a fleet with `engine_contract`, the router stops sending new requests to an engine after a single connection failure until the engine attests again. Connection timeouts only increment the `connection` failure streak.
 
 !!! note "A first-token timeout does not eject the engine"
 
@@ -54,17 +54,17 @@ The router calls the health route of the engine once. When the engine responds, 
 
 ### Inference verification
 
-When inference verification triggers, the router pauses new traffic to the engine and runs a one-token test request through a prefill-decode pair:
+When inference verification triggers, the router pauses new traffic to the failing engine and runs a one-token test request through a prefill-decode pair:
 
-- **Router-assigned roles:** After a decode stream failure, the router tests the suspect engine with that request's prefill engine, then with one other available prefill engine. If neither peer can complete the test, or after any other failure, the suspect engine runs both legs itself.
-- **Engine-held roles:** The router tests a suspect decode engine with an available prefill engine. After a stream failure, it tries the failed request's prefill engine first. It tests a suspect prefill engine with the available decode engines.
+- **Router-assigned roles:** After a decode stream failure, the router pairs the failing engine with that request's prefill engine, then tries one other available prefill engine. If neither peer can complete the test, or after any other failure, the router runs both prefill and decode on the failing engine itself.
+- **Engine-held roles:** To test a failing decode engine, the router pairs it with an available prefill engine, trying the failed request's prefill engine first after a stream failure. To test a failing prefill engine, the router pairs it with available decode engines.
 
-If the engine is switching roles, the router waits until the role change finishes before running the probe.
+If the engine is switching roles, the router waits for the role change to finish before running the probe.
 
-- If both legs succeed, the router clears the failure streaks and returns the engine to placement.
-- If the suspect engine fails, the router ejects it with cause `inference_probe`.
-- If the peer engine fails, the router tries the next available peer.
-- If no peer is available for an engine with an engine-held role, or if verification can't run, the engine stays on hold and the router retries every `controller.monitor_interval_s * recovery.readmit_every`.
+- If both prefill and decode succeed, the router clears the failure streaks and returns the engine to service.
+- If the failing engine fails the probe, the router ejects it with cause `inference_probe`.
+- If the peer engine fails the probe, the router tries the next available peer.
+- For an engine-held role, if no peer is available or verification can't run, the router keeps the engine on hold and retries every `controller.monitor_interval_s * recovery.readmit_every`.
 
 The router writes an `engine_probe` event with the probe's outcome to the journal.
 

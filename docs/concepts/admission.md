@@ -45,7 +45,7 @@ A request that finds no free admission seat waits in the admission queue when `s
 The queue grants seats in arrival order. A request leaves the queue without a seat in these cases:
 
 - The queue already has `serving.queue_capacity` requests when the request arrives. The router rejects the request.
-- The request has waited `serving.queue_timeout_s`. The router returns HTTP 504 with `queue_expired`. The same budget covers waiting for a prefill seat; if time runs out during that wait, the router returns HTTP 504 with `expired`.
+- The request waits longer than `serving.queue_timeout_s`. The router returns HTTP 504 with `queue_expired`. The same timeout applies while waiting for a prefill seat, except the router returns HTTP 504 with `expired`.
 - The request reaches its deadline.
 - In `predictive` mode, the request fails an admission check while it waits. The router refuses the request.
 
@@ -85,7 +85,7 @@ A `slot_wait` refusal is also a signal for the role controller. See [Role contro
 
 ### Refusal response
 
-For temporary refusals, the router returns HTTP 429 (`server_overloaded_error`). For `queue` and `prompt` refusals, the error message includes the projected time and budget; for other refusals, it states only that the engines are busy with decode work. To see which check failed, read `reason` in the journal row. For `queue` refusals, the router sets `retry-after` to the number of seconds over budget, rounded up to at least 1. For all other 429 refusals, the router sets `retry-after: 1`.
+For temporary refusals, the router returns HTTP 429 (`server_overloaded_error`). For `queue` and `prompt` refusals, the error message includes the projected time and budget. For other refusals, the router reports only that engines are busy with decode work. To see which check failed, read `reason` in the journal row. For `queue` refusals, the router sets `retry-after` to the number of seconds over budget, rounded up to at least 1. For all other 429 refusals, the router sets `retry-after: 1`.
 
 If a prompt is too long to fit within the TTFT budget on any engine in the fleet, the router returns HTTP 400 (`invalid_request_error`). Shorten the prompt or raise `slo.ttft_s`.
 
@@ -114,7 +114,7 @@ bound = min(serving.retry_cap_s, serving.retry_base_s * 2 ^ (n - 1))
 
 On a retry, the router picks new prefill and decode engines and skips any engine that already failed that phase. If an engine couldn't be reached or dropped the connection, the router excludes it from both prefill and decode. If the decode engine connected and then failed before sending any output, the router also excludes that attempt's prefill engine. If no eligible engine remains for either phase, the router returns HTTP 503 `backend_unavailable`.
 
-In `predictive` mode, the router skips the TTFT check on retries, but still runs the decode checks.
+In `predictive` mode, the router skips the TTFT check on retries but still runs the decode checks.
 
 ### Retry budget
 

@@ -1266,7 +1266,7 @@
   },
   "witness": {
     "narwhal_witness_hold_seconds": {
-      "help": "Seconds remaining during which the witness withholds leases after starting without its state file",
+      "help": "Seconds remaining before the witness can grant leases after starting without its state file",
       "series": {
         "narwhal_witness_hold_seconds": []
       },

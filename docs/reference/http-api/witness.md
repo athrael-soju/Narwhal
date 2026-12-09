@@ -73,9 +73,9 @@ The lease routes return these fields with HTTP 200 and HTTP 409. An HTTP 409 res
 | `router` | string | Router ID in the holder name: the text before its last colon, or the whole name when it has no colon. |
 | `ttl_s` | number | Time to live (TTL) of the lease in seconds. |
 | `remaining_s` | number | Seconds until the lease expires. Zero or negative for an expired or released lease, and `0.0` before the first grant. |
-| `hold_s` | number | Seconds remaining during which the witness withholds leases after starting without its state file. |
+| `hold_s` | number | Seconds remaining before the witness can grant leases after starting without its state file. |
 
-A witness that starts without its state file withholds leases for `--max-ttl` seconds. During that time, `POST /lease/acquire` returns HTTP 409 with `the witness started without its state`.
+If the witness starts without its state file, it waits `--max-ttl` seconds before granting any lease. During that hold period, `POST /lease/acquire` returns HTTP 409 with `the witness started without its state`.
 
 ## Status codes
 

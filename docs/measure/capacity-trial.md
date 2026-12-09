@@ -58,7 +58,7 @@ With `--trial`, the run continues past `monitoring` to the `trial` stage. The st
 
 Each rate is judged by the [pass criteria](#pass-criteria). The rate also fails if fleet control changes or the client and router records cannot be reconciled. The stage prints `trial: rate-<rate>: <count> of <offered> offers within the limits` for each rate and stops at the first rate that fails.
 
-After the last rate, `narwhal deploy run` queries Prometheus for the required series: every engine target up at every scrape, requests served and decode tokens observed by the routers, prompt and output tokens computed by the engines, and the role and pool load series from the router currently controlling the fleet at every scrape. It then runs `narwhal-check --ring` on the configured primary router host and `narwhal-check --check-output` on whichever router host currently controls the fleet. When all of these checks pass, `narwhal deploy run` prints `trial: every rate, the reconciliation, the series, the KV ring and the output check passed`.
+After the last rate, `narwhal deploy run` queries Prometheus to confirm all required series were recorded: every engine target stayed up, routers served requests and observed decode tokens, engines processed prompt and output tokens, and the primary router reported role and pool load at every scrape. It then runs `narwhal-check --ring` on the configured primary router host and `narwhal-check --check-output` on the host of whichever router holds the lease. When every check passes, `narwhal deploy run` prints `trial: every rate, the reconciliation, the series, the KV ring and the output check passed`.
 
 ### Read the result
 

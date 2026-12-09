@@ -37,7 +37,7 @@ The headroom is the largest number of tokens the profile predicts the engine can
 
 Among the engines that meet the budget, the scheduler picks the one with the fewest resident prefill tokens, then the one that would use the smallest share of its headroom.
 
-The scheduler counts a request's prompt tokens plus the output tokens it has generated so far, so a new request starts with its prompt tokens and each resident request grows as it decodes. For example, take a request with a 1,200-token prompt and a decode engine carrying 6,000 tokens that has 10,000 tokens of headroom with one more stream. The price is 6,000 + 1,200 - 10,000 = -2,800 tokens, which meets the budget, and the request would bring the engine to 72% of its headroom.
+For each request, the scheduler counts its prompt tokens plus any output tokens generated so far. A new request starts at its prompt length and grows as it decodes. For example, suppose a 1,200-token prompt arrives at a decode engine holding 6,000 tokens with 10,000 tokens of headroom for one more stream. The price is 6,000 + 1,200 - 10,000 = -2,800 tokens, which fits the budget and brings the engine to 72% of its headroom.
 
 ### Decode correction
 
@@ -54,9 +54,9 @@ The scheduler removes these engines from the candidates when others remain:
 - An engine the role controller has reserved for a role change.
 - For a decode leg, the engine that ran the prefill of the same request.
 - With engine-held roles, a pair of engines whose handoff path is stale. See [KV handoff](kv-handoff.md).
-- For a decode leg, an engine that missed a first-token deadline and still has a leg waiting for its first token.
+- For a decode request, an engine that missed a first-token deadline and still has a request waiting for its first token.
 
-After a missed first-token deadline, the engine becomes a candidate again when any waiting leg gets its first token. When no leg is waiting, the scheduler sends one new leg to test the engine. After a takeover, an engine can miss these deadlines because it is still decoding requests from the former primary that the new primary cannot see.
+After a missed first-token deadline, the engine becomes eligible again once any waiting decode request produces its first token. If no request is waiting, the scheduler sends one decode request to test the engine. After a takeover, an engine can miss these deadlines because it is still decoding requests from the former primary that the new primary cannot track.
 
 On a retry, the scheduler also excludes engines that failed in earlier attempts of the request. See [Retries](admission.md#retries).
 

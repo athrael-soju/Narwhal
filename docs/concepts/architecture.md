@@ -76,7 +76,7 @@ Every price comes from the engine profiles, which the deployment measures before
 
 ## Monitoring loop
 
-The monitoring loop runs one pass every `controller.monitor_interval_s`. Only the primary router runs it. Each pass runs these stages in order:
+The primary router runs a monitoring pass every `controller.monitor_interval_s`. Each pass runs these stages in order:
 
 | Stage | Work |
 | --- | --- |
