@@ -179,7 +179,7 @@ Git ignores the following paths so local output and sensitive files don't end up
 7. Open a pull request from `integration` into `main`.
 8. Close both the tracking issue and the milestone.
 
-Keep specific hardware and model names out of public issues and pull requests.
+Keep credentials, network addresses, private paths, and raw run outputs out of public issues and pull requests. You may include GPU and hardware details (such as GPU model, count, and driver) and public model names when they help explain a task or test result.
 
 ## Milestone tasks
 

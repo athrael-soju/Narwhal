@@ -254,3 +254,57 @@ def test_main_reads_the_pull_request_its_labels_and_every_page_of_its_files(
 
     assert check_pull_request.main() == status
     assert (check_pull_request.GUIDE in capsys.readouterr().out) is bool(status)
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        pytest.param(BODY.replace("[x]", "[ ]"), id="unticked-box"),
+        pytest.param(BODY.replace(BOX, ""), id="missing-box"),
+    ],
+)
+def test_confirmation_can_be_skipped_while_other_rules_still_apply(body):
+    assert not list(problems("fix: keep requests", body, FILES, require_confirmation=False))
+    [line] = problems(
+        "fix: keep requests",
+        body.replace("`make check` passed.", ""),
+        FILES,
+        require_confirmation=False,
+    )
+
+    assert "## Checks" in line
+
+
+@pytest.mark.parametrize(
+    ("association", "status"),
+    [
+        ("OWNER", 0),
+        ("MEMBER", 0),
+        ("COLLABORATOR", 0),
+        ("CONTRIBUTOR", 1),
+        ("FIRST_TIME_CONTRIBUTOR", 1),
+        ("NONE", 1),
+    ],
+)
+def test_maintainers_skip_only_the_confirmation_box(association, status, argv, monkeypatch, capsys):
+    pull = {
+        "title": "docs: clarify check",
+        "body": "## Change\n\nText.\n\n## Checks\n\n"
+        "- [ ] I have read and followed the guides.\n\n`make check` passed.\n",
+        "user": {"type": "User"},
+        "author_association": association,
+        "labels": [],
+        "head": {"sha": "abc1234567"},
+    }
+    pages = [[{"filename": "AGENTS.md"}]]
+
+    def run(command: list[str], **_: object) -> subprocess.CompletedProcess[str]:
+        reply = pages if "/files" in command[2] else pull
+        return subprocess.CompletedProcess(command, 0, json.dumps(reply))
+
+    monkeypatch.setattr(subprocess, "run", run)
+    argv("7")
+
+    assert check_pull_request.main() == status
+    output = capsys.readouterr().out
+    assert ("tick" in output) is bool(status)

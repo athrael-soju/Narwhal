@@ -13,7 +13,7 @@ body:
     id: problem
     attributes:
       label: Incorrect or missing guidance
-      description: Describe the problem and the task you were trying to complete. Remove credentials, live addresses, private paths, and hardware/model identifiers from examples.
+      description: Describe the problem and the task you were trying to complete. Remove credentials, live addresses, and private paths from examples.
     validations:
       required: true
   - type: textarea

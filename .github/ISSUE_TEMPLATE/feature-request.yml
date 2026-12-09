@@ -13,7 +13,7 @@ body:
     id: behavior
     attributes:
       label: Desired behavior
-      description: Describe the result, required capabilities, and constraints. Keep the scope hardware/GPU agnostic; hardware and model choices are made when work starts and retained in private execution records.
+      description: Describe the result, required capabilities, and constraints. You may mention GPU and hardware details or public model names when they help explain the use case.
     validations:
       required: true
   - type: textarea
