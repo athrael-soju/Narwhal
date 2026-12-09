@@ -52,7 +52,7 @@ In each stage table, After lists the stages a stage runs after directly, and Pro
 | `monitoring` | Once per run, on the management workstation. | `load-balancer` | `monitoring_identity` | No | No | 600 |
 | `trial` | Once per run, on the management workstation. | `monitoring` | | No | No | 3600 |
 
-The default limit applies to each command a stage runs, on a host or on the workstation. A stage with no default limit runs no command under one. `spec.timeouts.stages.<stage>` sets the limit of one stage, and `spec.timeouts.defaultSeconds` the limit of every stage without its own. `down` (300 s) and `deployment-status` (60 s) have limits of their own.
+The default limit applies to each command a stage runs on a host or on the workstation. Stages without a default limit run commands without a timeout. `spec.timeouts.stages.<stage>` overrides the limit for one stage, and `spec.timeouts.defaultSeconds` sets the limit for every stage without its own. `down` (300 s) and `deployment-status` (60 s) have limits of their own.
 
 | Fact | Kind | Change | Recorded as | Reruns |
 | --- | --- | --- | --- | --- |
@@ -94,7 +94,7 @@ The default limit applies to each command a stage runs, on a host or on the work
 
 ## Kubernetes
 
-The fleet controller runs these stages for each NarwhalFleet. A stage has no time limit unless `spec.timeouts.stages.<stage>` or `spec.timeouts.defaultSeconds` sets one. The limit covers a whole stage attempt, with its Jobs and waits.
+The fleet controller runs these stages for each NarwhalFleet. Stages run without a time limit unless `spec.timeouts.stages.<stage>` or `spec.timeouts.defaultSeconds` sets one. The limit covers a whole stage attempt, including its Jobs and waits.
 
 | Stage | Runs | After | Produces | Reusable |
 | --- | --- | --- | --- | --- |

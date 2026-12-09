@@ -109,7 +109,7 @@ See [Running preflight and calibration](../../measure/preflight.md).
 | `repeats` | integer | Transfers of each pair, at least 1. |
 | `pairs` | list | One record for each transfer. |
 | `failed`, `skipped` | list of strings | Failed and skipped gates of the preflight. |
-| `hca_unchecked` | list of strings | Engines with a same-host peer whose host channel adapter (HCA) has no counter files. Their same-host KV traffic was not checked. |
+| `hca_unchecked` | list of strings | Engines with a same-host peer whose host channel adapter (HCA) does not expose counter files. Their same-host KV traffic was not checked. |
 | `status` | string | `passed` when `failed` and `skipped` are empty, `failed` otherwise. |
 
 Each record of `pairs` has these fields:

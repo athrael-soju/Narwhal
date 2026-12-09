@@ -37,7 +37,7 @@ The headroom is the largest number of tokens the profile predicts the engine can
 
 Among the engines that meet the budget, the scheduler picks the one with the fewest resident prefill tokens, then the one that would use the smallest share of its headroom.
 
-A request counts its prompt tokens plus the output tokens it has produced, so the request being placed counts its prompt tokens, and each resident request grows as it decodes. For example, take a request with a prompt of 1,200 tokens and a decode engine that carries 6,000 tokens and has a headroom of 10,000 tokens with one more stream. The price is 6,000 + 1,200 - 10,000 = -2,800 tokens, which meets the budget, and the request would bring the engine to 72% of its headroom.
+The scheduler counts a request's prompt tokens plus the output tokens it has generated so far, so a new request starts with its prompt tokens and each resident request grows as it decodes. For example, take a request with a 1,200-token prompt and a decode engine carrying 6,000 tokens that has 10,000 tokens of headroom with one more stream. The price is 6,000 + 1,200 - 10,000 = -2,800 tokens, which meets the budget, and the request would bring the engine to 72% of its headroom.
 
 ### Decode correction
 
@@ -56,15 +56,15 @@ The scheduler removes these engines from the candidates when others remain:
 - With engine-held roles, a pair of engines whose handoff path is stale. See [KV handoff](kv-handoff.md).
 - For a decode leg, an engine that missed a first-token deadline and still has a leg waiting for its first token.
 
-After a missed first-token deadline, the engine becomes a candidate again when any waiting leg gets its first token. When no leg is waiting, the scheduler sends one new leg to test the engine. After a takeover, an engine can miss these deadlines because it is still decoding requests from the former primary, which the new router cannot see.
+After a missed first-token deadline, the engine becomes a candidate again when any waiting leg gets its first token. When no leg is waiting, the scheduler sends one new leg to test the engine. After a takeover, an engine can miss these deadlines because it is still decoding requests from the former primary that the new primary cannot see.
 
-A retry also excludes engines that failed in earlier attempts of the request. See [Retries](admission.md#retries).
+On a retry, the scheduler also excludes engines that failed in earlier attempts of the request. See [Retries](admission.md#retries).
 
 With router-assigned roles, when no available engine has a role, any available engine without a pin takes work for that role.
 
 ## Requests that fit no engine
 
-When no candidate meets the budget, the scheduler still places the request and adds 1 to `unserved` in the state. It picks the engine with the fewest resident tokens of the other phase, then the lowest price. In `predictive` admission mode, the router checks the projected time to first token of the chosen prefill engine and refuses the request before the prefill starts. See [Admission and retries](admission.md).
+When no candidate meets the budget, the scheduler still assigns the request and increments `unserved` in the state. It picks the engine with the fewest resident tokens in the other phase, then the lowest price. In `predictive` admission mode, the router checks the chosen prefill engine's projected TTFT and refuses the request before prefill starts. See [Admission and retries](admission.md).
 
 ## Seats
 

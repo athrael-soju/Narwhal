@@ -538,13 +538,13 @@ REASONS: tuple[tuple[str, str, str], ...] = (
     (
         "Stalled",
         "SchemaStale",
-        "The installed custom resource definition (CRD) does not have the controller's "
-        "schema. Apply the CRD of the release's chart with `kubectl apply --server-side`.",
+        "The installed custom resource definition (CRD) does not match the controller's "
+        "schema. Apply the CRD from the release chart with `kubectl apply --server-side`.",
     ),
     (
         "Stalled",
         "AdmissionPolicyMissing",
-        "An admission policy of the chart, or its binding that denies, is missing.",
+        "An admission policy from the chart, or its denying binding, is missing.",
     ),
     ("Stalled", "InputRefused", "An input of the fleet is refused. The message lists each."),
     (
@@ -555,8 +555,8 @@ REASONS: tuple[tuple[str, str, str], ...] = (
     (
         "Stalled",
         "SecretNotOwned",
-        "A Secret the controller generates exists and the fleet does not own it, or it has no "
-        "usable key.",
+        "A Secret the controller generates already exists without fleet ownership, or does not "
+        "contain a usable key.",
     ),
     ("Stalled", "StageFailed", "A stage failed. The message describes the failure."),
     ("Stalled", "Reconciling", "No stall: a pass runs."),
@@ -651,8 +651,8 @@ PAGES: tuple[Page, ...] = (
             Section(
                 "Cross-field rules",
                 "spec-rules:",
-                before="The NarwhalFleet custom resource definition (CRD) enforces these rules, "
-                "so the API server refuses a fleet that breaks one:",
+                before="The Kubernetes API server enforces these NarwhalFleet custom resource "
+                "definition (CRD) rules and rejects any fleet that violates them:",
             ),
             Section("`spec.release`", "spec:release"),
             Section("`spec.images`", "spec:images"),
@@ -803,10 +803,10 @@ PAGES: tuple[Page, ...] = (
                 "settings:slo",
                 before="TTFT is the time to first token of a request and TPOT its time per "
                 "output token. Both targets are in seconds.",
-                after="Set `spec.slo.ttftS` and `spec.slo.tpotS` together or not at all. "
-                "Without them, on SSH hosts and Kubernetes, `fleet-limits` derives both from the "
-                "profiles and calibration. A local fleet uses the targets of its template. "
-                "The fleet file requires `slo.ttft_s` and `slo.tpot_s`.",
+                after="Set `spec.slo.ttftS` and `spec.slo.tpotS` together or omit both. "
+                "If you omit them on SSH hosts or Kubernetes, `fleet-limits` derives both from "
+                "the profiles and calibration. On a local deployment, the router uses the "
+                "template's SLO targets. The fleet file requires `slo.ttft_s` and `slo.tpot_s`.",
             ),
             Section(
                 "Controller",

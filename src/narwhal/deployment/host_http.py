@@ -565,7 +565,7 @@ def build_parser() -> argparse.ArgumentParser:
     witnessed = add("witness")
     witnessed.add_argument("base", help="base URL of the witness")
     readmitted = add("readmit")
-    readmitted.add_argument("base", help="base URL of the router that controls the fleet")
+    readmitted.add_argument("base", help="base URL of the primary router")
     readmitted.add_argument("seconds", type=float, help="seconds to wait")
     readmitted.add_argument(
         "engines",

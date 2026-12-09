@@ -13,11 +13,11 @@ The monitoring stack and the Helm chart load the same rules. The table groups th
 | --- | --- | --- | --- | --- |
 | Alerting | `NarwhalWatchdog` | `watchdog` | | Prometheus evaluates the Narwhal alerts for this fleet. |
 | Engines | `NarwhalEngineDown` | `page` | 30s | Engine {{ $labels.iid }} stopped responding to its scrape. |
-| Engines | `NarwhalHostDown` | `page` | 1m | The engine host of sidecar {{ $labels.instance }} stopped reporting. |
+| Engines | `NarwhalHostDown` | `page` | 1m | Engine host for sidecar {{ $labels.instance }} stopped reporting. |
 | Engines | `NarwhalEngineNodeNotReady` | `page` | 1m | Engine {{ $labels.iid }} is on Kubernetes node {{ $labels.node }}, which is not Ready. |
 | Engines | `NarwhalEngineEjected` | `page` | 1m | The breaker is keeping {{ $value }} engine(s) out of scheduling. |
-| Routers | `NarwhalRouterDown` | `page` | 2m | Router {{ $labels.instance }} stopped responding to its scrape, and no router is active. |
-| Routers | `NarwhalStandbyRouterDown` | `warn` | 2m | Standby router {{ $labels.instance }} stopped responding to its scrape while the primary serves. |
+| Routers | `NarwhalRouterDown` | `page` | 2m | Router {{ $labels.instance }} stopped responding to its scrape, and no primary router is active. |
+| Routers | `NarwhalStandbyRouterDown` | `warn` | 2m | Standby router {{ $labels.instance }} stopped responding to scrapes while the primary is serving. |
 | Routers | `NarwhalNoRouterReady` | `page` | 1m | No router of the fleet admits traffic. |
 | Routers | `NarwhalMultipleRoutersReady` | `page` | 30s | {{ $value }} routers admit traffic at once. |
 | Requests | `NarwhalErrorBurst` | `warn` | 5m | Requests failing at {{ $value \| printf "%.2f" }}/s over 5m. |
@@ -25,7 +25,7 @@ The monitoring stack and the Helm chart load the same rules. The table groups th
 | Requests | `NarwhalExpiredRising` | `warn` | 5m | Deadlines expired {{ $value \| humanizePercentage }} of offered requests over 5m. |
 | Requests | `NarwhalRetryDeniedRising` | `warn` | 5m | The retry quota denied retries for {{ $value \| humanizePercentage }} of offered requests over 5m. |
 | Requests | `NarwhalUnservedRising` | `warn` | 10m | Request placement exceeds the configured SLO. |
-| Pools | `NarwhalPoolStarved` | `warn` | 2m | The {{ $labels.role }} pool has no engine. |
+| Pools | `NarwhalPoolStarved` | `warn` | 2m | The {{ $labels.role }} pool is empty. |
 | Pools | `NarwhalPrefillBelowFloor` | `warn` | 1m | Live prefill capacity is below `min_prefill`. |
 | Pools | `NarwhalDecodeBelowFloor` | `warn` | 1m | Live decode capacity is below `min_decode`. |
 
@@ -49,7 +49,7 @@ up{job="engines"} == 0
 
 ## `NarwhalHostDown`
 
-The attestation sidecar does not respond to its scrape: the host, its engine or the sidecar is down. On SSH hosts, run `narwhal deploy run` after a reboot to restart the engine and its sidecar. On Kubernetes, read the log of the attestation container in the engine pod.
+The attestation sidecar is not responding to scrapes; the host, engine, or sidecar may be down. On SSH hosts, run `narwhal deploy run` after a reboot to restart the engine and sidecar. On Kubernetes, check the attestation container logs in the engine pod.
 
 ```promql
 up{job="sidecars"} == 0
@@ -57,7 +57,7 @@ up{job="sidecars"} == 0
 
 ## `NarwhalEngineNodeNotReady`
 
-The engine serves nothing until the node returns: Kubernetes makes no other pod for it while the node may still run it. The fleet's EngineNodesReady condition lists the engines left on Ready nodes.
+The engine cannot serve requests until the node recovers; Kubernetes will not schedule a replacement pod while the original pod may still be running. Check the fleet's EngineNodesReady condition to see which engines remain on Ready nodes.
 
 ```promql
 min by (fleet, iid, node) (narwhal_deployment_engine_node_ready{job="narwhal-router"} and on (fleet, instance) (timestamp(narwhal_deployment_engine_node_ready{job="narwhal-router"}) > time() - 30)) == 0
@@ -73,7 +73,7 @@ narwhal_ejected_instances > 0 and on (fleet, instance) ((narwhal_router_lease_ep
 
 ## `NarwhalRouterDown`
 
-No router controls the fleet. Check the router process, its metrics endpoint and the lease. For a router pair, read the standby's `/ready` reason to see why it did not take over.
+No primary router is active. Check the router process, its metrics endpoint, and the lease. For a router pair, check the standby's `/ready` reason to see why it did not take over.
 
 ```promql
 (up{job="narwhal-router"} == 0 and on (fleet, instance) (timestamp(up{job="narwhal-router"}) > time() - 30)) unless on (fleet) (timestamp(narwhal_router_role{job="narwhal-router",role="active"}) > time() - 30 and narwhal_router_role{job="narwhal-router",role="active"} == 1)
@@ -81,7 +81,7 @@ No router controls the fleet. Check the router process, its metrics endpoint and
 
 ## `NarwhalStandbyRouterDown`
 
-The primary serves, and the pair has no standby to take over. On SSH hosts, restart the stopped router with `--standby-of` set to the primary. On Kubernetes, the StatefulSet restarts the router pod, which rejoins as the standby. If the pod does not come back, read its log.
+The primary is serving, but no standby router is available to take over. On SSH hosts, restart the stopped router with `--standby-of` set to the primary. On Kubernetes, the StatefulSet restarts the router pod, which rejoins as standby. If the pod does not come back, check its logs.
 
 ```promql
 (up{job="narwhal-router"} == 0 and on (fleet, instance) (timestamp(up{job="narwhal-router"}) > time() - 30)) and on (fleet) (timestamp(narwhal_router_role{job="narwhal-router",role="active"}) > time() - 30 and narwhal_router_role{job="narwhal-router",role="active"} == 1)

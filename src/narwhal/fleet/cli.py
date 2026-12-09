@@ -31,8 +31,8 @@ TIMEOUT_SECONDS = 600.0
 DESCRIPTIONS = {
     "status": "Print the readiness of each router, the router that holds the lease, the "
     "membership and every engine that differs from the fleet file.",
-    "drain": "Take one engine out of placement with a drain request to the router that controls "
-    "the fleet. The router drains one engine at a time.",
+    "drain": "Take one engine out of placement by sending a drain request to the primary router. "
+    "The router drains one engine at a time.",
     "readmit": "Return each named engine that is drained or blocked to placement with one "
     "request per engine. The router readmits an engine when its readmission checks pass.",
     "reset": "Readmit each drained or blocked engine and join each engine that is in the fleet "
@@ -161,8 +161,8 @@ def add_commands(commands: Any) -> None:
             type=positive_seconds,
             metavar="SECONDS",
             help="seconds allowed for each router request"
-            + (", for the drain to finish with --wait" if name == "drain" else "")
-            + " and for the response of the fleet controller "
+            + (", for the drain to finish with --wait," if name == "drain" else "")
+            + " and for the fleet controller to respond "
             f"(default: {TIMEOUT_SECONDS:g})",
         )
 

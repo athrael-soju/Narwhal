@@ -12,7 +12,7 @@ For how a stage decides to run again, see [Deployment stages and reuse](../conce
 ## Prerequisites
 
 - A run directory from an earlier `narwhal deploy run`, as in [Deploying to SSH hosts](ssh.md), [Deploying to Kubernetes](kubernetes.md) or [Running a local fleet](local.md).
-- The fleet file of that run. Pass the same `--target`, `--fleet` and `--run` as the first run to every command on this page. The exception is [Reuse the profiles of an earlier run](#reuse-the-profiles-of-an-earlier-run), where you pass a new `--run`.
+- That run's fleet file. Pass the same `--target`, `--fleet`, and `--run` values from the first run to every command on this page, except in [Reuse the profiles of an earlier run](#reuse-the-profiles-of-an-earlier-run), where you pass a new `--run` directory.
 
 `--until` and `--reuse-from` apply on SSH hosts and with `--target kubernetes`. With `--target local`, `narwhal deploy` refuses both.
 
@@ -50,7 +50,7 @@ On SSH hosts, each stage runs, keeps its recorded result or reuses the evidence 
 | `the last run did not include this instance` | An engine, host, or network path was removed before the stage finished, then added back. |
 | `resumes interrupted attempt <n>` | An interrupt stopped the last attempt. |
 | `output <path> changed` | An evidence file of the stage changed after the stage finished. |
-| `output of <stage> changed` | An evidence file of an earlier stage changed after that stage finished. |
+| `output of <stage> changed` | An evidence file from an earlier stage changed after that stage finished. |
 | `the stage definition changed` | The definition of the stage differs from the recorded one. |
 | `<fact> changed` | An input, or a value that an earlier stage produced, differs from the recorded one. |
 | `<fact> is gone` | A process or object that the stage started has stopped or been removed. |
@@ -109,7 +109,7 @@ The `profile` and `calibrate` stages can copy their evidence from an earlier run
 
 ### Reuse on SSH hosts
 
-`--reuse-from` takes the run directory of the earlier run. It must be a different directory from `--run`, owned by the current user and closed to other users. If you omit it, `plan` and `run` look in the parent directory of `--run` for the newest earlier run on the same engine hosts.
+Pass the earlier run's directory to `--reuse-from`. That directory must differ from `--run`, belong to your user, and deny access to other users. If you omit `--reuse-from`, `plan` and `run` look in the parent directory of `--run` for the most recent run on the same engine hosts.
 
 Stop the earlier fleet first, since both runs use the same ports:
 
@@ -141,7 +141,7 @@ Run with the same options:
 narwhal deploy run --run .narwhal/runs/second --reuse-from .narwhal/runs/first-fleet
 ```
 
-`run` prints the same phrase for each stage after the run. Pass the new `--run` to every later command. `narwhal deploy status --run .narwhal/runs/second` shows the stage as `passed, reused from run <id>`.
+`run` prints the same phrase for each stage after the run. Pass the new `--run` directory to every later command. `narwhal deploy status --run .narwhal/runs/second` shows the stage as `passed, reused from run <id>`.
 
 ### Reuse on Kubernetes
 
@@ -153,7 +153,7 @@ Read the UIDs from the live fleet:
 kubectl get narwhalfleets fleet --namespace <namespace> -o jsonpath='{.status.previousRuns}'
 ```
 
-Each run directory on the workstation is tied to one NarwhalFleet. If that fleet was deleted, pass a new run directory with `--run` here and in every later command, replacing `<new-name>` with a new directory name. Replace `<uid>` with one of the listed UIDs, which `run` writes to `spec.reuseFrom`:
+Each run directory on the workstation is tied to one NarwhalFleet. If you deleted the previous fleet, pass a new directory name for `<new-name>` in `--run` here and in every later command. Replace `<uid>` with one of the listed UIDs; `narwhal deploy run` writes it to `spec.reuseFrom`:
 
 ```bash
 narwhal deploy run --target kubernetes --run .narwhal/runs/<new-name> --reuse-from <uid>

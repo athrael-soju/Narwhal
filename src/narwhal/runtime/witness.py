@@ -365,7 +365,8 @@ class Witness:
         )
         yield gauge(
             "narwhal_witness_hold_seconds",
-            "Seconds the witness still grants no lease after starting without its state",
+            "Seconds remaining during which the witness withholds leases after starting without "
+            "its state file",
             [({}, round(view["hold_s"], 3))],
         )
         yield counter(
@@ -541,7 +542,7 @@ def build_parser() -> argparse.ArgumentParser:
         type=float,
         default=DEFAULT_MAX_TTL_S,
         help="longest lease TTL in seconds that a router can request. A witness that starts "
-        "without its state file grants no lease for this many seconds (default: %(default)s)",
+        "without its state file withholds leases for this many seconds (default: %(default)s)",
     )
     parser.add_argument(
         "--log-level",

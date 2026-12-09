@@ -23,7 +23,7 @@ A fleet sets two things in the router fleet file: `engine.backend` sets the back
 | Live model dimensions | Reads the model dimensions through a checked plan. | No | No | No | Yes |
 | Model formats | Loads model files as well as model directories. | No | No | No | Yes |
 
-`cache-capture` and `transfer-measure` run only for a backend with that capability. `narwhal deploy` runs a backend without an engine launcher only in a local fleet that starts its engines directly. The Helm chart can also start such a backend through [`directEngines`](configuration/helm-values.md#direct-engines).
+`cache-capture` and `transfer-measure` run only for a backend with that capability. `narwhal deploy` runs a backend without an engine launcher only in a local fleet that starts its engines directly. On Kubernetes, you can also run such a backend with [`directEngines`](configuration/helm-values.md#direct-engines) in the Helm chart.
 
 ## Connectors
 
@@ -45,7 +45,7 @@ A sequential connector runs the decode leg after the prefill leg, and a concurre
 | `router` | Roles assigned by the router with no change on the engine. |
 | `engine` | Roles held by the engines, with the producer generations seen by each consumer. |
 
-With engine-held roles on idle engines only, the role controller changes an engine only when it serves no request.
+With engine-held roles on idle engines only, the role controller changes an engine's role only when it is not serving any requests.
 
 ## Request limits
 

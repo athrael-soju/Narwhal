@@ -53,7 +53,7 @@ def test_pool_starved(tmp_path, promtool, prefill, decode, starved):
         series("narwhal_pool_instances", prefill, role="prefill"),
         series("narwhal_pool_instances", decode, role="decode"),
     ]
-    text = annotations("NarwhalPoolStarved") | {"summary": "The prefill pool has no engine"}
+    text = annotations("NarwhalPoolStarved") | {"summary": "The prefill pool is empty"}
     labels = ROUTER | {"role": "prefill", "severity": "warn"}
     expected = [{"exp_labels": labels, "exp_annotations": text}] if starved else []
 

@@ -33,13 +33,13 @@ narwhal fleet status [-h] [--format {text,json}] [--target {ssh,kubernetes}] [--
 | Option | Type | Default | Description |
 | --- | --- | --- | --- |
 | `--namespace` | string | the namespace of the fleet file or of the run directory | Kubernetes namespace of the fleet. Applies with `--target kubernetes`. |
-| `--timeout` | float | 600 | Seconds allowed for each router request and for the response of the fleet controller. |
+| `--timeout` | float | 600 | Seconds allowed for each router request and for the fleet controller to respond. |
 
 With `--target ssh`, `status` needs `--fleet` or `--router`, `--run` needs `--fleet`, and `--namespace` is rejected. With `--target kubernetes`, `status` needs `--fleet`, `--namespace` or `--run`, `--router` is rejected, and `--namespace` must equal the `metadata.namespace` of `--fleet` when both are given. On SSH hosts, `status` compares the fleet with the fleet file only when a run directory is set. `--timeout` is positive.
 
 ## `narwhal fleet drain`
 
-Take one engine out of placement with a drain request to the router that controls the fleet.
+Take one engine out of placement by sending a drain request to the primary router.
 
 ```text
 narwhal fleet drain [-h] [--format {text,json}] [--target {ssh,kubernetes}] [--fleet FILE]
@@ -53,11 +53,11 @@ narwhal fleet drain [-h] [--format {text,json}] [--target {ssh,kubernetes}] [--f
 | `--namespace` | string | the namespace of the fleet file or of the run directory | Kubernetes namespace of the fleet. Applies with `--target kubernetes`. |
 | `--deadline` | float | 300 | Seconds that the router allows the engine to drain, at most 86400. |
 | `--wait` | flag | | Wait until the engine is drained or past its deadline. Applies on SSH hosts. |
-| `--timeout` | float | 600 | Seconds allowed for each router request, for the drain to finish with `--wait` and for the response of the fleet controller. |
+| `--timeout` | float | 600 | Seconds allowed for each router request, for the drain to finish with `--wait`, and for the fleet controller to respond. |
 
 The target rules of `status` apply. `--deadline` is positive and at most 86400. `--wait` is rejected with `--target kubernetes`. `--timeout` is positive.
 
-`drain` accepts one engine, because the router refuses a drain while another engine is out of `active`. It prints one line, as `drain <engine> at <router>: <outcome>`, with the reason of the router after an outcome other than `ok`. The line omits ` at <router>` after a failure before the router that controls the fleet was found.
+`drain` accepts one engine, because the router refuses a drain while another engine is out of `active`. It prints one line, as `drain <engine> at <router>: <outcome>`, with the router's reason after an outcome other than `ok`. `drain` omits ` at <router>` if it fails before finding the primary router.
 
 | Outcome | Exit status | Cause |
 | --- | --- | --- |
@@ -80,11 +80,11 @@ narwhal fleet readmit [-h] [--format {text,json}] [--target {ssh,kubernetes}] [-
 | --- | --- | --- | --- |
 | `ENGINE` | list of strings | | Engine ID. |
 | `--namespace` | string | the namespace of the fleet file or of the run directory | Kubernetes namespace of the fleet. Applies with `--target kubernetes`. |
-| `--timeout` | float | 600 | Seconds allowed for each router request and for the response of the fleet controller. |
+| `--timeout` | float | 600 | Seconds allowed for each router request and for the fleet controller to respond. |
 
 The target rules of `status` apply. `--timeout` is positive.
 
-`readmit` prints one line for each engine, as `readmit <engine> at <router>: <outcome>`. When a readmission check fails, the outcome is `refused` and the line lists the failed checks. After a request that the router does not accept, `readmit` sends no more and prints `not_sent` for each engine that remains. During a whole-wave restart, `readmit` sends the members of the wave in one request, and refuses without a request when the command does not list every member.
+`readmit` prints one line for each engine, as `readmit <engine> at <router>: <outcome>`. When a readmission check fails, the outcome is `refused` and the line lists the failed checks. If the router does not accept a request, `readmit` stops sending requests and prints `not_sent` for each remaining engine. During a whole-wave restart, `readmit` sends the wave members in one request, and refuses before sending a request if the command does not list every member.
 
 | Outcome | Exit status | Cause |
 | --- | --- | --- |
@@ -104,7 +104,7 @@ narwhal fleet reset [-h] [--format {text,json}] [--target {ssh,kubernetes}] [--f
 | Option | Type | Default | Description |
 | --- | --- | --- | --- |
 | `--namespace` | string | the namespace of the fleet file or of the run directory | Kubernetes namespace of the fleet. Applies with `--target kubernetes`. |
-| `--timeout` | float | 600 | Seconds allowed for each router request and for the response of the fleet controller. |
+| `--timeout` | float | 600 | Seconds allowed for each router request and for the fleet controller to respond. |
 
 The target rules of `status` apply. With `--target ssh`, `reset` needs a run directory, from `--run` or the default. `--timeout` is positive.
 

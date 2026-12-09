@@ -94,7 +94,7 @@ The command sets `NARWHAL_PROMETHEUS_URL`, `NARWHAL_GRAFANA_URL`, `NARWHAL_GRAFA
 
 For an SGLang engine, `narwhal deploy` also sets `NARWHAL_TRANSFER_MEASURE_TOOL` and `NARWHAL_TRANSFER_MEASURE_SHA256`, the path and SHA-256 of the transfer measurement tool. The `transfer-measure` stage checks the digest before it runs the tool, and the tool reads the engine API key from `NARWHAL_ENGINE_API_KEY`.
 
-`narwhal-engine prepare --backend kubernetes` also reads these variables. For the fleet fields behind the GPU resource, the remote direct memory access (RDMA) resource, the model volume, the API key Secret and the RuntimeClass, see [Kubernetes target](#kubernetes-target). The other variables have no fleet field.
+`narwhal-engine prepare --backend kubernetes` also reads these variables. For the fleet fields behind the GPU resource, the remote direct memory access (RDMA) resource, the model volume, the API key Secret, and the RuntimeClass, see [Kubernetes target](#kubernetes-target). The other variables do not have corresponding fleet fields.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |

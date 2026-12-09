@@ -134,21 +134,22 @@ COMPLETIONS = Page(
                     "below the smallest output limit of the backend.",
                     "Without `stream`, `audio` is absent, `modalities` is absent or "
                     '`["text"]`, and `tools` is an array of objects of type `function`.',
-                    "The body sets no field that the backend reserves.",
+                    "The body does not set any backend-reserved fields.",
                     "The backend supports the request. See "
                     "[Request limits](../backends.md#request-limits).",
                 )
             )
-            + "\n\nA body larger than `serving.max_request_bytes` gets HTTP 413. A `model` that "
-            "differs from the served model gets HTTP 404 with code `model_not_found`.",
+            + "\n\nThe router returns HTTP 413 if the body exceeds `serving.max_request_bytes`, "
+            "and HTTP 404 with code `model_not_found` if `model` differs from the served model.",
         ),
         (
             "Backend fields and output limits",
-            "The router sets the reserved fields in the requests that it sends to the engines, so "
-            "a body that sets one gets HTTP 400 with `<field> is reserved for Narwhal`. A dotted "
-            "name is a key of an object field. A body that sets a field of the third column gets "
-            "HTTP 400 on the chat route. The last column is the smallest output token limit that "
-            "the KV connector of the backend can serve.\n\n" + RESERVED_FIELDS,
+            "The router sets the reserved fields in requests sent to engines, so it returns "
+            "HTTP 400 with `<field> is reserved for Narwhal` if a request body sets one. A "
+            "dotted name is a key inside an object field. The router also returns HTTP 400 on "
+            "the chat route if a request sets a field from the third column. The last column "
+            "shows the smallest output token limit that the backend's KV connector can serve.\n\n"
+            + RESERVED_FIELDS,
         ),
         (
             "Responses",
@@ -168,15 +169,16 @@ COMPLETIONS = Page(
         ),
         (
             "Errors",
-            'Error responses use the body `{"error": {"message": ..., "type": ...}}`. Some '
-            "responses add these fields:\n\n"
-            "- `param`: The field that failed a body check, or null when the body as a whole is "
-            "invalid. Absent when `n` or `best_of` is above 1 or the output limit is too small.\n"
-            "- `code`: `model_not_found` when `model` is another model. In 502, 503 and 504 "
-            "responses, `code` repeats the error type, except that `request_expired` and "
-            "`queue_expired` responses omit it. In a response with `param`, `code` is null.\n"
-            "- `reason`: Why the router is not ready. Absent when the router accepted the request "
-            "and then found no engine to place it on.\n\n"
+            'Error responses use the body `{"error": {"message": ..., "type": ...}}`. Depending '
+            "on the failure, the router also includes these fields:\n\n"
+            "- `param`: The field that failed validation, or `null` when the body as a whole is "
+            "invalid. Omitted when `n` or `best_of` is above 1 or the output limit is too small.\n"
+            "- `code`: `model_not_found` when `model` does not match the served model. For HTTP "
+            "502, 503, and 504 responses, the router repeats the error type in `code`, except "
+            "for `request_expired` and `queue_expired`, which omit `code`. When `param` is "
+            "present, `code` is `null`.\n"
+            "- `reason`: Why the router is not ready. Omitted when the router accepted the "
+            "request but could not find an eligible engine to run it on.\n\n"
             "When an engine rejects an invalid request, `message` includes up to 500 characters "
             "of the engine error, with engine addresses replaced by `<engine>`.\n\n"
             "The `Retry-After` header specifies how many seconds to wait before retrying. For "
@@ -321,10 +323,9 @@ INSPECTION = Page(
             "Returns HTTP 200 while the router accepts traffic, and HTTP 503 with `Retry-After: "
             "1` otherwise. The HAProxy configuration that Narwhal deploys does not use the HTTP "
             "status. It reads the body and keeps a router in rotation while `controls_fleet` is "
-            "`true` and `reason` is not `engine identity validation pending`. A router that "
-            "controls the fleet therefore stays in rotation when `/ready` returns HTTP 503 for "
-            "another reason, such as `no available engines`, and returns HTTP 503 to completion "
-            "requests itself.",
+            "`true` and `reason` is not `engine identity validation pending`. The primary router "
+            "therefore stays in rotation when `/ready` returns HTTP 503 for another reason, such "
+            "as `no available engines`, and returns HTTP 503 to completion requests itself.",
             table(
                 ("Field", "Type", "Description"),
                 (
@@ -717,8 +718,8 @@ SIDECAR = Page(
             "its own clock. The sidecar accepts a request whose epoch is at least the fence, and "
             "persists a higher epoch to the file before it responds. A request with a lower "
             'epoch returns HTTP 409 with `{"detail": "<message>", "code": "stale_lease_epoch", '
-            '"epoch": <fence>}`. When the sidecar has a fence, every response of the two routes '
-            "carries it in the `X-Narwhal-Lease-Fence` header.",
+            '"epoch": <fence>}`. When a fence is set, the sidecar includes the '
+            "`X-Narwhal-Lease-Fence` header in every response from both routes.",
         ),
     ),
     routes=(
@@ -819,7 +820,7 @@ SIDECAR = Page(
                 ("The changes were read", "200"),
                 ("The sidecar runs without `--kv-events`", "404"),
                 (
-                    "The sidecar has dropped the changes after `after`, `after` is above the "
+                    "The sidecar already dropped events since `after`, `after` is above the "
                     "latest sequence number, or the cache state is unknown: read `/v1/residency` "
                     "again",
                     "410",
@@ -886,8 +887,8 @@ SIDECAR = Page(
                 STATUS,
                 ("The engine returned its metrics", "200"),
                 (
-                    "The engine is unreachable or returned another status, or the backend needs "
-                    "the key and the engine process changed or cannot be read",
+                    "The engine is unreachable or returned a non-200 status; or the backend "
+                    "requires an API key and the engine process changed or cannot be inspected",
                     "503",
                 ),
             ),

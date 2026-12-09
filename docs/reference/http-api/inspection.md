@@ -39,7 +39,7 @@ Router state and engine counts.
 
 ## `GET /ready`
 
-Returns HTTP 200 while the router accepts traffic, and HTTP 503 with `Retry-After: 1` otherwise. The HAProxy configuration that Narwhal deploys does not use the HTTP status. It reads the body and keeps a router in rotation while `controls_fleet` is `true` and `reason` is not `engine identity validation pending`. A router that controls the fleet therefore stays in rotation when `/ready` returns HTTP 503 for another reason, such as `no available engines`, and returns HTTP 503 to completion requests itself.
+Returns HTTP 200 while the router accepts traffic, and HTTP 503 with `Retry-After: 1` otherwise. The HAProxy configuration that Narwhal deploys does not use the HTTP status. It reads the body and keeps a router in rotation while `controls_fleet` is `true` and `reason` is not `engine identity validation pending`. The primary router therefore stays in rotation when `/ready` returns HTTP 503 for another reason, such as `no available engines`, and returns HTTP 503 to completion requests itself.
 
 | Field | Type | Description |
 | --- | --- | --- |

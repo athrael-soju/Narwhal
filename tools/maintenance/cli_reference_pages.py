@@ -458,20 +458,19 @@ PAGES: tuple[Page, ...] = (
                     "positive.\n\n"
                     "`drain` accepts one engine, because the router refuses a drain while "
                     "another engine is out of `active`. It prints one line, as "
-                    "`drain <engine> at <router>: <outcome>`, with the reason of the router "
-                    "after an outcome other than `ok`. The line omits ` at <router>` after a "
-                    "failure before the router that controls the fleet was found.\n\n"
-                    + DRAIN_OUTCOMES,
+                    "`drain <engine> at <router>: <outcome>`, with the router's reason "
+                    "after an outcome other than `ok`. `drain` omits ` at <router>` if it "
+                    "fails before finding the primary router.\n\n" + DRAIN_OUTCOMES,
                 ),
                 (
                     "readmit",
                     "The target rules of `status` apply. `--timeout` is positive.\n\n`readmit` "
                     "prints one line for each engine, as `readmit <engine> at <router>: "
                     "<outcome>`. When a readmission check fails, the outcome is `refused` and "
-                    "the line lists the failed checks. After a request that the router does not "
-                    "accept, `readmit` sends no more and prints `not_sent` for each engine that "
-                    "remains. During a whole-wave restart, `readmit` sends the members of the "
-                    "wave in one request, and refuses without a request when the command does "
+                    "the line lists the failed checks. If the router does not accept a request, "
+                    "`readmit` stops sending requests and prints `not_sent` for each remaining "
+                    "engine. During a whole-wave restart, `readmit` sends the wave members "
+                    "in one request, and refuses before sending a request if the command does "
                     "not list every member.\n\n" + READMIT_OUTCOMES,
                 ),
                 (
@@ -720,7 +719,8 @@ PAGES: tuple[Page, ...] = (
                         "Set `--router-url` to an `http://` or `https://` URL, and `--pairs-with` "
                         "to an engine ID from the fleet file.",
                         "Don't combine `--evidence-out` with `--ring`, `--no-kv`, or "
-                        "`--verify-evidence`. It requires `engine_contract` in the fleet file.",
+                        "`--verify-evidence`. Set `engine_contract` in the fleet file when "
+                        "using `--evidence-out`.",
                         "Don't combine `--verify-evidence` with `--metrics-url`.",
                         "Choose output paths for `--calibration-out` and `--evidence-out` that "
                         "don't already exist.",
@@ -898,8 +898,8 @@ PAGES: tuple[Page, ...] = (
                     "`--engine-container`, `--engine-pid` or `--engine-pod-container` "
                     "identifies the engine process. A backend whose engine does not report its "
                     "process start requires one of them.",
-                    "`--kv-events` with `--model` turns on the residency routes, and `--hca` "
-                    "turns on the counter route of the host channel adapter (HCA).",
+                    "Pass `--kv-events` with `--model` to enable the residency routes, and pass "
+                    "`--hca` to enable the host channel adapter (HCA) counter route.",
                 ),
                 "For the routes and their responses, see "
                 "[Attestation sidecar routes](../http-api/sidecar.md). To start a sidecar by "

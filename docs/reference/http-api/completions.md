@@ -33,14 +33,14 @@ The router checks these rules before it places a request, and returns HTTP 400 w
 - `n` and `best_of` are at most 1: the prefill leg runs with `max_tokens=1`, and the two legs would sample differently.
 - The output limit, `max_completion_tokens` or else `max_tokens`, is not below the smallest output limit of the backend.
 - Without `stream`, `audio` is absent, `modalities` is absent or `["text"]`, and `tools` is an array of objects of type `function`.
-- The body sets no field that the backend reserves.
+- The body does not set any backend-reserved fields.
 - The backend supports the request. See [Request limits](../backends.md#request-limits).
 
-A body larger than `serving.max_request_bytes` gets HTTP 413. A `model` that differs from the served model gets HTTP 404 with code `model_not_found`.
+The router returns HTTP 413 if the body exceeds `serving.max_request_bytes`, and HTTP 404 with code `model_not_found` if `model` differs from the served model.
 
 ## Backend fields and output limits
 
-The router sets the reserved fields in the requests that it sends to the engines, so a body that sets one gets HTTP 400 with `<field> is reserved for Narwhal`. A dotted name is a key of an object field. A body that sets a field of the third column gets HTTP 400 on the chat route. The last column is the smallest output token limit that the KV connector of the backend can serve.
+The router sets the reserved fields in requests sent to engines, so it returns HTTP 400 with `<field> is reserved for Narwhal` if a request body sets one. A dotted name is a key inside an object field. The router also returns HTTP 400 on the chat route if a request sets a field from the third column. The last column shows the smallest output token limit that the backend's KV connector can serve.
 
 | Backend | Reserved fields | Refused on `/v1/chat/completions` | Smallest output limit |
 | --- | --- | --- | :---: |
@@ -62,11 +62,11 @@ Every response carries `x-request-id`, the request ID the router assigns, except
 
 ## Errors
 
-Error responses use the body `{"error": {"message": ..., "type": ...}}`. Some responses add these fields:
+Error responses use the body `{"error": {"message": ..., "type": ...}}`. Depending on the failure, the router also includes these fields:
 
-- `param`: The field that failed a body check, or null when the body as a whole is invalid. Absent when `n` or `best_of` is above 1 or the output limit is too small.
-- `code`: `model_not_found` when `model` is another model. In 502, 503 and 504 responses, `code` repeats the error type, except that `request_expired` and `queue_expired` responses omit it. In a response with `param`, `code` is null.
-- `reason`: Why the router is not ready. Absent when the router accepted the request and then found no engine to place it on.
+- `param`: The field that failed validation, or `null` when the body as a whole is invalid. Omitted when `n` or `best_of` is above 1 or the output limit is too small.
+- `code`: `model_not_found` when `model` does not match the served model. For HTTP 502, 503, and 504 responses, the router repeats the error type in `code`, except for `request_expired` and `queue_expired`, which omit `code`. When `param` is present, `code` is `null`.
+- `reason`: Why the router is not ready. Omitted when the router accepted the request but could not find an eligible engine to run it on.
 
 When an engine rejects an invalid request, `message` includes up to 500 characters of the engine error, with engine addresses replaced by `<engine>`.
 

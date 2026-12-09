@@ -122,8 +122,8 @@ _MODEL_VOLUME = object_field(
 
 _LAUNCH = array_field(
     "More launch inputs of the engine backend, as the variables discovery reads, such as "
-    "NARWHAL_ENGINE_BACKEND or NARWHAL_TRANSFER_NET_DEVICES. A name that another field of the "
-    "fleet sets, or that looks like a credential, is refused.",
+    "NARWHAL_ENGINE_BACKEND or NARWHAL_TRANSFER_NET_DEVICES. Names managed by another fleet "
+    "field or resembling credentials are rejected.",
     object_field(
         "One launch input",
         {
@@ -134,9 +134,8 @@ _LAUNCH = array_field(
                 rules=[
                     cel_rule(
                         "!" + cel_match(LAUNCH_REFUSED),
-                        "must not name a variable that another fleet field sets, or look like a "
-                        "credential: put credentials in engines.apiKeySecret or "
-                        "controlTokenSecret",
+                        "must not use a variable managed by another fleet field or a credential "
+                        "name; store credentials in engines.apiKeySecret or controlTokenSecret",
                     )
                 ],
             ),
@@ -269,7 +268,7 @@ _FETCH = object_field(
     rules=[
         cel_rule(
             "self.source.startsWith('hf://') == has(self.revision)",
-            "set revision only when source starts with `hf://`",
+            "set revision when, and only when, source starts with `hf://`",
         ),
         cel_rule(
             "!has(self.region) || self.source.startsWith('s3://')",
@@ -526,8 +525,8 @@ ENGINES = object_field(
         "apiKeySecret": object_field(
             "The Secret with the engines' API key. The key check refuses a key under 32 "
             "random bytes before any engine starts. Name a new Secret to rotate the key. "
-            f"Without it, the controller generates the Secret `{ENGINE_KEY_SECRET['name']}`, "
-            f"which the fleet owns, and stores the key under `{ENGINE_KEY_SECRET['key']}`",
+            f"If omitted, the controller creates the Secret `{ENGINE_KEY_SECRET['name']}` "
+            f"(owned by the NarwhalFleet) and stores the key under `{ENGINE_KEY_SECRET['key']}`",
             {
                 "name": string_field("The Secret's name", 253, pattern=DNS_SUBDOMAIN),
                 "key": string_field("The key in the Secret", 253, pattern=r"^[-._A-Za-z0-9]+$"),

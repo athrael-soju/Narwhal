@@ -97,9 +97,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     ap.add_argument(
         "--router-url",
-        help="URL of the router that controls the fleet. The calibration fails unless the router "
-        "reports every measured engine as drained or outside the fleet. --check-output sends its "
-        "prompts to this router. The requests send the control token in NARWHAL_ROUTER_TOKEN",
+        help="URL of the primary router. Calibration fails unless the router reports every "
+        "measured engine as drained or outside the fleet. With --check-output, narwhal-check "
+        "sends prompts to this router using the control token in NARWHAL_ROUTER_TOKEN",
     )
     ap.add_argument(
         "--check-output",
@@ -111,8 +111,8 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument(
         "--journal",
         type=Path,
-        help="request journal of the router at --router-url. --check-output uses it to find "
-        "the engines that served each request",
+        help="request journal from the router at --router-url. With --check-output, narwhal-check "
+        "reads it to identify which engines served each request",
     )
     ap.add_argument(
         "--repeats",
@@ -208,7 +208,9 @@ def _main(argv: list[str]) -> int:
         or args.no_kv
         or args.repeats != 1
     ):
-        ap.error("--check-output accepts only --fleet, --router-url, --journal and --format")
+        ap.error(
+            "--check-output can only be used with --fleet, --router-url, --journal, and --format"
+        )
     if args.evidence_out is not None and (args.ring or args.no_kv):
         ap.error("--evidence-out requires the full KV mesh")
     if args.evidence_out is not None and args.verify_evidence is not None:

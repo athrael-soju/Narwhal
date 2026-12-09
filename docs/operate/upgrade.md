@@ -5,7 +5,7 @@ type: guide
 
 # Upgrading a fleet
 
-On SSH hosts, pin the new release in the fleet file and run the deployment again. On Kubernetes, apply the custom resource definition (CRD) of the new release, then upgrade the chart, then update the fleet.
+On SSH hosts, pin the new release in the fleet file and run the deployment again. On Kubernetes, apply the new release's custom resource definition (CRD), upgrade the chart, and then update the fleet.
 
 For how to verify a release and read its manifest digest, see [Verifying a release](../deploy/release.md). For the chart values, see [Helm chart installation](../deploy/helm-chart.md).
 
@@ -122,7 +122,7 @@ narwhal deploy status --target kubernetes
 
 ## Upgrade across the control token on read routes
 
-A router of this release requires the control token for `GET /narwhal/targets`, and HAProxy of this release checks a router through `/ready`, which reports `controls_fleet`. HAProxy of the previous release checks `/narwhal/targets` without a token, and a router of the previous release reports no `controls_fleet`. While HAProxy and the router that controls the fleet run different releases, HAProxy takes that router out of rotation and requests wait. `narwhal deploy` upgrades both in one run; expect requests to wait until the run has replaced both.
+A router of this release requires the control token for `GET /narwhal/targets`, and HAProxy of this release checks routers through `/ready`, which reports `controls_fleet`. HAProxy from the previous release checks `/narwhal/targets` without a token, and a router from the previous release does not report `controls_fleet`. While HAProxy and the primary router run different releases, HAProxy takes the primary router out of rotation and requests wait. `narwhal deploy` upgrades both in one run; expect requests to wait until the run replaces both.
 
 ## Give an SSH fleet its own attestation key
 

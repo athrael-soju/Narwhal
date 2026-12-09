@@ -44,7 +44,7 @@ OUTPUT = f"{FLEET} --check-output --router-url http://r --journal j.jsonl"
         ),
         pytest.param(f"{FLEET} --check-output", "--journal", id="output-inputs"),
         pytest.param(f"{FLEET} --journal j.jsonl", "--check-output", id="journal-alone"),
-        pytest.param(f"{OUTPUT} --ring", "--check-output accepts only", id="output-ring"),
+        pytest.param(f"{OUTPUT} --ring", "--check-output can only be used with", id="output-ring"),
     ],
 )
 def test_conflicting_or_incomplete_options_exit_2_with_a_usage_error(capsys, argv, identifier):

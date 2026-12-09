@@ -21,9 +21,9 @@ The command creates the `--out` directory with mode `0700`. The directory must n
 
 `<nnnn>` is the four-digit index of the source in `sources` of the manifest. Files come first, in selection order, then the five router responses.
 
-Every saved file is redacted, and so are the `source`, `error` and `content_type` fields of the manifest. Redaction removes credentials always, and request and response content unless `policy.include_request_content` of the manifest is `true`. Credential files are never copied. Before you share a bundle, check that policy field, and read the saved files against the rules in [Redaction](#redaction): the rules match known secrets and credential patterns, and a secret in neither form stays in the file. `collect` does not redact host names, addresses or commands, so check for them too.
+`collect` redacts every saved file and the manifest's `source`, `error`, and `content_type` fields. It always removes credentials, and it removes request and response content unless `policy.include_request_content` in the manifest is `true`. Credential files are never copied. Before you share a bundle, check that policy field and review the saved files against [Redaction](#redaction): the rules match known secrets and credential patterns, so a secret in another form stays in the file. `collect` does not redact hostnames, addresses, or commands, so check for them too.
 
-The command sends each router request with the header `x-narwhal-diagnostic: true`, so a router that does not control the fleet still returns its own documents. It follows no redirect and reads no proxy settings from the environment.
+The command sends each router request with the header `x-narwhal-diagnostic: true`, so a standby router still returns its own documents. It does not follow redirects or read proxy settings from the environment.
 
 ## Manifest
 

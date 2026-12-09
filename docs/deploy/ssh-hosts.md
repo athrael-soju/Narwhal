@@ -67,7 +67,7 @@ The deployment inspects each engine host from a container that Docker starts wit
 
 On a host with ROCm GPUs, the container receives `/dev/kfd` and `/dev/dri`. The engine image must give its user the group of those devices, `render` or `video`, with the group ID of the host, unless the devices grant access to every user.
 
-GPU device nodes must grant the engine user access through their owner, group or other mode bits. In a fleet that uses remote direct memory access (RDMA), the transfer devices must too. The `engine-inspect` stage refuses a device that carries a POSIX access control list.
+GPU device nodes must grant the engine user access through standard owner, group, or other permission bits. In a fleet that uses remote direct memory access (RDMA), the RDMA transfer devices must grant access the same way. During the `engine-inspect` stage, `narwhal deploy` rejects any device that uses a POSIX access control list.
 
 ## Provide the images
 
@@ -113,7 +113,7 @@ To move a port, see [Engines and model](../reference/configuration/engines.md) a
 
 ### Keep the UCX ports out of the ephemeral range
 
-`plan` refuses a UCX TCP port range that shares ports with `net.ipv4.ip_local_port_range` of its host. Outgoing connections take their source ports from that range and keep them in TIME-WAIT for about one minute after an engine stops. If the UCX ports fall inside that range on an engine host, reserve them there as root. The command replaces the whole list, so include any ports already shown by `sysctl net.ipv4.ip_local_reserved_ports`:
+`plan` rejects a UCX TCP port range that overlaps the host's `net.ipv4.ip_local_port_range`. Outgoing connections take their source ports from that range and keep them in TIME-WAIT for about one minute after an engine stops. If the UCX ports fall inside that range on an engine host, reserve them there as root. This command replaces the entire reserved-ports list, so include any ports already shown by `sysctl net.ipv4.ip_local_reserved_ports`:
 
 ```bash
 sudo sysctl -w net.ipv4.ip_local_reserved_ports=20000-20199

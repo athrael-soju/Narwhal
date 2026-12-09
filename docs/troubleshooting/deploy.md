@@ -47,7 +47,7 @@ The exit status shows the kind of failure:
 
 | Exit status | Meaning |
 | :---: | --- |
-| 1 | A check of the stage failed, a command of the stage exited with status 1, or the measured bandwidth of a fabric edge was below its budget. |
+| 1 | A stage check failed, a command in the stage exited with status 1, or a fabric edge's measured bandwidth was below budget. |
 | 4 | The stage stopped for another reason: a command could not run or exited with a status other than 1, or the stage exceeded its time limit. |
 | 130 | The run was interrupted. |
 

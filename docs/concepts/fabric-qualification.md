@@ -65,7 +65,7 @@ The budget applies to one directed host edge and covers every tensor-parallel ra
 
 An edge is an ordered pair of engine hosts. The two directions of a link are separate edges, because each direction is measured and qualified on its own. A fleet whose engines all run on one host has no edge, and `fabric-edge` measures nothing. Preflight checks the transfers between engines of one host. See [Running preflight and calibration](../measure/preflight.md).
 
-Each edge has one sample for every pair of a source endpoint and a destination endpoint. An endpoint is the fabric address, the interface and the transport of an engine. For `ucx_rdma`, which uses remote direct memory access (RDMA), an endpoint also has the RDMA device, port, global identifier (GID) index and RDMA over Converged Ethernet (RoCE) mode. Engines of one host that share an endpoint share its samples. Both endpoints of a sample must use the same transport, and the TCP engines behind one endpoint must have one tensor-parallel size.
+Each edge has one sample for every pair of a source endpoint and a destination endpoint. An endpoint consists of an engine's fabric address, interface, and transport. For `ucx_rdma`, which uses remote direct memory access (RDMA), an endpoint also includes the RDMA device, port, global identifier (GID) index, and RDMA over Converged Ethernet (RoCE) mode. Engines on the same host that share an endpoint share its samples. Both endpoints of a sample must use the same transport, and TCP engines sharing an endpoint must use the same tensor-parallel size.
 
 The sample tool depends on the transport:
 
@@ -76,7 +76,7 @@ The sample tool depends on the transport:
 
 The destination listens on `spec.fabric.testPort`.
 
-Before it samples, `fabric-edge` probes both hosts and writes a link record: the two hosts, their addresses, interfaces and routes, the transport, the tool version and the test parameters. The probe fails the stage when the route to the peer leaves through another interface than the fabric interface or uses another source address, or when the fabric address is not on that interface. For `ucx_rdma`, it also fails the stage when the port is not active, when the link layer or the GID type does not match the RoCE mode, or when the GID is unset. In RoCE modes `v1` and `v2`, the GID must also belong to the fabric interface and address.
+Before sampling, `fabric-edge` probes both hosts and writes a link record with the two hosts, their addresses, interfaces, and routes, the transport, the tool version, and the test parameters. `fabric-edge` fails the stage if the route to the peer leaves through an interface other than the fabric interface, uses a different source address, or does not have the fabric address assigned to that interface. For `ucx_rdma`, it also fails the stage if the port is inactive, the link layer or GID type doesn't match the RoCE mode, or the GID is unset. In RoCE modes `v1` and `v2`, the GID must also belong to the fabric interface and address.
 
 After the sample, the stage checks that the tool ran what the link record states. For `ucx_tcp`, the streams must run from the source address to the destination address and port with the expected stream count. For `ucx_rdma`, the report must name the configured device, the link type of the RoCE mode and the connection type `RC`. It must name the configured GID index on an Ethernet link, and on any link where it reports one. A sample that fails this check fails the stage, whatever rate it measured.
 

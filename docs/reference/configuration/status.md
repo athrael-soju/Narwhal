@@ -103,11 +103,11 @@ State the controller observed. Per-instance detail stays in the run record.
 | `Reconciling` | `Stalled` | The fleet waits for an edit. |
 | `Reconciling` | `Stopped` | The fleet is stopped. |
 | `Stalled` | `NameRefused` | The fleet is not named `fleet`. |
-| `Stalled` | `SchemaStale` | The installed custom resource definition (CRD) does not have the controller's schema. Apply the CRD of the release's chart with `kubectl apply --server-side`. |
-| `Stalled` | `AdmissionPolicyMissing` | An admission policy of the chart, or its binding that denies, is missing. |
+| `Stalled` | `SchemaStale` | The installed custom resource definition (CRD) does not match the controller's schema. Apply the CRD from the release chart with `kubectl apply --server-side`. |
+| `Stalled` | `AdmissionPolicyMissing` | An admission policy from the chart, or its denying binding, is missing. |
 | `Stalled` | `InputRefused` | An input of the fleet is refused. The message lists each. |
 | `Stalled` | `RouterStorageImmutable` | The edit changes `spec.routers` storage that the router StatefulSet cannot change. |
-| `Stalled` | `SecretNotOwned` | A Secret the controller generates exists and the fleet does not own it, or it has no usable key. |
+| `Stalled` | `SecretNotOwned` | A Secret the controller generates already exists without fleet ownership, or does not contain a usable key. |
 | `Stalled` | `StageFailed` | A stage failed. The message describes the failure. |
 | `Stalled` | `Reconciling` | No stall: a pass runs. |
 | `Stalled` | `Ready` | No stall: every stage passed. |

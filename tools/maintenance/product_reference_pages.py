@@ -53,16 +53,16 @@ SSH_TARGET = (
 )
 
 SSH_LIMITS = (
-    "The default limit applies to each command a stage runs, on a host or on the workstation. A "
-    "stage with no default limit runs no command under one. `spec.timeouts.stages.<stage>` sets "
-    "the limit of one stage, and `spec.timeouts.defaultSeconds` the limit of every stage without "
-    "its own."
+    "The default limit applies to each command a stage runs on a host or on the workstation. "
+    "Stages without a default limit run commands without a timeout. "
+    "`spec.timeouts.stages.<stage>` overrides the limit for one stage, and "
+    "`spec.timeouts.defaultSeconds` sets the limit for every stage without its own."
 )
 
 KUBERNETES_TARGET = (
-    "The fleet controller runs these stages for each NarwhalFleet. A stage has no time limit "
-    "unless `spec.timeouts.stages.<stage>` or `spec.timeouts.defaultSeconds` sets one. The limit "
-    "covers a whole stage attempt, with its Jobs and waits."
+    "The fleet controller runs these stages for each NarwhalFleet. Stages run without a time "
+    "limit unless `spec.timeouts.stages.<stage>` or `spec.timeouts.defaultSeconds` sets one. "
+    "The limit covers a whole stage attempt, including its Jobs and waits."
 )
 
 LOCAL_TARGET = (
@@ -121,8 +121,8 @@ CAPABILITIES = {
 BACKEND_CAPABILITIES = (
     "`cache-capture` and `transfer-measure` run only for a backend with that capability. "
     "`narwhal deploy` runs a backend without an engine launcher only in a local fleet that starts "
-    "its engines directly. The Helm chart can also start such a backend through "
-    "[`directEngines`](configuration/helm-values.md#direct-engines)."
+    "its engines directly. On Kubernetes, you can also run such a backend with "
+    "[`directEngines`](configuration/helm-values.md#direct-engines) in the Helm chart."
 )
 
 CONNECTORS = (
@@ -131,8 +131,8 @@ CONNECTORS = (
 )
 
 ROLE_MODELS = (
-    "With engine-held roles on idle engines only, the role controller changes an engine only "
-    "when it serves no request."
+    "With engine-held roles on idle engines only, the role controller changes an engine's role "
+    "only when it is not serving any requests."
 )
 
 BACKEND_RELEASE = (
@@ -243,18 +243,18 @@ A command records its own error codes. An exception that ends a command records 
 
 ACTION_LOG = (
     "Each `narwhal fleet` action other than `status` and `watch` appends one line to "
-    "`fleet/actions.jsonl` of the run directory. Without `--run`, it uses the default run "
-    "directory if that exists. The line is the document "
-    "that the command reports in `data`: the action document of the router or the fleet "
-    "controller, with `target`, `run`, `at` and `finished_at` added, and `nonce` and `namespace` "
-    "on Kubernetes. The file has mode 0600 in a directory that the user owns. For the action "
+    "`fleet/actions.jsonl` in the run directory. Without `--run`, the command uses the default "
+    "run directory if it exists. Each line is the document "
+    "the command reports in `data`: the action document from the router or fleet "
+    "controller, with `target`, `run`, `at`, and `finished_at` added, plus `nonce` and `namespace` "
+    "on Kubernetes. The file has mode 0600 in a directory owned by the user. For the action "
     "fields, see [Control routes](../http-api/control.md)."
 )
 
 CONTRACT_RULES = (
     "Each document carries `schema` and `schema_version`. A reader rejects a document whose "
-    "`schema` differs, that has no `schema_version`, or whose version is not in the Reads column. "
-    "A JSONL file carries them in each row or in the row's `meta` object. `narwhal-check "
+    "`schema` differs, that is missing `schema_version`, or whose version is not in the Reads "
+    "column. A JSONL file carries them in each row or in the row's `meta` object. `narwhal-check "
     "--print-contract-versions` prints this table as a `narwhal.contract-manifest` document."
 )
 

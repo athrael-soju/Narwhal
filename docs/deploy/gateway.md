@@ -153,7 +153,7 @@ Read the address of the Gateway's Service:
 kubectl get service --namespace gateway
 ```
 
-From a host that can reach that address, check through the Gateway that the fleet is ready:
+From a host that can reach that address, check that the fleet is ready through the Gateway:
 
 ```bash
 curl -fsS http://<gateway address>/ready

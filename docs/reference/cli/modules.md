@@ -99,7 +99,7 @@ python -m narwhal.observability.stack.start.cli [-h] [--ready-timeout READY_TIME
 | --- | --- | --- | --- |
 | `--ready-timeout` | float | `60.0` | Seconds to wait for the services to become ready, and then for Prometheus to scrape the targets. |
 | `--router-url` | string, repeatable | `NARWHAL_ROUTER_URL`, with commas between the origins of a pair | Router HTTP origin that Prometheus scrapes. Repeat the option for each router of a pair. |
-| `--targets-url` | string | `NARWHAL_TARGETS_URL`, else the router | Origin that Prometheus reads the engine targets from. A router pair requires the origin of the load balancer that reaches the primary. |
+| `--targets-url` | string | `NARWHAL_TARGETS_URL`, or the router | Origin where Prometheus reads engine targets. For a router pair, pass the load balancer origin that routes to the primary. |
 | `--sidecar-url` | string, repeatable | `NARWHAL_SIDECAR_URLS`, with commas between the origins | Attestation sidecar origin that Prometheus scrapes. Repeat the option for each engine. |
 | `--witness-url` | string | `NARWHAL_WITNESS_URL` | narwhal-witness origin that Prometheus scrapes for the lease of a router pair. |
 | `--fleet-name` | string | `default` | Value of the fleet label on every scraped series. |
@@ -405,7 +405,7 @@ python -m narwhal.deployment.host_http readmit [-h] base seconds [IID[=START] ..
 
 | Option | Type | Default | Description |
 | --- | --- | --- | --- |
-| `base` | string | | Base URL of the router that controls the fleet. |
+| `base` | string | | Base URL of the primary router. |
 | `seconds` | float | | Seconds to wait. |
 | `IID[=START]` | list of strings | | ID of a restarted engine, with the process start that the engine had before its restart when one is known. |
 

@@ -231,7 +231,7 @@ Forward a workstation port to HAProxy in one terminal:
 kubectl port-forward --address 127.0.0.1 --namespace narwhal svc/haproxy 18000:8000
 ```
 
-In a second terminal, check through HAProxy that the fleet is ready:
+In a second terminal, check that the fleet is ready through HAProxy:
 
 ```bash
 curl -fsS http://127.0.0.1:18000/ready
@@ -259,4 +259,4 @@ narwhal deploy down --target kubernetes --fleet narwhal-fleet.yaml
 narwhal deploy down --target kubernetes --fleet narwhal-fleet.yaml --delete
 ```
 
-The state claim and the model volume stay. The run directory on the workstation stays tied to the deleted fleet. When you deploy another fleet, pass a new directory with `--run`, and use it in every later command. To remove the controller as well, see [Uninstall the chart](helm-chart.md#uninstall-the-chart).
+The state claim and the model volume remain, and the workstation's run directory stays tied to the deleted fleet. When you deploy another fleet, pass a new directory with `--run` and use that directory in every later command. To remove the controller as well, see [Uninstall the chart](helm-chart.md#uninstall-the-chart).

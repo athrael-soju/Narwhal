@@ -55,7 +55,7 @@ A process that takes over an engine's port after the engine stops would receive 
 The fleet's `engine_contract` decides how the router trusts an engine:
 
 - **With `engine_contract`**: The router trusts an engine once the engine passes attestation, and records the process start time from that attestation. See [Engine attestation](attestation.md).
-- **Without `engine_contract`**: The router trusts every configured engine and runs no process check.
+- **Without `engine_contract`**: The router trusts every configured engine and does not check engine processes.
 
 In an attested fleet, the router checks each new TCP connection that carries the key. It reads the engine's process start time, from the engine or from its attestation sidecar, and compares it with the trusted value. When the value differs or cannot be read, the router closes the connection before any request leaves, withdraws its trust in the engine and excludes the engine from placement. A failed connection to an engine has the same effect. The engine receives the key again after it passes attestation. To an engine that it does not trust, the router sends requests without the key.
 

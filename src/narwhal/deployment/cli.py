@@ -54,9 +54,9 @@ RUN_STAGES = DEPLOY_GRAPH.order()[: DEPLOY_GRAPH.order().index(TRIAL_STAGE) + 1]
 )
 
 ROUTER_PAIR_HELP = (
-    "add a standby router, HAProxy and the lease witness. HAProxy and the witness run on the first "
-    "host in --hosts without GPUs, or on the third host in --hosts when every host has GPUs. The "
-    "standby router runs on another host. Needs three or more hosts"
+    "add a standby router, HAProxy, and the lease witness. HAProxy and the witness run on the "
+    "first host in --hosts without GPUs, or on the third host in --hosts when every host has "
+    "GPUs. The standby router runs on another host. Requires three or more hosts"
 )
 
 DESCRIPTIONS = {

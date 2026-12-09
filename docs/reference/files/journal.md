@@ -110,7 +110,7 @@ A request row also has these fields when they apply:
 | `cancelled` | `true` | `terminal` is `cancelled`. |
 | `cancelled_phase` | string | `terminal` is `cancelled`. Phase of the request when the client left. |
 | `refused_cause` | string | An admission check refused the request: `prompt`, `queue`, `aggregate_unpriced` or `decode`. |
-| `readiness_reason` | string | The router was not ready. The value is the `reason` of the HTTP 503 response, which can differ from the `/ready` reason. For example, where `/ready` reports `shadowing`, the value is `standby: the primary router is serving` or `engine identity validation pending`. |
+| `readiness_reason` | string | The router was not ready. The value is the `reason` field from the HTTP 503 response, which can differ from the `/ready` reason. For example, when `/ready` reports `shadowing`, the value is `standby: the primary router is serving` or `engine identity validation pending`. |
 | `standby_refusal` | `true` | A router that retries refusals on its peer rejected the request before counting it as offered. |
 
 ### Terminal outcomes
@@ -120,7 +120,7 @@ A request row also has these fields when they apply:
 | `completed` | The request produced its output. |
 | `failed` | The request failed after the router accepted it. |
 | `refused` | An admission check refused the request with HTTP 429 or 400. |
-| `rejected` | The router rejected the request because its in-flight limit was full, it was saturated, or it was not ready. |
+| `rejected` | The router rejected the request because it reached its in-flight limit, was saturated, or was not ready. |
 | `expired` | The request passed its deadline. A cancellation at or after the deadline is recorded as `expired`. |
 | `cancelled` | The client disconnected. |
 | `invalid` | The request body was invalid or too large, or `model` was not the served model. |

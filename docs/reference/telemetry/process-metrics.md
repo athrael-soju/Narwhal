@@ -54,7 +54,7 @@ The router and the attestation sidecar report `narwhal_supervisor_restarts` at `
 | `narwhal_witness_lease_held` | gauge | | 1 while a router's lease is unexpired. |
 | `narwhal_witness_lease_remaining_seconds` | gauge | | Seconds until the lease expires. |
 | `narwhal_witness_lease_holder` | gauge | `router` | 1 for the router whose lease is unexpired. |
-| `narwhal_witness_hold_seconds` | gauge | | Seconds the witness still grants no lease after starting without its state. |
+| `narwhal_witness_hold_seconds` | gauge | | Seconds remaining during which the witness withholds leases after starting without its state file. |
 | `narwhal_witness_requests_total` | counter | `operation`, `outcome` | Lease requests by operation and outcome. |
 | `narwhal_witness_start_time_seconds` | gauge | | When the witness started, as Unix time. |
 

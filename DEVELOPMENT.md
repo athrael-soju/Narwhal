@@ -22,11 +22,11 @@ To trigger CI manually on another branch, run:
 gh workflow run ci.yml --ref <branch>
 ```
 
-To check a pull request description before CI does, sign in to the GitHub CLI and run `python3 tools/maintenance/check_pull_request.py <number>`. The script reads the pull request from GitHub, and skips one that a bot opened or that has the `guide-exempt` label.
+To check a pull request description before CI does, sign in to the GitHub CLI and run `python3 tools/maintenance/check_pull_request.py <number>`. The script fetches the pull request from GitHub and skips pull requests opened by bots or labeled `guide-exempt`.
 
 ## Updating dependencies
 
-To change a development dependency, edit its `name==version` pin in `constraints-dev.txt`, and its pin in `pyproject.toml` if it has one. To add one, add it to the `dev` or `docs` extra in `pyproject.toml`, and add a `name==version` line without hashes to `constraints-dev.txt` for it and for each new package it needs. Then run:
+To change a development dependency, update its `name==version` pin in `constraints-dev.txt`, and in `pyproject.toml` if it is pinned there. To add a dependency, list it under the `dev` or `docs` extra in `pyproject.toml` and add a `name==version` line without hashes to `constraints-dev.txt` for that package and each new transitive dependency it pulls in. Then run:
 
 ```bash
 .venv/bin/python tools/maintenance/hash_constraints.py
@@ -212,7 +212,7 @@ Compare router performance against `main` on an idle machine:
   --cpus <list> --rates <rates> --min-ratio <threshold> --out runs/router-benchmark/<name>
 ```
 
-Replace `<main>` with the path to a local checkout of `main`. To choose `<threshold>`, compare one commit with itself five times on the same host, with `--base-src src --branch-src src`, the same other options, a new `--out` for each run and no `--min-ratio`. Then set the threshold to `lowest - (highest - lowest)` of the five ratios. The command exits with status 3 when the ratio is below the threshold or missing, or when a run has failed requests, ejects an engine or fails to drain. For the other options, run `.venv/bin/python -m tools.measurement.router_benchmark.cli compare --help`.
+Replace `<main>` with the path to a local checkout of `main`. To choose `<threshold>`, compare a commit against itself five times on the same host using `--base-src src --branch-src src`, the same benchmark flags, a separate `--out` directory for each run, and without `--min-ratio`. Set `<threshold>` to `lowest - (highest - lowest)` across the five reported ratios. `compare` exits with status 3 if the ratio is missing or below `<threshold>`, or if a benchmark run records failed requests, an engine ejection, or a failed drain. For the other options, run `.venv/bin/python -m tools.measurement.router_benchmark.cli compare --help`.
 
 Run fleet qualification tests for each engine backend:
 

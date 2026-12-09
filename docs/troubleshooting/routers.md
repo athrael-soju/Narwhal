@@ -197,7 +197,7 @@ no router stands by to take over: <url> is <reason>
 
 `<reason>` is `no answer` for a router that did not respond, and the router's `/ready` reason otherwise. Every reason other than `shadowing` counts as no standby.
 
-1. For `no answer`, start the stopped router with `--standby-of` set to the primary.
+1. For `no answer`, start the stopped router with `--standby-of` set to the primary's URL.
 2. For another reason, find it in [`/ready` returns HTTP 503](#ready-returns-http-503).
 
 ## Two routers are ready

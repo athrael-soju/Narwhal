@@ -55,11 +55,11 @@ Add any of these options to change the fleet:
 | `hf://<owner>/<name>` | A Hugging Face Hub model repository. `init` records the commit at the head of `main` as `spec.engines.model.fetch.revision`. |
 | `s3://<bucket>/<prefix>` | Every object under the prefix of an S3-compatible bucket. |
 
-`init` downloads an `hf://` or `s3://` source once to `runs/models` on the workstation and calculates its digest. During `run`, the `model` stage reads that copy and stages it on each engine host below the home directory of the SSH user, in `narwhal/models/<name>`. The stage skips hosts where the required checkpoint is already present.
+`init` downloads an `hf://` or `s3://` source once to `runs/models` on the workstation and calculates its digest. During `run`, the `model` stage copies it to each engine host under `~/narwhal/models/<name>`, skipping hosts that already have the required checkpoint.
 
 For a private source, export the access token as an environment variable on the workstation and specify its name using `--model-token-env`. A Hugging Face token is the token itself. An S3 token is `<access key ID>:<secret access key>`, with `:<session token>` after them for temporary credentials. `init` writes the token to the secrets file as `modelToken`.
 
-With either kind of source, `init` writes the digest of the checkpoint as `spec.engines.model.treeSha256`, and the engines refuse a checkpoint with another digest. For the endpoint, region and cache fields of a source, see [Engines and model](../reference/configuration/engines.md).
+With either kind of source, `init` writes the digest of the checkpoint as `spec.engines.model.treeSha256`, and the engines refuse a checkpoint with another digest. For the endpoint, region, and cache fields of a source, see [Engines and model](../reference/configuration/engines.md).
 
 ### Run init
 
@@ -72,33 +72,33 @@ narwhal deploy init \
   --model /srv/models/served-model
 ```
 
-The fleet file has one router, on the host of the first engine. For a standby router, use the command in [Add a router pair](#add-a-router-pair) instead.
+By default, the router runs on the first engine host. For a standby router, use the command in [Add a router pair](#add-a-router-pair) instead.
 
-`init` prints the hosts with their GPUs, the engine layout and transport, the model and its context length, the engine image, the router URL, the release and the secrets it wrote. Its last lines show the `narwhal deploy plan` command to run next.
+`init` prints the hosts with their GPUs, engine layout and transport, model and context length, engine image, router URL, release, and written secrets, ending with the `narwhal deploy plan` command to run next.
 
-Each field of the fleet file has a comment above it with the source of its value. `init` leaves `slo.ttftS` and `slo.tpotS` unset, and the `fleet-limits` stage derives both from the measured fleet. Edit the file to change a value, and see [NarwhalFleet](../reference/configuration/narwhalfleet.md) for the fields.
+Each field in the fleet file has a comment above it showing the source of its value. `init` leaves `slo.ttftS` and `slo.tpotS` unset, and the `fleet-limits` stage derives both from the measured fleet. Edit the file to change a value, and see [NarwhalFleet](../reference/configuration/narwhalfleet.md) for the fields.
 
 !!! warning
 
-    When the router URL is a public address, `init` prints a warning: the router, the engines and the sidecars listen on that interface. Close the ports with a firewall, or remove both files and run `init` again with `--interface`.
+    When the router URL is a public address, `init` prints a warning: the router, engines, and sidecars listen on that interface. Close the ports with a firewall, or remove both files and run `init` again with `--interface`.
 
 ### Keep the secrets file private
 
-The secrets file contains `routerToken` for router control and `attestationKey` for attestation. It also contains `engineKey` if you select SGLang or pass `--engine-key`, and `modelToken` if you pass `--model-token-env`. `init` writes it at mode `0600`. Every later command refuses a secrets file that belongs to another user or whose mode grants its group or other users any access. On the hosts, the containers receive the control token and the engine key as read-only files, so `docker inspect` shows neither. See [Credentials in containers](../concepts/security.md#credentials-in-containers).
+The secrets file contains `routerToken` for router control and `attestationKey` for attestation. It also contains `engineKey` if you select SGLang or pass `--engine-key`, and `modelToken` if you pass `--model-token-env`. `init` writes it at mode `0600`. Later commands reject a secrets file owned by another user or accessible to group or other users. On the hosts, containers mount the control token and engine key as read-only files, so `docker inspect` shows neither. See [Credentials in containers](../concepts/security.md#credentials-in-containers).
 
-`init` and the first `run --hosts` need a key or an SSH agent. For password-only hosts, see [SSH host preparation](ssh-hosts.md#record-the-host-keys). For the secrets file fields, see [SSH target](../reference/configuration/ssh.md#secrets-file).
+`init` and the first `run --hosts` require SSH key authentication (with your key loaded in the SSH agent if it has a passphrase). For password-only hosts, see [SSH host preparation](ssh-hosts.md#record-the-host-keys). For the secrets file fields, see [SSH target](../reference/configuration/ssh.md#secrets-file).
 
 ## Add a router pair
 
 Skip to [Deploy the fleet](#deploy-the-fleet) to serve through one router.
 
-For a standby router, run `init` with `--router-pair` in place of the command in [Run init](#run-init). `init` then writes three more sections to the fleet file. The option needs three hosts or more.
+For a standby router, run `init` with `--router-pair` instead of the command in [Run init](#run-init). `init` adds three sections to the fleet file. This option requires three or more hosts.
 
 | Section | Process | Host that `init` chooses |
 | --- | --- | --- |
-| `spec.ssh.standby` | The standby router | A host other than the host of the primary router |
-| `spec.ssh.loadBalancer` | HAProxy, which clients send requests to | A host without a GPU when the fleet has one, and otherwise a host that runs neither router |
-| `spec.ssh.lease.witnessHost` | `narwhal-witness`, which grants the lease of the pair | The load balancer host |
+| `spec.ssh.standby` | The standby router | A host other than the primary router host |
+| `spec.ssh.loadBalancer` | HAProxy, which clients send requests to | A host without GPUs if available, otherwise a host not running a router |
+| `spec.ssh.lease.witnessHost` | `narwhal-witness`, which grants the pair's lease | The load balancer host |
 
 This command uses a third host for HAProxy and the witness:
 
@@ -110,7 +110,7 @@ narwhal deploy init \
   --router-pair
 ```
 
-`init` assigns the routers port 8000 and HAProxy port 8080, and the witness listens on port 8470. HAProxy forwards the completion routes, `/v1/models`, `/health`, `/ready` and `/narwhal/targets` to a router that passes its health checks, and returns HTTP 404 for every other request. `/narwhal/targets` needs the control token, which the monitoring stack's Prometheus sends.
+`init` assigns the routers port 8000, HAProxy port 8080, and the witness port 8470. HAProxy forwards completion routes, `/v1/models`, `/health`, `/ready`, and `/narwhal/targets` to a healthy router, returning HTTP 404 for other paths. `/narwhal/targets` requires the control token, which the monitoring stack's Prometheus sends.
 
 Both SSH HAProxy listeners accept HTTP/1.0 and HTTP/1.1. A client that opens with the HTTP/2 preface receives `HTTP/1.1 405 Method Not Allowed`.
 

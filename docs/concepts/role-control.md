@@ -177,7 +177,7 @@ With engine-held roles, the engine must be idle. When no engine of the source ro
 
 `controller.min_prefill` and `controller.min_decode` set the minimum number of engines in each role. Idle engines switching into a role count toward that minimum, though an ejection can still drop a role below its floor.
 
-- When the available decode engines fall below `min_decode`, the monitoring pass moves one prefill engine to decode and runs no evaluation in that pass. This move skips the cooldown and never takes prefill below `min_prefill`.
+- When the available decode engines fall below `min_decode`, the monitoring pass moves one prefill engine to decode and skips evaluation in that pass. This move skips the cooldown and never takes prefill below `min_prefill`.
 - When the available prefill engines fall below `min_prefill`, the controller moves the unpinned decode engine with the fewest requests to prefill at the start of its next call, and ends that call. This move skips the cooldown and the dwell time and never takes decode below `min_decode`.
 
 The `below_floor` and `decode_floor` state objects report each floor. The journal receives a `below_floor` event when the prefill pool falls below its minimum and a `below_floor_recovered` event with the duration when it returns.

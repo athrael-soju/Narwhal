@@ -113,10 +113,10 @@ _SPEC = object_field(
         "routers": ROUTERS,
         "controlTokenSecret": object_field(
             "The Secret with the routers' control token, which the routes that change "
-            "membership, trust or lifecycle require: at least 32 random bytes, as 64 hex digits "
-            "or 43 base64url characters. Name a new Secret to rotate the token. Without it, "
-            f"the controller generates the Secret `{ROUTER_TOKEN_SECRET['name']}`, which the "
-            f"fleet owns, and stores the token under `{ROUTER_TOKEN_SECRET['key']}`",
+            "membership, trust, or lifecycle require: at least 32 random bytes, as 64 hex digits "
+            "or 43 base64url characters. Name a new Secret to rotate the token. If omitted, "
+            f"the controller creates the Secret `{ROUTER_TOKEN_SECRET['name']}` (owned by the "
+            f"NarwhalFleet) and stores the token under `{ROUTER_TOKEN_SECRET['key']}`",
             {
                 "name": string_field("The Secret's name", 253, pattern=DNS_SUBDOMAIN),
                 "key": string_field("The key in the Secret", 253, pattern=r"^[-._A-Za-z0-9]+$"),

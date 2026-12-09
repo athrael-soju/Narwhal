@@ -31,7 +31,7 @@ OPEN_READS = {
     "`narwhal deploy` and the local fleet read it without a credential. It returns the router's "
     "status and engine counts.",
     "/ready": "HAProxy's health checks and external load balancers read it without a credential "
-    "to find the router that controls the fleet. It returns the router's readiness, the lease "
+    "to find the primary router. It returns the router's readiness, the lease "
     "epoch and holder, and the reason the router is not accepting traffic.",
     "/v1/models": "OpenAI API clients call it alongside the completion routes, without the "
     "control token. It returns only the served model.",

@@ -57,7 +57,7 @@ A local fleet file accepts these sections besides `spec.local`. `narwhal deploy`
 
 | Section | Page | Meaning |
 | --- | --- | --- |
-| `slo` | [SLO and role control](role-control.md) | The fleet's service-level objective, in seconds. Without `ttftS` and `tpotS`, the router uses the SLO targets of the template. |
+| `slo` | [SLO and role control](role-control.md) | The fleet's service-level objective, in seconds. If you omit `ttftS` and `tpotS`, the router uses the template's SLO targets. |
 | `controller` | [SLO and role control](role-control.md) | The router's role controller. |
 | `serving` | [Serving](serving.md) | The router's admission and queue. |
 | `recovery` | [Engine recovery](recovery.md) | How the router ejects and readmits. |

@@ -53,7 +53,7 @@ The sidecar serves the index on two routes:
 
 ## Cache views of the router
 
-The router that controls the fleet keeps a view of each engine's index. Every `controller.monitor_interval_s`, it asks each sidecar for the changes after the sequence number of its view. It reads the full snapshot instead when it has no view, when the `epoch` changed, when the changes do not follow its sequence number, or when the sidecar returns HTTP 410.
+The primary router keeps a view of each engine's index. Every `controller.monitor_interval_s`, it asks each sidecar for changes since its view's sequence number. It reads a full snapshot instead if it doesn't have a view yet, if the `epoch` changed, if the returned changes don't follow its sequence number, or if the sidecar returns HTTP 410.
 
 When a refresh fails, the router marks the view of that engine as unknown until a later refresh succeeds.
 

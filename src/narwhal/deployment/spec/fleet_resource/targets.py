@@ -237,10 +237,10 @@ SSH = object_field(
                     pattern=PRINTABLE,
                 ),
                 "targetsUrl": string_field(
-                    "The NARWHAL_TARGETS_URL value in the router role files, for a monitoring "
-                    "stack that you start by hand. The monitoring stage ignores it: its Prometheus "
-                    "reads the engine targets from the load balancer of a router pair, or from "
-                    "the only router",
+                    "The NARWHAL_TARGETS_URL value in the router role files, for a manually "
+                    "started monitoring stack. The monitoring stage ignores it: its Prometheus "
+                    "reads engine targets from the load balancer for a router pair, or directly "
+                    "from the single router",
                     256,
                     pattern=PRINTABLE,
                 ),
@@ -337,8 +337,8 @@ LOCAL_SPEC = object_field(
         "local": LOCAL,
         "slo": {
             **SLO,
-            "description": "The fleet's service-level objective, in seconds. Without ttftS and "
-            "tpotS, the router uses the SLO targets of the template",
+            "description": "The fleet's service-level objective, in seconds. If you omit ttftS "
+            "and tpotS, the router uses the template's SLO targets",
         },
         "controller": router_settings.schema("controller", "The router's role controller"),
         "serving": router_settings.schema("serving", "The router's admission and queue"),

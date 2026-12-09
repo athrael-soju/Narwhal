@@ -18,7 +18,7 @@ TTFT is the time to first token of a request and TPOT its time per output token.
 | `slo.routerOverheadS` | `slo.router_overhead_s` | `"0.05"`; `0.0` in the fleet file | 0 or greater | The router's own share of each request, which router-start measures. |
 | | `slo.origin` | `"configured"` | `configured` or `derived` | Where the targets come from: the operator, or `fleet-limits`, which derives them from the profiles and calibration. |
 
-Set `spec.slo.ttftS` and `spec.slo.tpotS` together or not at all. Without them, on SSH hosts and Kubernetes, `fleet-limits` derives both from the profiles and calibration. A local fleet uses the targets of its template. The fleet file requires `slo.ttft_s` and `slo.tpot_s`.
+Set `spec.slo.ttftS` and `spec.slo.tpotS` together or omit both. If you omit them on SSH hosts or Kubernetes, `fleet-limits` derives both from the profiles and calibration. On a local deployment, the router uses the template's SLO targets. The fleet file requires `slo.ttft_s` and `slo.tpot_s`.
 
 ## Controller
 

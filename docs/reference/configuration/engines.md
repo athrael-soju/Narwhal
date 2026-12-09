@@ -47,7 +47,7 @@ What the engines run and serve, and on Kubernetes the volume with the checkpoint
 
 - `engines.model`: set `file` and `fileSha256` together.
 - `engines.model`: set `treeSha256` with `fetch`: the model stage checks the fetched tree against it.
-- `engines.model.fetch`: set `revision` only when `source` starts with `hf://`.
+- `engines.model.fetch`: set `revision` when, and only when, `source` starts with `hf://`.
 - `engines.model.fetch`: set `region` only when `source` starts with `s3://`.
 - `engines.modelVolume`: set exactly one of `persistentVolumeClaim`, `hostPath`, `nfs` or `csi`.
 - `engines.modelVolume.persistentVolumeClaim.readOnly`: the model volume is mounted read-only.
@@ -94,7 +94,7 @@ What discover reads to place the engines on nodes and GPUs, and the interface, p
 | `engines.tolerations[].value` | | Label value | The taint value `Equal` matches. |
 | `engines.tolerations[].effect` | | `NoSchedule`, `PreferNoSchedule` or `NoExecute` | The taint effect it matches. Without it, every effect. |
 | `engines.tolerations[].tolerationSeconds` | | 0 to 604800 | With effect `NoExecute`, how long a pod stays on its node once the taint appears. Without it, the pod stays. |
-| `engines.apiKeySecret` | | Object | The Secret with the engines' API key. The key check refuses a key under 32 random bytes before any engine starts. Name a new Secret to rotate the key. Without it, the controller generates the Secret `narwhal-engine-key`, which the fleet owns, and stores the key under `key`. Kubernetes only. |
+| `engines.apiKeySecret` | | Object | The Secret with the engines' API key. The key check refuses a key under 32 random bytes before any engine starts. Name a new Secret to rotate the key. If omitted, the controller creates the Secret `narwhal-engine-key` (owned by the NarwhalFleet) and stores the key under `key`. Kubernetes only. |
 | `engines.apiKeySecret.name` | | DNS subdomain name, at most 253 characters | The Secret's name. Required. |
 | `engines.apiKeySecret.key` | | Secret key name, at most 253 characters | The key in the Secret. Required. |
 
@@ -117,6 +117,6 @@ For the inputs that an entry may name and the launch document that discover writ
 
 | Field | Default | Values | Meaning |
 | --- | --- | --- | --- |
-| `engines.launch` | | List of up to 64, unique by `name` | More launch inputs of the engine backend, as the variables discovery reads, such as `NARWHAL_ENGINE_BACKEND` or `NARWHAL_TRANSFER_NET_DEVICES`. A name that another field of the fleet sets, or that looks like a credential, is refused. |
-| `engines.launch[].name` | | `NARWHAL_` and upper-case letters, digits and underscores, at most 128 characters | The variable's name. Must not name a variable that another fleet field sets, or look like a credential: put credentials in `engines.apiKeySecret` or `controlTokenSecret`. Required. |
+| `engines.launch` | | List of up to 64, unique by `name` | More launch inputs of the engine backend, as the variables discovery reads, such as `NARWHAL_ENGINE_BACKEND` or `NARWHAL_TRANSFER_NET_DEVICES`. Names managed by another fleet field or resembling credentials are rejected. |
+| `engines.launch[].name` | | `NARWHAL_` and upper-case letters, digits and underscores, at most 128 characters | The variable's name. Must not use a variable managed by another fleet field or a credential name; store credentials in `engines.apiKeySecret` or `controlTokenSecret`. Required. |
 | `engines.launch[].value` | | Printable text, at most 4096 characters | The variable's value. Required. |

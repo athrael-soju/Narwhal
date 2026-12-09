@@ -93,10 +93,10 @@ The stage writes these files to its attempt directory in the [run directory](run
 | `workload.log` | Log of `load_trial prepare`. |
 | `rate-<rate>/` | Output of `load_trial run` at one rate, with the three reconciliation files. `<rate>` is the rate in `%g` form. |
 | `rate-<rate>.log` | Log of `load_trial run` at that rate. |
-| `rate-<rate>-samples-before.json` | Router samples, written only for a router pair when no single router controlled the fleet before the rate. |
+| `rate-<rate>-samples-before.json` | Router samples, written only for a router pair when no single primary router was active before the rate. |
 | `series.json` | Prometheus query, samples and verdict of each required series. |
 | `host/ring.json` | Result of `narwhal-check --ring --format json` on the primary router host after the load. |
-| `host/output.json` | Result of `narwhal-check --check-output --format json` on the host of the router that controls the fleet. |
+| `host/output.json` | Result of `narwhal-check --check-output --format json` on the primary router host. |
 
 ### `trial-result.json`
 
@@ -140,8 +140,8 @@ Each entry has `series`, `meaning`, the PromQL `query`, the returned `samples`, 
 | `engine` | Every engine's scrape target was up at every scrape. |
 | `request` | The routers served requests. |
 | `token` | The routers observed decode tokens, and the engines computed prompt tokens and generated output tokens. |
-| `role` | The router that controls the fleet reported every engine in a pool at every scrape. |
-| `pool-load` | The router that controls the fleet reported the prefill and decode pool loads at every scrape. |
+| `role` | The primary router reported every engine in a pool at every scrape. |
+| `pool-load` | The primary router reported the prefill and decode pool loads at every scrape. |
 
 ## Files of `load_trial`
 

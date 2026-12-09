@@ -9,7 +9,7 @@ For each stage, `narwhal deploy run` records the values the stage depended on an
 
 ## One stage and its facts
 
-A fact is a named value whose change reruns stages. The `profile` stage of an SSH fleet shows how a fact ties a stage to its inputs. The stage runs once per run, after `finalize-fleet`. Eight facts rerun it, all listed in [Deployment stages](../reference/stages.md). Three of them show the pattern:
+A fact is a named value; when it changes, `narwhal deploy run` reruns any stages that depend on it. The `profile` stage of an SSH fleet shows how this works. It runs once per deployment, after `finalize-fleet`, and depends on eight facts (all listed in [Deployment stages](../reference/stages.md)). Three of them show the pattern:
 
 | Fact | Kind | Value |
 | --- | --- | --- |
@@ -17,7 +17,7 @@ A fact is a named value whose change reruns stages. The `profile` stage of an SS
 | `binding` | Product | The attested binding digest of each engine, which an earlier stage returns. |
 | `engine_contract` | Product | The contract fields of each engine's attestation. |
 
-When `profile` passes, its entry in `run.json` has one digest for each fact, or one for each engine when the fact belongs to an engine. This excerpt shows the three facts for a fleet with the engines `n1` and `n2`, with the digests truncated:
+When `profile` passes, its entry in `run.json` stores one digest per fleet-wide fact and one digest per engine for per-engine facts. This excerpt shows the three facts for a fleet with engines `n1` and `n2`, with the digests truncated:
 
 ```json
 "profile": {

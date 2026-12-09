@@ -191,11 +191,10 @@ def build_parser() -> argparse.ArgumentParser:
     router = ap.add_mutually_exclusive_group()
     router.add_argument(
         "--router-url",
-        help="URL of the router that controls the fleet. The sweep fails unless "
-        "/narwhal/engines and /narwhal/lifecycle of the router show every engine that the "
-        "sweep uses as drained or outside the fleet. The reads send the control token in "
-        "NARWHAL_ROUTER_TOKEN. A sweep "
-        "with --only that switches engine roles requires this option or --no-router",
+        help="URL of the primary router. The sweep fails unless /narwhal/engines and "
+        "/narwhal/lifecycle on the router show every profiled engine as drained or outside the "
+        "fleet. Requests authenticate with NARWHAL_ROUTER_TOKEN. Required with --only when "
+        "switching engine roles, unless you pass --no-router",
     )
     router.add_argument(
         "--no-router",

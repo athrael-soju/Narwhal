@@ -92,7 +92,7 @@ A command records its own error codes. An exception that ends a command records 
 
 ## Fleet action log
 
-Each `narwhal fleet` action other than `status` and `watch` appends one line to `fleet/actions.jsonl` of the run directory. Without `--run`, it uses the default run directory if that exists. The line is the document that the command reports in `data`: the action document of the router or the fleet controller, with `target`, `run`, `at` and `finished_at` added, and `nonce` and `namespace` on Kubernetes. The file has mode 0600 in a directory that the user owns. For the action fields, see [Control routes](../http-api/control.md).
+Each `narwhal fleet` action other than `status` and `watch` appends one line to `fleet/actions.jsonl` in the run directory. Without `--run`, the command uses the default run directory if it exists. Each line is the document the command reports in `data`: the action document from the router or fleet controller, with `target`, `run`, `at`, and `finished_at` added, plus `nonce` and `namespace` on Kubernetes. The file has mode 0600 in a directory owned by the user. For the action fields, see [Control routes](../http-api/control.md).
 
 ## Contract versions
 
@@ -119,4 +119,4 @@ Each `narwhal fleet` action other than `status` and `watch` appends one line to 
 | `trial` | `narwhal.capacity-trial` | 1 | 1 | [Capacity trial files](capacity-trial.md) |
 | `witness` | `narwhal.witness-lease` | 1 | 1 | [Router state files](router-state.md) |
 
-Each document carries `schema` and `schema_version`. A reader rejects a document whose `schema` differs, that has no `schema_version`, or whose version is not in the Reads column. A JSONL file carries them in each row or in the row's `meta` object. `narwhal-check --print-contract-versions` prints this table as a `narwhal.contract-manifest` document.
+Each document carries `schema` and `schema_version`. A reader rejects a document whose `schema` differs, that is missing `schema_version`, or whose version is not in the Reads column. A JSONL file carries them in each row or in the row's `meta` object. `narwhal-check --print-contract-versions` prints this table as a `narwhal.contract-manifest` document.

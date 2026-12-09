@@ -84,9 +84,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--targets-url",
         default=os.environ.get(TARGETS_URL_ENV),
-        help="origin that Prometheus reads the engine targets from. A router pair requires the "
-        "origin of the load balancer that reaches the primary (default: "
-        f"{TARGETS_URL_ENV}, else the router)",
+        help="origin where Prometheus reads engine targets. For a router pair, pass the load "
+        f"balancer origin that routes to the primary (default: {TARGETS_URL_ENV}, or the router)",
     )
     parser.add_argument(
         "--sidecar-url",

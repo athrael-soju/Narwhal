@@ -5,7 +5,7 @@ type: reference
 
 # Router state files
 
-The files on this page serve two purposes. The state handoff persists router state for recovery and failover: the membership, roles, ejections, lifecycle state and counters that a restarted or standby router restores. The lease identifies the router of a pair that controls the fleet. The lease is in a lease file on shared storage, in the state file of the lease witness or in a Kubernetes Lease object, and it contains no router state.
+The files on this page serve two purposes. The state handoff persists router state for recovery and failover: the membership, roles, ejections, lifecycle state, and counters that a restarted or standby router restores. The lease identifies which router in a pair is primary. It is stored in a lease file on shared storage, in the lease witness state file, or in a Kubernetes Lease object, and does not contain router state.
 
 | File | Contents | Written by | Read by |
 | --- | --- | --- | --- |
@@ -77,7 +77,7 @@ The router writes the handoff at the end of every monitoring pass, after a role 
 
 ### Signature
 
-The standby reads the handoff from `GET /narwhal/handoff` of the primary. With each request it sends a new random nonce of 16 bytes in the header `X-Narwhal-Handoff-Nonce`, as 32 lowercase hexadecimal digits. The primary responds with a version 3 handoff whose `nonce` is that value, and with the header `X-Narwhal-Handoff-Signature: sha256=<hex>`. `<hex>` is the HMAC-SHA256, under the control token, of the JSON list `["handoff", <epoch>, <holder>, <at>, <nonce>]`, a newline and the response body. The list is serialized as Python's `json.dumps` writes it, with a comma and a space between items.
+The standby fetches the handoff from `GET /narwhal/handoff` on the primary. With each request, it sends a fresh 16-byte random nonce in the `X-Narwhal-Handoff-Nonce` header as 32 lowercase hexadecimal digits. The primary responds with a version 3 handoff containing that `nonce` and an `X-Narwhal-Handoff-Signature: sha256=<hex>` header. `<hex>` is the HMAC-SHA256, keyed with the control token, over the JSON list `["handoff", <epoch>, <holder>, <at>, <nonce>]`, a newline, and the response body. The list is serialized using Python's `json.dumps` default formatting (a comma and a space between items).
 
 To a request without a nonce, which a standby of an earlier release sends, the primary responds with version 2. Its `nonce` is null, and the signed list omits `nonce`.
 
@@ -89,7 +89,7 @@ The standby refuses a handoff in these cases:
 
 The standby accepts a version 2 handoff without a `nonce` field, which a primary of an earlier release serves, and logs a warning that identifies the primary. It checks such a handoff only by its age, its order and the lease record, as in [Standby](../../concepts/router-failover.md#standby). The next major release drops version 2.
 
-The file on disk carries no signature.
+The file on disk is not signed.
 
 ## Lease file
 
@@ -120,7 +120,7 @@ The lease directory can also contain `.<name>.<pid>.<hex>.tmp` and `.<name>.<pid
 | Path | `narwhal-witness --state`. On SSH hosts, `~/Narwhal-deploy/<run_id>/witness/lease.json` on the witness host. See [Run directory](run-directory.md). |
 | Written by | The lease witness |
 
-The witness writes and syncs the file before it responds to each grant of a new epoch, each grant with a changed time to live (TTL) and each release. A renewal does not write it.
+The witness writes and syncs the file before responding to a grant for a new epoch, a grant with a changed time to live (TTL), or a release. It does not rewrite the file on renewal.
 
 | Field | Type | Meaning |
 | --- | --- | --- |
@@ -129,7 +129,7 @@ The witness writes and syncs the file before it responds to each grant of a new 
 | `ttl_s` | float | TTL of the latest grant in seconds. |
 | `released` | boolean | Whether the holder released the lease. |
 
-The file has no expiry time. A witness that starts with an unreleased lease in the file treats it as held for `ttl_s` from its start. A witness that starts without the file grants no lease for `--max-ttl` seconds.
+The file does not record an expiry time. A witness that starts with an unreleased lease in the file treats it as held for `ttl_s` from startup. A witness that starts without the file does not grant leases for `--max-ttl` seconds.
 
 For the witness routes, see [Witness routes](../http-api/witness.md).
 

@@ -27,8 +27,8 @@ groups:
         labels:
           severity: page
         annotations:
-          summary: "The engine host of sidecar {{ $labels.instance }} stopped reporting"
-          description: "The attestation sidecar does not respond to its scrape: the host, its engine or the sidecar is down. On SSH hosts, run narwhal deploy run after a reboot to restart the engine and its sidecar. On Kubernetes, read the log of the attestation container in the engine pod."
+          summary: "Engine host for sidecar {{ $labels.instance }} stopped reporting"
+          description: "The attestation sidecar is not responding to scrapes; the host, engine, or sidecar may be down. On SSH hosts, run narwhal deploy run after a reboot to restart the engine and sidecar. On Kubernetes, check the attestation container logs in the engine pod."
 
       # A router that missed the last status keeps reporting Ready, so take the lowest value.
       - alert: NarwhalEngineNodeNotReady
@@ -38,7 +38,7 @@ groups:
           severity: page
         annotations:
           summary: "Engine {{ $labels.iid }} is on Kubernetes node {{ $labels.node }}, which is not Ready"
-          description: "The engine serves nothing until the node returns: Kubernetes makes no other pod for it while the node may still run it. The fleet's EngineNodesReady condition lists the engines left on Ready nodes."
+          description: "The engine cannot serve requests until the node recovers; Kubernetes will not schedule a replacement pod while the original pod may still be running. Check the fleet's EngineNodesReady condition to see which engines remain on Ready nodes."
 
       - alert: NarwhalEngineEjected
         expr: narwhal_ejected_instances > 0 and on (fleet, instance) ((narwhal_router_lease_epoch{job="narwhal-router"} and on (fleet, instance) (timestamp(narwhal_router_lease_epoch{job="narwhal-router"}) > time() - 30)) == on (fleet) group_left max by (fleet) ((narwhal_router_lease_epoch{job="narwhal-router"} and on (fleet, instance) (timestamp(narwhal_router_lease_epoch{job="narwhal-router"}) > time() - 30))))
@@ -55,8 +55,8 @@ groups:
         labels:
           severity: page
         annotations:
-          summary: "Router {{ $labels.instance }} stopped responding to its scrape, and no router is active"
-          description: "No router controls the fleet. Check the router process, its metrics endpoint and the lease. For a router pair, read the standby's /ready reason to see why it did not take over."
+          summary: "Router {{ $labels.instance }} stopped responding to its scrape, and no primary router is active"
+          description: "No primary router is active. Check the router process, its metrics endpoint, and the lease. For a router pair, check the standby's /ready reason to see why it did not take over."
 
       - alert: NarwhalStandbyRouterDown
         expr: (up{job="narwhal-router"} == 0 and on (fleet, instance) (timestamp(up{job="narwhal-router"}) > time() - 30)) and on (fleet) (timestamp(narwhal_router_role{job="narwhal-router",role="active"}) > time() - 30 and narwhal_router_role{job="narwhal-router",role="active"} == 1)
@@ -64,8 +64,8 @@ groups:
         labels:
           severity: warn
         annotations:
-          summary: "Standby router {{ $labels.instance }} stopped responding to its scrape while the primary serves"
-          description: "The primary serves, and the pair has no standby to take over. On SSH hosts, restart the stopped router with --standby-of set to the primary. On Kubernetes, the StatefulSet restarts the router pod, which rejoins as the standby. If the pod does not come back, read its log."
+          summary: "Standby router {{ $labels.instance }} stopped responding to scrapes while the primary is serving"
+          description: "The primary is serving, but no standby router is available to take over. On SSH hosts, restart the stopped router with --standby-of set to the primary. On Kubernetes, the StatefulSet restarts the router pod, which rejoins as standby. If the pod does not come back, check its logs."
 
       - alert: NarwhalNoRouterReady
         expr: (max by (fleet) (narwhal_router_ready{job="narwhal-router"} and on (fleet, instance) (timestamp(narwhal_router_ready{job="narwhal-router"}) > time() - 30)) or count by (fleet) (up{job="narwhal-router"}) * 0) < 1 and on (fleet) count by (fleet) (timestamp(up{job="narwhal-router"}) > time() - 30) >= 1 unless on (fleet) ((up{job="narwhal-router"} == 0 and on (fleet, instance) (timestamp(up{job="narwhal-router"}) > time() - 30)) unless on (fleet) (timestamp(narwhal_router_role{job="narwhal-router",role="active"}) > time() - 30 and narwhal_router_role{job="narwhal-router",role="active"} == 1))
@@ -138,7 +138,7 @@ groups:
         labels:
           severity: warn
         annotations:
-          summary: "The {{ $labels.role }} pool has no engine"
+          summary: "The {{ $labels.role }} pool is empty"
           description: "Every engine is in the other pool. Check the pools and the controller decisions in /narwhal/state."
 
       - alert: NarwhalPrefillBelowFloor

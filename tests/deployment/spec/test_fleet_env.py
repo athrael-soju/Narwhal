@@ -105,7 +105,7 @@ def test_spec_env_gives_the_kubernetes_settings_as_canonical_json(spec_env):
                 "spec.engines.apiKeySecret": {"name": "s", "key": "k"},
                 "spec.controlTokenSecret": {"name": "s", "key": "k"},
             },
-            "controlTokenSecret must not name the Secret and key of engines.apiKeySecret",
+            "controlTokenSecret must not reuse the same Secret and key as engines.apiKeySecret",
         ),
         ({"spec.engines.model.name": "a\x01"}, "a control character reaches"),
         (
