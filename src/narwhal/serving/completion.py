@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import base64
+import binascii
 import re
 from collections.abc import Sequence
 from typing import Any
@@ -11,6 +13,8 @@ from ..engines.stream import SseEvent
 _INTEGER_FIELDS = ("n", "best_of", "max_tokens", "max_completion_tokens")
 MAX_INTEGER = 2**63 - 1
 MEDIA_FIELDS = ("image_url", "video_url", "audio_url")
+INLINE_AUDIO = "WAV, FLAC, Ogg or MP3 audio in base64"
+VIDEO_SOURCE = "video_url in messages must be a web URL from a host in serving.media_domains"
 # Stricter than URL parsers, so that the engine cannot read another host from the same text.
 _WEB_URL = re.compile(r"https?://([a-z0-9.-]+)(?::[0-9]+)?(?:[/?#][^\s\\]*)?", re.ASCII | re.I)
 UNCOUNTED_RENDER_FIELDS = ("truncate_prompt_tokens", "documents", "reasoning_effort")
@@ -56,7 +60,42 @@ def _media_allowed(url: Any, domains: Sequence[str]) -> bool:
     if not isinstance(url, str):
         return False
     web = _WEB_URL.fullmatch(url)
-    return url[:5].lower() == "data:" or (web is not None and web[1].lower() in domains)
+    return web is not None and web[1].lower() in domains
+
+
+def _decoded(text: Any) -> bytes:
+    try:
+        return base64.b64decode(text, validate=True) if isinstance(text, str) else b""
+    except binascii.Error:
+        return b""
+
+
+def _plain_audio(data: bytes) -> bool:
+    """Whether data starts as WAV, FLAC, Ogg or MP3, whose decoders read no other source."""
+    if data[:4] in (b"fLaC", b"OggS") or (data[:4] == b"RIFF" and data[8:12] == b"WAVE"):
+        return True
+    start = 0
+    if data[:3] == b"ID3" and len(data) >= 10:
+        # An ID3 tag can precede MP3 frames. Its size is 4 bytes of 7 bits, plus any footer.
+        size = sum((b & 0x7F) << 7 * (3 - i) for i, b in enumerate(data[6:10]))
+        start = 10 + size + (10 if data[5] & 0x10 else 0)
+    return len(data) >= start + 2 and data[start] == 0xFF and data[start + 1] & 0xE0 == 0xE0
+
+
+def _inline_error(name: str, value: Any) -> str | None:
+    """Message for inline media whose decoder could read another source, or None."""
+    if name == "input_audio":
+        data = value.get("data") if isinstance(value, dict) else None
+        if not _plain_audio(_decoded(data)):
+            return f"input_audio in messages must be {INLINE_AUDIO}"
+        return None
+    if name == "video_url":
+        return VIDEO_SOURCE
+    if name == "audio_url":
+        header, _, data = value.partition(",")
+        if not (header.lower().endswith(";base64") and _plain_audio(_decoded(data))):
+            return f"audio_url data: URLs in messages must hold {INLINE_AUDIO}"
+    return None
 
 
 def _media_error(messages: list[dict[str, Any]], domains: Sequence[str]) -> str | None:
@@ -66,10 +105,18 @@ def _media_error(messages: list[dict[str, Any]], domains: Sequence[str]) -> str 
             if not isinstance(part, dict):
                 continue
             # Engines read these fields whatever the type of the part.
+            audio = part.get("input_audio")
+            if audio is not None and (problem := _inline_error("input_audio", audio)):
+                return problem
             for name in MEDIA_FIELDS:
                 value = part.get(name)
                 url = value.get("url") if isinstance(value, dict) else value
-                if not _media_allowed(url, domains):
+                if isinstance(url, str) and url[:5].lower() == "data:":
+                    if problem := _inline_error(name, url):
+                        return problem
+                elif not _media_allowed(url, domains):
+                    if name == "video_url":
+                        return VIDEO_SOURCE
                     allowed = " or use a host in serving.media_domains" if domains else ""
                     return f"{name} in messages must be a data: URL{allowed}"
     return None

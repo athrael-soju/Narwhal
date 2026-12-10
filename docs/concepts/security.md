@@ -34,6 +34,14 @@ To let vLLM engines download media, list the hosts in `spec.serving.mediaDomains
 
 The list checks host names, not the addresses they resolve to. List only hosts whose DNS records and content you trust.
 
+Some audio and video formats can refer to other files, which the engine's decoder then reads from its own network. The router also checks media sent inline in a request:
+
+- Audio in an `audio_url` `data:` URL or an `input_audio` part must be WAV, FLAC, Ogg or MP3 in base64. The router checks the start of the file, not the declared type.
+- Video must come from a host in `spec.serving.mediaDomains`. The router refuses video in `data:` URLs, so SGLang and TensorRT-LLM fleets accept no video.
+- Images in `data:` URLs reach the engines unchanged.
+
+The router can't check a file that an engine downloads from a listed host. Limit the engines' outbound network access to the hosts they need, such as the listed media hosts, the image registry and the model store. The router's checks add to that limit and don't replace it.
+
 If you start vLLM yourself, set `serving.media_domains` in the router fleet file, pass the same hosts to `--allowed-media-domains`, and set `VLLM_MEDIA_URL_ALLOW_REDIRECTS=0`. The router cannot check these engine settings. Requests sent directly to an engine skip the router's check.
 
 ## Control token

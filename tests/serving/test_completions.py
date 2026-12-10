@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 import time
 from types import SimpleNamespace
@@ -1315,3 +1316,95 @@ async def test_media_domains(build, make_config, connect, engines, url, status):
 
     assert response.status_code == status
     assert bool(engines.requests) is (status == 200)
+
+
+def b64(data: bytes) -> str:
+    """Base64 text of data."""
+    return base64.b64encode(data).decode()
+
+
+WAV = b"RIFF\x24\x00\x00\x00WAVEfmt "
+ID3 = b"ID3\x04\x00\x00\x00\x00\x00\x02\x00\x00"
+AUDIO = [
+    pytest.param(WAV, id="wav"),
+    pytest.param(b"fLaC\x00\x00\x00\x22", id="flac"),
+    pytest.param(b"OggS\x00\x02", id="ogg"),
+    pytest.param(b"\xff\xfb\x90\x00", id="mp3"),
+    pytest.param(ID3 + b"\xff\xfb\x90\x00", id="mp3-id3"),
+]
+NOT_AUDIO = [
+    pytest.param(b"plain text, not audio", id="text"),
+    pytest.param(ID3 + b"text", id="id3-without-frames"),
+    pytest.param(b"RIFF\x24\x00\x00\x00AVI LIST", id="riff-video"),
+    pytest.param(b"", id="empty"),
+]
+
+
+@pytest.mark.parametrize("data", AUDIO)
+async def test_inline_audio_reaches_engines(client, engines, data):
+    for part in (
+        {"type": "audio_url", "audio_url": {"url": f"data:audio/x;base64,{b64(data)}"}},
+        {"type": "input_audio", "input_audio": {"data": b64(data), "format": "wav"}},
+    ):
+        response = await client.post("/v1/chat/completions", json=media_chat(part))
+
+        assert response.status_code == 200
+
+
+@pytest.mark.parametrize("data", NOT_AUDIO)
+@pytest.mark.parametrize("field", ["audio_url", "input_audio"])
+async def test_other_inline_audio_rejected(client, engines, data, field):
+    if field == "audio_url":
+        part = {"type": "audio_url", "audio_url": {"url": f"data:audio/wav;base64,{b64(data)}"}}
+    else:
+        part = {"type": "input_audio", "input_audio": {"data": b64(data), "format": "wav"}}
+
+    response = await client.post("/v1/chat/completions", json=media_chat(part))
+
+    assert response.status_code == 400
+    assert "WAV, FLAC, Ogg or MP3 audio in base64" in response.json()["error"]["message"]
+    assert engines.requests == []
+
+
+@pytest.mark.parametrize(
+    "part",
+    [
+        pytest.param({"audio_url": {"url": f"data:audio/wav,{WAV.decode()}"}}, id="not-base64"),
+        pytest.param({"audio_url": {"url": "data:audio/wav;base64,UklGR@@@"}}, id="bad-base64"),
+        pytest.param({"input_audio": {"data": "UklGR@@@", "format": "wav"}}, id="bad-input-audio"),
+        pytest.param({"input_audio": b64(WAV)}, id="input-audio-string"),
+    ],
+)
+async def test_malformed_inline_audio_rejected(client, engines, part):
+    response = await client.post("/v1/chat/completions", json=media_chat(part))
+
+    assert response.status_code == 400
+    assert engines.requests == []
+
+
+@pytest.mark.parametrize("domains", [[], ["media.example"]], ids=["default", "listed"])
+async def test_inline_video_rejected(build, make_config, connect, engines, domains):
+    app = build(make_config(serving=ServingPolicy(media_domains=domains)))
+    client = await connect(app)
+    part = {
+        "type": "video_url",
+        "video_url": {"url": f"data:video/mp4;base64,{b64(b'....ftypisom')}"},
+    }
+
+    response = await client.post("/v1/chat/completions", json=media_chat(part))
+
+    assert response.status_code == 400
+    message = response.json()["error"]["message"]
+    assert message == "video_url in messages must be a web URL from a host in serving.media_domains"
+    assert engines.requests == []
+
+
+async def test_video_from_listed_host_reaches_engines(build, make_config, connect, engines):
+    app = build(make_config(serving=ServingPolicy(media_domains=["media.example"])))
+    client = await connect(app)
+
+    response = await client.post(
+        "/v1/chat/completions", json=media_chat({"type": "video_url", "video_url": {"url": WEB}})
+    )
+
+    assert response.status_code == 200
