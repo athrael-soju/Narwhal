@@ -63,3 +63,10 @@ def test_neither_setup_nor_the_module_import_needs_atheris():
 
     assert "atheris" not in imported
     assert not [item for item in requirements if item.lower().startswith("atheris")]
+
+
+def test_a_fuzzer_without_backends_fails(monkeypatch):
+    monkeypatch.setattr(completion_body.backends, "names", list)
+
+    with pytest.raises(RuntimeError, match="no backend"):
+        completion_body.check(b"{}")

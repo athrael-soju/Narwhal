@@ -59,6 +59,7 @@ jobs:
           gh workflow run ci.yml --repo "$GITHUB_REPOSITORY" --ref "$BRANCH"
           gh workflow run pr-title.yml --repo "$GITHUB_REPOSITORY" --ref "$BRANCH" -f pr_number="$number"
           gh workflow run pr-description.yml --repo "$GITHUB_REPOSITORY" --ref "$BRANCH" -f pr_number="$number"
+          gh workflow run codeql.yml --repo "$GITHUB_REPOSITORY" --ref "$BRANCH"
           if ! git diff --quiet HEAD^ -- tools/maintenance/chart_e2e.py; then
             gh workflow run chart-e2e.yml --repo "$GITHUB_REPOSITORY" --ref "$BRANCH"
           fi

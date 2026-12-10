@@ -497,7 +497,10 @@ def test_the_attach_job_uploads_each_asset_publish_leaves_out(jobs):
 ATTACH_GH = """
 case "$1 $2" in
   "release view") printf '%s\\n' $HELD ;;
-  "release download") mkdir -p attached; cp "manifest/$7" attached/ ;;
+  "release download") mkdir -p attached
+    # A retry signs again, so only the manifest matches the attached file.
+    if [ "$7" = narwhal-release-manifest.json ]; then cp "manifest/$7" attached/
+    else echo old > "attached/$7"; fi ;;
   "release upload") shift 5; echo "$@" >> uploaded ;;
 esac
 """
@@ -1031,7 +1034,7 @@ def test_an_issue_keeps_triage_until_it_has_a_type_and_a_test_label(tmp_path, la
     assert label["run"] == 'python3 tools/maintenance/live_tests.py --issue "$ISSUE_NUMBER"'
 
 
-@pytest.mark.parametrize("name", ["ci.yml", "pr-title.yml", "pr-description.yml"])
+@pytest.mark.parametrize("name", ["ci.yml", "pr-title.yml", "pr-description.yml", "codeql.yml"])
 def test_each_bot_pull_request_gets_every_required_check(name, jobs):
     digests = load("digests.yml")["jobs"]["refresh"]
 

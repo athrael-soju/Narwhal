@@ -35,6 +35,8 @@ class UnexpectedOutcome(Exception):
 
 def _routers() -> dict[str, NarwhalRouter]:
     # The parser reads only the body limit and the engine dialect from the router.
+    if not backends.names():
+        raise RuntimeError("no backend is installed: install the project with its entry points")
     return {
         name: cast(
             "NarwhalRouter",
