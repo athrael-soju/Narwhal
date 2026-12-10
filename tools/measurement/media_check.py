@@ -62,7 +62,7 @@ WHITE = b"\xff\xff\xff"
 LIGHT = bytes(value | 0xC0 for value in range(256))
 # 5 by 7 bitmaps of the digits, one string of 5 pixels per row.
 GLYPHS = {
-    "0": ("01110", "10001", "10011", "10101", "11001", "10001", "01110"),
+    "0": ("01110", "10001", "10001", "10001", "10001", "10001", "01110"),
     "1": ("00100", "01100", "00100", "00100", "00100", "00100", "01110"),
     "2": ("01110", "10001", "00001", "00010", "00100", "01000", "11111"),
     "3": ("11111", "00010", "00100", "00010", "00001", "10001", "01110"),
@@ -172,9 +172,11 @@ def same_engines(rows: list[dict[str, Any] | None]) -> bool:
     return len({(row["prefill_iid"], row["decode_iid"]) for row in rows if row}) == 1
 
 
-def failed(problem: str) -> int:
-    """Print a problem and return the exit status."""
+def failed(problem: str, details: list[str] | None = None) -> int:
+    """Print a problem, and each detail after the first, and return the exit status."""
     print(f"  FAIL  {problem}")
+    for detail in (details or [])[1:]:
+        print(f"        {detail}")
     return 1
 
 
@@ -332,7 +334,8 @@ class MediaCheck:
         if alone:
             return failed(
                 f"invalid run: {len(alone)} of {requests} requests to {self.engine.iid} alone "
-                f"did not return their code ({alone[0][1]})"
+                f"did not return their code ({alone[0][1]})",
+                [problem for _, problem in alone],
             )
         print(f"  ok    {self.engine.iid} alone returned {requests} of {requests} codes")
         counted = 0
@@ -359,11 +362,13 @@ class MediaCheck:
         if not transfer:
             return failed(
                 f"invalid run: {len(wrong)} of {sent} requests through the router did not return "
-                f"their code, and {self.engine.iid} alone misread the same images ({wrong[0][1]})"
+                f"their code, and {self.engine.iid} alone misread the same images ({wrong[0][1]})",
+                [problem for _, problem in wrong],
             )
         return failed(
             f"{len(transfer)} of {sent} requests through the router did not return their code, "
-            f"which {self.engine.iid} alone read in the same images ({transfer[0]})"
+            f"which {self.engine.iid} alone read in the same images ({transfer[0]})",
+            transfer,
         )
 
     async def cache(self, pairs: int) -> int:

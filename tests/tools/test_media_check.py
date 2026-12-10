@@ -169,7 +169,9 @@ async def test_a_missing_code_on_one_engine_is_an_invalid_run(check, fake, capsy
 
     assert await check.run("codes", 8, 0.05) == 1
 
-    assert "invalid run: 8 of 8 requests to p0 alone" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "invalid run: 8 of 8 requests to p0 alone" in out
+    assert out.count('received "I can\'t read it."') == 8
 
 
 async def test_requests_on_one_engine_do_not_count(check, fake, capsys):
