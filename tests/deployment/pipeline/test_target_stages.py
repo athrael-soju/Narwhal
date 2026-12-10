@@ -37,6 +37,18 @@ SETTINGS = Settings(
     router_url="http://r1:8000",
 )
 
+SPLIT_FLEET = {
+    "schema": "narwhal.fleet",
+    "schema_version": 2,
+    "model": "m",
+    "engines": [
+        {"iid": "p0", "url": "http://127.0.0.1:1", "role": "prefill"},
+        {"iid": "d0", "url": "http://127.0.0.1:2", "role": "decode"},
+    ],
+    "slo": {"ttft_s": 1.0, "tpot_s": 0.1},
+    "profiles": {"path": "profiles.json"},
+}
+
 LIMITS = StageGraph(
     (Scope("W", "workstation", "Once per run", single=True),),
     (),
@@ -132,20 +144,7 @@ def test_profile_fleet_writes_profiles_under_the_work_directory(tmp_path):
 
 
 def test_profile_fleet_takes_the_fit_limits_and_the_margin_that_bounds_them(tmp_path):
-    write_json(
-        tmp_path / "fleet.json",
-        {
-            "schema": "narwhal.fleet",
-            "schema_version": 2,
-            "model": "m",
-            "engines": [
-                {"iid": "p0", "url": "http://127.0.0.1:1", "role": "prefill"},
-                {"iid": "d0", "url": "http://127.0.0.1:2", "role": "decode"},
-            ],
-            "slo": {"ttft_s": 1.0, "tpot_s": 0.1},
-            "profiles": {"path": "profiles.json"},
-        },
-    )
+    write_json(tmp_path / "fleet.json", SPLIT_FLEET)
     env = router_settings.env(
         {
             "profiles": {"maxDecodeFitMape": "0.08"},
@@ -161,6 +160,18 @@ def test_profile_fleet_takes_the_fit_limits_and_the_margin_that_bounds_them(tmp_
     assert "max_connections" not in fleet.get("serving", {})
     loaded = FleetConfig.load(tmp_path / "profiled.json")
     assert loaded.profile_validation.max_decode_fit_mape == 0.08
+
+
+@pytest.mark.parametrize("on", [True, False])
+def test_profile_fleet_takes_prefill_on_decode_for_the_prefill_share_probe(tmp_path, on):
+    write_json(tmp_path / "fleet.json", SPLIT_FLEET)
+    env = router_settings.env({"serving": {"prefillOnDecode": on, "maxConnections": 5}})
+
+    fleet = target_stages.profile_fleet(tmp_path / "fleet.json", "/work", env)
+    write_json(tmp_path / "profiled.json", fleet)
+
+    assert "max_connections" not in fleet.get("serving", {})
+    assert FleetConfig.load(tmp_path / "profiled.json").serving.prefill_on_decode is on
 
 
 def test_calibration_base_is_the_earlier_incomplete_attempt_of_the_same_fleet(tmp_path):

@@ -14,6 +14,7 @@ from .fleet_resource.identity import MAX_ENGINES
 
 ENV = "NARWHAL_FLEET_SETTINGS"
 PROFILE_ENV = "NARWHAL_PROFILE_LIMITS"
+PREFILL_ON_DECODE_ENV = "NARWHAL_PROFILE_PREFILL_ON_DECODE"
 SECTIONS = ("controller", "serving", "recovery", "profiles")
 _DECIMAL = r"^(0|[1-9][0-9]{0,6})(\.[0-9]{1,6})?$"
 
@@ -374,7 +375,8 @@ def sections(spec: Mapping[str, Any]) -> dict[str, Any]:
 def env(spec: Mapping[str, Any]) -> dict[str, str]:
     """Environment variables that carry the settings of a fleet spec, when any are set.
 
-    The fit limits travel apart from the router settings, because only they rerun `profile`.
+    The fit limits travel apart from the router settings, and `serving.prefill_on_decode` has a
+    variable of its own as well, because only they rerun `profile`.
     """
     found = sections(spec)
     limits = found.pop("profiles", None)
@@ -383,6 +385,8 @@ def env(spec: Mapping[str, Any]) -> dict[str, str]:
         variables[ENV] = json.dumps(found, sort_keys=True, separators=(",", ":"))
     if limits:
         variables[PROFILE_ENV] = json.dumps(limits, sort_keys=True, separators=(",", ":"))
+    if found.get("serving", {}).get("prefill_on_decode") is True:
+        variables[PREFILL_ON_DECODE_ENV] = "true"
     return variables
 
 

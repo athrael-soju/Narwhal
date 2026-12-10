@@ -832,7 +832,9 @@ PAGES: tuple[Page, ...] = (
             Section(
                 "Admission",
                 "settings:serving/admission,admission_margin,max_connections,prefill_on_decode",
-                after="`prefill_on_decode` requires a connector whose engines serve either leg.",
+                after="`prefill_on_decode` requires a connector whose engines serve either leg. "
+                "Turning it on or off reruns the `profile` stage. With it on, the stage also "
+                "measures how much prefill on a decode engine slows the engine's streams.",
             ),
             Section(
                 "Queue",

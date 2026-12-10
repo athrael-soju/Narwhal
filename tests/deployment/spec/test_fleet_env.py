@@ -316,6 +316,7 @@ def test_state_exports_decodes_an_ipv6_server_and_an_escaped_path():
         ("NARWHAL_KUBERNETES_MODEL_TOKEN_SECRET", None),
         ("NARWHAL_NODE_2_RDMA_GID_INDEX", "fabric_test"),
         ("NARWHAL_FLEET_SETTINGS", "slo"),
+        ("NARWHAL_PROFILE_PREFILL_ON_DECODE", "profiling"),
         ("NARWHAL_STAGE_DISCOVER_TIMEOUT_SECONDS", None),
         ("NARWHAL_GPU_IDS", "discovery"),
     ],

@@ -16,7 +16,7 @@ description: "Fields of spec.serving: admission, limits, queue, retries and time
 | `serving.maxConnections` | `serving.max_connections` | `768` | 1 or greater | Requests in flight at once, the in-flight limit. |
 | `serving.prefillOnDecode` | `serving.prefill_on_decode` | `false` | `true` or `false` | Let a prefill leg run on a decode engine inside its profiled envelope. |
 
-`prefill_on_decode` requires a connector whose engines serve either leg.
+`prefill_on_decode` requires a connector whose engines serve either leg. Turning it on or off reruns the `profile` stage. With it on, the stage also measures how much prefill on a decode engine slows the engine's streams.
 
 ## Queue
 
