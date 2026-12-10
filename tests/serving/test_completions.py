@@ -1460,3 +1460,14 @@ async def test_inline_media_variants_rejected(client, engines, part):
 
     assert response.status_code == 400
     assert engines.requests == []
+
+
+async def test_media_io_kwargs_rejected(client, engines):
+    body = media_chat({"input_audio": {"data": b64(WAV), "format": "wav"}})
+    body["media_io_kwargs"] = {"audio": {"audio_backend": "pyav"}}
+
+    response = await client.post("/v1/chat/completions", json=body)
+
+    assert response.status_code == 400
+    assert response.json()["error"]["param"] == "media_io_kwargs"
+    assert engines.requests == []

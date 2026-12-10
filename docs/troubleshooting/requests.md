@@ -167,6 +167,7 @@ The router rejects a request body before it places the request, and `narwhal_inv
 | 400 | `invalid_request_error` | `video_url in messages must be a web URL from a host in serving.media_domains`. Send video from a listed host, not in a `data:` URL |
 | 400 | `invalid_request_error` | `<field> in messages must be WAV, FLAC, Ogg or MP3 audio in base64`, for `input_audio` and `audio_url` `data:` URLs. Convert the audio to one of these formats |
 | 400 | `invalid_request_error` | `input_audio.format in messages must be letters and digits` |
+| 400 | `invalid_request_error` | `media_io_kwargs is not supported: engines read media with their own settings`. Remove the field |
 | 413 | `request_too_large` | `request body exceeds max_request_bytes` |
 
 For a body larger than the limit that clients need, raise `serving.max_request_bytes`.

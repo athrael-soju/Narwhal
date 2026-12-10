@@ -134,6 +134,7 @@ COMPLETIONS = Page(
                     "Inline audio, in an `audio_url` `data:` URL or an `input_audio` part, is "
                     "WAV, FLAC, Ogg or MP3 in base64. See "
                     "[Media URLs](../../concepts/security.md#media-urls).",
+                    "`media_io_kwargs` is absent.",
                     "`n` and `best_of` are at most 1: the prefill leg runs with "
                     "`max_tokens=1`, and the two legs would sample differently.",
                     "The output limit, `max_completion_tokens` or else `max_tokens`, is not "

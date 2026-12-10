@@ -172,6 +172,11 @@ def completion_body_error(
             return "every item in messages must be an object", "messages"
         if problem := _media_error(messages, media_domains):
             return problem, "messages"
+    # Older vLLM servers let this field choose the decoder that reads inline audio.
+    if body.get("media_io_kwargs") is not None:
+        return "media_io_kwargs is not supported: engines read media with their own settings", (
+            "media_io_kwargs"
+        )
     for dotted in reserved:
         parent, _, key = dotted.partition(".")
         group = body.get(parent)
