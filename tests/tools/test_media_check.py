@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import random
 import struct
@@ -38,9 +39,14 @@ class FakeFleet:
         journal.touch()
         self.codes: dict[str, str] = {}
         self.alone = True
+        self.alone_after_router = True
         self.routed = True
+        self.previous = False
         self.split = {"prefill_iid": "p0", "decode_iid": "d0", "attempts": 1}
         self.counted = 1.0
+        self.source = "engine"
+        self.last = ""
+        self.unnamed = 0
         made = media_check.media_prompt
 
         def recorded(*args, **kwargs):
@@ -56,14 +62,28 @@ class FakeFleet:
         content = body["messages"][0]["content"]
         code = self.codes[content[1]["image_url"]["url"]]
         if request.url.host != "router":
-            text = code if self.alone else "I can't read it."
+            read = self.alone_after_router if self.last or self.unnamed else self.alone
+            text = code if read else "I can't read it."
             return httpx.Response(200, json={"choices": [{"message": {"content": text}}]})
-        rid = request.headers["x-request-id"]
+        rid = request.headers.get("x-request-id")
+        self.unnamed += rid is None
+        if rid is None:
+            return httpx.Response(200, json={"choices": [{"message": {"content": code}}]})
         tokens = 100 + len(content[1]["image_url"]["url"]) // 1000
-        row = {"client_rid": rid, "input_len": round(tokens * self.counted), **self.split}
+        row = {
+            "client_rid": rid,
+            "input_len": round(tokens * self.counted),
+            "input_len_source": self.source,
+            "input_estimate": tokens * 2,
+            **self.split,
+        }
         with self.journal.open("a") as journal:
             journal.write(json.dumps(row) + "\n")
         text = code if self.routed else "00000000"
+        if self.previous and self.last:
+            text, self.last = self.last, ""
+        else:
+            self.last = code
         if body.get("stream"):
             usage = {"usage": {"prompt_tokens": tokens}, "choices": []}
             chunk = {"choices": [{"delta": {"content": text}}]}
@@ -91,11 +111,11 @@ def check(fake):
 
 
 def test_png_shows_the_digits_in_black():
-    png = code_png("10", 120, 40, random.Random(1))
+    png = code_png("10", 120, 80, random.Random(1))
 
     width, height, rows = pixels(png)
 
-    assert (width, height) == (120, 40)
+    assert (width, height) == (120, 80)
     assert len(rows) == height * (1 + width * 3)
     stride = 1 + width * 3
     black = sum(
@@ -124,12 +144,22 @@ async def test_codes_pass_when_each_answer_has_its_code(check, capsys):
     assert "8 of 8 split requests returned their codes" in capsys.readouterr().out
 
 
-async def test_a_wrong_code_through_the_router_fails(check, fake, capsys):
+async def test_a_code_that_the_engine_reads_alone_is_a_transfer_failure(check, fake, capsys):
     fake.routed = False
 
     assert await check.run("codes", 8, 0.05) == 1
 
-    assert "8 of 8 requests through the router did not return" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "8 of 8 requests through the router did not return their code, which p0" in out
+
+
+async def test_a_code_that_the_engine_misreads_again_is_an_invalid_run(check, fake, capsys):
+    fake.routed = False
+    fake.alone_after_router = False
+
+    assert await check.run("codes", 8, 0.05) == 1
+
+    assert "invalid run: 8 of 8 requests through the router" in capsys.readouterr().out
 
 
 async def test_a_missing_code_on_one_engine_is_an_invalid_run(check, fake, capsys):
@@ -151,16 +181,62 @@ async def test_requests_on_one_engine_do_not_count(check, fake, capsys):
 async def test_cache_pairs_pass_with_their_own_codes(check, capsys):
     assert await check.run("cache", 3, 0.05) == 0
 
-    assert "3 pairs returned their own codes, 6 requests on two engines" in capsys.readouterr().out
+    assert "3 pairs on the same two engines returned their own codes" in capsys.readouterr().out
 
 
-@pytest.mark.parametrize(("counted", "status"), [(1.04, 0), (1.06, 1)], ids=["within", "beyond"])
-async def test_lengths_compare_the_journal_with_the_engine(check, fake, capsys, counted, status):
-    fake.counted = counted
+async def test_a_pair_whose_second_answer_has_the_first_code_fails(check, fake, capsys):
+    fake.previous = True
+
+    assert await check.run("cache", 3, 0.05) == 1
+
+    assert "pair 1: a request did not return its own code" in capsys.readouterr().out
+
+
+async def test_pairs_on_other_engines_do_not_count(check, fake, capsys):
+    fake.split = {"prefill_iid": "p0", "decode_iid": "p0", "attempts": 1}
+
+    assert await check.run("cache", 2, 0.05) == 1
+
+    assert "only 0 of 8 pairs ran on the same two engines" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("counted", "source", "status"),
+    [(1.04, "engine", 0), (1.06, "engine", 1), (1.0, "estimate", 1)],
+    ids=["within", "beyond", "estimated"],
+)
+async def test_lengths_compare_the_journal_with_the_engine(
+    check, fake, capsys, counted, source, status
+):
+    fake.counted, fake.source = counted, source
 
     assert await check.run("lengths", 4, 0.05) == status
 
-    assert capsys.readouterr().out.count(" bytes: router ") == 4
+    out = capsys.readouterr().out
+    assert out.count(" bytes: engine ") == 4
+    assert "largest estimate difference 100.0%, without a limit" in out
+
+
+async def test_load_sends_uncounted_requests(check, fake):
+    check.load_rps = 1000.0
+    arrived = asyncio.Event()
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if "x-request-id" not in request.headers:
+            arrived.set()
+        return fake(request)
+
+    transport = httpx.MockTransport(handler)
+    async with httpx.AsyncClient(transport=transport) as check.router, check.load():
+        await arrived.wait()
+
+    assert fake.unnamed > 0
+    assert check.load_failed == 0
+
+
+def test_a_small_image_is_refused():
+    with pytest.raises(ValueError, match="too small"):
+        code_png("12345678", 256, 128)
 
 
 def test_stream_usage_reads_the_last_usage_frame():
