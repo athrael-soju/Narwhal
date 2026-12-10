@@ -12,7 +12,7 @@ import pytest
 
 from narwhal import backends
 from narwhal.engines.client import EngineError
-from narwhal.serving.media import PIXELS_PER_TOKEN, image_size
+from narwhal.serving.media import MediaTokens, PromptParts, image_size
 
 from .conftest import HANG, chunk, sse
 
@@ -34,6 +34,13 @@ UNTESTED = [
     if media not in backends.load(name).dialect.media_types
 ]
 TEXT = "What is in the picture?"
+# Smallest and largest image of the Qwen2-VL image processor in transformers 5, in pixels.
+MIN_PIXELS, MAX_PIXELS = 56 * 56, 28 * 28 * 1280
+# Image sizes of tools/measurement/media_check.py, from 448 to 1024 pixels wide.
+SIZES = [(448, 224), (530, 397), (612, 306), (694, 520), (777, 388), (859, 644), (941, 470)]
+SIZES.append((1024, 768))
+# Largest factor by which one count may change an estimate.
+STEP = 1.5
 
 
 def chat(*parts: object, text: str = TEXT) -> dict[str, object]:
@@ -54,6 +61,16 @@ def png(width: int, height: int, pad: int = 0) -> dict[str, object]:
     )
     url = "data:image/png;base64," + base64.b64encode(head + bytes(8)).decode() + "A" * pad
     return {"type": "image_url", "image_url": {"url": url}}
+
+
+def qwen(*pixels: int, overhead: int = 20) -> float:
+    """Media tokens of a Qwen2-VL engine: a template overhead, 2 tokens and 1 per 784 pixels."""
+    return overhead + sum(2 + min(max(p, MIN_PIXELS), MAX_PIXELS) / 784 for p in pixels)
+
+
+def prior(*pixels: int) -> float:
+    """Media tokens that the router estimates before any count."""
+    return qwen(*pixels, overhead=0)
 
 
 def text_tokens(body: dict[str, object]) -> float:
@@ -190,7 +207,7 @@ async def test_the_engine_counts_the_tokens_of_an_image(
     assert response.status_code == 200
     [row] = journal()
     assert (row["input_len"], row["input_len_source"]) == (400, "engine")
-    assert row["input_estimate"] == int(len(TEXT) / 3.8) + round(640 * 480 / PIXELS_PER_TOKEN)
+    assert row["input_estimate"] == int(len(TEXT) / 3.8) + round(prior(640 * 480))
     sent = [body for _, path, body in engines.requests if path == "/tokenize"]
     assert sent[0]["messages"] == body["messages"]
 
@@ -203,19 +220,93 @@ async def test_the_estimate_reads_the_image_sizes(build, connect, make_config, j
     assert response.status_code == 200
     [row] = journal()
     assert row["input_len_source"] == "estimate"
-    pixels = 640 * 480 + 28 * 28
-    assert row["input_len"] == int(len(TEXT) / 3.8) + round(pixels / PIXELS_PER_TOKEN)
+    # The processor scales the 28 by 28 image up to its smallest size.
+    assert row["input_len"] == int(len(TEXT) / 3.8) + round(prior(640 * 480, MIN_PIXELS))
     assert "usage" not in response.json()
 
 
-async def test_the_estimate_leaves_out_inline_data_of_unknown_images(
-    build, connect, make_config, journal
-):
+async def test_an_image_of_unknown_size_counts_as_the_largest(build, connect, make_config, journal):
     client = await connect(build(make_config()))
 
     await client.post("/v1/chat/completions", json=chat(image(400_000)))
 
-    assert journal()[0]["input_len"] < 1100
+    assert journal()[0]["input_len"] == int(len(TEXT) / 3.8) + round(prior(MAX_PIXELS))
+
+
+async def test_the_estimate_learns_past_a_tiny_first_image(
+    build, connect, make_config, engines, journal
+):
+    client = await connect(build(make_config(tokenize=True)))
+    shapes = [(1, 1), *SIZES, *SIZES]
+
+    for n, (width, height) in enumerate(shapes):
+        text = "Describe it." if n == 0 else TEXT
+        count = round(len(text) / 3.8 + qwen(width * height))
+        engines.queued.clear()
+        for host in ("p0", "d0"):
+            engines.queue(f"{host}/tokenize", (200, {"count": count}))
+        response = await client.post(
+            "/v1/chat/completions", json=chat(png(width, height), text=text)
+        )
+        assert response.status_code == 200
+
+    rows = journal()
+    assert [row["input_len_source"] for row in rows] == ["engine"] * len(shapes)
+    for row in rows[3:]:
+        assert abs(row["input_estimate"] - row["input_len"]) <= 0.25 * row["input_len"]
+
+
+def errors(media: MediaTokens, counts: list[tuple[tuple[int, ...], float]]) -> list[float]:
+    """Relative error of the estimate of each count before the estimator learns it."""
+    found = []
+    for pixels, tokens in counts:
+        parts = PromptParts("", pixels)
+        found.append(abs(media.estimate(parts) - tokens) / tokens)
+        media.learn(parts, tokens)
+    return found
+
+
+def test_a_model_with_a_fixed_number_of_tokens_per_image_converges():
+    counts = [((w * h,), 20.0 + 256) for w, h in [(1, 1), *SIZES * 5]]
+
+    found = errors(MediaTokens(), counts)
+
+    assert max(found[32:]) <= 0.25
+
+
+def test_several_images_in_a_request_converge():
+    shapes = [(SIZES[n % 8][0] * SIZES[n % 8][1],) * (1 + n % 3) for n in range(24)]
+
+    found = errors(MediaTokens(), [(pixels, qwen(*pixels)) for pixels in shapes])
+
+    assert max(found[8:]) <= 0.1
+
+
+PROBES = [(MIN_PIXELS,), (300_000,), (MAX_PIXELS,), (100_000, 800_000), (MIN_PIXELS,) * 4]
+
+
+@pytest.mark.parametrize(
+    ("pixels", "extra"),
+    [
+        pytest.param((1,), 0.0, id="tiny-image"),
+        pytest.param((40_000_000,), 0.0, id="huge-image"),
+        pytest.param((300_000,), 1500.0, id="ten-tools"),
+        pytest.param((300_000,), 4000.0, id="undercounted-system-prompt"),
+        pytest.param((300_000,), -4000.0, id="overcounted-system-prompt"),
+        pytest.param((MAX_PIXELS,), -1000.0, id="fixed-tokens-per-image"),
+    ],
+)
+def test_one_unusual_count_moves_the_estimate_a_bounded_factor(pixels, extra):
+    media = MediaTokens()
+    errors(media, [((w * h,), qwen(w * h)) for w, h in SIZES * 3])
+    before = [media.estimate(PromptParts("", probe)) for probe in PROBES]
+
+    media.learn(PromptParts("", pixels), qwen(*pixels) + extra)
+
+    bound = STEP * (1 + 1e-9)
+    for probe, old in zip(PROBES, before, strict=True):
+        assert old / bound <= media.estimate(PromptParts("", probe)) <= old * bound
+    assert max(errors(media, [((w * h,), qwen(w * h)) for w, h in SIZES])[2:]) <= 0.25
 
 
 async def slow(router, cause: BaseException) -> None:
@@ -250,8 +341,10 @@ async def test_a_slow_count_falls_back_to_the_learned_rate(
     counted, *estimated = journal()
     assert counted["input_len_source"] == "engine"
     assert [row["input_len_source"] for row in estimated] == ["estimate", "estimate"]
+    # The estimate learned from the count, which is above the starting estimate.
     for row in estimated:
-        assert abs(row["input_len"] - int(len(TEXT) / 3.8) - 1200) <= 1
+        assert row["input_len"] == row["input_estimate"]
+        assert row["input_len"] > int(len(TEXT) / 3.8) + prior(1280 * 480)
     tried = [host for host, path, _ in engines.requests if path == "/tokenize"]
     assert sorted(tried[1:3]) == ["d0", "p0"]
     router = app.state.router

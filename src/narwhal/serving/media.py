@@ -27,12 +27,22 @@ PART_MEDIA = {
 TEXT_PARTS = frozenset(
     {"text", "input_text", "output_text", "refusal", "thinking", "tool_reference"}
 )
-# One token for each 28 by 28 pixel patch, as in the Qwen2-VL and InternVL image processors.
+# Image sizes and tokens of the Qwen2-VL image processor in transformers 5: it resizes an image
+# to between min_pixels = 56 * 56 and max_pixels = 28 * 28 * 1280 pixels, and makes one token of
+# each 28 by 28 pixels. The chat template puts a vision start and a vision end token around them.
+MIN_PIXELS = 56 * 56
+MAX_PIXELS = 28 * 28 * 1280
 PIXELS_PER_TOKEN = 784
-# Tokens of a media part whose size the router can't read, such as an image at a web URL.
-PART_TOKENS = 1000
-# Weight of the latest engine count in the learned tokens per pixel and per part.
-LEARNING_WEIGHT = 0.2
+IMAGE_TOKENS = 2
+# Weight that each engine count keeps for the next one, so that the last 20 or so counts matter.
+FORGETTING = 0.95
+# Weight of the starting estimate against the counts, in counts. It is small, so that counts of
+# images of a few sizes outweigh it, and not 0, so that it settles what the counts leave open.
+PRIOR_WEIGHT = 0.1
+# Largest factor between a count and the estimate of its request, beyond which the count is cut.
+SAMPLE_BAND = 2.0
+# Largest factor by which one engine count can change the estimate of any request with images.
+STEP_FACTOR = 1.5
 # Base64 characters of a data: URL that the router decodes to find the image size.
 HEADER_CHARS = 1 << 18
 _JPEG_FRAMES = frozenset(range(0xC0, 0xD0)) - {0xC4, 0xC8, 0xCC}
@@ -158,31 +168,114 @@ def prompt_parts(body: dict[str, Any]) -> PromptParts:
     return PromptParts("".join(text), tuple(pixels))
 
 
+def _solve(matrix: list[list[float]], vector: list[float]) -> list[float] | None:
+    """Solution of a small linear system by Gaussian elimination, or None if it is singular."""
+    size = len(vector)
+    rows = [[*matrix[i], vector[i]] for i in range(size)]
+    for col in range(size):
+        pivot = max(range(col, size), key=lambda r: abs(rows[r][col]))
+        if abs(rows[pivot][col]) < 1e-12:
+            return None
+        rows[col], rows[pivot] = rows[pivot], rows[col]
+        for r in range(size):
+            if r != col:
+                factor = rows[r][col] / rows[col][col]
+                rows[r] = [a - factor * b for a, b in zip(rows[r], rows[col], strict=True)]
+    return [rows[i][size] / rows[i][i] for i in range(size)]
+
+
+def _dot(a: Iterable[float], b: Iterable[float]) -> float:
+    return sum(x * y for x, y in zip(a, b, strict=True))
+
+
+# Tokens of a request with media: a part per request, a part per image, and a part per pixel.
+PRIOR = (0.0, float(IMAGE_TOKENS), MAX_PIXELS / PIXELS_PER_TOKEN)
+# The cone of the features of every request with images, for the bound on each change.
+_FLOOR = MIN_PIXELS / MAX_PIXELS
+_CORNERS = ((1.0, 1.0, _FLOOR), (1.0, 1.0, 1.0), (0.0, 1.0, _FLOOR), (0.0, 1.0, 1.0))
+
+
 class MediaTokens:
-    """Tokens per pixel and per media part without a size, learned from engine counts."""
+    """Tokens of the media of a prompt, learned from engine counts.
+
+    The estimate is `request + images * image + pixels * pixel`, where `pixels` sums the pixels of
+    each image clamped to the sizes that the image processor keeps, and an image without a
+    readable size counts as the largest. The router fits the three coefficients by least squares
+    over the engine counts of requests whose image sizes it read: recent counts weigh more, the
+    starting values weigh as a tenth of a count spread over the corners of the features, and no
+    coefficient goes below 0. Until counts span different sizes and numbers of images, the
+    starting values decide how the fit splits a count between the parts. Two bounds keep one
+    unusual request, such as a tiny image or many tools, from moving the estimate far: a count
+    beyond twice or half its estimate counts as that limit, and one count changes the estimate of
+    any request with images by at most `STEP_FACTOR`.
+    """
 
     def __init__(self) -> None:
-        self.per_pixel = 1 / PIXELS_PER_TOKEN
-        self.per_part = float(PART_TOKENS)
-        self.pixel_counts = 0
-        self.part_counts = 0
+        self.coef = list(PRIOR)
+        self._gram = [[0.0] * 3 for _ in range(3)]
+        self._moment = [0.0] * 3
+
+    @staticmethod
+    def _features(pixels: Iterable[int | None]) -> tuple[float, float, float]:
+        clamped = [MAX_PIXELS if p is None else min(max(p, MIN_PIXELS), MAX_PIXELS) for p in pixels]
+        return 1.0, float(len(clamped)), sum(clamped) / MAX_PIXELS
 
     def estimate(self, parts: PromptParts) -> float:
-        """Tokens of the media parts of a prompt."""
-        return sum(self.per_part if p is None else p * self.per_pixel for p in parts.pixels)
+        """Tokens of the media parts of a prompt, with the tokens that a request with media adds."""
+        return _dot(self.coef, self._features(parts.pixels)) if parts.pixels else 0.0
 
     def learn(self, parts: PromptParts, tokens: float) -> None:
-        """Update a rate from the tokens that an engine counted for the media of a prompt."""
-        known = sum(p for p in parts.pixels if p is not None)
-        unsized = sum(p is None for p in parts.pixels)
-        tokens = max(0.0, tokens)
-        # The first count replaces the prior, and each later one moves the rate by a fraction.
-        if unsized:
-            seen = max(0.0, tokens - known * self.per_pixel) / unsized
-            weight = LEARNING_WEIGHT if self.part_counts else 1.0
-            self.per_part += weight * (seen - self.per_part)
-            self.part_counts += 1
-        elif known:
-            weight = LEARNING_WEIGHT if self.pixel_counts else 1.0
-            self.per_pixel += weight * (tokens / known - self.per_pixel)
-            self.pixel_counts += 1
+        """Update the estimate from the tokens that an engine counted beyond the text estimate."""
+        if not parts.pixels or None in parts.pixels:
+            return
+        features = self._features(parts.pixels)
+        estimate = _dot(self.coef, features)
+        tokens = min(max(tokens, estimate / SAMPLE_BAND), estimate * SAMPLE_BAND)
+        for i in range(3):
+            self._moment[i] = FORGETTING * self._moment[i] + features[i] * tokens
+            for j in range(3):
+                self._gram[i][j] = FORGETTING * self._gram[i][j] + features[i] * features[j]
+        self.coef = self._bounded(self._fit())
+
+    def _fit(self) -> list[float]:
+        """Non-negative coefficients of the weighted least squares fit with the prior."""
+        # The starting values count as requests at the corners, which weigh PRIOR_WEIGHT in all.
+        weight = PRIOR_WEIGHT / len(_CORNERS)
+        matrix = [
+            [self._gram[i][j] + weight * sum(c[i] * c[j] for c in _CORNERS) for j in range(3)]
+            for i in range(3)
+        ]
+        vector = [
+            self._moment[i] + weight * sum(c[i] * _dot(PRIOR, c) for c in _CORNERS)
+            for i in range(3)
+        ]
+        best, lowest = [0.0] * 3, 0.0
+        # The fit is convex, so the best of the solutions with each set of coefficients at 0
+        # that keep the others non-negative is the constrained optimum.
+        for mask in range(1, 8):
+            free = [i for i in range(3) if mask >> i & 1]
+            found = _solve([[matrix[i][j] for j in free] for i in free], [vector[i] for i in free])
+            if found is None or min(found) < 0:
+                continue
+            coef = [0.0] * 3
+            for i, value in zip(free, found, strict=True):
+                coef[i] = value
+            cost = _dot(coef, [_dot(row, coef) for row in matrix]) - 2 * _dot(coef, vector)
+            if cost < lowest:
+                best, lowest = coef, cost
+        return best
+
+    def _bounded(self, fit: list[float]) -> list[float]:
+        """Coefficients the largest part of the way to a fit that changes no estimate too much.
+
+        Every request with images has features in the cone of the corners, so the change of its
+        estimate lies between the changes at the corners.
+        """
+        share = 1.0
+        for corner in _CORNERS:
+            old, new = _dot(self.coef, corner), _dot(fit, corner)
+            if new > old * STEP_FACTOR:
+                share = min(share, old * (STEP_FACTOR - 1) / (new - old))
+            elif new < old / STEP_FACTOR:
+                share = min(share, old * (1 - 1 / STEP_FACTOR) / (old - new))
+        return [a + share * (b - a) for a, b in zip(self.coef, fit, strict=True)]

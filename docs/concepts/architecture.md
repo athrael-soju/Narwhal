@@ -62,11 +62,20 @@ When an attempt fails before any output reaches the client, the router can run a
 
 ## Prompt length of media
 
-To count the tokens of an image, an engine decodes the image and runs the image processor of the model, which the prefill and decode engines do again later. The router estimates the tokens of each image before that count, and in place of a count that takes too long:
+To count the tokens of an image, an engine decodes the image and runs the image processor of the model, which the prefill and decode engines do again later. The router estimates the media tokens of a request before that count, and in place of a count that takes too long. The estimate has three parts:
 
-- For an image in a base64 `data:` URL, the router reads the width and height in the PNG, JPEG, GIF or WebP header, and multiplies the pixels by a rate of tokens per pixel. The starting rate is one token for each 28 by 28 pixels, the patch size of the Qwen2-VL and InternVL image processors.
-- For an image whose size the router can't read, such as an image at a web URL, the router uses a rate of tokens per image that starts at 1,000.
-- After each engine count of a request with media, the router subtracts its estimate of the text and tools from the count, and moves the rate a fifth of the way to the result. The first count replaces the starting rate. With `engine.tokenize` set to `false`, the rates keep their starting values.
+- A part for each request with media, for the tokens that the chat template adds. It starts at 0.
+- A part for each image, for tokens such as the vision start and end tokens. It starts at 2.
+- A part for each pixel, which starts at one token for each 28 by 28 pixels.
+
+The router reads the width and height of an image in a base64 `data:` URL from its PNG, JPEG, GIF or WebP header. It clamps the pixels to between 3,136 (56 by 56) and 1,003,520 (1,280 times 28 by 28), the smallest and largest image of the Qwen2-VL image processor in Hugging Face Transformers 5, which scales images to that range. An image whose size the router can't read, such as an image at a web URL, counts as the largest image.
+
+The router learns the three parts from engine counts of requests whose image sizes it reads. It subtracts its estimate of the text and tools from each count, and fits the parts to the results by least squares, with recent counts weighing more and no part below 0. The starting values weigh as a tenth of a count, so the counts decide the parts once they cover images of a few sizes. Two bounds keep one unusual request, such as a tiny image, many tools or a long system prompt, from moving the estimate far:
+
+- A count more than twice or less than half its own estimate counts as that limit.
+- One count changes the estimate of any request with images by at most a factor of 1.5.
+
+With `engine.tokenize` set to `false`, the parts keep their starting values.
 
 When an engine takes longer than `engine.tokenize_timeout_s` to count a request with media, the sizer backs off from that engine without counting a failure against it, and asks another live engine. When no engine answers in time, the sizer keeps the estimate instead of failing the request. The router then adds one to `narwhal_media_length_estimates_total`, and logs `estimated the length of <n> media prompts` at most once a minute.
 
