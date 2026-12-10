@@ -129,7 +129,7 @@ async def await_rows(journal: Path, wanted: set[str]) -> dict[str, dict[str, Any
 
 
 class OutputCheck:
-    """Code prompts sent to one engine, then through the router to pairs of engines."""
+    """Check code generation by running prompts on one engine, then on pairs via the router."""
 
     def __init__(
         self,
@@ -302,7 +302,7 @@ class OutputCheck:
         return text
 
     async def ask_router(self, prompt: Prompt, served: set[str]) -> str:
-        """Response from the router, retried while it is overloaded."""
+        """Send the prompt to the router and return its response, retrying while overloaded."""
         body = self.body(prompt.tokens, OUTPUT_TOKENS)
         deadline = time.monotonic() + self.cfg.request_timeout_s
         while True:

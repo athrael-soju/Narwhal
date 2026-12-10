@@ -7,7 +7,7 @@ metadata:
     "app.kubernetes.io/name": "narwhal"
     "app.kubernetes.io/part-of": "narwhal"
   annotations:
-    "narwhal-inference.com/schema-sha256": "0db2f9f7c8beb6a827518830533bbd0de7bd6ac09883dc627eba741f938089c3"
+    "narwhal-inference.com/schema-sha256": "bb2880fbe8a352fcf6fbd2b0f50324ffcd3e2091d459742660dab413fea17c33"
 spec:
   group: "narwhal-inference.com"
   names:
@@ -1545,7 +1545,7 @@ spec:
                           pattern: "^[^\\x00-\\x1f\\x7f-\\x9f]*$"
                         targetsUrl:
                           type: "string"
-                          description: "The NARWHAL_TARGETS_URL value in the router role files, for a monitoring stack that you start by hand. The monitoring stage ignores it: its Prometheus reads the engine targets from the load balancer of a router pair, or from the only router"
+                          description: "Origin written to NARWHAL_TARGETS_URL in the router role files, used only when you run the monitoring stack outside narwhal deploy. During deployment, Prometheus reads engine targets from the load balancer in a router pair, or from the router in a single-router fleet"
                           maxLength: 256
                           pattern: "^[^\\x00-\\x1f\\x7f-\\x9f]*$"
                       default: {}

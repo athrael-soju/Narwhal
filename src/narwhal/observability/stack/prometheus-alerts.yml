@@ -64,8 +64,8 @@ groups:
         labels:
           severity: warn
         annotations:
-          summary: "Router {{ $labels.instance }} stopped responding to its scrape while another router is active"
-          description: "The primary serves, and the pair has no standby to take over. On SSH hosts, restart the stopped router with --standby-of set to the primary. On Kubernetes, the StatefulSet restarts the router pod, which rejoins as the standby. If the pod does not come back, read its log."
+          summary: "Router {{ $labels.instance }} stopped responding to Prometheus scrapes while another router remains active"
+          description: "The primary continues to serve requests, but no standby is available if it fails. On hosts managed over SSH, restart the failed router with --standby-of pointing to the primary. On Kubernetes, the StatefulSet automatically restarts the router pod, which rejoins the pair as the standby. Check the pod logs if it fails to restart."
 
       - alert: NarwhalNoRouterReady
         expr: (max by (fleet) (narwhal_router_ready{job="narwhal-router"} and on (fleet, instance) (timestamp(narwhal_router_ready{job="narwhal-router"}) > time() - 30)) or count by (fleet) (up{job="narwhal-router"}) * 0) < 1 and on (fleet) count by (fleet) (timestamp(up{job="narwhal-router"}) > time() - 30) >= 1 unless on (fleet) ((up{job="narwhal-router"} == 0 and on (fleet, instance) (timestamp(up{job="narwhal-router"}) > time() - 30)) unless on (fleet) (timestamp(narwhal_router_role{job="narwhal-router",role="active"}) > time() - 30 and narwhal_router_role{job="narwhal-router",role="active"} == 1))

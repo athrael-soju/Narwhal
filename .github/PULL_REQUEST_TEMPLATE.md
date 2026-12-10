@@ -12,10 +12,10 @@ List each check and its result. If a check is pending, open a draft.
 
 ## Live test results
 
-For each required [live test](https://github.com/athrael-soju/Narwhal/blob/main/DEVELOPMENT.md#live-tests), list the label, backend, number of engines, result and commit SHA.
+For each required [live test](https://github.com/athrael-soju/Narwhal/blob/main/DEVELOPMENT.md#live-tests), list the label, backend, number of engines, result, and commit SHA. You may include the GPU setup (such as GPU model, count, and driver) and public model name.
 
-Keep hardware/model selections and raw evidence in private execution records. Include a sanitized evidence reference when applicable.
+Keep raw run outputs and private execution records out of the pull request. Include a sanitized evidence reference when applicable.
 
 ## Review context
 
-For a bug fix, include reproduction steps. Remove credentials, live addresses, private paths and hardware/model identifiers from attached logs or configuration.
+For a bug fix, include reproduction steps. Remove credentials, live addresses, and private paths from attached logs or configuration.

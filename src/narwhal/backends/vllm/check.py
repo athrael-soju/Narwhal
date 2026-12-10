@@ -29,7 +29,10 @@ def probe(context: CheckContext) -> list[str]:
 expected = json.loads(__import__('sys').argv[1])
 observed = {name: m.version(name) for name in expected}
 print(json.dumps(observed))
-assert observed == expected, 'image package versions differ'
+assert all(
+    (found if '+' in expected[name] else found.split('+', 1)[0]) == expected[name]
+    for name, found in observed.items()
+), 'image package versions differ'
 pins = json.loads(__import__('sys').argv[7])
 if pins:
     plugin = Path(str(m.distribution('vllm-gguf-plugin').locate_file('vllm_gguf_plugin')))

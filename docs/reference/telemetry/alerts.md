@@ -17,7 +17,7 @@ The monitoring stack and the Helm chart load the same rules. The table groups th
 | Engines | `NarwhalEngineNodeNotReady` | `page` | 1m | Engine {{ $labels.iid }} is on Kubernetes node {{ $labels.node }}, which is not Ready. |
 | Engines | `NarwhalEngineEjected` | `page` | 1m | The breaker is keeping {{ $value }} engine(s) out of scheduling. |
 | Routers | `NarwhalRouterDown` | `page` | 2m | Router {{ $labels.instance }} stopped responding to its scrape, and no router is active. |
-| Routers | `NarwhalStandbyRouterDown` | `warn` | 2m | Router {{ $labels.instance }} stopped responding to its scrape while another router is active. |
+| Routers | `NarwhalStandbyRouterDown` | `warn` | 2m | Router {{ $labels.instance }} stopped responding to Prometheus scrapes while another router remains active. |
 | Routers | `NarwhalNoRouterReady` | `page` | 1m | No router of the fleet admits traffic. |
 | Routers | `NarwhalMultipleRoutersReady` | `page` | 30s | {{ $value }} routers admit traffic at once. |
 | Requests | `NarwhalErrorBurst` | `warn` | 5m | Requests failing at {{ $value \| printf "%.2f" }}/s over 5m. |
@@ -81,7 +81,7 @@ No router controls the fleet. Check the router process, its metrics endpoint and
 
 ## `NarwhalStandbyRouterDown`
 
-The primary serves, and the pair has no standby to take over. On SSH hosts, restart the stopped router with `--standby-of` set to the primary. On Kubernetes, the StatefulSet restarts the router pod, which rejoins as the standby. If the pod does not come back, read its log.
+The primary continues to serve requests, but no standby is available if it fails. On hosts managed over SSH, restart the failed router with `--standby-of` pointing to the primary. On Kubernetes, the StatefulSet automatically restarts the router pod, which rejoins the pair as the standby. Check the pod logs if it fails to restart.
 
 ```promql
 (up{job="narwhal-router"} == 0 and on (fleet, instance) (timestamp(up{job="narwhal-router"}) > time() - 30)) and on (fleet) (timestamp(narwhal_router_role{job="narwhal-router",role="active"}) > time() - 30 and narwhal_router_role{job="narwhal-router",role="active"} == 1)

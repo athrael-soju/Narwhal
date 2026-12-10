@@ -93,7 +93,10 @@ def settings(expected: dict[str, str], args: list[str]) -> dict:
     import importlib.metadata as metadata
 
     observed = {name: metadata.version(name) for name in expected}
-    if observed != expected:
+    if any(
+        (found if "+" in expected[name] else found.split("+", 1)[0]) != expected[name]
+        for name, found in observed.items()
+    ):
         raise ValueError(f"image package versions differ: {json.dumps(observed)}")
     server_command(args)
     path = option(args, "--config")

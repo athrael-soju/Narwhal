@@ -45,7 +45,7 @@ A request that finds no free admission seat waits in the admission queue when `s
 The queue grants seats in arrival order. A request leaves the queue without a seat in these cases:
 
 - The queue already has `serving.queue_capacity` requests when the request arrives. The router rejects the request.
-- The request has waited `serving.queue_timeout_s`. The router returns HTTP 504 with `queue_expired`. The same budget covers the wait for a prefill seat, but a request that runs out of time there gets HTTP 504 with `expired`.
+- The request waits longer than `serving.queue_timeout_s`. The router returns HTTP 504 with `queue_expired`. That same time limit also applies while waiting for a prefill seat, except the error type is `expired` instead of `queue_expired`.
 - The request reaches its deadline.
 - In `predictive` mode, the request fails an admission check while it waits. The router refuses the request.
 
@@ -112,7 +112,13 @@ The backoff before attempt `n + 1` is a random time between zero and this bound:
 bound = min(serving.retry_cap_s, serving.retry_base_s * 2 ^ (n - 1))
 ```
 
-The new attempt places both legs again, but never runs a leg on an engine that already failed that leg. An engine that couldn't be reached or dropped the connection is excluded from both legs. If the decode leg connected and then failed before any output reached the client, the retry also avoids the prefill engine of that attempt. When these exclusions rule out every engine for a leg, the request fails with HTTP 503 `backend_unavailable`.
+On a retry, the router places both legs again and skips engines involved in earlier failures:
+
+- **Leg failure:** skip that engine for the same leg.
+- **Unreachable engine or dropped connection:** skip that engine for both legs.
+- **Decode failure after connecting, before any output:** also skip that attempt's prefill engine for prefill.
+
+If no engine is left for a leg, the router returns HTTP 503 `backend_unavailable`.
 
 In `predictive` mode, a retry skips the TTFT check and keeps the decode checks.
 

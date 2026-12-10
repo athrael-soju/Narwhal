@@ -140,6 +140,7 @@ def towncrier_tree(
 @pytest.mark.parametrize(
     ("name", "expected"),
     [
+        ("01-vllm.highlight.md", "highlight"),
         ("101.fixed.md", "fixed"),
         ("journal-rotation.added.md", "added"),
         ("1050.breaking.1.md", "breaking"),
@@ -161,6 +162,8 @@ def test_build_changelog_compiles_fragments_and_updates_compare_links(tree):
         tree,
         version="0.57.0",
         extra={
+            "changelog.d/b-second.highlight.md": "Alpha highlight.\n",
+            "changelog.d/a-first.highlight.md": "Zulu highlight.\n",
             "changelog.d/101.added.md": "Add `--dry-run` to `narwhal deploy plan`.\n",
             "changelog.d/102.breaking.md": "Require `http://` on engine URLs.\n",
             "changelog.d/103.changed.md": "- Raise default timeout to 30 seconds.\n",
@@ -175,10 +178,15 @@ def test_build_changelog_compiles_fragments_and_updates_compare_links(tree):
         "102.breaking.md",
         "103.changed.md",
         "104.fixed.md",
+        "a-first.highlight.md",
+        "b-second.highlight.md",
     ]
     assert release.fragments(root) == []
     assert release.validate(root) == "0.57.0"
     assert release.notes(root, "0.57.0") == (
+        "### Highlights\n\n"
+        "- Zulu highlight.\n"
+        "- Alpha highlight.\n\n"
         "### Added\n\n"
         "- Add `--dry-run` to `narwhal deploy plan`.\n\n"
         "### Changed\n\n"
@@ -242,6 +250,7 @@ def test_check_version_bump_rejects_mismatched_semver(version, body, match):
     ("version", "body"),
     [
         ("0.56.1", "### Fixed\n\n- Fix a bug."),
+        ("0.56.1", "### Highlights\n\n- Fix startup stall.\n\n### Fixed\n\n- Fix a bug."),
         ("0.57.0", "### Added\n\n- Feature.\n\n### Changed\n\n- **Breaking:** Drop flag."),
         ("1.3.0", "### Added\n\n- Feature."),
         ("2.0.0", "### Changed\n\n- **Breaking:** Drop flag."),

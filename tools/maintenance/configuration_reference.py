@@ -290,7 +290,7 @@ def _entries(node: Mapping[str, Any], path: str, stages: tuple[str, ...] = ()) -
 
 
 def _named_values(properties: Mapping[str, Any]) -> tuple[str, ...]:
-    """Allowed values of the fields of an object that a description can name, such as `Exists`."""
+    """Return permitted field values that a description can refer to by name, such as `Exists`."""
     found = (str(value) for child in properties.values() for value in child.get("enum") or ())
     return tuple(dict.fromkeys(value for value in found if value[:1].isupper()))
 

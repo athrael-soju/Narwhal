@@ -150,17 +150,17 @@ narwhal-check --fleet fleet.json --calibrate-first-token \
 
 Use `--check-output` to verify that responses are still correct when prefill and decode run on different engines. Each prompt contains a random code that the response must repeat. The check supports vLLM, SGLang, and TensorRT-LLM.
 
-Set `engine.first_token_calibration_path` in the fleet file and `NARWHAL_ROUTER_TOKEN` to the router's control token, then run the command on the active router's host:
+Set `engine.first_token_calibration_path` in the fleet file, set `NARWHAL_ROUTER_TOKEN` to the router's control token, and run the command on the host of the router that controls the fleet:
 
 ```bash
 narwhal-check --fleet fleet.json --check-output \
   --router-url http://127.0.0.1:8000 --journal journal.jsonl
 ```
 
-1. The command sends 300 prompts to a single prefill engine. If any code is missing, it reports an invalid run, since the model or engine gets the answer wrong even without a KV transfer. This step can take several minutes on SGLang, where a prefill engine returns one token per request.
-2. The command sends 300 prompts through the router and checks the journal to see which engines served them. Only requests that used two engines without a retry count. The command replaces the rest with new prompts, up to three times.
+1. `narwhal-check` sends 300 prompts to a single prefill engine. If any response omits its code, it reports an invalid run because the model or engine failed even without a KV transfer. On SGLang, this step can take several minutes because a prefill engine returns one token per request.
+2. Next, it sends 300 prompts through the router and reads the journal to check which engines served each request. Only unretried requests split across two engines count; it replaces any others with new prompts for up to three more rounds.
 
-Prompts come in four lengths: one token below a KV block boundary, exactly on it, one token above it, and the longest that still leaves room for the response within the calibrated length. The command retries requests that return HTTP 429 or 503. It exits with status 1 if a code is missing or fewer than 300 requests count.
+Prompts use four lengths: one token below a KV block boundary, on the boundary, one token above it, and the longest length that leaves room for the response within the calibrated length. `narwhal-check` retries on HTTP 429 or HTTP 503, and exits with status 1 if any response omits its code or fewer than 300 split requests count.
 
 ## Check the result
 
