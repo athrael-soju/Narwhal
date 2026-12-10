@@ -17,7 +17,7 @@ For the fields of the manifest, see [Release manifest](../reference/files/releas
 
 ## Release artifacts
 
-Each GitHub release includes the Python wheel, the source distribution, the release manifest `narwhal-release-manifest.json` and the manifest signature bundle `narwhal-release-manifest.json.sigstore.json`. The manifest lists every image of the release by digest:
+Each GitHub release includes the Python wheel, the source distribution, the release manifest `narwhal-release-manifest.json`, the manifest signature bundle `narwhal-release-manifest.json.sigstore.json` and the build provenance file `narwhal-inference.intoto.jsonl`. The manifest lists every image of the release by digest:
 
 | Entry | Image |
 | --- | --- |
@@ -115,6 +115,24 @@ gh attestation verify narwhal_inference-<version>-py3-none-any.whl --repo athrae
 ```
 
 Repeat both commands for `narwhal_inference-<version>.tar.gz`. PyPI publishes its own publish attestation for each file at `https://pypi.org/integrity/narwhal-inference/<version>/<file>/provenance`.
+
+### Verify the distributions against the provenance file
+
+`narwhal-inference.intoto.jsonl` holds the signed build provenance of the wheel and the source archive, as one Sigstore bundle. With `--bundle`, `gh attestation verify` reads the provenance from this file instead of from GitHub's attestation store. Download the file into the directory that holds the distributions:
+
+```bash
+gh release download v<version> --repo athrael-soju/Narwhal --pattern narwhal-inference.intoto.jsonl
+```
+
+Check the wheel against the file:
+
+```bash
+gh attestation verify narwhal_inference-<version>-py3-none-any.whl --repo athrael-soju/Narwhal \
+  --cert-identity-regex '^https://github\.com/athrael-soju/Narwhal/\.github/workflows/release\.yml@refs/heads/main$' \
+  --bundle narwhal-inference.intoto.jsonl
+```
+
+Repeat the command for `narwhal_inference-<version>.tar.gz`. The command fails for a file whose SHA-256 is not among the digests listed in the provenance.
 
 ## Pin the release in a fleet
 

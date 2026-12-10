@@ -473,9 +473,18 @@ jobs:
           subject-digest: ${{ needs.image.outputs.host-digest }}
           push-to-registry: true
       - name: Attest the distributions' build provenance
+        id: provenance
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-path: dist/*
+      # OpenSSF Scorecard finds the provenance of a release by the .intoto.jsonl file name.
+      - name: Write the distributions' provenance file
+        env:
+          BUNDLE: ${{ steps.provenance.outputs.bundle-path }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/provenance"
+          cp "$BUNDLE" "$RUNNER_TEMP/provenance/narwhal-inference.intoto.jsonl"
       - name: Attest the distributions' SBOM
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
@@ -507,11 +516,19 @@ jobs:
             gh attestation verify "$file" --repo "$GITHUB_REPOSITORY" \
               --cert-identity-regex "$CERTIFICATE_IDENTITY_REGEXP" \
               --predicate-type "$DISTRIBUTION_SBOM_TYPE" > /dev/null
+            gh attestation verify "$file" --repo "$GITHUB_REPOSITORY" \
+              --cert-identity-regex "$CERTIFICATE_IDENTITY_REGEXP" \
+              --bundle "$RUNNER_TEMP/provenance/narwhal-inference.intoto.jsonl" > /dev/null
           done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-manifest-bundle
           path: ${{ runner.temp }}/manifest/narwhal-release-manifest.json.sigstore.json
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-provenance
+          path: ${{ runner.temp }}/provenance/narwhal-inference.intoto.jsonl
           if-no-files-found: error
 
   attach:
@@ -532,7 +549,13 @@ jobs:
         with:
           name: release-manifest-bundle
           path: manifest
-      - name: Attach the manifest and its bundle to the release
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-provenance
+          path: manifest
+      # A retry attests again and writes another bundle and provenance file, so it keeps the
+      # attached ones, which name the same distributions.
+      - name: Attach the manifest, its bundle and the provenance file to the release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -540,7 +563,8 @@ jobs:
           attached=$(gh release view "v$VERSION" --repo "$GITHUB_REPOSITORY" \
             --json assets --jq '.assets[].name')
           upload=()
-          for file in narwhal-release-manifest.json narwhal-release-manifest.json.sigstore.json; do
+          for file in narwhal-release-manifest.json narwhal-release-manifest.json.sigstore.json \
+            narwhal-inference.intoto.jsonl; do
             if ! grep -qxF "$file" <<< "$attached"; then
               upload+=("manifest/$file")
               continue

@@ -14,11 +14,13 @@ import pytest
 import yaml
 
 from narwhal.deployment.spec import release_manifest
+from tools.maintenance import release as release_tool
 
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOWS = ROOT / ".github" / "workflows"
 RELEASE_PAGE = ROOT / "docs" / "deploy" / "release.md"
 RELEASE_GATE = "needs.inspect.outputs.release == 'true'"
+PROVENANCE = "narwhal-inference.intoto.jsonl"
 PUBLISHING_RUN = re.compile(
     r"\bdocker push\b|\bhelm push\b|push-chart|\bcosign (?:sign|attest)\b|release\.py publish"
     r"|\bgh release upload\b"
@@ -455,6 +457,91 @@ def test_the_sign_job_verifies_both_attestations_of_each_distribution(sign):
         assert sign.index(named(sign, name)) < sign.index(verify), name
 
 
+def test_the_sign_job_writes_and_checks_the_provenance_file(sign):
+    provenance = named(sign, "Attest the distributions' build provenance")
+    written = named(sign, "Write the distributions' provenance file")
+    verify = named(sign, "Verify each signature as the deployment page does")
+    [upload] = [
+        step
+        for step in sign
+        if step.get("uses", "").startswith("actions/upload-artifact@")
+        and step["with"]["name"] == "release-provenance"
+    ]
+    path = f"$RUNNER_TEMP/provenance/{PROVENANCE}"
+
+    assert written["env"] == {"BUNDLE": "${{ steps.provenance.outputs.bundle-path }}"}
+    assert f'cp "$BUNDLE" "{path}"' in written["run"]
+    assert (
+        'gh attestation verify "$file" --repo "$GITHUB_REPOSITORY" '
+        f'--cert-identity-regex "$CERTIFICATE_IDENTITY_REGEXP" --bundle "{path}" > /dev/null'
+    ) in joined(verify["run"])
+    assert upload["with"]["path"] == "${{ runner.temp }}/provenance/" + PROVENANCE
+    assert upload["with"]["if-no-files-found"] == "error"
+    assert sign.index(provenance) < sign.index(written) < sign.index(verify) < sign.index(upload)
+    assert provenance["id"] == "provenance"
+
+
+def test_the_attach_job_uploads_each_asset_publish_leaves_out(jobs):
+    downloads = [
+        step["with"]
+        for step in jobs["attach"]["steps"]
+        if step.get("uses", "").startswith("actions/download-artifact@")
+    ]
+    attached = re.search(r"for file in (.*?); do", script(jobs["attach"]))
+
+    assert {"name": "release-provenance", "path": "manifest"} in downloads
+    assert attached is not None
+    assert set(attached[1].split()) == release_tool.ATTACHED_ASSETS
+
+
+ATTACH_GH = """
+case "$1 $2" in
+  "release view") printf '%s\\n' $HELD ;;
+  "release download") mkdir -p attached; cp "manifest/$7" attached/ ;;
+  "release upload") shift 5; echo "$@" >> uploaded ;;
+esac
+"""
+
+
+@pytest.mark.parametrize(
+    ("held", "uploaded"),
+    [
+        (
+            "",
+            "manifest/narwhal-release-manifest.json "
+            "manifest/narwhal-release-manifest.json.sigstore.json "
+            f"manifest/{PROVENANCE}\n",
+        ),
+        (
+            "narwhal-release-manifest.json narwhal-release-manifest.json.sigstore.json",
+            f"manifest/{PROVENANCE}\n",
+        ),
+        (
+            "narwhal-release-manifest.json narwhal-release-manifest.json.sigstore.json "
+            + PROVENANCE,
+            None,
+        ),
+    ],
+    ids=["first-run", "before-provenance", "retry"],
+)
+def test_a_retry_keeps_the_attached_provenance_file(jobs, tmp_path, run_step, held, uploaded):
+    step = named(
+        jobs["attach"]["steps"],
+        "Attach the manifest, its bundle and the provenance file to the release",
+    )
+    (tmp_path / "manifest").mkdir()
+    for name in release_tool.ATTACHED_ASSETS:
+        (tmp_path / "manifest" / name).write_text(name)
+
+    result = run_step(step, ATTACH_GH, VERSION="1.0.0", HELD=held)
+
+    assert result.returncode == 0, result.stderr
+    if uploaded is None:
+        assert not (tmp_path / "uploaded").exists()
+    else:
+        assert (tmp_path / "uploaded").read_text() == uploaded
+
+
 def test_a_retry_attests_no_distribution_that_differs_from_a_published_one(sign):
     checked = [
         index
@@ -487,6 +574,25 @@ def test_the_release_page_checks_the_attestations_the_sign_job_writes(jobs):
         assert option(command, "--cert-identity-regex") == env["CERTIFICATE_IDENTITY_REGEXP"]
     assert "--predicate-type" not in checked[0]
     assert option(checked[1], "--predicate-type") == env["DISTRIBUTION_SBOM_TYPE"]
+
+
+def test_the_release_page_checks_the_provenance_file_the_release_holds(jobs):
+    page = RELEASE_PAGE.read_text()
+    found = re.search(
+        r"(?ms)^### Verify the distributions against the provenance file\n(.*?)(?=^#{1,3} )", page
+    )
+    assert found is not None
+    [command] = re.findall(r"(?m)^gh attestation verify (?:[^\n]*\\\n)*[^\n]*$", found[1])
+    checked = shlex.split(command.replace("\\\n", " "))
+
+    assert checked[3] == "narwhal_inference-<version>-py3-none-any.whl"
+    assert checked[checked.index("--repo") + 1] == "athrael-soju/Narwhal"
+    assert (
+        checked[checked.index("--cert-identity-regex") + 1]
+        == (jobs["sign"]["env"]["CERTIFICATE_IDENTITY_REGEXP"])
+    )
+    assert checked[checked.index("--bundle") + 1] == PROVENANCE
+    assert f"--pattern {PROVENANCE}" in found[1]
 
 
 def workflow_uses() -> list[tuple[str, str]]:
