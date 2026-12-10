@@ -128,6 +128,8 @@ COMPLETIONS = Page(
                     "`prompt_embeds` contains one prompt; when set, `prompt` must be absent or "
                     "empty.",
                     "`messages` is an array of objects.",
+                    "Each media part in `messages` is of a type that the backend is tested "
+                    "with. See [Media types](../backends.md#media-types).",
                     "Each `image_url` and `audio_url` in `messages` is a `data:` URL, or an HTTP "
                     "or HTTPS URL whose host is in `serving.media_domains`. Each `video_url` is "
                     "an HTTP or HTTPS URL on such a host.",
@@ -148,7 +150,12 @@ COMPLETIONS = Page(
             )
             + "\n\nThe router returns HTTP 413 if the request body exceeds "
             "`serving.max_request_bytes`, and HTTP 404 (`model_not_found`) if `model` does not "
-            "match the served model.",
+            "match the served model.\n\n"
+            "Media in a `data:` URL or an `input_audio` part counts toward "
+            "`serving.max_request_bytes` in base64, which takes 4 bytes for every 3 bytes of "
+            "the file. With the default limit of 4 MiB (4,194,304 bytes), a request carries at "
+            "most 3 MiB (3,145,728 bytes) of inline media, less three quarters of the size of "
+            "the rest of the body. To accept larger media, raise `serving.max_request_bytes`.",
         ),
         (
             "Backend fields and output limits",

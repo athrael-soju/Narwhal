@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any
 
@@ -11,16 +12,25 @@ import httpx
 from ...engines.client import EngineError
 from ...engines.prefix import CacheNamespace, non_negative_ints, prefix_identities
 from ...types import Instance, Request
-from ..completion import cacheable_render
+from ..completion import cacheable_render, message_text
 from ..retry import transient
 
 if TYPE_CHECKING:
     from ...config.model import EngineContract
     from .routing import NarwhalRouter
 
+log = logging.getLogger("narwhal.router")
+
 HASH_THREAD_TOKENS = 8192
 TOKENIZE_BACKOFF_S = 1.0
 TOKENIZE_BACKOFF_MAX_S = 30.0
+# Weight of the latest engine count in the tokens per media part.
+MEDIA_TOKENS_WEIGHT = 0.2
+
+
+def _slow(exc: EngineError) -> bool:
+    """Whether a count failed because the engine answered too late."""
+    return isinstance(exc.__cause__, TimeoutError | httpx.ReadTimeout | httpx.WriteTimeout)
 
 
 def _hash_prompt(
@@ -43,6 +53,7 @@ class RequestSizer:
         self.backoff: dict[str, tuple[int, float]] = {}
         self._contract: EngineContract | None = None
         self._fingerprint = ""
+        self.media_tokens: float | None = None
 
     async def size(
         self, body: dict[str, Any]
@@ -56,6 +67,7 @@ class RequestSizer:
             and non_negative_ints(prompt)
         ):
             return len(prompt), *(await self._cache_evidence(body, prompt))
+        media = message_text(body)[1] if "messages" in body else 0
         if self.router.cfg.tokenize:
             live = self.router.scheduler.live_instances()
             attempts = min(len(live), self.router.cfg.serving.max_attempts)
@@ -69,6 +81,10 @@ class RequestSizer:
                         engine.url, body, self.router.cfg.tokenize_timeout_s, strict=True
                     )
                 except EngineError as exc:
+                    if media and _slow(exc):
+                        # Engines process the media to count its tokens, which can take longer.
+                        log.warning("estimated a media prompt: %s", exc)
+                        break
                     self._count_failed(engine, exc)
                     untried = [
                         inst
@@ -81,6 +97,8 @@ class RequestSizer:
                 if got is None:
                     break
                 self.backoff.pop(engine.iid, None)
+                if media:
+                    self._learn_media(body, got.count, media)
                 if got.token_ids is None:
                     return got.count, {}, {}, {}
                 return got.count, *(await self._cache_evidence(body, got.token_ids))
@@ -174,11 +192,19 @@ class RequestSizer:
         if request.cached_tokens != before:
             self.router.controller.demand.reprice_arrival(request)
 
+    def _learn_media(self, body: dict[str, Any], count: int, media: int) -> None:
+        text = message_text(body)[0]
+        seen = max(0.0, count - len(text) / self.router.cfg.chars_per_token) / media
+        last = self.media_tokens
+        self.media_tokens = seen if last is None else last + MEDIA_TOKENS_WEIGHT * (seen - last)
+
     def estimate_length(self, body: dict[str, Any]) -> int:
-        """Prompt token count estimated from the character count."""
+        """Prompt token count estimated from the text and the media parts of a body."""
         raw = body.get("prompt")
+        media = 0
         if raw is None:
-            raw = "".join(str(m.get("content", "")) for m in body.get("messages", []) or [])
+            raw, media = message_text(body)
         if isinstance(raw, list):
             return len(raw)
-        return max(1, int(len(str(raw)) / self.router.cfg.chars_per_token))
+        text = int(len(str(raw)) / self.router.cfg.chars_per_token)
+        return max(1, text + round(media * (self.media_tokens or 0.0)))

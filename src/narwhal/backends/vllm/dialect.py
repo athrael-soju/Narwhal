@@ -26,6 +26,7 @@ class VllmDialect(EngineDialect):
         "add_special_tokens",
     )
     kv_reserved_blocks = 1
+    media_types = ("image",)
 
     def request_id(self, rid: str) -> tuple[dict[str, str], dict[str, Any]]:
         """Headers and body fields that carry a request ID to the engine."""

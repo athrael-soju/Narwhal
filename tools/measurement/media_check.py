@@ -1,0 +1,371 @@
+"""Checks of chat requests whose image carries a random code, sent to one engine and the router."""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import base64
+import json
+import random
+import secrets
+import struct
+import sys
+import time
+import uuid
+import zlib
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+from functools import partial
+from pathlib import Path
+from typing import Any
+
+import httpx
+
+ROOT = Path(__file__).resolve().parents[2]
+for entry in (ROOT, ROOT / "src"):
+    if str(entry) not in sys.path:
+        sys.path.insert(0, str(entry))
+
+from narwhal.config import EngineSpec, FleetConfig
+from narwhal.diagnostics.check.output import FILLER, await_rows, has_code, split
+from narwhal.engines.engine_key import EngineKey
+
+DESCRIPTION = (
+    "Send chat requests with a PNG image that shows a random 8-digit code, and ask the model to "
+    "read it. codes: send --requests requests to one engine, then send requests through the "
+    "router until --requests of them ran on two engines without a retry. lengths: send "
+    "--requests requests with images of different sizes through the router, and compare the "
+    "prompt length in the journal with the engine's usage.prompt_tokens. cache: send --requests "
+    "pairs of requests with the same text and different images, one after the other. Exit 1 "
+    "when an answer lacks its own code, or when a length differs by more than --tolerance."
+)
+
+CODE_DIGITS = 8
+CONCURRENCY = 4
+OUTPUT_TOKENS = 32
+ROUNDS = 4
+REFUSAL_WAIT_S = 1.0
+CHAT = "/v1/chat/completions"
+QUESTION = "Read the 8-digit number in the image. Reply with the digits only."
+# Shortest and longest image sides. The largest noisy image takes about 1.4 MB.
+SIDES = (256, 896)
+WHITE = b"\xff\xff\xff"
+# Maps random bytes to the light values 192 to 255, so that the black digits stand out.
+LIGHT = bytes(value | 0xC0 for value in range(256))
+# 5 by 7 bitmaps of the digits, one string of 5 pixels per row.
+GLYPHS = {
+    "0": ("01110", "10001", "10011", "10101", "11001", "10001", "01110"),
+    "1": ("00100", "01100", "00100", "00100", "00100", "00100", "01110"),
+    "2": ("01110", "10001", "00001", "00010", "00100", "01000", "11111"),
+    "3": ("11111", "00010", "00100", "00010", "00001", "10001", "01110"),
+    "4": ("00010", "00110", "01010", "10010", "11111", "00010", "00010"),
+    "5": ("11111", "10000", "11110", "00001", "00001", "10001", "01110"),
+    "6": ("00110", "01000", "10000", "11110", "10001", "10001", "01110"),
+    "7": ("11111", "00001", "00010", "00100", "01000", "01000", "01000"),
+    "8": ("01110", "10001", "10001", "01110", "10001", "10001", "01110"),
+    "9": ("01110", "10001", "10001", "01111", "00001", "00010", "01100"),
+}
+
+
+def _chunk(kind: bytes, data: bytes) -> bytes:
+    return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
+
+def code_png(code: str, width: int, height: int, noise: random.Random | None = None) -> bytes:
+    """RGB PNG that shows the digits of a code in black, on white or on light gray noise."""
+    columns = len(code) * 6 - 1
+    scale = max(1, min((width * 9 // 10) // columns, (height * 9 // 10) // 7))
+    left, top = (width - columns * scale) // 2, (height - 7 * scale) // 2
+    rows = bytearray()
+    for y in range(height):
+        rows.append(0)
+        line = bytearray(noise.randbytes(width * 3).translate(LIGHT) if noise else WHITE * width)
+        glyph_row = (y - top) // scale
+        if y >= top and glyph_row < 7:
+            for index, digit in enumerate(code):
+                for x, bit in enumerate(GLYPHS[digit][glyph_row]):
+                    if bit == "1":
+                        start = (left + (index * 6 + x) * scale) * 3
+                        line[start : start + scale * 3] = bytes(scale * 3)
+        rows += line
+    header = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + _chunk(b"IHDR", header)
+        + _chunk(b"IDAT", zlib.compress(bytes(rows), 6))
+        + _chunk(b"IEND", b"")
+    )
+
+
+@dataclass(frozen=True)
+class MediaPrompt:
+    """Chat messages with an image and the code that the image shows."""
+
+    messages: list[dict[str, Any]]
+    code: str
+    image_bytes: int
+
+
+def media_prompt(width: int, height: int, *, prefix: str = "", noise: bool = True) -> MediaPrompt:
+    """Prompt with a new code in an image of a size, after an optional text."""
+    code = "".join(secrets.choice("0123456789") for _ in range(CODE_DIGITS))
+    png = code_png(code, width, height, random.Random(secrets.randbits(64)) if noise else None)
+    url = "data:image/png;base64," + base64.b64encode(png).decode()
+    content = [
+        {"type": "text", "text": prefix + QUESTION},
+        {"type": "image_url", "image_url": {"url": url}},
+    ]
+    return MediaPrompt([{"role": "user", "content": content}], code, len(png))
+
+
+def sizes(count: int) -> list[tuple[int, int]]:
+    """Image sizes from the shortest to the longest side, with two aspect ratios."""
+    low, high = SIDES
+    step = (high - low) / max(1, count - 1)
+    shapes = []
+    for n in range(count):
+        width = int(low + step * n)
+        shapes.append((width, max(low, width * 3 // 4 if n % 2 else width // 2)))
+    return shapes
+
+
+def answer(payload: dict[str, Any]) -> str:
+    """Message text of a chat completion."""
+    text = payload["choices"][0]["message"]["content"]
+    if not isinstance(text, str):
+        raise ValueError(f"no message text in {json.dumps(payload)[:300]}")
+    return text
+
+
+Ask = Callable[[MediaPrompt], Awaitable[str]]
+
+
+class MediaCheck:
+    """Requests with a code in their image, sent to one engine and through the router."""
+
+    def __init__(
+        self,
+        cfg: FleetConfig,
+        router_url: str,
+        journal: Path,
+        engine: str | None = None,
+        *,
+        transport: httpx.AsyncBaseTransport | None = None,
+    ) -> None:
+        self.cfg = cfg
+        self.router_url = router_url.rstrip("/")
+        self.journal = journal
+        self.transport = transport
+        found = [spec for spec in cfg.engines if engine in (None, spec.iid)]
+        if not found:
+            raise ValueError(f"the fleet file has no engine {engine}")
+        self.engine: EngineSpec = found[0]
+
+    async def run(self, mode: str, requests: int, tolerance: float) -> int:
+        """Run a check and return the exit status."""
+        if not self.journal.is_file():
+            raise ValueError(f"{self.journal} is not a journal file")
+        key = EngineKey(self.cfg, transport=self.transport)
+        async with (
+            key.client(timeout=self.cfg.request_timeout_s, transport=self.transport) as engines,
+            httpx.AsyncClient(
+                timeout=self.cfg.request_timeout_s, transport=self.transport
+            ) as self.router,
+        ):
+            self.engines = engines
+            if mode == "codes":
+                return await self.codes(requests)
+            if mode == "lengths":
+                return await self.lengths(requests, tolerance)
+            return await self.cache(requests)
+
+    def body(self, prompt: MediaPrompt, *, stream: bool = False) -> dict[str, Any]:
+        """Greedy chat request of a prompt."""
+        body: dict[str, Any] = {
+            "model": self.cfg.model,
+            "messages": prompt.messages,
+            "max_tokens": OUTPUT_TOKENS,
+            "temperature": 0.0,
+        }
+        if stream:
+            body |= {"stream": True, "stream_options": {"include_usage": True}}
+        return body
+
+    async def ask_engine(self, prompt: MediaPrompt) -> str:
+        """Answer of one engine without a KV transfer."""
+        response = await self.engines.post(self.engine.url + CHAT, json=self.body(prompt))
+        if response.status_code != 200:
+            raise ValueError(f"HTTP {response.status_code}: {response.text[:300]}")
+        return answer(response.json())
+
+    async def post_router(self, body: dict[str, Any], rid: str) -> httpx.Response:
+        """Router response to a body, sent again while the router is overloaded."""
+        deadline = time.monotonic() + self.cfg.request_timeout_s
+        while True:
+            response = await self.router.post(
+                self.router_url + CHAT, json=body, headers={"x-request-id": rid}
+            )
+            if response.status_code not in (429, 503) or time.monotonic() >= deadline:
+                return response
+            await asyncio.sleep(REFUSAL_WAIT_S)
+
+    async def ask_router(self, prompt: MediaPrompt, served: set[str]) -> str:
+        """Answer through the router, with the request ID recorded in served."""
+        rid = f"media-check-{uuid.uuid4().hex}"
+        response = await self.post_router(self.body(prompt), rid)
+        served.add(rid)
+        if response.status_code != 200:
+            raise ValueError(f"HTTP {response.status_code}: {response.text[:300]}")
+        return answer(response.json())
+
+    async def missing(self, prompts: list[MediaPrompt], ask: Ask, slots: int) -> list[str]:
+        """Description of each answer that lacks its code."""
+        limit = asyncio.Semaphore(slots)
+
+        async def one(prompt: MediaPrompt) -> str | None:
+            async with limit:
+                try:
+                    text = await ask(prompt)
+                except (httpx.HTTPError, ValueError, LookupError, TypeError) as error:
+                    return f"{prompt.image_bytes} bytes: {type(error).__name__}: {error}"
+            if has_code(text, prompt.code):
+                return None
+            return f"{prompt.image_bytes} bytes: expected {prompt.code}, received {text!r}"
+
+        found = await asyncio.gather(*(one(prompt) for prompt in prompts))
+        return [item for item in found if item is not None]
+
+    def prompts(self, count: int) -> list[MediaPrompt]:
+        """Prompts whose images take each size in turn."""
+        shapes = sizes(8)
+        return [media_prompt(*shapes[n % len(shapes)]) for n in range(count)]
+
+    async def codes(self, requests: int) -> int:
+        """Check the codes of requests on one engine, then of split requests."""
+        alone = await self.missing(self.prompts(requests), self.ask_engine, CONCURRENCY)
+        if alone:
+            return failed(
+                f"invalid run: {len(alone)} of {requests} requests to {self.engine.iid} alone "
+                f"did not return their code ({alone[0]})"
+            )
+        print(f"  ok    {self.engine.iid} alone returned {requests} of {requests} codes")
+        counted = 0
+        for _ in range(ROUNDS):
+            served: set[str] = set()
+            prompts = self.prompts(requests - counted)
+            ask = partial(self.ask_router, served=served)
+            if wrong := await self.missing(prompts, ask, CONCURRENCY):
+                return failed(
+                    f"{len(wrong)} of {len(prompts)} requests through the router did not return "
+                    f"their code ({wrong[0]})"
+                )
+            rows = await await_rows(self.journal, served)
+            if unknown := len(served) - len(rows):
+                return failed(f"{self.journal} has no row for {unknown} requests")
+            counted += sum(map(split, rows.values()))
+            if counted >= requests:
+                print(f"  ok    {counted} of {counted} split requests returned their codes")
+                return 0
+        return failed(f"only {counted} of {requests} requests used two engines without a retry")
+
+    async def cache(self, pairs: int) -> int:
+        """Check pairs of requests with the same text and different images, one at a time."""
+        served: set[str] = set()
+        for n in range(pairs):
+            prefix = f"Request pair {n}. " + FILLER * 8
+            shape = sizes(8)[n % 8]
+            pair = [media_prompt(*shape, prefix=prefix) for _ in range(2)]
+            ask = partial(self.ask_router, served=served)
+            if wrong := await self.missing(pair, ask, 1):
+                return failed(f"pair {n}: a request did not return its own code ({wrong[0]})")
+        rows = await await_rows(self.journal, served)
+        both = sum(map(split, rows.values()))
+        print(f"  ok    {pairs} pairs returned their own codes, {both} requests on two engines")
+        return 0
+
+    async def lengths(self, requests: int, tolerance: float) -> int:
+        """Compare the router's prompt length of each request with the engine's."""
+        reported: dict[str, tuple[int, int]] = {}
+        for prompt in (media_prompt(*shape) for shape in sizes(requests)):
+            rid = f"media-check-{uuid.uuid4().hex}"
+            response = await self.post_router(self.body(prompt, stream=True), rid)
+            if response.status_code != 200:
+                return failed(f"HTTP {response.status_code}: {response.text[:300]}")
+            usage = stream_usage(response.text)
+            if usage is None:
+                return failed(f"the stream of {rid} has no usage.prompt_tokens")
+            reported[rid] = (prompt.image_bytes, usage)
+        rows = await await_rows(self.journal, set(reported))
+        worst = 0.0
+        for rid, (size, engine) in reported.items():
+            row = rows.get(rid)
+            if row is None:
+                return failed(f"{self.journal} has no row for {rid}")
+            error = abs(row["input_len"] - engine) / engine
+            worst = max(worst, error)
+            print(
+                f"  {'ok' if error <= tolerance else 'FAIL':5} {size} bytes: router "
+                f"{row['input_len']}, engine {engine} tokens ({error:.1%})"
+            )
+        if worst > tolerance:
+            return failed(f"a prompt length differs from the engine's by {worst:.1%}")
+        print(f"  ok    {requests} prompt lengths within {tolerance:.0%} of the engine's")
+        return 0
+
+
+def stream_usage(text: str) -> int | None:
+    """Prompt token count in the usage frame of an SSE stream."""
+    found = None
+    for line in text.splitlines():
+        if not line.startswith("data: ") or line == "data: [DONE]":
+            continue
+        try:
+            usage = json.loads(line[6:]).get("usage")
+        except (ValueError, AttributeError):
+            continue
+        if isinstance(usage, dict) and isinstance(usage.get("prompt_tokens"), int):
+            found = usage["prompt_tokens"]
+    return found
+
+
+def failed(problem: str) -> int:
+    """Print a problem and return the exit status."""
+    print(f"  FAIL  {problem}")
+    return 1
+
+
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    """Options of the media check."""
+    options = argparse.ArgumentParser(description=DESCRIPTION)
+    options.add_argument("mode", choices=("codes", "lengths", "cache"), help="check to run")
+    options.add_argument("--fleet", type=Path, required=True, help="router fleet file")
+    options.add_argument("--router-url", required=True, help="URL of the router that serves")
+    options.add_argument(
+        "--journal", type=Path, required=True, help="request journal of the router"
+    )
+    options.add_argument(
+        "--engine", help="engine ID in the fleet file for requests to one engine, the first one"
+    )
+    options.add_argument(
+        "--requests",
+        type=int,
+        help="number of requests, or of pairs for cache: 300 for codes, 20 for lengths, 100 "
+        "for cache",
+    )
+    options.add_argument(
+        "--tolerance", type=float, default=0.05, help="largest relative length difference"
+    )
+    return options.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Run the media check from the command line."""
+    args = parse_args(argv)
+    requests = args.requests or {"codes": 300, "lengths": 20, "cache": 100}[args.mode]
+    cfg = FleetConfig.load(args.fleet)
+    check = MediaCheck(cfg, args.router_url, args.journal, args.engine)
+    return asyncio.run(check.run(args.mode, requests, args.tolerance))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

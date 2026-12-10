@@ -28,7 +28,7 @@ To report a vulnerability, open a [GitHub security advisory](https://github.com/
 
 ## Media URLs
 
-An engine downloads the image, video and audio URLs in a chat request from its own network, where a client could point it at private services. By default, the router accepts only `data:` URLs for media and returns HTTP 400 for any other URL before it contacts an engine.
+An engine downloads the image, video and audio URLs in a chat request from its own network, where a client could point it at private services. By default, the router accepts only `data:` URLs for media and returns HTTP 400 for any other URL before it contacts an engine. It also refuses each media type that Narwhal is not tested with on the backend: see [Media types](../reference/backends.md#media-types).
 
 To let vLLM engines download media, list the hosts in `spec.serving.mediaDomains`. The router then also accepts HTTP and HTTPS URLs on those hosts, on any port. A listed host does not include its subdomains. `narwhal deploy` starts the engines with the same list and turns off redirects. Narwhal supports this setting only for vLLM, so `narwhal deploy` refuses it for SGLang and TensorRT-LLM.
 

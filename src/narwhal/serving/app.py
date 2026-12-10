@@ -433,7 +433,13 @@ async def _completion_body(
         message = "the request body is not valid JSON or has a value that the router cannot encode"
         return _invalid_refusal(state, message, None)
     dialect = router.engines.dialect
-    problem = completion_body_error(raw, dialect.reserved_fields, router.cfg.serving.media_domains)
+    problem = completion_body_error(
+        raw,
+        dialect.reserved_fields,
+        router.cfg.serving.media_domains,
+        dialect.media_types,
+        dialect.name,
+    )
     if problem is not None:
         return _invalid_refusal(state, *problem)
     problem = dialect.refused_request(request.url.path, raw)

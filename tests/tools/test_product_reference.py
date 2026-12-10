@@ -178,6 +178,14 @@ def test_role_model_table_has_a_row_for_each_role_model():
     )
 
 
+def test_media_types_table_lists_the_tested_media_of_each_backend():
+    tables = backend_tables([backends.load("sglang"), backends.load("vllm")])
+    media = tables[tables.index("## Media types") + 2]
+    assert media.splitlines()[2:] == ["| `sglang` | None |", "| `vllm` | Images |"]
+    parts = tables[tables.index("## Media types") + 4]
+    assert "| Images | `image_url`, `input_image` and `image_pil` |" in parts
+
+
 def test_contract_table_lists_versions_and_reference_pages():
     found = {"b": Contract("narwhal.b", 3, (1, 2)), "a": Contract("narwhal.a")}
     homes = {"a": ("A page", "a.md"), "b": ("This page", "#b")}

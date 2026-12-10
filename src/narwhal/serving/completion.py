@@ -18,6 +18,19 @@ VIDEO_SOURCE = "video_url in messages must be a web URL from a host in serving.m
 # Stricter than URL parsers, so that the engine cannot read another host from the same text.
 _WEB_URL = re.compile(r"https?://([a-z0-9.-]+)(?::[0-9]+)?(?:[/?#][^\s\\]*)?", re.ASCII | re.I)
 UNCOUNTED_RENDER_FIELDS = ("truncate_prompt_tokens", "documents", "reasoning_effort")
+# Media type of each content part type, and of each field that engines read whatever the type.
+PART_MEDIA = {
+    "image_url": "image",
+    "input_image": "image",
+    "image_pil": "image",
+    "video_url": "video",
+    "audio_url": "audio",
+    "input_audio": "audio",
+    "image_embeds": "embedding",
+    "audio_embeds": "embedding",
+    "video_embeds": "embedding",
+    "prompt_embeds": "embedding",
+}
 
 
 def output_cap(body: dict[str, Any]) -> int:
@@ -44,6 +57,29 @@ def cacheable_render(body: dict[str, Any]) -> bool:
     return not _multimodal(body) and all(
         body.get(field) is None for field in UNCOUNTED_RENDER_FIELDS
     )
+
+
+def part_media(part: dict[str, Any]) -> set[str]:
+    """Media types that an engine can read from a content part."""
+    found = {PART_MEDIA[name] for name in part if name in PART_MEDIA}
+    kind = part.get("type")
+    if isinstance(kind, str) and kind in PART_MEDIA:
+        found.add(PART_MEDIA[kind])
+    return found
+
+
+def message_text(body: dict[str, Any]) -> tuple[str, int]:
+    """Content of the messages of a body without their media, and the number of media parts."""
+    text: list[str] = []
+    media = 0
+    for message in body.get("messages") or []:
+        content = message.get("content", "") if isinstance(message, dict) else ""
+        if isinstance(content, list):
+            kept = [part for part in content if not (isinstance(part, dict) and part_media(part))]
+            media += len(content) - len(kept)
+            content = kept
+        text.append(str(content))
+    return "".join(text), media
 
 
 def one_prompt(prompt: list[Any]) -> bool:
@@ -113,12 +149,16 @@ def _inline_error(name: str, value: Any) -> str | None:
     return f"{name} in messages must be {INLINE_AUDIO}"
 
 
-def _media_error(messages: list[dict[str, Any]], domains: Sequence[str]) -> str | None:
+def _media_error(
+    messages: list[dict[str, Any]], domains: Sequence[str], media_types: Sequence[str], backend: str
+) -> str | None:
     for message in messages:
         content = message.get("content")
         for part in content if isinstance(content, list) else [content]:
             if not isinstance(part, dict):
                 continue
+            if untested := sorted(part_media(part).difference(media_types)):
+                return f"{untested[0]} input in messages is not supported by {backend}"
             # Engines read these fields whatever the type of the part.
             audio = part.get("input_audio")
             if audio is not None and (problem := _inline_error("input_audio", audio)):
@@ -138,7 +178,11 @@ def _media_error(messages: list[dict[str, Any]], domains: Sequence[str]) -> str 
 
 
 def completion_body_error(
-    body: Any, reserved: tuple[str, ...] = (), media_domains: Sequence[str] = ()
+    body: Any,
+    reserved: tuple[str, ...] = (),
+    media_domains: Sequence[str] = (),
+    media_types: Sequence[str] = (),
+    backend: str = "the backend",
 ) -> tuple[str, str | None] | None:
     """Message and parameter of the first invalid field in a completion body, or None."""
     if not isinstance(body, dict):
@@ -170,7 +214,7 @@ def completion_body_error(
             return "messages must be an array", "messages"
         if any(not isinstance(item, dict) for item in messages):
             return "every item in messages must be an object", "messages"
-        if problem := _media_error(messages, media_domains):
+        if problem := _media_error(messages, media_domains, media_types, backend):
             return problem, "messages"
     # Older vLLM servers let this field choose the decoder that reads inline audio.
     if body.get("media_io_kwargs") is not None:

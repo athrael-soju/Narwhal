@@ -41,6 +41,8 @@ class EngineDialect(ABC):
     decode_reserved_tokens: ClassVar[int] = 0
     kv_reserved_blocks: ClassVar[int] = 0
     render_passthrough: ClassVar[tuple[str, ...]] = ()
+    # Media types in chat messages that Narwhal is tested with on the backend.
+    media_types: ClassVar[tuple[str, ...]] = ()
     transfer_report_headers: ClassVar[Mapping[str, str]] = {}
 
     @abstractmethod
