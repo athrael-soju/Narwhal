@@ -436,6 +436,16 @@ def run(
     return status
 
 
+def same_url(url: str) -> str:
+    """URL with its scheme and host in lowercase and no trailing slash, to compare two URLs."""
+    parts = urlsplit(url)
+    return (
+        parts._replace(scheme=parts.scheme.lower(), netloc=parts.netloc.lower())
+        .geturl()
+        .rstrip("/")
+    )
+
+
 def main(argv: list[str] | None = None) -> int:
     """Validate the plan and the options, write the manifest and run the points."""
     parser = argparse.ArgumentParser(description=DESCRIPTION)
@@ -450,16 +460,15 @@ def main(argv: list[str] | None = None) -> int:
         action="append",
         dest="engines",
         metavar="URL",
-        help="URL of an aggregated engine behind --base, repeated for each engine. The runner "
-        "checks each engine's model and waits for its queues to empty, instead of the router "
-        "checks",
+        help="URL of an aggregated engine behind --base, repeated for each engine. List every "
+        "engine that --base sends requests to. The runner checks each engine's model and waits "
+        "for its queues to empty, instead of the router checks",
     )
     parser.add_argument(
         "--backend",
-        default=backends.DEFAULT_BACKEND,
         choices=backends.names(),
         help="engine backend of the --engine engines, which sets their metrics path and queue "
-        "gauges",
+        f"gauges (default: {backends.DEFAULT_BACKEND})",
     )
     parser.add_argument(
         "--state-base",
@@ -490,7 +499,9 @@ def main(argv: list[str] | None = None) -> int:
     urls += [("--engine", url) for url in args.engines or []]
     if args.engines and (args.state_base or args.router_token_env):
         parser.error("--state-base and --router-token-env need a Narwhal router, not --engine")
-    if len(set(args.engines or [])) != len(args.engines or []):
+    if args.backend and not args.engines:
+        parser.error("--backend applies only to --engine engines")
+    if len({same_url(url) for url in args.engines or []}) != len(args.engines or []):
         parser.error("each --engine URL must be different")
     for option, value in urls:
         url = urlsplit(value or "http://unset")
@@ -512,7 +523,8 @@ def main(argv: list[str] | None = None) -> int:
         plan = load_plan(args.plan)
         if args.engines and plan.get("evidence"):
             raise ValueError("evidence reads a router journal, so it can't run with --engine")
-        engines = Engines(args.engines, args.backend) if args.engines else None
+        backend = args.backend or backends.DEFAULT_BACKEND
+        engines = Engines(args.engines, backend) if args.engines else None
         base = args.base.rstrip("/")
         state_base = args.state_base.rstrip("/") if args.state_base else base
         out = args.out.resolve()
@@ -538,7 +550,7 @@ def main(argv: list[str] | None = None) -> int:
                 "router": None if engines else base,
                 "load_balancer": base if engines else None,
                 "engines": args.engines,
-                "backend": args.backend if engines else None,
+                "backend": backend if engines else None,
                 "state_base": None if engines else state_base,
                 "expected_model": args.model,
                 "api_key_env": args.api_key_env,

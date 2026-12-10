@@ -13,6 +13,7 @@ from narwhal import backends
 from narwhal.observability.metrics.families import samples
 
 QUEUES = ("running", "waiting")
+READ_S = 10.0
 SERIES = re.compile(r"\(([\w:]+)\{@sel\}\)")
 
 
@@ -34,11 +35,12 @@ def queue_series(backend: str) -> tuple[str, tuple[str, ...]]:
 
 
 def queued(page: str, names: tuple[str, ...]) -> float | None:
-    """Sum of the named gauges in a Prometheus page, or None when one of them is missing."""
+    """Sum of the named gauges' absolute values in a Prometheus page, or None if one is missing."""
+    # Absolute values, so a negative gauge can't cancel a busy one. A NaN sum stays busy.
     found = [sample for sample in samples(page) if sample.name in names]
     if {sample.name for sample in found} != set(names):
         return None
-    return sum(sample.value for sample in found)
+    return sum(abs(sample.value) for sample in found)
 
 
 class Engines:
@@ -77,7 +79,10 @@ class Engines:
             queues: dict[str, float | None] = {}
             for index, url in enumerate(self.urls, 1):
                 try:
-                    response = client.get(url + self.path)
+                    # Each read waits at most until the deadline, so a hung engine can't hold the
+                    # wait past it.
+                    left = timeout - (time.monotonic() - start)
+                    response = client.get(url + self.path, timeout=min(READ_S, max(left, 0.1)))
                     found = (
                         queued(response.text, self.series) if response.status_code == 200 else None
                     )
