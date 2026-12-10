@@ -163,7 +163,7 @@ def test_profile_fleet_takes_the_fit_limits_and_the_margin_that_bounds_them(tmp_
 
 
 @pytest.mark.parametrize("on", [True, False])
-def test_profile_fleet_takes_prefill_on_decode_for_the_prefill_share_probe(tmp_path, on):
+def test_profile_fleet_takes_prefill_on_decode(tmp_path, on):
     write_json(tmp_path / "fleet.json", SPLIT_FLEET)
     env = router_settings.env({"serving": {"prefillOnDecode": on, "maxConnections": 5}})
 
@@ -215,12 +215,12 @@ def test_calibration_base_skips_an_attempt_of_another_fleet(tmp_path):
     assert bases == [None, None]
 
 
-def calibrated(candidate):
+def calibrated(candidate, fleet=FLEET):
     """Calibrate action that writes a fleet file and a calibration with a candidate deadline."""
 
     def calibrate(context):
         host = context.directory / "host"
-        write_json(host / "fleet.json", FLEET)
+        write_json(host / "fleet.json", fleet)
         write_json(host / "first-token-calibration.json", {"candidate_deadline_s": candidate})
 
     return calibrate
@@ -246,6 +246,33 @@ def test_limits_fleet_sets_the_deadline_targets_and_router_paths(tmp_path):
     assert fleet["recovery"]["state_path"] == "/state.json"
     assert fleet["serving"]["queue_capacity"] == 4
     assert fleet["slo"]["ttft_s"] == targets.ttft_s == 2.0
+
+
+@pytest.mark.parametrize(
+    ("current", "lends"), [({}, None), ({"serving": {"prefillOnDecode": True}}, True)]
+)
+def test_limits_fleet_takes_profile_settings_only_from_the_current_spec(tmp_path, current, lends):
+    write_json(tmp_path / "fleet.json", FLEET)
+    earlier = {
+        "serving": {"prefillOnDecode": True},
+        "profiles": {"maxDecodeFitMape": "0.08"},
+        "controller": {"reactive": {"movementMargin": "0.08"}},
+    }
+    profiled = target_stages.profile_fleet(
+        tmp_path / "fleet.json", "/work", router_settings.env(earlier)
+    )
+    found = []
+
+    def limits(context):
+        env = router_settings.env(current)
+        found.append(target_stages.limits_fleet(context, SETTINGS, env, "/work", "/state.json"))
+
+    limits_runner(tmp_path / "run", calibrated(1.25, profiled), limits).run(SWEEP)
+    fleet = found[0][0]
+
+    assert fleet.get("serving", {}).get("prefill_on_decode") is lends
+    assert "movement_margin" not in fleet.get("controller", {}).get("reactive", {})
+    assert set(fleet["profiles"]) == {"path"}
 
 
 def test_limits_fleet_refuses_role_minimums_above_the_number_of_engines(tmp_path):

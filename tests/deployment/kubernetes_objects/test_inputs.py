@@ -34,13 +34,13 @@ def test_a_router_setting_changes_only_the_router_digest(env):
     assert changed == {"router"}
 
 
-def test_prefill_on_decode_changes_the_profiling_digest(env):
+@pytest.mark.parametrize(("on", "facts"), [(True, {"slo", "profiling"}), (False, {"slo"})])
+def test_prefill_on_decode_changes_the_profiling_digest_when_on(env, on, facts):
     before = inputs.inputs(env)
 
-    after = inputs.inputs({**env, **router_settings.env({"serving": {"prefillOnDecode": True}})})
+    after = inputs.inputs({**env, **router_settings.env({"serving": {"prefillOnDecode": on}})})
 
-    changed = {name for name in after if after[name].digest != before[name].digest}
-    assert changed == {"slo", "profiling"}
+    assert {name for name in after if after[name].digest != before[name].digest} == facts
 
 
 def test_inputs_accepts_engines_placed_on_named_nodes(env, placed):
