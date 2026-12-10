@@ -144,7 +144,7 @@
     "directEngines": {
       "type": "object",
       "additionalProperties": false,
-      "description": "Engines that start directly from their image, with no launch plan or attestation, as direct_values derives them",
+      "description": "Engines that start directly from their image, with no launch plan or attestation, as narwhal.deployment.provision.direct_engine_set.direct_values derives them",
       "properties": {
         "schema": {
           "const": "narwhal.direct-engine-set",
@@ -322,7 +322,7 @@
     },
     "state": {
       "type": "object",
-      "description": "The ReadWriteMany claim that engine pods, routers and gate Jobs share",
+      "description": "ReadWriteMany PersistentVolumeClaim shared by the controller and its gate Jobs",
       "additionalProperties": false,
       "properties": {
         "storageClassName": {
@@ -338,7 +338,7 @@
         "claimName": {
           "type": "string",
           "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$",
-          "description": "The state claim's name, which the controller passes to the engines and gate Jobs"
+          "description": "Name of the state PersistentVolumeClaim mounted by the controller and its gate Jobs"
         }
       },
       "required": [
@@ -638,7 +638,7 @@
               "pattern": "^[-._a-zA-Z0-9]+$"
             }
           },
-          "description": "The Secret with the fleet's control token, which Prometheus sends to the routers: spec.controlTokenSecret of the NarwhalFleet, or narwhal-router-token, key token, which the controller generates"
+          "description": "The Secret with the fleet's control token, which Prometheus sends to the routers: `spec.controlTokenSecret` of the NarwhalFleet, or the Secret `narwhal-router-token` that the controller generates, with the token under `token`"
         },
         "serviceMonitors": {
           "type": "object",

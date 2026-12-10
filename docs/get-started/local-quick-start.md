@@ -13,7 +13,7 @@ Before you begin, [install Narwhal](index.md) and check the [local fleet require
 
 ## Watch the engines change roles
 
-```sh
+```bash
 narwhal dev demo
 ```
 
@@ -25,7 +25,7 @@ In the terminal, watch the role column as the workload changes. When the demo fi
 
 ## Send your own request
 
-```sh
+```bash
 narwhal dev ask "What is the capital of France?"
 ```
 
@@ -37,6 +37,6 @@ The JSON response contains the reply, the IDs of the engines that handled prefil
 
     Copy any logs you want to keep. This command stops the router and engines and deletes `runs/dev`, including the fleet file, downloads and logs.
 
-```sh
+```bash
 narwhal deploy down --target local --delete
 ```

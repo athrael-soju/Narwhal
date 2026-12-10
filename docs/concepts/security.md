@@ -40,7 +40,7 @@ If you start vLLM yourself, set `serving.media_domains` in the router fleet file
 
 The control token is a shared secret of at least 32 random bytes, written as at least 64 hex digits or at least 43 base64url characters. The router reads it from `NARWHAL_ROUTER_TOKEN` and refuses to start without a valid value.
 
-The router requires the token as `Authorization: Bearer <token>` on every request except the completion routes, `/v1/models`, `/health` and `/ready`. The router requires the control token for fleet management and inspection routes, including `/narwhal/*` and `/metrics`. A request without the token receives HTTP 401 with the error code `router_token_required`. The router compares the token in constant time. For each route that needs no token and the reason, see [Authentication](../reference/http-api/control.md#authentication).
+The router requires the token as `Authorization: Bearer <token>` on every request except the completion routes, `/v1/models`, `/health` and `/ready`. So `/metrics` and the fleet management and inspection routes under `/narwhal/*` need the token. A request without the token receives HTTP 401 with the error code `router_token_required`. The router compares the token in constant time. For each route that needs no token and the reason, see [Authentication](../reference/http-api/control.md#authentication).
 
 The witness of a router pair uses the same token. Each router signs its lease requests with the token, and the witness signs its responses, so both routers and the witness need the same value. See [Router lease and failover](router-failover.md).
 
@@ -91,7 +91,7 @@ Narwhal mounts credentials as read-only files rather than storing their values i
 | Kubernetes | Engine and attestation sidecar | Engine key, from the Secret in `spec.engines.apiKeySecret`: in the backend's variable for the engine and in `NARWHAL_ENGINE_KEY` for the sidecar |
 | Kubernetes | Gate Job | The credentials of its gate kind, from their Secrets |
 
-On an SSH host, the files and directories are private to the SSH user. On SSH hosts, the router, witness and sidecar containers mount the run directory. Empty read-only mounts hide `runs/deployment/env/`, `runs/deployment/credentials/` and the engine launch directories under `runs/deploy/<run id>/stages/engine-prepare/`. Each container receives its own credential directory read-only at `/narwhal-credentials`. Each sidecar also mounts its engine's launch directory to read the engine key and write fence state. The containers can read `attestation.key`. All three mount the Docker socket, which gives access to the host.
+On an SSH host, the files and directories are private to the SSH user. The router, witness and sidecar containers mount the run directory. Empty read-only mounts hide `runs/deployment/env/`, `runs/deployment/credentials/` and the engine launch directories under `runs/deploy/<run id>/stages/engine-prepare/`. Each container receives its own credential directory read-only at `/narwhal-credentials`. Each sidecar also mounts its engine's launch directory to read the engine key and write fence state. The containers can read `attestation.key`. All three mount the Docker socket, which gives access to the host.
 
 On Kubernetes, the files come from a projected volume containing the Secret keys. Every container in the pod that mounts the volume can read the files.
 

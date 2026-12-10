@@ -26,9 +26,9 @@ The values below come from a router pair on SSH hosts, with the times rounded to
   "ended_at": 1796432902.542,
   "reused": null
 },
-"preflight[nw-b]": {
+"preflight[node-2]": {
   "stage": "preflight",
-  "instance": "nw-b",
+  "instance": "node-2",
   "status": "passed",
   "attempt": 3,
   "started_at": 1796432902.559,
@@ -44,7 +44,7 @@ The values below come from a router pair on SSH hosts, with the times rounded to
   "qualified_at": 1796432958.378,
   "stages": [
     {"stage": "preflight", "instance": "node-1", "state": "passed"},
-    {"stage": "preflight", "instance": "nw-b", "state": "passed"}
+    {"stage": "preflight", "instance": "node-2", "state": "passed"}
   ]
 }
 ```
@@ -164,7 +164,7 @@ For the metrics that the router derives from it, see [Deployment and process met
 | `engines` | list | One row for each passed `attest-capture` entry, sorted by engine ID. |
 | `engine_nodes` | list | Kubernetes only: `iid`, `node` and `ready` of each engine, sorted by engine ID. |
 
-The covered stages are those up to the last stage of the run: `monitoring` on SSH hosts, or `trial` for a run with `--until trial`. On Kubernetes they are the stages up to `until` of the record, or up to `router-start` when `until` is null.
+The covered stages are those up to the last stage of the run: `monitoring` on SSH hosts, or `trial` when `until` of the record is `trial`. On Kubernetes they are the stages up to `until` of the record, or up to `router-start` when `until` is null.
 
 For a reused stage, `qualified_at`, `profiled_at` and `calibrated_at` are set to `measured_at` of the source, so they give the time of the measurement.
 

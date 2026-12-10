@@ -453,8 +453,9 @@ TEMPLATE_FIELDS: dict[str, str] = {
     "runtime.memory_mib": "Memory each engine needs, in MiB, checked against the free memory "
     "before the engines start.",
     "runtime.extra_args": "More engine server arguments.",
-    "runtime.expected_packages.<name>": "Exact version of each Python package that the engine "
-    "runtime requires.",
+    "runtime.expected_packages.<name>": "Required Python package versions for the engine runtime. "
+    "Omit the local label (such as `2.13.0`) to match the same release with or without a local "
+    "label (such as `2.13.0+cu130`). Include the local label to require an exact match.",
     "runtime.model_dtype": "Model data type.",
     "runtime.kv_cache_dtype": "KV cache data type.",
     "runtime.block_size": "KV cache block size in tokens.",
@@ -539,8 +540,8 @@ REASONS: tuple[tuple[str, str, str], ...] = (
     (
         "Stalled",
         "SchemaStale",
-        "The installed CRD does not have the controller's schema. Apply the CRD of the release's "
-        "chart with `kubectl apply --server-side`.",
+        "The installed custom resource definition (CRD) does not have the controller's "
+        "schema. Apply the CRD of the release's chart with `kubectl apply --server-side`.",
     ),
     (
         "Stalled",
@@ -652,8 +653,8 @@ PAGES: tuple[Page, ...] = (
             Section(
                 "Cross-field rules",
                 "spec-rules:",
-                before="The NarwhalFleet CRD enforces these rules, so the API server refuses a "
-                "fleet that breaks one:",
+                before="The NarwhalFleet custom resource definition (CRD) enforces these rules, "
+                "so the API server refuses a fleet that breaks one:",
             ),
             Section("`spec.release`", "spec:release"),
             Section("`spec.images`", "spec:images"),
@@ -805,7 +806,8 @@ PAGES: tuple[Page, ...] = (
                 before="TTFT is the time to first token of a request and TPOT its time per "
                 "output token. Both targets are in seconds.",
                 after="Set `spec.slo.ttftS` and `spec.slo.tpotS` together or not at all. "
-                "Without them, `fleet-limits` derives both from the profiles and calibration. "
+                "Without them, on SSH hosts and Kubernetes, `fleet-limits` derives both from the "
+                "profiles and calibration. A local fleet uses the targets of its template. "
                 "The fleet file requires `slo.ttft_s` and `slo.tpot_s`.",
             ),
             Section(
@@ -975,7 +977,7 @@ PAGES: tuple[Page, ...] = (
         "prints.",
         "A router loads its configuration from a fleet file, a `narwhal.fleet` JSON document. "
         "`narwhal deploy` writes it from the NarwhalFleet; for a manually started router, the "
-        "operator writes it. For that path, see [Running a router over existing "
+        "operator writes it. For that path, see [Running a router with existing "
         "engines](../../deploy/manual.md).",
         (
             Section(
@@ -1030,9 +1032,10 @@ PAGES: tuple[Page, ...] = (
         "Helm chart values",
         "Every value of the narwhal chart, with its default, allowed values and the objects "
         "that it renders.",
-        "The narwhal chart installs the NarwhalFleet CRD, the controller and the objects that "
-        "a fleet's namespace needs. Helm validates every value against `values.schema.json`. For "
-        "the task, see [Helm chart installation](../../deploy/helm-chart.md).",
+        "The narwhal chart installs the NarwhalFleet custom resource definition (CRD), the "
+        "controller and the objects that a fleet's namespace needs. Helm validates every value "
+        "against `values.schema.json`. For the task, see [Helm chart "
+        "installation](../../deploy/helm-chart.md).",
         (
             Section(
                 "Objects",

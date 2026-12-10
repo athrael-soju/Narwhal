@@ -117,6 +117,6 @@ cosign verify-blob narwhal-release-manifest.json \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
 
-The check passes when `cosign` exits with status 0. The signing certificate must name the `release.yml` workflow of the Narwhal repository on `main`, issued by the GitHub Actions OIDC issuer.
+The check passes when `cosign` exits with status 0. The signing certificate must name the `release.yml` workflow of the Narwhal repository on `main`, issued by the GitHub Actions OpenID Connect (OIDC) issuer.
 
 `--skip-signature-check` applies to the SSH target only and needs `--release-manifest`. `init`, `plan` and `run` then read that file without this check and print a note. The digest check against `spec.release.manifestSha256` still applies.

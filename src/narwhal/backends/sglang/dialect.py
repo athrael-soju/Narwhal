@@ -55,7 +55,7 @@ class SglangDialect(EngineDialect):
         return endpoint != "/v1/chat/completions"
 
     def silent_tools(self, endpoint: str, body: dict[str, Any]) -> bool:
-        """Whether the engine can send nothing while it generates a tool call for a request."""
+        """Return whether the engine may generate a tool call without emitting any output."""
         chat = endpoint == "/v1/chat/completions"
         return chat and bool(body.get("tools")) and body.get("tool_choice") != "none"
 

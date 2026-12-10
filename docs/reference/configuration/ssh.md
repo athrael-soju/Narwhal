@@ -9,7 +9,7 @@ description: "Every field of spec.ssh and of the secrets file that it specifies.
 
 ## `spec.ssh`
 
-SSH hosts only: the hosts, how the workstation connects to them, the router pair, the release they install and the monitoring stack. The fleet controller ignores it. Relative paths resolve against the working directory of narwhal deploy.
+SSH hosts only: the hosts, how the workstation connects to them, the router pair and the monitoring stack. The fleet controller ignores it. Relative paths resolve against the working directory of narwhal deploy.
 
 ### Hosts
 
@@ -80,8 +80,8 @@ The hosts in `spec.ssh.hosts` that run the shared services of the fleet.
 | `ssh.monitoring` | | Object | The monitoring stack on the primary router's host. |
 | `ssh.monitoring.fleetName` | `"default"` | Fleet name, 1 to 63 characters | The fleet label of every series. |
 | `ssh.monitoring.alertmanagerUrl` | | Printable text, at most 512 characters | The Alertmanager Prometheus sends alerts to, http(s)://HOST:PORT with an optional path. Without one, alerts show only on the Prometheus alerts page. |
-| `ssh.monitoring.grafanaBindAddress` | | Printable text, at most 64 characters | The address Grafana listens on, without a port: Grafana always listens on port 3000. |
-| `ssh.monitoring.prometheusListenAddress` | | Printable text, at most 64 characters | The address and port Prometheus listens on, ADDRESS:PORT, which the capacity trial queries. |
-| `ssh.monitoring.targetsUrl` | | Printable text, at most 256 characters | The origin Prometheus reads the engine targets from. A router pair needs the load balancer origin that reaches the active router. |
+| `ssh.monitoring.grafanaBindAddress` | | Printable text, at most 64 characters | The address Grafana listens on, without a port: Grafana always listens on port 3000. The default is 127.0.0.1. |
+| `ssh.monitoring.prometheusListenAddress` | | Printable text, at most 64 characters | The address and port Prometheus listens on, ADDRESS:PORT, which the capacity trial queries. The default is 127.0.0.1:9090. |
+| `ssh.monitoring.targetsUrl` | | Printable text, at most 256 characters | Origin written to `NARWHAL_TARGETS_URL` in the router role files, used only when you run the monitoring stack outside narwhal deploy. During deployment, Prometheus reads engine targets from the load balancer in a router pair, or from the router in a single-router fleet. |
 
 - `ssh`: a router pair needs `spec.ssh.loadBalancer`.

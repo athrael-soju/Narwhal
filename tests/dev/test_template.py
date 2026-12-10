@@ -244,6 +244,44 @@ def test_materialize_refuses_a_directory_that_holds_an_instance(materialize, tmp
         materialize()
 
 
+@pytest.fixture
+def torch_build(launched_template, distribution):
+    """Installer for pinned vLLM, NIXL, and torch package metadata."""
+
+    def install(pin, version):
+        pins = {"torch": pin, "vllm": "0.30.0", "nixl": "1.4.1"}
+        launched_template["runtime"]["expected_packages"] = pins
+        for name, installed in {**pins, "torch": version}.items():
+            distribution(name, installed)
+
+    return install
+
+
+@pytest.mark.parametrize(
+    ("pin", "installed"),
+    [("2.13.0", "2.13.0+cu130"), ("2.13.0", "2.13.0"), ("2.13.0+cu130", "2.13.0+cu130")],
+    ids=["local-label", "release", "labeled-pin"],
+)
+def test_materialize_accepts_torch_label(gpus, materialize, torch_build, pin, installed):
+    gpus(CARD)
+    torch_build(pin, installed)
+
+    assert materialize()
+
+
+@pytest.mark.parametrize(
+    ("pin", "installed"),
+    [("2.13.0", "2.14.0+cu130"), ("2.13.0+cu130", "2.13.0+cu129")],
+    ids=["other-release", "other-label"],
+)
+def test_materialize_refuses_other_torch_build(gpus, materialize, torch_build, pin, installed):
+    gpus(CARD)
+    torch_build(pin, installed)
+
+    with pytest.raises(ValueError, match=rf"torch=={re.escape(pin)}; found {re.escape(installed)}"):
+        materialize()
+
+
 @pytest.mark.parametrize(
     ("packages", "named"),
     [

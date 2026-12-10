@@ -40,7 +40,7 @@ Follow the section for what the conditions show:
 
 ## The API server refuses the fleet
 
-`run` prints `narwhal: deploy run: the API server refused the fleet: <message>` and exits with status 2. The message identifies the field the CRD schema or an admission policy rejects. Correct the field and run again. See [NarwhalFleet](../reference/configuration/narwhalfleet.md).
+`run` prints `narwhal: deploy run: the API server refused the fleet: <message>` and exits with status 2. The message identifies the field the custom resource definition (CRD) schema or an admission policy rejects. Correct the field and run again. See [NarwhalFleet](../reference/configuration/narwhalfleet.md).
 
 `run` exits with status 4 and prints `other field managers own fields this apply sets: <field> (<manager>), ...` when another client set a field of the fleet's spec. Change those fields through that client, or remove them from the fleet there.
 
@@ -115,7 +115,7 @@ The `engine-start` stage fails with `<node>: <role> start exited <status>: <caus
 | --- | --- |
 | The image pull message of the container | Correct `spec.engines.image` or the pull credentials of the namespace. |
 | `the engine pod's runtime check refused: <line>` | Correct the launch setting in the line. See [Engine launch settings](../reference/configuration/engine-launch.md). |
-| `no node can schedule the pod: <message>` | Free the GPU or RDMA resource the scheduler reports on the node. |
+| `no node can schedule the pod: <message>` | Free the GPU or remote direct memory access (RDMA) resource the scheduler reports on the node. |
 | `the engine container did not become ready within <seconds>s` | Read the engine log, then raise the `engine-start` limit in `spec.timeouts.stages` when the model needs longer to load. |
 
 Read the log of an engine that did not become ready:

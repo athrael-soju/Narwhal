@@ -70,8 +70,8 @@ When you request readmission, the router moves `drained` or `blocked` engines to
 The router chooses the pairs of the fabric check from the role model of the backend:
 
 - **Router-assigned roles, one engine**: The engine hands off to the first live peer that can decode, and the first live peer that can prefill hands off to the engine. A `pin` decides what an engine can do, and its current role does not.
-- **Engine-held or fixed roles, one engine**: The router pairs the engine with a live peer in the opposite role and runs a test handoff from prefill to decode. Without a live peer in the opposite role, validation fails with `fabric validation requires a peer in the opposite role`. After a prefill engine changes roles, an SGLang decode peer must refresh its KV transfer state before validation can pass; until then, validation fails with `<peer> must refresh its transfer state for <engine>`. The router refreshes the peer automatically once its running requests finish. If you triggered readmission manually, run it again afterward.
-- **Wave**: Every engine that can prefill hands off at least once, and every engine that can decode receives at least once. With engine-held or fixed roles, only the pairs from a prefill engine to a decode engine run.
+- **Engine-held roles, one engine**: The router pairs the engine with a live peer in the opposite role and runs a test handoff from prefill to decode. Without a live peer in the opposite role, validation fails with `fabric validation requires a peer in the opposite role`. After a prefill engine changes roles, an SGLang decode peer must refresh its KV transfer state before validation can pass; until then, validation fails with `<peer> must refresh its transfer state for <engine>`. The router refreshes the peer automatically once its running requests finish. If you triggered readmission manually, run it again afterward.
+- **Wave**: Every engine that can prefill hands off at least once, and every engine that can decode receives at least once. With engine-held roles, only the pairs from a prefill engine to a decode engine run.
 
 A fleet of one engine with router-assigned roles skips the fabric check.
 
@@ -110,9 +110,9 @@ The membership is the ordered set of engine entries that the router serves, with
 
 `POST /narwhal/engines` accepts one engine entry. The router refuses it with HTTP 409 before any check when one of these is true:
 
-- The `iid` or the URL already belongs to a member.
+- The restart policy is `whole_wave`, or the engine contract is missing or incomplete.
+- The `iid`, the URL or the `attestation_url` already belongs to a member.
 - The entry has no `attestation_url`, or it belongs to a shared-device group.
-- The fleet's engines have fixed roles and the entry sets no `pin`.
 - Any engine is out of `active`.
 
 The router then reads the candidate's attestation against the engine contract, checks its profiles and calibration against the proposed engine set, and runs the [readmission checks](#readmission-checks) on it as for one engine. The candidate joins only when every check passes and neither the membership nor router control changed meanwhile. The router adopts the candidate's profiles with the new generation. A refused candidate leaves no state in the router.
@@ -122,6 +122,7 @@ The router then reads the candidate's attestation against the engine contract, c
 `DELETE /narwhal/engines/{iid}` drains the engine and marks its record `leaving`. The route returns HTTP 404 for an engine outside the membership. The router refuses the request with HTTP 409 in these cases:
 
 - `deadline_s` is not a positive number.
+- The restart policy is `whole_wave`, or the engine contract is missing or incomplete.
 - The engine belongs to a shared-device group.
 - Any engine is already out of `active`. An engine that is already `drained`, `deadline_exceeded` or `blocked` on its own can leave without a new drain.
 - The engine is the last one eligible for placement.

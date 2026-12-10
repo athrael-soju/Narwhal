@@ -407,8 +407,10 @@ FACTS = (
         PRODUCT,
         WORKSTATION,
         "Topology that discover derived",
-        "Each engine's host, GPU IDs, ports, fabric interface, transport, HCA port, GID index "
-        "and RoCE mode, and the source of each derived value",
+        "Each engine's host, GPU IDs, ports, fabric interface and transport, the source of each "
+        "derived value and, for remote direct memory access (RDMA), the host channel adapter "
+        "(HCA) port, the global identifier (GID) index and the mode of RDMA over Converged "
+        "Ethernet (RoCE)",
         (_onward("roles"),),
     ),
     Fact(
@@ -458,8 +460,8 @@ FACTS = (
         INPUT,
         WORKSTATION,
         "Profiling sweep, warmup or fit limits",
-        "The prefill and decode sweep lengths, the decode concurrency, the warmup requests and "
-        "the `profiles` fit limits",
+        "The prefill and decode sweep lengths, the decode concurrency and repeats, the warmup "
+        "requests and the `profiles` fit limits",
         _reruns("profile", "fleet-limits", *_SERVING),
     ),
     Fact(

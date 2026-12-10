@@ -90,8 +90,8 @@ FETCH_FIELDS = {
 }
 FETCH_VARIABLES = tuple(FETCH_FIELDS)
 SHARED_SECRET = (
-    "controlTokenSecret names the Secret and key of engines.apiKeySecret; keep the control "
-    "token in its own Secret"
+    "controlTokenSecret must not name the Secret and key of engines.apiKeySecret; keep the "
+    "control token in its own Secret"
 )
 HAPROXY_ENV = "NARWHAL_KUBERNETES_HAPROXY"
 ROUTER_VOLUME_LIMIT = "1Gi"

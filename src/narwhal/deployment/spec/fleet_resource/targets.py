@@ -5,6 +5,10 @@ from __future__ import annotations
 from collections.abc import Sequence
 
 from ....observability.stack.make_targets import DEFAULT_FLEET
+from ....observability.stack.start.services import (
+    DEFAULT_GRAFANA_BIND_ADDRESS,
+    DEFAULT_PROMETHEUS_LISTEN_ADDRESS,
+)
 from ... import model_fetch
 from .. import router_settings
 from .identity import MAX_ENGINES
@@ -112,9 +116,9 @@ _SSH_ENGINE = object_field(
 
 
 SSH = object_field(
-    "SSH hosts only: the hosts, how the workstation connects to them, the router pair, the "
-    "release they install and the monitoring stack. The fleet controller ignores it. Relative "
-    "paths resolve against the working directory of narwhal deploy",
+    "SSH hosts only: the hosts, how the workstation connects to them, the router pair and "
+    "the monitoring stack. The fleet controller ignores it. Relative paths resolve against the "
+    "working directory of narwhal deploy",
     {
         "knownHosts": _path(
             "The known-hosts file that contains the verified key of every host and of the jump "
@@ -222,19 +226,21 @@ SSH = object_field(
                 ),
                 "grafanaBindAddress": string_field(
                     "The address Grafana listens on, without a port: Grafana always listens on "
-                    "port 3000",
+                    f"port 3000. The default is {DEFAULT_GRAFANA_BIND_ADDRESS}",
                     64,
                     pattern=PRINTABLE,
                 ),
                 "prometheusListenAddress": string_field(
                     "The address and port Prometheus listens on, ADDRESS:PORT, which the capacity "
-                    "trial queries",
+                    f"trial queries. The default is {DEFAULT_PROMETHEUS_LISTEN_ADDRESS}",
                     64,
                     pattern=PRINTABLE,
                 ),
                 "targetsUrl": string_field(
-                    "The origin Prometheus reads the engine targets from. A router pair needs "
-                    "the load balancer origin that reaches the active router",
+                    "Origin written to NARWHAL_TARGETS_URL in the router role files, used only "
+                    "when you run the monitoring stack outside narwhal deploy. During deployment, "
+                    "Prometheus reads engine targets from the load balancer in a router pair, or "
+                    "from the router in a single-router fleet",
                     256,
                     pattern=PRINTABLE,
                 ),
@@ -329,7 +335,11 @@ LOCAL_SPEC = object_field(
     "The inputs of a fleet on one workstation",
     {
         "local": LOCAL,
-        "slo": SLO,
+        "slo": {
+            **SLO,
+            "description": "The fleet's service-level objective, in seconds. Without ttftS and "
+            "tpotS, the router uses the SLO targets of the template",
+        },
         "controller": router_settings.schema("controller", "The router's role controller"),
         "serving": router_settings.schema("serving", "The router's admission and queue"),
         "recovery": router_settings.schema("recovery", "How the router ejects and readmits"),

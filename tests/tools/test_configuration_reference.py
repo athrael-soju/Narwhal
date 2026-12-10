@@ -91,7 +91,7 @@ def test_small_section_renders_its_fields_and_rules(small):
         '| `demo.mode` | `"slow"` | `fast` or `slow` | `fast` skips the check. |\n'
         "| `demo.items` | | List of up to 4, unique by `name` | The items \\| one each. |\n"
         "| `demo.items[].name` | | Text, at most 9 characters | Name. Required. |\n\n"
-        "- `demo`: set port with mode.\n\nA rule the schema cannot show.\n"
+        "- `demo`: set `port` with `mode`.\n\nA rule the schema cannot show.\n"
     )
     assert covered(PAGE) == {
         "spec:demo",
@@ -107,7 +107,7 @@ def test_section_of_selected_children_keeps_the_rules_that_name_them(small):
     rest = configuration_reference.table("spec:demo/mode,items")
 
     assert [row[0] for row in first.rows] == ["`demo.port`"]
-    assert first.notes == ("`demo`: set port with mode.",)
+    assert first.notes == ("`demo`: set `port` with `mode`.",)
     assert first.lead == ""
     assert [row[0] for row in rest.rows] == ["`demo.mode`", "`demo.items`", "`demo.items[].name`"]
     assert rest.notes == ()
@@ -291,3 +291,46 @@ def test_the_committed_page_matches_what_the_code_renders(page):
     committed = (configuration_reference.DOCS / page.path).read_text(encoding="utf-8")
 
     assert committed == render(page)
+
+
+def test_rules_and_descriptions_mark_field_names_and_values(monkeypatch):
+    taint = {
+        "type": "object",
+        "properties": {
+            "key": {"type": "string", "description": "Without it, operator Exists matches all"},
+            "operator": {"type": "string", "enum": ["Equal", "Exists"]},
+            "path": {
+                "type": "string",
+                "x-kubernetes-validations": [
+                    {"rule": "true", "message": "must not hold a . or .. segment"}
+                ],
+            },
+        },
+        "x-kubernetes-validations": [
+            {"rule": "true", "message": "a taint without a key needs operator Exists"}
+        ],
+    }
+    monkeypatch.setattr(configuration_reference, "spec_fields", lambda: {"taint": taint})
+    found = configuration_reference.table("spec:taint")
+
+    meanings = {row[0]: row[3] for row in found.rows}
+    assert meanings["`taint.key`"] == "Without it, operator `Exists` matches all."
+    assert meanings["`taint.path`"] == "Must not hold a `.` or `..` segment."
+    assert found.notes == ("`taint`: a taint without a `key` needs `operator` `Exists`.",)
+
+
+def test_rules_leave_plain_fields_and_existing_code_alone(monkeypatch):
+    pair = {
+        "type": "object",
+        "properties": {
+            "router": {"type": "string", "description": "Set ``a `b` c`` or see [it](a.md)"},
+            "port": {"type": "integer"},
+        },
+        "x-kubernetes-validations": [{"rule": "true", "message": "a router pair needs port"}],
+    }
+    monkeypatch.setattr(configuration_reference, "spec_fields", lambda: {"pair": pair})
+    found = configuration_reference.table("spec:pair")
+
+    meanings = {row[0]: row[3] for row in found.rows}
+    assert meanings["`pair.router`"] == "Set ``a `b` c`` or see [it](a.md)."
+    assert found.notes == ("`pair`: a router pair needs `port`.",)

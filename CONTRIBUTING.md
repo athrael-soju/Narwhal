@@ -12,7 +12,7 @@ To report a security vulnerability, follow the [security policy](SECURITY.md).
 
 ## Getting set up
 
-Fork [Narwhal](https://github.com/athrael-soju/Narwhal), clone your fork, and run:
+You need Git, Make, and Python 3.11 or newer, installed as `python3`. Fork [Narwhal](https://github.com/athrael-soju/Narwhal), clone your fork, and run:
 
 ```bash
 make setup
@@ -20,6 +20,8 @@ make docs-setup
 .venv/bin/pre-commit install
 make check
 ```
+
+To use another interpreter, pass `PYTHON=<interpreter>` to both `make setup` and `make check`.
 
 ## Guides
 
@@ -35,18 +37,19 @@ Target `integration` for milestone tasks, and `main` for everything else.
 
 Keep each branch focused on one change, and open a draft pull request while work is still in progress. Before marking it ready for review, run `make check` and the tests listed in the issue.
 
-Use a Conventional Commit prefix in the PR title, such as `fix: preserve queued requests`.
+Use a Conventional Commit prefix in the PR title, such as `fix: preserve queued requests`. The title check accepts the types `feat`, `fix`, `perf`, `docs`, `ci`, `build`, `test`, `refactor`, `chore`, and `revert`.
 
 In the PR description:
 
 - Fill out the **Change** and **Checks** sections of the template. For bug fixes, also fill out **Review context**. If the change requires a live test, fill out **Live test results** as well.
 - Check the box confirming that you read and followed this guide and the documentation style guide.
 - Keep the description under 400 words, excluding fenced code blocks.
+- Avoid the filler phrases and generic headings that the documentation style guide lists under [Checks](docs/contribute/style-guide.md#checks).
 - Link to a Narwhal issue for any `feat`, `fix`, `perf`, or breaking change.
 
 Add a release note fragment under `changelog.d/` for every user-visible change; see [changelog.d/README.md](changelog.d/README.md). Use `.breaking.md` for breaking changes and include `!` in the PR title, and use `feat:` when adding `.added.md` fragments.
 
-Strip credentials, network addresses, private paths, and hardware or model names from any logs or configuration you share.
+Strip credentials, network addresses, and private paths from any logs or configuration you share, and keep raw run outputs out of commits, issues, and pull requests. You may share GPU and hardware details (such as GPU model, count, and driver) and public model names in issues and pull requests.
 
 If you use an AI agent, review every line yourself and be ready to explain it. Agents should follow [AGENTS.md](AGENTS.md).
 

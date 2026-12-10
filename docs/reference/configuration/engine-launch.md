@@ -66,18 +66,18 @@ The launch entry of each engine in the generated document then has the value as 
 | `TENSOR_PARALLEL_SIZE` | The number of GPUs of the engine | All | Tensor parallel size. |
 | `MODEL_DTYPE` | The dtype of the checkpoint, or `bfloat16` when the checkpoint sets none | All | Model dtype: `bfloat16` or `float16`. |
 | `CONTEXT_LENGTH` | `max_position_embeddings` of the checkpoint, at most 16384 | All | Context length in tokens. |
-| `MAX_SEQUENCES` | `8` for vLLM. Unset for SGLang and TensorRT-LLM | All | Value of `runtime.max_sequences`. |
+| `MAX_SEQUENCES` | `64` for vLLM. Unset for SGLang and TensorRT-LLM | All | Value of `runtime.max_sequences`. |
 | `BLOCK_SIZE` | `128` | vLLM | Value of `runtime.block_size`. |
 | `PREFIX_CACHING` | Unset | All | `true` or `false`. Value of `runtime.prefix_caching`. |
 | `KV_EVENTS` | Unset | vLLM, SGLang | `true` or `false`. Value of `runtime.kv_events`. TensorRT-LLM accepts only `false`. |
 | `TOKENIZER` | Unset. `/model` for a GGUF model on vLLM | All | Value of `runtime.tokenizer`. |
 | `LANGUAGE_MODEL_ONLY` | Unset | vLLM | `true` or `false`. For a multimodal GGUF model, discovery adds `--language-model-only` unless the value is `false`. Fleet-wide only. |
 | `GUIDED_DECODING` | Unset | TensorRT-LLM | `true` or `false`. Value of `runtime.guided_decoding`. |
-| `ENGINE_ARGS` | `["--gpu-memory-utilization", "0.9", "--enforce-eager"]` for vLLM, `[]` for the others | All | JSON array that becomes `runtime.extra_args`. |
+| `ENGINE_ARGS` | `["--gpu-memory-utilization", "0.9"]` for vLLM, plus `"--enforce-eager"` for GGUF models, `[]` for the others | All | JSON array that becomes `runtime.extra_args`. |
 | `ENGINE_ENV` | `{}` | All | JSON object of variables that override the environment carried over from the engine image. |
 | `DECODE_CUDA_GRAPH_MEMORY_GB` | None. Required. `narwhal deploy init` writes `2` for SGLang | SGLang | Value of `runtime.decode_cuda_graph_memory_gb`. |
 | `GGUF_PLUGIN_PYTHON_SHA256`, `GGUF_PLUGIN_EXTENSION_SHA256` | None. Required for a GGUF model | vLLM | SHA-256 digests of the GGUF plugin, as 64 hexadecimal digits. |
-| `TRANSFER_TRANSPORT` | `ucx_rdma` when the engines span machines that each have an active HCA port, `ucx_tcp` otherwise | All | KV transfer transport: `ucx_tcp` or `ucx_rdma`. |
+| `TRANSFER_TRANSPORT` | `ucx_rdma` when the engines span machines that each have an active host channel adapter (HCA) port, `ucx_tcp` otherwise | All | KV transfer transport: `ucx_tcp` or `ucx_rdma`. |
 | `TRANSFER_NET_DEVICES` | The fabric interface of the engine for `ucx_tcp`. The HCA and port that discovery finds for `ucx_rdma` | All | Value of `transfer.net_devices`. |
 | `TRANSFER_DEVICES` | `[]`. The verbs device of the HCA for `ucx_rdma`, when discovery finds one | All | JSON array that becomes `transfer.devices`. |
 | `MODEL_CONFIG_SHA256` | Unset | All | SHA-256 that `config.json` of the checkpoint must have. Discovery fails when the digest differs. |
@@ -158,7 +158,7 @@ These fields are common to the three backends:
 | --- | --- | --- |
 | `backend` | `vllm`, `sglang` or `trtllm` | Engine backend. The default is `vllm`. |
 | `connector` | See each backend | KV connector. |
-| `expected_packages` | Object of package names and version strings | Package versions that the runtime check expects in the engine image. Each version is a resolved string. |
+| `expected_packages` | Object of package names and version strings | Resolved package versions required in the engine image. Omit the local label (such as `2.13.0`) to match the same release with or without a local label (such as `2.13.0+cu130`). Include the local label to require an exact match. |
 | `model_dtype` | `bfloat16` or `float16` | Model dtype. |
 | `kv_cache_dtype` | `auto` | KV cache dtype. |
 | `context_length` | Integer, at least 1 | Context length in tokens. |
@@ -224,7 +224,7 @@ A model file must be a `.gguf` file, and `expected_packages` must then include `
 
 Each option appears at most once. Environment prefixes: `SGLANG_`, `MOONCAKE_`, `MC_`, `UCX_`, `NIXL_`, `NCCL_`, `PYTORCH_` and `SAFETENSORS_`. The launcher also owns `SGLANG_HOST_IP`, `SGLANG_DISAGGREGATION_BOOTSTRAP_TIMEOUT`, `NARWHAL_SGLANG_BOOTSTRAP_HOST`, `NARWHAL_SGLANG_BOOTSTRAP_PORT` and `NARWHAL_SGLANG_API_KEY`.
 
-Some SGLang tool parsers, such as `qwen3_coder`, `pythonic`, and `deepseekv3`, send nothing until an argument or the whole call is complete. For chat requests with `tools`, the router keeps waiting after `engine.decode_read_timeout_s`, up to `serving.request_timeout_s`. If the [liveness sweep](../../concepts/engine-health.md#liveness-sweep) ejects the engine, the router stops waiting at the next `engine.decode_read_timeout_s` interval. It waits for the full request timeout if the engine stops responding while draining, or if `recovery.liveness_every` or `engine.decode_read_timeout_s` is 0.
+Some SGLang tool parsers, such as `qwen3_coder`, `pythonic`, and `deepseekv3`, buffer output until an argument or the entire tool call is complete. For chat requests with `tools` (unless `tool_choice` is `none`), the router waits past `engine.decode_read_timeout_s`, up to `serving.request_timeout_s`. If the [liveness sweep](../../concepts/engine-health.md#liveness-sweep) ejects the engine, the router stops waiting at the next `engine.decode_read_timeout_s` interval. If the engine stops responding while draining, or if `recovery.liveness_every` or `engine.decode_read_timeout_s` is 0, the router waits until `serving.request_timeout_s`.
 
 An SGLang engine takes a model directory. A model file is refused.
 

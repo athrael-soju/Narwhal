@@ -13,26 +13,26 @@ body:
     id: reproduce
     attributes:
       label: Steps to reproduce
-      description: Provide a minimal sequence of commands or steps that reproduces the failure. Remove credentials, live addresses, private paths, and hardware/model identifiers.
+      description: Provide a minimal sequence of commands or steps that reproduces the failure. Remove credentials, live addresses, and private paths.
     validations:
       required: true
   - type: textarea
     id: check
     attributes:
       label: narwhal-check output
-      description: Include existing preflight output when available. Remove credentials, live addresses, private paths, and hardware/model identifiers. Run fresh probes only on an idle fleet.
+      description: Include existing preflight output when available. Remove credentials, live addresses, and private paths. Run fresh probes only on an idle fleet.
       render: text
   - type: textarea
     id: config
     attributes:
       label: Fleet config, sanitized
-      description: Include the SLOs, thresholds, and timeouts from your fleet JSON. Remove credentials, live addresses, private paths, and hardware/model identifiers.
-      render: json
+      description: Include the SLOs, thresholds, and timeouts from your NarwhalFleet file or router fleet file. Remove credentials, live addresses, and private paths.
+      render: yaml
   - type: textarea
     id: topology
     attributes:
       label: Topology and required capabilities
-      description: If the failure depends on the deployment layout, include node count, engine count and roles, shared or dedicated device allocation, parallelism sizes, and KV connector. Keep hardware and model identities in private execution records; describe the relevant capability or compatibility constraint here.
+      description: If the failure depends on the deployment layout, include node count, engine count and roles, shared or dedicated device allocation, parallelism sizes, and KV connector. You may include GPU and hardware details (such as GPU model, count, and driver) and public model names when relevant.
     validations:
       required: false
   - type: textarea

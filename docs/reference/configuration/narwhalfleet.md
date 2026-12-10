@@ -74,10 +74,10 @@ A local fleet file has `local` in place of `engines`, and of the other sections 
 | `calibration` | [Profiling, calibration and fabric](measurement.md) | The first-token calibration. |
 | `fabric` | [Profiling, calibration and fabric](measurement.md) | Fabric qualification. The default workload sizes each edge for one handoff of 1024 prompt tokens a second; set the workload you serve. |
 | `routers` | This page | The router pair on Kubernetes. |
-| `controlTokenSecret` | This page | The Secret with the routers' control token, which the routes that change membership, trust or lifecycle require: at least 32 random bytes, as 64 hex digits or 43 base64url characters. Name a new Secret to rotate the token. Without it, the controller generates the Secret narwhal-router-token, key token, which the fleet owns. |
+| `controlTokenSecret` | This page | The Secret with the routers' control token, which the routes that change membership, trust or lifecycle require: at least 32 random bytes, as 64 hex digits or 43 base64url characters. Name a new Secret to rotate the token. Without it, the controller generates the Secret `narwhal-router-token`, which the fleet owns, and stores the token under `token`. |
 | `haproxy` | This page | The HAProxy load balancer in front of the routers on Kubernetes. |
 | `timeouts` | This page | Seconds a stage may run. On Kubernetes the limit covers a whole stage attempt, with its Jobs and waits. On SSH hosts it covers each command a stage runs, on a host or on the workstation. |
-| `ssh` | [SSH target](ssh.md) | SSH hosts only: the hosts, how the workstation connects to them, the router pair, the release they install and the monitoring stack. The fleet controller ignores it. Relative paths resolve against the working directory of narwhal deploy. |
+| `ssh` | [SSH target](ssh.md) | SSH hosts only: the hosts, how the workstation connects to them, the router pair and the monitoring stack. The fleet controller ignores it. Relative paths resolve against the working directory of narwhal deploy. |
 | `until` | This page | The last stage to run; every stage by default. |
 | `stopped` | This page | Stop the routers, HAProxy, engines and Jobs, keeping the volumes. |
 | `retainRuns` | This page | Run directories kept, the current one included. |
@@ -86,13 +86,13 @@ A local fleet file has `local` in place of `engines`, and of the other sections 
 
 ## Cross-field rules
 
-The NarwhalFleet CRD enforces these rules, so the API server refuses a fleet that breaks one:
+The NarwhalFleet custom resource definition (CRD) enforces these rules, so the API server refuses a fleet that breaks one:
 
 - A namespace holds one NarwhalFleet, and it is named fleet.
 - `spec.engines.modelVolume` is required on Kubernetes.
 - A cluster pulls `spec.engines.image`, so name it by registry digest, not image ID.
 - A cluster pulls `spec.images.haproxy`, so name it by registry digest, not image ID.
-- `controlTokenSecret` names the Secret and key of `engines.apiKeySecret`; keep the control token in its own Secret.
+- `controlTokenSecret` must not name the Secret and key of `engines.apiKeySecret`; keep the control token in its own Secret.
 
 ## `spec.release`
 
@@ -129,7 +129,7 @@ The router pair on Kubernetes.
 
 ## `spec.controlTokenSecret`
 
-The Secret with the routers' control token, which the routes that change membership, trust or lifecycle require: at least 32 random bytes, as 64 hex digits or 43 base64url characters. Name a new Secret to rotate the token. Without it, the controller generates the Secret narwhal-router-token, key token, which the fleet owns.
+The Secret with the routers' control token, which the routes that change membership, trust or lifecycle require: at least 32 random bytes, as 64 hex digits or 43 base64url characters. Name a new Secret to rotate the token. Without it, the controller generates the Secret `narwhal-router-token`, which the fleet owns, and stores the token under `token`.
 
 | Field | Default | Values | Meaning |
 | --- | --- | --- | --- |

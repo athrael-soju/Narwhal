@@ -57,7 +57,7 @@ A local fleet file accepts these sections besides `spec.local`. `narwhal deploy`
 
 | Section | Page | Meaning |
 | --- | --- | --- |
-| `slo` | [SLO and role control](role-control.md) | The fleet's service-level objective, in seconds. Without `ttftS` and `tpotS`, fleet-limits derives both from the profiles and calibration and marks them derived. |
+| `slo` | [SLO and role control](role-control.md) | The fleet's service-level objective, in seconds. Without `ttftS` and `tpotS`, the router uses the SLO targets of the template. |
 | `controller` | [SLO and role control](role-control.md) | The router's role controller. |
 | `serving` | [Serving](serving.md) | The router's admission and queue. |
 | `recovery` | [Engine recovery](recovery.md) | How the router ejects and readmits. |
@@ -96,7 +96,7 @@ A dev template is a JSON document. A template whose `start` is `direct` download
 | `runtime.slots` | Requests each engine serves at once. The context size of an engine is `context_tokens` times `slots`. |
 | `runtime.memory_mib` | Memory each engine needs, in MiB, checked against the free memory before the engines start. |
 | `runtime.extra_args` | More engine server arguments. |
-| `runtime.expected_packages.<name>` | Exact version of each Python package that the engine runtime requires. |
+| `runtime.expected_packages.<name>` | Required Python package versions for the engine runtime. Omit the local label (such as `2.13.0`) to match the same release with or without a local label (such as `2.13.0+cu130`). Include the local label to require an exact match. |
 | `runtime.model_dtype` | Model data type. |
 | `runtime.kv_cache_dtype` | KV cache data type. |
 | `runtime.block_size` | KV cache block size in tokens. |

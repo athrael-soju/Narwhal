@@ -5,7 +5,7 @@ description: "Every value of the narwhal chart, with its default, allowed values
 
 # Helm chart values
 
-The narwhal chart installs the NarwhalFleet CRD, the controller and the objects that a fleet's namespace needs. Helm validates every value against `values.schema.json`. For the task, see [Helm chart installation](../../deploy/helm-chart.md).
+The narwhal chart installs the NarwhalFleet custom resource definition (CRD), the controller and the objects that a fleet's namespace needs. Helm validates every value against `values.schema.json`. For the task, see [Helm chart installation](../../deploy/helm-chart.md).
 
 ## Objects
 
@@ -45,10 +45,10 @@ These values set the PersistentVolumeClaim of the state volume, where the contro
 
 | Value | Default | Values | Meaning |
 | --- | --- | --- | --- |
-| `state` | | Object | The ReadWriteMany claim that engine pods, routers and gate Jobs share. Required. |
+| `state` | | Object | ReadWriteMany PersistentVolumeClaim shared by the controller and its gate Jobs. Required. |
 | `state.storageClassName` | | DNS subdomain name | StorageClass of the state volume; without one, the cluster's default StorageClass. |
 | `state.size` | `"200Gi"` | Kubernetes quantity, such as `200Gi` | Requested size of the state volume, such as 10Gi. Required. |
-| `state.claimName` | `"narwhal-state"` | DNS subdomain name | The state claim's name, which the controller passes to the engines and gate Jobs. Required. |
+| `state.claimName` | `"narwhal-state"` | DNS subdomain name | Name of the state PersistentVolumeClaim mounted by the controller and its gate Jobs. Required. |
 
 ## HAProxy
 
@@ -152,7 +152,7 @@ A non-empty `gateway.mode` renders an HTTPRoute. With `inferencePool`, it also r
 | `monitoring.grafana.anonymous` | `false` | `true` or `false` | Let anyone who reaches Grafana view the dashboards without signing in. |
 | `monitoring.fleet` | `""` | Empty, or a fleet name of 1 to 63 characters | The fleet label of every series Prometheus scrapes; empty for the release name. |
 | `monitoring.alertmanagerUrl` | `""` | Empty, or `http(s)://HOST:PORT[/PATH]` | Alertmanager that Prometheus sends alerts to; without one, alerts show only on the Prometheus alerts page. |
-| `monitoring.controlTokenSecret` | | Object | The Secret with the fleet's control token, which Prometheus sends to the routers: `spec.controlTokenSecret` of the NarwhalFleet, or narwhal-router-token, key token, which the controller generates. |
+| `monitoring.controlTokenSecret` | | Object | The Secret with the fleet's control token, which Prometheus sends to the routers: `spec.controlTokenSecret` of the NarwhalFleet, or the Secret `narwhal-router-token` that the controller generates, with the token under `token`. |
 | `monitoring.controlTokenSecret.name` | `"narwhal-router-token"` | DNS subdomain name | Name of the Secret. Required. |
 | `monitoring.controlTokenSecret.key` | `"token"` | Secret key name | Key of the Secret that contains the control token. Required. |
 | `monitoring.serviceMonitors` | | Object | Use the cluster's Prometheus Operator instead of the bundled Prometheus. |
@@ -173,7 +173,7 @@ A non-empty `directEngines` renders the engines' StatefulSet, headless Service a
 
 | Value | Default | Values | Meaning |
 | --- | --- | --- | --- |
-| `directEngines` | | Object | Engines that start directly from their image, with no launch plan or attestation, as `direct_values` derives them. |
+| `directEngines` | | Object | Engines that start directly from their image, with no launch plan or attestation, as `narwhal.deployment.provision.direct_engine_set.direct_values` derives them. |
 | `directEngines.schema` | | `"narwhal.direct-engine-set"` | Schema name of the direct engine set. |
 | `directEngines.schemaVersion` | | `1` | Schema version of the direct engine set. |
 | `directEngines.backend` | | Backend name | Backend whose direct start rendered the command. |

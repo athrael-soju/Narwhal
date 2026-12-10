@@ -42,7 +42,7 @@ python -m narwhal.deployment.load_trial [-h] --base BASE [--unix-socket UNIX_SOC
 
 | Option | Type | Default | Description |
 | --- | --- | --- | --- |
-| `command` | `prepare` or `run` | | Action to take: prepare writes a workload file, run offers a workload to the router. |
+| `command` | `prepare` or `run` | | Action to take: `prepare` writes a workload file, `run` offers a workload to the router. |
 | `--base` | string | | HTTP origin of the router, with an optional path prefix. Required. |
 | `--unix-socket` | path | | Unix socket used for every request, such as an SSH forwarding socket. `--base` then sets the scheme, the Host header and the path. |
 | `--state-socket` | path | the connection used for the requests | Unix socket used to read the router's /narwhal/state. Applies when `--unix-socket` reaches a load balancer that forwards only the serving routes. |
@@ -98,12 +98,12 @@ python -m narwhal.observability.stack.start.cli [-h] [--ready-timeout READY_TIME
 | Option | Type | Default | Description |
 | --- | --- | --- | --- |
 | `--ready-timeout` | float | `60.0` | Seconds to wait for the services to become ready, and then for Prometheus to scrape the targets. |
-| `--router-url` | string, repeatable | NARWHAL_ROUTER_URL, with commas between the origins of a pair | Router HTTP origin that Prometheus scrapes. Repeat the option for each router of a pair. |
-| `--targets-url` | string | NARWHAL_TARGETS_URL, else the router | Origin that Prometheus reads the engine targets from. A router pair requires the origin of the load balancer that reaches the active router. |
-| `--sidecar-url` | string, repeatable | NARWHAL_SIDECAR_URLS, with commas between the origins | Attestation sidecar origin that Prometheus scrapes. Repeat the option for each engine. |
-| `--witness-url` | string | NARWHAL_WITNESS_URL | narwhal-witness origin that Prometheus scrapes for the lease of a router pair. |
+| `--router-url` | string, repeatable | `NARWHAL_ROUTER_URL`, with commas between the origins of a pair | Router HTTP origin that Prometheus scrapes. Repeat the option for each router of a pair. |
+| `--targets-url` | string | `NARWHAL_TARGETS_URL`, else the router | Origin that Prometheus reads the engine targets from. A router pair requires the origin of the load balancer that reaches the primary. |
+| `--sidecar-url` | string, repeatable | `NARWHAL_SIDECAR_URLS`, with commas between the origins | Attestation sidecar origin that Prometheus scrapes. Repeat the option for each engine. |
+| `--witness-url` | string | `NARWHAL_WITNESS_URL` | narwhal-witness origin that Prometheus scrapes for the lease of a router pair. |
 | `--fleet-name` | string | `default` | Value of the fleet label on every scraped series. |
-| `--alertmanager-url` | string | NARWHAL_ALERTMANAGER_URL | URL of the Alertmanager that Prometheus sends alerts to. Without it, alerts show only in Prometheus. |
+| `--alertmanager-url` | string | `NARWHAL_ALERTMANAGER_URL` | URL of the Alertmanager that Prometheus sends alerts to. Without it, alerts show only in Prometheus. |
 
 - `--ready-timeout` is positive.
 - The command needs `--router-url` or `NARWHAL_ROUTER_URL`.
@@ -128,7 +128,7 @@ python -m narwhal.observability.stack.make_targets [-h] --router-url ROUTER_URL
 | Option | Type | Default | Description |
 | --- | --- | --- | --- |
 | `--router-url` | string, repeatable | | Router HTTP origin. For a router pair, repeat the option or separate the origins with commas. Required. |
-| `--targets-url` | string | | Origin of the load balancer that reaches the active router. A router pair requires it. |
+| `--targets-url` | string | | Origin of the load balancer that reaches the primary. A router pair requires it. |
 | `--output-dir` | path | `runs/observability/mounts/prometheus/targets` | Directory to write the target files to. |
 
 Router origins are distinct. A router pair requires `--targets-url`, and `--targets-url` must not name a router. `--router-url` and `--targets-url` are `http` origins with an explicit host and port and without credentials, a path, a query or a fragment.

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from ...launch_engine.kubernetes import MODEL_VOLUME_SOURCES
+from ...launch_engine.kubernetes import MODEL_VOLUME_CHOICE, MODEL_VOLUME_SOURCES
 from .. import topology
 from .identity import (
     ENGINE_KEY_SECRET,
@@ -114,7 +114,7 @@ _MODEL_VOLUME = object_field(
         cel_rule(
             "[" + ", ".join(f"has(self.{name})" for name in MODEL_VOLUME_SOURCES) + "]"
             ".filter(set, set).size() == 1",
-            "set exactly one of " + ", ".join(MODEL_VOLUME_SOURCES),
+            "set exactly one of " + MODEL_VOLUME_CHOICE,
         )
     ],
 )
@@ -134,8 +134,9 @@ _LAUNCH = array_field(
                 rules=[
                     cel_rule(
                         "!" + cel_match(LAUNCH_REFUSED),
-                        "another field of the fleet sets this variable, or it names a "
-                        "credential, which belongs in engines.apiKeySecret or controlTokenSecret",
+                        "must not name a variable that another fleet field sets, or look like a "
+                        "credential: put credentials in engines.apiKeySecret or "
+                        "controlTokenSecret",
                     )
                 ],
             ),
@@ -283,8 +284,9 @@ def _rdma(description: str) -> dict:
         description,
         {
             "gidIndex": integer_field(
-                "The GID index of the HCA port. By default, discover selects the RoCE v2 GID that "
-                "matches the fabric address, or GID 0 of an InfiniBand port",
+                "The global identifier (GID) index of the HCA port. By default, discover selects "
+                "the GID for RDMA over Converged Ethernet (RoCE) v2 that matches the fabric "
+                "address, or GID 0 of an InfiniBand port",
                 0,
                 255,
             ),
@@ -435,8 +437,9 @@ ENGINES = object_field(
                     rules=[UNRESERVED],
                 ),
                 "rdma": string_field(
-                    "The RDMA device plugin's extended resource name, which ucx_rdma engines "
-                    "need. On each engine node it exposes only the HCA in the engine's "
+                    "The extended resource name of the remote direct memory access (RDMA) "
+                    "device plugin, which ucx_rdma engines need. On each engine node it exposes "
+                    "only the host channel adapter (HCA) in the engine's "
                     "NARWHAL_TRANSFER_NET_DEVICES, shared by the engine pods and the fabric Jobs",
                     316,
                     pattern=RESOURCE,
@@ -523,8 +526,8 @@ ENGINES = object_field(
         "apiKeySecret": object_field(
             "The Secret with the engines' API key. The key check refuses a key under 32 "
             "random bytes before any engine starts. Name a new Secret to rotate the key. "
-            f"Without it, the controller generates the Secret {ENGINE_KEY_SECRET['name']}, "
-            f"key {ENGINE_KEY_SECRET['key']}, which the fleet owns",
+            f"Without it, the controller generates the Secret `{ENGINE_KEY_SECRET['name']}`, "
+            f"which the fleet owns, and stores the key under `{ENGINE_KEY_SECRET['key']}`",
             {
                 "name": string_field("The Secret's name", 253, pattern=DNS_SUBDOMAIN),
                 "key": string_field("The key in the Secret", 253, pattern=r"^[-._A-Za-z0-9]+$"),

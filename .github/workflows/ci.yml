@@ -147,8 +147,8 @@ jobs:
       - if: steps.changes.outputs.run == 'true'
         run: make local-e2e VENV_PYTHON=python
 
-  gates:
-    if: always()
+  summary:
+    if: always() && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     needs: [checks, unit, package, image, local-e2e]
     runs-on: ubuntu-latest
     timeout-minutes: 1
@@ -164,7 +164,7 @@ jobs:
 
   report:
     if: always() && github.event_name == 'workflow_dispatch'
-    needs: gates
+    needs: summary
     runs-on: ubuntu-latest
     timeout-minutes: 1
     permissions:
@@ -173,7 +173,7 @@ jobs:
       - name: Post the gates result as a commit status
         env:
           GH_TOKEN: ${{ github.token }}
-          STATE: ${{ needs.gates.result == 'success' && 'success' || 'failure' }}
+          STATE: ${{ needs.summary.result == 'success' && 'success' || 'failure' }}
         run: |
           gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" \
             -f state="$STATE" -f context=gates -f description="Dispatched CI run: $STATE"

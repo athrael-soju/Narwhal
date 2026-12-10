@@ -17,7 +17,7 @@ The monitoring stack and the Helm chart load the same rules. The table groups th
 | Engines | `NarwhalEngineNodeNotReady` | `page` | 1m | Engine {{ $labels.iid }} is on Kubernetes node {{ $labels.node }}, which is not Ready. |
 | Engines | `NarwhalEngineEjected` | `page` | 1m | The breaker is keeping {{ $value }} engine(s) out of scheduling. |
 | Routers | `NarwhalRouterDown` | `page` | 2m | Router {{ $labels.instance }} stopped responding to its scrape, and no router is active. |
-| Routers | `NarwhalStandbyRouterDown` | `warn` | 2m | Router {{ $labels.instance }} stopped responding to its scrape while another router is active. |
+| Routers | `NarwhalStandbyRouterDown` | `warn` | 2m | Router {{ $labels.instance }} stopped responding to Prometheus scrapes while another router remains active. |
 | Routers | `NarwhalNoRouterReady` | `page` | 1m | No router of the fleet admits traffic. |
 | Routers | `NarwhalMultipleRoutersReady` | `page` | 30s | {{ $value }} routers admit traffic at once. |
 | Requests | `NarwhalErrorBurst` | `warn` | 5m | Requests failing at {{ $value \| printf "%.2f" }}/s over 5m. |
@@ -25,9 +25,9 @@ The monitoring stack and the Helm chart load the same rules. The table groups th
 | Requests | `NarwhalExpiredRising` | `warn` | 5m | Deadlines expired {{ $value \| humanizePercentage }} of offered requests over 5m. |
 | Requests | `NarwhalRetryDeniedRising` | `warn` | 5m | The retry quota denied retries for {{ $value \| humanizePercentage }} of offered requests over 5m. |
 | Requests | `NarwhalUnservedRising` | `warn` | 10m | Request placement exceeds the configured SLO. |
-| Pools | `NarwhalPoolStarved` | `warn` | 2m | A pool contains fewer than one engine. |
-| Pools | `NarwhalPrefillBelowFloor` | `warn` | 1m | Live prefill capacity is below min_prefill. |
-| Pools | `NarwhalDecodeBelowFloor` | `warn` | 1m | Live decode capacity is below min_decode. |
+| Pools | `NarwhalPoolStarved` | `warn` | 2m | The {{ $labels.role }} pool has no engine. |
+| Pools | `NarwhalPrefillBelowFloor` | `warn` | 1m | Live prefill capacity is below `min_prefill`. |
+| Pools | `NarwhalDecodeBelowFloor` | `warn` | 1m | Live decode capacity is below `min_decode`. |
 
 A rule without a duration fires on the first evaluation that matches.
 
@@ -41,7 +41,7 @@ count by (fleet) (up{job="narwhal-router"}) >= 0
 
 ## `NarwhalEngineDown`
 
-Check the engine process and its metrics endpoint. Targets remain monitored while the router lists them in /narwhal/targets.
+Check the engine process and its metrics endpoint. Targets remain monitored while the router lists them in `/narwhal/targets`.
 
 ```promql
 up{job="engines"} == 0
@@ -49,7 +49,7 @@ up{job="engines"} == 0
 
 ## `NarwhalHostDown`
 
-The attestation sidecar does not respond to its scrape: the host, its engine or the sidecar is down. After a reboot, run narwhal deploy run to start them again.
+The attestation sidecar does not respond to its scrape: the host, its engine or the sidecar is down. On SSH hosts, run `narwhal deploy run` after a reboot to restart the engine and its sidecar. On Kubernetes, read the log of the attestation container in the engine pod.
 
 ```promql
 up{job="sidecars"} == 0
@@ -65,7 +65,7 @@ min by (fleet, iid, node) (narwhal_deployment_engine_node_ready{job="narwhal-rou
 
 ## `NarwhalEngineEjected`
 
-narwhal_ejected{iid=...} identifies the engines. Inspect /narwhal/lifecycle and breaker evidence. Contracted fleets require inference and identity validation; whole_wave fleets require an operator-managed restart wave.
+`narwhal_ejected{iid=...}` identifies the engines. Inspect `/narwhal/lifecycle` and breaker evidence. Contracted fleets require inference and identity validation; `whole_wave` fleets require an operator-managed restart wave.
 
 ```promql
 narwhal_ejected_instances > 0 and on (fleet, instance) ((narwhal_router_lease_epoch{job="narwhal-router"} and on (fleet, instance) (timestamp(narwhal_router_lease_epoch{job="narwhal-router"}) > time() - 30)) == on (fleet) group_left max by (fleet) ((narwhal_router_lease_epoch{job="narwhal-router"} and on (fleet, instance) (timestamp(narwhal_router_lease_epoch{job="narwhal-router"}) > time() - 30))))
@@ -73,7 +73,7 @@ narwhal_ejected_instances > 0 and on (fleet, instance) ((narwhal_router_lease_ep
 
 ## `NarwhalRouterDown`
 
-No router controls the fleet. Check the router process, its metrics endpoint and the lease. For a router pair, read the standby's /ready reason to see why it did not take over.
+No router controls the fleet. Check the router process, its metrics endpoint and the lease. For a router pair, read the standby's `/ready` reason to see why it did not take over.
 
 ```promql
 (up{job="narwhal-router"} == 0 and on (fleet, instance) (timestamp(up{job="narwhal-router"}) > time() - 30)) unless on (fleet) (timestamp(narwhal_router_role{job="narwhal-router",role="active"}) > time() - 30 and narwhal_router_role{job="narwhal-router",role="active"} == 1)
@@ -81,7 +81,7 @@ No router controls the fleet. Check the router process, its metrics endpoint and
 
 ## `NarwhalStandbyRouterDown`
 
-The active router serves, and the pair has no standby to take over. Restart the stopped router with --standby-of set to the active router.
+The primary continues to serve requests, but no standby is available if it fails. On hosts managed over SSH, restart the failed router with `--standby-of` pointing to the primary. On Kubernetes, the StatefulSet automatically restarts the router pod, which rejoins the pair as the standby. Check the pod logs if it fails to restart.
 
 ```promql
 (up{job="narwhal-router"} == 0 and on (fleet, instance) (timestamp(up{job="narwhal-router"}) > time() - 30)) and on (fleet) (timestamp(narwhal_router_role{job="narwhal-router",role="active"}) > time() - 30 and narwhal_router_role{job="narwhal-router",role="active"} == 1)
@@ -89,7 +89,7 @@ The active router serves, and the pair has no standby to take over. Restart the 
 
 ## `NarwhalNoRouterReady`
 
-Every router of the fleet that responds to its scrape returns HTTP 503 for /ready: the fleet's only router, both routers of a pair, or the router a stopped one left active. Read the reason in each router's /ready.
+Every router of the fleet that responds to its scrape returns HTTP 503 for `/ready`: the fleet's only router, both routers of a pair, or the router a stopped one left active. Read the reason in each router's `/ready`.
 
 ```promql
 (max by (fleet) (narwhal_router_ready{job="narwhal-router"} and on (fleet, instance) (timestamp(narwhal_router_ready{job="narwhal-router"}) > time() - 30)) or count by (fleet) (up{job="narwhal-router"}) * 0) < 1 and on (fleet) count by (fleet) (timestamp(up{job="narwhal-router"}) > time() - 30) >= 1 unless on (fleet) ((up{job="narwhal-router"} == 0 and on (fleet, instance) (timestamp(up{job="narwhal-router"}) > time() - 30)) unless on (fleet) (timestamp(narwhal_router_role{job="narwhal-router",role="active"}) > time() - 30 and narwhal_router_role{job="narwhal-router",role="active"} == 1))
@@ -97,7 +97,7 @@ Every router of the fleet that responds to its scrape returns HTTP 503 for /read
 
 ## `NarwhalMultipleRoutersReady`
 
-Only the lease holder may admit traffic. Compare narwhal_router_lease_epoch and the lease holder in each router's /ready, and check that both routers share one lease path.
+Only the lease holder may admit traffic. Compare `narwhal_router_lease_epoch` and the lease holder in each router's `/ready`, and check that both routers use the same lease: one lease file, one witness or one Kubernetes Lease.
 
 ```promql
 count by (fleet) (timestamp(narwhal_router_ready{job="narwhal-router"}) > time() - 30 and narwhal_router_ready{job="narwhal-router"} == 1) > 1
@@ -105,7 +105,7 @@ count by (fleet) (timestamp(narwhal_router_ready{job="narwhal-router"}) > time()
 
 ## `NarwhalErrorBurst`
 
-Inspect terminal errors and attempt_failures in the request journal, then check the named engines and breaker evidence.
+Inspect terminal errors and `attempt_failures` in the request journal, then check the named engines and breaker evidence.
 
 ```promql
 sum without (instance, reason) (rate(narwhal_failed_total[5m])) > 0.5
@@ -113,7 +113,7 @@ sum without (instance, reason) (rate(narwhal_failed_total[5m])) > 0.5
 
 ## `NarwhalRejectedRising`
 
-Rejected requests alone exceed 1% of offered requests, the share at which the dashboard's Dropped headline turns yellow. Split narwhal_rejected_total by reason: inflight_limit means requests filled the router in-flight limit and serving.queue_capacity, saturated means event-loop lag or request sizing delay reached the saturation threshold, and not_ready means the router was not ready to serve.
+Rejected requests alone exceed 1% of offered requests, the share at which the dashboard's Dropped headline turns yellow. Split `narwhal_rejected_total` by reason: `inflight_limit` means requests filled the router in-flight limit and `serving.queue_capacity`, `saturated` means event-loop lag or request sizing delay reached the saturation threshold, and `not_ready` means the router was not ready to serve.
 
 ```promql
 sum without (instance, reason) (rate(narwhal_rejected_total[5m])) / sum without (instance) (rate(narwhal_offered_total[5m])) > 0.01
@@ -121,7 +121,7 @@ sum without (instance, reason) (rate(narwhal_rejected_total[5m])) / sum without 
 
 ## `NarwhalExpiredRising`
 
-Expired requests alone exceed 1% of offered requests, the share at which the dashboard's Dropped headline turns yellow. Split narwhal_expired_total by reason: queue_timeout means a queue wait reached serving.queue_timeout_s, deadline means serving.request_timeout_s expired, and handoff means a prefilled request reached its KV handoff bound before decode dispatch. Compare queue depth and wait by stage on the dashboard.
+Expired requests alone exceed 1% of offered requests, the share at which the dashboard's Dropped headline turns yellow. Split `narwhal_expired_total` by reason: `queue_timeout` means a queue wait reached `serving.queue_timeout_s`, `deadline` means `serving.request_timeout_s` expired, and `handoff` means a prefilled request reached its KV handoff bound before decode dispatch. Compare queue depth and wait by stage on the dashboard.
 
 ```promql
 sum without (instance, reason) (rate(narwhal_expired_total[5m])) / sum without (instance) (rate(narwhal_offered_total[5m])) > 0.01
@@ -129,7 +129,7 @@ sum without (instance, reason) (rate(narwhal_expired_total[5m])) / sum without (
 
 ## `NarwhalRetryDeniedRising`
 
-A denied retry ends a request the retry policy would otherwise retry, so denials above 1% of offered requests can turn the dashboard's Dropped headline yellow on their own. Check narwhal_retry_credits and narwhal_attempt_failures_total by reason for the failures that consume the quota.
+A denied retry ends a request the retry policy would otherwise retry, so denials above 1% of offered requests can turn the dashboard's Dropped headline yellow on their own. Check `narwhal_retry_credits` and `narwhal_attempt_failures_total` by reason for the failures that consume the quota.
 
 ```promql
 sum without (instance) (rate(narwhal_retry_denied_total[5m])) / sum without (instance) (rate(narwhal_offered_total[5m])) > 0.01
@@ -137,7 +137,7 @@ sum without (instance) (rate(narwhal_retry_denied_total[5m])) / sum without (ins
 
 ## `NarwhalUnservedRising`
 
-Compare offered demand, pool load, measured profile coverage and controller decisions in /narwhal/state.
+Compare offered demand, pool load, measured profile coverage and controller decisions in `/narwhal/state`.
 
 ```promql
 sum without (instance) (rate(narwhal_unserved_total[10m])) > 0.2
@@ -145,13 +145,15 @@ sum without (instance) (rate(narwhal_unserved_total[10m])) > 0.2
 
 ## `NarwhalPoolStarved`
 
+Every engine is in the other pool. Check the pools and the controller decisions in `/narwhal/state`.
+
 ```promql
-narwhal_pool_instances < 1 and on (fleet, instance) ((narwhal_router_lease_epoch{job="narwhal-router"} and on (fleet, instance) (timestamp(narwhal_router_lease_epoch{job="narwhal-router"}) > time() - 30)) == on (fleet) group_left max by (fleet) ((narwhal_router_lease_epoch{job="narwhal-router"} and on (fleet, instance) (timestamp(narwhal_router_lease_epoch{job="narwhal-router"}) > time() - 30))))
+narwhal_pool_instances < 1 and on (fleet, instance) sum by (fleet, instance) (narwhal_pool_instances) > 1 and on (fleet, instance) ((narwhal_router_lease_epoch{job="narwhal-router"} and on (fleet, instance) (timestamp(narwhal_router_lease_epoch{job="narwhal-router"}) > time() - 30)) == on (fleet) group_left max by (fleet) ((narwhal_router_lease_epoch{job="narwhal-router"} and on (fleet, instance) (timestamp(narwhal_router_lease_epoch{job="narwhal-router"}) > time() - 30))))
 ```
 
 ## `NarwhalPrefillBelowFloor`
 
-Inspect engine exclusions and controller decisions in /narwhal/state. Predictive admission permits aggregate fallback on an idle decode engine when live prefill capacity reaches zero.
+Inspect engine exclusions and controller decisions in `/narwhal/state`. Predictive admission permits aggregate fallback on an idle decode engine when live prefill capacity reaches zero.
 
 ```promql
 narwhal_prefill_below_floor > 0 and on (fleet, instance) ((narwhal_router_lease_epoch{job="narwhal-router"} and on (fleet, instance) (timestamp(narwhal_router_lease_epoch{job="narwhal-router"}) > time() - 30)) == on (fleet) group_left max by (fleet) ((narwhal_router_lease_epoch{job="narwhal-router"} and on (fleet, instance) (timestamp(narwhal_router_lease_epoch{job="narwhal-router"}) > time() - 30))))
@@ -159,7 +161,7 @@ narwhal_prefill_below_floor > 0 and on (fleet, instance) ((narwhal_router_lease_
 
 ## `NarwhalDecodeBelowFloor`
 
-Health exclusions and dwell state can reduce decode capacity below its floor. Check decode_floor.below_floor, decode_floor.restoration_moves, NarwhalEngineEjected, and controller decisions in /narwhal/state.
+Health exclusions and dwell state can reduce decode capacity below its floor. Check `decode_floor.below_floor`, `decode_floor.restoration_moves`, `NarwhalEngineEjected`, and controller decisions in `/narwhal/state`.
 
 ```promql
 narwhal_decode_below_floor > 0 and on (fleet, instance) ((narwhal_router_lease_epoch{job="narwhal-router"} and on (fleet, instance) (timestamp(narwhal_router_lease_epoch{job="narwhal-router"}) > time() - 30)) == on (fleet) group_left max by (fleet) ((narwhal_router_lease_epoch{job="narwhal-router"} and on (fleet, instance) (timestamp(narwhal_router_lease_epoch{job="narwhal-router"}) > time() - 30))))

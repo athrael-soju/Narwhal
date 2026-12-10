@@ -16,6 +16,7 @@ For example: `changelog.d/1075.fixed.md` or `changelog.d/journal-rotation.added.
 
 | Suffix | Section in `CHANGELOG.md` | Required PR title prefix |
 | --- | --- | --- |
+| `highlight` | `Highlights` | Any (optional release summary) |
 | `breaking` | `Changed` (prefixed with `**Breaking:**`) | Include `!` (such as `feat!:` or `fix!:`) |
 | `added` | `Added` | `feat:` (or `!`) |
 | `changed` | `Changed` | `feat:`, `fix:`, or `perf:` |
@@ -33,6 +34,7 @@ Follow the [documentation style guide](../docs/contribute/style-guide.md#writing
 - Use active voice with real actors (`the router`, `narwhal`, `the controller`).
 - Leave out issue or pull request numbers and internal CI or refactoring details.
 - For a breaking change, use `.breaking.md` so Towncrier adds the `**Breaking:**` prefix automatically. For a breaking security or removal change, start the note with `**Breaking:**` and include `!` in the PR title.
+- Use `.highlight.md` sparingly for top-level release highlights. State the concrete change, measured impact with test conditions, or operator action without narrative filler.
 
 ## Preview the next release
 

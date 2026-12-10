@@ -69,7 +69,7 @@ The default timeout is 5 seconds per source and 30 seconds for the complete coll
 
     `--include-request-content` keeps the request journal and the prompt and completion fields in the bundle. Use it only when the recipient may read the requests of the clients.
 
-Redaction works on patterns. Read the bundle before it leaves the site.
+Redaction works on patterns, and it leaves host names, addresses and commands in the files. Read the bundle before it leaves the site.
 
 ## Copy the evidence of a Kubernetes fleet
 
