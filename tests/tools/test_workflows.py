@@ -795,6 +795,24 @@ def test_the_title_check_reports_only_on_the_head_of_the_pull_request():
     assert report["if"] == "always() && steps.head.outcome == 'success'"
 
 
+def test_only_the_title_job_can_post_statuses():
+    workflow = load("pr-title.yml")
+
+    assert workflow["permissions"] == {"contents": "read", "pull-requests": "read"}
+    assert workflow["jobs"]["validate"]["permissions"] == {
+        "contents": "read",
+        "pull-requests": "read",
+        "statuses": "write",
+    }
+
+
+def test_codeql_runs_on_every_pull_request_to_main():
+    found = triggers(load("codeql.yml"))
+
+    assert found["pull_request"] == {"branches": ["main"]}
+    assert set(found) == {"push", "pull_request", "schedule", "workflow_dispatch"}
+
+
 @pytest.mark.parametrize("name", ["pr-description.yml", "pr-title.yml"])
 @pytest.mark.parametrize(("head", "code"), [("a" * 40, 0), ("b" * 40, 1)], ids=["head", "other"])
 def test_a_dispatched_check_requires_the_head_of_the_pull_request(run_step, name, head, code):

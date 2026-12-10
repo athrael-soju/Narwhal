@@ -8,10 +8,6 @@ on:
       - 'mkdocs.yml'
   pull_request:
     branches: [main]
-    paths-ignore:
-      - 'docs/**'
-      - '**/*.md'
-      - 'mkdocs.yml'
   schedule:
     - cron: '23 4 * * 1'
   workflow_dispatch: {}
