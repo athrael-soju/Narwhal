@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import itertools
 import json
 import random
 import struct
@@ -269,3 +270,11 @@ async def test_extra_body_fields_reach_each_request(check, fake):
     for body in fake.bodies:
         assert body["chat_template_kwargs"] == {"enable_thinking": False}
         assert body["model"] == "m"
+
+
+def test_codes_have_no_equal_digits_in_a_row():
+    codes = [media_check.new_code() for _ in range(2000)]
+
+    assert all(len(code) == 8 and code.isdigit() for code in codes)
+    assert not any(a == b for code in codes for a, b in itertools.pairwise(code))
+    assert len(set(codes)) == len(codes)

@@ -57,6 +57,8 @@ QUESTION = "Read the 8-digit number in the image. Reply with the digits only."
 SIDES = (448, 1024)
 # Pixels for each pixel of a 5 by 7 glyph, so that the digits are at least 56 pixels high.
 MIN_SCALE = 8
+# A vision model misreads larger digits more often, so the digits keep this size in large images.
+MAX_SCALE = 10
 WHITE = b"\xff\xff\xff"
 # Maps random bytes to the light values 192 to 255, so that the black digits stand out.
 LIGHT = bytes(value | 0xC0 for value in range(256))
@@ -82,7 +84,7 @@ def _chunk(kind: bytes, data: bytes) -> bytes:
 def code_png(code: str, width: int, height: int, noise: random.Random | None = None) -> bytes:
     """RGB PNG that shows the digits of a code in black on a white band, over light noise."""
     columns = len(code) * 6 - 1
-    scale = min((width * 9 // 10) // columns, (height * 9 // 10) // 7)
+    scale = min((width * 9 // 10) // columns, (height * 9 // 10) // 7, MAX_SCALE)
     if scale < MIN_SCALE:
         raise ValueError(f"a {width} by {height} image is too small for {len(code)} digits")
     left, top = (width - columns * scale) // 2, (height - 7 * scale) // 2
@@ -119,9 +121,17 @@ class MediaPrompt:
     image_bytes: int
 
 
+def new_code() -> str:
+    """Random code without two equal digits in a row, which models can read as one digit."""
+    digits = [secrets.choice("0123456789")]
+    while len(digits) < CODE_DIGITS:
+        digits.append(secrets.choice([d for d in "0123456789" if d != digits[-1]]))
+    return "".join(digits)
+
+
 def media_prompt(width: int, height: int, *, prefix: str = "", noise: bool = True) -> MediaPrompt:
     """Prompt with a new code in an image of a size, after an optional text."""
-    code = "".join(secrets.choice("0123456789") for _ in range(CODE_DIGITS))
+    code = new_code()
     png = code_png(code, width, height, random.Random(secrets.randbits(64)) if noise else None)
     url = "data:image/png;base64," + base64.b64encode(png).decode()
     content = [
