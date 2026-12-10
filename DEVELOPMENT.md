@@ -44,6 +44,27 @@ make docs-setup
 - Keep test names short and direct (for example, `test_empty_chat_completion_returns_200` rather than long sentences with extra articles or `of_the` chains).
 - Keep individual tests under 5 seconds. If a test takes longer (up to 30 seconds), mark it as `slow`.
 
+## Fuzzing
+
+`tools/fuzzing/completion_body.py` sends arbitrary bodies to the router's parser of completion requests. It fails on a body that the parser neither accepts in a form the router can send to an engine nor refuses with a 4xx status. The `fuzz.yml` workflow runs it for 10 minutes each night and uploads the input of a failure as the `fuzz-failures` artifact.
+
+The fuzzer needs Atheris, which `make setup` doesn't install. Atheris 3.1.0 has wheels only for Python 3.12 to 3.14 on x86-64 Linux. If `.venv` runs one of these, install the pinned Atheris and run the fuzzer for 10 minutes:
+
+```bash
+.venv/bin/python tools/maintenance/install_pinned.py atheris
+mkdir -p runs/fuzz/corpus
+.venv/bin/python tools/fuzzing/completion_body.py runs/fuzz/corpus tools/fuzzing/seeds/completion_body \
+  -max_total_time=600 -artifact_prefix=runs/fuzz/
+```
+
+The fuzzer adds new inputs to `runs/fuzz/corpus`, and on a failure it prints the traceback and writes the input to `runs/fuzz/crash-<hash>`. To run one input again, such as a file from the `fuzz-failures` artifact, pass its path instead of the two directories:
+
+```bash
+.venv/bin/python tools/fuzzing/completion_body.py runs/fuzz/crash-<hash>
+```
+
+When you fix a body that the router handled wrongly, add it to `tools/fuzzing/seeds/completion_body/`. `tests/tools/test_fuzzing.py` checks each seed without Atheris.
+
 ## Live tests
 
 Live tests run on GPUs. Each `test:` label defines the minimum setup and pass criteria, though any specific requirements in the issue take precedence.

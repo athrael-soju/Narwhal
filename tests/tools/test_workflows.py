@@ -1,4 +1,4 @@
-"""Tests for the release, CI, digest and Scorecard workflows and the Dependabot configuration."""
+"""Tests for the release, CI, digest, fuzz and Scorecard workflows and the Dependabot config."""
 
 from __future__ import annotations
 
@@ -645,6 +645,7 @@ def test_each_smoke_install_says_it_installs_unpinned(name):
         ),
         ("chart-e2e.yml", ["--project . --extras dev --editable"]),
         ("docs.yml", ["--project . --extras docs"]),
+        ("fuzz.yml", ["--project .", "atheris"]),
         (
             "release.yml",
             [
@@ -811,6 +812,26 @@ def test_codeql_runs_on_every_pull_request_to_main():
 
     assert found["pull_request"] == {"branches": ["main"]}
     assert set(found) == {"push", "pull_request", "schedule", "workflow_dispatch"}
+
+
+def test_the_fuzzer_runs_nightly_for_10_minutes_and_keeps_each_failing_input():
+    workflow = load("fuzz.yml")
+    found = triggers(workflow)
+    job = workflow["jobs"]["completion-body"]
+    upload = job["steps"][-1]
+    run = script(job)
+
+    assert set(found) == {"schedule", "workflow_dispatch", "pull_request"}
+    assert re.fullmatch(r"\d+ \d+ \* \* \*", found["schedule"][0]["cron"])
+    assert found["pull_request"]["paths"] == [".github/workflows/fuzz.yml", "tools/fuzzing/**"]
+    assert workflow["permissions"] == job["permissions"] == {"contents": "read"}
+    assert "python tools/fuzzing/completion_body.py" in run
+    assert "-max_total_time=600" in run
+    assert job["timeout-minutes"] > 10
+    assert '-artifact_prefix="$RUNNER_TEMP/failures/"' in run
+    assert upload["uses"].startswith("actions/upload-artifact@")
+    assert upload["if"] == "failure()"
+    assert upload["with"]["path"] == "${{ runner.temp }}/failures/"
 
 
 @pytest.mark.parametrize("name", ["pr-description.yml", "pr-title.yml"])
