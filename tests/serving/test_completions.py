@@ -1331,12 +1331,21 @@ AUDIO = [
     pytest.param(b"OggS\x00\x02", id="ogg"),
     pytest.param(b"\xff\xfb\x90\x00", id="mp3"),
     pytest.param(ID3 + b"\xff\xfb\x90\x00", id="mp3-id3"),
+    pytest.param(
+        b"ID3\x04\x00\x10\x00\x00\x00\x02\x00\x00" + bytes(10) + b"\xff\xfb\x90\x00",
+        id="id3-footer",
+    ),
+    pytest.param(ID3 + b"fLaC\x00\x00\x00\x22", id="flac-id3"),
+    pytest.param(b"RF64\xff\xff\xff\xffWAVEds64", id="rf64"),
 ]
 NOT_AUDIO = [
     pytest.param(b"plain text, not audio", id="text"),
     pytest.param(ID3 + b"text", id="id3-without-frames"),
     pytest.param(b"RIFF\x24\x00\x00\x00AVI LIST", id="riff-video"),
-    pytest.param(b"", id="empty"),
+    pytest.param(b"\xff\xe0" + b"plain text", id="reserved-mpeg"),
+    pytest.param(
+        b"ID3\x04\x00\x00\x00\x00\x7f\x7f" + b"\xff\xfb\x90\x00", id="id3-larger-than-data"
+    ),
 ]
 
 
@@ -1362,7 +1371,8 @@ async def test_other_inline_audio_rejected(client, engines, data, field):
     response = await client.post("/v1/chat/completions", json=media_chat(part))
 
     assert response.status_code == 400
-    assert "WAV, FLAC, Ogg or MP3 audio in base64" in response.json()["error"]["message"]
+    message = response.json()["error"]["message"]
+    assert message == f"{field} in messages must be WAV, FLAC, Ogg or MP3 audio in base64"
     assert engines.requests == []
 
 
@@ -1372,7 +1382,8 @@ async def test_other_inline_audio_rejected(client, engines, data, field):
         pytest.param({"audio_url": {"url": f"data:audio/wav,{WAV.decode()}"}}, id="not-base64"),
         pytest.param({"audio_url": {"url": "data:audio/wav;base64,UklGR@@@"}}, id="bad-base64"),
         pytest.param({"input_audio": {"data": "UklGR@@@", "format": "wav"}}, id="bad-input-audio"),
-        pytest.param({"input_audio": b64(WAV)}, id="input-audio-string"),
+        pytest.param({"input_audio": b64(b"plain text")}, id="input-audio-string"),
+        pytest.param({"input_audio": {"data": b64(WAV), "format": "wav;base64,AA#"}}, id="format"),
     ],
 )
 async def test_malformed_inline_audio_rejected(client, engines, part):
@@ -1408,3 +1419,44 @@ async def test_video_from_listed_host_reaches_engines(build, make_config, connec
     )
 
     assert response.status_code == 200
+
+
+@pytest.mark.parametrize(
+    "part",
+    [
+        pytest.param(
+            {"type": "input_audio", "input_audio": {"data": ""}, "uuid": "a"}, id="cached"
+        ),
+        pytest.param(
+            {"type": "text", "text": "a", "input_audio": {"data": b64(WAV)}}, id="other-type"
+        ),
+        pytest.param(
+            {"audio_url": {"url": f"data:audio/wav;rate=16000;base64,{b64(WAV)}"}}, id="parameters"
+        ),
+        pytest.param({"audio_url": {"url": f"DATA:audio/wav;BASE64,{b64(WAV)}"}}, id="uppercase"),
+    ],
+)
+async def test_inline_audio_variants_reach_engines(client, engines, part):
+    response = await client.post("/v1/chat/completions", json=media_chat(part))
+
+    assert response.status_code == 200
+
+
+@pytest.mark.parametrize(
+    "part",
+    [
+        pytest.param({"video_url": f"DATA:video/mp4;base64,{b64(b'....ftypisom')}"}, id="string"),
+        pytest.param(
+            {"type": "text", "text": "a", "video_url": {"url": "data:video/mp4;base64,AAAA"}},
+            id="other-type",
+        ),
+        pytest.param(
+            {"input_audio": {"data": ""}, "audio_url": {"url": "data:,a"}}, id="audio-url"
+        ),
+    ],
+)
+async def test_inline_media_variants_rejected(client, engines, part):
+    response = await client.post("/v1/chat/completions", json=media_chat(part))
+
+    assert response.status_code == 400
+    assert engines.requests == []

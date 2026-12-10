@@ -70,32 +70,47 @@ def _decoded(text: Any) -> bytes:
         return b""
 
 
+def _mpeg_frame(header: bytes) -> bool:
+    """Whether 4 bytes are an MPEG audio frame header without reserved or invalid values."""
+    if len(header) < 4 or header[0] != 0xFF or header[1] & 0xE0 != 0xE0:
+        return False
+    version, layer = header[1] >> 3 & 3, header[1] >> 1 & 3
+    bitrate, rate = header[2] >> 4, header[2] >> 2 & 3
+    return version != 1 and layer != 0 and bitrate != 15 and rate != 3
+
+
 def _plain_audio(data: bytes) -> bool:
-    """Whether data starts as WAV, FLAC, Ogg or MP3, whose decoders read no other source."""
-    if data[:4] in (b"fLaC", b"OggS") or (data[:4] == b"RIFF" and data[8:12] == b"WAVE"):
+    """Whether data starts as a WAV, FLAC, Ogg or MP3 file."""
+    if data[:4] == b"OggS" or (data[:4] in (b"RIFF", b"RF64", b"BW64") and data[8:12] == b"WAVE"):
         return True
     start = 0
     if data[:3] == b"ID3" and len(data) >= 10:
-        # An ID3 tag can precede MP3 frames. Its size is 4 bytes of 7 bits, plus any footer.
+        # An ID3 tag can precede the audio. Its size is 4 bytes of 7 bits, plus any footer.
         size = sum((b & 0x7F) << 7 * (3 - i) for i, b in enumerate(data[6:10]))
         start = 10 + size + (10 if data[5] & 0x10 else 0)
-    return len(data) >= start + 2 and data[start] == 0xFF and data[start + 1] & 0xE0 == 0xE0
+    return data[start : start + 4] == b"fLaC" or _mpeg_frame(data[start : start + 4])
 
 
 def _inline_error(name: str, value: Any) -> str | None:
-    """Message for inline media whose decoder could read another source, or None."""
+    """Message for inline audio in another format or inline video, or None."""
     if name == "input_audio":
-        data = value.get("data") if isinstance(value, dict) else None
-        if not _plain_audio(_decoded(data)):
-            return f"input_audio in messages must be {INLINE_AUDIO}"
-        return None
-    if name == "video_url":
+        data = value.get("data") if isinstance(value, dict) else value
+        kind = value.get("format") if isinstance(value, dict) else None
+        if not data:
+            # Engines can reuse cached media for a part that has a uuid and no data.
+            return None
+        if kind is not None and not (isinstance(kind, str) and kind.isascii() and kind.isalnum()):
+            return "input_audio.format in messages must be letters and digits"
+    elif name == "video_url":
         return VIDEO_SOURCE
-    if name == "audio_url":
+    elif name == "audio_url":
         header, _, data = value.partition(",")
-        if not (header.lower().endswith(";base64") and _plain_audio(_decoded(data))):
-            return f"audio_url data: URLs in messages must hold {INLINE_AUDIO}"
-    return None
+        data = data if header.lower().endswith(";base64") else None
+    else:
+        return None
+    if _plain_audio(_decoded(data)):
+        return None
+    return f"{name} in messages must be {INLINE_AUDIO}"
 
 
 def _media_error(messages: list[dict[str, Any]], domains: Sequence[str]) -> str | None:
