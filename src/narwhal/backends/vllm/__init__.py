@@ -46,6 +46,7 @@ def backend() -> EngineBackend:
         fabric=VllmFabric(),
         launcher=_launcher,
         role_switch=RouterRoleSwitch(),
+        media_domains=True,
         icon=resources.files(__name__).joinpath("icon.png").read_bytes(),
         tested_image=(
             "vllm/vllm-openai:v0.34.0"

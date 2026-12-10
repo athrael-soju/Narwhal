@@ -128,6 +128,13 @@ COMPLETIONS = Page(
                     "`prompt_embeds` contains one prompt; when set, `prompt` must be absent or "
                     "empty.",
                     "`messages` is an array of objects.",
+                    "Each `image_url` and `audio_url` in `messages` is a `data:` URL, or an HTTP "
+                    "or HTTPS URL whose host is in `serving.media_domains`. Each `video_url` is "
+                    "an HTTP or HTTPS URL on such a host.",
+                    "Inline audio, in an `audio_url` `data:` URL or an `input_audio` part, is "
+                    "WAV, FLAC, Ogg or MP3 in base64. See "
+                    "[Media URLs](../../concepts/security.md#media-urls).",
+                    "`media_io_kwargs` is absent.",
                     "`n` and `best_of` are at most 1: the prefill leg runs with "
                     "`max_tokens=1`, and the two legs would sample differently.",
                     "The output limit, `max_completion_tokens` or else `max_tokens`, is not "

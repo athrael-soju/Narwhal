@@ -42,6 +42,10 @@
       "shrink": 0.5
     }
   },
+  "_serving": "media_domains lists the hosts that vLLM may download media from. Start each engine with the same hosts in --allowed-media-domains and VLLM_MEDIA_URL_ALLOW_REDIRECTS=0.",
+  "serving": {
+    "media_domains": []
+  },
   "profiles": {
     "path": "runs/profiles.json"
   }

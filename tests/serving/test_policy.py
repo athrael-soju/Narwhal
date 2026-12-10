@@ -45,6 +45,9 @@ def engine_error(status: int) -> EngineError:
         ({"retry_base_s": 2.0, "retry_cap_s": 1.0}, "retry_cap_s"),
         ({"retry_replenish": 1.5}, "retry_replenish"),
         ({"prefill_on_decode": 1}, "prefill_on_decode"),
+        ({"media_domains": "a.example"}, "media_domains"),
+        ({"media_domains": ["https://a.example"]}, "media_domains"),
+        ({"media_domains": ["A.example"]}, "media_domains"),
     ],
     ids=[
         "negative-queue",
@@ -62,6 +65,9 @@ def engine_error(status: int) -> EngineError:
         "base-over-cap",
         "replenish-over-one",
         "integer-flag",
+        "media-domains-string",
+        "media-domains-url",
+        "media-domains-case",
     ],
 )
 def test_validate_rejects_a_setting_naming_it(fields, match):

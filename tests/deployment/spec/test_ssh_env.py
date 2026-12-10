@@ -162,6 +162,7 @@ def test_load_sets_the_launch_entries_of_the_fleet(ssh_load):
     [
         ("NARWHAL_ENGINE_PORT", "spec.engines.ports.engine"),
         ("NARWHAL_SSH_PASSWORD", "names a credential"),
+        ("NARWHAL_MEDIA_DOMAINS", "spec.serving.mediaDomains"),
         ("NARWHAL_ROUTER_URL", "spec.ssh.router.url"),
         ("NARWHAL_PROFILE_PREFILL_LENS", "spec.profiling.prefillLens"),
         ("NARWHAL_WITNESS_SSH", "witnessHost (which no stage reads as a launch input)"),

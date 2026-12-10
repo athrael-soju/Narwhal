@@ -7,6 +7,7 @@ import json
 from ...deployment.launch_engine.plan import (
     check_environment,
     check_extra_args,
+    check_media_support,
     check_versions_and_dtype,
     option,
 )
@@ -79,6 +80,7 @@ def validate_runtime(runtime: dict) -> None:
     if not runtime.get("expected_packages", {}).get("tensorrt_llm"):
         raise ValueError("runtime.expected_packages requires a pinned tensorrt_llm version")
     check_versions_and_dtype(runtime)
+    check_media_support(runtime)
     if "block_size" in runtime and runtime["block_size"] not in (8, 16, 32, 64, 128):
         raise ValueError("runtime.block_size must be 8, 16, 32, 64 or 128")
     lease = runtime.get("kv_lease_s", KV_LEASE_S)

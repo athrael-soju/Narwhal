@@ -16,6 +16,7 @@ A fleet sets two things in the router fleet file: `engine.backend` sets the back
 | Cache events | Publishes KV cache events, from which the attestation sidecar builds the prefix residency index that placement reads. | No | Yes | No | Yes |
 | Engine launcher | Plans, checks and attests engine launches on SSH hosts, on Kubernetes and in a local fleet that launches its engines. | No | Yes | Yes | Yes |
 | Direct start | Starts the engine binary on the workstation, for a local template with `"start": "direct"`. | Yes | No | No | No |
+| Media domains | Supports `serving.media_domains`, the hosts that engines may download media from. | No | No | No | Yes |
 | Cache capture | Captures the cache layout of a serving engine. | No | No | Yes | Yes |
 | Transfer measurement | Ships a tool to measure KV transfer. | No | Yes | No | No |
 | Cache measurement | Sizes its cache in a temporary container. | No | No | No | Yes |

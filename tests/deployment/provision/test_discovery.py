@@ -259,6 +259,15 @@ def test_build_records_writes_a_fleet_and_launch_records_for_two_hosts(tmp_path)
         assert selected_launch(launches, role, {})["gpu_ids"] == ["0"]
 
 
+def test_media_domains_reach_launch(tmp_path):
+    env = {**ENV, "NARWHAL_MEDIA_DOMAINS": '["a.example"]'}
+
+    _, launches, _, _ = build_records(derive_hosts(env), env, OBSERVED, tmp_path / "discover")
+
+    for role in ("engine-1", "engine-2"):
+        assert selected_launch(launches, role, {})["runtime"]["media_domains"] == ["a.example"]
+
+
 def observing(role, **changes):
     """Observations of two engines with changes to one role."""
     observed = copy.deepcopy(OBSERVED)

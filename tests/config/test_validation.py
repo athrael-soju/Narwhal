@@ -131,6 +131,7 @@ def test_load_rejects_a_value_past_the_limit_another_field_sets(fleet_with, fiel
         ({"engine.connector": "nonesuch"}, "'nonesuch'"),
         ({"engine.dialect": "sglang"}, "'sglang'"),
         ({"engine.backend": "sglang", "serving.prefill_on_decode": True}, "prefill_on_decode"),
+        ({"engine.backend": "sglang", "serving.media_domains": ["a.example"]}, "SGLang engines"),
         ({"serving.retry_cap_s": 0.05}, "retry_cap_s"),
         ({"serving.queue_capacity": 2}, "serving.queue_capacity"),
         (
@@ -143,7 +144,8 @@ def test_load_rejects_a_value_past_the_limit_another_field_sets(fleet_with, fiel
         ),
     ],
     ids=[
-        *["backend", "connector", "dialect", "sglang-prefill-on-decode", "retry-delays"],
+        *["backend", "connector", "dialect", "sglang-prefill-on-decode", "sglang-media"],
+        "retry-delays",
         *["queue-without-timeout", "whole-wave-incomplete-contract", "whole-wave-no-liveness"],
     ],
 )
