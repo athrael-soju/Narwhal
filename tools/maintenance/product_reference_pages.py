@@ -109,13 +109,18 @@ MEDIA_TYPES_INTRO = (
 MEDIA_LABELS = {"image": "Images", "video": "Video", "audio": "Audio", "embedding": "Embeddings"}
 
 MEDIA_PARTS = (
-    "The router reads the media types of a content part from its `type` and from each media "
-    "field that it sets, whatever its `type`:"
+    "The router takes the media types of a content part from the part's `type`, and from each "
+    "media field that the part sets to a value other than null, whatever the part's `type`:"
 )
 
 MEDIA_TYPES = (
-    "No backend is tested with embeddings. For the largest media that a request can carry, see "
-    "[Request body](http-api/completions.md#request-body)."
+    "No backend is tested with embeddings. The `prompt_embeds` field of a content part in "
+    "`messages` is an embedding. The top-level `prompt_embeds` field of `POST /v1/completions` "
+    "is not a content part, and the router accepts it on every backend.\n\n"
+    "The `type` of a content part must be one of {text_parts}, or a part type of a tested media "
+    "type. The router also returns HTTP 400 for a content part with a `uuid`, because the "
+    "engine would read media that it cached for another request. For the largest media that a "
+    "request can carry, see [Request body](http-api/completions.md#request-body)."
 )
 
 # Capabilities that no launcher interface class describes.

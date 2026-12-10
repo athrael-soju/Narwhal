@@ -272,12 +272,17 @@ FILE_KEYS: dict[str, Key] = {
     "engine.tokenize": Key(
         "`true` or `false`",
         "Count prompt tokens through an engine's tokenize route. Off, the router estimates "
-        "the count from `chars_per_token`.",
+        "the count from `chars_per_token`, and the tokens of each image from its size. See "
+        "[Path of one request](../../concepts/architecture.md#path-of-one-request).",
     ),
     "engine.chars_per_token": Key(
         "Greater than 0", "Characters per token of the estimate without tokenizing."
     ),
-    "engine.tokenize_timeout_s": Key("Greater than 0", "Seconds a tokenize request may take."),
+    "engine.tokenize_timeout_s": Key(
+        "Greater than 0",
+        "Seconds a tokenize request may take. A request with media that takes longer gets an "
+        "estimated length instead of an error.",
+    ),
     "engine.engine_api_key_env": Key(
         "Variable name",
         "Environment variable with the engines' API key. Empty when the engines require no key.",

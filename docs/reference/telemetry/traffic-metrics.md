@@ -79,6 +79,7 @@ One request can take more than one prefill attempt. These metrics count the HTTP
 | Metric | Type | Labels | Description |
 | --- | --- | --- | --- |
 | `narwhal_contract_info` | gauge | `contract`, `version` | Machine-readable Narwhal metrics contract version. |
+| `narwhal_media_length_estimates_total` | counter | | Requests with media whose prompt length the router estimated after a late engine count. |
 | `narwhal_attainment_evidence_covered_seconds` | gauge | | Observed SLO outcome span, oldest bucket to now, capped at the retained span. |
 | `narwhal_attainment_evidence_outcomes` | gauge | | Outcomes of completed, refused, failed and expired requests held as SLO outcome diagnostics. |
 | `narwhal_attainment_evidence_buckets` | gauge | | Time buckets that currently have SLO outcome diagnostics. |

@@ -30,7 +30,7 @@ from narwhal.deployment.pipeline.graph import Fact, Rerun, StageGraph
 from narwhal.dev.graph import DIRECT_GRAPH, LAUNCHED_GRAPH
 from narwhal.diagnostics.check import cli as check_cli
 from narwhal.engines import role_switch
-from narwhal.serving.completion import PART_MEDIA
+from narwhal.serving.media import PART_MEDIA, TEXT_PARTS
 from narwhal.types import RoleModel
 from tools.maintenance import product_reference_pages as text
 from tools.maintenance.product_reference_pages import Page
@@ -320,7 +320,7 @@ def backend_tables(found: Sequence[EngineBackend]) -> list[str]:
         _table(["Backend", "Tested media types"], media, set()),
         text.MEDIA_PARTS,
         _table(["Media type", "Part types and fields"], parts, set()),
-        text.MEDIA_TYPES,
+        text.MEDIA_TYPES.format(text_parts=_and([_code(name) for name in sorted(TEXT_PARTS)])),
         "## Engines and images",
         _table(
             [

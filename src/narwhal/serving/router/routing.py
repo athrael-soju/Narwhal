@@ -599,7 +599,7 @@ class NarwhalRouter:
         state = lifecycle or RequestLifecycle.offered(self, headers, arrived=arrived)
         rid, arrived = state.rid, state.arrived
         req = state.request
-        req.input_len = self.sizer.estimate_length(body)
+        req.input_len = state.input_estimate = self.sizer.estimate_length(body)
         req.wanted_len = output_cap(body)
         state.sized = True
         state.resolve_demand()
@@ -725,6 +725,7 @@ class NarwhalRouter:
                 "limit": self.max_concurrent,
                 "loop_lag_s": self.loop_lag_s,
                 "sizing_delay_s": self.sizing_delays.median(),
+                "media_length_estimates": self.sizer.media_estimates,
                 "saturation_threshold_s": saturation_threshold(self),
                 "rejected": self.rejected,
                 "refused": self.refused,

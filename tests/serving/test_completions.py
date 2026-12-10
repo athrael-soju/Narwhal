@@ -38,7 +38,13 @@ def events(text: str) -> list[object]:
     return [p if p == "[DONE]" else json.loads(p) for p in payloads]
 
 
-async def test_a_completion_returns_the_decoded_text_with_computed_usage(client, journal):
+async def test_a_completion_returns_the_decoded_text_with_computed_usage(
+    build, connect, make_config, engines, journal
+):
+    client = await connect(build(make_config(tokenize=True)))
+    for host in ("p0", "d0"):
+        engines.queue(f"{host}/tokenize", (200, {"count": 1}))
+
     response = await client.post("/v1/completions", json=PROMPT)
 
     assert response.status_code == 200
@@ -1275,7 +1281,7 @@ def all_media(monkeypatch):
         pytest.param({"type": "audio_url", "audio_url": {"url": WEB}}, id="audio"),
         pytest.param({"type": "input_image", "image_url": WEB}, id="string"),
         pytest.param({"image_url": WEB}, id="no-type"),
-        pytest.param({"type": "text", "text": "a", "uuid": "1", "video_url": WEB}, id="other-type"),
+        pytest.param({"type": "text", "text": "a", "video_url": WEB}, id="other-type"),
         pytest.param({"type": "image_url", "image_url": {"url": "file:///a.png"}}, id="file"),
         pytest.param({"image_url": {"url": {"url": WEB}}}, id="nested"),
     ],
@@ -1438,9 +1444,6 @@ async def test_video_from_listed_host_reaches_engines(build, make_config, connec
 @pytest.mark.parametrize(
     "part",
     [
-        pytest.param(
-            {"type": "input_audio", "input_audio": {"data": ""}, "uuid": "a"}, id="cached"
-        ),
         pytest.param(
             {"type": "text", "text": "a", "input_audio": {"data": b64(WAV)}}, id="other-type"
         ),

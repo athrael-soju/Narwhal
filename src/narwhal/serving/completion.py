@@ -9,6 +9,7 @@ from collections.abc import Sequence
 from typing import Any
 
 from ..engines.stream import SseEvent
+from .media import part_media, part_types
 
 _INTEGER_FIELDS = ("n", "best_of", "max_tokens", "max_completion_tokens")
 MAX_INTEGER = 2**63 - 1
@@ -18,19 +19,6 @@ VIDEO_SOURCE = "video_url in messages must be a web URL from a host in serving.m
 # Stricter than URL parsers, so that the engine cannot read another host from the same text.
 _WEB_URL = re.compile(r"https?://([a-z0-9.-]+)(?::[0-9]+)?(?:[/?#][^\s\\]*)?", re.ASCII | re.I)
 UNCOUNTED_RENDER_FIELDS = ("truncate_prompt_tokens", "documents", "reasoning_effort")
-# Media type of each content part type, and of each field that engines read whatever the type.
-PART_MEDIA = {
-    "image_url": "image",
-    "input_image": "image",
-    "image_pil": "image",
-    "video_url": "video",
-    "audio_url": "audio",
-    "input_audio": "audio",
-    "image_embeds": "embedding",
-    "audio_embeds": "embedding",
-    "video_embeds": "embedding",
-    "prompt_embeds": "embedding",
-}
 
 
 def output_cap(body: dict[str, Any]) -> int:
@@ -57,29 +45,6 @@ def cacheable_render(body: dict[str, Any]) -> bool:
     return not _multimodal(body) and all(
         body.get(field) is None for field in UNCOUNTED_RENDER_FIELDS
     )
-
-
-def part_media(part: dict[str, Any]) -> set[str]:
-    """Media types that an engine can read from a content part."""
-    found = {PART_MEDIA[name] for name in part if name in PART_MEDIA}
-    kind = part.get("type")
-    if isinstance(kind, str) and kind in PART_MEDIA:
-        found.add(PART_MEDIA[kind])
-    return found
-
-
-def message_text(body: dict[str, Any]) -> tuple[str, int]:
-    """Content of the messages of a body without their media, and the number of media parts."""
-    text: list[str] = []
-    media = 0
-    for message in body.get("messages") or []:
-        content = message.get("content", "") if isinstance(message, dict) else ""
-        if isinstance(content, list):
-            kept = [part for part in content if not (isinstance(part, dict) and part_media(part))]
-            media += len(content) - len(kept)
-            content = kept
-        text.append(str(content))
-    return "".join(text), media
 
 
 def one_prompt(prompt: list[Any]) -> bool:
@@ -132,9 +97,6 @@ def _inline_error(name: str, value: Any) -> str | None:
     if name == "input_audio":
         data = value.get("data") if isinstance(value, dict) else value
         kind = value.get("format") if isinstance(value, dict) else None
-        if not data:
-            # Engines can reuse cached media for a part that has a uuid and no data.
-            return None
         if kind is not None and not (isinstance(kind, str) and kind.isascii() and kind.isalnum()):
             return "input_audio.format in messages must be letters and digits"
     elif name == "video_url":
@@ -152,6 +114,7 @@ def _inline_error(name: str, value: Any) -> str | None:
 def _media_error(
     messages: list[dict[str, Any]], domains: Sequence[str], media_types: Sequence[str], backend: str
 ) -> str | None:
+    kinds = part_types(media_types)
     for message in messages:
         content = message.get("content")
         for part in content if isinstance(content, list) else [content]:
@@ -159,6 +122,13 @@ def _media_error(
                 continue
             if untested := sorted(part_media(part).difference(media_types)):
                 return f"{untested[0]} input in messages is not supported by {backend}"
+            if part.get("uuid") is not None:
+                # An engine takes the media of a part with a uuid from a cache of other requests.
+                return "uuid in messages is not supported: engines would reuse cached media"
+            kind = part.get("type")
+            if kind is not None and (not isinstance(kind, str) or kind not in kinds):
+                shown = kind if isinstance(kind, str) else type(kind).__name__
+                return f"content part type {shown[:40]} in messages is not supported by {backend}"
             # Engines read these fields whatever the type of the part.
             audio = part.get("input_audio")
             if audio is not None and (problem := _inline_error("input_audio", audio)):
@@ -221,6 +191,12 @@ def completion_body_error(
         return "media_io_kwargs is not supported: engines read media with their own settings", (
             "media_io_kwargs"
         )
+    # The tokenize route doesn't take this field, so the router would count other media tokens.
+    if body.get("mm_processor_kwargs") is not None:
+        return (
+            "mm_processor_kwargs is not supported: engines process media with their own settings",
+            "mm_processor_kwargs",
+        )
     for dotted in reserved:
         parent, _, key = dotted.partition(".")
         group = body.get(parent)
@@ -238,6 +214,19 @@ def completion_body_error(
             if any(tool.get("type", "function") != "function" for tool in tools):
                 return "non-streaming tools must have type function", "tools"
     return None
+
+
+def prompt_token_count(payload: dict[str, Any]) -> int | None:
+    """Prompt token count that an engine reports in a stream frame, or None."""
+    choices = payload.get("choices")
+    choice = choices[0] if isinstance(choices, list) and choices else None
+    for found in (payload, choice if isinstance(choice, dict) else {}):
+        ids = found.get("prompt_token_ids")
+        if isinstance(ids, list):
+            return len(ids)
+    usage = payload.get("usage")
+    count = usage.get("prompt_tokens") if isinstance(usage, dict) else None
+    return count if type(count) is int and count >= 0 else None
 
 
 def _fields(obj: dict[str, Any], allowed: set[str], context: str) -> None:

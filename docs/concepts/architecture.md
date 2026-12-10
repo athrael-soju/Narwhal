@@ -47,8 +47,8 @@ A request to `POST /v1/completions` or `POST /v1/chat/completions` passes throug
 
 1. **Ingress.** The ingress middleware assigns the request an ID and a deadline of `serving.request_timeout_s` from its arrival. It rejects the request with HTTP 429 when the in-flight limit is reached or the router is saturated.
 2. **Validation.** The router returns HTTP 503 while it is not ready. It rejects a body that is too large, is not valid JSON or specifies another model. It also rejects `n` or `best_of` above 1, because the prefill leg generates one token and the two legs would disagree on the sampling width, and an output limit below the minimum output of the KV connector.
-3. **Arrival.** The router records the estimated prompt length and the requested output length as demand for the role controller, which uses it to move engines between prefill and decode. To estimate the length, the router divides the characters of the text by `engine.chars_per_token` and adds, for each media part, a running average of the tokens per media part in earlier engine counts. The request then takes an admission seat or waits for one.
-4. **Sizing.** The sizer asks the least busy live engine to tokenize the prompt, unless the prompt is already a list of token IDs. It hashes the token IDs into prefix blocks and looks up how many leading blocks each engine caches. See [Prefix residency](prefix-residency.md). To count the tokens of a media part, the engine decodes and processes the media. If the count of a request with media takes longer than `engine.tokenize_timeout_s`, the sizer keeps the estimate instead of failing the request, and doesn't count the delay against the engine.
+3. **Arrival.** The router records the estimated prompt length and the requested output length as demand for the role controller, which uses it to move engines between prefill and decode. The estimate divides the characters of the text and tools by `engine.chars_per_token`, and adds the tokens of each image that the router estimates from its size, as in [Prompt length of media](#prompt-length-of-media). The request then takes an admission seat or waits for one.
+4. **Sizing.** The sizer asks the least busy live engine to tokenize the prompt, unless the prompt is already a list of token IDs. It hashes the token IDs into prefix blocks and looks up how many leading blocks each engine caches. See [Prefix residency](prefix-residency.md). When no engine counts a request with media within `engine.tokenize_timeout_s`, the sizer keeps the estimate.
 5. **Prefill placement.** The scheduler prices the prefill engines for the request and picks one. In `predictive` admission mode, the router refuses the request when the projected time to first token exceeds the budget or no decode engine can take the request in time. See [Placement](placement.md) and [Admission and retries](admission.md).
 6. **Prefill leg.** The engine client sends the body to the prefill engine with `max_tokens` set to 1, `stream` set to false and the fields of the KV connector. The router discards the token that the prefill engine returns.
 7. **Decode placement.** The scheduler picks the decode engine. It avoids the engine that ran the prefill when another decode engine is available.
@@ -59,6 +59,18 @@ A request to `POST /v1/completions` or `POST /v1/chat/completions` passes throug
 With a concurrent connector, the router places the decode engine before the prefill leg starts, and both legs run at the same time.
 
 When an attempt fails before any output reaches the client, the router can run a new attempt on other engines. A failed leg also counts against its engine. See [Engine health](engine-health.md).
+
+## Prompt length of media
+
+To count the tokens of an image, an engine decodes the image and runs the image processor of the model, which the prefill and decode engines do again later. The router estimates the tokens of each image before that count, and in place of a count that takes too long:
+
+- For an image in a base64 `data:` URL, the router reads the width and height in the PNG, JPEG, GIF or WebP header, and multiplies the pixels by a rate of tokens per pixel. The starting rate is one token for each 28 by 28 pixels, the patch size of the Qwen2-VL and InternVL image processors.
+- For an image whose size the router can't read, such as an image at a web URL, the router uses a rate of tokens per image that starts at 1,000.
+- After each engine count of a request with media, the router subtracts its estimate of the text and tools from the count, and moves the rate a fifth of the way to the result. The first count replaces the starting rate. With `engine.tokenize` set to `false`, the rates keep their starting values.
+
+When an engine takes longer than `engine.tokenize_timeout_s` to count a request with media, the sizer backs off from that engine without counting a failure against it, and asks another live engine. When no engine answers in time, the sizer keeps the estimate instead of failing the request. The router then adds one to `narwhal_media_length_estimates_total`, and logs `estimated the length of <n> media prompts` at most once a minute.
+
+The journal row of each request records the source of `input_len` in `input_len_source` and the arrival estimate in `input_estimate`. The router doesn't report an estimate as `usage.prompt_tokens`. See [Responses](../reference/http-api/completions.md#responses).
 
 ## Parts of the router
 

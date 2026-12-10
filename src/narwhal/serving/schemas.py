@@ -76,6 +76,12 @@ class AdmissionOut(BaseModel):
         description="Loop lag or sizing delay in seconds at which ingress rejects new requests "
         "as saturated, a quarter of `slo.ttft_s`",
     )
+    media_length_estimates: int = Field(
+        default=0,
+        ge=0,
+        description="Requests with media whose prompt length the router estimated because the "
+        "engines took longer than `engine.tokenize_timeout_s` to count it",
+    )
     rejected: int = Field(
         description="Requests rejected with HTTP 429 at the in-flight limit or on saturation, "
         "or with HTTP 503 while the router was not ready. A response of 400 or above that ends a "

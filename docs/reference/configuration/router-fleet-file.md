@@ -88,9 +88,9 @@ A group has 2 to 8 engines with the same `gpu_uuid` and `device_allowance`, whos
 | `engine.backend` | `"vllm"` | Name of an installed engine backend | Engine backend of the fleet. |
 | `engine.connector` | The backend's default | Connector of the backend | KV connector of the engines. |
 | `engine.dialect` | The backend's dialect | The backend's dialect | API dialect of the engines. |
-| `engine.tokenize` | `true` | `true` or `false` | Count prompt tokens through an engine's tokenize route. Off, the router estimates the count from `chars_per_token`. |
+| `engine.tokenize` | `true` | `true` or `false` | Count prompt tokens through an engine's tokenize route. Off, the router estimates the count from `chars_per_token`, and the tokens of each image from its size. See [Path of one request](../../concepts/architecture.md#path-of-one-request). |
 | `engine.chars_per_token` | `3.8` | Greater than 0 | Characters per token of the estimate without tokenizing. |
-| `engine.tokenize_timeout_s` | `2.0` | Greater than 0 | Seconds a tokenize request may take. |
+| `engine.tokenize_timeout_s` | `2.0` | Greater than 0 | Seconds a tokenize request may take. A request with media that takes longer gets an estimated length instead of an error. |
 | `engine.engine_api_key_env` | `""` | Variable name | Environment variable with the engines' API key. Empty when the engines require no key. |
 | `engine.control_connections` | `0` | 0 or greater | Connections for control requests, shared by every engine. 0 uses twice the engine count, at least 4. |
 | `engine.pool_timeout_s` | `5.0` | Greater than 0 | Seconds a request waits for a free connection to an engine. |

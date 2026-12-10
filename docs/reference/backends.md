@@ -68,7 +68,7 @@ The router accepts media in chat `messages` only of the types that Narwhal is te
 | `trtllm` | None |
 | `vllm` | Images |
 
-The router reads the media types of a content part from its `type` and from each media field that it sets, whatever its `type`:
+The router takes the media types of a content part from the part's `type`, and from each media field that the part sets to a value other than null, whatever the part's `type`:
 
 | Media type | Part types and fields |
 | --- | --- |
@@ -77,7 +77,9 @@ The router reads the media types of a content part from its `type` and from each
 | Audio | `audio_url` and `input_audio` |
 | Embeddings | `image_embeds`, `audio_embeds`, `video_embeds` and `prompt_embeds` |
 
-No backend is tested with embeddings. For the largest media that a request can carry, see [Request body](http-api/completions.md#request-body).
+No backend is tested with embeddings. The `prompt_embeds` field of a content part in `messages` is an embedding. The top-level `prompt_embeds` field of `POST /v1/completions` is not a content part, and the router accepts it on every backend.
+
+The `type` of a content part must be one of `input_text`, `output_text`, `refusal`, `text`, `thinking` and `tool_reference`, or a part type of a tested media type. The router also returns HTTP 400 for a content part with a `uuid`, because the engine would read media that it cached for another request. For the largest media that a request can carry, see [Request body](http-api/completions.md#request-body).
 
 ## Engines and images
 
