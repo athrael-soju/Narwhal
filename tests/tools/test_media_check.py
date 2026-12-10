@@ -47,6 +47,7 @@ class FakeFleet:
         self.source = "engine"
         self.last = ""
         self.unnamed = 0
+        self.bodies: list[dict] = []
         made = media_check.media_prompt
 
         def recorded(*args, **kwargs):
@@ -59,6 +60,7 @@ class FakeFleet:
     def __call__(self, request: httpx.Request) -> httpx.Response:
         """Response of the engine or the router."""
         body = json.loads(request.content)
+        self.bodies.append(body)
         content = body["messages"][0]["content"]
         code = self.codes[content[1]["image_url"]["url"]]
         if request.url.host != "router":
@@ -244,3 +246,24 @@ def test_stream_usage_reads_the_last_usage_frame():
 
     assert stream_usage(text) == 12
     assert stream_usage("data: [DONE]\n\n") is None
+
+
+async def test_extra_body_fields_reach_each_request(check, fake):
+    check.extra_body = media_check.parse_args(
+        [
+            "codes",
+            "--fleet",
+            "f",
+            "--router-url",
+            ROUTER,
+            "--journal",
+            "j",
+            "--extra-body",
+            '{"chat_template_kwargs": {"enable_thinking": false}, "model": "other"}',
+        ]
+    ).extra_body
+    assert await check.run("codes", 4, 0.05) == 0
+    assert fake.bodies
+    for body in fake.bodies:
+        assert body["chat_template_kwargs"] == {"enable_thinking": False}
+        assert body["model"] == "m"

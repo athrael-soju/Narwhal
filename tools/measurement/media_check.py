@@ -192,12 +192,14 @@ class MediaCheck:
         engine: str | None = None,
         *,
         load_rps: float = 0.0,
+        extra_body: dict[str, Any] | None = None,
         transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
         self.cfg = cfg
         self.router_url = router_url.rstrip("/")
         self.journal = journal
         self.load_rps = load_rps
+        self.extra_body = extra_body or {}
         self.transport = transport
         found = [spec for spec in cfg.engines if engine in (None, spec.iid)]
         if not found:
@@ -263,6 +265,7 @@ class MediaCheck:
     def body(self, prompt: MediaPrompt, *, stream: bool = False) -> dict[str, Any]:
         """Greedy chat request of a prompt."""
         body: dict[str, Any] = {
+            **self.extra_body,
             "model": self.cfg.model,
             "messages": prompt.messages,
             "max_tokens": OUTPUT_TOKENS,
@@ -452,6 +455,13 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         default=0.0,
         help="average rate of uncounted background image requests to the router, 0 for none",
     )
+    options.add_argument(
+        "--extra-body",
+        type=json.loads,
+        default={},
+        help="JSON object of more fields for each request body, such as "
+        '\'{"chat_template_kwargs": {"enable_thinking": false}}\' for a model that thinks first',
+    )
     return options.parse_args(argv)
 
 
@@ -460,7 +470,14 @@ def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     requests = args.requests or {"codes": 300, "lengths": 20, "cache": 100}[args.mode]
     cfg = FleetConfig.load(args.fleet)
-    check = MediaCheck(cfg, args.router_url, args.journal, args.engine, load_rps=args.load_rps)
+    check = MediaCheck(
+        cfg,
+        args.router_url,
+        args.journal,
+        args.engine,
+        load_rps=args.load_rps,
+        extra_body=args.extra_body,
+    )
     return asyncio.run(check.run(args.mode, requests, args.tolerance))
 
 
