@@ -54,8 +54,13 @@ mutation($input: CreateCommitOnBranchInput!) {
   }
 }
 """
-MANIFEST_ASSETS = frozenset(
-    {"narwhal-release-manifest.json", "narwhal-release-manifest.json.sigstore.json"}
+# The release workflow's attach job uploads these files after publish uploads the distributions.
+ATTACHED_ASSETS = frozenset(
+    {
+        "narwhal-release-manifest.json",
+        "narwhal-release-manifest.json.sigstore.json",
+        "narwhal-inference.intoto.jsonl",
+    }
 )
 COMPARE = f"https://github.com/{REPOSITORY}/compare"
 
@@ -426,7 +431,7 @@ def verify_assets(assets: list[dict], files: dict[str, Path]) -> set[str]:
 
 def verify_distributions(release: dict, files: dict[str, Path]) -> set[str]:
     """Names of the verified distributions in a release."""
-    assets = [asset for asset in release["assets"] if asset["name"] not in MANIFEST_ASSETS]
+    assets = [asset for asset in release["assets"] if asset["name"] not in ATTACHED_ASSETS]
     return verify_assets(assets, files)
 
 

@@ -591,8 +591,15 @@ def test_publish_tags_the_commit_creates_the_release_and_uploads_both_files(
 
 @pytest.mark.parametrize(
     "attached",
-    [[], ["narwhal-release-manifest.json", "narwhal-release-manifest.json.sigstore.json"]],
-    ids=["distributions", "manifest"],
+    [
+        [],
+        [
+            "narwhal-release-manifest.json",
+            "narwhal-release-manifest.json.sigstore.json",
+            "narwhal-inference.intoto.jsonl",
+        ],
+    ],
+    ids=["distributions", "attached"],
 )
 def test_publish_keeps_an_existing_tag_and_release_on_the_commit(
     root, dist, publishing, fp, attached
