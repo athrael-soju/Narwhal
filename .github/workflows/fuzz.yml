@@ -1,0 +1,44 @@
+name: fuzz
+on:
+  schedule:
+    - cron: '17 2 * * *'
+  workflow_dispatch: {}
+  pull_request:
+    paths:
+      - .github/workflows/fuzz.yml
+      - tools/fuzzing/**
+permissions:
+  contents: read
+concurrency:
+  group: narwhal-fuzz-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  completion-body:
+    name: Fuzz the completion body parser
+    if: github.repository == 'athrael-soju/Narwhal'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Atheris publishes wheels only for CPython 3.12 to 3.14 on x86-64 Linux.
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - run: python tools/maintenance/install_pinned.py --project .
+      - run: python tools/maintenance/install_pinned.py atheris
+      - name: Fuzz the parser for 10 minutes
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/corpus" "$RUNNER_TEMP/failures"
+          python tools/fuzzing/completion_body.py "$RUNNER_TEMP/corpus" tools/fuzzing/seeds/completion_body \
+            -max_total_time=600 -timeout=10 -artifact_prefix="$RUNNER_TEMP/failures/"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: fuzz-failures
+          path: ${{ runner.temp }}/failures/
+          if-no-files-found: ignore

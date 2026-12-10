@@ -183,7 +183,7 @@ skip_empty = true
 
 [tool.mypy]
 python_version = "3.11"
-packages = ["narwhal", "tools.maintenance", "tools.measurement"]
+packages = ["narwhal", "tools.fuzzing", "tools.maintenance", "tools.measurement"]
 mypy_path = ["src", "."]
 explicit_package_bases = true
 check_untyped_defs = true
@@ -199,6 +199,11 @@ ignore_missing_imports = true
 # gRPC and the generated Envoy protos ship no type information.
 [[tool.mypy.overrides]]
 module = ["grpc", "grpc.*", "grpc_health.*", "envoy.*", "google.protobuf.*"]
+ignore_missing_imports = true
+
+# Atheris ships no type information, and `make setup` does not install it.
+[[tool.mypy.overrides]]
+module = ["atheris"]
 ignore_missing_imports = true
 
 [tool.towncrier]
