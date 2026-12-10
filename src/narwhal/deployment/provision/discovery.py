@@ -23,7 +23,7 @@ from ..launch_engine import checkpoint as checkpoint_manifest
 from ..launch_engine.accelerators import HCA_COUNTERS_MISSING, hca_counter_errors
 from ..launch_engine.backend import ModelFormats, engine_backend
 from ..pipeline.commands import Shell
-from ..spec import topology
+from ..spec import router_settings, topology
 from ..spec.hosts import SSH, Host, load_hosts, parallel
 from ..spec.inputs import node_number
 from ..spec.role_env import ATTESTATION_KEY_PATH, select_values, write_environment
@@ -366,6 +366,8 @@ def build_records(
                 runtime = engine.discovered_runtime(observed, partial(value, env, node), connector)
             except ValueError as error:
                 raise ValueError(f"{role}: {error}") from None
+            if domains := env.get(router_settings.MEDIA_ENV):
+                runtime["media_domains"] = json.loads(domains)
             engine.validate_runtime(runtime)
             transport = value(env, node, "TRANSFER_TRANSPORT", "ucx_tcp")
             net = value(env, node, "TRANSFER_NET_DEVICES", value(env, node, "FABRIC_INTERFACE"))

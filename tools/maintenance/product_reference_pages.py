@@ -116,6 +116,10 @@ CAPABILITIES = {
         'Starts the engine binary on the workstation, for a local template with `"start": '
         '"direct"`.',
     ),
+    "media domains": (
+        "Media domains",
+        "Supports `serving.media_domains`, the hosts that engines may download media from.",
+    ),
 }
 
 BACKEND_CAPABILITIES = (

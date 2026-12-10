@@ -2,12 +2,21 @@
 
 from __future__ import annotations
 
+import base64
+import binascii
+import re
+from collections.abc import Sequence
 from typing import Any
 
 from ..engines.stream import SseEvent
 
 _INTEGER_FIELDS = ("n", "best_of", "max_tokens", "max_completion_tokens")
 MAX_INTEGER = 2**63 - 1
+MEDIA_FIELDS = ("image_url", "video_url", "audio_url")
+INLINE_AUDIO = "WAV, FLAC, Ogg or MP3 audio in base64"
+VIDEO_SOURCE = "video_url in messages must be a web URL from a host in serving.media_domains"
+# Stricter than URL parsers, so that the engine cannot read another host from the same text.
+_WEB_URL = re.compile(r"https?://([a-z0-9.-]+)(?::[0-9]+)?(?:[/?#][^\s\\]*)?", re.ASCII | re.I)
 UNCOUNTED_RENDER_FIELDS = ("truncate_prompt_tokens", "documents", "reasoning_effort")
 
 
@@ -45,8 +54,91 @@ def one_prompt(prompt: list[Any]) -> bool:
     return set(map(type, token_ids)) == {int}
 
 
+def _media_allowed(url: Any, domains: Sequence[str]) -> bool:
+    if not url:
+        return True
+    if not isinstance(url, str):
+        return False
+    web = _WEB_URL.fullmatch(url)
+    return web is not None and web[1].lower() in domains
+
+
+def _decoded(text: Any) -> bytes:
+    try:
+        return base64.b64decode(text, validate=True) if isinstance(text, str) else b""
+    except binascii.Error:
+        return b""
+
+
+def _mpeg_frame(header: bytes) -> bool:
+    """Whether 4 bytes are an MPEG audio frame header without reserved or invalid values."""
+    if len(header) < 4 or header[0] != 0xFF or header[1] & 0xE0 != 0xE0:
+        return False
+    version, layer = header[1] >> 3 & 3, header[1] >> 1 & 3
+    bitrate, rate = header[2] >> 4, header[2] >> 2 & 3
+    return version != 1 and layer != 0 and bitrate != 15 and rate != 3
+
+
+def _plain_audio(data: bytes) -> bool:
+    """Whether data starts as a WAV, FLAC, Ogg or MP3 file."""
+    if data[:4] == b"OggS" or (data[:4] in (b"RIFF", b"RF64", b"BW64") and data[8:12] == b"WAVE"):
+        return True
+    start = 0
+    if data[:3] == b"ID3" and len(data) >= 10:
+        # An ID3 tag can precede the audio. Its size is 4 bytes of 7 bits, plus any footer.
+        size = sum((b & 0x7F) << 7 * (3 - i) for i, b in enumerate(data[6:10]))
+        start = 10 + size + (10 if data[5] & 0x10 else 0)
+    return data[start : start + 4] == b"fLaC" or _mpeg_frame(data[start : start + 4])
+
+
+def _inline_error(name: str, value: Any) -> str | None:
+    """Message for inline audio in another format or inline video, or None."""
+    if name == "input_audio":
+        data = value.get("data") if isinstance(value, dict) else value
+        kind = value.get("format") if isinstance(value, dict) else None
+        if not data:
+            # Engines can reuse cached media for a part that has a uuid and no data.
+            return None
+        if kind is not None and not (isinstance(kind, str) and kind.isascii() and kind.isalnum()):
+            return "input_audio.format in messages must be letters and digits"
+    elif name == "video_url":
+        return VIDEO_SOURCE
+    elif name == "audio_url":
+        header, _, data = value.partition(",")
+        data = data if header.lower().endswith(";base64") else None
+    else:
+        return None
+    if _plain_audio(_decoded(data)):
+        return None
+    return f"{name} in messages must be {INLINE_AUDIO}"
+
+
+def _media_error(messages: list[dict[str, Any]], domains: Sequence[str]) -> str | None:
+    for message in messages:
+        content = message.get("content")
+        for part in content if isinstance(content, list) else [content]:
+            if not isinstance(part, dict):
+                continue
+            # Engines read these fields whatever the type of the part.
+            audio = part.get("input_audio")
+            if audio is not None and (problem := _inline_error("input_audio", audio)):
+                return problem
+            for name in MEDIA_FIELDS:
+                value = part.get(name)
+                url = value.get("url") if isinstance(value, dict) else value
+                if isinstance(url, str) and url[:5].lower() == "data:":
+                    if problem := _inline_error(name, url):
+                        return problem
+                elif not _media_allowed(url, domains):
+                    if name == "video_url":
+                        return VIDEO_SOURCE
+                    allowed = " or use a host in serving.media_domains" if domains else ""
+                    return f"{name} in messages must be a data: URL{allowed}"
+    return None
+
+
 def completion_body_error(
-    body: Any, reserved: tuple[str, ...] = ()
+    body: Any, reserved: tuple[str, ...] = (), media_domains: Sequence[str] = ()
 ) -> tuple[str, str | None] | None:
     """Message and parameter of the first invalid field in a completion body, or None."""
     if not isinstance(body, dict):
@@ -78,6 +170,13 @@ def completion_body_error(
             return "messages must be an array", "messages"
         if any(not isinstance(item, dict) for item in messages):
             return "every item in messages must be an object", "messages"
+        if problem := _media_error(messages, media_domains):
+            return problem, "messages"
+    # Older vLLM servers let this field choose the decoder that reads inline audio.
+    if body.get("media_io_kwargs") is not None:
+        return "media_io_kwargs is not supported: engines read media with their own settings", (
+            "media_io_kwargs"
+        )
     for dotted in reserved:
         parent, _, key = dotted.partition(".")
         group = body.get(parent)

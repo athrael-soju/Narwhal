@@ -261,6 +261,7 @@ def backend_tables(found: Sequence[EngineBackend]) -> list[str]:
         (text.CAPABILITIES["cache events"], [publishes_cache_events(item) for item in found]),
         (text.CAPABILITIES["launcher"], [item is not None for item in launchers]),
         (text.CAPABILITIES["direct"], [item.direct is not None for item in found]),
+        (text.CAPABILITIES["media domains"], [item.media_domains for item in found]),
     ]
     flags.extend(
         (_interface(kind), [isinstance(item, kind) for item in launchers])

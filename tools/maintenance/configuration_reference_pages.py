@@ -185,6 +185,7 @@ SETTING_VALUES: dict[str, str] = {
     "serving.request_timeout_s": "Greater than 0",
     "serving.prefill_timeout_s": "Greater than 0, at most `request_timeout_s`",
     "serving.graceful_timeout_s": "Whole seconds, 0 or greater",
+    "serving.media_domains": "Lowercase host names or IPv4 addresses, without a scheme or port",
     "recovery.eject_after": "1 or greater",
     "recovery.readmit_every": "1 or greater",
     "recovery.liveness_every": "0 or greater",
@@ -850,6 +851,13 @@ PAGES: tuple[Page, ...] = (
                 "request_timeout_s,prefill_timeout_s,graceful_timeout_s",
                 after="`engine.first_token_timeout_s` in the fleet file must not exceed "
                 "`request_timeout_s`.",
+            ),
+            Section(
+                "Media",
+                "settings:serving/media_domains",
+                after="`media_domains` requires vLLM. `narwhal deploy` passes the list to the "
+                "engines, so a change restarts them. See "
+                "[Media URLs](../../concepts/security.md#media-urls).",
             ),
         ),
     ),

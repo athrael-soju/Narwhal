@@ -49,3 +49,11 @@ A positive `queue_capacity` requires a positive `queue_timeout_s`.
 | `serving.gracefulTimeoutS` | `serving.graceful_timeout_s` | `30.0` | Whole seconds, 0 or greater | Seconds a stopping router lets requests finish. |
 
 `engine.first_token_timeout_s` in the fleet file must not exceed `request_timeout_s`.
+
+## Media
+
+| NarwhalFleet field | Router fleet file key | Default | Values | Meaning |
+| --- | --- | --- | --- | --- |
+| `serving.mediaDomains` | `serving.media_domains` | `[]` | Lowercase host names or IPv4 addresses, without a scheme or port | Hosts that engines may download images, video and audio from. |
+
+`media_domains` requires vLLM. `narwhal deploy` passes the list to the engines, so a change restarts them. See [Media URLs](../../concepts/security.md#media-urls).

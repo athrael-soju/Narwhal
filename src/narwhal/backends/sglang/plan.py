@@ -8,6 +8,7 @@ import re
 from ...deployment.launch_engine.plan import (
     check_environment,
     check_extra_args,
+    check_media_support,
     check_versions_and_dtype,
     option,
 )
@@ -101,6 +102,7 @@ def validate_runtime(runtime: dict) -> None:
             "versions"
         )
     check_versions_and_dtype(runtime)
+    check_media_support(runtime)
     if "role" in runtime:
         raise ValueError(f"runtime.role is set by the router for {name} engines")
     memory = runtime.get("decode_cuda_graph_memory_gb")
