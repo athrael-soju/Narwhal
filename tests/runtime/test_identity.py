@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import errno
+import json
 from pathlib import Path
 
 import httpx
@@ -18,9 +19,12 @@ from narwhal.runtime.lifecycle import identity, readmission
 from narwhal.runtime.lifecycle.identity import (
     allow_profile_recovery,
     attest_member,
+    capture_process_identities,
     check_process_identities,
 )
 from narwhal.runtime.lifecycle.readmission import _Readmission
+from narwhal.serving.lifecycle_api import _drain
+from narwhal.serving.schemas import DrainIn
 
 from ..conftest import ATTESTATION_KEY, out_of_descriptors
 from .conftest import DECODE_FIT, ENGINES
@@ -230,6 +234,75 @@ async def test_an_identity_check_whose_role_switch_cannot_run_holds_the_engine_o
     assert not router.scheduler.ejected
 
 
+FAILURES = {
+    "out-of-descriptors": out_of_descriptors,
+    "refused": lambda: httpx.ConnectError("refused"),
+}
+
+
+@pytest.mark.parametrize(
+    ("failure", "error"),
+    [
+        ("out-of-descriptors", "ran out of its own resources"),
+        ("no-client", "ran out of its own resources"),
+        ("refused", "process identity unreadable: ConnectError"),
+    ],
+    ids=["out-of-descriptors", "no-client", "refused"],
+)
+async def test_a_drain_whose_identity_capture_fails_answers_503_until_repeated(
+    attested_router, serve, monkeypatch, failure, error
+):
+    inner = serve(signed)
+    failing = [failure]
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        if failing and failure in FAILURES:
+            raise FAILURES[failure]()
+        return inner.handler(request)
+
+    router = attested_router(httpx.MockTransport(handle))
+    real = httpx.AsyncClient
+    if failure == "no-client":
+
+        def no_client(*args, **kwargs):
+            raise OSError(errno.EMFILE, "Too many open files")
+
+        monkeypatch.setattr(httpx, "AsyncClient", no_client)
+
+    response = await _drain(router, ["d0"], DrainIn(engines=["d0"]))
+
+    assert response.status_code == 503
+    assert error in json.loads(response.body)["error"]
+    assert router.lifecycle.records["d0"].state == "blocked"
+    assert "d0" not in router.scheduler.ejected
+    failing.clear()
+    monkeypatch.setattr(httpx, "AsyncClient", real)
+
+    response = await _drain(router, ["d0"], DrainIn(engines=["d0"]))
+
+    assert response.status_code == 200
+    assert router.lifecycle.records["d0"].old_process_start == STARTED
+
+
+async def test_a_drain_capture_passes_on_an_operating_system_error_that_is_not_local(
+    attested_router, serve, monkeypatch
+):
+    router = attested_router(serve(signed))
+
+    def no_client(*args, **kwargs):
+        raise FileNotFoundError(errno.ENOENT, "no such file")
+
+    monkeypatch.setattr(httpx, "AsyncClient", no_client)
+
+    with pytest.raises(FileNotFoundError):
+        await capture_process_identities(
+            router.cfg,
+            ["d0"],
+            specs=router.membership.by_id(),
+            transport=router.lifecycle_transport,
+        )
+
+
 @pytest.fixture
 def key_unreadable(monkeypatch):
     """Make reads of a file fail with an error number."""
@@ -259,8 +332,11 @@ async def test_the_router_verifies_with_its_last_key_only_when_out_of_descriptor
     router.trust.grant("http://d0:8000", STARTED)
     assert await check_process_identities(router, ["d0"]) == []
     key_unreadable(router.cfg.attestation_key_path, number)
+    router.trust.revoke("http://d0:8000")
 
     assert await check_process_identities(router, ["d0"]) == excluded
+    assert router.trust.allows("http://d0:8000") is not bool(excluded)
+    assert "d0" not in router.scheduler.availability.unattested
 
 
 async def test_a_rotated_attestation_key_takes_effect_without_a_restart(
@@ -369,3 +445,150 @@ async def test_a_readmission_ejects_a_participant_only_when_it_fails_its_identit
 
     assert await gates._identities_unchanged() is False
     assert sorted(gates.router.scheduler.ejected) == ejected
+
+
+def failing(transport: httpx.MockTransport, path: str, error) -> httpx.MockTransport:
+    """Transport that raises an error for requests to a path and passes the rest on."""
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        if request.url.path == path:
+            raise error()
+        return transport.handler(request)
+
+    return httpx.MockTransport(handle)
+
+
+LEG_ERRORS = [
+    pytest.param(out_of_descriptors, True, id="out-of-descriptors"),
+    pytest.param(lambda: httpx.ConnectError("refused"), False, id="refused"),
+]
+
+
+@pytest.mark.parametrize(("error", "inconclusive"), LEG_ERRORS)
+async def test_a_readmission_model_list_the_router_cannot_read_is_inconclusive(
+    validation, serve, monkeypatch, error, inconclusive
+):
+    monkeypatch.setattr(readmission, "profile_generation_problems", lambda *a, **k: [])
+    gates = validation(failing(serve(signed), "/v1/models", error))
+
+    async with httpx.AsyncClient(transport=gates.transport) as client:
+        await gates._attest(client, gates.router.membership.spec("d0"), {})
+
+    assert gates.outcome.inconclusive is inconclusive
+    assert "model list" in gates.outcome.failures["d0"][0]
+
+
+@pytest.mark.parametrize(("error", "inconclusive"), LEG_ERRORS)
+async def test_a_readmission_generation_check_the_router_cannot_run_is_inconclusive(
+    validation, serve, error, inconclusive
+):
+    gates = validation(failing(serve(signed), "/v1/completions", error))
+    target = gates.router.membership.spec("d0")
+    gates.identities["d0"] = EngineIdentity("1", STARTED)
+
+    async with httpx.AsyncClient(transport=gates.transport) as client:
+        await gates._check_target(client, target)
+
+    assert gates.outcome.inconclusive is inconclusive
+    assert "generation" in gates.outcome.failures["d0"][0]
+
+
+@pytest.mark.parametrize(
+    ("switched", "inconclusive"),
+    [
+        pytest.param(LocalFailure("ConnectError: [Errno 24]"), True, id="out-of-descriptors"),
+        pytest.param("engine refused the role", False, id="refused"),
+    ],
+)
+async def test_a_readmission_role_switch_the_router_cannot_run_counts_as_local(
+    validation, serve, monkeypatch, switched, inconclusive
+):
+    monkeypatch.setattr(readmission, "profile_generation_problems", lambda *a, **k: [])
+    gates = validation(serve(signed))
+
+    async def resume_role(iid: str) -> str:
+        return switched
+
+    monkeypatch.setattr(gates.router, "resume_role", resume_role)
+
+    async with httpx.AsyncClient(transport=gates.transport) as client:
+        await gates._attest(client, gates.router.membership.spec("d0"), {})
+
+    assert gates.outcome.local.get("d0", 0) == int(inconclusive)
+    assert "role switch" in gates.outcome.failures["d0"][0]
+
+
+@pytest.mark.parametrize(("error", "inconclusive"), LEG_ERRORS)
+async def test_a_readmission_handoff_the_router_cannot_open_is_inconclusive(
+    validation, serve, monkeypatch, error, inconclusive
+):
+    gates = validation(serve(signed))
+    gates.by_id = gates.router.membership.by_id()
+
+    async def unchanged() -> bool:
+        return True
+
+    async def start_handoff(*args, **kwargs):
+        raise error()
+
+    monkeypatch.setattr(gates, "_identities_unchanged", unchanged)
+    monkeypatch.setattr(gates.router.engines, "start_handoff", start_handoff)
+
+    assert await gates._handoff("p0", "d0", {})
+
+    assert gates.outcome.inconclusive is inconclusive
+    assert sorted(gates.outcome.failures) == ["d0", "p0"]
+    assert sum(gates.outcome.fabric.values()) == (0 if inconclusive else 2)
+
+
+@pytest.mark.parametrize(
+    ("number", "raised"),
+    [(errno.EMFILE, None), (errno.ENOENT, FileNotFoundError)],
+    ids=["out-of-descriptors", "missing-file"],
+)
+async def test_a_readmission_that_cannot_open_its_client_is_inconclusive(
+    validation, serve, monkeypatch, number, raised
+):
+    gates = validation(serve(signed))
+
+    def no_client(*args, **kwargs):
+        raise OSError(number, "no client")
+
+    monkeypatch.setattr(readmission.httpx, "AsyncClient", no_client)
+
+    if raised is not None:
+        with pytest.raises(raised):
+            await gates.run()
+        return
+    outcome = await gates.run()
+
+    assert outcome.inconclusive
+    assert "validation could not start" in outcome.failures["d0"][0]
+
+
+@pytest.mark.parametrize(("health", "inconclusive"), [(None, True), (False, False)])
+async def test_a_readmission_final_health_check_the_router_cannot_run_is_inconclusive(
+    validation, serve, monkeypatch, health, inconclusive
+):
+    gates = validation(serve(signed))
+
+    async def passed(*args, **kwargs) -> bool:
+        return True
+
+    async def nothing(*args, **kwargs) -> None:
+        return None
+
+    async def healthy(url: str) -> bool | None:
+        return health
+
+    for name in ("_attest", "_check_target"):
+        monkeypatch.setattr(gates, name, nothing)
+    for name in ("_handoff", "_identities_unchanged"):
+        monkeypatch.setattr(gates, name, passed)
+    monkeypatch.setattr(gates, "_fabric_pairs", lambda: True)
+    monkeypatch.setattr(gates.router.engines, "healthy", healthy)
+
+    outcome = await gates.run()
+
+    assert outcome.inconclusive is inconclusive
+    assert "final health" in outcome.failures["d0"][0]

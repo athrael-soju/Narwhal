@@ -335,6 +335,9 @@ def fleet_attestation_key(path: Path | None) -> bytes:
     The router reads the file for each attestation, so a rotated key takes effect without a
     restart.
     """
+    # Known limit: a key rotated while the router is out of descriptors takes effect only at
+    # the first read after descriptors are free again, and attestations until then use the
+    # old key.
     try:
         key = read_attestation_key(path)
     except OSError as exc:

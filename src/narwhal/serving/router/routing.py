@@ -76,7 +76,8 @@ if TYPE_CHECKING:
 
 log = logging.getLogger("narwhal.router")
 # Waits before the router tries a role switch again after running out of its own resources.
-LOCAL_SWITCH_RETRY_S = (1.0, 2.0, 4.0, 8.0)
+# The last wait repeats until the switch runs.
+LOCAL_SWITCH_RETRY_S = (1.0, 2.0, 4.0, 8.0, 15.0)
 
 
 class NarwhalRouter:
@@ -483,29 +484,52 @@ class NarwhalRouter:
     async def _apply_switch(self, iid: str, role: Role) -> None:
         availability = self.scheduler.availability
         error = await self._engine_side(iid, role, refresh=False, wait_releases=True)
-        for wait in LOCAL_SWITCH_RETRY_S:
-            if not isinstance(error, LocalFailure) or self.lease_lost or iid not in self.membership:
-                break
-            log.warning(
-                "role switch of %s to %s could not run: %s; trying again in %gs",
-                iid,
-                role.value,
-                error,
-                wait,
-            )
-            # The engine stays out of placement until it holds the role the router assigned.
-            availability.switching.add(iid)
-            self.scheduler.refresh_floor_state()
-            try:
-                await asyncio.sleep(wait)
-            finally:
-                availability.switching.discard(iid)
+        tries = 0
+        try:
+            while isinstance(error, LocalFailure):
+                wait = LOCAL_SWITCH_RETRY_S[min(tries, len(LOCAL_SWITCH_RETRY_S) - 1)]
+                tries += 1
+                log.warning(
+                    "role switch of %s to %s could not run: %s; trying again in %gs",
+                    iid,
+                    role.value,
+                    error,
+                    wait,
+                )
+                # The engine may still hold its old role, so it stays out of placement and
+                # counts toward neither role's minimum until the switch runs.
+                availability.switch_waits.add(iid)
+                availability.switching.add(iid)
                 self.scheduler.refresh_floor_state()
-            error = await self._engine_side(iid, role, refresh=False, wait_releases=True)
+                try:
+                    await asyncio.sleep(wait)
+                finally:
+                    availability.switching.discard(iid)
+                if stopped := self._switch_stopped(iid):
+                    log.warning("role switch of %s to %s stopped: %s", iid, role.value, stopped)
+                    return
+                error = await self._engine_side(iid, role, refresh=False, wait_releases=True)
+        finally:
+            if iid in availability.switch_waits:
+                availability.switch_waits.discard(iid)
+                self.scheduler.refresh_floor_state()
         if error is not None:
             log.warning("role switch of %s to %s failed: %s", iid, role.value, error)
             if not self.lease_lost:
                 self.scheduler.eject(iid, "role_switch")
+
+    def _switch_stopped(self, iid: str) -> str:
+        """Why a role switch that waits to run again no longer applies, or an empty string."""
+        availability = self.scheduler.availability
+        if self.lease_lost:
+            return "the router lost its lease"
+        if iid not in self.membership:
+            return "the engine left the fleet"
+        if iid in availability.draining:
+            return "the engine is draining"
+        if iid in availability.ejected:
+            return "the engine was ejected"
+        return ""
 
     async def switch_role(self, iid: str, role: Role) -> str | None:
         """Switch an engine to a role and return the error, or None on success."""

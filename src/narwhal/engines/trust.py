@@ -8,6 +8,8 @@ from typing import Any
 
 import httpx
 
+from .wire import local_failure
+
 Trace = Callable[[str, dict[str, Any]], Awaitable[None]]
 ProcessRead = Callable[[str], Awaitable[float]]
 CONNECTED = "connection.connect_tcp.complete"
@@ -46,6 +48,10 @@ async def check_process(url: str, trust: EngineTrust, process_start: ProcessRead
     try:
         live = await process_start(url)
     except (httpx.HTTPError, OSError, ValueError, KeyError, TypeError) as exc:
+        # A local error goes out as a failed connection that keeps its cause, so the caller can
+        # tell that the router, not the engine, failed. Other operating system errors pass on.
+        if isinstance(exc, OSError) and not local_failure(exc):
+            raise
         detail = f"{type(exc).__name__}: {exc}" if str(exc) else type(exc).__name__
         raise httpx.ConnectError(
             f"{url}: engine identity unreadable, so the connection carries no credential: {detail}"

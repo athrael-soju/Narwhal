@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import errno
 from itertools import pairwise
 
 import httpx
@@ -348,3 +349,26 @@ def test_a_wave_validation_contacts_only_its_own_engines(ejected_router):
     assert validation._plan()
 
     assert {spec.iid for spec in validation.participants} == {"d0", "d1"}
+
+
+@pytest.mark.parametrize(
+    ("number", "raised"),
+    [(errno.EMFILE, None), (errno.ENOENT, FileNotFoundError)],
+    ids=["out-of-descriptors", "missing-file"],
+)
+@pytest.mark.anyio
+async def test_a_sidecar_check_that_cannot_open_its_client_finds_no_engine_yet(
+    ejected_router, monkeypatch, number, raised
+):
+    router = ejected_router()
+
+    def no_client(*args, **kwargs):
+        raise OSError(number, "no client")
+
+    monkeypatch.setattr(monitoring.httpx, "AsyncClient", no_client)
+
+    if raised is not None:
+        with pytest.raises(raised):
+            await monitoring.attested(router, list(SMALL))
+        return
+    assert await monitoring.attested(router, list(SMALL)) == []

@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 import errno
+from collections.abc import Callable
 
 import httpx
 import pytest
@@ -154,24 +156,105 @@ async def test_a_controller_switch_waits_for_the_kv_releases_of_the_engine(
     assert "d0" not in router.scheduler.ejected
 
 
-@pytest.mark.parametrize(
-    ("exhausted", "writes", "ejected"),
-    [(2, ["d0"], False), (9, [], True)],
-    ids=["recovers", "stays-out"],
-)
-async def test_a_role_switch_out_of_descriptors_tries_again_before_it_ejects(
-    fleet, make_sglang, monkeypatch, exhausted, writes, ejected
+class Waits:
+    """Stand-in for the router's asyncio module that records each wait of a role switch."""
+
+    def __init__(self, router, iid: str) -> None:
+        self.router = router
+        self.iid = iid
+        self.seen: list[tuple[float, bool, bool]] = []
+        self.on_wait: Callable[[], None] | None = None
+        self.held_after: bool | None = None
+
+    def __getattr__(self, name: str):
+        return getattr(asyncio, name)
+
+    async def sleep(self, wait: float) -> None:
+        """Record the wait, whether the engine is switching and whether it counts as live."""
+        availability = self.router.scheduler.availability
+        live = availability.live_instances(switching=True)
+        self.seen.append(
+            (wait, self.iid in availability.switching, self.iid in {i.iid for i in live})
+        )
+        if self.on_wait is not None:
+            self.on_wait()
+            self.held_after = self.iid in availability.switch_waits
+
+
+@pytest.fixture
+def waits(monkeypatch):
+    """Make a recorder of the waits of a router's role switches."""
+
+    def make(router, iid: str = "d0") -> Waits:
+        recorder = Waits(router, iid)
+        monkeypatch.setattr(routing, "asyncio", recorder)
+        return recorder
+
+    return make
+
+
+async def test_a_role_switch_out_of_descriptors_waits_out_of_both_roles_until_it_runs(
+    fleet, make_sglang, waits
 ):
-    monkeypatch.setattr(routing, "LOCAL_SWITCH_RETRY_S", (0.0, 0.0, 0.0))
     router = make_sglang(fleet)
     fleet.raise_fence(2)
-    fleet.exhausted = exhausted
+    fleet.exhausted = 7
+    recorder = waits(router)
 
     await router._apply_switch("d0", Role.DECODE)
 
-    assert fleet.writes == writes
-    assert ("d0" in router.scheduler.ejected) is ejected
-    assert "d0" not in router.scheduler.availability.switching
+    assert [wait for wait, _, _ in recorder.seen] == [1.0, 2.0, 4.0, 8.0, 15.0, 15.0, 15.0]
+    assert all(switching and not live for _, switching, live in recorder.seen)
+    assert fleet.writes == ["d0"]
+    assert not router.scheduler.ejected
+    availability = router.scheduler.availability
+    assert "d0" not in availability.switching | availability.switch_waits
+    assert "d0" in {inst.iid for inst in router.scheduler.live_instances(Role.DECODE)}
+
+
+STOPS = {
+    "draining": lambda router: router.scheduler.drain("d0"),
+    "ejected": lambda router: router.scheduler.eject("d0", "liveness"),
+    "left": lambda router: router.apply_membership(router.membership.left("d0")),
+    "lease-lost": lambda router: setattr(router, "lease_lost", True),
+}
+
+
+@pytest.mark.parametrize("stop", sorted(STOPS))
+async def test_a_waiting_role_switch_stops_without_an_ejection_when_it_no_longer_applies(
+    fleet, make_sglang, waits, caplog, stop
+):
+    router = make_sglang(fleet)
+    fleet.raise_fence(2)
+    fleet.exhausted = 9
+    recorder = waits(router)
+    recorder.on_wait = lambda: len(recorder.seen) == 2 and STOPS[stop](router)
+
+    await router._apply_switch("d0", Role.DECODE)
+
+    assert len(recorder.seen) == 2
+    assert recorder.held_after is (stop != "left")
+    assert fleet.exhausted == 7
+    assert fleet.writes == []
+    assert router.scheduler.availability.ejections[("d0", "role_switch")] == 0
+    assert "d0" not in router.scheduler.availability.switch_waits
+    assert "role switch of d0 to decode stopped" in caplog.text
+    assert "role switch of d0 to decode failed" not in caplog.text
+
+
+async def test_a_role_switch_the_engine_refuses_after_a_local_failure_ejects_it(
+    fleet, make_sglang, waits
+):
+    router = make_sglang(fleet)
+    fleet.raise_fence(2)
+    fleet.exhausted = 1
+    fleet.refusals = ["role change refused"]
+    waits(router)
+
+    await router._apply_switch("d0", Role.DECODE)
+
+    assert fleet.writes == []
+    assert router.scheduler.ejected.keys() == {"d0"}
 
 
 async def test_a_role_switch_that_cannot_open_its_client_tries_again(

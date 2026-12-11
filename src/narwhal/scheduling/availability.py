@@ -91,6 +91,8 @@ class EngineAvailability:
         self._lost: set[str] = set()
         self.draining: set[str] = set()
         self.switching: set[str] = set()
+        # Engines whose role switch waits to run again, counted toward neither role's minimum.
+        self.switch_waits: set[str] = set()
         self.unattested: set[str] = set()
         self.roles_bound = False
         self.failures: dict[str, Counter[str]] = {klass: Counter() for klass in LEG_CLASSES}
@@ -153,6 +155,7 @@ class EngineAvailability:
         self.ejected.pop(iid, None)
         self.draining.discard(iid)
         self.switching.discard(iid)
+        self.switch_waits.discard(iid)
         self.unattested.discard(iid)
         for counter in self.failures.values():
             counter.pop(iid, None)
@@ -237,6 +240,7 @@ class EngineAvailability:
                 inst.iid not in self.switching
                 or (switching and not inst.prefill and not inst.decode)
             )
+            and inst.iid not in self.switch_waits
             and inst.iid not in self.unattested
             and inst.iid not in self.quarantined
         ]

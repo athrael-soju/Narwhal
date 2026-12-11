@@ -224,8 +224,16 @@ async def capture_process_identities(
             start = await read_process_start_of(
                 cfg, specs[iid], transport=transport, identify=fetch_spec_identity
             )
-        except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
-            failures[iid] = f"process identity unreadable: {type(exc).__name__}"
+        except (httpx.HTTPError, OSError, ValueError, KeyError, TypeError) as exc:
+            if local_failure(exc):
+                failures[iid] = (
+                    f"process identity could not be read because the router ran out of its own "
+                    f"resources ({type(exc).__name__}); repeat the request"
+                )
+            elif isinstance(exc, OSError):
+                raise
+            else:
+                failures[iid] = f"process identity unreadable: {type(exc).__name__}"
         else:
             starts[iid] = start
     return starts, failures

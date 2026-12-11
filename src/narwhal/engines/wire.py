@@ -75,6 +75,8 @@ def local_failure(exc: BaseException) -> bool:
     With no descriptor left, the resolver can fail to read its files and report an unknown
     name, so a resolver error counts as local while a new socket cannot be opened.
     """
+    # Known limit: a hostname that is really unknown also counts as local while descriptors
+    # are exhausted, and counts against the engine only once the router has descriptors again.
     if local_resource_failure(exc):
         return True
     seen: set[int] = set()
