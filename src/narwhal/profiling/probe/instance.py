@@ -19,15 +19,16 @@ from ..fitting import (
     decode_cross_validation_mape,
     decode_mape,
     fit_decode_plane,
+    fit_prefill_queue,
     fit_prefill_samples,
     fit_prefill_slowdown,
 )
 from ..model import Profile
 from .decode import probe_decode, probe_prefill_share
 from .engine import cache_block_tokens, kv_capacity, prefix_cache_hits
-from .prefill import probe_prefill
+from .prefill import probe_prefill, probe_prefill_queue
 from .prime import prime_engine
-from .sweep import Sweep, warm_cases
+from .sweep import Sweep, queue_lengths, warm_cases
 from .warm import apply_cached_fit, probe_cached_prefill
 
 
@@ -74,11 +75,91 @@ class KeptPrefill:
     block_tokens: int | None
     cached: list[dict[str, Any]]
     cached_reason: str | None
+    queue: list[tuple[float, float, float]] | None = None
 
 
 def covered_decode_requests(decode: list[tuple[float, float, float]]) -> float:
     """Request count of the decode sample with the most KV tokens."""
     return max(decode, key=lambda row: (row[1], row[0]))[0]
+
+
+async def queue_samples(
+    client: httpx.AsyncClient,
+    url: str,
+    model: str,
+    dialect: EngineDialect,
+    sweep: Sweep,
+    chars_per_token: float,
+    observation_timeout_s: float | None,
+    cold: Callable[[], Awaitable[int | None]],
+    lengths: tuple[int, ...],
+) -> list[tuple[float, float, float]] | None:
+    """Bursts of concurrent prompts, or None when they failed or reused cached prefixes.
+
+    `cold` returns the prompt tokens the engine served from its prefix cache since the bursts
+    started, or None when the engine does not report them. `lengths` are the prompt lengths
+    of the bursts, from `queue_lengths`.
+    """
+    if not lengths:
+        print("    prefill queue left unmeasured: a burst does not fit the KV cache")
+        return None
+    failure: BaseException | None = None
+    try:
+        samples = await probe_prefill_queue(
+            client,
+            url,
+            model,
+            dialect,
+            lengths,
+            repeats=sweep.prefill_repeats,
+            chars_per_token=chars_per_token,
+            observation_timeout_s=observation_timeout_s,
+        )
+    except* (RuntimeError, httpx.HTTPError) as group:
+        failure = group.exceptions[0]
+    if failure is not None:
+        print(f"    prefill queue left unmeasured: {failure}")
+        return None
+    hits = await cold()
+    if hits:
+        print(f"    prefill queue left unmeasured: {hits} prompt tokens came from the prefix cache")
+        return None
+    return samples
+
+
+def queue_terms(
+    profile: Profile,
+    samples: list[tuple[float, float, float]] | None,
+    evidence: dict[str, object] | None = None,
+    note: dict[str, object] | None = None,
+) -> Profile:
+    """Profile with the queue terms fitted from bursts of concurrent prompts, None when unfitted.
+
+    `note` adds fields to the `prefill_queue` evidence, such as the burst lengths.
+    """
+    unfitted = replace(profile, ttft_queue_b=None, ttft_queue_c=None)
+    record: dict[str, object]
+    fitted: Profile
+    if samples is None:
+        record = {"samples": [], "reason": "no burst was measured"}
+        fitted = unfitted
+    else:
+        try:
+            per_token, per_prompt = fit_prefill_queue(samples, profile.prefill_time, profile.ttft_c)
+        except ValueError as exc:
+            print(f"    prefill queue left unfitted: {exc}")
+            record = {"samples": samples, "reason": str(exc)}
+            fitted = unfitted
+        else:
+            record = {"samples": samples, "queue_b": per_token, "queue_c": per_prompt}
+            print(
+                f"    prefill queue adds {per_prompt * 1000:.1f} ms and {per_token * 1e6:.2f} us "
+                "per token for each queued prompt"
+            )
+            fitted = replace(profile, ttft_queue_b=per_token, ttft_queue_c=per_prompt)
+    if evidence is not None:
+        evidence["prefill_queue"] = {**record, **(note or {})}
+    return fitted
 
 
 async def profile_instance(
@@ -162,9 +243,36 @@ async def profile_instance(
         if evidence is not None:
             evidence["prefill"] = prefill
         await _require_cold(client, iid, url, metrics, hits_before, observation_timeout_s, evidence)
+        burst_hits = await prefix_cache_hits(client, url, metrics, observation_timeout_s or 30.0)
+
+        async def burst_cache_hits() -> int | None:
+            after = await prefix_cache_hits(client, url, metrics, observation_timeout_s or 30.0)
+            if burst_hits is None or after is None or after < burst_hits:
+                return None
+            return after - burst_hits
+
+        burst_kv = await kv_capacity(client, url, metrics, observation_timeout_s or 30.0)
+        lengths = queue_lengths(s, burst_kv, block_tokens)
+        burst_note: dict[str, object] | None = {
+            "lengths": list(lengths),
+            "kv_capacity_tokens": burst_kv,
+        }
+        queue = await queue_samples(
+            client,
+            url,
+            model,
+            dialect,
+            s,
+            chars_per_token,
+            observation_timeout_s,
+            burst_cache_hits,
+            lengths,
+        )
+        hits_before = await prefix_cache_hits(client, url, metrics, observation_timeout_s or 30.0)
         lap("prefill")
     else:
-        block_tokens, prefill = kept.block_tokens, kept.prefill
+        block_tokens, prefill, queue = kept.block_tokens, kept.prefill, kept.queue
+        burst_note = None
         print("    prefill and cached prefill kept from the rejected measurement")
         if evidence is not None:
             evidence.update(prefill=prefill, kept_prefill=True)
@@ -259,6 +367,7 @@ async def profile_instance(
         decode_min_output_tokens=1,
         decode_max_output_tokens=max(decode_tokens_used, default=s.decode_tokens),
     )
+    profile = queue_terms(profile, queue, evidence, burst_note)
     lap("fits")
     if prefill_on_decode:
         await serve_as(Role.DECODE)
@@ -294,7 +403,7 @@ async def profile_instance(
             )
         lap("prefill_share")
     print("    seconds: " + ", ".join(f"{phase} {value:.1f}" for phase, value in seconds.items()))
-    measured = KeptPrefill(prefill, block_tokens, cached, reason)
+    measured = KeptPrefill(prefill, block_tokens, cached, reason, queue)
     try:
         if reason is not None:
             raise ValueError(reason)

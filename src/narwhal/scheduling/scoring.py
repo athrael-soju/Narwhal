@@ -9,7 +9,7 @@ from dataclasses import dataclass, replace
 from ..profiling.model import Profile
 from ..types import Instance, Phase, Request, Role
 from .demand import Demand, DemandModel, OutputEstimates, rounded
-from .prefill import prefill_terms, resident_prefill_seconds
+from .prefill import prefill_terms, queue_seconds, resident_prefill_seconds
 from .scheduler.occupancy import decode_occupancy, decode_span
 
 CACHE_RECHECK_S = 0.25
@@ -20,23 +20,27 @@ def queue_prefill(
     profiles: Mapping[str, Profile],
     loads: dict[str, float],
     constants: dict[str, float],
+    prompts: dict[str, int],
 ) -> list[tuple[float, float]]:
     """Queue waiting prefills in turn on the engine where each would finish first.
 
-    `loads` holds the predicted prefill seconds of each engine and `constants` the largest
-    curve constant in that load; both are updated. Returns the predicted completion of each
-    row and the seconds it adds to its engine.
+    `loads` holds the predicted prefill seconds of each engine, `constants` the largest curve
+    constant in that load and `prompts` the prompts in it; all three are updated. Returns the
+    predicted completion of each row and the seconds it adds to its engine.
     """
     queued: list[tuple[float, float]] = []
     for row in rows:
         choices = []
         for iid, profile in profiles.items():
             batched, constant = prefill_terms(profile, row)
+            if prompts.get(iid, 0) > 0:
+                batched += queue_seconds(profile, row)
             choices.append((loads[iid] + batched + constant, iid, batched, constant))
         completion, iid, batched, constant = min(choices)
         added = batched + max(0.0, constant - constants[iid])
         constants[iid] = max(constants[iid], constant)
         loads[iid] += added
+        prompts[iid] = prompts.get(iid, 0) + 1
         queued.append((completion, added))
     return queued
 
@@ -360,12 +364,14 @@ class SplitScorer:
         probation = health.probation_set() if health is not None else set()
         loads: dict[str, float] = {}
         constants: dict[str, float] = {}
+        prompts: dict[str, int] = {}
         resident_prefill = 0.0
         for inst in pool:
             profile = profiles[inst.iid]
             resident = resident_prefill_seconds(profile, inst)
             penalty = health.penalty_s if health is not None and inst.iid in probation else 0.0
             loads[inst.iid] = resident + penalty
+            prompts[inst.iid] = len(inst.prefill)
             constants[inst.iid] = max(
                 (prefill_terms(profile, r)[1] for r in inst.prefill.values()), default=0.0
             )
@@ -375,7 +381,9 @@ class SplitScorer:
         projected: list[tuple[float, Request]] = []
         queued_prefill = 0.0
         for row, (completion, added) in zip(
-            waiting, queue_prefill(waiting, profiles, loads, constants), strict=True
+            waiting,
+            queue_prefill(waiting, profiles, loads, constants, prompts),
+            strict=True,
         ):
             queued_prefill += added
             elapsed = max(0.0, now - (row.arrived_at if row.arrived_at is not None else now))
@@ -433,6 +441,7 @@ class SplitScorer:
         seated_requests, seated_tokens = 0, 0
         constants: dict[str, float] = {}
         loads: dict[str, float] = {}
+        prompts: dict[str, int] = {}
         health = self.scheduler.health
         probation = health.probation_set() if health is not None else set()
         for inst in instances:
@@ -441,6 +450,7 @@ class SplitScorer:
             resident_prefill += running
             penalty = health.penalty_s if health is not None and inst.iid in probation else 0.0
             loads[inst.iid] = running + penalty
+            prompts[inst.iid] = sum(1 for r in inst.prefill.values() if r.rid not in seat_waiting)
             if profile is not None:
                 constants[inst.iid] = max(
                     (
@@ -466,7 +476,7 @@ class SplitScorer:
                 (r for r in waiting if r.phase is Phase.PREFILL),
                 key=lambda r: r.arrived_at if r.arrived_at is not None else now,
             )
-            queue = queue_prefill(arrivals, prefill_profiles, loads, constants)
+            queue = queue_prefill(arrivals, prefill_profiles, loads, constants, prompts)
             queued_prefill = sum(added for _, added in queue)
             resident_prefill += queued_prefill
         pending = [r for inst in instances for r in inst.prefill.values()] + list(waiting)

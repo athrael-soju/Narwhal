@@ -8,9 +8,11 @@ from ..profiling.model import Profile
 from ..types import Instance, Request
 
 __all__ = [
+    "appended_prefill_seconds",
     "batched_prefill_seconds",
     "prefill_seconds",
     "prefill_terms",
+    "queue_seconds",
     "queued_prefill_ends",
     "queued_prefill_seconds",
     "resident_prefill_seconds",
@@ -44,16 +46,31 @@ def prefill_terms(profile: Profile, request: Request, *, warm: bool = True) -> t
     return max(0.0, alone - constant), min(alone, constant)
 
 
+def queue_seconds(profile: Profile, request: Request, *, warm: bool = True) -> float:
+    """Measured seconds that a request adds to a prefill queue past its time without the constant.
+
+    The time grows with the tokens the engine computes, so a cached prefix does not count.
+    """
+    if profile.ttft_queue_c is None:
+        return 0.0
+    cached = request.cached_tokens.get(profile.iid, 0) if warm else 0
+    if warm_prefill_time(profile, request.input_len, cached) is None:
+        cached = 0
+    computed = max(0, request.input_len - cached)
+    return profile.ttft_queue_c + (profile.ttft_queue_b or 0.0) * computed
+
+
 def queued_prefill_ends(
     profile: Profile, requests: Iterable[Request], *, warm: bool = True
 ) -> list[float]:
     """Predicted prefill end of each request queued on the engine of a profile, in queue order."""
     # The engine prefills queued prompts in shared passes, which pay the curve's constant once.
+    # Each prompt after the first also pays the queue time measured with concurrent prompts.
     ends: list[float] = []
     total = constant = 0.0
     for request in requests:
         batched, own = prefill_terms(profile, request, warm=warm)
-        total += batched
+        total += batched + (queue_seconds(profile, request, warm=warm) if ends else 0.0)
         constant = max(constant, own)
         ends.append(total + constant)
     return ends
@@ -72,9 +89,26 @@ def resident_prefill_seconds(profile: Profile, inst: Instance, *, warm: bool = T
     return queued_prefill_seconds(profile, inst.prefill.values(), warm=warm)
 
 
+def appended_prefill_seconds(
+    profile: Profile, inst: Instance, request: Request, *, warm: bool = True
+) -> float:
+    """Predicted time until an engine finishes the prefill of a request queued behind its own.
+
+    A measured queue time never prices the request below its full time behind the residents.
+    """
+    own = prefill_seconds(profile, request) if warm else profile.prefill_time(request.input_len)
+    alone = resident_prefill_seconds(profile, inst, warm=warm) + own
+    if profile.ttft_queue_c is None or not inst.prefill:
+        return alone
+    return max(alone, queued_prefill_seconds(profile, [*inst.prefill.values(), request], warm=warm))
+
+
 def batched_prefill_seconds(profile: Profile, input_len: int, cached: int = 0) -> float:
-    """Predicted prefill time of a prompt without the constant paid once per batch."""
+    """Predicted time that a prompt adds to a queue: no batch constant, plus the queue time."""
+    queue = profile.ttft_queue_c or 0.0
     warm = warm_prefill_time(profile, input_len, cached)
     if warm is not None and profile.cached_ttft_c is not None:
-        return max(0.0, warm - profile.cached_ttft_c)
-    return max(0.0, profile.prefill_time(input_len) - profile.ttft_c)
+        queue += (profile.ttft_queue_b or 0.0) * max(0, input_len - cached)
+        return max(0.0, warm - profile.cached_ttft_c) + queue
+    queue += (profile.ttft_queue_b or 0.0) * input_len
+    return max(0.0, profile.prefill_time(input_len) - profile.ttft_c) + queue

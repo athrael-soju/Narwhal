@@ -13,6 +13,10 @@ DECODE_CONCURRENCY = (1, 4, 16, 48)
 DECODE_INPUT_LENS = (512, 4096, 8192)
 DECODE_TOKENS = 64
 PREFILL_REPEATS = 3
+# Concurrent prompts of a burst that measures the cost of a queued prompt.
+PREFILL_QUEUE_PROMPTS = 16
+# The bursts use the shortest prefill length and the longest one up to this multiple of it.
+PREFILL_QUEUE_SPAN = 4
 DECODE_REPEATS = 3
 CACHED_PREFIX_LENS = (2048, 4096, 8192)
 CACHED_SUFFIX_LENS = (700, 1300, 2600)
@@ -122,3 +126,27 @@ def load_sequence_limits(path: Path, engine_ids: set[str]) -> dict[str, int]:
             f"positive limit: {'; '.join(problems)}"
         )
     return limits
+
+
+def queue_lengths(
+    sweep: Sweep, kv_tokens: int | None, block_tokens: int | None = None
+) -> tuple[int, ...]:
+    """Prompt lengths of the prefill queue bursts whose prompts all fit the engine's KV cache.
+
+    The bursts use the shortest prefill length, and the longest one up to `PREFILL_QUEUE_SPAN`
+    times it when the engine reports a KV capacity that holds a whole burst of it. A burst that
+    overflows the cache makes the engine preempt prompts, which inflates the per-token term.
+    """
+
+    def fits(length: int) -> bool:
+        if kv_tokens is None:
+            return False
+        block = block_tokens or 1
+        return PREFILL_QUEUE_PROMPTS * -(-(length + 1) // block) * block <= kv_tokens
+
+    shortest = min(sweep.prefill_lens)
+    if kv_tokens is not None and not fits(shortest):
+        return ()
+    longer = [n for n in sweep.prefill_lens if shortest < n <= PREFILL_QUEUE_SPAN * shortest]
+    kept = [n for n in longer if fits(n)]
+    return (shortest, max(kept)) if kept else (shortest,)

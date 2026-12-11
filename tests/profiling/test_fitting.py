@@ -14,6 +14,7 @@ from narwhal.profiling.fitting import (
     decode_mape,
     fit_cached_prefill,
     fit_decode_plane,
+    fit_prefill_queue,
     fit_prefill_samples,
     fit_prefill_slowdown,
     fit_quadratic,
@@ -174,6 +175,50 @@ def test_fit_prefill_slowdown_clamps_a_speedup_to_zero():
 def test_fit_prefill_slowdown_rejects_unusable_runs(runs, message):
     with pytest.raises(ValueError, match=message):
         fit_prefill_slowdown(runs)
+
+
+def prefill_time(tokens: int) -> float:
+    """Prefill time of 0.1 ms per token plus a 10 ms constant."""
+    return 1e-4 * tokens + 0.01
+
+
+def burst(tokens: int, added: float) -> float:
+    """Time of 16 concurrent prompts when each one after the first adds a queue time."""
+    return prefill_time(tokens) + 15 * (prefill_time(tokens) - 0.01 + added)
+
+
+@pytest.mark.parametrize(
+    ("bursts", "terms"),
+    [
+        pytest.param({1000: 0.01}, (1e-5, 0.0), id="one-length-counts-per-token"),
+        pytest.param({1000: 0.02, 4000: 0.05}, (1e-5, 0.01), id="two-lengths"),
+        pytest.param({1000: 0.0}, (0.0, 0.0), id="constant-once"),
+        pytest.param({1000: -0.01}, (0.0, 0.0), id="faster-than-the-curve"),
+        pytest.param({1000: 0.03, 4000: 0.0}, (0.0, 0.015), id="no-negative-slope"),
+    ],
+)
+def test_fit_prefill_queue_measures_what_each_queued_prompt_adds(bursts, terms):
+    samples = [
+        (16.0, float(tokens), burst(tokens, added) + extra)
+        for tokens, added in bursts.items()
+        for extra in (0.0, 0.5, 0.0)
+    ]
+
+    assert fit_prefill_queue(samples, prefill_time, 0.01) == pytest.approx(terms, abs=1e-9)
+
+
+@pytest.mark.parametrize(
+    ("samples", "message"),
+    [
+        ([], "at least one burst"),
+        ([(1.0, 1000.0, 0.1)], "two prompts"),
+        ([(16.0, 1000.0, math.nan)], "finite"),
+    ],
+    ids=["no-bursts", "one-prompt", "not-finite"],
+)
+def test_fit_prefill_queue_rejects_unusable_bursts(samples, message):
+    with pytest.raises(ValueError, match=message):
+        fit_prefill_queue(samples, prefill_time, 0.01)
 
 
 @pytest.mark.parametrize(

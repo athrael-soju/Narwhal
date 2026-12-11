@@ -88,24 +88,31 @@ class Dispatcher:
                     or len(inst.prefill if phase is Phase.PREFILL else inst.decode) < limit
                 } - unusable
 
-            if phase is not Phase.PREFILL:
-                candidates = seated(router.scheduler.role_pool(role, live))
-            else:
-                candidates = set()
-                if router.scheduler.prefill_on_decode:
-                    router.scheduler.recheck_evidence(request, 0.0)
-                    own = seated(router.scheduler.own_prefill(live))
-                    health = router.scheduler.health
-                    probation = health.probation_set() if health is not None else None
-                    kept = [inst for inst in live if inst.iid in own]
-                    if router.scheduler.settle_on_own(request, kept, probation) is not None:
-                        candidates = own
+            scheduler = router.scheduler
+            if phase is Phase.PREFILL and scheduler.prefill_on_decode:
+                # Lending is weighed against every prefill engine, seated or not, and a request
+                # whose choice has no free seat waits for one.
+                scheduler.recheck_evidence(request, 0.0)
+                pool = scheduler.prefill_pool(request, live)[0]
+                candidates = seated(pool)
                 if not candidates:
-                    candidates = seated(router.scheduler.prefill_pool(request, live)[0])
+                    return None
+                usable = {inst.iid for inst in pool} - unusable
+                placed = scheduler.place(
+                    request, exclude=set(router.monitor.instances) - usable, seated=candidates
+                )
+                if placed is None:
+                    return None
+                claim(placed)
+                return placed
+            if phase is not Phase.PREFILL:
+                candidates = seated(scheduler.role_pool(role, live))
+            else:
+                candidates = seated(scheduler.prefill_pool(request, live)[0])
             if not candidates:
                 return None
             excluded = set(router.monitor.instances) - candidates
-            inst = router.scheduler.schedule(request, exclude=excluded)
+            inst = scheduler.schedule(request, exclude=excluded)
             claim(inst)
             return inst
 

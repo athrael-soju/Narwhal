@@ -24,13 +24,14 @@ from ..generation import binding_digest, read_generation
 from ..model import (
     CACHED_PROFILE_FIELDS,
     PREFILL_SHARE_FIELDS,
+    QUEUE_FIELDS,
     Profile,
     evidence_matches,
     profile_row,
 )
-from ..store import ProfileStore, measured_evidence
+from ..store import METHOD_VERSION, ProfileStore, measured_evidence
 from .engine import kv_capacity
-from .instance import prefill_fields
+from .instance import prefill_fields, queue_terms
 from .warm import apply_cached_fit
 
 
@@ -43,6 +44,15 @@ def _valid_cached_samples(samples: Any) -> bool:
             for key in ("prefix_tokens", "suffix_tokens", "seconds")
         )
         for sample in samples
+    )
+
+
+def _valid_queue_samples(samples: Any) -> bool:
+    return isinstance(samples, list) and all(
+        isinstance(point, list)
+        and len(point) == 3
+        and all(type(value) in (int, float) for value in point)
+        for point in samples
     )
 
 
@@ -91,8 +101,16 @@ def refit_saved_prefill(samples_path: Path, output_path: Path, engine_ids: set[s
                 **cold,
                 **dict.fromkeys(CACHED_PROFILE_FIELDS),
                 **(dict.fromkeys(PREFILL_SHARE_FIELDS) if stale else {}),
+                **(dict.fromkeys(QUEUE_FIELDS) if stale else {}),
             }
         )
+        queue = (row.get("prefill_queue") or {}).get("samples")
+        if queue:
+            if not _valid_queue_samples(queue):
+                raise ValueError(f"{iid}: saved prefill queue samples are invalid")
+            samples_row: dict[str, object] = {}
+            updated = queue_terms(updated, [tuple(point) for point in queue], samples_row)
+            row["prefill_queue"] = samples_row["prefill_queue"]
         cached = row.get("cached_prefill") or {}
         if cached.get("reason") is not None and cached.get("cv_mape") is None:
             row["cached_prefill"] = {
@@ -118,7 +136,7 @@ def refit_saved_prefill(samples_path: Path, output_path: Path, engine_ids: set[s
         )
         print(f"  {iid}: prefill median fit MAPE {error:.1%}")
         profiles.append(profile_row(updated))
-    record["method_version"] = 2
+    record["method_version"] = METHOD_VERSION
     record["prefill_refit_source"] = str(samples_path)
     profile_document = versioned(PROFILES, {"meta": stamp()["meta"], "profiles": profiles})
     output_path.parent.mkdir(parents=True, exist_ok=True)
@@ -184,7 +202,9 @@ def merge_profiles(sources: list[Path], output_path: Path, engine_ids: set[str])
         raise ValueError(f"merged profiles miss fleet engines: {', '.join(sorted(missing))}")
     for row in profiles.values():
         store.put(row)
-    sidecar_path.write_text(json.dumps({"method_version": 3, "sources": records}, indent=2) + "\n")
+    sidecar_path.write_text(
+        json.dumps({"method_version": METHOD_VERSION, "sources": records}, indent=2) + "\n"
+    )
     if left_out:
         print(f"left out profiles for engines outside the fleet: {', '.join(sorted(left_out))}")
     print(f"merged {len(profiles)} measured profiles to {output_path}")
@@ -295,7 +315,7 @@ async def copy_profile(
     out = ProfileStore(output_path, load=False)
     for row in copied:
         out.put(row)
-    record = {"method_version": 2, "engines": engines}
+    record = {"method_version": METHOD_VERSION, "engines": engines}
     write_private(sidecar_path, json.dumps(record, indent=2) + "\n")
     print(f"copied the {source} profile to {target} in {output_path}")
     return 0

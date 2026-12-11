@@ -64,7 +64,7 @@ from ..saturation import (
     RecentDelays,
     saturation_threshold,
 )
-from ..seats import InputLengths
+from ..seats import InputLengths, slot_wait_s
 from ..seats import snapshot as seats_snapshot
 from .membership import Membership
 from .sizing import RequestSizer
@@ -284,6 +284,8 @@ class NarwhalRouter:
         )
         self.scheduler.switch_hold_s = 3 * cfg.reactive_step_s
         self.scheduler.output_estimator = self.controller.demand.output_estimator
+        self.scheduler.slot_wait = lambda request, ready_s: slot_wait_s(self, request, ready_s)
+        self.scheduler.ttft_margin = cfg.admission_margin
         self.max_concurrent = max_concurrent if max_concurrent is not None else cfg.max_connections
         self.inflight = 0
         self.admission_queue = AdmissionQueue[bool](

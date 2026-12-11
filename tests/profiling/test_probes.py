@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 
 import httpx
@@ -26,10 +27,12 @@ from narwhal.profiling.probe.engine import (
     make_prompt,
     prefix_cache_hits,
 )
+from narwhal.profiling.probe.fleet import pool_size
+from narwhal.profiling.probe.instance import queue_samples
 from narwhal.profiling.probe.pairing import PairedTransport
-from narwhal.profiling.probe.prefill import probe_prefill
+from narwhal.profiling.probe.prefill import probe_prefill, probe_prefill_queue
 from narwhal.profiling.probe.prime import prime_engine
-from narwhal.profiling.probe.sweep import Sweep
+from narwhal.profiling.probe.sweep import PREFILL_QUEUE_PROMPTS, Sweep, queue_lengths
 from narwhal.profiling.probe.warm import apply_cached_fit, probe_cached_prefill
 from narwhal.types import Role
 
@@ -177,6 +180,92 @@ async def test_make_prompt_rejects_an_input_bound_below_one(client):
 async def test_prefill_probe_times_each_length_in_every_pass(client):
     samples = await probe_prefill(client, URL, "m", VLLM.dialect, (10, 20, 30), 3)
     assert sorted(n for n, _ in samples) == [10.0] * 3 + [20.0] * 3 + [30.0] * 3
+
+
+@pytest.mark.anyio
+async def test_prefill_queue_probe_sends_each_burst_prompt_once(engines, client):
+    samples = await probe_prefill_queue(client, URL, "m", VLLM.dialect, (10, 40), 4, 2)
+
+    assert [count for count, _, _ in samples] == [4] * 4
+    assert [n for _, n, _ in samples] == pytest.approx([10, 10, 40, 40], abs=1)
+    prompts = [
+        json.loads(request.content)["prompt"]
+        for request in engines["e0"].requests
+        if request.url.path == "/v1/completions"
+    ]
+    assert len(prompts) == len(set(prompts)) == 16
+
+
+@pytest.mark.anyio
+async def test_a_failed_burst_prompt_cancels_the_others(engines):
+    cancelled = []
+
+    async def handle(request):
+        if request.url.path == "/tokenize":
+            return await engines["e0"].handle(request)
+        if json.loads(request.content)["prompt"].startswith("burst 10.0.0:"):
+            return httpx.Response(500, text="failed")
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            cancelled.append(request)
+            raise
+        return httpx.Response(500)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as engine:
+        with pytest.raises(ExceptionGroup):
+            await probe_prefill_queue(engine, URL, "m", VLLM.dialect, (10,), 4, 1)
+
+    assert len(cancelled) == 3
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("hits", "fails", "lengths", "measured"),
+    [
+        pytest.param(0, False, (10, 20), True, id="cold"),
+        pytest.param(None, False, (10, 20), True, id="no-hit-counter"),
+        pytest.param(12, False, (10, 20), False, id="cache-hits"),
+        pytest.param(0, True, (10, 20), False, id="failed-prompt"),
+        pytest.param(0, False, (), False, id="no-length-fits-the-kv-cache"),
+    ],
+)
+async def test_queue_samples_are_dropped_when_a_burst_fails_or_hits_the_cache(
+    engines, client, hits, fails, lengths, measured
+):
+    if fails:
+        engines["e0"].statuses["/v1/completions"] = 500
+
+    async def cold() -> int | None:
+        return hits
+
+    sweep = Sweep(prefill_lens=(10, 20, 80), prefill_repeats=1)
+    samples = await queue_samples(client, URL, "m", VLLM.dialect, sweep, 3.8, None, cold, lengths)
+
+    assert (samples is not None) is measured
+
+
+@pytest.mark.parametrize(
+    ("lens", "kv_tokens", "lengths"),
+    [
+        pytest.param((1024, 2048, 4096, 8192), 100_000, (1024, 4096), id="four-times-fits"),
+        pytest.param((1024, 8192), 1_000_000, (1024,), id="nothing-within-four-times"),
+        pytest.param((1024, 2048, 4096), 40_000, (1024, 2048), id="longest-that-fits"),
+        pytest.param((1024, 2048, 4096), 20_000, (1024,), id="only-the-shortest-fits"),
+        pytest.param((1024, 2048, 4096), 10_000, (), id="nothing-fits"),
+        pytest.param((1024, 2048, 4096), None, (1024,), id="unknown-capacity"),
+    ],
+)
+def test_queue_bursts_fit_the_kv_cache_within_four_times_the_shortest_length(
+    lens, kv_tokens, lengths
+):
+    assert queue_lengths(Sweep(prefill_lens=lens), kv_tokens, 16) == lengths
+
+
+def test_the_profiling_pool_holds_a_whole_prefill_queue_burst():
+    sweep = Sweep(decode_concurrency=(1, 2))
+
+    assert pool_size(sweep, 1, 1, paired=False) >= PREFILL_QUEUE_PROMPTS
 
 
 @pytest.mark.anyio

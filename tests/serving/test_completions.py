@@ -635,6 +635,55 @@ async def test_a_decode_without_a_first_token_in_time_answers_504(
     assert "no first token within" in journal()[0]["error"]
 
 
+@pytest.mark.parametrize(
+    ("lent_tokens", "reply", "status"),
+    [
+        pytest.param(3000, "late", 200, id="waits-for-its-lent-prefill"),
+        pytest.param(0, "late", 504, id="nothing-lent"),
+        pytest.param(1000, "hang", 504, id="stuck-past-its-lent-prefill"),
+    ],
+)
+async def test_a_decode_leg_waits_for_the_prefill_its_engine_lends(
+    build, connect, make_config, engines, lent_tokens, reply, status
+):
+    app = build(make_config(serving=_serving(max_attempts=1), first_token_timeout_s=0.05))
+    client = await connect(app)
+    if lent_tokens:
+        # The nominal profile prefills 3,000 tokens in 0.31 s and 1,000 tokens in 0.11 s.
+        lent = Request("lent", lent_tokens, Phase.PREFILL, borrowed=True)
+        app.state.router.monitor.dispatched("d0", lent)
+    if reply == "late":
+        late = asyncio.Event()
+        asyncio.get_running_loop().call_later(0.15, late.set)
+        engines.queue("d0", late)
+    else:
+        engines.queue("d0", reply)
+
+    response = await client.post("/v1/completions", json=PROMPT)
+
+    assert response.status_code == status
+
+
+async def test_a_decode_leg_holds_its_first_token_deadline_until_its_first_token(
+    build, connect, make_config, engines
+):
+    app = build(make_config(serving=_serving(max_attempts=1), first_token_timeout_s=0.5))
+    client = await connect(app)
+    monitor = app.state.router.monitor
+    gate = asyncio.Event()
+    engines.queue("d0", gate)
+
+    sent = asyncio.create_task(client.post("/v1/completions", json=PROMPT))
+    await engines.arrived(2)
+    slack = monitor.first_token_slack("d0")
+    gate.set()
+    response = await sent
+
+    assert response.status_code == 200
+    assert 0 < slack <= 0.5
+    assert monitor.first_token_slack("d0") == float("inf")
+
+
 async def test_a_decode_engine_that_misses_a_first_token_stalls_its_next_leg(
     build, connect, make_config, engines
 ):

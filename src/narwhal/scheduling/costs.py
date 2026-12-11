@@ -12,7 +12,7 @@ from ..profiling.store import ProfileStore
 from ..types import Instance, Phase, Request
 from .health import DriftTracker
 from .monitor import InstanceMonitor
-from .prefill import prefill_seconds, resident_prefill_seconds
+from .prefill import appended_prefill_seconds
 from .scheduler.occupancy import remaining_output
 
 if TYPE_CHECKING:
@@ -37,9 +37,8 @@ def cost(
     penalty = _penalty(inst.iid, health, probation)
 
     if request.phase is Phase.PREFILL:
-        own = prefill_seconds(profile, request) if warm else profile.prefill_time(request.input_len)
-        resident = resident_prefill_seconds(profile, inst, warm=warm)
-        return (float(inst.decode_tokens()), resident + own + penalty)
+        prefill = appended_prefill_seconds(profile, inst, request, warm=warm)
+        return (float(inst.decode_tokens()), prefill + penalty)
 
     return (
         float(inst.prefill_tokens()),
@@ -138,18 +137,24 @@ def decode_engine_prefill(
     slo: SLO,
     expected_output: Callable[[Request], int],
 ) -> bool:
-    """Whether a decode engine can prefill a request and keep its streams within the TPOT target."""
+    """Whether a decode engine can prefill a request and keep its streams within the TPOT target.
+
+    Its KV must also hold the prompts it prefilled for decode legs that have not pulled them.
+    """
     profile = profiles.get(inst.iid)
     if (
         profile is None
         or profile.decode_prefill_slowdown is None
         or profile.decode_prefill_max_share is None
         or profile.decode_max_kv_tokens is None
-        or inst.decode_tokens() + inst.prefill_tokens() + request.input_len
+        or inst.decode_tokens()
+        + inst.prefill_tokens()
+        + monitor.pending_handoff_tokens(inst.iid)
+        + request.input_len
         > profile.decode_max_kv_tokens
     ):
         return False
-    stall = resident_prefill_seconds(profile, inst) + prefill_seconds(profile, request)
+    stall = appended_prefill_seconds(profile, inst, request, warm=False)
     interval = profile.token_interval(
         inst.decode_tokens(), len(inst.decode)
     ) * monitor.decode_correction(inst.iid)

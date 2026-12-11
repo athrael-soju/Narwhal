@@ -1,14 +1,17 @@
-"""Tests for decode placement on engines whose seats are all taken."""
+"""Tests for prefill seat limits and decode placement on engines whose seats are all taken."""
 
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 
 import pytest
 
+from narwhal.profiling.store import ProfileStore
+from narwhal.serving.seats import prefill_seats
 from narwhal.types import Role
 
-from .conftest import MODEL
+from .conftest import MODEL, profile
 
 pytestmark = pytest.mark.anyio
 
@@ -35,3 +38,22 @@ async def test_full_engines_without_an_attested_limit_share_the_overflow(
     assert not app.state.router.sequence_limits
     assert placed[0] >= 20, placed
     assert {reply.status_code for reply in replies} == {200}
+
+
+@pytest.mark.parametrize(
+    ("queue", "seats"),
+    [
+        pytest.param({}, 18, id="no-queue-time"),
+        pytest.param({"ttft_queue_b": 0.0, "ttft_queue_c": 0.0}, 18, id="never-more-seats"),
+        pytest.param({"ttft_queue_b": 0.0, "ttft_queue_c": 0.05}, 13, id="time-for-each-prompt"),
+        pytest.param({"ttft_queue_b": 0.0001, "ttft_queue_c": 0.0}, 10, id="time-for-each-token"),
+    ],
+)
+def test_prefill_seats_follow_the_queue_price(build, make_config, queue, seats):
+    cfg = make_config()
+    ProfileStore(cfg.profiles_path).put(dataclasses.replace(profile("p0"), **queue))
+    router = build(cfg).state.router
+    # A 1,000-token prompt takes 0.11 s alone, 0.01 s of it the curve constant.
+    router.input_lengths.add(1000)
+
+    assert prefill_seats(router, "p0") == seats

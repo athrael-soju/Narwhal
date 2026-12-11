@@ -58,10 +58,10 @@ The queue grants seats in arrival order. A request leaves the queue without a se
 The router projects the time to first token of the request on the chosen prefill engine:
 
 ```text
-projected TTFT = prefill price + time since arrival + mean handoff delay of the decode engines
+projected TTFT = time since arrival + max(prefill price, decode wait) + mean handoff delay of the decode engines
 ```
 
-The prefill price is the one from [Placement](placement.md#prefill-price). The router measures handoff delay from the end of prefill to the first decoded token. When an engine joins the fleet or switches to decode, its first handoff can take several seconds longer than later handoffs. The router excludes that handoff and any that overlap it from the delay estimate. The router refuses the request when the projection exceeds the budget:
+The prefill price and the decode wait are the ones from [Placement](placement.md#projected-first-token), which uses the same projection. The router measures handoff delay from the end of prefill to the first decoded token. It leaves out a handoff during which the decode engine ran prefill lent to other requests: the decode wait prices that prefill, and the engine can move the KV while it runs. When an engine joins the fleet or switches to decode, its first handoff can take several seconds longer than later handoffs. The router excludes that handoff and any that overlap it from the delay estimate. The router refuses the request when the projection exceeds the budget:
 
 ```text
 budget = slo.ttft_s * (1 + serving.admission_margin)

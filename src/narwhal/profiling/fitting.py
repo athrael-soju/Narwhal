@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 import statistics
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 
 MAX_PREFILL_FIT_MAPE = 0.20
 MAX_PREFILL_POINT_ERROR = 0.50
@@ -201,6 +201,39 @@ def fit_prefill_slowdown(runs: Sequence[tuple[float, float, float]]) -> tuple[fl
     loaded = [(share / (1 - share), interval) for share, interval in shares if share > 0]
     slope = sum(x * (interval / base - 1) for x, interval in loaded) / sum(x * x for x, _ in loaded)
     return max(0.0, slope), max(share for share, _ in shares)
+
+
+def fit_prefill_queue(
+    samples: Sequence[tuple[float, float, float]],
+    prefill_time: Callable[[int], float],
+    constant: float,
+) -> tuple[float, float]:
+    """Seconds per token and per prompt that each prompt after the first adds to a queue.
+
+    Each sample is the prompt count, the mean prompt length and the time until the last of that
+    many concurrent prompts finished. `prefill_time` and `constant` are the cold curve and its
+    constant. The added time is past the prompt's time without the constant. With one length,
+    all of it counts per token.
+    """
+    if not samples:
+        raise ValueError("a prefill queue fit needs at least one burst")
+    by_length: dict[float, list[float]] = {}
+    for count, tokens, elapsed in samples:
+        if not all(math.isfinite(value) for value in (count, tokens, elapsed)):
+            raise ValueError("prefill queue samples must be finite")
+        if count < 2 or tokens < 1 or elapsed <= 0:
+            raise ValueError("a prefill queue burst needs two prompts and a positive time")
+        alone = prefill_time(round(tokens))
+        batched = max(0.0, alone - constant)
+        by_length.setdefault(tokens, []).append((elapsed - alone) / (count - 1) - batched)
+    points = sorted((tokens, statistics.median(added)) for tokens, added in by_length.items())
+    if len(points) == 1:
+        tokens, added = points[0]
+        return max(0.0, added) / tokens, 0.0
+    per_token, per_prompt = _nonnegative_fit(
+        [[tokens, 1.0] for tokens, _ in points], [added for _, added in points]
+    )
+    return per_token, per_prompt
 
 
 def _nonnegative_fit(rows: Sequence[Sequence[float]], ys: Sequence[float]) -> list[float]:
