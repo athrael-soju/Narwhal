@@ -457,7 +457,7 @@ def test_the_sign_job_verifies_both_attestations_of_each_distribution(sign):
         assert sign.index(named(sign, name)) < sign.index(verify), name
 
 
-def test_the_sign_job_writes_and_checks_the_provenance_file(sign):
+def test_sign_job_writes_and_checks_provenance(sign):
     provenance = named(sign, "Attest the distributions' build provenance")
     written = named(sign, "Write the distributions' provenance file")
     verify = named(sign, "Verify each signature as the deployment page does")
@@ -481,7 +481,7 @@ def test_the_sign_job_writes_and_checks_the_provenance_file(sign):
     assert provenance["id"] == "provenance"
 
 
-def test_the_attach_job_uploads_each_asset_publish_leaves_out(jobs):
+def test_attach_job_uploads_remaining_assets(jobs):
     downloads = [
         step["with"]
         for step in jobs["attach"]["steps"]
@@ -527,7 +527,7 @@ esac
     ],
     ids=["first-run", "before-provenance", "retry"],
 )
-def test_a_retry_keeps_the_attached_provenance_file(jobs, tmp_path, run_step, held, uploaded):
+def test_retry_keeps_attached_provenance(jobs, tmp_path, run_step, held, uploaded):
     step = named(
         jobs["attach"]["steps"],
         "Attach the manifest, its bundle and the provenance file to the release",
@@ -579,7 +579,7 @@ def test_the_release_page_checks_the_attestations_the_sign_job_writes(jobs):
     assert option(checked[1], "--predicate-type") == env["DISTRIBUTION_SBOM_TYPE"]
 
 
-def test_the_release_page_checks_the_provenance_file_the_release_holds(jobs):
+def test_release_page_checks_release_provenance(jobs):
     page = RELEASE_PAGE.read_text()
     found = re.search(
         r"(?ms)^### Verify the distributions against the provenance file\n(.*?)(?=^#{1,3} )", page
@@ -905,7 +905,7 @@ def test_the_title_check_reports_only_on_the_head_of_the_pull_request():
     assert report["if"] == "always() && steps.head.outcome == 'success'"
 
 
-def test_only_the_title_job_can_post_statuses():
+def test_only_title_job_posts_statuses():
     workflow = load("pr-title.yml")
 
     assert workflow["permissions"] == {"contents": "read", "pull-requests": "read"}
@@ -916,14 +916,14 @@ def test_only_the_title_job_can_post_statuses():
     }
 
 
-def test_codeql_runs_on_every_pull_request_to_main():
+def test_codeql_runs_on_main_prs():
     found = triggers(load("codeql.yml"))
 
     assert found["pull_request"] == {"branches": ["main"]}
     assert set(found) == {"push", "pull_request", "schedule", "workflow_dispatch"}
 
 
-def test_fuzz_workflow_runs_nightly_and_uploads_failures():
+def test_fuzz_workflow_nightly_uploads_failures():
     workflow = load("fuzz.yml")
     found = triggers(workflow)
     job = workflow["jobs"]["completion-body"]

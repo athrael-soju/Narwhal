@@ -208,13 +208,7 @@ def fit_prefill_queue(
     prefill_time: Callable[[int], float],
     constant: float,
 ) -> tuple[float, float]:
-    """Seconds per token and per prompt that each prompt after the first adds to a queue.
-
-    Each sample is the prompt count, the mean prompt length and the time until the last of that
-    many concurrent prompts finished. `prefill_time` and `constant` are the cold curve and its
-    constant. The added time is past the prompt's time without the constant. With one length,
-    all of it counts per token.
-    """
+    """Per-token and per-prompt queue overhead added by each prompt after the first."""
     if not samples:
         raise ValueError("a prefill queue fit needs at least one burst")
     by_length: dict[float, list[float]] = {}

@@ -417,7 +417,7 @@ async def test_prefill_on_decode_keeps_a_queued_prefill_on_its_producer(
         pytest.param(25_000, 429, 2.51, id="past-the-budget"),
     ],
 )
-async def test_predictive_admission_prices_the_wait_behind_lent_prefill(
+async def test_admission_prices_wait_behind_lent_prefill(
     build, connect, make_config, journal, lent_tokens, status, decode_wait_s
 ):
     serving = ServingPolicy(prefill_on_decode=True)
@@ -465,7 +465,7 @@ async def test_a_queued_decode_leg_takes_a_stalled_engine_when_the_others_are_fu
         pytest.param(10_000, "d0", id="lending-pays"),
     ],
 )
-async def test_a_prefill_waits_for_the_seat_of_a_full_prefill_engine_that_lending_cannot_beat(
+async def test_prefill_waits_when_lending_cannot_beat_full_prefill(
     build, make_config, resident_tokens, placed
 ):
     cfg = make_config(
@@ -497,9 +497,7 @@ async def test_a_prefill_waits_for_the_seat_of_a_full_prefill_engine_that_lendin
         assert (chosen.iid, request.borrowed) == (placed, True)
 
 
-async def test_a_queued_prefill_must_start_by_the_time_of_its_earliest_first_token(
-    build, make_config
-):
+async def test_queued_prefill_starts_before_earliest_first_token(build, make_config):
     cfg = make_config(
         (("p0", Role.PREFILL), ("d0", Role.DECODE), ("d1", Role.DECODE)),
         admission="predictive",

@@ -251,7 +251,7 @@ def test_limits_fleet_sets_the_deadline_targets_and_router_paths(tmp_path):
 @pytest.mark.parametrize(
     ("current", "lends"), [({}, None), ({"serving": {"prefillOnDecode": True}}, True)]
 )
-def test_limits_fleet_takes_profile_settings_only_from_the_current_spec(tmp_path, current, lends):
+def test_limits_fleet_uses_current_spec_profile_settings(tmp_path, current, lends):
     write_json(tmp_path / "fleet.json", FLEET)
     earlier = {
         "serving": {"prefillOnDecode": True},

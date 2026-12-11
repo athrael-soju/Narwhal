@@ -112,7 +112,7 @@ async def test_untested_media_answers_400(
         pytest.param({"type": "image_url", "image_url": None, "input_audio": {}}, id="image"),
     ],
 )
-async def test_media_fields_count_whatever_the_part_type(client, engines, part):
+async def test_media_fields_checked_for_any_part_type(client, engines, part):
     response = await client.post("/v1/chat/completions", json=chat(part))
 
     assert response.status_code == 400
@@ -123,9 +123,7 @@ async def test_media_fields_count_whatever_the_part_type(client, engines, part):
 
 
 @pytest.mark.parametrize("backend", backends.names())
-async def test_null_media_fields_on_a_text_part_reach_the_engines(
-    build, connect, make_config, engines, backend
-):
+async def test_null_media_fields_on_text_part_pass(build, connect, make_config, engines, backend):
     client = await connect(build(make_config(backend=backend)))
     part = {"type": "text", "text": "hi", "image_url": None, "input_audio": None}
 
@@ -168,7 +166,7 @@ async def test_other_part_types_answer_400(client, engines, part):
         pytest.param({"type": "text", "text": "a", "uuid": "x"}, id="text"),
     ],
 )
-async def test_a_part_with_a_uuid_answers_400(client, engines, part):
+async def test_part_with_uuid_answers_400(client, engines, part):
     response = await client.post("/v1/chat/completions", json=chat(part))
 
     assert response.status_code == 400
@@ -187,7 +185,7 @@ async def test_mm_processor_kwargs_answers_400(client, engines):
     assert engines.requests == []
 
 
-async def test_an_image_reaches_vllm_engines(client, engines):
+async def test_image_reaches_vllm_engines(client, engines):
     body = chat(IMAGE)
 
     response = await client.post("/v1/chat/completions", json=body)
@@ -196,16 +194,14 @@ async def test_an_image_reaches_vllm_engines(client, engines):
     assert [engines.legs(host)[0]["messages"] for host in ("p0", "d0")] == [body["messages"]] * 2
 
 
-async def test_one_untested_part_refuses_a_request_with_several_images(client, engines):
+async def test_untested_part_rejects_multi_image_request(client, engines):
     response = await client.post("/v1/chat/completions", json=chat(IMAGE, IMAGE, VIDEO))
 
     assert response.status_code == 400
     assert engines.requests == []
 
 
-async def test_the_engine_counts_the_tokens_of_an_image(
-    build, connect, make_config, engines, journal
-):
+async def test_engine_counts_image_tokens(build, connect, make_config, engines, journal):
     client = await connect(build(make_config(tokenize=True)))
     body = chat(png(640, 480, 400_000))
     for host in ("p0", "d0"):
@@ -221,7 +217,7 @@ async def test_the_engine_counts_the_tokens_of_an_image(
     assert sent[0]["messages"] == body["messages"]
 
 
-async def test_the_estimate_reads_the_image_sizes(build, connect, make_config, journal):
+async def test_estimate_reads_image_sizes(build, connect, make_config, journal):
     client = await connect(build(make_config()))
 
     response = await client.post("/v1/chat/completions", json=chat(png(640, 480), png(28, 28)))
@@ -233,7 +229,7 @@ async def test_the_estimate_reads_the_image_sizes(build, connect, make_config, j
     assert "usage" not in response.json()
 
 
-async def test_the_estimate_clamps_images_to_the_pixel_limits(build, connect, make_config, journal):
+async def test_estimate_clamps_image_pixels(build, connect, make_config, journal):
     client = await connect(build(make_config(**LARGE_MODEL)))
 
     await client.post("/v1/chat/completions", json=chat(png(100, 100), png(5000, 4000), image(9)))
@@ -244,7 +240,7 @@ async def test_the_estimate_clamps_images_to_the_pixel_limits(build, connect, ma
     assert journal()[0]["input_len"] == int(len(TEXT) / 3.8) + round(expected)
 
 
-async def test_a_text_estimate_keeps_its_usage(client, journal):
+async def test_text_estimate_keeps_usage(client, journal):
     response = await client.post("/v1/chat/completions", json=chat())
 
     assert response.json()["usage"]["prompt_tokens"] == journal()[0]["input_len"]
@@ -256,9 +252,7 @@ async def test_a_text_estimate_keeps_its_usage(client, journal):
     [(13_000, 13_000, 200), (20_000, 10_000, 400)],
     ids=["below", "above"],
 )
-async def test_an_image_beyond_what_engines_decode_answers_400(
-    client, engines, width, height, status
-):
+async def test_oversized_image_answers_400(client, engines, width, height, status):
     response = await client.post("/v1/chat/completions", json=chat(png(width, height)))
 
     assert response.status_code == status
@@ -270,7 +264,7 @@ async def test_an_image_beyond_what_engines_decode_answers_400(
         assert engines.requests == []
 
 
-async def test_an_image_of_unknown_size_counts_as_a_megapixel(build, connect, make_config, journal):
+async def test_unknown_size_image_uses_megapixel(build, connect, make_config, journal):
     client = await connect(build(make_config()))
 
     await client.post("/v1/chat/completions", json=chat(image(400_000)))
@@ -278,9 +272,7 @@ async def test_an_image_of_unknown_size_counts_as_a_megapixel(build, connect, ma
     assert journal()[0]["input_len"] == int(len(TEXT) / 3.8) + round(prior(UNKNOWN))
 
 
-async def test_the_estimate_learns_past_a_tiny_first_image(
-    build, connect, make_config, engines, journal
-):
+async def test_estimate_learns_past_tiny_first_image(build, connect, make_config, engines, journal):
     client = await connect(build(make_config(tokenize=True)))
     shapes = [(1, 1), *SIZES, *SIZES]
 
@@ -301,9 +293,7 @@ async def test_the_estimate_learns_past_a_tiny_first_image(
         assert abs(row["input_estimate"] - row["input_len"]) <= 0.25 * row["input_len"]
 
 
-async def test_the_estimate_learns_a_model_with_larger_patches(
-    build, connect, make_config, engines, journal
-):
+async def test_estimate_learns_larger_patches(build, connect, make_config, engines, journal):
     client = await connect(build(make_config(tokenize=True, **LARGE_MODEL)))
     shapes = [(1, 1), (128, 128), *SIZES, (1600, 900), (2048, 1536), (3000, 2000), (200, 150)]
 
@@ -366,7 +356,7 @@ def test_non_finite_count_ignored(tokens):
     assert media.coef == before
 
 
-def test_several_images_in_a_request_converge():
+def test_multi_image_estimate_converges():
     shapes = [(SIZES[n % 8][0] * SIZES[n % 8][1],) * (1 + n % 3) for n in range(24)]
 
     found = errors(MediaTokens(), [(pixels, qwen(*pixels)) for pixels in shapes])
@@ -389,7 +379,7 @@ PROBES = [(MIN_PIXELS,), (300_000,), (MAX_PIXELS,), (100_000, 800_000), (MIN_PIX
         pytest.param((MIN_PIXELS,) * 8, 2000.0, id="many-small-images"),
     ],
 )
-def test_one_unusual_count_moves_the_estimate_a_bounded_factor(pixels, extra):
+def test_outlier_count_moves_estimate_by_bounded_factor(pixels, extra):
     media = MediaTokens()
     errors(media, [((w * h,), qwen(w * h)) for w, h in SIZES * 3])
     before = [media.estimate(PromptParts("", probe)) for probe in PROBES]
@@ -425,7 +415,7 @@ def counts(engines) -> list[str]:
     return [host for host, path, _ in engines.requests if path == "/tokenize"]
 
 
-async def test_a_slow_count_falls_back_to_the_learned_rate(
+async def test_slow_count_falls_back_to_learned_rate(
     build, connect, make_config, engines, journal, caplog, monkeypatch
 ):
     app = build(make_config(tokenize=True, tokenize_timeout_s=0.1))
@@ -463,9 +453,7 @@ async def test_a_slow_count_falls_back_to_the_learned_rate(
     assert "narwhal_media_length_estimates_total 2.0" in metrics
 
 
-async def test_the_counts_of_a_media_request_share_one_deadline(
-    build, connect, make_config, engines, journal
-):
+async def test_media_counts_share_one_deadline(build, connect, make_config, engines, journal):
     client = await connect(build(make_config(tokenize=True, tokenize_timeout_s=0.2)))
     for host in ("p0", "d0"):
         engines.queue(f"{host}/tokenize", HANG)
@@ -482,7 +470,7 @@ async def test_the_counts_of_a_media_request_share_one_deadline(
     [TimeoutError(), httpx.ReadTimeout("late"), httpx.WriteTimeout("late")],
     ids=["deadline", "read", "write"],
 )
-async def test_a_late_media_count_is_estimated(
+async def test_late_media_count_uses_estimate(
     build, connect, make_config, journal, monkeypatch, cause
 ):
     app = build(make_config(tokenize=True))
@@ -497,7 +485,7 @@ async def test_a_late_media_count_is_estimated(
     assert failures == []
 
 
-async def test_an_engine_that_takes_no_connection_counts_as_failed(
+async def test_refused_engine_counts_as_failed(
     build, connect, make_config, engines, journal, monkeypatch
 ):
     app = build(make_config(tokenize=True, tokenize_timeout_s=0.1))
@@ -517,7 +505,7 @@ async def test_an_engine_that_takes_no_connection_counts_as_failed(
 @pytest.mark.parametrize(
     "reply", [(500, {"error": "busy"}), None, (503, {})], ids=["500", "closed", "503"]
 )
-async def test_a_failed_media_count_is_estimated_after_each_engine(
+async def test_failed_media_count_falls_back_to_estimate(
     build, connect, make_config, engines, journal, monkeypatch, reply
 ):
     app = build(make_config(tokenize=True))
@@ -533,7 +521,7 @@ async def test_a_failed_media_count_is_estimated_after_each_engine(
     assert sorted(iid for iid, _ in failures) == ["d0", "p0"]
 
 
-async def test_a_failed_text_count_still_fails(build, connect, make_config, engines):
+async def test_failed_text_count_fails(build, connect, make_config, engines):
     client = await connect(build(make_config(tokenize=True)))
     for host in ("p0", "d0"):
         engines.queue(f"{host}/tokenize", (500, {"error": "busy"}))
@@ -543,7 +531,7 @@ async def test_a_failed_text_count_still_fails(build, connect, make_config, engi
     assert response.status_code == 502
 
 
-async def test_a_slow_text_count_still_fails(build, connect, make_config, engines):
+async def test_slow_text_count_fails(build, connect, make_config, engines):
     client = await connect(build(make_config(tokenize=True, tokenize_timeout_s=0.1)))
     for host in ("p0", "d0"):
         engines.queue(f"{host}/tokenize", HANG)
@@ -553,7 +541,7 @@ async def test_a_slow_text_count_still_fails(build, connect, make_config, engine
     assert response.status_code == 504
 
 
-async def test_usage_takes_the_prompt_count_of_the_decode_engine(client, engines, journal):
+async def test_usage_uses_decode_engine_prompt_count(client, engines, journal):
     first = {**chunk("Hel", 0, chat=True), "prompt_token_ids": list(range(1290))}
     engines.queue("d0/v1/chat/completions", (200, sse(first, chunk("lo", 1, chat=True))))
 
@@ -568,9 +556,7 @@ async def test_usage_takes_the_prompt_count_of_the_decode_engine(client, engines
 
 
 @pytest.mark.parametrize(("extra", "status"), [(0, 200), (1, 413)], ids=["at-limit", "over"])
-async def test_a_media_body_one_byte_over_the_limit_answers_413(
-    client, router, engines, extra, status
-):
+async def test_media_body_over_limit_answers_413(client, router, engines, extra, status):
     limit = router.cfg.serving.max_request_bytes
     empty = len(json.dumps(chat(image(0))).encode())
     raw = json.dumps(chat(image(limit - empty + extra))).encode()
@@ -615,10 +601,10 @@ def header(data: bytes) -> str:
         pytest.param(b"not an image", None, id="other"),
     ],
 )
-def test_image_size_reads_the_header(data, size):
+def test_image_size_reads_header(data, size):
     assert image_size(header(data)) == size
 
 
-def test_image_size_needs_a_base64_data_url():
+def test_image_size_requires_base64_data_url():
     assert image_size("https://media.example/a.png") is None
     assert image_size("data:image/png,abc") is None

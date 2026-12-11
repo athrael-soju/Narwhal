@@ -94,12 +94,7 @@ async def queue_samples(
     cold: Callable[[], Awaitable[int | None]],
     lengths: tuple[int, ...],
 ) -> list[tuple[float, float, float]] | None:
-    """Bursts of concurrent prompts, or None when they failed or reused cached prefixes.
-
-    `cold` returns the prompt tokens the engine served from its prefix cache since the bursts
-    started, or None when the engine does not report them. `lengths` are the prompt lengths
-    of the bursts, from `queue_lengths`.
-    """
+    """Concurrent burst samples, or None if bursts failed or hit the prefix cache."""
     if not lengths:
         print("    prefill queue left unmeasured: a burst does not fit the KV cache")
         return None
@@ -133,10 +128,7 @@ def queue_terms(
     evidence: dict[str, object] | None = None,
     note: dict[str, object] | None = None,
 ) -> Profile:
-    """Profile with the queue terms fitted from bursts of concurrent prompts, None when unfitted.
-
-    `note` adds fields to the `prefill_queue` evidence, such as the burst lengths.
-    """
+    """Profile with fitted queue overhead terms, or unchanged when unfitted."""
     unfitted = replace(profile, ttft_queue_b=None, ttft_queue_c=None)
     record: dict[str, object]
     fitted: Profile

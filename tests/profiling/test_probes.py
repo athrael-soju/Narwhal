@@ -197,7 +197,7 @@ async def test_prefill_queue_probe_sends_each_burst_prompt_once(engines, client)
 
 
 @pytest.mark.anyio
-async def test_a_failed_burst_prompt_cancels_the_others(engines):
+async def test_failed_burst_prompt_cancels_others(engines):
     cancelled = []
 
     async def handle(request):
@@ -230,7 +230,7 @@ async def test_a_failed_burst_prompt_cancels_the_others(engines):
         pytest.param(0, False, (), False, id="no-length-fits-the-kv-cache"),
     ],
 )
-async def test_queue_samples_are_dropped_when_a_burst_fails_or_hits_the_cache(
+async def test_queue_samples_dropped_on_failure_or_cache_hit(
     engines, client, hits, fails, lengths, measured
 ):
     if fails:
@@ -256,13 +256,11 @@ async def test_queue_samples_are_dropped_when_a_burst_fails_or_hits_the_cache(
         pytest.param((1024, 2048, 4096), None, (1024,), id="unknown-capacity"),
     ],
 )
-def test_queue_bursts_fit_the_kv_cache_within_four_times_the_shortest_length(
-    lens, kv_tokens, lengths
-):
+def test_queue_bursts_fit_kv_cache_and_span(lens, kv_tokens, lengths):
     assert queue_lengths(Sweep(prefill_lens=lens), kv_tokens, 16) == lengths
 
 
-def test_the_profiling_pool_holds_a_whole_prefill_queue_burst():
+def test_profiling_pool_fits_prefill_queue_burst():
     sweep = Sweep(decode_concurrency=(1, 2))
 
     assert pool_size(sweep, 1, 1, paired=False) >= PREFILL_QUEUE_PROMPTS

@@ -35,7 +35,7 @@ def test_a_router_setting_changes_only_the_router_digest(env):
 
 
 @pytest.mark.parametrize(("on", "facts"), [(True, {"slo", "profiling"}), (False, {"slo"})])
-def test_prefill_on_decode_changes_the_profiling_digest_when_on(env, on, facts):
+def test_prefill_on_decode_changes_profiling_digest(env, on, facts):
     before = inputs.inputs(env)
 
     after = inputs.inputs({**env, **router_settings.env({"serving": {"prefillOnDecode": on}})})

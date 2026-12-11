@@ -132,7 +132,7 @@ def test_a_prefill_behind_resident_legs_adds_its_full_prefill(build, request_for
         pytest.param(0.0, 0.0, 0.42, id="no-lower-than-without-queue-time"),
     ],
 )
-def test_a_long_queue_pays_the_queue_time_for_each_prompt(
+def test_long_queue_pays_queue_time_per_prompt(
     make_profile, request_for, queue_b, queue_c, seconds
 ):
     # Alone, each 100-token prompt takes 0.11 s, 0.01 s of it the curve constant.
@@ -150,9 +150,7 @@ def test_a_long_queue_pays_the_queue_time_for_each_prompt(
         pytest.param({"e0": 60}, 0.02 + 0.0001 * 40, id="cached-prefix"),
     ],
 )
-def test_the_queue_time_counts_only_the_tokens_the_engine_computes(
-    make_profile, request_for, cached, seconds
-):
+def test_queue_time_counts_only_computed_tokens(make_profile, request_for, cached, seconds):
     profile = make_profile("e0", warm=True, ttft_queue_b=0.0001, ttft_queue_c=0.02)
 
     assert queue_seconds(profile, request_for("r0", 100, cached_tokens=cached)) == pytest.approx(
@@ -160,7 +158,7 @@ def test_the_queue_time_counts_only_the_tokens_the_engine_computes(
     )
 
 
-def test_a_queued_prompt_adds_the_queue_time_to_the_demand_price(make_profile):
+def test_queued_prompt_adds_queue_time_to_demand(make_profile):
     profile = make_profile("e0", ttft_queue_b=0.0001, ttft_queue_c=0.01)
 
     assert batched_prefill_seconds(profile, 100) == pytest.approx(0.1 + 0.01 + 0.01)
@@ -348,9 +346,7 @@ def test_pool_load_averages_the_engines_doing_a_phase(build, request_for):
     assert scheduler.pool_load(scheduler.monitor.instances["p0"].role) == pytest.approx(0.5)
 
 
-def test_the_role_score_adds_the_queue_time_from_the_second_queued_prompt(
-    make_profile, request_for
-):
+def test_role_score_adds_queue_time_after_first_prompt(make_profile, request_for):
     def completions(**queue: float) -> list[float]:
         profiles = {"e0": make_profile("e0", **queue)}
         # A probation penalty of 1.5 s loads the engine, which holds no prompt yet.

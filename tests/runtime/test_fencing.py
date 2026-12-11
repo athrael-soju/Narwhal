@@ -209,9 +209,7 @@ def waits(monkeypatch):
     return make
 
 
-async def test_a_role_switch_out_of_descriptors_waits_out_of_placement_until_it_runs(
-    fleet, make_sglang, waits
-):
+async def test_role_switch_emfile_waits_out_of_placement(fleet, make_sglang, waits):
     router = make_sglang(fleet)
     fleet.raise_fence(2)
     fleet.exhausted = 7
@@ -259,9 +257,7 @@ REASONS = {
 
 
 @pytest.mark.parametrize("stop", sorted(STOPS))
-async def test_a_waiting_role_switch_stops_without_an_ejection_when_it_no_longer_applies(
-    fleet, make_sglang, waits, caplog, stop
-):
+async def test_waiting_role_switch_clears_when_stale(fleet, make_sglang, waits, caplog, stop):
     router = make_sglang(fleet)
     fleet.raise_fence(2)
     fleet.exhausted = 9
@@ -280,7 +276,7 @@ async def test_a_waiting_role_switch_stops_without_an_ejection_when_it_no_longer
     assert "role switch of d0 to decode failed" not in caplog.text
 
 
-async def test_a_stopped_role_switch_leaves_the_wait_of_a_later_switch(fleet, make_sglang, waits):
+async def test_cleared_role_switch_keeps_later_wait(fleet, make_sglang, waits):
     router = make_sglang(fleet)
     fleet.raise_fence(2)
     fleet.exhausted = 9
@@ -299,9 +295,7 @@ async def test_a_stopped_role_switch_leaves_the_wait_of_a_later_switch(fleet, ma
     assert availability.switch_waits["d0"].error == "later switch"
 
 
-async def test_a_waiting_role_switch_keeps_the_controller_from_moving_more_engines(
-    make_router, monkeypatch, waits
-):
+async def test_waiting_role_switch_blocks_controller_moves(make_router, monkeypatch, waits):
     monkeypatch.setenv("NARWHAL_TEST_KEY", KEY)
 
     def exhausted(request: httpx.Request) -> httpx.Response:
@@ -341,7 +335,7 @@ async def test_a_waiting_role_switch_keeps_the_controller_from_moving_more_engin
     await asyncio.gather(*router.role_switches, return_exceptions=True)
 
 
-async def test_the_controller_moves_no_engine_while_a_role_switch_waits(fleet, make_sglang):
+async def test_controller_skips_moves_during_role_switch_wait(fleet, make_sglang):
     router = make_sglang(fleet)
     roles = router.scheduler.roles
     router.scheduler.availability.wait_for_switch("d1", Role.DECODE, "ConnectError")
@@ -355,9 +349,7 @@ async def test_the_controller_moves_no_engine_while_a_role_switch_waits(fleet, m
     await asyncio.gather(*router.role_switches)
 
 
-async def test_a_role_switch_the_engine_refuses_after_a_local_failure_ejects_it(
-    fleet, make_sglang, waits
-):
+async def test_role_switch_refusal_after_local_error_ejects(fleet, make_sglang, waits):
     router = make_sglang(fleet)
     fleet.raise_fence(2)
     fleet.exhausted = 1
@@ -370,9 +362,7 @@ async def test_a_role_switch_the_engine_refuses_after_a_local_failure_ejects_it(
     assert router.scheduler.ejected.keys() == {"d0"}
 
 
-async def test_a_role_switch_that_cannot_open_its_client_tries_again(
-    fleet, make_sglang, monkeypatch
-):
+async def test_role_switch_retries_when_client_open_fails(fleet, make_sglang, monkeypatch):
     monkeypatch.setattr(routing, "LOCAL_SWITCH_RETRY_S", (0.0,))
     router = make_sglang(fleet)
     fleet.raise_fence(2)

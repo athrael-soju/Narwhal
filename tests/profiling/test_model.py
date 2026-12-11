@@ -256,7 +256,7 @@ def test_nominal_profile_rejects_a_figure_that_is_not_positive(name):
         nominal_profile("e0", kv_capacity_tokens=8000, max_requests=16, **figures)
 
 
-def test_profile_row_leaves_out_nominal_and_absent_share_and_queue_fits():
+def test_profile_row_omits_nominal_and_absent_fits():
     row = profile_row(Profile(**measured()))
     assert "nominal" not in row
     assert "decode_prefill_slowdown" not in row
@@ -265,7 +265,7 @@ def test_profile_row_leaves_out_nominal_and_absent_share_and_queue_fits():
     assert Profile(**row) == Profile(**measured())
 
 
-def test_profile_row_keeps_nominal_and_measured_share_and_queue_fits():
+def test_profile_row_keeps_measured_fits():
     shared = Profile(
         **measured(
             decode_prefill_slowdown=0.5,

@@ -47,7 +47,7 @@ A reader rejects any other top-level field, a non-finite number, an unknown row 
 | `ttft_a`, `ttft_b`, `ttft_c` | float | Coefficients of the cold prefill time, each zero or greater. |
 | `ttft_block_tokens` | integer | Block size in tokens of the split step. Set together with `ttft_split`. |
 | `ttft_split` | float | Seconds added to the prefill time of a prompt that ends inside a block. |
-| `ttft_queue_b`, `ttft_queue_c` | float | Seconds for each uncached prompt token and for each prompt that each prompt after the first adds to a prefill queue, beyond its prefill time without `ttft_c`. Each zero or greater. Set together, and written only when measured. |
+| `ttft_queue_b`, `ttft_queue_c` | float | Per-token (`ttft_queue_b`) and per-prompt (`ttft_queue_c`) queue overhead added by each prompt after the first, beyond its non-constant prefill time. Non-negative, set together, and written only when measured. |
 | `prefill_min_tokens`, `prefill_max_tokens` | integer | Shortest and longest prompt measured. |
 | `tpot_slope` | float | Seconds per output token for each KV token in the decode batch. A value of zero needs `decode_max_requests` and `decode_max_kv_tokens`. |
 | `tpot_request_slope` | float | Seconds per output token for each request in the decode batch. `0.0` when unset. |
@@ -112,7 +112,7 @@ Each entry of `engines` has these fields:
 | `decode_skipped` | list | Decode points that were skipped. Written when any were. |
 | `prefix_cache_hit_tokens` | integer or null | Prompt tokens served from the prefix cache during the cold sweep. Null when the engine exports no hit counter. |
 | `prefill_share` | object | `samples` with `slowdown` and `max_share`, or with the `reason` the share was left unfitted. |
-| `prefill_queue` | object | `samples`, each a list of the prompt count, the mean prompt length and the seconds until the last prompt of a burst finished, with the fitted `queue_b` and `queue_c`, or with the `reason` the queue time was left unfitted. `lengths` lists the burst lengths that fit the KV cache, and `kv_capacity_tokens` the capacity the engine reported, null when unknown. The `prefill` phase in `seconds` includes the bursts. |
+| `prefill_queue` | object | Burst `samples` (`[count, mean_length, seconds]`), fitted `queue_b`/`queue_c` (or `reason` if unfitted), KV-fitting `lengths`, and reported `kv_capacity_tokens` (null if unknown). The `prefill` timing in `seconds` includes burst measurements. |
 | `cached_prefill` | object | `samples` with the cached fit, or with the `reason` the engine kept a cold fit. |
 | `colocated_load` | object | Neighbour load of a shared-device measurement. |
 | `kept_prefill` | boolean | True when the prefill and cached prefill samples come from the rejected measurement before this one. |

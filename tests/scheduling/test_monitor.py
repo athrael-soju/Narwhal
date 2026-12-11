@@ -599,7 +599,7 @@ def test_removing_an_engine_forgets_its_stall(monitor, request_for):
         pytest.param(False, True, 0.0, 0.0, id="own-prefill"),
     ],
 )
-def test_lent_prefill_s_counts_what_is_left_of_the_borrowed_legs(
+def test_lent_prefill_s_counts_remaining_borrowed_legs(
     lending, request_for, clock, borrowed, sent, elapsed, seconds
 ):
     lending.dispatched("d1", request_for("b1", 100, borrowed=borrowed))
@@ -610,9 +610,7 @@ def test_lent_prefill_s_counts_what_is_left_of_the_borrowed_legs(
     assert lending.lent_prefill_s("d1") == pytest.approx(seconds)
 
 
-def test_lent_prefill_s_prices_the_borrowed_legs_cold_and_adds_a_request(
-    lending, store, make_profile, request_for
-):
+def test_lent_prefill_s_prices_cold_with_extra_request(lending, store, make_profile, request_for):
     store.put(make_profile("d1", warm=True, **LENDER))
     lending.dispatched("d1", request_for("b1", 100, borrowed=True, cached_tokens={"d1": 90}))
 
@@ -620,7 +618,7 @@ def test_lent_prefill_s_prices_the_borrowed_legs_cold_and_adds_a_request(
     assert lending.lent_prefill_s("d1", request_for("r9", 200)) == pytest.approx(0.31)
 
 
-def test_the_handoff_delay_leaves_out_handoffs_beside_lent_prefill(lending, stream, request_for):
+def test_handoff_delay_skips_lent_prefill_handoffs(lending, stream, request_for):
     lend(lending, request_for("b1", 990, borrowed=True))
     stream("r2", [1.2])
     stream("r3", [0.3])
@@ -630,9 +628,7 @@ def test_the_handoff_delay_leaves_out_handoffs_beside_lent_prefill(lending, stre
     assert lending.handoff_delay("d1") == pytest.approx(0.3)
 
 
-def test_a_decode_leg_keeps_its_first_token_deadline_until_its_first_token(
-    monitor, request_for, clock
-):
+def test_decode_leg_keeps_deadline_until_first_token(monitor, request_for, clock):
     monitor.dispatched("d1", request_for("x", 100, "decode", prefill_instance="p0"))
     monitor.leg_started("d1", "x", 0.5)
     clock.advance(0.2)
@@ -647,7 +643,7 @@ def test_a_decode_leg_keeps_its_first_token_deadline_until_its_first_token(
     assert monitor.awaiting_first_token("d1") == 0
 
 
-def test_a_deadline_already_passed_leaves_the_first_token_slack(monitor, request_for, clock):
+def test_expired_deadline_ignored_in_first_token_slack(monitor, request_for, clock):
     for rid, limit_s in (("x", 0.5), ("y", 2.0)):
         monitor.dispatched("d1", request_for(rid, 100, "decode", prefill_instance="p0"))
         monitor.leg_started("d1", rid, limit_s)
@@ -656,7 +652,7 @@ def test_a_deadline_already_passed_leaves_the_first_token_slack(monitor, request
     assert monitor.first_token_slack("d1") == pytest.approx(1.0)
 
 
-def test_a_prefill_engine_holds_the_kv_of_legs_that_have_not_pulled_it(monitor, request_for):
+def test_prefill_engine_holds_unpulled_kv(monitor, request_for):
     monitor.dispatched("d1", request_for("x", 300, "decode", prefill_instance="d2"))
     monitor.waiting["y"] = request_for("y", 200, "decode", prefill_instance="d2")
 

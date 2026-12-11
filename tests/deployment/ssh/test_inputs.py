@@ -56,7 +56,7 @@ def test_the_access_digest_follows_the_known_hosts_file(env, known_hosts):
 
 
 @pytest.mark.parametrize(("on", "facts"), [(True, {"slo", "profiling"}), (False, {"slo"})])
-def test_prefill_on_decode_changes_the_profiling_digest_when_on(env, on, facts):
+def test_prefill_on_decode_changes_profiling_digest(env, on, facts):
     before = inputs(env)
 
     after = inputs({**env, **router_settings.env({"serving": {"prefillOnDecode": on}})})

@@ -71,9 +71,7 @@ async def attested_fleet(build, connect, make_config, engines):
     return await connect(app), router
 
 
-async def test_a_router_out_of_descriptors_keeps_the_engine_in_placement(
-    attested_fleet, engines, journal, caplog
-):
+async def test_router_emfile_keeps_engine_in_placement(attested_fleet, engines, journal, caplog):
     client, router = attested_fleet
     engines.exhausted.add("d0")
 
@@ -95,7 +93,7 @@ async def test_a_router_out_of_descriptors_keeps_the_engine_in_placement(
     assert (await client.post("/v1/completions", json=PROMPT)).status_code == 200
 
 
-async def test_a_refused_connection_holds_an_attested_engine_out(attested_fleet, engines):
+async def test_refused_connection_holds_attested_engine_out(attested_fleet, engines):
     client, router = attested_fleet
     engines.refused.add("d0")
 

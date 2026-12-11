@@ -573,9 +573,7 @@ async def test_an_engine_running_another_process_is_refused_and_loses_trust(make
         ),
     ],
 )
-async def test_only_a_connection_the_engine_refused_revokes_its_trust(
-    make_client, error, raised, refused
-):
+async def test_only_refused_connection_revokes_trust(make_client, error, raised, refused):
     trust = EngineTrust(attested=True)
     trust.grant(URL, 100.0)
     held: list[str] = []
@@ -596,9 +594,7 @@ async def test_only_a_connection_the_engine_refused_revokes_its_trust(
     assert (held, trust.allows(URL)) == (refused, not refused)
 
 
-async def test_a_process_check_without_a_free_descriptor_keeps_the_engine_trusted(
-    make_client, engine
-):
+async def test_process_check_emfile_keeps_trust(make_client, engine):
     trust = EngineTrust(attested=True)
     trust.grant(URL, 100.0)
     held: list[str] = []
@@ -623,9 +619,7 @@ async def test_a_process_check_without_a_free_descriptor_keeps_the_engine_truste
         pytest.param(httpx.ConnectError("refused"), False, [URL], id="refused"),
     ],
 )
-async def test_a_health_check_revokes_trust_only_when_the_engine_refused(
-    make_client, error, healthy, refused
-):
+async def test_health_check_revokes_trust_only_on_refusal(make_client, error, healthy, refused):
     trust = EngineTrust(attested=True)
     trust.grant(URL, 100.0)
     held: list[str] = []

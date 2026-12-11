@@ -49,7 +49,7 @@ async def test_full_engines_without_an_attested_limit_share_the_overflow(
         pytest.param({"ttft_queue_b": 0.0001, "ttft_queue_c": 0.0}, 10, id="time-for-each-token"),
     ],
 )
-def test_prefill_seats_follow_the_queue_price(build, make_config, queue, seats):
+def test_prefill_seats_follow_queue_price(build, make_config, queue, seats):
     cfg = make_config()
     ProfileStore(cfg.profiles_path).put(dataclasses.replace(profile("p0"), **queue))
     router = build(cfg).state.router
