@@ -53,7 +53,7 @@ narwhal deploy status --target local
 
 `ask` prints a reply and the engines that served its prefill and decode. To drive the fleet yourself, run `narwhal dev watch` in one terminal and `narwhal dev ask --repeat 200 --concurrency 8` in another.
 
-This command stops the fleet and deletes `runs/dev`, including the fleet file, downloads and logs. Copy any logs you want to keep first.
+This command stops the fleet and deletes `runs/dev`, including the fleet file, downloads, and logs. Copy any logs you want to keep first.
 
 ```bash
 narwhal deploy down --target local --delete

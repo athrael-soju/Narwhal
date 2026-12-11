@@ -50,7 +50,7 @@ The controller and the gate Jobs write to the root of the state volume as differ
 
 !!! warning
 
-    Mode `0777` lets every user who can reach the directory read and change the run directories, which contain the salt of every run. Use a directory or an export dedicated to the state claim, which no other workload, node user or NFS client can reach.
+    Mode `0777` lets any user with directory access read and modify the run directories, which store each run's salt. Use a directory or NFS export dedicated to the state claim, isolated from other workloads, node users, and NFS clients.
 
 For a `hostPath` volume or an NFS export that you create by hand, run `chmod 0777` on its root.
 

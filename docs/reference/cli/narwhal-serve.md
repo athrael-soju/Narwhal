@@ -9,7 +9,7 @@ description: "Every option of narwhal-serve, with types and defaults: listener, 
 
 !!! warning
 
-    The completion routes need no token. Any client that reaches this address can send inference requests. Bind an address on a private network, or put an authenticating proxy in front of the router. See [Security model](../../concepts/security.md#client-requests).
+    Completion routes do not require a token. Any client that can reach this address can send inference requests. Bind an address on a private network, or place an authenticating proxy in front of the router. See [Security model](../../concepts/security.md#client-requests).
 
 ```bash
 narwhal-serve --fleet fleet.json --host <router-address> --port 8000

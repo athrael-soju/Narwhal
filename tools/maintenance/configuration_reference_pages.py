@@ -409,8 +409,7 @@ SECRETS: tuple[tuple[str, str, str], ...] = (
     (
         "engineKey",
         "At least 32 random bytes: 64 hex digits or 43 base64url characters",
-        "API key of the engines. Required for SGLang. Without it, the engines of the other "
-        "backends require no key.",
+        "API key for the engines. Required for SGLang; optional for other backends.",
     ),
     (
         "modelToken",

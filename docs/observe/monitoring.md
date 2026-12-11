@@ -38,7 +38,7 @@ Open `http://127.0.0.1:3000/d/narwhal-router/narwhal-orchestrator` for the dashb
 
 !!! warning
 
-    Prometheus has no authentication. On a non-loopback address, every host that reaches the port can read the metrics and the scrape targets of the fleet. Keep the default address and use `narwhal deploy tunnel`, or restrict the port with a firewall.
+    Prometheus does not require authentication. On a non-loopback address, any host that can reach the port can read fleet metrics and scrape targets. Keep the default loopback address and use `narwhal deploy tunnel`, or restrict the port with a firewall.
 
 To listen on other addresses, set `spec.ssh.monitoring.grafanaBindAddress` and `spec.ssh.monitoring.prometheusListenAddress` in the fleet file and run `narwhal deploy run` again. Grafana always listens on port 3000. On a non-loopback address, Grafana requires sign-in as `admin`, with the password in `~/Narwhal-deploy/<run_id>/runs/observability/grafana-admin-password` on the primary router host, where `<run_id>` is the run that started the stack. See [SSH target](../reference/configuration/ssh.md).
 
@@ -215,7 +215,7 @@ These variables set the rest:
 
 !!! warning
 
-    Prometheus has no authentication. On a non-loopback address, every host that reaches the port can read the metrics and the scrape targets of the fleet. Keep the default address and use `narwhal deploy tunnel`, or restrict the port with a firewall.
+    Prometheus does not require authentication. On a non-loopback address, any host that can reach the port can read fleet metrics and scrape targets. Keep the default loopback address and use `narwhal deploy tunnel`, or restrict the port with a firewall.
 
 With a non-loopback Grafana address, Grafana requires sign-in as `admin`, with the password in `runs/observability/grafana-admin-password` under the directory where the stack started.
 

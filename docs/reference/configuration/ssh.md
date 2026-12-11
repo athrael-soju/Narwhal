@@ -50,7 +50,7 @@ How the workstation that runs `narwhal deploy` reaches the hosts, and the files 
 | --- | --- | --- |
 | `routerToken` | At least 32 random bytes: 64 hex digits or 43 base64url characters | Control token of the routers, which the routes that change membership, trust or lifecycle require. Required. It must differ from `engineKey`. |
 | `attestationKey` | At least 32 random bytes: 64 hex digits or 43 base64url characters | Key that the attestation sidecars sign with and the routers verify with. Only the engine hosts and the router hosts receive it. It must differ from `routerToken` and `engineKey`. Without it, the key derives from `routerToken`, so every holder of the control token can sign an attestation. |
-| `engineKey` | At least 32 random bytes: 64 hex digits or 43 base64url characters | API key of the engines. Required for SGLang. Without it, the engines of the other backends require no key. |
+| `engineKey` | At least 32 random bytes: 64 hex digits or 43 base64url characters | API key for the engines. Required for SGLang; optional for other backends. |
 | `modelToken` | Text | Access token of `spec.engines.model.fetch`: a Hub token, or `<access key ID>:<secret access key>[:<session token>]` for object storage. |
 | `sshPasswords` | Map of host name to password | SSH password of each host, by its name in `spec.ssh.hosts`. A host without one authenticates with a key or the SSH agent. |
 
