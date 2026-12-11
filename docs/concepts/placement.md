@@ -121,11 +121,11 @@ A decode engine can lend prefill to a request only when all of these hold:
 
 ### Lender selection and queueing
 
-An eligible lending engine joins the candidate pool only when its projected first token beats every prefill engine by more than the delay the prefill adds to its decode legs plus 5% of `slo.ttft_s`. Active decode streams slow by `decode_prefill_slowdown` times the added prefill time, while legs awaiting a first token wait the full added prefill time; the 5% margin prevents prediction noise from shifting work onto decode engines. Once a lender joins, the scheduler picks the earliest projected first token as described in [Projected first token](#projected-first-token).
+An eligible lending engine joins the candidate pool only when its projected first token beats every prefill engine by more than the delay the prefill adds to its decode legs plus 5% of `slo.ttft_s`. Active decode streams slow by `decode_prefill_slowdown` times the added prefill time, while legs awaiting a first token wait the full added prefill time. The 5% margin prevents prediction noise from shifting work onto decode engines. Once a lender joins, the scheduler picks the earliest projected first token as described in [Projected first token](#projected-first-token).
 
-The scheduler compares lenders against all prefill engines, including those with full seats. When `serving.queue_capacity` is above zero and the chosen prefill engine has no free seat, the request queues for that seat instead of moving to a decode engine. When queueing is disabled, prefill seats do not constrain placement.
+The scheduler compares lenders against all prefill engines, including those with full seats. When `serving.queue_capacity` is above zero and the chosen prefill engine's seats are full, the request queues for a seat there instead of moving to a decode engine. When queueing is disabled, prefill seats do not constrain placement.
 
-Decode legs starting on a lending engine receive the remaining resident lent prefill time added to their first-token limit; see [KV handoff](kv-handoff.md#first-token-limit). Each request's journal row records the prefill engine's role in `prefill_role`.
+Decode legs starting on a lending engine add the remaining resident lent prefill time to their first-token limit. See [KV handoff](kv-handoff.md#first-token-limit). Each request's journal row records the prefill engine's role in `prefill_role`.
 
 ## What the operator observes
 

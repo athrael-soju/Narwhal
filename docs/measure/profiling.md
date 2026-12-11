@@ -109,7 +109,7 @@ The command fails when the stores together miss an engine of the fleet file. Set
 
 ### Refit the prefill curves
 
-`--refit-samples` refits the prefill curves from a saved sample sidecar while keeping the decode fits. It refits `ttft_queue_b` and `ttft_queue_c` from saved bursts, or omits them if the sidecar lacks bursts and the cold curve changed. It sends no requests to the engines. The sidecar must cover every engine of the fleet file, and `--out` must be a new store:
+`--refit-samples` refits the prefill curves from a saved sample sidecar while keeping the decode fits. It refits `ttft_queue_b` and `ttft_queue_c` from saved bursts, or omits them if the sidecar lacks bursts and the cold curve changed. It runs offline without contacting any engines. The sidecar must cover every engine of the fleet file, and `--out` must be a new store:
 
 ```bash
 narwhal-profile --fleet fleet.json --refit-samples profiles.samples.json --out profiles-refit.json
