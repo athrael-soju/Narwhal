@@ -259,6 +259,13 @@ COMPLETIONS = Page(
                     "yes",
                 ),
                 (
+                    "The router ran out of file descriptors or memory while it opened a "
+                    "connection to an engine",
+                    "503",
+                    "`admission`, `prefill` or `decode`",
+                    "yes",
+                ),
+                (
                     "`serving.request_timeout_s` expired before any output",
                     "504",
                     "`request_expired`",

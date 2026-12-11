@@ -92,6 +92,7 @@ The `Retry-After` header specifies how many seconds to wait before retrying. For
 | The router is not ready | 503 | `not_ready` | yes |
 | The router controls the fleet and no engine is available | 503 | `backend_unavailable` | yes |
 | No engine can be placed: before the first attempt, or after one | 503 | `no_schedulable_engines` or `backend_unavailable` | yes |
+| The router ran out of file descriptors or memory while it opened a connection to an engine | 503 | `admission`, `prefill` or `decode` | yes |
 | `serving.request_timeout_s` expired before any output | 504 | `request_expired` | |
 | The admission queue wait reached `serving.queue_timeout_s` | 504 | `queue_expired` | |
 | A queue wait expired during placement | 504 | `expired` | |

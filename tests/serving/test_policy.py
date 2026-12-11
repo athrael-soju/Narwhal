@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import json
 
 import httpx
@@ -9,6 +10,7 @@ import pytest
 
 from narwhal.engines.client import EngineError
 from narwhal.engines.connector import HandoffExpired
+from narwhal.engines.wire import LocalResourceError
 from narwhal.serving.admission import PlacementRefused, QueueExpired
 from narwhal.serving.outcomes import (
     NoEngine,
@@ -126,6 +128,7 @@ def test_successes_never_raise_credit_above_capacity():
         (engine_error(429), True, "overloaded"),
         (engine_error(400), False, None),
         (httpx.PoolTimeout("pool"), False, "local_pool"),
+        (LocalResourceError("no descriptor"), False, "local_resource"),
         (httpx.ConnectError("refused"), True, "engine_dead"),
         (httpx.ReadTimeout("slow"), True, "timeout"),
         (httpx.RemoteProtocolError("closed"), True, "engine_dead"),
@@ -137,6 +140,7 @@ def test_successes_never_raise_credit_above_capacity():
         "engine-429",
         "engine-400",
         "pool-timeout",
+        "local-resource",
         "connect",
         "read-timeout",
         "protocol",
@@ -150,6 +154,13 @@ def test_failures_classify_for_retry_and_quarantine(exc, retryable, leg_reason):
 
 def test_a_timeout_error_is_a_timeout_leg_failure():
     assert leg_failure_reason(TimeoutError()) == "timeout"
+
+
+def out_of_descriptors() -> httpx.ConnectError:
+    """Connect error that httpx raises when the router has no file descriptor left."""
+    error = httpx.ConnectError("All connection attempts failed")
+    error.__context__ = OSError(errno.EMFILE, "Too many open files")
+    return error
 
 
 def wrapped(cause: BaseException) -> EngineError:
@@ -176,6 +187,8 @@ def wrapped(cause: BaseException) -> EngineError:
         (engine_error(404), "engine_rejected"),
         (engine_error(500), "engine_error"),
         (httpx.PoolTimeout("pool"), "local_pool"),
+        (LocalResourceError("no descriptor"), "local_resource"),
+        (wrapped(out_of_descriptors()), "local_resource"),
         (httpx.ConnectTimeout("slow"), "engine_unreachable"),
         (TimeoutError(), "engine_timeout"),
         (httpx.ReadError("reset"), "engine_connection"),

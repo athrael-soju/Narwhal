@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import logging
+import resource
 import socket
+import sys
 
 import pytest
 
-from narwhal.cli import serve
+from narwhal.cli import MAX_OPEN_FILES, raise_open_file_limit, serve
 
 
 @pytest.mark.parametrize(
@@ -72,3 +75,61 @@ def test_a_bad_fleet_or_router_token_exits_with_status_2_naming_it(
 
     assert status == 2
     assert named in capsys.readouterr().err
+
+
+@pytest.fixture
+def limits(monkeypatch):
+    """Fake open file limits, as a [soft, hard] list that setrlimit updates."""
+    current = [1024, 524288]
+
+    def setrlimit(kind: int, values: tuple[int, int]) -> None:
+        assert kind == resource.RLIMIT_NOFILE
+        current[:] = values
+
+    monkeypatch.setattr(resource, "getrlimit", lambda kind: tuple(current))
+    monkeypatch.setattr(resource, "setrlimit", setrlimit)
+    return current
+
+
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [
+        ([1024, 524288], [524288, 524288]),
+        ([1024, resource.RLIM_INFINITY], [MAX_OPEN_FILES, resource.RLIM_INFINITY]),
+        ([4096, 4096], [4096, 4096]),
+        ([resource.RLIM_INFINITY] * 2, [resource.RLIM_INFINITY] * 2),
+    ],
+    ids=["finite-hard", "unlimited-hard", "already-raised", "unlimited"],
+)
+def test_the_router_raises_its_open_file_limit_to_the_hard_limit(limits, caplog, before, after):
+    limits[:] = before
+
+    with caplog.at_level(logging.INFO, logger="narwhal.server"):
+        raised = raise_open_file_limit()
+
+    assert (limits, raised) == (after, after[0])
+    assert "open file limit" in caplog.text
+
+
+def test_a_refused_raise_keeps_the_limit_and_warns(limits, monkeypatch, caplog):
+    def refuse(kind: int, values: tuple[int, int]) -> None:
+        raise ValueError("not allowed")
+
+    monkeypatch.setattr(resource, "setrlimit", refuse)
+
+    with caplog.at_level(logging.INFO, logger="narwhal.server"):
+        assert raise_open_file_limit() == 1024
+
+    assert "could not raise the open file limit from 1024 to 524288" in caplog.text
+
+
+def test_a_platform_without_resource_limits_is_left_alone(monkeypatch):
+    monkeypatch.setitem(sys.modules, "resource", None)
+
+    assert raise_open_file_limit() is None
+
+
+def test_serve_raises_the_open_file_limit_before_it_starts(limits, tmp_path):
+    serve(["--fleet", str(tmp_path / "missing.json"), "--port", "0"])
+
+    assert limits == [524288, 524288]

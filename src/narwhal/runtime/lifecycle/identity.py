@@ -20,6 +20,7 @@ from ...engines.attestation import (
     read_process_start_of,
 )
 from ...engines.trust import endpoint
+from ...engines.wire import local_resource_failure
 from ...profiling.generation import (
     AttestationMismatch,
     binding_digest,
@@ -156,6 +157,13 @@ async def check_process_identities(
                         return None, f"role switch failed: {switched}"
                 return start, ""
             except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
+                if local_resource_failure(exc):
+                    log.info(
+                        "%s: identity check skipped; the router ran out of its own resources: %s",
+                        spec.iid,
+                        exc,
+                    )
+                    return None, ""
                 router.trust.revoke(spec.url)
                 return None, f"process identity unavailable: {type(exc).__name__}"
 

@@ -33,9 +33,12 @@ from .runtime.standby import MAX_HANDOFF_AGE_S
 from .serving.app import create_app
 
 server_log = logging.getLogger("uvicorn.error")
+log = logging.getLogger("narwhal.server")
 
 SHUTDOWN_DRAIN_S = 0.5
 STARTUP_FAILED_EXIT = 1
+# Linux refuses a limit above fs.nr_open, 2**20 by default, even when the hard limit is unlimited.
+MAX_OPEN_FILES = 1 << 20
 
 
 LOG_LEVELS = {
@@ -77,6 +80,7 @@ def serve(argv: list[str] | None = None) -> int:
         ap.error(f"--shutdown-drain must be finite and nonnegative, got {args.shutdown_drain}")
 
     _configure_logging(args.log_level)
+    raise_open_file_limit()
     if (error := _port_in_use(args.port, args.host)) is not None:
         return failure("narwhal-serve", f"bind {args.host}:{args.port}", OSError(error), 1)
 
@@ -277,6 +281,32 @@ def _configure_logging(level: str) -> None:
     if LOG_LEVELS[level] != "DEBUG":
         for name in ("httpx", "httpx2"):
             logging.getLogger(name).setLevel(logging.WARNING)
+
+
+def raise_open_file_limit() -> int | None:
+    """Soft limit of open files after raising it to the hard limit, or None without `resource`.
+
+    Each client request and each engine leg holds a socket, so the common soft limit of 1,024
+    runs out under a burst.
+    """
+    try:
+        import resource
+    except ImportError:
+        return None
+    soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+    target = MAX_OPEN_FILES if hard == resource.RLIM_INFINITY else hard
+    if soft != resource.RLIM_INFINITY and soft < target:
+        try:
+            resource.setrlimit(resource.RLIMIT_NOFILE, (target, hard))
+        except (OSError, ValueError) as exc:
+            log.warning("could not raise the open file limit from %d to %d: %s", soft, target, exc)
+        soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+    log.info(
+        "open file limit: %s (hard limit %s)",
+        "unlimited" if soft == resource.RLIM_INFINITY else soft,
+        "unlimited" if hard == resource.RLIM_INFINITY else hard,
+    )
+    return soft
 
 
 def _lease_options(ap: argparse.ArgumentParser, args: argparse.Namespace) -> LeaseOptions:

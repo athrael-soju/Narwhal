@@ -42,7 +42,7 @@ In a fleet with `engine_contract`, one failed connection stops new placements on
 
     A decode leg that returns no first token within `engine.first_token_timeout_s` counts as `overload`, and it starts no timed hold. An engine that continues to respond successfully to health checks remains eligible for placement even if its decode requests exceed the first-token timeout. The limit includes the time of the KV transfer. See [KV handoff](kv-handoff.md#first-token-limit). The router also records each such timeout as a risk for the role controller. See [Role control](role-control.md#demand-evidence).
 
-A timeout of the router's own connection pool counts against no engine. An engine status in the 4xx range other than 401, 408 and 429 is a client error and counts against no engine.
+A timeout of the router's own connection pool counts against no engine. Neither does a connection that the router could not open because it ran out of file descriptors or memory: the engine keeps its trust and stays in placement. An engine status in the 4xx range other than 401, 408 and 429 is a client error and counts against no engine.
 
 Each success resets the corresponding failure streaks. A prefill leg clears `connection`, `inference_status` and `kv_handoff`. A decode leg clears `connection`, `inference_status` and `stream`. A health response clears `connection`, `timeout`, `overload` and the liveness misses.
 

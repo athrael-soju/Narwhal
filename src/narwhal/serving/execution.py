@@ -24,6 +24,7 @@ from ..engines.stream import (
     sse_token_count,
     sse_token_ids,
 )
+from ..engines.wire import local_resource_failure
 from ..scheduling.prefill import prefill_seconds
 from ..scheduling.scheduler.occupancy import DecodeCheck, decode_check, decode_occupancy
 from ..types import Instance, Phase, Request, Role
@@ -104,7 +105,7 @@ def request_error(router: NarwhalRouter, body: dict[str, Any]) -> JSONResponse |
 def _status_of(exc: BaseException) -> int:
     if isinstance(exc, RequestExpired | QueueExpired | HandoffExpired):
         return 504
-    if isinstance(exc, NoEngine):
+    if isinstance(exc, NoEngine) or local_resource_failure(exc):
         return 503
     if isinstance(exc, EngineError):
         return 504 if exc.status in (408, 504) else 502
@@ -127,6 +128,7 @@ def _failed_leg(state: RequestLifecycle, inst: Instance, exc: Exception, *, deco
         decode
         and not state.output_started
         and state.prefill_iid is not None
+        and reason != "local_resource"
         and not isinstance(exc, httpx.ConnectError | httpx.ConnectTimeout)
     ):
         state.failed_engines["prefill"].add(state.prefill_iid)
@@ -140,7 +142,7 @@ def _failed_leg(state: RequestLifecycle, inst: Instance, exc: Exception, *, deco
         router.controller.safety.note_risk_event("first_token_timeout")
         router.monitor.missed_first_token(inst.iid)
         return
-    if reason is not None and reason != "local_pool":
+    if reason not in (None, "local_pool", "local_resource"):
         router.scheduler.quarantine(inst.iid, router.cfg.failure_quarantine_s)
 
 
@@ -484,8 +486,11 @@ def _failure(state: RequestLifecycle, exc: Exception) -> JSONResponse:
         kind = "handoff_expired"
     if isinstance(exc, NoEngine):
         kind = "backend_unavailable" if state.attempts else "no_schedulable_engines"
+    local = local_resource_failure(exc)
     if isinstance(exc, NoEngine):
         public_detail = "Engine capacity is unavailable"
+    elif local:
+        public_detail = "Router could not open an engine connection"
     elif isinstance(exc, HandoffExpired):
         public_detail = "KV handoff expired before decode dispatch"
     elif isinstance(exc, RequestExpired | QueueExpired):
@@ -500,7 +505,7 @@ def _failure(state: RequestLifecycle, exc: Exception) -> JSONResponse:
         status,
         kind,
         public_detail,
-        headers={"retry-after": "1"} if isinstance(exc, NoEngine) else None,
+        headers={"retry-after": "1"} if isinstance(exc, NoEngine) or local else None,
         code=kind,
     )
     terminal = "expired" if expired else "failed"

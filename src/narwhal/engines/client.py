@@ -41,7 +41,15 @@ from .stream import (
     sse_token_bearing,
 )
 from .trust import EngineTrust, ProcessRead, Trace, check_process, endpoint, on_connect
-from .wire import Dial, Vouch, WireClient, WireResponse, dial_tcp
+from .wire import (
+    Dial,
+    LocalResourceError,
+    Vouch,
+    WireClient,
+    WireResponse,
+    dial_tcp,
+    local_resource_failure,
+)
 
 if TYPE_CHECKING:
     from ..config import FleetConfig
@@ -113,7 +121,7 @@ def first_output_timeout(exc: BaseException) -> TypeGuard[EngineError]:
 
 def leg_failure_class(exc: BaseException) -> str | None:
     """Failure class of a leg error, or None when the error does not count against the engine."""
-    if isinstance(exc, httpx.PoolTimeout):
+    if isinstance(exc, httpx.PoolTimeout) or local_resource_failure(exc):
         return None
     if isinstance(exc, httpx.ConnectError | httpx.ConnectTimeout):
         return LEG_CONNECTION
@@ -332,7 +340,12 @@ class EngineClient:
         return hook
 
     def _refused(self, url: str, exc: BaseException) -> None:
-        if isinstance(exc, httpx.ConnectError) and self.trust is not None and self.trust.attested:
+        if (
+            isinstance(exc, httpx.ConnectError)
+            and not local_resource_failure(exc)
+            and self.trust is not None
+            and self.trust.attested
+        ):
             self.trust.revoke(url)
             if self.on_refused is not None:
                 self.on_refused(url)
@@ -342,6 +355,9 @@ class EngineClient:
         try:
             yield
         except httpx.ConnectError as exc:
+            if local_resource_failure(exc):
+                self._wire.local_faults.note(exc)
+                raise LocalResourceError(str(exc)) from exc
             self._refused(url, exc)
             raise
 
@@ -379,7 +395,7 @@ class EngineClient:
                     headers=headers,
                     extensions={"trace": trace},
                 )
-        except httpx.PoolTimeout:
+        except (httpx.PoolTimeout, LocalResourceError):
             return None
         except httpx.TimeoutException:
             if loop.time() - started[-1] > self._health_timeout * LATE_TIMEOUT_FACTOR:
@@ -1014,7 +1030,7 @@ class EngineClient:
                 result = await self.kv.export(
                     self._calls, url, seat, result, timeout_s=self._prefill_timeout
                 )
-        except httpx.PoolTimeout:
+        except (httpx.PoolTimeout, LocalResourceError):
             return ProbeLeg(inconclusive=True)
         except httpx.HTTPError as exc:
             return ProbeLeg(failed=leg_failure_class(exc))
@@ -1078,9 +1094,12 @@ class EngineClient:
                         if event.done:
                             return ProbeLeg() if bearing else ProbeLeg(failed=LEG_STREAM)
                 return ProbeLeg(failed=LEG_STREAM)
-        except httpx.PoolTimeout:
+        except (httpx.PoolTimeout, LocalResourceError):
             return ProbeLeg(inconclusive=True)
         except httpx.HTTPError as exc:
+            if local_resource_failure(exc):
+                self._wire.local_faults.note(exc)
+                return ProbeLeg(inconclusive=True)
             self._refused(url, exc)
             return ProbeLeg(failed=leg_failure_class(exc))
         except HandoffStepError:

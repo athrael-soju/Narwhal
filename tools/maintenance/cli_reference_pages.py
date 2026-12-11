@@ -611,6 +611,9 @@ PAGES: tuple[Page, ...] = (
                 "start without one. Without `--host`, it binds `127.0.0.1`. For the fleet file, "
                 "the sidecars and the profiles that the router needs before it starts, see "
                 f"{MANUAL}.",
+                "At start, the router raises its soft limit of open files to the hard limit, or "
+                "to 1,048,576 when the hard limit is unlimited, and logs the limit in a line "
+                "that starts with `open file limit`.",
             )
         ),
     ),

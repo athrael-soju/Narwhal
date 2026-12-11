@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import errno
+
 import httpx
 import pytest
 
@@ -130,3 +132,31 @@ async def test_an_engine_whose_attestation_signature_fails_leaves_placement_with
     assert router.lifecycle.events[-1]["reason"].startswith("attestation: attestation")
     assert engine_requests
     assert all("authorization" not in request.headers for request in engine_requests)
+
+
+def out_of_descriptors() -> httpx.ConnectError:
+    """Connect error that httpx raises when the router has no file descriptor left."""
+    error = httpx.ConnectError("All connection attempts failed")
+    error.__context__ = OSError(errno.EMFILE, "Too many open files")
+    return error
+
+
+@pytest.mark.parametrize(
+    ("error", "excluded"),
+    [
+        pytest.param(out_of_descriptors, [], id="out-of-descriptors"),
+        pytest.param(lambda: httpx.ConnectError("refused"), ["d0"], id="refused"),
+    ],
+)
+async def test_an_identity_check_ejects_only_when_the_engine_fails_it(
+    attested_router, error, excluded
+):
+    def refuse(request: httpx.Request) -> httpx.Response:
+        raise error()
+
+    router = attested_router(httpx.MockTransport(refuse))
+    router.trust.grant("http://d0:8000", STARTED)
+
+    assert await check_process_identities(router, ["d0"]) == excluded
+    assert sorted(router.scheduler.ejected) == excluded
+    assert router.trust.allows("http://d0:8000") is not bool(excluded)

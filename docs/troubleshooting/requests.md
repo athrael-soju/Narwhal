@@ -12,6 +12,7 @@ Start with the HTTP status and `error.type` of the response, and record its `x-r
 | 429 | `server_overloaded_error` | By `error.message`: [a projected TTFT or decode check](#http-429-with-a-projected-ttft), [`router in-flight limit reached`](#http-429-with-router-in-flight-limit-reached) or [`router saturated`](#http-429-with-router-saturated) |
 | 503 | `not_ready`, `standby` | [HTTP 503 with `Router is not ready`](#http-503-with-router-is-not-ready) |
 | 503 | `backend_unavailable`, `no_schedulable_engines` | [HTTP 503 with `No engines are available` or `Engine capacity is unavailable`](#http-503-with-no-engines-are-available-or-engine-capacity-is-unavailable) |
+| 503 | `admission`, `prefill`, `decode` | [HTTP 503 with `Router could not open an engine connection`](#http-503-with-router-could-not-open-an-engine-connection) |
 | 504 | `request_expired`, `queue_expired`, `expired`, `handoff_expired`, `prefill`, `decode` | [HTTP 504](#http-504) |
 | 502 | `admission`, `prefill`, `decode` | [HTTP 502](#http-502) |
 | 400, 404 | `invalid_request_error` | [A projected TTFT](#http-429-with-a-projected-ttft) if `error.message` contains `TTFT`, or [HTTP 400, 404 or 413](#http-400-404-or-413) |
@@ -96,6 +97,14 @@ The last two count in `narwhal_failed_total{reason="no_engine"}`.
 1. Run `narwhal fleet status` and read the state of each engine.
 2. For each engine that is ejected, quarantined or drained, follow [Engines](engines.md).
 3. When an alert mentions a role, such as `NarwhalPoolStarved`, read the controller decisions in [`/narwhal/state`](../reference/http-api/state.md).
+
+## HTTP 503 with `Router could not open an engine connection`
+
+The router ran out of file descriptors or memory while it opened a connection to an engine. The error type is the phase that failed, and the request counts in `narwhal_failed_total{reason="local_resource"}`. The router keeps the engine in placement and logs a warning at most once every 10 seconds.
+
+1. Find the `open file limit` line in the router log. At start, the router raises its soft limit to the hard limit.
+2. Compare the number of entries in `/proc/<pid>/fd` of the router process with that limit. Each client request and each engine connection holds one.
+3. Raise the hard limit for the router process, or lower `--max-concurrent` of `narwhal-serve`.
 
 ## HTTP 504
 

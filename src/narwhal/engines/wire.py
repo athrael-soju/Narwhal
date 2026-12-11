@@ -3,9 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+import errno
 import json
+import logging
+import math
 import select
 import socket
+import time
 from collections import deque
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
@@ -18,6 +22,61 @@ import httpx
 Dial = Callable[[str, int], Awaitable[socket.socket]]
 GapTimeout = Callable[[], float | None]
 Vouch = Callable[[float], Awaitable[None]]
+
+log = logging.getLogger("narwhal.engines")
+
+LOCAL_ERRNOS = frozenset({errno.EMFILE, errno.ENFILE, errno.ENOBUFS, errno.ENOMEM})
+LOCAL_FAULT_LOG_INTERVAL_S = 10.0
+
+
+class LocalResourceError(httpx.TransportError):
+    """Connection that the router could not open because it ran out of descriptors or memory."""
+
+
+def local_resource_failure(exc: BaseException | None) -> bool:
+    """Whether an error, or the first operating system error it was raised from, is local.
+
+    A local error, such as too many open files, happened in the router before any packet
+    reached the engine, so it says nothing about the engine.
+    """
+    seen: set[int] = set()
+    while exc is not None and id(exc) not in seen:
+        seen.add(id(exc))
+        if isinstance(exc, LocalResourceError):
+            return True
+        if isinstance(exc, OSError) and exc.errno is not None:
+            return exc.errno in LOCAL_ERRNOS
+        if isinstance(exc, BaseExceptionGroup):
+            return all(local_resource_failure(inner) for inner in exc.exceptions)
+        exc = exc.__cause__ or exc.__context__
+    return False
+
+
+class LocalFaultLog:
+    """Warning about local connection failures, written at most once in each interval."""
+
+    def __init__(self, interval_s: float = LOCAL_FAULT_LOG_INTERVAL_S) -> None:
+        self.interval_s = interval_s
+        self.count = 0
+        self._unreported = 0
+        self._logged_at = -math.inf
+
+    def note(self, exc: BaseException) -> None:
+        """Count a local connection failure and log it unless the interval has not passed."""
+        self.count += 1
+        self._unreported += 1
+        now = time.monotonic()
+        if now - self._logged_at < self.interval_s:
+            return
+        log.warning(
+            "the router could not open %d engine connection(s) since its last warning because "
+            "it ran out of its own resources, such as file descriptors, and kept the engines in "
+            "placement: %s",
+            self._unreported,
+            exc,
+        )
+        self._logged_at = now
+        self._unreported = 0
 
 
 async def dial_tcp(host: str, port: int) -> socket.socket:
@@ -296,7 +355,11 @@ class _Pool:
                 f"connect to {self.host}:{self.port} exceeded {connect_timeout_s:g}s"
             ) from exc
         except OSError as exc:
-            raise httpx.ConnectError(f"connect to {self.host}:{self.port} failed: {exc}") from exc
+            failure = f"connect to {self.host}:{self.port} failed: {exc}"
+            if local_resource_failure(exc):
+                self.client.local_faults.note(exc)
+                raise LocalResourceError(failure) from exc
+            raise httpx.ConnectError(failure) from exc
         return connection
 
     def release(self, connection: _Connection) -> None:
@@ -352,6 +415,7 @@ class WireClient:
         self.connect_timeout_s = connect_timeout_s
         self.pool_timeout_s = pool_timeout_s
         self.dial = dial
+        self.local_faults = LocalFaultLog()
         self._pools: dict[tuple[str, int], _Pool] = {}
 
     def _pool(self, host: str, port: int) -> _Pool:
