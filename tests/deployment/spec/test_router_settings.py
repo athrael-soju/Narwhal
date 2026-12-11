@@ -47,6 +47,15 @@ def test_env_carries_the_fit_limits_in_their_own_variable():
     }
 
 
+def test_env_carries_prefill_on_decode_in_a_profiling_variable_when_on():
+    on = router_settings.env({"serving": {"prefillOnDecode": True}})
+    off = router_settings.env({"serving": {"prefillOnDecode": False}})
+
+    assert on["NARWHAL_PROFILE_PREFILL_ON_DECODE"] == "true"
+    assert json.loads(on[ENV]) == {"serving": {"prefill_on_decode": True}}
+    assert "NARWHAL_PROFILE_PREFILL_ON_DECODE" not in off
+
+
 def test_media_domains_reach_router_and_launch():
     env = router_settings.env({"serving": {"mediaDomains": ["a.example"]}})
 

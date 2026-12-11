@@ -5,6 +5,7 @@ from __future__ import annotations
 import pytest
 
 from narwhal.deployment.provision.discovery import derive_hosts
+from narwhal.deployment.spec import router_settings
 from narwhal.deployment.spec.inputs import InputError
 from narwhal.deployment.ssh.inputs import (
     SINGLE_ROUTER,
@@ -52,6 +53,15 @@ def test_the_access_digest_follows_the_known_hosts_file(env, known_hosts):
     known_hosts.write_text("host-b ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIB\n")
 
     assert inputs(env)["access"].digest != before
+
+
+@pytest.mark.parametrize(("on", "facts"), [(True, {"slo", "profiling"}), (False, {"slo"})])
+def test_prefill_on_decode_changes_the_profiling_digest_when_on(env, on, facts):
+    before = inputs(env)
+
+    after = inputs({**env, **router_settings.env({"serving": {"prefillOnDecode": on}})})
+
+    assert {name for name in after if after[name].digest != before[name].digest} == facts
 
 
 def test_a_stage_time_limit_changes_no_input_digest(env):

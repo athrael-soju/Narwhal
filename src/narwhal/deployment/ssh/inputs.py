@@ -491,7 +491,13 @@ def inputs(env: Mapping[str, str], trial: capacity.Snapshot | None = None) -> di
         "release": Input.value(_values(env, RELEASE), "spec.release"),
         "slo": Input.value(_values(env, (*SLO, router_settings.ENV)), source),
         "deadline_margin": Input.value(_values(env, (MARGIN,)), source),
-        "profiling": Input.value(_values(env, (*PROFILE, router_settings.PROFILE_ENV)), source),
+        "profiling": Input.value(
+            _values(
+                env,
+                (*PROFILE, router_settings.PROFILE_ENV, router_settings.PREFILL_ON_DECODE_ENV),
+            ),
+            source,
+        ),
         "calibration": Input.value(_values(env, CALIBRATION), source),
         "profile_method": Input.value(profile_store.METHOD_VERSION, "narwhal-profile"),
         "calibration_method": Input.value(calibration.METHOD_VERSION, "narwhal-check"),

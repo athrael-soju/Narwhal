@@ -542,6 +542,7 @@ VARIABLE_FACTS: tuple[tuple[str, str | None], ...] = (
     (MARGIN, "deadline_margin"),
     (router_settings.ENV, "slo"),
     (router_settings.PROFILE_ENV, "profiling"),
+    (router_settings.PREFILL_ON_DECODE_ENV, "profiling"),
     *((name, "profiling") for name in PROFILE),
     *((name, "calibration") for name in CALIBRATION),
     (r"NARWHAL_STAGE_([A-Z0-9_]+_)?TIMEOUT_SECONDS", None),
