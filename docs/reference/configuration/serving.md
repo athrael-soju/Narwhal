@@ -55,5 +55,9 @@ A positive `queue_capacity` requires a positive `queue_timeout_s`.
 | NarwhalFleet field | Router fleet file key | Default | Values | Meaning |
 | --- | --- | --- | --- | --- |
 | `serving.mediaDomains` | `serving.media_domains` | `[]` | Lowercase host names or IPv4 addresses, without a scheme or port | Hosts that engines may download images, video and audio from. |
+| `serving.mediaMinPixels` | `serving.media_min_pixels` | `0` | 0 or greater | Pixels of the smallest image that the model's image processor makes, for the router's estimate of image tokens. |
+| `serving.mediaMaxPixels` | `serving.media_max_pixels` | `0` | 0, or at least `media_min_pixels` | Pixels of the largest image that the model's image processor makes, for the router's estimate of image tokens; 0 for no limit. |
 
 `media_domains` requires vLLM. `narwhal deploy` passes the list to the engines, so a change restarts them. See [Media URLs](../../concepts/security.md#media-urls).
+
+Set `media_min_pixels` and `media_max_pixels` to `min_pixels` and `max_pixels`, or to `size.shortest_edge` and `size.longest_edge`, in the model's `preprocessor_config.json`. The router clamps the pixels of each image to them when it estimates the tokens of a request with images. See [Prompt length of media](../../concepts/architecture.md#prompt-length-of-media).

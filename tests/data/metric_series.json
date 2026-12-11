@@ -814,6 +814,13 @@
       },
       "type": "gauge"
     },
+    "narwhal_media_length_estimates": {
+      "help": "Requests with media whose prompt length the router estimated without an engine count",
+      "series": {
+        "narwhal_media_length_estimates_total": []
+      },
+      "type": "counter"
+    },
     "narwhal_membership_generation": {
       "help": "Generation of the engine membership snapshot this router serves",
       "series": {

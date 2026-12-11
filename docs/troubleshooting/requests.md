@@ -69,7 +69,8 @@ The router rejects new requests while its event loop lag, or the median request 
 
 1. Read the two values in the message to see which delay reached the threshold.
 2. Check the CPU that the router process has on its host. Another process that takes the CPU of the router raises the loop lag.
-3. Lower the request rate at the router.
+3. If clients send media, check the size of the images. The sizing delay includes the time that an engine takes to decode and process the media of a request before it counts the tokens. A rising `narwhal_media_length_estimates_total`, or journal rows with `input_len_source` set to `estimate` while `engine.tokenize` is on, show requests with media that no engine counted within `engine.tokenize_timeout_s`. If `input_estimate` differs much from `input_len` in rows counted by an engine, set `serving.media_min_pixels` and `serving.media_max_pixels` from the model's `preprocessor_config.json`. See [Prompt length of media](../concepts/architecture.md#prompt-length-of-media).
+4. Lower the request rate at the router.
 
 ## HTTP 503 with `Router is not ready`
 
@@ -163,6 +164,11 @@ The router rejects a request body before it places the request, and `narwhal_inv
 | 404 | `invalid_request_error` | `model '<name>' is not served here; this router serves '<name>'` |
 | 400 | `invalid_request_error` | `<field> > 1 cannot be served across a split: the prefill leg runs with max_tokens=1 and the two legs would disagree on sampling width`, for `n` and `best_of` |
 | 400 | `invalid_request_error` | `an output limit below <count> tokens cannot be served across a split: the decode leg returns at least <count>` |
+| 400 | `invalid_request_error` | `<type> input in messages is not supported by <backend>`. Narwhal is not tested with this media type on the backend. See [Media types](../reference/backends.md#media-types) |
+| 400 | `invalid_request_error` | `content part type <type> in messages is not supported by <backend>`. Send text in `text` parts and media in the part types that [Media types](../reference/backends.md#media-types) lists |
+| 400 | `invalid_request_error` | `uuid in messages is not supported: engines would reuse cached media`. Remove `uuid` from the content parts, and send the media itself |
+| 400 | `invalid_request_error` | `image_url in messages is an image of <width> by <height> pixels, more than the 178,956,970 that engines decode`. Scale the image down before you send it |
+| 400 | `invalid_request_error` | `mm_processor_kwargs is not supported: engines process media with their own settings`. Remove the field |
 | 400 | `invalid_request_error` | `<field> in messages must be a data: URL`. To allow other URLs, see [Media URLs](../concepts/security.md#media-urls) |
 | 400 | `invalid_request_error` | `video_url in messages must be a web URL from a host in serving.media_domains`. Send video from a listed host, not in a `data:` URL |
 | 400 | `invalid_request_error` | `<field> in messages must be WAV, FLAC, Ogg or MP3 audio in base64`, for `input_audio` and `audio_url` `data:` URLs. Convert the audio to one of these formats |

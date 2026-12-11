@@ -30,6 +30,7 @@ from narwhal.deployment.pipeline.graph import Fact, Rerun, StageGraph
 from narwhal.dev.graph import DIRECT_GRAPH, LAUNCHED_GRAPH
 from narwhal.diagnostics.check import cli as check_cli
 from narwhal.engines import role_switch
+from narwhal.serving.media import PART_MEDIA, TEXT_PARTS
 from narwhal.types import RoleModel
 from tools.maintenance import product_reference_pages as text
 from tools.maintenance.product_reference_pages import Page
@@ -277,6 +278,17 @@ def backend_tables(found: Sequence[EngineBackend]) -> list[str]:
             default = _yes(name == backend.default_connector)
             connectors.append([_code(name), _code(backend.name), default, order, role])
     models = [[_code(model.value), _role_model(model)] for model in RoleModel]
+    media = [
+        [
+            _code(backend.name),
+            _and([text.MEDIA_LABELS[kind] for kind in backend.dialect.media_types]) or "None",
+        ]
+        for backend in found
+    ]
+    parts = [
+        [label, _and([_code(name) for name, kind in PART_MEDIA.items() if kind == media])]
+        for media, label in text.MEDIA_LABELS.items()
+    ]
     release = [
         [
             _code(backend.name),
@@ -303,6 +315,12 @@ def backend_tables(found: Sequence[EngineBackend]) -> list[str]:
         text.ROLE_MODELS,
         "## Request limits",
         text.REQUEST_LIMITS,
+        "## Media types",
+        text.MEDIA_TYPES_INTRO,
+        _table(["Backend", "Tested media types"], media, set()),
+        text.MEDIA_PARTS,
+        _table(["Media type", "Part types and fields"], parts, set()),
+        text.MEDIA_TYPES.format(text_parts=_and([_code(name) for name in sorted(TEXT_PARTS)])),
         "## Engines and images",
         _table(
             [

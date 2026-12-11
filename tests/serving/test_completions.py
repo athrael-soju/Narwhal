@@ -11,6 +11,7 @@ from types import SimpleNamespace
 import pytest
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from narwhal.backends.vllm.dialect import VllmDialect
 from narwhal.engines.handoff import HandoffLegs
 from narwhal.serving import execution
 from narwhal.serving import response as response_module
@@ -1258,6 +1259,13 @@ def media_chat(part: object, *, stream: bool = False) -> dict[str, object]:
 WEB = "https://media.example/a"
 
 
+@pytest.fixture
+def all_media(monkeypatch):
+    """Dialect of vLLM that takes images, video and audio, for the checks of each media URL."""
+    monkeypatch.setattr(VllmDialect, "media_types", ("image", "video", "audio"))
+
+
+@pytest.mark.usefixtures("all_media")
 @pytest.mark.parametrize("stream", [False, True], ids=["buffered", "streamed"])
 @pytest.mark.parametrize(
     "part",
@@ -1267,7 +1275,7 @@ WEB = "https://media.example/a"
         pytest.param({"type": "audio_url", "audio_url": {"url": WEB}}, id="audio"),
         pytest.param({"type": "input_image", "image_url": WEB}, id="string"),
         pytest.param({"image_url": WEB}, id="no-type"),
-        pytest.param({"type": "text", "text": "a", "uuid": "1", "video_url": WEB}, id="other-type"),
+        pytest.param({"type": "text", "text": "a", "video_url": WEB}, id="other-type"),
         pytest.param({"type": "image_url", "image_url": {"url": "file:///a.png"}}, id="file"),
         pytest.param({"image_url": {"url": {"url": WEB}}}, id="nested"),
     ],
@@ -1349,6 +1357,7 @@ NOT_AUDIO = [
 ]
 
 
+@pytest.mark.usefixtures("all_media")
 @pytest.mark.parametrize("data", AUDIO)
 async def test_inline_audio_reaches_engines(client, engines, data):
     for part in (
@@ -1360,6 +1369,7 @@ async def test_inline_audio_reaches_engines(client, engines, data):
         assert response.status_code == 200
 
 
+@pytest.mark.usefixtures("all_media")
 @pytest.mark.parametrize("data", NOT_AUDIO)
 @pytest.mark.parametrize("field", ["audio_url", "input_audio"])
 async def test_other_inline_audio_rejected(client, engines, data, field):
@@ -1376,6 +1386,7 @@ async def test_other_inline_audio_rejected(client, engines, data, field):
     assert engines.requests == []
 
 
+@pytest.mark.usefixtures("all_media")
 @pytest.mark.parametrize(
     "part",
     [
@@ -1393,6 +1404,7 @@ async def test_malformed_inline_audio_rejected(client, engines, part):
     assert engines.requests == []
 
 
+@pytest.mark.usefixtures("all_media")
 @pytest.mark.parametrize("domains", [[], ["media.example"]], ids=["default", "listed"])
 async def test_inline_video_rejected(build, make_config, connect, engines, domains):
     app = build(make_config(serving=ServingPolicy(media_domains=domains)))
@@ -1410,6 +1422,7 @@ async def test_inline_video_rejected(build, make_config, connect, engines, domai
     assert engines.requests == []
 
 
+@pytest.mark.usefixtures("all_media")
 async def test_video_from_listed_host_reaches_engines(build, make_config, connect, engines):
     app = build(make_config(serving=ServingPolicy(media_domains=["media.example"])))
     client = await connect(app)
@@ -1421,12 +1434,10 @@ async def test_video_from_listed_host_reaches_engines(build, make_config, connec
     assert response.status_code == 200
 
 
+@pytest.mark.usefixtures("all_media")
 @pytest.mark.parametrize(
     "part",
     [
-        pytest.param(
-            {"type": "input_audio", "input_audio": {"data": ""}, "uuid": "a"}, id="cached"
-        ),
         pytest.param(
             {"type": "text", "text": "a", "input_audio": {"data": b64(WAV)}}, id="other-type"
         ),
@@ -1442,6 +1453,7 @@ async def test_inline_audio_variants_reach_engines(client, engines, part):
     assert response.status_code == 200
 
 
+@pytest.mark.usefixtures("all_media")
 @pytest.mark.parametrize(
     "part",
     [
@@ -1462,6 +1474,7 @@ async def test_inline_media_variants_rejected(client, engines, part):
     assert engines.requests == []
 
 
+@pytest.mark.usefixtures("all_media")
 async def test_media_io_kwargs_rejected(client, engines):
     body = media_chat({"input_audio": {"data": b64(WAV), "format": "wav"}})
     body["media_io_kwargs"] = {"audio": {"audio_backend": "pyav"}}

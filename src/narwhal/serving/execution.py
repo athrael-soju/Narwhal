@@ -28,10 +28,11 @@ from ..scheduling.prefill import prefill_seconds
 from ..scheduling.scheduler.occupancy import DecodeCheck, decode_check, decode_occupancy
 from ..types import Instance, Phase, Request, Role
 from .admission import PlacementRefused, QueueExpired
-from .completion import output_cap, reassemble
+from .completion import output_cap, prompt_token_count, reassemble
 from .dispatch import placement_hold
 from .handoff import handoff_bound
 from .lifecycle import RequestLifecycle
+from .media import has_media
 from .outcomes import (
     CLIENT_ERROR_TYPES,
     NoEngine,
@@ -556,6 +557,7 @@ async def serve_request(
                 req.cached_tokens,
                 req.cache_sequences,
                 req.cache_identities,
+                state.input_source,
             ) = await state.wait(lambda: router.sizer.size(body))
             req.cache_checked_at = router._clock()
         finally:
@@ -596,13 +598,18 @@ async def serve_request(
             events, endpoint=endpoint, choice_fields=router.engines.dialect.choice_fields
         )
         tokens = state.measured_tokens
-        if tokens is not None:
+        # The estimate of a prompt with media can be far off, so its usage needs the engine's
+        # own count. Usage of other prompts takes the router's count or estimate, as before.
+        prompt = state.engine_prompt_tokens
+        if prompt is None and not (state.input_source == "estimate" and has_media(body)):
+            prompt = req.input_len
+        if tokens is not None and prompt is not None:
             out.setdefault(
                 "usage",
                 {
-                    "prompt_tokens": req.input_len,
+                    "prompt_tokens": prompt,
                     "completion_tokens": tokens,
-                    "total_tokens": req.input_len + tokens,
+                    "total_tokens": prompt + tokens,
                 },
             )
         response = JSONResponse(content=out)
@@ -722,6 +729,10 @@ async def _decode_attempt(
                         if reported is not None:
                             state.reported_tokens = reported
                             router.monitor.output_counted(prepared.decode.iid, state.rid, reported)
+                    if isinstance(event.data, dict) and (
+                        (counted := prompt_token_count(event.data)) is not None
+                    ):
+                        state.engine_prompt_tokens = counted
                     state.decode_tokens_observed += n
                     router.decode_tokens_observed += n
                     if added_usage and body.get("stream") and _usage_frame(event):

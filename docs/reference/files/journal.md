@@ -71,8 +71,10 @@ The router writes one request row when a client request ends, whatever its outco
 | `rid` | string | Request ID that the router assigned, a UUID. |
 | `client_rid` | string or null | Value of the request's `x-request-id` header. |
 | `arrived` | float | Arrival time. |
-| `input_len` | integer | Prompt length in tokens. `0` until the router sizes the prompt. |
+| `input_len` | integer | Prompt length in tokens, from the source in `input_len_source`. `0` when the request ended before the router estimated its prompt. |
 | `input_sized` | boolean | Whether the router sized the prompt. |
+| `input_len_source` | string | Where `input_len` comes from: `prompt` for a prompt of token IDs, `engine` for the count of an engine's tokenize route, or `estimate` for the router's estimate. |
+| `input_estimate` | integer or null | Prompt length in tokens that the router estimated when the request arrived, from the characters of the text and the size of each image. Null when the request ended before the estimate. |
 | `wanted_len` | integer | Output length that the request asked for, in tokens. |
 | `output_len` | integer or null | Output tokens. The router counts token IDs when the engine streams them and uses the engine's reported count otherwise. |
 | `ttft_s` | float or null | Time from arrival to the end of prefill. The router compares it with `slo.ttft_s`. |

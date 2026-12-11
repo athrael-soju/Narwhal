@@ -9,6 +9,7 @@ from collections.abc import Sequence
 from typing import Any
 
 from ..engines.stream import SseEvent
+from .media import DECODED_PIXELS, image_size, part_media, part_types
 
 _INTEGER_FIELDS = ("n", "best_of", "max_tokens", "max_completion_tokens")
 MAX_INTEGER = 2**63 - 1
@@ -96,9 +97,6 @@ def _inline_error(name: str, value: Any) -> str | None:
     if name == "input_audio":
         data = value.get("data") if isinstance(value, dict) else value
         kind = value.get("format") if isinstance(value, dict) else None
-        if not data:
-            # Engines can reuse cached media for a part that has a uuid and no data.
-            return None
         if kind is not None and not (isinstance(kind, str) and kind.isascii() and kind.isalnum()):
             return "input_audio.format in messages must be letters and digits"
     elif name == "video_url":
@@ -106,6 +104,15 @@ def _inline_error(name: str, value: Any) -> str | None:
     elif name == "audio_url":
         header, _, data = value.partition(",")
         data = data if header.lower().endswith(";base64") else None
+    elif name in ("image_url", "input_image"):
+        size = image_size(value)
+        if size is not None and size[0] * size[1] > DECODED_PIXELS:
+            # Engines decode images with Pillow, which refuses this many pixels with an error.
+            return (
+                f"{name} in messages is an image of {size[0]} by {size[1]} pixels, more than "
+                f"the {DECODED_PIXELS:,} that engines decode"
+            )
+        return None
     else:
         return None
     if _plain_audio(_decoded(data)):
@@ -113,12 +120,24 @@ def _inline_error(name: str, value: Any) -> str | None:
     return f"{name} in messages must be {INLINE_AUDIO}"
 
 
-def _media_error(messages: list[dict[str, Any]], domains: Sequence[str]) -> str | None:
+def _media_error(
+    messages: list[dict[str, Any]], domains: Sequence[str], media_types: Sequence[str], backend: str
+) -> str | None:
+    kinds = part_types(media_types)
     for message in messages:
         content = message.get("content")
         for part in content if isinstance(content, list) else [content]:
             if not isinstance(part, dict):
                 continue
+            if untested := sorted(part_media(part).difference(media_types)):
+                return f"{untested[0]} input in messages is not supported by {backend}"
+            if part.get("uuid") is not None:
+                # An engine takes the media of a part with a uuid from a cache of other requests.
+                return "uuid in messages is not supported: engines would reuse cached media"
+            kind = part.get("type")
+            if kind is not None and (not isinstance(kind, str) or kind not in kinds):
+                shown = kind if isinstance(kind, str) else type(kind).__name__
+                return f"content part type {shown[:40]} in messages is not supported by {backend}"
             # Engines read these fields whatever the type of the part.
             audio = part.get("input_audio")
             if audio is not None and (problem := _inline_error("input_audio", audio)):
@@ -138,7 +157,11 @@ def _media_error(messages: list[dict[str, Any]], domains: Sequence[str]) -> str 
 
 
 def completion_body_error(
-    body: Any, reserved: tuple[str, ...] = (), media_domains: Sequence[str] = ()
+    body: Any,
+    reserved: tuple[str, ...] = (),
+    media_domains: Sequence[str] = (),
+    media_types: Sequence[str] = (),
+    backend: str = "the backend",
 ) -> tuple[str, str | None] | None:
     """Message and parameter of the first invalid field in a completion body, or None."""
     if not isinstance(body, dict):
@@ -170,12 +193,18 @@ def completion_body_error(
             return "messages must be an array", "messages"
         if any(not isinstance(item, dict) for item in messages):
             return "every item in messages must be an object", "messages"
-        if problem := _media_error(messages, media_domains):
+        if problem := _media_error(messages, media_domains, media_types, backend):
             return problem, "messages"
     # Older vLLM servers let this field choose the decoder that reads inline audio.
     if body.get("media_io_kwargs") is not None:
         return "media_io_kwargs is not supported: engines read media with their own settings", (
             "media_io_kwargs"
+        )
+    # The tokenize route doesn't take this field, so the router would count other media tokens.
+    if body.get("mm_processor_kwargs") is not None:
+        return (
+            "mm_processor_kwargs is not supported: engines process media with their own settings",
+            "mm_processor_kwargs",
         )
     for dotted in reserved:
         parent, _, key = dotted.partition(".")
@@ -194,6 +223,19 @@ def completion_body_error(
             if any(tool.get("type", "function") != "function" for tool in tools):
                 return "non-streaming tools must have type function", "tools"
     return None
+
+
+def prompt_token_count(payload: dict[str, Any]) -> int | None:
+    """Prompt token count that an engine reports in a stream frame, or None."""
+    choices = payload.get("choices")
+    choice = choices[0] if isinstance(choices, list) and choices else None
+    for found in (payload, choice if isinstance(choice, dict) else {}):
+        ids = found.get("prompt_token_ids")
+        if isinstance(ids, list):
+            return len(ids)
+    usage = payload.get("usage")
+    count = usage.get("prompt_tokens") if isinstance(usage, dict) else None
+    return count if type(count) is int and count >= 0 else None
 
 
 def _fields(obj: dict[str, Any], allowed: set[str], context: str) -> None:

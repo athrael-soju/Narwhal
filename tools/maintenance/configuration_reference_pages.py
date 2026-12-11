@@ -186,6 +186,8 @@ SETTING_VALUES: dict[str, str] = {
     "serving.prefill_timeout_s": "Greater than 0, at most `request_timeout_s`",
     "serving.graceful_timeout_s": "Whole seconds, 0 or greater",
     "serving.media_domains": "Lowercase host names or IPv4 addresses, without a scheme or port",
+    "serving.media_min_pixels": "0 or greater",
+    "serving.media_max_pixels": "0, or at least `media_min_pixels`",
     "recovery.eject_after": "1 or greater",
     "recovery.readmit_every": "1 or greater",
     "recovery.liveness_every": "0 or greater",
@@ -272,12 +274,17 @@ FILE_KEYS: dict[str, Key] = {
     "engine.tokenize": Key(
         "`true` or `false`",
         "Count prompt tokens through an engine's tokenize route. Off, the router estimates "
-        "the count from `chars_per_token`.",
+        "the count from `chars_per_token`, and the tokens of each image from its size. See "
+        "[Path of one request](../../concepts/architecture.md#path-of-one-request).",
     ),
     "engine.chars_per_token": Key(
         "Greater than 0", "Characters per token of the estimate without tokenizing."
     ),
-    "engine.tokenize_timeout_s": Key("Greater than 0", "Seconds a tokenize request may take."),
+    "engine.tokenize_timeout_s": Key(
+        "Greater than 0",
+        "Seconds a tokenize request may take. A request with media that takes longer gets an "
+        "estimated length instead of an error.",
+    ),
     "engine.engine_api_key_env": Key(
         "Variable name",
         "Environment variable with the engines' API key. Empty when the engines require no key.",
@@ -856,10 +863,15 @@ PAGES: tuple[Page, ...] = (
             ),
             Section(
                 "Media",
-                "settings:serving/media_domains",
+                "settings:serving/media_domains,media_min_pixels,media_max_pixels",
                 after="`media_domains` requires vLLM. `narwhal deploy` passes the list to the "
                 "engines, so a change restarts them. See "
-                "[Media URLs](../../concepts/security.md#media-urls).",
+                "[Media URLs](../../concepts/security.md#media-urls).\n\n"
+                "Set `media_min_pixels` and `media_max_pixels` to `min_pixels` and "
+                "`max_pixels`, or to `size.shortest_edge` and `size.longest_edge`, in the "
+                "model's `preprocessor_config.json`. The router clamps the pixels of each image "
+                "to them when it estimates the tokens of a request with images. See "
+                "[Prompt length of media](../../concepts/architecture.md#prompt-length-of-media).",
             ),
         ),
     ),

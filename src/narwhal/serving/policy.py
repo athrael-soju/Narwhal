@@ -38,10 +38,12 @@ class ServingPolicy:
     max_journal_bytes: int = 256 * 1024 * 1024
     prefill_on_decode: bool = False
     media_domains: list[str] = field(default_factory=list)
+    media_min_pixels: int = 0
+    media_max_pixels: int = 0
 
     def validate(self) -> None:
         """Reject serving settings that are out of range."""
-        for name in ("queue_capacity", "retry_budget"):
+        for name in ("queue_capacity", "retry_budget", "media_min_pixels", "media_max_pixels"):
             value = getattr(self, name)
             if type(value) is not int or value < 0:
                 raise ValueError(f"serving.{name} must be a nonnegative integer")
@@ -71,6 +73,11 @@ class ServingPolicy:
         if type(self.prefill_on_decode) is not bool:
             raise ValueError("serving.prefill_on_decode must be a boolean")
         check_media_domains("serving.media_domains", self.media_domains)
+        if 0 < self.media_max_pixels < self.media_min_pixels:
+            raise ValueError(
+                f"serving.media_max_pixels {self.media_max_pixels} is below "
+                f"serving.media_min_pixels {self.media_min_pixels}"
+            )
 
     def retry_policy(self) -> RetryPolicy:
         """Retry policy built from the serving settings."""

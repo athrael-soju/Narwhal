@@ -370,9 +370,14 @@ class WireClient:
         gap: GapTimeout,
         budget_s: float | None = None,
         on_connection: Callable[[], None] | None = None,
+        on_connected: Callable[[], None] | None = None,
         vouch: Vouch | None = None,
     ) -> AsyncIterator[WireResponse]:
-        """Post a JSON body and yield the response once its headers arrive."""
+        """Post a JSON body and yield the response once its headers arrive.
+
+        `on_connection` runs when the request takes a connection slot, and `on_connected` once
+        it has a connection to the engine.
+        """
         parts = urlsplit(url)
         host = parts.hostname or ""
         port = parts.port or 80
@@ -400,6 +405,8 @@ class WireClient:
         request = ("\r\n".join(head) + "\r\n\r\n").encode("latin-1") + content
         pool = self._pool(host, port)
         connection = await pool.acquire(pool_timeout_s, connect_timeout_s, on_connection, vouch)
+        if on_connected is not None:
+            on_connected()
         try:
             connection.send(request, gap)
             await connection.headers_ready()
@@ -415,6 +422,7 @@ class WireClient:
         *,
         timeout_s: float,
         on_connection: Callable[[], None] | None = None,
+        on_connected: Callable[[], None] | None = None,
         vouch: Vouch | None = None,
     ) -> WireResponse:
         """Post a JSON body and return the response with its body read."""
@@ -425,6 +433,7 @@ class WireClient:
             gap=lambda: timeout_s,
             budget_s=timeout_s,
             on_connection=on_connection,
+            on_connected=on_connected,
             vouch=vouch,
         ) as response:
             await response.aread()

@@ -57,6 +57,7 @@ class Engines:
         self.queued: dict[str, list[Reply]] = {}
         self.requests: list[tuple[str, str, dict[str, Any]]] = []
         self.refused: set[str] = set()
+        self.stalls = 0
         self._tasks: set[asyncio.Task[None]] = set()
         self._arrival = asyncio.Event()
 
@@ -101,9 +102,15 @@ class Engines:
         return httpx.Response(status, content=raw)
 
     async def dial(self, host: str, port: int) -> socket.socket:
-        """Socket connected to a fake engine, or a refusal for a refused host."""
+        """Socket connected to a fake engine, a refusal for a refused host, or no answer.
+
+        While `stalls` is above 0, the next connection never completes and takes one from it.
+        """
         if host in self.refused:
             raise ConnectionRefusedError(f"{host} refused")
+        if self.stalls > 0:
+            self.stalls -= 1
+            await asyncio.Event().wait()
         ours, theirs = socket.socketpair()
         ours.setblocking(False)
         theirs.setblocking(False)

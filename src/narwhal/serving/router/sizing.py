@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any
 
@@ -12,15 +13,27 @@ from ...engines.client import EngineError
 from ...engines.prefix import CacheNamespace, non_negative_ints, prefix_identities
 from ...types import Instance, Request
 from ..completion import cacheable_render
+from ..media import MediaTokens, prompt_parts
 from ..retry import transient
 
 if TYPE_CHECKING:
     from ...config.model import EngineContract
     from .routing import NarwhalRouter
 
+log = logging.getLogger("narwhal.router")
+
 HASH_THREAD_TOKENS = 8192
 TOKENIZE_BACKOFF_S = 1.0
 TOKENIZE_BACKOFF_MAX_S = 30.0
+# Shortest interval between two log lines about estimated media prompts.
+ESTIMATE_LOG_S = 60.0
+
+Sizing = tuple[int, dict[str, int], dict[str, int], dict[int, list[bytes]], str]
+
+
+def _slow(exc: EngineError) -> bool:
+    """Whether a count failed because the engine answered too late."""
+    return isinstance(exc.__cause__, TimeoutError | httpx.ReadTimeout | httpx.WriteTimeout)
 
 
 def _hash_prompt(
@@ -43,11 +56,16 @@ class RequestSizer:
         self.backoff: dict[str, tuple[int, float]] = {}
         self._contract: EngineContract | None = None
         self._fingerprint = ""
+        serving = router.cfg.serving
+        self.media = MediaTokens(serving.media_min_pixels, serving.media_max_pixels)
+        self.media_estimates = 0
+        self._estimates_logged = (0, float("-inf"))
 
-    async def size(
-        self, body: dict[str, Any]
-    ) -> tuple[int, dict[str, int], dict[str, int], dict[int, list[bytes]]]:
-        """Prompt token count of a body and its prefix cache evidence on each engine."""
+    async def size(self, body: dict[str, Any]) -> Sizing:
+        """Prompt token count of a body, its prefix cache evidence and the source of the count.
+
+        The source is `prompt` for token IDs, `engine` for an engine's count and `estimate`.
+        """
         prompt = body.get("prompt")
         if (
             "messages" not in body
@@ -55,43 +73,80 @@ class RequestSizer:
             and prompt
             and non_negative_ints(prompt)
         ):
-            return len(prompt), *(await self._cache_evidence(body, prompt))
+            return len(prompt), *(await self._cache_evidence(body, prompt)), "prompt"
+        parts = prompt_parts(body) if "messages" in body else None
+        media = parts is not None and bool(parts.pixels)
         if self.router.cfg.tokenize:
             live = self.router.scheduler.live_instances()
             attempts = min(len(live), self.router.cfg.serving.max_attempts)
             tried: set[str] = set()
+            timeout_s = self.router.cfg.tokenize_timeout_s
+            # The counts of a request with media share one deadline, because an engine decodes
+            # the media again for each count, and the estimate can stand in for the count.
+            deadline = asyncio.get_running_loop().time() + timeout_s
             for attempt in range(1, attempts + 1):
                 live = [inst for inst in live if inst.iid in self.router.membership]
                 engine = self._tokenize_engine(live, tried)
                 tried.add(engine.iid)
+                if media:
+                    timeout_s = deadline - asyncio.get_running_loop().time()
+                    if timeout_s <= 0:
+                        self._estimated(f"no count within {self.router.cfg.tokenize_timeout_s:g}s")
+                        break
                 try:
                     got = await self.router.engines.tokenize(
-                        engine.url, body, self.router.cfg.tokenize_timeout_s, strict=True
+                        engine.url, body, timeout_s, strict=True
                     )
                 except EngineError as exc:
+                    if media and _slow(exc):
+                        # A count that takes too long delays the engine's next counts but
+                        # doesn't eject it, because the engine is busy with the media.
+                        self._back_off(engine)
+                        self._estimated(exc)
+                        break
                     self._count_failed(engine, exc)
                     untried = [
                         inst
                         for inst in live
                         if inst.iid in self.router.membership and inst.iid not in tried
                     ]
-                    if attempt == attempts or not transient(exc) or not untried:
-                        raise
-                    continue
+                    if attempt < attempts and transient(exc) and untried:
+                        continue
+                    if media and transient(exc):
+                        self._estimated(exc)
+                        break
+                    raise
                 if got is None:
                     break
                 self.backoff.pop(engine.iid, None)
+                if parts is not None and media:
+                    text = len(parts.text) / self.router.cfg.chars_per_token
+                    self.media.learn(parts, got.count - text)
                 if got.token_ids is None:
-                    return got.count, {}, {}, {}
-                return got.count, *(await self._cache_evidence(body, got.token_ids))
-        return self.estimate_length(body), {}, {}, {}
+                    return got.count, {}, {}, {}, "engine"
+                return got.count, *(await self._cache_evidence(body, got.token_ids)), "engine"
+        return self.estimate_length(body), {}, {}, {}, "estimate"
 
-    def _count_failed(self, engine: Instance, exc: EngineError) -> None:
+    def _estimated(self, reason: object) -> None:
+        self.media_estimates += 1
+        logged, at = self._estimates_logged
+        now = self.router._clock()
+        if now - at >= ESTIMATE_LOG_S:
+            count = self.media_estimates - logged
+            log.warning("estimated the length of %d media prompts: %s", count, reason)
+            self._estimates_logged = (self.media_estimates, now)
+
+    def _back_off(self, engine: Instance) -> None:
         if engine.iid not in self.router.membership:
             return
         failures = self.backoff.get(engine.iid, (0, 0.0))[0] + 1
         delay = min(TOKENIZE_BACKOFF_S * 2 ** min(failures - 1, 16), TOKENIZE_BACKOFF_MAX_S)
         self.backoff[engine.iid] = (failures, self.router._clock() + delay)
+
+    def _count_failed(self, engine: Instance, exc: EngineError) -> None:
+        if engine.iid not in self.router.membership:
+            return
+        self._back_off(engine)
         cause = exc.__cause__
         evidence = cause if isinstance(cause, httpx.HTTPError | TimeoutError) else exc
         self.router.verifier.leg_failed(engine.iid, evidence)
@@ -175,10 +230,12 @@ class RequestSizer:
             self.router.controller.demand.reprice_arrival(request)
 
     def estimate_length(self, body: dict[str, Any]) -> int:
-        """Prompt token count estimated from the character count."""
+        """Prompt token count estimated from the text and the media parts of a body."""
         raw = body.get("prompt")
-        if raw is None:
-            raw = "".join(str(m.get("content", "")) for m in body.get("messages", []) or [])
         if isinstance(raw, list):
             return len(raw)
-        return max(1, int(len(str(raw)) / self.router.cfg.chars_per_token))
+        if raw is not None:
+            return max(1, int(len(str(raw)) / self.router.cfg.chars_per_token))
+        parts = prompt_parts(body)
+        text = int(len(parts.text) / self.router.cfg.chars_per_token)
+        return max(1, text + round(self.media.estimate(parts)))
