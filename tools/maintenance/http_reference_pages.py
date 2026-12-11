@@ -444,8 +444,9 @@ STATE = Page(
                 (
                     "Why is an engine out of placement?",
                     "`ejected`, `quarantined` and `draining` list the engines. [`holds`](#holds) "
-                    "and [`breaker`](#breaker) have the detail of a quarantine or an ejection, "
-                    "and `state` in [`lifecycle.engines.*`](#lifecycleengines) that of a drain.",
+                    "and [`breaker`](#breaker) have the detail of a quarantine, a waiting role "
+                    "change or an ejection, and `state` in "
+                    "[`lifecycle.engines.*`](#lifecycleengines) that of a drain.",
                 ),
                 (
                     "Which role does each engine have?",
