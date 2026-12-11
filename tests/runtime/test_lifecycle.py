@@ -228,7 +228,7 @@ def test_a_failed_automatic_recovery_is_retried_with_a_growing_wait(clocked_rout
     assert manager.retry_later("d0") == RECOVERY_RETRY_S[1]
 
 
-def test_a_recovery_the_router_could_not_run_keeps_its_backoff_step(clocked_router, clock):
+def test_inconclusive_recovery_keeps_backoff_step(clocked_router, clock):
     router = clocked_router
     manager = router.lifecycle
     router.scheduler.eject("d0", "liveness")

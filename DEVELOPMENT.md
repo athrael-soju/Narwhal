@@ -46,7 +46,7 @@ make docs-setup
 
 ## Fuzzing
 
-`tools/fuzzing/completion_body.py` sends arbitrary bodies to the router's parser of completion requests. It fails on a body that the parser neither accepts in a form the router can send to an engine nor refuses with a 4xx status. The `fuzz.yml` workflow runs it for 10 minutes each night and uploads the input of a failure as the `fuzz-failures` artifact.
+`tools/fuzzing/completion_body.py` sends arbitrary request bodies to the router's completion body parser. Every input must parse into a JSON-encodable engine request or return a 4xx status; any other outcome fails the fuzzer. The `fuzz.yml` workflow runs it for 10 minutes each night and uploads any failing input as the `fuzz-failures` artifact.
 
 The fuzzer needs Atheris, which `make setup` doesn't install. Atheris 3.1.0 has wheels only for Python 3.12 to 3.14 on x86-64 Linux. If `.venv` runs one of these, install the pinned Atheris and run the fuzzer for 10 minutes:
 
@@ -63,7 +63,7 @@ The fuzzer adds new inputs to `runs/fuzz/corpus`, and on a failure it prints the
 .venv/bin/python tools/fuzzing/completion_body.py runs/fuzz/crash-<hash>
 ```
 
-When you fix a body that the router handled wrongly, add it to `tools/fuzzing/seeds/completion_body/`. `tests/tools/test_fuzzing.py` checks each seed without Atheris.
+When you fix a bug in how the router handles a request body, add that input to `tools/fuzzing/seeds/completion_body/`. `tests/tools/test_fuzzing.py` checks each seed without Atheris.
 
 ## Live tests
 

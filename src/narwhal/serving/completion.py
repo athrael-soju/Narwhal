@@ -98,7 +98,7 @@ def _inline_error(name: str, value: Any) -> str | None:
         data = value.get("data") if isinstance(value, dict) else value
         kind = value.get("format") if isinstance(value, dict) else None
         if kind is not None and not (isinstance(kind, str) and kind.isascii() and kind.isalnum()):
-            return "input_audio.format in messages must be letters and digits"
+            return "input_audio.format in messages must contain only ASCII letters and digits"
     elif name == "video_url":
         return VIDEO_SOURCE
     elif name == "audio_url":
@@ -107,7 +107,6 @@ def _inline_error(name: str, value: Any) -> str | None:
     elif name in ("image_url", "input_image"):
         size = image_size(value)
         if size is not None and size[0] * size[1] > DECODED_PIXELS:
-            # Engines decode images with Pillow, which refuses this many pixels with an error.
             return (
                 f"{name} in messages is an image of {size[0]} by {size[1]} pixels, more than "
                 f"the {DECODED_PIXELS:,} that engines decode"
@@ -132,12 +131,11 @@ def _media_error(
             if untested := sorted(part_media(part).difference(media_types)):
                 return f"{untested[0]} input in messages is not supported by {backend}"
             if part.get("uuid") is not None:
-                # An engine takes the media of a part with a uuid from a cache of other requests.
                 return "uuid in messages is not supported: engines would reuse cached media"
             kind = part.get("type")
             if kind is not None and (not isinstance(kind, str) or kind not in kinds):
                 shown = kind if isinstance(kind, str) else type(kind).__name__
-                return f"content part type {shown[:40]} in messages is not supported by {backend}"
+                return f"content part type '{shown[:40]}' in messages is not supported by {backend}"
             # Engines read these fields whatever the type of the part.
             audio = part.get("input_audio")
             if audio is not None and (problem := _inline_error("input_audio", audio)):

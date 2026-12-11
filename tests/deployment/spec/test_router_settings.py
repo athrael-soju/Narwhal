@@ -76,7 +76,7 @@ def test_media_pixel_limits_reach_the_router_with_the_other_serving_settings():
     assert router_settings.problems(env) == []
 
 
-def test_a_media_pixel_maximum_below_the_minimum_is_a_problem():
+def test_media_max_pixels_below_min_rejected():
     env = router_settings.env({"serving": {"mediaMinPixels": 100, "mediaMaxPixels": 99}})
 
     assert router_settings.problems(env) == [

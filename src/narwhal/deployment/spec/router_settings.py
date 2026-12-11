@@ -243,15 +243,15 @@ SETTINGS: tuple[Setting, ...] = (
         "serving.media_min_pixels",
         "int",
         0,
-        "Pixels of the smallest image that the model's image processor makes, for the router's "
-        "estimate of image tokens",
+        "Minimum pixel count output by the model's image processor, used by the router to "
+        "estimate image tokens",
     ),
     _s(
         "serving.media_max_pixels",
         "int",
         0,
-        "Pixels of the largest image that the model's image processor makes, for the router's "
-        "estimate of image tokens; 0 for no limit",
+        "Maximum pixel count output by the model's image processor, used by the router to "
+        "estimate image tokens; 0 disables the upper bound",
     ),
     _s("serving.request_timeout_s", "decimal", "600.0", "Seconds a request may take"),
     _s("serving.prefill_timeout_s", "decimal", "120.0", "Seconds a prefill leg may take"),

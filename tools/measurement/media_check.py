@@ -32,25 +32,22 @@ from narwhal.diagnostics.check.output import FILLER, await_rows, has_code, split
 from narwhal.engines.engine_key import EngineKey
 
 DESCRIPTION = (
-    "Send chat requests with a PNG image that shows a random 8-digit code, and ask the model to "
-    "read it. codes: send --requests requests to one engine, then send requests through the "
-    "router until --requests of them ran on two engines without a retry. When an answer through "
-    "the router lacks its code, ask the one engine about the same image to tell a misread from a "
-    "transfer failure. lengths: send --requests requests with images from 128 by 128 to 2400 by "
-    "1600 pixels through the router, one at a time, and compare the engine's "
-    "usage.prompt_tokens with input_len in the journal, which must come from an engine count, "
-    "and with input_estimate, the router's estimate, which the check reports without a limit. "
-    "Images up to 1024 pixels wide have light noise, and larger ones are plain white, so that "
-    "each request stays below the default 4 MiB body limit. cache: send pairs of requests with "
-    "the same text and different images, one after the other, until --requests pairs ran on the "
-    "same prefill and decode engines. When the engines report "
-    "usage.prompt_tokens_details.cached_tokens, as vLLM does with "
-    "--enable-prompt-tokens-details, the second request of each pair must have cached tokens. "
-    "The check sends a request that the router refuses with HTTP 429 or 503 again, and reports "
-    "the refusals. With --load-rps, each mode runs while the command also sends uncounted image "
-    "requests to the router at that average rate, and fails if one of them, or a refusal, fails. "
-    "Exit 1 when an answer lacks its own code, when the router answers with an error, or when a "
-    "counted length differs by more than --tolerance."
+    "Send chat requests with a PNG carrying a random 8-digit code and verify model output.\n\n"
+    "Modes:\n"
+    "  codes    Send --requests requests to one engine, then send requests through the router\n"
+    "           until --requests split requests succeed without a retry. Re-checks missed codes\n"
+    "           directly against one engine to separate model misreads from transfer failures.\n"
+    "  lengths  Send --requests image requests (128x128 to 2400x1600) through the router one at\n"
+    "           a time and compare engine usage.prompt_tokens against journal input_len (must be\n"
+    "           engine-counted within --tolerance) and input_estimate (reported without a limit).\n"
+    "           Images up to 1024px wide use light noise; larger images are plain white to stay\n"
+    "           below the default 4 MiB body limit.\n"
+    "  cache    Send sequential pairs with identical text and different images until --requests\n"
+    "           pairs share the same prefill and decode engines. When engines report\n"
+    "           usage.prompt_tokens_details.cached_tokens, the second request must show hits.\n\n"
+    "HTTP 429/503 refusals are retried and reported. With --load-rps, background image requests\n"
+    "run concurrently and any failure fails the run. Exits 1 on missing codes, router errors,\n"
+    "or counted prompt lengths outside --tolerance."
 )
 
 CODE_DIGITS = 8
@@ -62,7 +59,6 @@ CHAT = "/v1/chat/completions"
 # Repeats of the filler text in the text that both requests of a pair share: about 2,500 tokens,
 # more than two cache blocks of a hybrid attention model, which caches blocks of up to 896 tokens.
 CACHE_FILLERS = 72
-# Part of the name of an engine metric that counts prefix cache hits, as vLLM reports them.
 PREFIX_HITS = "prefix_cache_hits"
 QUESTION = "Read the 8-digit number in the image. Reply with the digits only."
 # Shortest and longest image widths. The largest noisy image takes about 1.8 MB.
@@ -77,9 +73,7 @@ MIN_SCALE = 8
 # A vision model misreads larger digits more often, so the digits keep this size in large images.
 MAX_SCALE = 10
 WHITE = b"\xff\xff\xff"
-# Maps random bytes to the light values 192 to 255, so that the black digits stand out.
 LIGHT = bytes(value | 0xC0 for value in range(256))
-# 5 by 7 bitmaps of the digits, one string of 5 pixels per row.
 GLYPHS = {
     "0": ("01110", "10001", "10001", "10001", "10001", "10001", "01110"),
     "1": ("00100", "01100", "00100", "00100", "00100", "00100", "01110"),
@@ -600,21 +594,24 @@ def json_object(text: str) -> dict[str, Any]:
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     """Options of the media check."""
-    options = argparse.ArgumentParser(description=DESCRIPTION)
+    options = argparse.ArgumentParser(
+        description=DESCRIPTION, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     options.add_argument("mode", choices=("codes", "lengths", "cache"), help="check to run")
     options.add_argument("--fleet", type=Path, required=True, help="router fleet file")
-    options.add_argument("--router-url", required=True, help="URL of the router that serves")
+    options.add_argument("--router-url", required=True, help="router base URL")
     options.add_argument(
         "--journal", type=Path, required=True, help="request journal of the router"
     )
     options.add_argument(
-        "--engine", help="engine ID in the fleet file for requests to one engine, the first one"
+        "--engine",
+        help="engine ID in the fleet file for single-engine checks (default: first engine)",
     )
     options.add_argument(
         "--requests",
         type=int,
-        help="number of requests, or of pairs for cache: 300 for codes, 20 for lengths, 100 "
-        "for cache",
+        help="request count, or pair count for cache "
+        "(defaults: 300 for codes, 20 for lengths, 100 for cache)",
     )
     options.add_argument(
         "--tolerance", type=float, default=0.05, help="largest relative length difference"

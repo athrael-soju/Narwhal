@@ -37,20 +37,15 @@ UNKNOWN_PIXELS = 1024 * 1024
 # Most pixels that Pillow decodes: above twice Image.MAX_IMAGE_PIXELS, which is 89,478,485 in
 # Pillow 12, it raises DecompressionBombError instead of decoding the image.
 DECODED_PIXELS = 178_956_970
-# Pixels of one unit of the per-pixel feature, which keeps the features of a similar size.
 MEGAPIXEL = 1_000_000
-# Weight that each engine count keeps for the next one, so that the last 20 or so counts matter.
+# Exponential decay per count (effective window ~20 counts).
 FORGETTING = 0.95
-# Weight of the starting estimate against the counts, in counts. It is small, so that counts of
-# images of a few sizes outweigh it, and not 0, so that it settles what the counts leave open.
+# Small nonzero prior weight keeps underdetermined fits stable until varied sizes arrive.
 PRIOR_WEIGHT = 0.1
-# Largest factor between a count and the estimate of its request, beyond which the count is cut.
 SAMPLE_BAND = 2.0
-# Largest factor by which one engine count can change the estimate of any request with images,
-# give or take STEP_TOKENS for each image and each megapixel, so that a part at 0 can grow.
+# Per-update bound; STEP_TOKENS lets a zero coefficient grow again.
 STEP_FACTOR = 1.5
 STEP_TOKENS = 1.0
-# Base64 characters of a data: URL that the router decodes to find the image size.
 HEADER_CHARS = 1 << 18
 _JPEG_FRAMES = frozenset(range(0xC0, 0xD0)) - {0xC4, 0xC8, 0xCC}
 
@@ -206,24 +201,13 @@ def _dot(a: Iterable[float], b: Iterable[float]) -> float:
     return sum(x * y for x, y in zip(a, b, strict=True))
 
 
-# Tokens of a request with media: a part per request, a part per image, and a part per megapixel.
 PRIOR = (0.0, float(IMAGE_TOKENS), MEGAPIXEL / PIXELS_PER_TOKEN)
 
 
 class MediaTokens:
-    """Tokens of the media of a prompt, learned from engine counts.
+    """Estimated media token counts learned from engine tokenize responses."""
 
-    The estimate is `request + images * image + megapixels * pixel`, where `megapixels` sums the
-    pixels of each image clamped to the sizes that the image processor makes. The router fits
-    the three coefficients by least squares over the engine counts of requests whose image sizes
-    it read: recent counts weigh more, the starting values weigh as a tenth of a count, and no
-    coefficient goes below 0. Until counts span different sizes and numbers of images, the
-    starting values decide how the fit splits a count between the parts. Two bounds keep one
-    unusual request, such as a tiny image or many tools, from moving the estimate far: a count
-    beyond twice or half its estimate counts as that limit, and one count changes the estimate of
-    any request with images by at most `STEP_FACTOR`, give or take `STEP_TOKENS` for each image
-    and each megapixel.
-    """
+    # Fits (request, images, megapixels) via non-negative weighted least squares.
 
     def __init__(self, min_pixels: int = 0, max_pixels: int = 0) -> None:
         self.min_pixels = min_pixels
@@ -296,7 +280,7 @@ class MediaTokens:
         return best
 
     def _bounded(self, fit: list[float]) -> list[float]:
-        """Coefficients the largest part of the way to a fit that changes no corner too much."""
+        """Interpolated coefficients moving toward the fit within the per-corner step bound."""
         share = 1.0
         for corner in self._corners:
             old, new = _dot(self.coef, corner), _dot(fit, corner)

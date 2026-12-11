@@ -615,8 +615,7 @@ async def serve_request(
             events, endpoint=endpoint, choice_fields=router.engines.dialect.choice_fields
         )
         tokens = state.measured_tokens
-        # The estimate of a prompt with media can be far off, so its usage needs the engine's
-        # own count. Usage of other prompts takes the router's count or estimate, as before.
+        # Omit usage for estimated media prompts because pixel estimates are approximate.
         prompt = state.engine_prompt_tokens
         if prompt is None and not (state.input_source == "estimate" and has_media(body)):
             prompt = req.input_len

@@ -26,7 +26,6 @@ log = logging.getLogger("narwhal.router")
 HASH_THREAD_TOKENS = 8192
 TOKENIZE_BACKOFF_S = 1.0
 TOKENIZE_BACKOFF_MAX_S = 30.0
-# Shortest interval between two log lines about estimated media prompts.
 ESTIMATE_LOG_S = 60.0
 
 Sizing = tuple[int, dict[str, int], dict[str, int], dict[int, list[bytes]], str]
@@ -63,10 +62,7 @@ class RequestSizer:
         self._estimates_logged = (0, float("-inf"))
 
     async def size(self, body: dict[str, Any]) -> Sizing:
-        """Prompt token count of a body, its prefix cache evidence and the source of the count.
-
-        The source is `prompt` for token IDs, `engine` for an engine's count and `estimate`.
-        """
+        """Prompt token count, per-engine prefix cache evidence, and count source."""
         prompt = body.get("prompt")
         if (
             "messages" not in body
@@ -82,8 +78,7 @@ class RequestSizer:
             attempts = min(len(live), self.router.cfg.serving.max_attempts)
             tried: set[str] = set()
             timeout_s = self.router.cfg.tokenize_timeout_s
-            # The counts of a request with media share one deadline, because an engine decodes
-            # the media again for each count, and the estimate can stand in for the count.
+            # Share one deadline across media attempts so repeated image decoding stays bounded.
             deadline = asyncio.get_running_loop().time() + timeout_s
             for attempt in range(1, attempts + 1):
                 live = [inst for inst in live if inst.iid in self.router.membership]
@@ -100,13 +95,10 @@ class RequestSizer:
                     )
                 except EngineError as exc:
                     if media and _slow(exc):
-                        # A count that takes too long delays the engine's next counts but
-                        # doesn't eject it, because the engine is busy with the media.
+                        # Slow media tokenization backs off without penalizing engine health.
                         self._back_off(engine)
                         self._estimated(exc)
                         break
-                    # A count that the router could not send for lack of its own resources
-                    # says nothing about the engine, and another engine may still count it.
                     local = local_resource_failure(exc)
                     if not local:
                         self._count_failed(engine, exc)
@@ -115,6 +107,8 @@ class RequestSizer:
                         for inst in live
                         if inst.iid in self.router.membership and inst.iid not in tried
                     ]
+                    # transient() is False for local failures, but another engine may have an idle
+                    # keep-alive socket (no new FD), and media can fall back to an estimate.
                     retryable = local or transient(exc)
                     if attempt < attempts and retryable and untried:
                         continue

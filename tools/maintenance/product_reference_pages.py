@@ -100,24 +100,22 @@ REQUEST_LIMITS = (
 )
 
 MEDIA_TYPES_INTRO = (
-    "The router accepts media in chat `messages` only of the types that Narwhal is tested with "
-    "on the backend. For any other media type, it returns HTTP 400 before any engine receives "
-    "the request."
+    "In chat `messages`, the router accepts only media types tested on the backend. "
+    "For any other media type, it returns HTTP 400 before any engine receives the request."
 )
 
-# Label of each media type that the router reads from a content part.
 MEDIA_LABELS = {"image": "Images", "video": "Video", "audio": "Audio", "embedding": "Embeddings"}
 
 MEDIA_PARTS = (
-    "The router takes the media types of a content part from the part's `type`, and from each "
-    "media field that the part sets to a value other than null, whatever the part's `type`:"
+    "The router determines a content part's media types from its `type` field and from any "
+    "non-null media fields, regardless of `type`:"
 )
 
 MEDIA_TYPES = (
     "No backend is tested with embeddings. The `prompt_embeds` field of a content part in "
     "`messages` is an embedding. The top-level `prompt_embeds` field of `POST /v1/completions` "
     "is not a content part, and the router accepts it on every backend.\n\n"
-    "The `type` of a content part must be one of {text_parts}, or a part type of a tested media "
+    "A content part's `type` must be one of {text_parts}, or match a tested media "
     "type. The router also returns HTTP 400 for a content part with a `uuid`, because the "
     "engine would read media that it cached for another request. For the largest media that a "
     "request can carry, see [Request body](http-api/completions.md#request-body)."

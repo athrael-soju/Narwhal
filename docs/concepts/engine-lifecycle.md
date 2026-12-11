@@ -38,7 +38,7 @@ The sections below give the rules of each step, then the case of a [whole-wave d
 
 ## Drain
 
-A drain request specifies one engine, or every engine with `wave: true`. The router excludes each named engine from new placements at once and reads the start time of its process. A vLLM engine reports the start time itself. For a llama.cpp, SGLang or TensorRT-LLM engine, the router reads it from the attestation sidecar. When the router cannot read the start time, the engine is `blocked` and the request returns HTTP 503. The same request sent again retries the read. When the read failed because the router ran out of file descriptors or memory, the error says so.
+A drain request specifies one engine, or every engine with `wave: true`. The router excludes each named engine from new placements at once and reads the start time of its process. A vLLM engine reports the start time itself. For a llama.cpp, SGLang or TensorRT-LLM engine, the router reads it from the attestation sidecar. When the router cannot read the start time, the engine is `blocked` and the request returns HTTP 503. The same request sent again retries the read. If the read fails because the router ran out of file descriptors or memory, the router reports that in the error message.
 
 The router refuses a drain with HTTP 409 in these cases:
 

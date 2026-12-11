@@ -169,13 +169,16 @@ With `controller.advisory` set, the controller records each move that it would m
 
 ## Applying a role change
 
-With router-assigned roles, the change takes effect at once. New requests follow the new split, and the requests on the engine finish there. The router records how long that work took to finish in `drained_s` of the role change.
+With router-assigned roles, the change takes effect immediately. New requests use the updated split, in-flight requests finish on the engine, and the router records drain duration in `drained_s`.
 
-With engine-held roles, the engine must be idle. When no engine of the source role is idle, the controller keeps the least busy one out of new placements and records `blocked`. The hold lasts three times `controller.reactive.step_s`, and the controller can renew it while the engine still has work. Once the engine is idle, the router sends the role change and keeps the engine out of placement until the engine confirms. When the engine refuses or does not respond, the router ejects it with the cause `role_switch`. When the router cannot send the role change because it ran out of file descriptors or memory, it ejects nothing. It keeps the engine out of placement, lists it under `holds.role_switch` in the [router state](../reference/http-api/state.md#holds), and tries again after 1, 2, 4 and 8 seconds, then every 15 seconds, until the engine confirms. While a change waits, the controller moves no other engine. The router stops trying when the engine starts to drain, leaves the fleet or is ejected for another cause, when the router assigns the engine another role, or when the router loses its lease.
+With engine-held roles, the engine must be idle before switching. If every engine in the source role is busy, the controller holds the least busy one out of new placements for three times `controller.reactive.step_s` (renewing while work remains) and records `blocked`. Once idle, the router sends the role change and keeps the engine out of placement until it confirms:
+
+- **Engine refuses or times out:** The router ejects the engine with cause `role_switch`.
+- **Router runs out of file descriptors or memory:** The router keeps the engine in the fleet, holds it out of placement under `holds.role_switch` in [router state](../reference/http-api/state.md#holds), and retries after 1, 2, 4, and 8 seconds, then every 15 seconds until confirmed. While a retry is pending, the controller defers other role changes. Retries stop if the engine drains, leaves the fleet, is ejected for another cause, receives a new role assignment, or if the router loses its lease.
 
 ## Role floors
 
-`controller.min_prefill` and `controller.min_decode` set the minimum number of engines in each role. Idle engines switching into a role count toward that minimum, though an ejection can still drop a role below its floor. An engine whose role change waits for the router to free file descriptors or memory counts toward the minimum of its new role.
+`controller.min_prefill` and `controller.min_decode` set the minimum number of engines in each role. Idle engines switching into a role, including engines held under `holds.role_switch`, count toward that role's minimum, though an ejection can still drop a role below its floor.
 
 - When the available decode engines fall below `min_decode`, the monitoring pass moves one prefill engine to decode and runs no evaluation in that pass. This move skips the cooldown and never takes prefill below `min_prefill`.
 - When the available prefill engines fall below `min_prefill`, the controller moves the unpinned decode engine with the fewest requests to prefill at the start of its next call, and ends that call. This move skips the cooldown and the dwell time and never takes decode below `min_decode`.

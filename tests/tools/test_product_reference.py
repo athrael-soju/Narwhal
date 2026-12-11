@@ -178,7 +178,7 @@ def test_role_model_table_has_a_row_for_each_role_model():
     )
 
 
-def test_media_types_table_lists_the_tested_media_of_each_backend():
+def test_media_types_table_lists_backend_support():
     tables = backend_tables([backends.load("sglang"), backends.load("vllm")])
     media = tables[tables.index("## Media types") + 2]
     assert media.splitlines()[2:] == ["| `sglang` | None |", "| `vllm` | Images |"]

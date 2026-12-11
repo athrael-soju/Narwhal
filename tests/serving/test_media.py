@@ -39,13 +39,10 @@ TEXT = "What is in the picture?"
 MIN_PIXELS, MAX_PIXELS = 56 * 56, 28 * 28 * 1280
 # Image limits of a processor with 16 by 16 patches merged 2 by 2, from its size setting.
 LARGE_MODEL = {"serving": ServingPolicy(media_min_pixels=65536, media_max_pixels=16777216)}
-# Pixels of an image whose size the router can't read, without serving.media_max_pixels.
 UNKNOWN = 1024 * 1024
 # Image sizes of tools/measurement/media_check.py, from 448 to 1024 pixels wide.
 SIZES = [(448, 224), (530, 397), (612, 306), (694, 520), (777, 388), (859, 644), (941, 470)]
 SIZES.append((1024, 768))
-# Largest factor by which one count may change an estimate, give or take a token for each image
-# and each megapixel.
 STEP = 1.5
 
 
@@ -332,7 +329,7 @@ def errors(media: MediaTokens, counts: list[tuple[tuple[int, ...], float]]) -> l
     return found
 
 
-def test_a_model_with_a_fixed_number_of_tokens_per_image_converges():
+def test_fixed_tokens_per_image_converges():
     counts = [((w * h,), 20.0 + 256) for w, h in [(1, 1), *SIZES * 8]]
 
     found = errors(MediaTokens(), counts)
@@ -340,7 +337,7 @@ def test_a_model_with_a_fixed_number_of_tokens_per_image_converges():
     assert max(found[48:]) <= 0.25
 
 
-def test_the_estimate_follows_a_new_model():
+def test_estimate_adapts_to_new_model():
     media = MediaTokens()
     errors(media, [((w * h,), qwen(w * h)) for w, h in SIZES * 5])
 
@@ -349,7 +346,7 @@ def test_the_estimate_follows_a_new_model():
     assert max(found[16:]) <= 0.25
 
 
-def test_no_part_of_the_estimate_goes_below_0():
+def test_media_coefficients_stay_non_negative():
     media = MediaTokens()
 
     errors(media, [((w * h,), 600 - w * h / 1000) for w, h in SIZES * 10])
@@ -359,7 +356,7 @@ def test_no_part_of_the_estimate_goes_below_0():
 
 
 @pytest.mark.parametrize("tokens", [float("nan"), float("inf"), float("-inf")])
-def test_a_count_that_is_not_finite_is_ignored(tokens):
+def test_non_finite_count_ignored(tokens):
     media = MediaTokens()
     errors(media, [((w * h,), qwen(w * h)) for w, h in SIZES])
     before = list(media.coef)
@@ -453,11 +450,9 @@ async def test_a_slow_count_falls_back_to_the_learned_rate(
     counted, *estimated = journal()
     assert counted["input_len_source"] == "engine"
     assert [row["input_len_source"] for row in estimated] == ["estimate", "estimate"]
-    # The estimate learned from the count, which is above the starting estimate.
     for row in estimated:
         assert row["input_len"] == row["input_estimate"]
         assert row["input_len"] > int(len(TEXT) / 3.8) + prior(1280 * 480)
-    # Each estimated request asked one engine, and the second avoided the engine that was late.
     assert sorted(counts(engines)[1:]) == ["d0", "p0"]
     assert set(router.sizer.backoff) == {"p0", "d0"}
     assert failures == []

@@ -830,8 +830,8 @@ PAGES: tuple[Page, ...] = (
     Page(
         "reference/configuration/serving.md",
         "Serving",
-        "Fields of spec.serving: admission, limits, queue, retries and timeouts, with their "
-        "router fleet file keys, defaults and allowed values.",
+        "Fields of spec.serving: admission, limits, queue, retries, timeouts, and media, with "
+        "their router fleet file keys, defaults, and allowed values.",
         "`spec.serving` sets how the routers admit, queue, retry and bound requests. "
         + SPELLINGS.format(file=FLEET_FILE)
         + " For how admission and retries work, see "
@@ -869,9 +869,9 @@ PAGES: tuple[Page, ...] = (
                 "[Media URLs](../../concepts/security.md#media-urls).\n\n"
                 "Set `media_min_pixels` and `media_max_pixels` to `min_pixels` and "
                 "`max_pixels`, or to `size.shortest_edge` and `size.longest_edge`, in the "
-                "model's `preprocessor_config.json`. The router clamps the pixels of each image "
-                "to them when it estimates the tokens of a request with images. See "
-                "[Prompt length of media](../../concepts/architecture.md#prompt-length-of-media).",
+                "model's `preprocessor_config.json`. The router clamps each image's pixel count "
+                "to that range when estimating tokens for image requests. See "
+                "[Media prompt sizing](../../concepts/architecture.md#media-prompt-sizing).",
             ),
         ),
     ),

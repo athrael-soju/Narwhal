@@ -79,8 +79,8 @@ class AdmissionOut(BaseModel):
     media_length_estimates: int = Field(
         default=0,
         ge=0,
-        description="Requests with media whose prompt length the router estimated because no "
-        "engine counted it within `engine.tokenize_timeout_s` or without a transient error",
+        description="Media requests whose prompt length the router estimated after engine "
+        "tokenization timed out (`engine.tokenize_timeout_s`) or failed with transient errors",
     )
     rejected: int = Field(
         description="Requests rejected with HTTP 429 at the in-flight limit or on saturation, "
@@ -1446,8 +1446,8 @@ class RoleSwitchHoldOut(BaseModel):
     role: str = Field(description="Role that the router assigned to the engine")
     held_s: float = Field(description="Seconds since the router first failed to send the change")
     error: str = Field(
-        description="Last error of the change, which the router could not send because it ran "
-        "out of file descriptors or memory"
+        description="Error from the last failed attempt to send the role change (caused by file "
+        "descriptor or memory exhaustion)"
     )
 
 
@@ -1464,8 +1464,9 @@ class HoldsOut(BaseModel):
     )
     role_switch: list[RoleSwitchHoldOut] = Field(
         default_factory=list,
-        description="Engines whose role change waits until the router has the file descriptors "
-        "or memory to send it. While any change waits, the controller moves no other engine",
+        description="Engines waiting for the router to free file descriptors or memory before "
+        "sending their role change. While a role change is pending, the controller does not move "
+        "any other engine",
     )
 
 

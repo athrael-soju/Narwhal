@@ -315,7 +315,7 @@ Admission seats, queue depths, saturation and refusal counts.
 | `loop_lag_s` | number | Event loop scheduling delay that the latest 50 ms probe measured, in seconds. |
 | `sizing_delay_s` | number | Median prompt sizing time over the last 2 seconds, in seconds. 0 with fewer than 8 samples. |
 | `saturation_threshold_s` | number | Loop lag or sizing delay in seconds at which ingress rejects new requests as saturated, a quarter of `slo.ttft_s`. |
-| `media_length_estimates` | integer | Requests with media whose prompt length the router estimated because no engine counted it within `engine.tokenize_timeout_s` or without a transient error. |
+| `media_length_estimates` | integer | Media requests whose prompt length the router estimated after engine tokenization timed out (`engine.tokenize_timeout_s`) or failed with transient errors. |
 | `rejected` | integer | Requests rejected with HTTP 429 at the in-flight limit or on saturation, or with HTTP 503 while the router was not ready. A response of 400 or above that ends a request before dispatch without an outcome, other than 400, 404, 413 and 422, counts under the reason `unclassified`. `standby_refusals` are not counted. |
 | `refused` | integer | Number of requests refused by a projected TTFT or decode check of predictive admission. |
 | `standby_refusals` | map of integers | Requests this router rejected as a standby while its primary was live, by reason. The client retries them at the primary. |
@@ -554,7 +554,7 @@ Placement holds in effect.
 | --- | --- | --- |
 | `timed` | list of objects | Holds of `recovery.failure_quarantine_s` after a failed leg. |
 | `inference` | list of objects | Holds of inference suspects, which last until the inference probe passes. |
-| `role_switch` | list of objects | Engines whose role change waits until the router has the file descriptors or memory to send it. While any change waits, the controller moves no other engine. |
+| `role_switch` | list of objects | Engines waiting for the router to free file descriptors or memory before sending their role change. While a role change is pending, the controller does not move any other engine. |
 
 #### `holds.timed[]`
 
@@ -585,7 +585,7 @@ Engine kept out of placement until the router can send its role change.
 | `iid` | string | Engine ID. |
 | `role` | string | Role that the router assigned to the engine. |
 | `held_s` | number | Seconds since the router first failed to send the change. |
-| `error` | string | Last error of the change, which the router could not send because it ran out of file descriptors or memory. |
+| `error` | string | Error from the last failed attempt to send the role change (caused by file descriptor or memory exhaustion). |
 
 #### `breaker`
 

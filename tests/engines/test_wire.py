@@ -224,7 +224,7 @@ def test_descriptors_exhausted_reports_only_a_local_socket_error(monkeypatch, nu
 
 
 @pytest.mark.parametrize("exhausted", [True, False], ids=["out-of-descriptors", "unknown-name"])
-def test_a_resolver_error_is_local_only_while_no_socket_opens(monkeypatch, exhausted):
+def test_gaierror_is_local_only_when_descriptors_exhausted(monkeypatch, exhausted):
     error = chained(httpx.ConnectError("x"), socket.gaierror(socket.EAI_NONAME, "unknown"))
     found = OSError(errno.EMFILE, "x") if exhausted else None
     monkeypatch.setattr(wire_module, "descriptors_exhausted", lambda: found)

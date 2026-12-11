@@ -151,7 +151,7 @@ class SuspectVerifier:
         if verdict is None:
             self._probe_outcome(iid, "verify_health", "inconclusive")
             log.info(
-                "suspect %s probe inconclusive (control pool busy or router out of its own "
+                "suspect %s probe inconclusive (control pool busy or router out of local "
                 "resources); verdict deferred",
                 iid,
             )
@@ -323,7 +323,7 @@ class SuspectVerifier:
             else:
                 log.info(
                     "suspect %s inference probe inconclusive (control pool busy or router out "
-                    "of its own resources); verdict deferred",
+                    "of local resources); verdict deferred",
                     iid,
                 )
             return False

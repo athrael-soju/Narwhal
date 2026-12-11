@@ -28,22 +28,24 @@ To report a vulnerability, open a [GitHub security advisory](https://github.com/
 
 ## Media URLs
 
-An engine downloads the image, video and audio URLs in a chat request from its own network, where a client could point it at private services. By default, the router accepts only `data:` URLs for media and returns HTTP 400 for any other URL before it contacts an engine. It also refuses each media type that Narwhal is not tested with on the backend: see [Media types](../reference/backends.md#media-types).
+Engines download external image, video, and audio URLs from their own network, where a client could target private services. By default, the router accepts only `data:` URLs for media and only media types tested on the backend (only images on vLLM; see [Media types](../reference/backends.md#media-types)). Any other URL or untested media type returns HTTP 400 before the router contacts an engine.
 
-To let vLLM engines download media, list the hosts in `spec.serving.mediaDomains`. The router then also accepts HTTP and HTTPS URLs on those hosts, on any port. A listed host does not include its subdomains. `narwhal deploy` starts the engines with the same list and turns off redirects. Narwhal supports this setting only for vLLM, so `narwhal deploy` refuses it for SGLang and TensorRT-LLM.
+### Allowing external hosts (vLLM only)
 
-The list checks host names, not the addresses they resolve to. List only hosts whose DNS records and content you trust.
+To let vLLM engines fetch media over HTTP or HTTPS, list the trusted hostnames in `spec.serving.mediaDomains`. Each entry matches that exact hostname on any port, without subdomains, and matches hostnames rather than resolved IP addresses, so list only hosts whose DNS records and content you trust. `narwhal deploy` passes the list to vLLM (`--allowed-media-domains`) and disables redirects (`VLLM_MEDIA_URL_ALLOW_REDIRECTS=0`). SGLang and TensorRT-LLM do not support this setting, so `narwhal deploy` rejects it for those backends.
 
-Some audio and video formats can refer to other files, which the engine's decoder then reads from its own network. The router also checks media sent inline in a request:
+### Inline payload checks
 
-- Audio in an `audio_url` `data:` URL or an `input_audio` part must start as a WAV, FLAC, Ogg or MP3 file, in base64. The router checks the start of the file, not the declared type. An engine that can't decode the rest of the file may pass it to another decoder, so this check narrows the risk without removing it.
-- Video must come from a host in `spec.serving.mediaDomains`. The router refuses video in `data:` URLs, so SGLang and TensorRT-LLM fleets accept no video.
-- Images in `data:` URLs reach the engines unchanged.
-- The router refuses the `media_io_kwargs` request field, which lets some vLLM versions choose the decoder for a request.
+Some audio and video formats can reference external files that an engine's decoder would fetch over the network. For every request, the router applies these payload rules:
 
-The router can't check a file that an engine downloads from a listed host. Limit the engines' outbound network access to the hosts they need, such as the listed media hosts, the image registry and the model store. The router's checks add to that limit and don't replace it.
+- **Images:** `data:` URLs up to 178,956,970 pixels pass through unchanged; larger images return HTTP 400.
+- **Audio:** `audio_url` `data:` URLs and `input_audio` parts must begin with WAV, FLAC, Ogg, or MP3 magic bytes in base64 (ignoring the declared MIME type). Because a malformed payload can still reach a fallback decoder on an engine, this check reduces container spoofing rather than guaranteeing safe decoding.
+- **Video:** Only HTTP or HTTPS URLs on hosts in `spec.serving.mediaDomains` are permitted; video `data:` URLs return HTTP 400.
+- **Decoder overrides:** `media_io_kwargs` returns HTTP 400 so clients cannot pick a custom decoder on older vLLM builds.
 
-If you start vLLM yourself, set `serving.media_domains` in the router fleet file, pass the same hosts to `--allowed-media-domains`, and set `VLLM_MEDIA_URL_ALLOW_REDIRECTS=0`. The router cannot check these engine settings. Requests sent directly to an engine skip the router's check.
+### Network controls and manual vLLM launches
+
+The router never inspects files that engines download directly from allowed hosts. Restrict engine egress at the network layer to required destinations (allowed media hosts, the container registry, and the model store) and treat router checks as a second layer. If you launch vLLM manually, configure `serving.media_domains` in the router fleet file, pass the same hosts to `--allowed-media-domains`, and set `VLLM_MEDIA_URL_ALLOW_REDIRECTS=0`; the router cannot verify engine flags, and requests sent directly to an engine bypass router validation.
 
 ## Control token
 

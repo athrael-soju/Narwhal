@@ -138,11 +138,8 @@ async def check_process_identities(
         ]
 
         def deferred(spec: EngineSpec, cause: object, *, hold: bool) -> tuple[None, str]:
-            # The router ran out of its own resources, which says nothing about the engine:
-            # check it again on the next pass, and keep it out of placement meanwhile when it
-            # holds no trust yet or its role is unknown.
             log.info(
-                "%s: identity check deferred; the router ran out of its own resources: %s",
+                "%s: identity check deferred; router out of local resources: %s",
                 spec.iid,
                 cause,
             )
@@ -227,7 +224,7 @@ async def capture_process_identities(
         except (httpx.HTTPError, OSError, ValueError, KeyError, TypeError) as exc:
             if local_failure(exc):
                 failures[iid] = (
-                    f"process identity could not be read because the router ran out of its own "
+                    f"process identity could not be read because the router ran out of local "
                     f"resources ({type(exc).__name__}); repeat the request"
                 )
             elif isinstance(exc, OSError):
@@ -275,7 +272,7 @@ async def allow_profile_recovery(router: NarwhalRouter, iid: str) -> bool:
         except (httpx.HTTPError, OSError, ValueError, KeyError, TypeError) as exc:
             if local_failure(exc):
                 log.info(
-                    "%s: profile check deferred; the router ran out of its own resources: %s",
+                    "%s: profile check deferred; router out of local resources: %s",
                     iid,
                     exc,
                 )

@@ -18,24 +18,24 @@ SEEDS = ROOT / "tools" / "fuzzing" / "seeds" / "completion_body"
 
 
 @pytest.mark.parametrize("seed", sorted(SEEDS.iterdir()), ids=lambda path: path.name)
-def test_each_seed_is_accepted_or_refused(seed):
+def test_seed_accepted_or_refused(seed):
     completion_body.check(seed.read_bytes())
 
 
 @pytest.mark.parametrize("body", [b"", b"[]", b'{"prompt": 1}', b"\xff\xfe\x00"])
-def test_a_refused_body_passes(body):
+def test_refused_body_passes(body):
     completion_body.check(body)
 
 
 @pytest.mark.parametrize("seed", ["nan.json", "surrogate.json"])
-def test_a_body_the_router_cannot_encode_fails(monkeypatch, seed):
+def test_unencodable_body_fails_fuzz_check(monkeypatch, seed):
     monkeypatch.setattr(app, "parsed_json", json.loads)
 
     with pytest.raises(completion_body.UnexpectedOutcome, match="raised"):
         completion_body.check((SEEDS / seed).read_bytes())
 
 
-def test_a_parser_exception_fails(monkeypatch):
+def test_parser_exception_fails_fuzz_check(monkeypatch):
     def broken(*args: object) -> None:
         raise KeyError("prompt")
 
@@ -45,7 +45,7 @@ def test_a_parser_exception_fails(monkeypatch):
         completion_body.check(b'{"prompt": "hi"}')
 
 
-def test_a_refusal_without_a_4xx_status_fails(monkeypatch):
+def test_non_4xx_refusal_fails_fuzz_check(monkeypatch):
     monkeypatch.setattr(
         app, "_invalid_refusal", lambda *args: JSONResponse({"error": {}}, status_code=500)
     )
@@ -54,7 +54,7 @@ def test_a_refusal_without_a_4xx_status_fails(monkeypatch):
         completion_body.check(b"[]")
 
 
-def test_neither_setup_nor_the_module_import_needs_atheris():
+def test_import_and_setup_skip_atheris():
     tree = ast.parse(Path(completion_body.__file__).read_text())
     imported = [
         alias.name for node in tree.body if isinstance(node, ast.Import) for alias in node.names
@@ -65,7 +65,7 @@ def test_neither_setup_nor_the_module_import_needs_atheris():
     assert not [item for item in requirements if item.lower().startswith("atheris")]
 
 
-def test_a_fuzzer_without_backends_fails(monkeypatch):
+def test_missing_backends_fails_fuzz_check(monkeypatch):
     monkeypatch.setattr(completion_body.backends, "names", list)
 
     with pytest.raises(RuntimeError, match="no backend"):
