@@ -161,6 +161,13 @@ class LifecycleManager:
         retry = self.retries.setdefault(iid, RecoveryRetry(0, now + RECOVERY_RETRY_S[0]))
         return max(0.0, retry.due_at - now)
 
+    def retry_soon(self, engines: Iterable[str]) -> None:
+        """Undo the backoff step of engines whose validation the router could not run."""
+        now = self.router._clock()
+        for iid in engines:
+            attempts = max(0, self.retries[iid].attempts - 1) if iid in self.retries else 0
+            self.retries[iid] = RecoveryRetry(attempts, now + RECOVERY_RETRY_S[0])
+
     def wave_tried(self, pair: tuple[str, ...]) -> None:
         """Schedule the next fleet recovery attempt."""
         self.recovery_tried.add(pair)

@@ -22,7 +22,7 @@ from ...engines.client import EngineClient, client_options
 from ...engines.fence import StaleLeaseEpoch
 from ...engines.role_switch import ROLE_SWITCH_TIMEOUT_S
 from ...engines.trust import EngineTrust
-from ...engines.wire import Dial, dial_tcp
+from ...engines.wire import Dial, LocalFailure, dial_tcp, local_failure
 from ...observability.journal import RunJournal
 from ...observability.metrics.families import slo_histogram, slo_label
 from ...observability.metrics.traffic import AdoptedCounts
@@ -75,6 +75,9 @@ if TYPE_CHECKING:
     from ...runtime.state import HandoffWriter
 
 log = logging.getLogger("narwhal.router")
+# Waits before the router tries a role switch again after running out of its own resources.
+# The last wait repeats until the switch runs.
+LOCAL_SWITCH_RETRY_S = (1.0, 2.0, 4.0, 8.0, 15.0)
 
 
 class NarwhalRouter:
@@ -481,11 +484,61 @@ class NarwhalRouter:
         task.add_done_callback(self.role_switches.discard)
 
     async def _apply_switch(self, iid: str, role: Role) -> None:
+        availability = self.scheduler.availability
+        instance = self.monitor.instances.get(iid)
         error = await self._engine_side(iid, role, refresh=False, wait_releases=True)
+        tries = 0
+        waiting = None
+        try:
+            while isinstance(error, LocalFailure):
+                wait = LOCAL_SWITCH_RETRY_S[min(tries, len(LOCAL_SWITCH_RETRY_S) - 1)]
+                tries += 1
+                log.warning(
+                    "role switch of %s to %s could not run: %s; trying again in %gs",
+                    iid,
+                    role.value,
+                    error,
+                    wait,
+                )
+                # The engine stays out of placement as an idle engine switching into the role,
+                # and the controller moves no other engine until this switch runs.
+                waiting = availability.wait_for_switch(iid, role, error)
+                availability.switching.add(iid)
+                self.scheduler.refresh_floor_state()
+                try:
+                    await asyncio.sleep(wait)
+                finally:
+                    availability.switching.discard(iid)
+                if stopped := self._switch_stopped(iid, instance, role):
+                    log.warning("role switch of %s to %s stopped: %s", iid, role.value, stopped)
+                    return
+                error = await self._engine_side(iid, role, refresh=False, wait_releases=True)
+        finally:
+            if waiting is not None and availability.switch_waits.get(iid) is waiting:
+                del availability.switch_waits[iid]
+                self.scheduler.refresh_floor_state()
         if error is not None:
             log.warning("role switch of %s to %s failed: %s", iid, role.value, error)
             if not self.lease_lost:
                 self.scheduler.eject(iid, "role_switch")
+
+    def _switch_stopped(self, iid: str, instance: Instance | None, role: Role) -> str:
+        """Why a role switch that waits to run again no longer applies, or an empty string."""
+        availability = self.scheduler.availability
+        current = self.monitor.instances.get(iid)
+        if self.lease_lost:
+            return "the router lost its lease"
+        if iid not in self.membership or current is None:
+            return "the engine left the fleet"
+        if current is not instance:
+            return "the engine left the fleet and joined again"
+        if current.role is not role:
+            return f"the router now holds the engine in the {current.role.value} role"
+        if iid in availability.draining:
+            return "the engine is draining"
+        if iid in availability.ejected:
+            return "the engine was ejected"
+        return ""
 
     async def switch_role(self, iid: str, role: Role) -> str | None:
         """Switch an engine to a role and return the error, or None on success."""
@@ -547,7 +600,11 @@ class NarwhalRouter:
         except StaleLeaseEpoch as exc:
             lease_refused(self, exc)
             return str(exc)
-        except (httpx.HTTPError, ValueError) as exc:
+        except (httpx.HTTPError, OSError, ValueError) as exc:
+            if local_failure(exc):
+                return LocalFailure(f"{type(exc).__name__}: {exc}")
+            if isinstance(exc, OSError):
+                raise
             return f"{type(exc).__name__}: {exc}"
         finally:
             self.scheduler.availability.switching.discard(iid)

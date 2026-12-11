@@ -17,7 +17,7 @@ description: "Every field of the narwhal.state document that GET /narwhal/state 
 | --- | --- |
 | Does this router hold the lease, and at which epoch? | [`ha`](#ha): `role`, `epoch` and `holder`. `blocked` has the lease or takeover problem of the router, and is empty without one. |
 | Is an engine eligible for placement? | `accepts_new` of the engine in [`lifecycle.engines.*`](#lifecycleengines). |
-| Why is an engine out of placement? | `ejected`, `quarantined` and `draining` list the engines. [`holds`](#holds) and [`breaker`](#breaker) have the detail of a quarantine or an ejection, and `state` in [`lifecycle.engines.*`](#lifecycleengines) that of a drain. |
+| Why is an engine out of placement? | `ejected`, `quarantined` and `draining` list the engines. [`holds`](#holds) and [`breaker`](#breaker) have the detail of a quarantine, a waiting role change or an ejection, and `state` in [`lifecycle.engines.*`](#lifecycleengines) that of a drain. |
 | Which role does each engine have? | [`pools`](#pools): the engines of the prefill pool and of the decode pool. |
 | What did the role controller decide last? | [`control.last_decision`](#controllast_decision): the proposed split in `prefill` and `decode`, with `by`, `reason`, `result` and `applied`. |
 
@@ -554,6 +554,7 @@ Placement holds in effect.
 | --- | --- | --- |
 | `timed` | list of objects | Holds of `recovery.failure_quarantine_s` after a failed leg. |
 | `inference` | list of objects | Holds of inference suspects, which last until the inference probe passes. |
+| `role_switch` | list of objects | Engines whose role change waits until the router has the file descriptors or memory to send it. While any change waits, the controller moves no other engine. |
 
 #### `holds.timed[]`
 
@@ -574,6 +575,17 @@ Placement hold on one engine until an inference probe passes.
 | `iid` | string | Engine ID. |
 | `held_s` | number or null | Seconds since the hold started. |
 | `recorded_producers` | list of strings | Prefill engines of the failed decode streams that made the engine a suspect. The inference probe tries a live one of them first. |
+
+#### `holds.role_switch[]`
+
+Engine kept out of placement until the router can send its role change.
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `iid` | string | Engine ID. |
+| `role` | string | Role that the router assigned to the engine. |
+| `held_s` | number | Seconds since the router first failed to send the change. |
+| `error` | string | Last error of the change, which the router could not send because it ran out of file descriptors or memory. |
 
 #### `breaker`
 

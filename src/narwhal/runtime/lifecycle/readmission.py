@@ -19,6 +19,7 @@ from ...engines.attestation import (
 from ...engines.client import EngineError
 from ...engines.stream import sse_token_count
 from ...engines.validation import recovery_pairs, validation_pairs
+from ...engines.wire import LocalFailure, local_failure
 from ...profiling.generation import binding_digest, profile_generation_problems
 from ...profiling.store import ProfileStore
 from ...types import Instance, Role
@@ -48,6 +49,18 @@ class _Changed(ValueError):
     """Process or attestation change seen during validation."""
 
     pass
+
+
+READ_ERRORS = (httpx.HTTPError, OSError, ValueError, KeyError, TypeError)
+
+
+def _local(exc: BaseException) -> bool:
+    """Whether a read failed for lack of the router's resources, re-raising another OSError."""
+    if local_failure(exc):
+        return True
+    if isinstance(exc, OSError):
+        raise exc
+    return False
 
 
 async def validate_readmission(
@@ -98,14 +111,20 @@ class _Readmission:
         for spec in self.targets:
             self.router.trust.revoke(spec.url)
         loaded: dict[str, dict[str, Any]] = {}
-        async with httpx.AsyncClient(
-            timeout=self.cfg.health_timeout_s, transport=self.transport
-        ) as client:
-            for spec in self.participants:
-                await self._attest(client, spec, loaded)
-            self._compare_models(loaded)
-            for spec in self.targets:
-                await self._check_target(client, spec)
+        try:
+            async with httpx.AsyncClient(
+                timeout=self.cfg.health_timeout_s, transport=self.transport
+            ) as client:
+                for spec in self.participants:
+                    await self._attest(client, spec, loaded)
+                self._compare_models(loaded)
+                for spec in self.targets:
+                    await self._check_target(client, spec)
+        except OSError as exc:
+            if not local_failure(exc):
+                raise
+            for iid in self.engines:
+                outcome.fail_local(iid, f"validation could not start: {exc}")
         if outcome.failures:
             return outcome
         body = {
@@ -123,7 +142,10 @@ class _Readmission:
         if outcome.failures:
             return outcome
         for spec in self.targets:
-            if not await self.router.engines.healthy(spec.url):
+            healthy = await self.router.engines.healthy(spec.url)
+            if healthy is None:
+                outcome.fail_local(spec.iid, "final health check could not run")
+            elif not healthy:
                 outcome.fail(spec.iid, "final health failed after fabric validation")
             else:
                 outcome.ok(spec.iid, "final health")
@@ -203,7 +225,11 @@ class _Readmission:
         self, client: httpx.AsyncClient, spec: EngineSpec, loaded: dict[str, dict[str, Any]]
     ) -> None:
         router, outcome, engines = self.router, self.outcome, self.engines
-        if not await router.engines.healthy(spec.url):
+        healthy = await router.engines.healthy(spec.url)
+        if healthy is None:
+            outcome.fail_local(spec.iid, "health check could not run")
+            return
+        if not healthy:
             outcome.fail(spec.iid, "health did not answer 200")
             return
         outcome.ok(spec.iid, "health")
@@ -216,7 +242,12 @@ class _Readmission:
             payload = await read_attestation(
                 spec, timeout_s=self.cfg.health_timeout_s, client=client, nonce=nonce
             )
-        except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
+        except READ_ERRORS as exc:
+            if _local(exc):
+                outcome.fail_local(
+                    spec.iid, f"could not read the attestation: {type(exc).__name__}"
+                )
+                return
             router.trust.revoke(spec.url)
             outcome.fail(spec.iid, f"attestation unreadable: {type(exc).__name__}")
             return
@@ -229,7 +260,12 @@ class _Readmission:
                 nonce=nonce,
                 identify=fetch_spec_identity,
             )
-        except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
+        except READ_ERRORS as exc:
+            if _local(exc):
+                outcome.fail_local(
+                    spec.iid, f"could not read the process identity: {type(exc).__name__}"
+                )
+                return
             router.trust.revoke(spec.url)
             outcome.fail(spec.iid, f"process identity unreadable: {type(exc).__name__}")
             return
@@ -259,7 +295,9 @@ class _Readmission:
             switched = await router.resume_role(spec.iid)
         else:
             switched = None
-        if switched:
+        if isinstance(switched, LocalFailure):
+            outcome.fail_local(spec.iid, f"role switch could not run: {switched}")
+        elif switched:
             outcome.fail(spec.iid, f"role switch failed: {switched}")
         problems = profile_generation_problems(
             self.store, spec.iid, binding_digest(payload), contract=True
@@ -280,8 +318,11 @@ class _Readmission:
             )
             models.raise_for_status()
             names = [entry["id"] for entry in models.json().get("data", [])]
-        except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
-            outcome.fail(spec.iid, f"model list unreadable: {type(exc).__name__}")
+        except READ_ERRORS as exc:
+            if _local(exc):
+                outcome.fail_local(spec.iid, f"could not read the model list: {type(exc).__name__}")
+            else:
+                outcome.fail(spec.iid, f"model list unreadable: {type(exc).__name__}")
         else:
             if self.cfg.model not in names:
                 outcome.fail(spec.iid, f"serves {names}, expected {self.cfg.model}")
@@ -345,8 +386,13 @@ class _Readmission:
             choices = response.json().get("choices")
             if not isinstance(choices, list) or not choices:
                 raise ValueError("completion has no choices")
-        except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
-            outcome.fail(spec.iid, f"generation failed: {type(exc).__name__}")
+        except READ_ERRORS as exc:
+            if _local(exc):
+                outcome.fail_local(
+                    spec.iid, f"generation check could not run: {type(exc).__name__}"
+                )
+            else:
+                outcome.fail(spec.iid, f"generation failed: {type(exc).__name__}")
         else:
             outcome.ok(spec.iid, "generation")
 
@@ -379,7 +425,13 @@ class _Readmission:
                     outcome.fail(spec.iid, problem)
                 if problems:
                     router.scheduler.eject(spec.iid, "profile_generation")
-            except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
+            except READ_ERRORS as exc:
+                if _local(exc):
+                    outcome.fail_local(
+                        spec.iid,
+                        f"could not read the identity during validation: {type(exc).__name__}",
+                    )
+                    continue
                 identity_failed = True
                 outcome.fail(
                     spec.iid,
@@ -460,8 +512,12 @@ class _Readmission:
                 raise EngineError("decode", by_id[target].url, 502, "no tokens")
         except Exception as exc:
             detail = f"fabric {source}->{target}: {type(exc).__name__}: {exc}"
-            outcome.fail_fabric(source, detail)
-            outcome.fail_fabric(target, detail)
+            if local_failure(exc):
+                outcome.fail_local(source, detail)
+                outcome.fail_local(target, detail)
+            else:
+                outcome.fail_fabric(source, detail)
+                outcome.fail_fabric(target, detail)
         else:
             outcome.ok(source, f"fabric produce to {target}")
             outcome.ok(target, f"fabric consume from {source}")

@@ -11,12 +11,15 @@ import httpx
 
 from ..engines.client import EngineError
 from ..engines.connector import HandoffExpired
+from ..engines.wire import local_resource_failure
 
 
 def transient(exc: BaseException) -> bool:
     """Whether a failure may succeed on another attempt."""
     if isinstance(exc, HandoffExpired):
         return True
+    if local_resource_failure(exc):
+        return False
     if isinstance(exc, EngineError):
         return exc.status in (408, 429, 500, 502, 503, 504)
     if isinstance(exc, httpx.PoolTimeout):
@@ -78,6 +81,8 @@ class RetryBudget:
 
 def leg_failure_reason(exc: BaseException) -> str | None:
     """Engine fault class of a failed leg, or None for a client error."""
+    if local_resource_failure(exc):
+        return "local_resource"
     if isinstance(exc, EngineError):
         status = exc.status
         if 400 <= status < 500 and status not in (408, 429):

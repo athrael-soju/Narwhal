@@ -6,6 +6,7 @@ import logging
 import math
 from collections import Counter
 from collections.abc import Callable
+from dataclasses import dataclass
 from typing import Any
 
 from ..types import (
@@ -60,6 +61,16 @@ READMISSION_EVIDENCE = (*_RECOVERY_EVIDENCE, "lifecycle")
 HOLD_TIMED = "timed"
 HOLD_INFERENCE = "inference"
 HOLD_KINDS = (HOLD_TIMED, HOLD_INFERENCE)
+HOLD_ROLE_SWITCH = "role_switch"
+
+
+@dataclass
+class SwitchWait:
+    """Role switch that waits until the router has the resources to send it."""
+
+    role: Role
+    since: float
+    error: str
 
 
 def hold_kind(until: float) -> str:
@@ -91,6 +102,7 @@ class EngineAvailability:
         self._lost: set[str] = set()
         self.draining: set[str] = set()
         self.switching: set[str] = set()
+        self.switch_waits: dict[str, SwitchWait] = {}
         self.unattested: set[str] = set()
         self.roles_bound = False
         self.failures: dict[str, Counter[str]] = {klass: Counter() for klass in LEG_CLASSES}
@@ -153,6 +165,7 @@ class EngineAvailability:
         self.ejected.pop(iid, None)
         self.draining.discard(iid)
         self.switching.discard(iid)
+        self.switch_waits.pop(iid, None)
         self.unattested.discard(iid)
         for counter in self.failures.values():
             counter.pop(iid, None)
@@ -281,6 +294,13 @@ class EngineAvailability:
             self.unattested.discard(iid)
             self.refresh_floor_state()
 
+    def wait_for_switch(self, iid: str, role: Role, error: str) -> SwitchWait:
+        """Record a role switch of an engine that waits for the router's own resources."""
+        wait = self.switch_waits.get(iid)
+        since = wait.since if wait is not None and wait.role is role else self._clock()
+        self.switch_waits[iid] = SwitchWait(role, since, error)
+        return self.switch_waits[iid]
+
     def drain(self, iid: str) -> None:
         """Exclude an engine from new placements while it drains."""
         if iid not in self.monitor.instances:
@@ -395,6 +415,15 @@ class EngineAvailability:
             if hold_kind(until) == HOLD_TIMED:
                 row["remaining_s"] = max(0.0, until - now)
             out[hold_kind(until)].append(row)
+        out[HOLD_ROLE_SWITCH] = [
+            {
+                "iid": iid,
+                "role": wait.role.value,
+                "held_s": max(0.0, now - wait.since),
+                "error": wait.error,
+            }
+            for iid, wait in sorted(self.switch_waits.items())
+        ]
         return out
 
     def sweep_due(self, after_s: float) -> bool:

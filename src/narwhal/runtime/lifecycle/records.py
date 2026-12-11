@@ -48,11 +48,19 @@ class ValidationOutcome:
     checks: dict[str, list[str]] = field(default_factory=dict)
     failures: dict[str, list[str]] = field(default_factory=dict)
     fabric: dict[str, int] = field(default_factory=dict)
+    local: dict[str, int] = field(default_factory=dict)
 
     @property
     def passed(self) -> bool:
         """Whether no engine failed a check."""
         return not self.failures
+
+    @property
+    def inconclusive(self) -> bool:
+        """Whether every failed check failed for lack of the router's own resources."""
+        return bool(self.failures) and all(
+            len(failures) == self.local.get(iid, 0) for iid, failures in self.failures.items()
+        )
 
     def ok(self, iid: str, message: str) -> None:
         """Record a check passed by an engine."""
@@ -61,6 +69,11 @@ class ValidationOutcome:
     def fail(self, iid: str, message: str) -> None:
         """Record a check failed by an engine."""
         self.failures.setdefault(iid, []).append(message)
+
+    def fail_local(self, iid: str, message: str) -> None:
+        """Record a check that the router could not run for lack of its own resources."""
+        self.fail(iid, f"{message} (the router ran out of its own resources)")
+        self.local[iid] = self.local.get(iid, 0) + 1
 
     def fail_fabric(self, iid: str, message: str) -> None:
         """Record a failed handoff over the transfer fabric of an engine."""

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import contextlib
 import functools
 import inspect
 import logging
@@ -11,6 +12,7 @@ import math
 import socket
 import sys
 import time
+from pathlib import Path
 
 import uvicorn
 from fastapi import FastAPI
@@ -33,9 +35,14 @@ from .runtime.standby import MAX_HANDOFF_AGE_S
 from .serving.app import create_app
 
 server_log = logging.getLogger("uvicorn.error")
+log = logging.getLogger("narwhal.server")
 
 SHUTDOWN_DRAIN_S = 0.5
 STARTUP_FAILED_EXIT = 1
+# macOS can report an unlimited hard limit of open files, but refuses a soft limit above
+# OPEN_MAX. Linux reports a finite hard limit, and refuses one above fs.nr_open.
+OPEN_MAX = 10240
+NR_OPEN_PATH = Path("/proc/sys/fs/nr_open")
 
 
 LOG_LEVELS = {
@@ -77,6 +84,7 @@ def serve(argv: list[str] | None = None) -> int:
         ap.error(f"--shutdown-drain must be finite and nonnegative, got {args.shutdown_drain}")
 
     _configure_logging(args.log_level)
+    raise_open_file_limit()
     if (error := _port_in_use(args.port, args.host)) is not None:
         return failure("narwhal-serve", f"bind {args.host}:{args.port}", OSError(error), 1)
 
@@ -277,6 +285,47 @@ def _configure_logging(level: str) -> None:
     if LOG_LEVELS[level] != "DEBUG":
         for name in ("httpx", "httpx2"):
             logging.getLogger(name).setLevel(logging.WARNING)
+
+
+def _open_file_targets(hard: int, unlimited: int) -> list[int]:
+    """Soft limits of open files to try, highest first: the hard limit, fs.nr_open and OPEN_MAX."""
+    targets = [OPEN_MAX] if hard == unlimited else [hard, OPEN_MAX]
+    with contextlib.suppress(OSError, ValueError):
+        targets.append(int(NR_OPEN_PATH.read_text()))
+    return sorted({t for t in targets if hard == unlimited or t <= hard}, reverse=True)
+
+
+def raise_open_file_limit() -> int | None:
+    """Soft limit of open files after raising it toward the hard limit, or None without `resource`.
+
+    Each client request and each engine leg holds a socket, so the common soft limit of 1,024
+    runs out under a burst.
+    """
+    try:
+        import resource
+    except ImportError:
+        return None
+    soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+    unlimited = resource.RLIM_INFINITY
+    refusals: list[str] = []
+    for target in _open_file_targets(hard, unlimited):
+        if soft == unlimited or target <= soft:
+            break
+        try:
+            resource.setrlimit(resource.RLIMIT_NOFILE, (target, hard))
+        except (OSError, ValueError) as exc:
+            refusals.append(f"{target}: {exc}")
+            continue
+        break
+    if refusals:
+        log.warning("the system refused open file limits of %s", "; ".join(refusals))
+    soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+    log.info(
+        "open file limit: %s (hard limit %s)",
+        "unlimited" if soft == resource.RLIM_INFINITY else soft,
+        "unlimited" if hard == resource.RLIM_INFINITY else hard,
+    )
+    return soft
 
 
 def _lease_options(ap: argparse.ArgumentParser, args: argparse.Namespace) -> LeaseOptions:

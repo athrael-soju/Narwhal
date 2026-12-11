@@ -3,12 +3,16 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 
 import anyio
 import httpx
 import pytest
 
 from narwhal.config import EngineSpec
+from narwhal.engines.client import EngineClient, client_options
+from narwhal.engines.trust import EngineTrust
+from narwhal.runtime.lifecycle.identity import exclude_refused
 from narwhal.runtime.lifecycle.readmission import _Readmission, validate_readmission
 from narwhal.runtime.lifecycle.records import DrainRecord
 from narwhal.runtime.monitoring import run_controller
@@ -46,6 +50,61 @@ async def test_a_refused_connection_ejects_the_engine(fleet, engines):
 
     assert (await client.get("/narwhal/state")).json()["ejected"] == ["d0"]
     assert (await client.get("/health")).json()["available_instances"] == 2
+
+
+@pytest.fixture
+async def attested_fleet(build, connect, make_config, engines):
+    """Client and router of an attested fleet that holds a failed engine out for a minute."""
+    cfg = make_config(TWO_DECODES, failure_quarantine_s=60.0, serving=ServingPolicy(max_attempts=1))
+    app = build(cfg)
+    router = app.state.router
+    router.trust = EngineTrust(attested=True)
+    for spec in router.membership:
+        router.trust.grant(spec.url, 100.0)
+    router.engines = EngineClient(
+        **client_options(cfg),
+        transport=httpx.MockTransport(engines.http),
+        dial=engines.dial,
+        trust=router.trust,
+        on_refused=lambda url: exclude_refused(router, url),
+    )
+    return await connect(app), router
+
+
+async def test_a_router_out_of_descriptors_keeps_the_engine_in_placement(
+    attested_fleet, engines, journal, caplog
+):
+    client, router = attested_fleet
+    engines.exhausted.add("d0")
+
+    with caplog.at_level(logging.WARNING, logger="narwhal.engines"):
+        failed = await client.post("/v1/completions", json=PROMPT)
+
+    assert (failed.status_code, failed.headers["retry-after"]) == (503, "1")
+    assert failed.json()["error"]["message"] == "Router could not open an engine connection"
+    [row] = journal()
+    assert (row["terminal"], row["reason"]) == ("failed", "local_resource")
+    state = (await client.get("/narwhal/state")).json()
+    assert (state["ejected"], state["quarantined"]) == ([], [])
+    assert (await client.get("/health")).json()["available_instances"] == 3
+    assert router.trust.allows("http://d0:8000")
+    assert "kept the engines in placement" in caplog.text
+
+    engines.exhausted.clear()
+
+    assert (await client.post("/v1/completions", json=PROMPT)).status_code == 200
+
+
+async def test_a_refused_connection_holds_an_attested_engine_out(attested_fleet, engines):
+    client, router = attested_fleet
+    engines.refused.add("d0")
+
+    failed = await client.post("/v1/completions", json=PROMPT)
+
+    assert failed.status_code == 502
+    assert (await client.get("/narwhal/state")).json()["quarantined"] == ["d0"]
+    assert (await client.get("/health")).json()["available_instances"] == 2
+    assert not router.trust.allows("http://d0:8000")
 
 
 @pytest.mark.parametrize(

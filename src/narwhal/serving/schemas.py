@@ -1439,6 +1439,18 @@ class InferenceHoldOut(BaseModel):
     )
 
 
+class RoleSwitchHoldOut(BaseModel):
+    """Engine kept out of placement until the router can send its role change."""
+
+    iid: str = Field(description="Engine ID")
+    role: str = Field(description="Role that the router assigned to the engine")
+    held_s: float = Field(description="Seconds since the router first failed to send the change")
+    error: str = Field(
+        description="Last error of the change, which the router could not send because it ran "
+        "out of file descriptors or memory"
+    )
+
+
 class HoldsOut(BaseModel):
     """Placement holds in effect."""
 
@@ -1449,6 +1461,11 @@ class HoldsOut(BaseModel):
     inference: list[InferenceHoldOut] = Field(
         default_factory=list,
         description="Holds of inference suspects, which last until the inference probe passes",
+    )
+    role_switch: list[RoleSwitchHoldOut] = Field(
+        default_factory=list,
+        description="Engines whose role change waits until the router has the file descriptors "
+        "or memory to send it. While any change waits, the controller moves no other engine",
     )
 
 

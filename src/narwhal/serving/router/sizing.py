@@ -11,6 +11,7 @@ import httpx
 
 from ...engines.client import EngineError
 from ...engines.prefix import CacheNamespace, non_negative_ints, prefix_identities
+from ...engines.wire import local_resource_failure
 from ...types import Instance, Request
 from ..completion import cacheable_render
 from ..media import MediaTokens, prompt_parts
@@ -104,15 +105,20 @@ class RequestSizer:
                         self._back_off(engine)
                         self._estimated(exc)
                         break
-                    self._count_failed(engine, exc)
+                    # A count that the router could not send for lack of its own resources
+                    # says nothing about the engine, and another engine may still count it.
+                    local = local_resource_failure(exc)
+                    if not local:
+                        self._count_failed(engine, exc)
                     untried = [
                         inst
                         for inst in live
                         if inst.iid in self.router.membership and inst.iid not in tried
                     ]
-                    if attempt < attempts and transient(exc) and untried:
+                    retryable = local or transient(exc)
+                    if attempt < attempts and retryable and untried:
                         continue
-                    if media and transient(exc):
+                    if media and retryable:
                         self._estimated(exc)
                         break
                     raise

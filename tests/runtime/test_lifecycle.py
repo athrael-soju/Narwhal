@@ -228,6 +228,26 @@ def test_a_failed_automatic_recovery_is_retried_with_a_growing_wait(clocked_rout
     assert manager.retry_later("d0") == RECOVERY_RETRY_S[1]
 
 
+def test_a_recovery_the_router_could_not_run_keeps_its_backoff_step(clocked_router, clock):
+    router = clocked_router
+    manager = router.lifecycle
+    router.scheduler.eject("d0", "liveness")
+    assert manager.start_recovery_validation(["d0"])
+    manager.validation_failed(ValidationOutcome())
+    manager.retry_later("d0")
+    clock.advance(RECOVERY_RETRY_S[0])
+    manager.retry_started(["d0"])
+    attempts = manager.retries["d0"].attempts
+
+    manager.retry_started(["d0"])
+    manager.retry_soon(["d0"])
+
+    assert manager.retries["d0"].attempts == attempts
+    assert manager.retry_later("d0") == RECOVERY_RETRY_S[0]
+    manager.retry_started(["d0"])
+    assert manager.retry_later("d0") == RECOVERY_RETRY_S[attempts + 1]
+
+
 def test_recovery_validation_needs_an_ejected_engine(router):
     assert not router.lifecycle.start_recovery_validation(["d0"])
 

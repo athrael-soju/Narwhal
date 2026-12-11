@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import errno
 import json
 import socket
 from collections.abc import AsyncIterator, Callable, Iterable
@@ -57,6 +58,7 @@ class Engines:
         self.queued: dict[str, list[Reply]] = {}
         self.requests: list[tuple[str, str, dict[str, Any]]] = []
         self.refused: set[str] = set()
+        self.exhausted: set[str] = set()
         self.stalls = 0
         self._tasks: set[asyncio.Task[None]] = set()
         self._arrival = asyncio.Event()
@@ -104,10 +106,14 @@ class Engines:
     async def dial(self, host: str, port: int) -> socket.socket:
         """Socket connected to a fake engine, a refusal for a refused host, or no answer.
 
+        A dial to an exhausted host fails as a router with no file descriptor left does.
+
         While `stalls` is above 0, the next connection never completes and takes one from it.
         """
         if host in self.refused:
             raise ConnectionRefusedError(f"{host} refused")
+        if host in self.exhausted:
+            raise OSError(errno.EMFILE, "Too many open files")
         if self.stalls > 0:
             self.stalls -= 1
             await asyncio.Event().wait()

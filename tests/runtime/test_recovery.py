@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import errno
 from itertools import pairwise
 
 import httpx
@@ -32,6 +33,7 @@ class Fleet:
     def __init__(self) -> None:
         self.silent: set[str] = set()
         self.broken: set[str] = set()
+        self.unchecked: set[str] = set()
         self.validated: list[set[str]] = []
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
@@ -47,6 +49,9 @@ class Fleet:
         if self.broken.intersection(engines):
             for iid in engines:
                 outcome.fail(iid, "handoff failed")
+        elif self.unchecked.intersection(engines):
+            for iid in engines:
+                outcome.fail_local(iid, "attestation not read")
         return outcome
 
 
@@ -291,6 +296,26 @@ async def test_a_failed_recovery_waits_longer_after_each_round(ejected_router, f
 
 
 @pytest.mark.anyio
+async def test_a_recovery_the_router_could_not_run_is_tried_again_without_backoff(
+    ejected_router, fleet, clock
+):
+    router = ejected_router()
+    fleet.silent.add("p0")
+    fleet.unchecked.add("d0")
+    started = []
+    for _ in range(60):
+        attempts = len(fleet.validated)
+        await readmit(router, 10.0)
+        if len(fleet.validated) > attempts:
+            started.append(clock.now)
+        clock.advance(1.0)
+
+    waits = [later - earlier for earlier, later in pairwise(started)]
+
+    assert waits[:6] == [RECOVERY_RETRY_S[0]] * 6
+
+
+@pytest.mark.anyio
 async def test_a_recovery_leaves_the_roles_of_engines_that_an_operator_readmits(
     ejected_router, fleet, monkeypatch
 ):
@@ -324,3 +349,26 @@ def test_a_wave_validation_contacts_only_its_own_engines(ejected_router):
     assert validation._plan()
 
     assert {spec.iid for spec in validation.participants} == {"d0", "d1"}
+
+
+@pytest.mark.parametrize(
+    ("number", "raised"),
+    [(errno.EMFILE, None), (errno.ENOENT, FileNotFoundError)],
+    ids=["out-of-descriptors", "missing-file"],
+)
+@pytest.mark.anyio
+async def test_a_sidecar_check_that_cannot_open_its_client_finds_no_engine_yet(
+    ejected_router, monkeypatch, number, raised
+):
+    router = ejected_router()
+
+    def no_client(*args, **kwargs):
+        raise OSError(number, "no client")
+
+    monkeypatch.setattr(monitoring.httpx, "AsyncClient", no_client)
+
+    if raised is not None:
+        with pytest.raises(raised):
+            await monitoring.attested(router, list(SMALL))
+        return
+    assert await monitoring.attested(router, list(SMALL)) == []

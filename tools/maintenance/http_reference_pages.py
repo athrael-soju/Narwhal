@@ -259,6 +259,13 @@ COMPLETIONS = Page(
                     "yes",
                 ),
                 (
+                    "The router ran out of file descriptors or memory while it opened a "
+                    "connection to an engine",
+                    "503",
+                    "`admission`, `prefill` or `decode`",
+                    "yes",
+                ),
+                (
                     "`serving.request_timeout_s` expired before any output",
                     "504",
                     "`request_expired`",
@@ -437,8 +444,9 @@ STATE = Page(
                 (
                     "Why is an engine out of placement?",
                     "`ejected`, `quarantined` and `draining` list the engines. [`holds`](#holds) "
-                    "and [`breaker`](#breaker) have the detail of a quarantine or an ejection, "
-                    "and `state` in [`lifecycle.engines.*`](#lifecycleengines) that of a drain.",
+                    "and [`breaker`](#breaker) have the detail of a quarantine, a waiting role "
+                    "change or an ejection, and `state` in "
+                    "[`lifecycle.engines.*`](#lifecycleengines) that of a drain.",
                 ),
                 (
                     "Which role does each engine have?",
