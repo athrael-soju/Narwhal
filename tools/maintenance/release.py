@@ -226,12 +226,39 @@ def build_changelog(root: Path, value: str, date: str) -> list[Path]:
     return found
 
 
+def github_release_body(body: str) -> str:
+    """Format notes for GitHub with highlights and breaking changes above a collapsed log."""
+    sections = [
+        section.strip()
+        for section in re.split(r"(?=^### )", body.strip(), flags=re.M)
+        if section.strip()
+    ]
+    if not sections or not sections[0].startswith("### Highlights"):
+        return body.strip()
+    highlights, details = sections[0], sections[1:]
+    if not details:
+        return highlights
+    breaking: list[str] = []
+    for section in details:
+        for item in re.split(r"(?=^- )", section, flags=re.M):
+            stripped = item.strip()
+            if stripped.startswith("- **Breaking:** "):
+                breaking.append("- " + stripped.removeprefix("- **Breaking:** "))
+    parts = [highlights]
+    if breaking:
+        parts.append("### Breaking changes\n\n" + "\n".join(breaking))
+    parts.append(
+        "<details>\n<summary>Full changelog</summary>\n\n" + "\n\n".join(details) + "\n\n</details>"
+    )
+    return "\n\n".join(parts)
+
+
 def release_pr_body(value: str, date: str, body: str) -> str:
-    """Release pull request body containing the finalized changelog section."""
+    """Release pull request body containing the formatted GitHub release notes."""
     return (
         ":robot: I have created a release *beep* *boop*\n---\n\n\n"
         f"## [{value}] - {date}\n\n"
-        f"{body}\n\n"
+        f"{github_release_body(body)}\n\n"
         "---\n"
         "This PR was generated with "
         "[Release Please](https://github.com/googleapis/release-please). "
@@ -496,7 +523,7 @@ def publish(root: Path, dist: Path) -> None:
     expected = {f"narwhal_inference-{value}-py3-none-any.whl", f"narwhal_inference-{value}.tar.gz"}
     if set(files) != expected:
         raise ValueError("Expected exactly the versioned wheel and source archive")
-    body = notes(root, value)
+    body = github_release_body(notes(root, value))
     refs = command("git", "ls-remote", "origin", f"refs/tags/{tag}", f"refs/tags/{tag}^{{}}")
     if refs:
         resolved = dict(line.split()[::-1] for line in refs.splitlines())

@@ -34,7 +34,7 @@ Follow the [documentation style guide](../docs/contribute/style-guide.md#writing
 - Use active voice with real actors (`the router`, `narwhal`, `the controller`).
 - Leave out issue or pull request numbers and internal CI or refactoring details.
 - For a breaking change, use `.breaking.md` so Towncrier adds the `**Breaking:**` prefix automatically. For a breaking security or removal change, start the note with `**Breaking:**` and include `!` in the PR title.
-- Use `.highlight.md` sparingly for top-level release highlights. State the concrete change, measured impact with test conditions, or operator action without narrative filler.
+- Use `.highlight.md` sparingly for one-line top-level release highlights. When a release includes highlights, the GitHub release and release PR show `Highlights` and any `Breaking changes` on top with the remaining sections collapsed under `Full changelog`, while `CHANGELOG.md` keeps the full expanded sections.
 
 ## Preview the next release
 
