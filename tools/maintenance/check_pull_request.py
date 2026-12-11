@@ -140,20 +140,21 @@ def live_problems(
     if acceptance == "missing":
         yield (
             f"This PR requires live GPU tests ({names}), but the `{live_tests.PASSED}` label is "
-            f"missing. A maintainer must add `{live_tests.PASSED}` after reviewing the results "
-            f"(or `{live_tests.WAIVED}` to waive them). See {ACCEPT_LIVE_TESTS}"
+            f"missing. Add `{live_tests.PASSED}` once the description lists passing results and "
+            f"the tested commit SHA (or have a maintainer add `{live_tests.WAIVED}`). "
+            f"See {ACCEPT_LIVE_TESTS}"
         )
     elif acceptance == "outdated":
         yield (
             f"`{live_tests.PASSED}` was added before the latest commit{commit} for {names}. "
-            f"A maintainer must remove and re-add `{live_tests.PASSED}` to approve the current "
-            f"head commit. See {ACCEPT_LIVE_TESTS}"
+            f"To approve the current head commit, remove and re-add `{live_tests.PASSED}`. "
+            f"See {ACCEPT_LIVE_TESTS}"
         )
     elif acceptance == "force_pushed":
         yield (
             f"`{live_tests.PASSED}` was added before the latest force-push{commit} for {names}. "
-            f"A maintainer must remove and re-add `{live_tests.PASSED}` to approve the current "
-            f"head commit. See {ACCEPT_LIVE_TESTS}"
+            f"To approve the current head commit, remove and re-add `{live_tests.PASSED}`. "
+            f"See {ACCEPT_LIVE_TESTS}"
         )
     elif acceptance == "no_run":
         yield (
@@ -163,8 +164,8 @@ def live_problems(
         )
     elif acceptance != "accepted":
         yield (
-            f"The live test results for {names} require the `{live_tests.PASSED}` label from "
-            f"a maintainer. See {ACCEPT_LIVE_TESTS}"
+            f"The live test results for {names} require the `{live_tests.PASSED}` label. "
+            f"See {ACCEPT_LIVE_TESTS}"
         )
 
 

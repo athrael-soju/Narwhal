@@ -11,7 +11,7 @@ Authenticate clients at an ingress in front of Narwhal's serving routes. Operato
 | --- | --- | --- | --- |
 | None | A client | No part of Narwhal. An ingress in front of the routers must authenticate clients. | `POST /v1/completions`, `POST /v1/chat/completions`, `GET /v1/models`, `GET /health` and `GET /ready`. |
 | Control token | An operator's tool such as `narwhal fleet`, and each router of a pair | The router, for its fleet management and inspection routes. The witness, for lease requests. The standby, for the signature of the handoff. | Draining, readmitting, adding and removing engines. Reading `/narwhal/*` and `/metrics`. Claiming, renewing and releasing the router lease on a witness. |
-| Engine key | The router, `narwhal-check` and `narwhal-profile` | Each engine | Requests to the engine's own HTTP API. |
+| Engine key | The router, each attestation sidecar, `narwhal-check`, and `narwhal-profile` | Each engine | Requests to the engine's own HTTP API. |
 | Attestation key | Each attestation sidecar, to sign its attestations | The router, to verify them | Receiving the engine key and joining placement. |
 
 The control token and the engine key are the two credentials that callers present. The two values must differ, because every engine has the engine key: the router refuses to start when they are equal, `narwhal deploy` rejects equal values in the secrets file, and the NarwhalFleet schema rejects a `spec.controlTokenSecret` that names the same Secret and key as `spec.engines.apiKeySecret`.
@@ -65,7 +65,7 @@ Each target supplies the token in its own way:
 
 The engine key is the API key that the engines require on their own HTTP APIs. When the router fleet file sets a variable in `engine.engine_api_key_env`, the router reads the key from that variable and sends it to the engines as a bearer token. Each target supplies the key in its own way:
 
-- **SSH**: `engineKey` in the secrets file. The key is optional.
+- **SSH**: `engineKey` in the secrets file. Required for SGLang and optional for other backends.
 - **Kubernetes**: The Secret in `spec.engines.apiKeySecret`. Without that field, the controller generates a Secret that the fleet owns.
 - **Manually started router**: The variable in `engine.engine_api_key_env`. The key is optional.
 

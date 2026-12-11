@@ -228,7 +228,7 @@ Some SGLang tool parsers, such as `qwen3_coder`, `pythonic`, and `deepseekv3`, b
 
 An SGLang engine takes a model directory. A model file is refused.
 
-SGLang requires an admin key for requests that change an engine's role. Narwhal supplies the engine API key as both `--api-key` and `--admin-api-key`. On SSH hosts, set `engineKey` in the secrets file. On Kubernetes, use `spec.engines.apiKeySecret`.
+SGLang requires an admin key for requests that change an engine's role. Narwhal supplies the engine API key as both `--api-key` and `--admin-api-key`. On SSH hosts, set `engineKey` in the secrets file. On Kubernetes, the controller generates the key when `spec.engines.apiKeySecret` is unset.
 
 #### TensorRT-LLM
 
