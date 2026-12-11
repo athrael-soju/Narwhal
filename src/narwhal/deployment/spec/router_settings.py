@@ -16,6 +16,7 @@ from .fleet_resource.rules import array_field, string_field
 
 ENV = "NARWHAL_FLEET_SETTINGS"
 PROFILE_ENV = "NARWHAL_PROFILE_LIMITS"
+PREFILL_ON_DECODE_ENV = "NARWHAL_PROFILE_PREFILL_ON_DECODE"
 MEDIA_ENV = "NARWHAL_MEDIA_DOMAINS"
 MAX_MEDIA_DOMAINS = 64
 SECTIONS = ("controller", "serving", "recovery", "profiles")
@@ -401,8 +402,9 @@ def sections(spec: Mapping[str, Any]) -> dict[str, Any]:
 def env(spec: Mapping[str, Any]) -> dict[str, str]:
     """Environment variables that carry the settings of a fleet spec, when any are set.
 
-    The fit limits travel apart from the router settings, because only they rerun `profile`.
-    The media domains also have their own variable, because they rerun `discover`.
+    The fit limits travel apart from the router settings, and `serving.prefill_on_decode` also has
+    its own variable, because only these settings rerun `profile`. The media domains also have
+    their own variable, because they rerun `discover`.
     """
     found = sections(spec)
     limits = found.pop("profiles", None)
@@ -411,6 +413,8 @@ def env(spec: Mapping[str, Any]) -> dict[str, str]:
         variables[ENV] = json.dumps(found, sort_keys=True, separators=(",", ":"))
     if limits:
         variables[PROFILE_ENV] = json.dumps(limits, sort_keys=True, separators=(",", ":"))
+    if found.get("serving", {}).get("prefill_on_decode") is True:
+        variables[PREFILL_ON_DECODE_ENV] = "true"
     if domains := found.get("serving", {}).get("media_domains"):
         variables[MEDIA_ENV] = json.dumps(domains)
     return variables

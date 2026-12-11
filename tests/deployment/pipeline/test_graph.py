@@ -260,6 +260,7 @@ EVERY = set(DEPLOY_GRAPH.order())
     [
         ("access", {"access"}),
         ("release", EVERY - {"access", "profile", "calibrate"}),
+        ("profiling", {"profile", "fleet-limits", "preflight", "router-start", "trial"}),
         ("profile_method", {"profile", "fleet-limits", "preflight", "router-start", "trial"}),
         ("calibration_method", {"calibrate", "fleet-limits", "preflight", "router-start", "trial"}),
         ("topology", EVERY - {"access", "images", "model", "discover"}),

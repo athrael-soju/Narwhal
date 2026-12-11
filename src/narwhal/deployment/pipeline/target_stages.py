@@ -25,6 +25,12 @@ LIMITS_FILES = (
     "profiles.json",
     "profiles.samples.json",
 )
+PROFILE_SETTINGS = (
+    ("profiles", "max_decode_fit_mape"),
+    ("profiles", "max_decode_cv_mape"),
+    ("controller", "reactive", "movement_margin"),
+    ("serving", "prefill_on_decode"),
+)
 
 
 def capable(env: Mapping[str, str], capability: str) -> bool | None:
@@ -40,13 +46,15 @@ def capable(env: Mapping[str, str], capability: str) -> bool | None:
 
 
 def profile_fleet(source: Path, work: str, env: Mapping[str, str]) -> dict[str, Any]:
-    """Fleet file of the profile stage, with the fleet's fit limits and the work directory."""
+    """Fleet file of the profile stage, with its fit limits, lending setting and work directory."""
     fleet = _json(source)
     settings = router_settings.read(env)
     margin = settings.get("controller", {}).get("reactive", {}).get("movement_margin")
     router_settings.merge(fleet, {"profiles": settings.get("profiles", {})})
     if margin is not None:
         router_settings.merge(fleet, {"controller": {"reactive": {"movement_margin": margin}}})
+    if env.get(router_settings.PREFILL_ON_DECODE_ENV) == "true":
+        router_settings.merge(fleet, {"serving": {"prefill_on_decode": True}})
     fleet["profiles"]["path"] = f"{work}/profiles.json"
     return fleet
 
@@ -142,6 +150,10 @@ def limits_fleet(
     if not isinstance(candidate, (int, float)) or not math.isfinite(candidate):
         raise ValueError("the first-token calibration names no candidate deadline")
     fleet = _json(calibrated / "fleet.json")
+    # The calibrate copy carries the settings of the profile stage, which a later profile run
+    # may have changed without rerunning calibrate.
+    for path in PROFILE_SETTINGS:
+        _drop(fleet, path)
     engine = fleet.setdefault("engine", {})
     engine["first_token_timeout_s"] = round(candidate + values.margin_s, 6)
     targets = limits_slo(values, fleet, artifact, profiled / "profiles.json", context)
@@ -176,6 +188,15 @@ def restarted_engines(
     lifecycle = previous / "router" / "lifecycle.json"
     starts = _json(lifecycle).get("process_starts", {}) if lifecycle.is_file() else {}
     return iids, [f"{iid}={starts[iid]!r}" if iid in starts else iid for iid in iids]
+
+
+def _drop(fleet: dict[str, Any], path: tuple[str, ...]) -> None:
+    """Remove a nested key from a fleet file when it is present."""
+    node: Any = fleet
+    for part in path[:-1]:
+        node = node.get(part) if isinstance(node, dict) else None
+    if isinstance(node, dict):
+        node.pop(path[-1], None)
 
 
 def _json(path: Path) -> Any:
