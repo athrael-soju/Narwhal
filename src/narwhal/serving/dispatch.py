@@ -91,17 +91,9 @@ class Dispatcher:
             if phase is not Phase.PREFILL:
                 candidates = seated(router.scheduler.role_pool(role, live))
             else:
-                candidates = set()
                 if router.scheduler.prefill_on_decode:
                     router.scheduler.recheck_evidence(request, 0.0)
-                    own = seated(router.scheduler.own_prefill(live))
-                    health = router.scheduler.health
-                    probation = health.probation_set() if health is not None else None
-                    kept = [inst for inst in live if inst.iid in own]
-                    if router.scheduler.settle_on_own(request, kept, probation) is not None:
-                        candidates = own
-                if not candidates:
-                    candidates = seated(router.scheduler.prefill_pool(request, live)[0])
+                candidates = seated(router.scheduler.prefill_pool(request, live)[0])
             if not candidates:
                 return None
             excluded = set(router.monitor.instances) - candidates

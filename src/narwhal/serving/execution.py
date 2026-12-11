@@ -30,7 +30,7 @@ from ..types import Instance, Phase, Request, Role
 from .admission import PlacementRefused, QueueExpired
 from .completion import output_cap, prompt_token_count, reassemble
 from .dispatch import placement_hold
-from .handoff import handoff_bound
+from .handoff import first_token_limit, handoff_bound
 from .lifecycle import RequestLifecycle
 from .media import has_media
 from .outcomes import (
@@ -243,21 +243,25 @@ def _seated_decode_engines(router: NarwhalRouter, request: Request, exclude: set
 def _price_admission(state: RequestLifecycle, prefill: Instance) -> float:
     """Projected TTFT of a request on a prefill engine, saved as its admission price."""
     router, req = state.router, state.request
-    placement = router.scheduler.prefill_admission_price(req, prefill)
+    scheduler = router.scheduler
+    placement = scheduler.prefill_admission_price(req, prefill)
     elapsed = max(0.0, router._clock() - state.arrived)
     profile = router.profiles.get(prefill.iid)
     own = prefill_seconds(profile, req) if profile is not None else None
-    handoff = router.scheduler.handoff_s()
+    handoff = scheduler.handoff_s()
+    waits = scheduler.lent_waits()
     finite = math.isfinite(placement)
+    price = scheduler.first_token_s(req, prefill, placement, waits) if finite else math.inf
     state.admission_price = {
         "attempt": state.attempts + 1,
         "backlog_s": placement - own if finite and own is not None else None,
         "own_prefill_s": own,
         "elapsed_s": elapsed,
         "handoff_s": handoff,
-        "price_s": placement + elapsed + handoff if finite else None,
+        "decode_wait_s": scheduler.decode_wait_s(prefill.iid, waits),
+        "price_s": price if finite else None,
     }
-    return placement + elapsed + handoff
+    return price
 
 
 def _check_ttft(state: RequestLifecycle, priced: float) -> None:
@@ -305,23 +309,20 @@ def price_waiting(state: RequestLifecycle) -> float | None:
     probation = scheduler.health.probation_set() if scheduler.health is not None else None
     phase, req.phase = req.phase, Phase.PREFILL
     try:
-        tier = scheduler.own_prefill_meets(req, live, probation)
-        if tier is None:
-            candidates, borrowed = scheduler.prefill_pool(req, live)
-            if not candidates:
-                return None
-            prices = (
-                {inst.iid: scheduler.cost(req, inst, probation=probation) for inst in candidates}
-                if borrowed
-                else {}
-            )
+        candidates, borrowed = scheduler.prefill_pool(req, live)
+        if not candidates:
+            return None
+        if borrowed:
+            prices = {i.iid: scheduler.cost(req, i, probation=probation) for i in candidates}
             tier = scheduler.prefill_tier(req, candidates, prices, borrowed)
+            cheapest = scheduler.earliest_prefill(req, tier, prices, borrowed)[0]
+            placements = {cheapest.iid: scheduler.prefill_admission_price(req, cheapest, borrowed)}
         else:
-            borrowed = set()
-        placements = {
-            inst.iid: scheduler.prefill_admission_price(req, inst, borrowed) for inst in tier
-        }
-        cheapest = min(tier, key=lambda inst: (placements[inst.iid], inst.iid))
+            placements = {
+                inst.iid: scheduler.prefill_admission_price(req, inst, borrowed)
+                for inst in candidates
+            }
+            cheapest = min(candidates, key=lambda inst: (placements[inst.iid], inst.iid))
         priced = _price_admission(state, cheapest)
         _check_ttft(state, priced)
         check = _decode_slot_check(state, cheapest, priced)
@@ -668,7 +669,9 @@ async def _decode_attempt(
         engine_body,
         headers,
         handoff.result,
-        first_token_timeout_s=handoff.first_token_bound(router.cfg.first_token_timeout_s),
+        first_token_timeout_s=handoff.first_token_bound(
+            first_token_limit(router, prepared.decode.iid)
+        ),
         request_id=state.leg_id("decode"),
         rendezvous=handoff.rendezvous,
         prefill=handoff.task,

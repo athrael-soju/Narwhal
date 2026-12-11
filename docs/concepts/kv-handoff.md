@@ -75,6 +75,8 @@ The router must dispatch the decode leg within the bound after the prefill leg e
 
 The decode engine must return its first token within `engine.first_token_timeout_s` of the decode call. The limit includes the time of the KV transfer. With the concurrent connector, the limit starts when the prefill leg ends and is at most 30 s.
 
+A decode engine that lends prefill to other requests runs that prefill before the new leg. When the leg starts, the router adds the predicted time left of the lent prefill resident on the engine to the limit. An engine that stops answering still fails the leg once the longer limit passes. See [Prefill on decode engines](placement.md#prefill-on-decode-engines).
+
 A decode leg that misses the limit fails the attempt. The router also records the event as a risk for the role controller, which then collects demand evidence again before it moves a decode engine to prefill. See [Role control](role-control.md#demand-evidence).
 
 A deployment calibrates the limit from measured handoffs. See [Running preflight and calibration](../measure/preflight.md).

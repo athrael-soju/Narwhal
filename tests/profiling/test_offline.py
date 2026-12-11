@@ -94,6 +94,28 @@ def test_refit_rebuilds_prefill_and_keeps_the_decode_fit(sidecar, tmp_path, caps
     assert "refitted 2 profile(s)" in capsys.readouterr().out
 
 
+@pytest.mark.parametrize(
+    ("queue", "queue_c"),
+    [
+        pytest.param(None, None, id="no-bursts"),
+        pytest.param([[16, 1024, 16 * FakeEngine.prefill_s(1024)]], 0.01, id="bursts"),
+    ],
+)
+def test_refit_fits_the_queue_constant_to_the_new_curve(tmp_path, queue, queue_c):
+    sidecar = tmp_path / "saved.samples.json"
+    old = asdict(Profile(**measured("e0", ttft_c=0.5, ttft_queue_c=0.2)))
+    row = sample_row("e0", profile=old)
+    if queue is not None:
+        row["prefill_queue"] = {"samples": queue, "queue_c": 0.2}
+    sidecar.write_text(json.dumps({"engines": {"e0": row}}))
+    out = tmp_path / "profiles.json"
+
+    refit_saved_prefill(sidecar, out, {"e0"})
+
+    fitted = ProfileStore(out).get("e0").ttft_queue_c
+    assert fitted == (None if queue_c is None else pytest.approx(queue_c, rel=1e-3))
+
+
 def test_refit_fits_saved_warm_samples(tmp_path):
     sidecar = tmp_path / "saved.samples.json"
     row = sample_row("e0", cached_prefill={"samples": warm_samples()})

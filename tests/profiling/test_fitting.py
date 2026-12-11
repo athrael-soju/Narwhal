@@ -14,6 +14,7 @@ from narwhal.profiling.fitting import (
     decode_mape,
     fit_cached_prefill,
     fit_decode_plane,
+    fit_prefill_queue,
     fit_prefill_samples,
     fit_prefill_slowdown,
     fit_quadratic,
@@ -174,6 +175,39 @@ def test_fit_prefill_slowdown_clamps_a_speedup_to_zero():
 def test_fit_prefill_slowdown_rejects_unusable_runs(runs, message):
     with pytest.raises(ValueError, match=message):
         fit_prefill_slowdown(runs)
+
+
+def prefill_time(tokens: int) -> float:
+    """Prefill time of 0.1 ms per token plus a 10 ms constant."""
+    return 1e-4 * tokens + 0.01
+
+
+@pytest.mark.parametrize(
+    ("elapsed", "queue_c"),
+    [
+        pytest.param(16 * 0.11, 0.01, id="constant-for-each-prompt"),
+        pytest.param(0.11 + 15 * 0.1, 0.0, id="constant-once"),
+        pytest.param(0.11 + 15 * 0.09, 0.0, id="faster-than-the-curve"),
+    ],
+)
+def test_fit_prefill_queue_measures_what_each_queued_prompt_adds(elapsed, queue_c):
+    samples = [(16.0, 1000.0, elapsed), (16.0, 1000.0, elapsed + 0.5), (16.0, 1000.0, elapsed)]
+
+    assert fit_prefill_queue(samples, prefill_time, 0.01) == pytest.approx(queue_c)
+
+
+@pytest.mark.parametrize(
+    ("samples", "message"),
+    [
+        ([], "at least one burst"),
+        ([(1.0, 1000.0, 0.1)], "two prompts"),
+        ([(16.0, 1000.0, math.nan)], "finite"),
+    ],
+    ids=["no-bursts", "one-prompt", "not-finite"],
+)
+def test_fit_prefill_queue_rejects_unusable_bursts(samples, message):
+    with pytest.raises(ValueError, match=message):
+        fit_prefill_queue(samples, prefill_time, 0.01)
 
 
 @pytest.mark.parametrize(

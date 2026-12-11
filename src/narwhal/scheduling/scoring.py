@@ -32,6 +32,8 @@ def queue_prefill(
         choices = []
         for iid, profile in profiles.items():
             batched, constant = prefill_terms(profile, row)
+            if loads[iid] > 0:
+                batched += profile.ttft_queue_c or 0.0
             choices.append((loads[iid] + batched + constant, iid, batched, constant))
         completion, iid, batched, constant = min(choices)
         added = batched + max(0.0, constant - constants[iid])

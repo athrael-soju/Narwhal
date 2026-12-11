@@ -73,6 +73,8 @@ def test_a_sweep_writes_a_profile_bound_to_the_engine_generation(
     assert profile.decode_fit_mape < 0.01
     assert profile.generation_digest == timed_engines.digest("e0")
     assert profile.cached_ttft_a is None
+    assert profile.ttft_queue_c == pytest.approx(0.01, rel=1e-3)
+    assert len(evidence(tmp_path)["e0"]["prefill_queue"]["samples"]) == 3
     assert evidence(tmp_path)["e0"]["cached_prefill"]["reason"] == (
         "engine exports no prefix-cache hit counter"
     )

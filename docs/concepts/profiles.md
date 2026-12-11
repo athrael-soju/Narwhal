@@ -44,6 +44,16 @@ cached_prefill_time = cached_ttft_a * (2 * prefix * suffix + suffix^2)
 
 The prediction adds `ttft_split` when the suffix ends inside a block. If the request falls outside the measured prefix or suffix range, or the profile has no warm fit, the scheduler uses the cold curve. See [Prefix residency](prefix-residency.md).
 
+### Queue constant
+
+The curve comes from one prompt at a time, so it does not show what a prompt adds to a queue on a busy engine. After the cold sweep, `narwhal-profile` sends 16 cold prompts of the shortest sweep length at once, `--prefill-repeats` times, and times each burst until its last prompt finishes. From the median over the bursts it fits `ttft_queue_c`, the seconds that each prompt after the first adds beyond its predicted time without `ttft_c`:
+
+```text
+burst time = prefill_time(length) + 15 * (prefill_time(length) - ttft_c + ttft_queue_c)
+```
+
+A `ttft_queue_c` equal to `ttft_c` means that the engine prefills a queue no faster than one prompt at a time. A value of zero means that a queue pays the constant once. The fit counts a value below zero as zero. When the bursts fail, the profile has no `ttft_queue_c`, and the scheduler prices a queue with one shared constant. See [Placement](placement.md#queue-constant).
+
 ## Decode plane
 
 The decode plane predicts the interval between output tokens for a given batch size and KV token count. The scheduler uses it to calculate the largest batch that satisfies `slo.tpot_s`.

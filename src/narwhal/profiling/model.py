@@ -29,6 +29,7 @@ _FLOAT_FIELDS = (
     "cached_cv_mape",
     "decode_prefill_slowdown",
     "decode_prefill_max_share",
+    "ttft_queue_c",
 )
 
 
@@ -216,6 +217,7 @@ class Profile:
     cached_max_suffix_tokens: int | None = None
     decode_prefill_slowdown: float | None = None
     decode_prefill_max_share: float | None = None
+    ttft_queue_c: float | None = None
     nominal: bool = False
 
     def __post_init__(self) -> None:
@@ -403,6 +405,8 @@ def profile_row(profile: Profile) -> dict[str, Any]:
     if profile.decode_prefill_slowdown is None:
         for name in PREFILL_SHARE_FIELDS:
             del row[name]
+    if profile.ttft_queue_c is None:
+        del row["ttft_queue_c"]
     return row
 
 

@@ -236,15 +236,64 @@ def test_cheapest_own_prefill_prices_the_request_alone(build, request_for):
     assert scheduler.prefill_ready_s(request, scheduler.monitor.instances["p1"]) == 0.0
 
 
-def test_settle_on_own_keeps_prefill_engines_that_meet_ttft_warm_and_cold(lending, request_for):
+def test_a_prefill_borrows_an_idle_decode_engine_before_a_busy_prefill_engine(lending, request_for):
+    lending.monitor.dispatched("p0", request_for("r0", 300))
     request = request_for("r1", 100)
-    own = lending.own_prefill(lending.live_instances())
 
-    candidates, prices = lending.settle_on_own(request, lending.live_instances(), None)
+    assert lending.schedule(request).iid == "d1"
+    assert request.borrowed is True
+    assert lending.unserved == 0
 
-    assert ([i.iid for i in candidates], list(prices)) == (["p0"], ["p0"])
-    assert lending.own_prefill_meets(request, lending.live_instances(), None) == own
-    assert lending.settle_on_own(request_for("r2", 2000), lending.live_instances(), None) is None
+
+def test_a_lender_keeps_its_streams_when_the_first_token_gains_less_than_they_lose(
+    lending, request_for
+):
+    lending.monitor.dispatched("p0", request_for("r0", 300))
+    for iid in ("d1", "d2"):
+        for n in range(20):
+            lending.monitor.dispatched(iid, request_for(f"{iid}-{n}", 100, "decode", wanted_len=10))
+    request = request_for("r1", 100)
+
+    assert lending.borrows(request, lending.monitor.instances["d1"]) is True
+    assert lending.schedule(request).iid == "p0"
+
+
+def test_no_decode_engine_lends_while_a_decode_leg_waits_for_a_seat(lending, request_for):
+    lending.monitor.dispatched("p0", request_for("r0", 990))
+    lending.monitor.waiting["w0"] = request_for("w0", 100, "decode")
+    request = request_for("r1", 100)
+
+    assert lending.borrows(request, lending.monitor.instances["d1"]) is False
+    assert lending.schedule(request).iid == "p0"
+
+
+def test_without_lending_a_busy_prefill_engine_keeps_the_prefill(build, request_for):
+    scheduler = build("PDD", profile_fields=LENDER)
+    scheduler.monitor.dispatched("p0", request_for("r0", 300))
+    request = request_for("r1", 100)
+
+    assert scheduler.schedule(request).iid == "p0"
+    assert request.borrowed is False
+
+
+def test_placement_counts_the_time_a_request_waited_against_ttft(build, request_for, clock):
+    scheduler = build("PD")
+    request = request_for("r1", 100, arrived_at=clock.now - 0.95)
+
+    assert scheduler.schedule(request).iid == "p0"
+    assert scheduler.unserved == 1
+
+
+def test_the_first_token_waits_for_the_decode_engine_with_the_least_lent_prefill(
+    lending, request_for
+):
+    lending.monitor.dispatched("d1", request_for("b1", 500, borrowed=True))
+    lending.monitor.dispatched("d2", request_for("b2", 200, borrowed=True))
+    request = request_for("r1", 100)
+    p0, d2 = lending.monitor.instances["p0"], lending.monitor.instances["d2"]
+
+    assert lending.first_token_s(request, p0, 0.11) == pytest.approx(0.21)
+    assert lending.first_token_s(request, d2, 0.11) == pytest.approx(0.51)
 
 
 @pytest.fixture

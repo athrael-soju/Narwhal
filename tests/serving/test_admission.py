@@ -341,7 +341,9 @@ async def test_predictive_admission_serves_a_request_inside_the_budget(
     response = await client.post("/v1/completions", json=PROMPT)
 
     assert response.status_code == 200
-    assert journal()[0]["admission_price"]["own_prefill_s"] == pytest.approx(0.0101)
+    price = journal()[0]["admission_price"]
+    assert price["own_prefill_s"] == pytest.approx(0.0101)
+    assert price["decode_wait_s"] == 0.0
 
 
 async def test_predictive_admission_prices_queued_prefills_with_one_curve_constant(

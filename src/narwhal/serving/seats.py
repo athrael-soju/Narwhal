@@ -55,7 +55,15 @@ def prefill_seats(router: NarwhalRouter, iid: str) -> int:
     seconds = profile.prefill_time(max(1, round(mean)))
     if seconds <= 0:
         return 0
-    return max(1, math.floor(router.cfg.slo.ttft_s / seconds))
+    ttft_s = router.cfg.slo.ttft_s
+    if profile.ttft_queue_c is None:
+        return max(1, math.floor(ttft_s / seconds))
+    # Each prompt after the first adds its time without the curve constant, plus the queue
+    # constant, as in the prefill price.
+    step = max(0.0, seconds - profile.ttft_c) + profile.ttft_queue_c
+    if step <= 0:
+        return 0
+    return max(1, 1 + math.floor((ttft_s - seconds) / step))
 
 
 def decode_seat_map(router: NarwhalRouter) -> dict[str, int]:

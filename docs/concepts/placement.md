@@ -21,9 +21,25 @@ The profile of the engine predicts the prefill time in seconds from the prompt l
 
 An engine prefills resident prompts in shared batches. To estimate their total prefill time, the scheduler subtracts each prompt's constant from its predicted time, sums the results and adds back the largest constant once. The constant is `cached_ttft_c` for a warm prefill and `ttft_c` otherwise. The scheduler then adds the full predicted time of the incoming request. The decode-slot projection, role control and [prefill on decode engines](#prefill-on-decode-engines) use the same estimate.
 
-A price meets the budget when it is at most `slo.ttft_s`. Among the engines that meet the budget, the scheduler picks the one with the fewest resident decode tokens, then the lowest price.
+Suppose two resident prompts have predicted prefill times of 0.25 s and 0.20 s, each with a 0.05 s constant. Together they account for (0.25 - 0.05) + (0.20 - 0.05) + 0.05 = 0.40 s. The incoming prompt adds 0.30 s. With no probation penalty, the total is 0.70 s.
 
-Suppose two resident prompts have predicted prefill times of 0.25 s and 0.20 s, each with a 0.05 s constant. Together they account for (0.25 - 0.05) + (0.20 - 0.05) + 0.05 = 0.40 s. The incoming prompt adds 0.30 s. With no probation penalty, the total is 0.70 s, which meets a `slo.ttft_s` of 2 s.
+### Queue constant
+
+When the profile has `ttft_queue_c`, each prompt after the first in the queue also adds `ttft_queue_c`, and the incoming request joins the queue on the same terms instead of adding its full predicted time. `narwhal-profile` measures this constant with concurrent prompts, because an engine can take longer for a queue than one shared constant predicts. See [Profiles and cost models](profiles.md#queue-constant).
+
+In the example, with a `ttft_queue_c` of 0.05 s, the queue of the three prompts takes 0.20 + 0.15 + 0.25 + 0.05 + 2 * 0.05 = 0.75 s.
+
+### Projected first token
+
+The scheduler compares a projected time to first token with `slo.ttft_s`:
+
+```text
+projected first token = time since arrival + max(prefill price, decode wait) + mean handoff delay
+```
+
+The decode wait is the time until the decode engine with the least lent prefill finishes that prefill, leaving out the engine that would run the prefill. A decode leg waits behind the prefill that its engine runs for other requests. The wait is zero unless decode engines run prefill. For the handoff delay, see [Admission](admission.md#ttft-check).
+
+Among the engines whose projection meets the budget, the scheduler picks the one with the fewest resident decode tokens, then the lowest price. When a lending decode engine is among the candidates, it picks the earliest projected first token instead, and a prefill engine wins a tie.
 
 ## Decode price
 
@@ -64,13 +80,13 @@ With router-assigned roles, when no available engine has a role, any available e
 
 ## Requests that fit no engine
 
-When no candidate meets the budget, the scheduler still places the request and adds 1 to `unserved` in the state. It picks the engine with the fewest resident tokens of the other phase, then the lowest price. In `predictive` admission mode, the router checks the projected time to first token of the chosen prefill engine and refuses the request before the prefill starts. See [Admission and retries](admission.md).
+When no candidate meets the budget, the scheduler still places the request and adds 1 to `unserved` in the state. It picks the engine with the fewest resident tokens of the other phase, then the lowest price. A prefill leg that meets the budget nowhere stays off the lending decode engines. In `predictive` admission mode, the router checks the projected time to first token of the chosen prefill engine and refuses the request before the prefill starts. See [Admission and retries](admission.md).
 
 ## Seats
 
 Each engine has a seat limit for each phase:
 
-- **Prefill seats**: The number of prompts of mean length that the engine prefills within `slo.ttft_s`, at least 1. The mean covers the prompts of the last `controller.reactive.window_s`.
+- **Prefill seats**: The number of prompts of mean length that the engine prefills within `slo.ttft_s`, at least 1, priced as a queue when the profile has `ttft_queue_c`. The mean covers the prompts of the last `controller.reactive.window_s`.
 - **Decode seats**: The smaller of the sequence limit that the engine attests and the `decode_max_requests` of its profile.
 
 An engine whose limit for a phase is unknown has no seat limit in that phase. The prefill limit is unknown before the window has a prompt.
@@ -85,12 +101,17 @@ The `seats` object in the state reports the limits of each engine and the mean p
 
 - The engine has no pin, and the role controller has not reserved it for a role change.
 - Another decode engine is available.
+- No decode leg waits for a decode seat.
 - The engine's profile has the measured slowdown that prefill causes to its decode streams.
 - The KV tokens on the engine, with the prompt, fit the limit in the profile.
 - Every stream on the engine stays within `slo.tpot_s` with the slowdown.
 - The prefill takes at most the profiled share of the time that the streams have left.
 
-The scheduler uses the prefill engines when one of them meets the budget. It uses the lending decode engines when only they meet the budget. The journal row of the request records the role of the engine that ran the prefill in `prefill_role`.
+A lending engine joins the candidates when it brings the projected first token forward by more than the delay that the prefill adds to its streams. That delay is the prefill time the request adds to the engine, times `decode_prefill_slowdown`, times the decode legs on the engine. An engine without streams joins whenever its projection is earlier than that of every prefill engine. The scheduler then picks as described in [Projected first token](#projected-first-token).
+
+A decode leg on an engine that lends gets the time of the lent prefill resident on that engine on top of its first-token limit. See [KV handoff](kv-handoff.md#first-token-limit).
+
+The journal row of the request records the role of the engine that ran the prefill in `prefill_role`.
 
 ## What the operator observes
 

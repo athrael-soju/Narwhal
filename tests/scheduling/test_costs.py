@@ -8,6 +8,7 @@ from narwhal.scheduling.control import SLO
 from narwhal.scheduling.costs import decode_engine_prefill
 from narwhal.scheduling.health import DriftTracker
 from narwhal.scheduling.prefill import (
+    appended_prefill_seconds,
     batched_prefill_seconds,
     prefill_seconds,
     prefill_terms,
@@ -117,6 +118,32 @@ def test_a_prefill_behind_resident_legs_adds_its_full_prefill(build, request_for
     seconds = getattr(scheduler, estimate)(request_for("r2", 300), p0)
 
     assert seconds == pytest.approx(0.31 + 0.31)
+
+
+@pytest.mark.parametrize(
+    ("queue_c", "seconds"),
+    [
+        pytest.param(None, 0.42, id="no-queue-constant"),
+        pytest.param(0.01, 0.44, id="queue-constant-of-the-curve-constant"),
+        pytest.param(0.0, 0.41, id="queue-constant-of-zero"),
+    ],
+)
+def test_a_long_queue_pays_the_queue_constant_for_each_prompt(
+    make_profile, request_for, queue_c, seconds
+):
+    # Alone, each 100-token prompt takes 0.11 s, 0.01 s of it the curve constant.
+    profile = make_profile("e0", ttft_queue_c=queue_c)
+    inst = Instance("e0", "http://e0:8000")
+    inst.prefill = {f"r{i}": request_for(f"r{i}", 100) for i in range(3)}
+
+    assert appended_prefill_seconds(profile, inst, request_for("r3", 100)) == pytest.approx(seconds)
+
+
+def test_a_queued_prompt_adds_the_queue_constant_to_the_demand_price(make_profile):
+    assert batched_prefill_seconds(make_profile("e0", ttft_queue_c=0.01), 100) == pytest.approx(
+        0.11
+    )
+    assert batched_prefill_seconds(make_profile("e0"), 100) == pytest.approx(0.1)
 
 
 def test_a_decode_engine_prices_its_borrowed_prefills_with_one_constant(build, request_for):

@@ -97,7 +97,8 @@ def _lent_spans(
     The first leg runs from `start` until its predicted end or `now`, whichever is later.
     """
     # The engine prefills queued prompts in shared passes, so each later leg adds its time
-    # without the curve constant, plus what its constant exceeds the largest one ahead of it.
+    # without the curve constant, plus the queue constant and what its constant exceeds the
+    # largest one ahead of it.
     spans: list[tuple[float, float]] = []
     cursor = start
     before = 0.0
@@ -451,6 +452,20 @@ class InstanceMonitor:
             running = [_LentWindow(r.rid, *span) for r, span in zip(legs, spans, strict=True)]
         self._lent[iid] = history + running
         self._prune_lent(iid)
+
+    def lent_prefill_s(self, iid: str) -> float:
+        """Predicted seconds until an engine finishes the borrowed prefills resident on it."""
+        inst = self.instances.get(iid)
+        profile = self.profiles.get(iid) if self.profiles is not None else None
+        if inst is None or profile is None:
+            return 0.0
+        legs = [r for r in inst.prefill.values() if r.borrowed]
+        if not legs:
+            return 0.0
+        now = self._clock()
+        starts = {w.rid: w.start for w in self._lent.get(iid, ()) if w.rid is not None}
+        start = min(starts.get(legs[0].rid, now), now)
+        return max(0.0, _lent_spans(profile, legs, start, now)[-1][1] - now)
 
     def _timed(self, iid: str) -> list[str]:
         """Return IDs of started requests on `iid` for which the monitor records token timings."""

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import statistics
 import time
 
@@ -9,7 +10,7 @@ import httpx
 
 from ...engines.dialect import EngineDialect
 from .engine import completion_body, make_prompt
-from .sweep import PREFILL_LENS, PREFILL_REPEATS
+from .sweep import PREFILL_LENS, PREFILL_QUEUE_PROMPTS, PREFILL_REPEATS
 
 
 async def probe_prefill(
@@ -44,37 +45,82 @@ async def probe_prefill(
     samples: list[tuple[float, float]] = []
     for _ in range(repeats):
         for prompt, n in prompts:
-            body = completion_body(model, prompt, 1, dialect, dialect.cold_probe_extras())
             start = time.monotonic()
-            r = await client.post(
-                f"{url}/v1/completions", json=body, timeout=observation_timeout_s or 300.0
-            )
-            elapsed = time.monotonic() - start
-            if r.status_code != 200:
-                raise RuntimeError(
-                    f"prefill probe failed on {url} ({r.status_code}): {r.text[:200]}"
-                )
-            try:
-                result = r.json()
-                usage = result["usage"]
-                choices = result["choices"]
-                valid = (
-                    not result.get("error")
-                    and isinstance(usage, dict)
-                    and type(usage.get("prompt_tokens")) is int
-                    and usage["prompt_tokens"] == n
-                    and type(usage.get("completion_tokens")) is int
-                    and usage["completion_tokens"] == 1
-                    and isinstance(choices, list)
-                    and len(choices) == 1
-                    and choices[0]["finish_reason"] == "length"
-                )
-            except (ValueError, KeyError, TypeError, AttributeError):
-                valid = False
-            if not valid:
-                raise RuntimeError("prefill probe lacks a complete response with exact token usage")
-            samples.append((float(n), elapsed))
+            await _prefill_once(client, url, model, dialect, prompt, n, observation_timeout_s)
+            samples.append((float(n), time.monotonic() - start))
     for _, n in prompts:
         median = statistics.median(elapsed for length, elapsed in samples if length == n)
         print(f"    prefill {n:>6} tok -> {median * 1000:7.1f} ms median")
     return samples
+
+
+async def probe_prefill_queue(
+    client: httpx.AsyncClient,
+    url: str,
+    model: str,
+    dialect: EngineDialect,
+    target: int,
+    count: int = PREFILL_QUEUE_PROMPTS,
+    repeats: int = PREFILL_REPEATS,
+    chars_per_token: float = 3.8,
+    observation_timeout_s: float | None = None,
+) -> list[tuple[float, float, float]]:
+    """Prompt count, prompt length and elapsed time of each burst of concurrent cold prompts."""
+    prompt, n = await make_prompt(
+        client,
+        url,
+        model,
+        target,
+        dialect,
+        chars_per_token,
+        timeout_s=observation_timeout_s or 30.0,
+    )
+    samples: list[tuple[float, float, float]] = []
+    for _ in range(repeats):
+        start = time.monotonic()
+        await asyncio.gather(
+            *(
+                _prefill_once(client, url, model, dialect, prompt, n, observation_timeout_s)
+                for _ in range(count)
+            )
+        )
+        samples.append((float(count), float(n), time.monotonic() - start))
+    median = statistics.median(elapsed for _, _, elapsed in samples)
+    print(f"    prefill queue {count} x {n} tok -> {median * 1000:7.1f} ms median")
+    return samples
+
+
+async def _prefill_once(
+    client: httpx.AsyncClient,
+    url: str,
+    model: str,
+    dialect: EngineDialect,
+    prompt: str,
+    n: int,
+    observation_timeout_s: float | None,
+) -> None:
+    """Send one cold one-token completion and check its token usage."""
+    body = completion_body(model, prompt, 1, dialect, dialect.cold_probe_extras())
+    timeout = observation_timeout_s or 300.0
+    r = await client.post(f"{url}/v1/completions", json=body, timeout=timeout)
+    if r.status_code != 200:
+        raise RuntimeError(f"prefill probe failed on {url} ({r.status_code}): {r.text[:200]}")
+    try:
+        result = r.json()
+        usage = result["usage"]
+        choices = result["choices"]
+        valid = (
+            not result.get("error")
+            and isinstance(usage, dict)
+            and type(usage.get("prompt_tokens")) is int
+            and usage["prompt_tokens"] == n
+            and type(usage.get("completion_tokens")) is int
+            and usage["completion_tokens"] == 1
+            and isinstance(choices, list)
+            and len(choices) == 1
+            and choices[0]["finish_reason"] == "length"
+        )
+    except (ValueError, KeyError, TypeError, AttributeError):
+        valid = False
+    if not valid:
+        raise RuntimeError("prefill probe lacks a complete response with exact token usage")

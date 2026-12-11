@@ -36,7 +36,7 @@ This command profiles all engines listed in the fleet file:
 narwhal-profile --fleet fleet.json
 ```
 
-For each engine, the command checks the health route, reads the engine's context limit and excludes measurement points that exceed it. It then measures the prefill time at each input length, the token interval at each decode input length and concurrency, and the prefill time of each cached prefix and uncached suffix length, and fits one profile.
+For each engine, the command checks the health route, reads the engine's context limit and excludes measurement points that exceed it. It then measures the prefill time at each input length, the time of bursts of concurrent prompts at the shortest length, the token interval at each decode input length and concurrency, and the prefill time of each cached prefix and uncached suffix length, and fits one profile.
 
 The command profiles engines on dedicated devices concurrently, each in a separate process, so that reading one engine's token streams does not delay the timing of another's. It profiles engines that share devices one after another.
 
@@ -109,7 +109,7 @@ The command fails when the stores together miss an engine of the fleet file. Set
 
 ### Refit the prefill curves
 
-`--refit-samples` fits the prefill curves again from a saved sample sidecar and keeps the decode fits. It sends no requests to the engines. The sidecar must cover every engine of the fleet file, and `--out` must be a new store:
+`--refit-samples` fits the prefill curves again from a saved sample sidecar and keeps the decode fits. It fits `ttft_queue_c` again from the saved bursts, and drops it when the sidecar has no bursts and the cold curve changed. It sends no requests to the engines. The sidecar must cover every engine of the fleet file, and `--out` must be a new store:
 
 ```bash
 narwhal-profile --fleet fleet.json --refit-samples profiles.samples.json --out profiles-refit.json

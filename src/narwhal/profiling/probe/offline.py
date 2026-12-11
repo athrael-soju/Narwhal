@@ -30,7 +30,7 @@ from ..model import (
 )
 from ..store import ProfileStore, measured_evidence
 from .engine import kv_capacity
-from .instance import prefill_fields
+from .instance import prefill_fields, queue_constant
 from .warm import apply_cached_fit
 
 
@@ -43,6 +43,15 @@ def _valid_cached_samples(samples: Any) -> bool:
             for key in ("prefix_tokens", "suffix_tokens", "seconds")
         )
         for sample in samples
+    )
+
+
+def _valid_queue_samples(samples: Any) -> bool:
+    return isinstance(samples, list) and all(
+        isinstance(point, list)
+        and len(point) == 3
+        and all(type(value) in (int, float) for value in point)
+        for point in samples
     )
 
 
@@ -91,8 +100,17 @@ def refit_saved_prefill(samples_path: Path, output_path: Path, engine_ids: set[s
                 **cold,
                 **dict.fromkeys(CACHED_PROFILE_FIELDS),
                 **(dict.fromkeys(PREFILL_SHARE_FIELDS) if stale else {}),
+                **({"ttft_queue_c": None} if stale else {}),
             }
         )
+        queue = (row.get("prefill_queue") or {}).get("samples")
+        if queue:
+            if not _valid_queue_samples(queue):
+                raise ValueError(f"{iid}: saved prefill queue samples are invalid")
+            samples_row: dict[str, object] = {}
+            fitted = queue_constant(updated, [tuple(point) for point in queue], samples_row)
+            updated = replace(updated, ttft_queue_c=fitted)
+            row["prefill_queue"] = samples_row["prefill_queue"]
         cached = row.get("cached_prefill") or {}
         if cached.get("reason") is not None and cached.get("cv_mape") is None:
             row["cached_prefill"] = {

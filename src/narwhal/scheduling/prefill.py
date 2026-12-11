@@ -8,6 +8,7 @@ from ..profiling.model import Profile
 from ..types import Instance, Request
 
 __all__ = [
+    "appended_prefill_seconds",
     "batched_prefill_seconds",
     "prefill_seconds",
     "prefill_terms",
@@ -49,11 +50,13 @@ def queued_prefill_ends(
 ) -> list[float]:
     """Predicted prefill end of each request queued on the engine of a profile, in queue order."""
     # The engine prefills queued prompts in shared passes, which pay the curve's constant once.
+    # Each prompt after the first also pays the queue constant measured with concurrent prompts.
+    queue = profile.ttft_queue_c or 0.0
     ends: list[float] = []
     total = constant = 0.0
     for request in requests:
         batched, own = prefill_terms(profile, request, warm=warm)
-        total += batched
+        total += batched + (queue if ends else 0.0)
         constant = max(constant, own)
         ends.append(total + constant)
     return ends
@@ -72,9 +75,20 @@ def resident_prefill_seconds(profile: Profile, inst: Instance, *, warm: bool = T
     return queued_prefill_seconds(profile, inst.prefill.values(), warm=warm)
 
 
+def appended_prefill_seconds(
+    profile: Profile, inst: Instance, request: Request, *, warm: bool = True
+) -> float:
+    """Predicted time until an engine finishes the prefill of a request queued behind its own."""
+    if profile.ttft_queue_c is not None and inst.prefill:
+        return queued_prefill_seconds(profile, [*inst.prefill.values(), request], warm=warm)
+    own = prefill_seconds(profile, request) if warm else profile.prefill_time(request.input_len)
+    return resident_prefill_seconds(profile, inst, warm=warm) + own
+
+
 def batched_prefill_seconds(profile: Profile, input_len: int, cached: int = 0) -> float:
-    """Predicted prefill time of a prompt without the constant paid once per batch."""
+    """Predicted time that a prompt adds to a queue: no batch constant, plus the queue constant."""
+    queue = profile.ttft_queue_c or 0.0
     warm = warm_prefill_time(profile, input_len, cached)
     if warm is not None and profile.cached_ttft_c is not None:
-        return max(0.0, warm - profile.cached_ttft_c)
-    return max(0.0, profile.prefill_time(input_len) - profile.ttft_c)
+        return max(0.0, warm - profile.cached_ttft_c) + queue
+    return max(0.0, profile.prefill_time(input_len) - profile.ttft_c) + queue

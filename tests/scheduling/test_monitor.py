@@ -588,3 +588,23 @@ def test_removing_an_engine_forgets_its_stall(monitor, request_for):
     monitor.dispatched("d1", request_for("r1", phase="decode", prefill_instance="p0"))
 
     assert monitor.decode_stalled("d1") is False
+
+
+@pytest.mark.parametrize(
+    ("borrowed", "sent", "elapsed", "seconds"),
+    [
+        pytest.param(True, False, 0.0, 0.11, id="placed"),
+        pytest.param(True, True, 0.05, 0.06, id="half-run"),
+        pytest.param(True, True, 0.5, 0.0, id="past-its-prediction"),
+        pytest.param(False, True, 0.0, 0.0, id="own-prefill"),
+    ],
+)
+def test_lent_prefill_s_counts_what_is_left_of_the_borrowed_legs(
+    lending, request_for, clock, borrowed, sent, elapsed, seconds
+):
+    lending.dispatched("d1", request_for("b1", 100, borrowed=borrowed))
+    if sent:
+        lending.prefill_sent("d1", "b1")
+    clock.advance(elapsed)
+
+    assert lending.lent_prefill_s("d1") == pytest.approx(seconds)
