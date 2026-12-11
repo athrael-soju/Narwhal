@@ -6,6 +6,34 @@ All notable changes to Narwhal are documented in this file. Releases after 0.52.
 
 <!-- towncrier release notes start -->
 
+## [0.58.0] - 2026-12-11
+
+### Highlights
+
+- **Prefill burst pricing and selective lending:** 16-prompt burst profiling (method version 3) and stricter decode-engine lending cut 256-request burst p90 TTFT to 1.63 to 1.81 s (down from 2.40 to 2.51 s) with zero HTTP 504s on an 8-GPU H100 vLLM fleet (`narwhal deploy run` re-profiles on upgrade).
+- **Media validation and image prompt sizing:** Chat `messages` validation rejects untested media and unlisted external URLs with HTTP 400 (only vLLM images are accepted), and estimates image tokens from `data:` URL dimensions refined by engine counts.
+- **File-descriptor resilience:** `narwhal-serve` raises its soft open-file limit at startup and isolates `EMFILE`, `ENFILE`, `ENOBUFS`, and `ENOMEM` as `503 local_resource` without ejecting healthy engines, cutting burst-load 503s to 0 (down from 25 to 404) on an 8-GPU H100 vLLM fleet.
+- **Signed build provenance:** Each GitHub release attaches `narwhal-inference.intoto.jsonl` for offline verification of the wheel and source distribution with `gh attestation verify`.
+
+### Added
+
+- Journal request rows add `input_len_source` (`prompt`, `engine`, or `estimate`) and `input_estimate`, and `narwhal_media_length_estimates_total` counts estimated media requests. Set `serving.media_min_pixels` and `serving.media_max_pixels` (`spec.serving.mediaMinPixels` and `spec.serving.mediaMaxPixels`) to match your model's image-processor bounds.
+- Releases include `narwhal-inference.intoto.jsonl` for verifying wheel and source distributions with `gh attestation verify <file> --repo athrael-soju/Narwhal --bundle narwhal-inference.intoto.jsonl`.
+- `narwhal-profile` times 16-prompt bursts to record `ttft_queue_b` and `ttft_queue_c` (profiling method version 3), which the router uses to price prefill queues and role-control demand. `narwhal deploy run` re-profiles on upgrade. Roll back profile stores alongside older routers.
+
+### Changed
+
+- **Breaking:** Chat `messages` validation returns HTTP 400 before contacting an engine for untested media (only vLLM images are accepted), `data:` images over 178,956,970 pixels, parts with `uuid` or unknown `type`, `mm_processor_kwargs`, `media_io_kwargs`, video `data:` URLs, non-WAV/FLAC/Ogg/MP3 inline audio, and URLs outside `spec.serving.mediaDomains` (`serving.media_domains`). Remove `VLLM_MEDIA_CONNECTOR` and `VLLM_MEDIA_URL_ALLOW_REDIRECTS` from `NARWHAL_ENGINE_ENV`.
+- With `spec.serving.prefillOnDecode: true` (`serving.prefill_on_decode`), decode engines lend prefill only when they beat prefill engines after decode delay plus 5% of `slo.ttft_s`, a decode slot will be free, and waiting legs keep 20% first-token slack. Decode legs on a lending engine extend `engine.first_token_timeout_s` by remaining lent-prefill time.
+- Image prompt sizing estimates tokens from `data:` URL dimensions and refines weights from engine counts. On tokenization timeout (`engine.tokenize_timeout_s`) or transient errors, the router uses the estimate and omits `usage` on non-streaming responses without engine counts.
+- Placement checks prefill legs against `slo.ttft_s * (1 + serving.admission_margin)` including wait time, handoff delay, and lent-prefill decode wait (`admission_price.decode_wait_s`), and excludes handoffs overlapping lent prefill from handoff delay tracking.
+
+### Fixed
+
+- `expected_packages` and `runtime.expected_packages` accept matching releases with any local version label (such as `2.13.0+cu130`) for unlabeled pins (`2.13.0`), while labeled pins require an exact match.
+- `narwhal deploy` profiles decode engines under concurrent prefill when `spec.serving.prefillOnDecode` is `true`, reruns `profile` when toggled, and clears removed `prefillOnDecode`, `movementMargin`, `maxDecodeFitMape`, and `maxDecodeCvMape` overrides on the next deploy run.
+- `narwhal-serve` raises its soft open-file limit toward the hard limit at startup. On descriptor or memory exhaustion, the router returns HTTP 503 (`local_resource`, `Retry-After: 1`), keeps healthy engines in placement, defers checks and role switches (`holds.role_switch` in `GET /narwhal/state`), and retries later.
+
 ## [0.57.0] - 2026-12-09
 
 ### Highlights
@@ -624,7 +652,8 @@ Narwhal's initial public release routes LLM inference across prefill and decode 
 
 See the configuration reference for defaults and the measurement guide for deployment requirements.
 
-[Unreleased]: https://github.com/athrael-soju/Narwhal/compare/v0.57.0...HEAD
+[Unreleased]: https://github.com/athrael-soju/Narwhal/compare/v0.58.0...HEAD
+[0.58.0]: https://github.com/athrael-soju/Narwhal/compare/v0.57.0...v0.58.0
 [0.57.0]: https://github.com/athrael-soju/Narwhal/compare/v0.56.0...v0.57.0
 [0.56.0]: https://github.com/athrael-soju/Narwhal/compare/v0.55.1...v0.56.0
 [0.55.1]: https://github.com/athrael-soju/Narwhal/compare/v0.55.0...v0.55.1

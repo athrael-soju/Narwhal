@@ -1,1 +1,0 @@
-**Media validation and image prompt sizing:** Chat `messages` validation rejects untested media and unlisted external URLs with HTTP 400 (only vLLM images are accepted), and estimates image tokens from `data:` URL dimensions refined by engine counts.
