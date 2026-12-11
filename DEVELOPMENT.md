@@ -118,7 +118,7 @@ If an issue's "GPU fleet time" section doesn't start with "None", `issue-labels.
 
 ## Docstrings and comments
 
-Add a one-line docstring to every module, public class, function, and method. Do not add docstrings to test functions.
+Add a concise one-line docstring to every module, public class, function, and method. Keep public docstrings to one line rather than expanding them into multi-paragraph blocks, and do not add docstrings to test functions.
 
 | Type | Style | Example |
 | --- | --- | --- |
@@ -129,7 +129,7 @@ Add a one-line docstring to every module, public class, function, and method. Do
 | Test module | Starts with "Tests for" plus the behavior | `"""Tests for decode drift windows and health verdicts."""` |
 | Fixture | Describes what it provides | `"""Fake clock at t=1000 s."""` |
 
-Save inline comments for context that the code itself can't express, such as a limit imposed by another system.
+Save inline comments for context that the code itself cannot express, such as a limit imposed by another system or a non-obvious math invariant. Delete comments that restate adjacent code, constant names, test setup, or error messages.
 
 ## CLI help text
 
