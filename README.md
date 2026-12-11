@@ -49,10 +49,15 @@ Manage the fleet with the deployed-fleet commands and `--target local`:
 ```bash
 narwhal dev ask "What is the capital of France?"
 narwhal deploy status --target local
-narwhal deploy down --target local --delete
 ```
 
-`ask` prints a reply and the engines that served its prefill and decode. `down --delete` stops the fleet and deletes the downloads. To drive the fleet yourself, run `narwhal dev watch` in one terminal and `narwhal dev ask --repeat 200 --concurrency 8` in another.
+`ask` prints a reply and the engines that served its prefill and decode. To drive the fleet yourself, run `narwhal dev watch` in one terminal and `narwhal dev ask --repeat 200 --concurrency 8` in another.
+
+This command stops the fleet and deletes `runs/dev`, including the fleet file, downloads and logs. Copy any logs you want to keep first.
+
+```bash
+narwhal deploy down --target local --delete
+```
 
 To run two vLLM engines on one NVIDIA GPU instead, install the packages listed under `runtime.expected_packages` in [`small-cuda-v1.json`](https://github.com/athrael-soju/Narwhal/blob/main/src/narwhal/dev/small-cuda-v1.json). Then run `narwhal deploy init --target local --template small-cuda-v1.json`, followed by `narwhal deploy run --target local`. For SGLang or TensorRT-LLM, use `small-cuda-sglang-v1.json` or `small-cuda-trtllm-v1.json` and install the packages listed there. See [Installed templates](https://athrael-soju.github.io/Narwhal/reference/configuration/local/#installed-templates).
 
