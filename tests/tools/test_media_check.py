@@ -152,7 +152,7 @@ def check(fake):
     return MediaCheck(cfg, ROUTER, fake.journal, transport=httpx.MockTransport(fake))
 
 
-def test_png_shows_the_digits_in_black():
+def test_png_renders_black_digits():
     png = code_png("10", 120, 80, random.Random(1))
 
     width, height, rows = pixels(png)
@@ -171,7 +171,7 @@ def test_png_shows_the_digits_in_black():
     assert min(rows[1:stride]) >= 192
 
 
-def test_sizes_grow_and_fit_the_default_body_limit():
+def test_sizes_grow_within_body_limit():
     shapes = sizes(20)
 
     assert [width for width, _ in shapes] == sorted(width for width, _ in shapes)
@@ -180,13 +180,13 @@ def test_sizes_grow_and_fit_the_default_body_limit():
     assert len(largest) * 4 // 3 < 4 * 2**20
 
 
-async def test_codes_pass_when_each_answer_has_its_code(check, capsys):
+async def test_codes_pass_on_matching_answers(check, capsys):
     assert await check.run("codes", 8, 0.05) == 0
 
     assert "8 of 8 split requests returned their codes" in capsys.readouterr().out
 
 
-async def test_a_code_that_the_engine_reads_alone_is_a_transfer_failure(check, fake, capsys):
+async def test_direct_read_mismatch_is_transfer_failure(check, fake, capsys):
     fake.routed = False
 
     assert await check.run("codes", 8, 0.05) == 1
@@ -195,7 +195,7 @@ async def test_a_code_that_the_engine_reads_alone_is_a_transfer_failure(check, f
     assert "8 of 8 requests through the router did not return their code, which p0" in out
 
 
-async def test_a_code_that_the_engine_misreads_again_is_an_invalid_run(check, fake, capsys):
+async def test_repeated_misread_invalidates_run(check, fake, capsys):
     fake.routed = False
     fake.alone_after_router = False
 
@@ -204,7 +204,7 @@ async def test_a_code_that_the_engine_misreads_again_is_an_invalid_run(check, fa
     assert "invalid run: 8 of 8 requests through the router" in capsys.readouterr().out
 
 
-async def test_a_missing_code_on_one_engine_is_an_invalid_run(check, fake, capsys):
+async def test_missing_code_on_engine_invalidates_run(check, fake, capsys):
     fake.alone = False
 
     assert await check.run("codes", 8, 0.05) == 1
@@ -222,13 +222,13 @@ async def test_requests_on_one_engine_do_not_count(check, fake, capsys):
     assert "only 0 of 8 requests used two engines" in capsys.readouterr().out
 
 
-async def test_cache_pairs_pass_with_their_own_codes(check, capsys):
+async def test_cache_pairs_pass_with_own_codes(check, capsys):
     assert await check.run("cache", 3, 0.05) == 0
 
     assert "3 pairs on the same two engines returned their own codes" in capsys.readouterr().out
 
 
-async def test_a_pair_whose_second_answer_has_the_first_code_fails(check, fake, capsys):
+async def test_cache_pair_first_code_leak_fails(check, fake, capsys):
     fake.previous = True
 
     assert await check.run("cache", 3, 0.05) == 1
@@ -249,9 +249,7 @@ async def test_pairs_on_other_engines_do_not_count(check, fake, capsys):
     [(1.04, "engine", 0), (1.06, "engine", 1), (1.0, "estimate", 1)],
     ids=["within", "beyond", "estimated"],
 )
-async def test_lengths_compare_the_journal_with_the_engine(
-    check, fake, capsys, counted, source, status
-):
+async def test_lengths_compare_journal_and_engine(check, fake, capsys, counted, source, status):
     fake.counted, fake.source = counted, source
 
     assert await check.run("lengths", 4, 0.05) == status
@@ -278,7 +276,7 @@ async def test_load_sends_uncounted_requests(check, fake):
     assert check.load_failed == 0
 
 
-async def test_a_router_error_is_not_a_transfer_failure(check, fake, capsys):
+async def test_router_error_not_transfer_failure(check, fake, capsys):
     fake.router_status = 502
 
     assert await check.run("codes", 4, 0.05) == 1
@@ -289,7 +287,7 @@ async def test_a_router_error_is_not_a_transfer_failure(check, fake, capsys):
     assert "alone read in the same images" not in out
 
 
-async def test_misreads_stay_in_the_report_of_transfer_failures(check, fake, capsys):
+async def test_transfer_failure_report_keeps_misreads(check, fake, capsys):
     fake.routed = False
     fake.rereads = iter([True, False, True, False])
 
@@ -300,7 +298,7 @@ async def test_misreads_stay_in_the_report_of_transfer_failures(check, fake, cap
     assert out.count("misread by p0 alone too") == 2
 
 
-async def test_refusals_are_sent_again_and_reported(check, fake, capsys):
+async def test_refusals_retried_and_reported(check, fake, capsys):
     fake.refuse = 2
 
     assert await check.run("codes", 4, 0.05) == 0
@@ -317,7 +315,7 @@ async def test_refusals_under_load_fail(check, fake, capsys):
     assert "the router refused 1 requests under load" in capsys.readouterr().out
 
 
-async def test_a_failed_load_request_fails_the_check(check, fake, capsys):
+async def test_failed_load_request_fails_check(check, fake, capsys):
     check.load_rps = 1000.0
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -347,9 +345,7 @@ async def test_a_failed_load_request_fails_the_check(check, fake, capsys):
     ],
     ids=["cached", "not-cached", "not-reported"],
 )
-async def test_cache_pairs_need_cached_tokens_when_engines_report_them(
-    check, fake, capsys, cached, status, message
-):
+async def test_cache_pairs_require_cached_tokens(check, fake, capsys, cached, status, message):
     fake.cached = cached
 
     assert await check.run("cache", 3, 0.05) == status
@@ -358,7 +354,7 @@ async def test_cache_pairs_need_cached_tokens_when_engines_report_them(
 
 
 @pytest.mark.parametrize("value", ["[1]", '"text"', "{nope"], ids=["list", "string", "not-json"])
-def test_extra_body_must_be_a_json_object(value, capsys):
+def test_extra_body_requires_json_object(value, capsys):
     args = ["codes", "--fleet", "f", "--router-url", ROUTER, "--journal", "j", "--extra-body"]
 
     with pytest.raises(SystemExit):
@@ -367,7 +363,7 @@ def test_extra_body_must_be_a_json_object(value, capsys):
     assert "--extra-body" in capsys.readouterr().err
 
 
-async def test_lengths_send_images_below_256_by_256_and_above_a_megapixel(check, fake):
+async def test_lengths_span_small_and_large_images(check, fake):
     assert await check.run("lengths", 6, 0.05) == 0
 
     sent = [
@@ -377,7 +373,7 @@ async def test_lengths_send_images_below_256_by_256_and_above_a_megapixel(check,
     assert max(w * h for w, h in sent) > 1_000_000
 
 
-def test_length_sizes_span_small_and_large_images_within_the_body_limit():
+def test_length_sizes_fit_body_limit():
     shapes = media_check.length_sizes(20)
 
     assert len(shapes) == 20
@@ -393,7 +389,7 @@ def test_small_image_refused():
         code_png("12345678", 256, 128)
 
 
-def test_stream_usage_reads_the_last_usage_frame():
+def test_stream_usage_reads_last_frame():
     text = 'data: {"choices": []}\n\ndata: {"usage": {"prompt_tokens": 12}}\n\ndata: [DONE]\n\n'
 
     assert stream_usage(text) == 12
@@ -421,7 +417,7 @@ async def test_extra_body_fields_reach_each_request(check, fake):
         assert body["model"] == "m"
 
 
-def test_codes_have_no_equal_digits_in_a_row():
+def test_codes_avoid_adjacent_equal_digits():
     codes = [media_check.new_code() for _ in range(2000)]
 
     assert all(len(code) == 8 and code.isdigit() for code in codes)
@@ -431,9 +427,7 @@ def test_codes_have_no_equal_digits_in_a_row():
 
 
 @pytest.mark.parametrize(("per_request", "status"), [(1, 0), (0, 1)])
-async def test_cache_pairs_need_prefix_hits_when_engines_count_them(
-    check, fake, capsys, per_request, status
-):
+async def test_cache_pairs_require_prefix_hits(check, fake, capsys, per_request, status):
     fake.hits, fake.hits_per_request = 0, per_request
 
     assert await check.run("cache", 4, 0.05) == status
@@ -442,11 +436,10 @@ async def test_cache_pairs_need_prefix_hits_when_engines_count_them(
     if status:
         assert "prefix cache metrics show no hits" in out
     else:
-        # Each of the two engines reports the fake's total of 8 hits.
         assert "prefix caches had 16 hits" in out
 
 
-async def test_cache_pairs_share_long_text_and_put_the_image_first_in_half(check, fake):
+async def test_cache_pairs_share_text_and_vary_image_position(check, fake):
     assert await check.run("cache", 4, 0.05) == 0
 
     routed = [body for body in fake.bodies if body["messages"][0]["content"]]

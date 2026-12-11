@@ -464,11 +464,7 @@ class InstanceMonitor:
         self._prune_lent(iid)
 
     def lent_prefill_s(self, iid: str, added: Request | None = None) -> float:
-        """Predicted seconds until an engine finishes the borrowed prefills resident on it.
-
-        `added` is a request that the engine would prefill after them. The prediction uses cold
-        prices, since the cache evidence of an engine that only lends can be stale.
-        """
+        """Cold-priced seconds until an engine finishes its resident lent prefills (and `added`)."""
         inst = self.instances.get(iid)
         profile = self.profiles.get(iid) if self.profiles is not None else None
         if inst is None or profile is None:

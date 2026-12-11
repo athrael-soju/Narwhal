@@ -46,16 +46,22 @@ The prediction adds `ttft_split` when the suffix ends inside a block. If the req
 
 ### Queue time
 
-The curve comes from one prompt at a time, so it does not show what a prompt adds to a queue on a busy engine. After the cold sweep, `narwhal-profile` sends bursts of 16 cold prompts at once and times each burst until its last prompt finishes. It sends `--prefill-repeats` bursts at the shortest sweep length, and as many at the longest sweep length up to four times the shortest. It uses a length only when the KV capacity that the engine reports holds the whole burst, because an engine that runs out of KV preempts prompts and the burst then runs longer than a queue does. Without a reported capacity, only the shortest length runs. Each prompt of a burst starts with its own text, so no prompt reuses another's prefix. From the median burst at each length, it fits the queue time that each prompt after the first adds beyond its predicted time without `ttft_c`:
+Single-prompt curves do not capture the overhead each prompt adds when prompts queue on a busy engine. After the cold sweep, `narwhal-profile` measures concurrent bursts:
+
+- **Burst shape:** Sends `--prefill-repeats` bursts of 16 cold prompts simultaneously and times each burst until the last prompt finishes, using the shortest sweep length and the longest sweep length up to four times the shortest.
+- **KV capacity guard:** Runs a length only if the engine's reported KV capacity holds all 16 prompts (preventing preemption from inflating queue time). If capacity is unreported, only the shortest length runs.
+- **Unique prefixes:** Starts each prompt in a burst with distinct text so prompts do not share prefix cache hits.
+
+From the median burst at each length, `narwhal-profile` fits the queue overhead each prompt after the first adds beyond its non-constant prefill time:
 
 ```text
 burst time = prefill_time(length) + 15 * (prefill_time(length) - ttft_c + queue time)
 queue time = ttft_queue_c + ttft_queue_b * length
 ```
 
-With bursts at two lengths, the fit is a line through the two medians, with both terms zero or greater. With one length, `ttft_queue_c` is zero and `ttft_queue_b` carries the whole queue time. A queue time equal to `ttft_c` means that the engine prefills a queue no faster than one prompt at a time. A queue time of zero means that a queue pays the constant once.
+With two lengths, the fit draws a line through both medians with non-negative coefficients; with one length, `ttft_queue_c` is zero and `ttft_queue_b` carries the full queue time. A queue time equal to `ttft_c` means the engine prefills a queue at single-prompt speed; zero means a queue pays the constant once.
 
-The profile has neither field when a burst fails, no burst fits the KV cache, or the engine serves prompt tokens of a burst from its prefix cache. The scheduler then prices a queue with one shared constant. See [Placement](placement.md#queue-time).
+Both fields are omitted if a burst fails, exceeds KV capacity, or hits the prefix cache. When omitted, the scheduler prices queues with one shared constant. See [Placement](placement.md#queue-time).
 
 ## Decode plane
 

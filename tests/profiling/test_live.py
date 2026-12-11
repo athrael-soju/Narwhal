@@ -94,7 +94,7 @@ def test_a_sweep_records_the_seconds_of_each_phase(sweep, tmp_path, capsys):
     assert "    seconds: " in capsys.readouterr().out
 
 
-def test_a_sweep_times_no_burst_longer_than_the_kv_cache_holds(sweep, timed_engines, tmp_path):
+def test_sweep_skips_bursts_over_kv_cache(sweep, timed_engines, tmp_path):
     # 16 prompts of 400 tokens and their output token need 6,416 KV tokens.
     timed_engines["e0"].kv_capacity = 5000
 

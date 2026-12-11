@@ -47,10 +47,7 @@ def prefill_terms(profile: Profile, request: Request, *, warm: bool = True) -> t
 
 
 def queue_seconds(profile: Profile, request: Request, *, warm: bool = True) -> float:
-    """Measured seconds that a request adds to a prefill queue past its time without the constant.
-
-    The time grows with the tokens the engine computes, so a cached prefix does not count.
-    """
+    """Measured queue overhead in seconds added by a request's uncached tokens."""
     if profile.ttft_queue_c is None:
         return 0.0
     cached = request.cached_tokens.get(profile.iid, 0) if warm else 0
@@ -65,7 +62,6 @@ def queued_prefill_ends(
 ) -> list[float]:
     """Predicted prefill end of each request queued on the engine of a profile, in queue order."""
     # The engine prefills queued prompts in shared passes, which pay the curve's constant once.
-    # Each prompt after the first also pays the queue time measured with concurrent prompts.
     ends: list[float] = []
     total = constant = 0.0
     for request in requests:
@@ -92,10 +88,7 @@ def resident_prefill_seconds(profile: Profile, inst: Instance, *, warm: bool = T
 def appended_prefill_seconds(
     profile: Profile, inst: Instance, request: Request, *, warm: bool = True
 ) -> float:
-    """Predicted time until an engine finishes the prefill of a request queued behind its own.
-
-    A measured queue time never prices the request below its full time behind the residents.
-    """
+    """Predicted time until an engine finishes `request` queued behind its resident prefills."""
     own = prefill_seconds(profile, request) if warm else profile.prefill_time(request.input_len)
     alone = resident_prefill_seconds(profile, inst, warm=warm) + own
     if profile.ttft_queue_c is None or not inst.prefill:

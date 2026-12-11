@@ -643,7 +643,7 @@ async def test_a_decode_without_a_first_token_in_time_answers_504(
         pytest.param(1000, "hang", 504, id="stuck-past-its-lent-prefill"),
     ],
 )
-async def test_a_decode_leg_waits_for_the_prefill_its_engine_lends(
+async def test_decode_leg_waits_for_lent_prefill(
     build, connect, make_config, engines, lent_tokens, reply, status
 ):
     app = build(make_config(serving=_serving(max_attempts=1), first_token_timeout_s=0.05))
@@ -664,9 +664,7 @@ async def test_a_decode_leg_waits_for_the_prefill_its_engine_lends(
     assert response.status_code == status
 
 
-async def test_a_decode_leg_holds_its_first_token_deadline_until_its_first_token(
-    build, connect, make_config, engines
-):
+async def test_decode_leg_holds_deadline_until_first_token(build, connect, make_config, engines):
     app = build(make_config(serving=_serving(max_attempts=1), first_token_timeout_s=0.5))
     client = await connect(app)
     monitor = app.state.router.monitor
@@ -832,7 +830,7 @@ async def test_a_transient_count_failure_moves_the_count_to_another_engine(
     assert [host for host, path, _ in engines.requests if path == "/tokenize"] == ["d0", "p0"]
 
 
-async def test_a_count_the_router_could_not_send_moves_to_another_engine_without_backoff(
+async def test_unsent_count_fails_over_without_backoff(
     build, connect, make_config, engines, journal
 ):
     app = build(make_config(tokenize=True))

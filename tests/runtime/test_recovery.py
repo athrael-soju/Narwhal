@@ -355,7 +355,7 @@ def test_a_wave_validation_contacts_only_its_own_engines(ejected_router):
     ids=["out-of-descriptors", "missing-file"],
 )
 @pytest.mark.anyio
-async def test_a_sidecar_check_that_cannot_open_its_client_finds_no_engine_yet(
+async def test_sidecar_check_client_open_error_returns_none(
     ejected_router, monkeypatch, number, raised
 ):
     router = ejected_router()

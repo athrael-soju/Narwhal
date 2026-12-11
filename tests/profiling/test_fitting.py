@@ -197,7 +197,7 @@ def burst(tokens: int, added: float) -> float:
         pytest.param({1000: 0.03, 4000: 0.0}, (0.0, 0.015), id="no-negative-slope"),
     ],
 )
-def test_fit_prefill_queue_measures_what_each_queued_prompt_adds(bursts, terms):
+def test_fit_prefill_queue_terms(bursts, terms):
     samples = [
         (16.0, float(tokens), burst(tokens, added) + extra)
         for tokens, added in bursts.items()

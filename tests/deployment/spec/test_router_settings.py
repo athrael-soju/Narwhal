@@ -47,7 +47,7 @@ def test_env_carries_the_fit_limits_in_their_own_variable():
     }
 
 
-def test_env_carries_prefill_on_decode_in_a_profiling_variable_when_on():
+def test_env_sets_prefill_on_decode_profiling_var():
     on = router_settings.env({"serving": {"prefillOnDecode": True}})
     off = router_settings.env({"serving": {"prefillOnDecode": False}})
 
@@ -65,7 +65,7 @@ def test_media_domains_reach_router_and_launch():
     assert router_settings.problems(env) == []
 
 
-def test_media_pixel_limits_reach_the_router_with_the_other_serving_settings():
+def test_media_pixel_limits_reach_router_settings():
     env = router_settings.env({"serving": {"mediaMinPixels": 65536, "mediaMaxPixels": 16777216}})
 
     assert router_settings.read(env) == {

@@ -106,7 +106,7 @@ def test_refit_rebuilds_prefill_and_keeps_the_decode_fit(sidecar, tmp_path, caps
         ),
     ],
 )
-def test_refit_fits_the_queue_time_to_the_new_curve(tmp_path, queue, queue_c):
+def test_refit_updates_queue_time(tmp_path, queue, queue_c):
     sidecar = tmp_path / "saved.samples.json"
     old = asdict(Profile(**measured("e0", ttft_c=0.5, ttft_queue_b=0.0, ttft_queue_c=0.2)))
     row = sample_row("e0", profile=old)

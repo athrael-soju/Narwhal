@@ -65,10 +65,7 @@ async def probe_prefill_queue(
     chars_per_token: float = 3.8,
     observation_timeout_s: float | None = None,
 ) -> list[tuple[float, float, float]]:
-    """Prompt count, mean prompt length and elapsed time of each burst of concurrent prompts.
-
-    Each prompt of a burst starts with its own text, so that no prompt reuses another's prefix.
-    """
+    """Prompt count, mean prompt length, and elapsed seconds for each distinct-prefix burst."""
     samples: list[tuple[float, float, float]] = []
     for target in targets:
         bursts = []

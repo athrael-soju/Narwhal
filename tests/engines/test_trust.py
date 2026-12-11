@@ -97,9 +97,7 @@ async def test_check_process_refuses_an_engine_whose_identity_is_unreadable():
     [(errno.EMFILE, httpx.ConnectError), (errno.ENOENT, FileNotFoundError)],
     ids=["out-of-descriptors", "missing-file"],
 )
-async def test_check_process_turns_only_a_local_operating_system_error_into_a_refusal(
-    number, raised
-):
+async def test_check_process_treats_local_os_error_as_refusal(number, raised):
     async def unreadable(url: str) -> float:
         raise OSError(number, os.strerror(number))
 

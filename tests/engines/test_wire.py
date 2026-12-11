@@ -142,7 +142,7 @@ async def test_a_refused_dial_raises_a_connect_error_naming_the_engine():
 
 
 @pytest.mark.parametrize("number", [errno.EMFILE, errno.ENFILE, errno.ENOBUFS, errno.ENOMEM])
-async def test_a_dial_out_of_local_resources_raises_a_local_resource_error(number):
+async def test_dial_raises_local_resource_error(number):
     async def exhausted(host: str, port: int) -> socket.socket:
         raise OSError(number, "no resources")
 
@@ -206,7 +206,7 @@ def chained(*errors: BaseException) -> BaseException:
         pytest.param(httpx.ConnectError("x"), False, id="bare-connect-error"),
     ],
 )
-def test_local_resource_failure_reads_the_first_operating_system_error(error, local):
+def test_local_resource_failure_checks_first_os_error(error, local):
     assert local_resource_failure(error) is local
 
 
@@ -214,7 +214,7 @@ def test_local_resource_failure_reads_the_first_operating_system_error(error, lo
     ("number", "exhausted"),
     [(errno.EMFILE, True), (errno.ENFILE, True), (errno.EAFNOSUPPORT, False)],
 )
-def test_descriptors_exhausted_reports_only_a_local_socket_error(monkeypatch, number, exhausted):
+def test_descriptors_exhausted_only_on_local_socket_error(monkeypatch, number, exhausted):
     def no_socket(*args, **kwargs):
         raise OSError(number, "no socket")
 
@@ -234,9 +234,7 @@ def test_gaierror_is_local_only_when_descriptors_exhausted(monkeypatch, exhauste
 
 
 @pytest.mark.parametrize("exhausted", [True, False], ids=["out-of-descriptors", "unknown-name"])
-async def test_a_dial_whose_name_fails_to_resolve_without_descriptors_is_local(
-    monkeypatch, exhausted
-):
+async def test_dial_gaierror_without_descriptors_is_local(monkeypatch, exhausted):
     def unresolved(*args, **kwargs):
         raise socket.gaierror(socket.EAI_NONAME, "Name or service not known")
 

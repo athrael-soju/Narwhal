@@ -137,10 +137,7 @@ def decode_engine_prefill(
     slo: SLO,
     expected_output: Callable[[Request], int],
 ) -> bool:
-    """Whether a decode engine can prefill a request and keep its streams within the TPOT target.
-
-    Its KV must also hold the prompts it prefilled for decode legs that have not pulled them.
-    """
+    """Whether a decode engine can lend prefill while keeping streams within `slo.tpot_s`."""
     profile = profiles.get(inst.iid)
     if (
         profile is None
