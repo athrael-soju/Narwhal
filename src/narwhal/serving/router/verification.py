@@ -150,7 +150,11 @@ class SuspectVerifier:
         verdict = await self.router.engines.healthy(url)
         if verdict is None:
             self._probe_outcome(iid, "verify_health", "inconclusive")
-            log.info("suspect %s probe waited out the control pool; verdict deferred", iid)
+            log.info(
+                "suspect %s probe inconclusive (control pool busy or router out of its own "
+                "resources); verdict deferred",
+                iid,
+            )
             return
         self._probe_outcome(iid, "verify_health", "passed" if verdict else "failed")
         if verdict:
@@ -318,7 +322,8 @@ class SuspectVerifier:
                 )
             else:
                 log.info(
-                    "suspect %s inference probe waited out the control pool; verdict deferred",
+                    "suspect %s inference probe inconclusive (control pool busy or router out "
+                    "of its own resources); verdict deferred",
                     iid,
                 )
             return False

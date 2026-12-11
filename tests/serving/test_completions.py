@@ -783,6 +783,22 @@ async def test_a_transient_count_failure_moves_the_count_to_another_engine(
     assert [host for host, path, _ in engines.requests if path == "/tokenize"] == ["d0", "p0"]
 
 
+async def test_a_count_the_router_could_not_send_moves_to_another_engine_without_backoff(
+    build, connect, make_config, engines, journal
+):
+    app = build(make_config(tokenize=True))
+    client = await connect(app)
+    engines.exhausted.add("d0")
+    engines.queue("p0/tokenize", (200, {"count": 7}))
+
+    await client.post("/v1/completions", json=PROMPT)
+
+    [row] = journal()
+    assert (row["input_len"], row["reason"]) == (7, "local_resource")
+    assert [host for host, path, _ in engines.requests if path == "/tokenize"] == ["p0"]
+    assert app.state.router.sizer.backoff == {}
+
+
 @pytest.mark.parametrize(
     ("reply", "status", "kind"),
     [((400, "too long"), 400, "invalid_request_error"), ((200, {"tokens": []}), 502, "admission")],

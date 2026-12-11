@@ -3,12 +3,24 @@
 from __future__ import annotations
 
 import asyncio
+import errno
+import itertools
+import logging
 import socket
 
 import httpx
 import pytest
 
-from narwhal.engines.wire import WireClient
+from narwhal.engines import wire as wire_module
+from narwhal.engines.wire import (
+    LocalFaultLog,
+    LocalResourceError,
+    WireClient,
+    descriptors_exhausted,
+    dial_tcp,
+    local_failure,
+    local_resource_failure,
+)
 
 from .conftest import http
 
@@ -127,6 +139,128 @@ async def test_a_refused_dial_raises_a_connect_error_naming_the_engine():
 
     with pytest.raises(httpx.ConnectError, match="e0:9000"):
         await client.post("http://e0:9000/", {}, {}, timeout_s=1)
+
+
+@pytest.mark.parametrize("number", [errno.EMFILE, errno.ENFILE, errno.ENOBUFS, errno.ENOMEM])
+async def test_a_dial_out_of_local_resources_raises_a_local_resource_error(number):
+    async def exhausted(host: str, port: int) -> socket.socket:
+        raise OSError(number, "no resources")
+
+    client = WireClient(
+        max_connections=1,
+        max_keepalive=1,
+        connect_timeout_s=1,
+        pool_timeout_s=1,
+        keepalive_expiry_s=1,
+        dial=exhausted,
+    )
+
+    with pytest.raises(LocalResourceError, match="e0:9000") as raised:
+        await client.post("http://e0:9000/", {}, {}, timeout_s=1)
+
+    assert not isinstance(raised.value, httpx.ConnectError)
+    assert client.local_faults.count == 1
+
+
+def chained(*errors: BaseException) -> BaseException:
+    """First error, raised while handling each next one in turn."""
+    for outer, inner in itertools.pairwise(errors):
+        outer.__context__ = inner
+    return errors[0]
+
+
+@pytest.mark.parametrize(
+    ("error", "local"),
+    [
+        pytest.param(OSError(errno.EMFILE, "x"), True, id="emfile"),
+        pytest.param(LocalResourceError("x"), True, id="local-resource-error"),
+        pytest.param(
+            chained(httpx.ConnectError("x"), OSError("failed"), OSError(errno.ENFILE, "x")),
+            True,
+            id="httpx-chain",
+        ),
+        pytest.param(
+            ExceptionGroup("x", [OSError(errno.EMFILE, "x"), OSError(errno.EMFILE, "x")]),
+            True,
+            id="group",
+        ),
+        pytest.param(
+            ExceptionGroup("x", [OSError(errno.EMFILE, "x"), ConnectionRefusedError()]),
+            False,
+            id="group-with-a-refusal",
+        ),
+        pytest.param(
+            chained(httpx.ConnectError("x"), ConnectionRefusedError(errno.ECONNREFUSED, "x")),
+            False,
+            id="refused",
+        ),
+        pytest.param(
+            chained(
+                httpx.ConnectError("x"),
+                ConnectionRefusedError(errno.ECONNREFUSED, "x"),
+                OSError(errno.EMFILE, "x"),
+            ),
+            False,
+            id="refused-after-a-local-error",
+        ),
+        pytest.param(httpx.ConnectError("x"), False, id="bare-connect-error"),
+    ],
+)
+def test_local_resource_failure_reads_the_first_operating_system_error(error, local):
+    assert local_resource_failure(error) is local
+
+
+@pytest.mark.parametrize(
+    ("number", "exhausted"),
+    [(errno.EMFILE, True), (errno.ENFILE, True), (errno.EAFNOSUPPORT, False)],
+)
+def test_descriptors_exhausted_reports_only_a_local_socket_error(monkeypatch, number, exhausted):
+    def no_socket(*args, **kwargs):
+        raise OSError(number, "no socket")
+
+    monkeypatch.setattr(wire_module.socket, "socket", no_socket)
+
+    assert (descriptors_exhausted() is not None) is exhausted
+
+
+@pytest.mark.parametrize("exhausted", [True, False], ids=["out-of-descriptors", "unknown-name"])
+def test_a_resolver_error_is_local_only_while_no_socket_opens(monkeypatch, exhausted):
+    error = chained(httpx.ConnectError("x"), socket.gaierror(socket.EAI_NONAME, "unknown"))
+    found = OSError(errno.EMFILE, "x") if exhausted else None
+    monkeypatch.setattr(wire_module, "descriptors_exhausted", lambda: found)
+
+    assert local_failure(error) is exhausted
+    assert not local_resource_failure(error)
+
+
+@pytest.mark.parametrize("exhausted", [True, False], ids=["out-of-descriptors", "unknown-name"])
+async def test_a_dial_whose_name_fails_to_resolve_without_descriptors_is_local(
+    monkeypatch, exhausted
+):
+    def unresolved(*args, **kwargs):
+        raise socket.gaierror(socket.EAI_NONAME, "Name or service not known")
+
+    monkeypatch.setattr(wire_module.socket, "getaddrinfo", unresolved)
+    found = OSError(errno.EMFILE, "Too many open files") if exhausted else None
+    monkeypatch.setattr(wire_module, "descriptors_exhausted", lambda: found)
+
+    with pytest.raises(OSError, match=r"Too many open files|Name or service not known") as raised:
+        await dial_tcp("engine-0.example.com", 8000)
+
+    assert local_resource_failure(raised.value) is exhausted
+    assert isinstance(raised.value, socket.gaierror) is not exhausted
+
+
+def test_local_faults_log_once_in_each_interval(caplog):
+    faults = LocalFaultLog(interval_s=3600.0)
+
+    with caplog.at_level(logging.WARNING, logger="narwhal.engines"):
+        for _ in range(3):
+            faults.note(OSError(errno.EMFILE, "Too many open files"))
+
+    [record] = caplog.records
+    assert "could not open 1 engine connection" in record.getMessage()
+    assert faults.count == 3
 
 
 async def test_a_full_pool_times_out_waiting_for_a_connection(engine):

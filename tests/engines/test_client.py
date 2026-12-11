@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import errno
 import json
+import socket
 from typing import Any, ClassVar
 
 import anyio
@@ -24,6 +26,7 @@ from narwhal.engines.client import (
 from narwhal.engines.connector import PrefillResult
 from narwhal.engines.handoff import HandoffLegs
 from narwhal.engines.trust import EngineTrust
+from narwhal.engines.wire import LocalResourceError
 from narwhal.types import (
     LEG_CONNECTION,
     LEG_INFERENCE_STATUS,
@@ -33,11 +36,14 @@ from narwhal.types import (
     LEG_TIMEOUT,
 )
 
+from ..conftest import out_of_descriptors
 from .conftest import http, routes, sse, token
 
 pytestmark = pytest.mark.anyio
 
 URL = "http://e0:8000"
+
+
 PARAMS = {"remote_engine_id": "p0", "remote_block_ids": [1, 2]}
 
 
@@ -61,6 +67,8 @@ def is_stream(sent) -> bool:
     [
         pytest.param(httpx.PoolTimeout("p"), None, id="pool-timeout"),
         pytest.param(httpx.ConnectError("c"), LEG_CONNECTION, id="connect"),
+        pytest.param(LocalResourceError("c"), None, id="local-resource"),
+        pytest.param(out_of_descriptors(), None, id="out-of-descriptors"),
         pytest.param(httpx.ConnectTimeout("c"), LEG_CONNECTION, id="connect-timeout"),
         pytest.param(httpx.ReadTimeout("r"), LEG_TIMEOUT, id="read-timeout"),
         pytest.param(RuntimeError("x"), LEG_TIMEOUT, id="other"),
@@ -98,6 +106,7 @@ def test_first_output_timeout_recognizes_only_a_first_token_failure():
         pytest.param(httpx.Response(503), False, id="unavailable"),
         pytest.param(httpx.ConnectError("refused"), False, id="refused"),
         pytest.param(httpx.PoolTimeout("busy"), None, id="pool-busy"),
+        pytest.param(out_of_descriptors(), None, id="out-of-descriptors"),
     ],
 )
 async def test_healthy_reports_the_engine_health_route(make_client, answer, healthy):
@@ -399,13 +408,16 @@ async def test_a_prefill_failure_ends_a_decode_without_response_headers(unopened
     assert (raised.value.leg, raised.value.status) == ("decode", 502)
 
 
-def completions(prefill: httpx.Response, decode: bytes) -> httpx.MockTransport:
-    """Mock transport that answers the prefill and the decode leg of a probe."""
+def completions(
+    prefill: httpx.Response | Exception, decode: bytes | Exception
+) -> httpx.MockTransport:
+    """Mock transport that answers, or fails, the prefill and the decode leg of a probe."""
 
     def answer(request: httpx.Request) -> httpx.Response:
-        if json.loads(request.content)["stream"]:
-            return httpx.Response(200, content=decode)
-        return prefill
+        reply = decode if json.loads(request.content)["stream"] else prefill
+        if isinstance(reply, Exception):
+            raise reply
+        return reply if isinstance(reply, httpx.Response) else httpx.Response(200, content=reply)
 
     return routes({"/v1/completions": answer})
 
@@ -436,6 +448,24 @@ def completions(prefill: httpx.Response, decode: bytes) -> httpx.MockTransport:
             sse({"choices": []}, "[DONE]"),
             InferenceProbe(ProbeLeg(), ProbeLeg(failed=LEG_STREAM)),
             id="no-token",
+        ),
+        pytest.param(
+            out_of_descriptors(),
+            sse(token(), "[DONE]"),
+            InferenceProbe(ProbeLeg(inconclusive=True), ProbeLeg(inconclusive=True)),
+            id="prefill-out-of-descriptors",
+        ),
+        pytest.param(
+            httpx.Response(200, json={"kv_transfer_params": PARAMS}),
+            out_of_descriptors(),
+            InferenceProbe(ProbeLeg(), ProbeLeg(inconclusive=True)),
+            id="decode-out-of-descriptors",
+        ),
+        pytest.param(
+            httpx.Response(200, json={"kv_transfer_params": PARAMS}),
+            httpx.ConnectError("refused"),
+            InferenceProbe(ProbeLeg(), ProbeLeg(failed=LEG_CONNECTION)),
+            id="decode-refused",
         ),
     ],
 )
@@ -521,6 +551,101 @@ async def test_an_engine_running_another_process_is_refused_and_loses_trust(make
         await client.prefill(URL, "/v1/completions", {}, {})
 
     assert (engine.sent, refused, trust.allows(URL)) == ([], [URL], False)
+
+
+@pytest.mark.parametrize(
+    ("error", "raised", "refused"),
+    [
+        pytest.param(
+            OSError(errno.EMFILE, "Too many open files"), LocalResourceError, [], id="emfile"
+        ),
+        pytest.param(
+            OSError(errno.ENFILE, "Too many open files in system"),
+            LocalResourceError,
+            [],
+            id="enfile",
+        ),
+        pytest.param(
+            ConnectionRefusedError(errno.ECONNREFUSED, "Connection refused"),
+            httpx.ConnectError,
+            [URL],
+            id="refused",
+        ),
+    ],
+)
+async def test_only_a_connection_the_engine_refused_revokes_its_trust(
+    make_client, error, raised, refused
+):
+    trust = EngineTrust(attested=True)
+    trust.grant(URL, 100.0)
+    held: list[str] = []
+
+    async def fail(host: str, port: int) -> socket.socket:
+        raise error
+
+    async def started(url: str) -> float:
+        return 100.0
+
+    client = make_client(
+        dial=fail, engine_api_key="k", trust=trust, process_start=started, on_refused=held.append
+    )
+
+    with pytest.raises(raised):
+        await client.prefill(URL, "/v1/completions", {}, {})
+
+    assert (held, trust.allows(URL)) == (refused, not refused)
+
+
+async def test_a_process_check_without_a_free_descriptor_keeps_the_engine_trusted(
+    make_client, engine
+):
+    trust = EngineTrust(attested=True)
+    trust.grant(URL, 100.0)
+    held: list[str] = []
+
+    async def unreadable(url: str) -> float:
+        raise OSError(errno.EMFILE, "Too many open files")
+
+    client = make_client(
+        engine_api_key="k", trust=trust, process_start=unreadable, on_refused=held.append
+    )
+
+    with pytest.raises(LocalResourceError):
+        await client.prefill(URL, "/v1/completions", {}, {})
+
+    assert (held, trust.allows(URL)) == ([], True)
+
+
+@pytest.mark.parametrize(
+    ("error", "healthy", "refused"),
+    [
+        pytest.param(out_of_descriptors(), None, [], id="out-of-descriptors"),
+        pytest.param(httpx.ConnectError("refused"), False, [URL], id="refused"),
+    ],
+)
+async def test_a_health_check_revokes_trust_only_when_the_engine_refused(
+    make_client, error, healthy, refused
+):
+    trust = EngineTrust(attested=True)
+    trust.grant(URL, 100.0)
+    held: list[str] = []
+
+    async def started(url: str) -> float:
+        return 100.0
+
+    def health(request: httpx.Request) -> httpx.Response:
+        raise error
+
+    client = make_client(
+        transport=routes({"/health": health}),
+        engine_api_key="k",
+        trust=trust,
+        process_start=started,
+        on_refused=held.append,
+    )
+
+    assert await client.healthy(URL) is healthy
+    assert (held, trust.allows(URL)) == (refused, not refused)
 
 
 async def test_an_untrusted_engine_receives_no_key(make_client, engine):

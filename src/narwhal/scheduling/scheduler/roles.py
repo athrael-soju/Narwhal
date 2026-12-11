@@ -234,6 +234,9 @@ class RoleChanges:
                 details=decision_details,
             )
 
+        if waiting := self.scheduler.availability.switch_waits:
+            blocked(f"role switch of {min(waiting)} waits for the router's own resources")
+            return None
         if (
             target is Role.DECODE
             and not bypass_cooldown
