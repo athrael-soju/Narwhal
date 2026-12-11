@@ -51,7 +51,7 @@ narwhal deploy plan
 
 !!! warning
 
-    The fleet stops serving requests while routers and engines restart.
+    This command restarts routers and engines; client requests fail until both finish restarting.
 
 ```bash
 narwhal deploy run

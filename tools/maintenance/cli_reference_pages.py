@@ -605,9 +605,9 @@ PAGES: tuple[Page, ...] = (
                 "`narwhal-serve` runs a router for the engines of a router fleet file. This "
                 "command starts a router on port 8000 at an address that clients reach:",
                 "!!! warning\n\n"
-                "    The router serves completion routes without authentication, so any client "
-                "that can reach this address can send inference requests. Bind a private network "
-                "address or place an authenticating proxy in front of the router. See "
+                "    Any client that can reach this address can send completion requests to the "
+                "router. Bind a private network address, or place an authenticating proxy in "
+                "front of the router. See "
                 "[Security model](../../concepts/security.md#client-requests).",
                 "```bash\n"
                 "narwhal-serve --fleet fleet.json --host <router-address> --port 8000\n"

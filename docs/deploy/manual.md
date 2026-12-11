@@ -134,7 +134,7 @@ Without a calibration file, the router starts and logs that the first-token dead
 
 !!! warning
 
-    The router serves completion routes without authentication, so any client that can reach this address can send inference requests. Bind a private network address or place an authenticating proxy in front of the router. See [Security model](../concepts/security.md#client-requests).
+    Any client that can reach this address can send completion requests to the router. Bind a private network address, or place an authenticating proxy in front of the router. See [Security model](../concepts/security.md#client-requests).
 
 ```bash
 narwhal-serve --fleet fleet.json --host <router-address> --port 8000
