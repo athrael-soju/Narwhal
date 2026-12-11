@@ -82,7 +82,7 @@ All notable changes to Narwhal are documented in this file. Releases after 0.52.
 
 ### Added
 
-- Deployments on SSH hosts reuse measurements from earlier releases when measurement methods are unchanged. Upgrading from 0.54.0 re-measures once; later upgrades reuse those measurements.
+- Deployments on SSH hosts reuse measurements from earlier releases when measurement methods are unchanged. Upgrading from 0.54.0 re-measures once, and later upgrades reuse those measurements.
 
 ### Changed
 
@@ -90,7 +90,7 @@ All notable changes to Narwhal are documented in this file. Releases after 0.52.
 - **Breaking:** On SSH hosts, SGLang 1.0 requires an engine key. Set `engineKey` in the secrets file. On Kubernetes, the controller generates the key when `spec.engines.apiKeySecret` is unset.
 - **Breaking:** In `ENGINE_ARGS` for SGLang, replace `--disable-cuda-graph` with `--disable-decode-cuda-graph` or `--disable-prefill-cuda-graph`.
 - The tested engine images are SGLang 1.0.0 and TensorRT-LLM 1.4.0rc5. Upgrade fleets that run TensorRT-LLM 1.3.0.
-- Calibration defaults to 10 samples per group. If your fleet file sets `spec.calibration.samples`, `narwhal deploy` keeps that value; set it to 10 for faster calibration.
+- Calibration defaults to 10 samples per group. If your fleet file sets `spec.calibration.samples`, `narwhal deploy` keeps that value. Set it to 10 for faster calibration.
 - SGLang profiling takes one measurement per decode point instead of three.
 
 ### Fixed

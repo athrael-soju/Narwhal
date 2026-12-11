@@ -41,7 +41,7 @@ For the fields, see [NarwhalFleet](../reference/configuration/narwhalfleet.md).
 
 ### Preview deployment changes
 
-Run `narwhal deploy plan` to see which stages will rerun. On SSH hosts, a release upgrade reruns `images` and later stages, while `profile` and `calibrate` reuse existing measurements unless the profiling method, calibration method, engine image, or launch settings changed (upgrading from 0.54.0 or earlier reruns both). If your fleet file sets `spec.calibration.samples`, `narwhal deploy` keeps that value instead of the default of 10; set it to 10 for faster calibration.
+Run `narwhal deploy plan` to see which stages will rerun. On SSH hosts, a release upgrade reruns `images` and later stages, while `profile` and `calibrate` reuse existing measurements unless the profiling method, calibration method, engine image, or launch settings changed (upgrading from 0.54.0 or earlier reruns both). If your fleet file sets `spec.calibration.samples`, `narwhal deploy` keeps that value instead of the default of 10. Set it to 10 for faster calibration.
 
 ```bash
 narwhal deploy plan
@@ -51,7 +51,7 @@ narwhal deploy plan
 
 !!! warning
 
-    This command restarts routers and engines; client requests fail until both finish restarting.
+    This command restarts routers and engines. Client requests fail until both finish restarting.
 
 ```bash
 narwhal deploy run
@@ -128,7 +128,7 @@ narwhal deploy status --target kubernetes
 
 Applies only when upgrading from a release before 0.52.0 (for other breaking changes, see the [changelog](https://github.com/athrael-soju/Narwhal/blob/main/CHANGELOG.md)).
 
-Starting in 0.52.0, routers require the control token on `GET /narwhal/targets` and report `controls_fleet` on `/ready`, which HAProxy uses for health checks. Pre-0.52.0 HAProxy instances probe `/narwhal/targets` without a token and pre-0.52.0 routers omit `controls_fleet`, so HAProxy takes the active router out of rotation while versions differ. `narwhal deploy` upgrades both in one run; client requests wait until both processes are replaced.
+Starting in 0.52.0, routers require the control token on `GET /narwhal/targets` and report `controls_fleet` on `/ready`, which HAProxy uses for health checks. Pre-0.52.0 HAProxy instances probe `/narwhal/targets` without a token and pre-0.52.0 routers omit `controls_fleet`, so HAProxy takes the active router out of rotation while versions differ. `narwhal deploy` upgrades both in one run, and client requests wait until both processes are replaced.
 
 ## Give an SSH fleet its own attestation key
 
