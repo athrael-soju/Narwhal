@@ -59,6 +59,11 @@ OUTPUT_TOKENS = 32
 ROUNDS = 4
 REFUSAL_WAIT_S = 1.0
 CHAT = "/v1/chat/completions"
+# Repeats of the filler text in the text that both requests of a pair share: about 2,500 tokens,
+# more than two cache blocks of a hybrid attention model, which caches blocks of up to 896 tokens.
+CACHE_FILLERS = 72
+# Part of the name of an engine metric that counts prefix cache hits, as vLLM reports them.
+PREFIX_HITS = "prefix_cache_hits"
 QUESTION = "Read the 8-digit number in the image. Reply with the digits only."
 # Shortest and longest image widths. The largest noisy image takes about 1.8 MB.
 SIDES = (448, 1024)
@@ -154,8 +159,10 @@ def new_code() -> str:
     return "".join(digits)
 
 
-def media_prompt(width: int, height: int, *, prefix: str = "", noise: bool = True) -> MediaPrompt:
-    """Prompt with a new code in an image of a size, after an optional text."""
+def media_prompt(
+    width: int, height: int, *, prefix: str = "", noise: bool = True, image_first: bool = False
+) -> MediaPrompt:
+    """Prompt with a new code in an image of a size, after an optional text or before it."""
     code = new_code()
     png = code_png(code, width, height, random.Random(secrets.randbits(64)) if noise else None)
     url = "data:image/png;base64," + base64.b64encode(png).decode()
@@ -163,6 +170,8 @@ def media_prompt(width: int, height: int, *, prefix: str = "", noise: bool = Tru
         {"type": "text", "text": prefix + QUESTION},
         {"type": "image_url", "image_url": {"url": url}},
     ]
+    if image_first:
+        content.reverse()
     return MediaPrompt([{"role": "user", "content": content}], code, len(png))
 
 
@@ -475,13 +484,33 @@ class MediaCheck:
             misreads,
         )
 
+    async def prefix_hits(self) -> int | None:
+        """Prefix cache hits that the engines' metrics report in total, or None without any."""
+        total = None
+        for engine in self.cfg.engines:
+            try:
+                response = await self.engines.get(engine.url + "/metrics")
+            except httpx.HTTPError:
+                continue
+            if response.status_code != 200:
+                continue
+            for line in response.text.splitlines():
+                name, _, value = line.rpartition(" ")
+                if not line.startswith("#") and PREFIX_HITS in name.split("{")[0]:
+                    with contextlib.suppress(ValueError):
+                        total = (total or 0) + int(float(value))
+        return total
+
     async def cache(self, pairs: int) -> int:
         """Check pairs with the same text and different images until enough share two engines."""
+        hits_before = await self.prefix_hits()
         counted = sent = reported = 0
         while counted < pairs and sent < pairs * ROUNDS:
-            prefix = f"Request pair {sent}. " + FILLER * 8
+            prefix = f"Request pair {sent}. " + FILLER * CACHE_FILLERS
             shape = sizes(8)[sent % 8]
-            pair = [media_prompt(*shape, prefix=prefix) for _ in range(2)]
+            # With the image first, every cached block of the text follows a different image.
+            first = sent % 2 == 1
+            pair = [media_prompt(*shape, prefix=prefix, image_first=first) for _ in range(2)]
             served: dict[str, MediaPrompt] = {}
             ask = partial(self.ask_router, served=served)
             sent += 1
@@ -502,8 +531,16 @@ class MediaCheck:
             return failed(f"only {counted} of {sent} pairs ran on the same two engines")
         if reported:
             print(f"  ok    the second request of {reported} pairs had cached tokens")
-        else:
-            print("  info  the engines reported no cached_tokens, so cache hits are not confirmed")
+        hits_after = await self.prefix_hits()
+        if hits_before is not None and hits_after is not None:
+            if hits_after <= hits_before:
+                return failed("the engines' prefix cache metrics show no hits during the pairs")
+            print(f"  ok    the engines' prefix caches had {hits_after - hits_before} hits")
+        elif not reported:
+            print(
+                "  info  the engines reported no cached tokens or prefix cache hits, "
+                "so cache hits are not confirmed"
+            )
         print(f"  ok    {counted} pairs on the same two engines returned their own codes")
         return 0
 

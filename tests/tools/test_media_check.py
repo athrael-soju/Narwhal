@@ -34,6 +34,11 @@ def pixels(png: bytes) -> tuple[int, int, bytes]:
     return width, height, zlib.decompress(png[start : start + length])
 
 
+def image_url(content: list[dict]) -> str:
+    """URL of the image part of a message."""
+    return next(part["image_url"]["url"] for part in content if part["type"] == "image_url")
+
+
 class FakeFleet:
     """Engine and router that answer with the code of each image, and a journal of the router."""
 
@@ -51,6 +56,8 @@ class FakeFleet:
         self.source = "engine"
         self.last = ""
         self.unnamed = 0
+        self.hits: int | None = None
+        self.hits_per_request = 1
         self.bodies: list[dict] = []
         self.router_status = 200
         self.refuse = 0
@@ -59,17 +66,25 @@ class FakeFleet:
 
         def recorded(*args, **kwargs):
             prompt = made(*args, **kwargs)
-            self.codes[prompt.messages[0]["content"][1]["image_url"]["url"]] = prompt.code
+            self.codes[image_url(prompt.messages[0]["content"])] = prompt.code
             return prompt
 
         monkeypatch.setattr(media_check, "media_prompt", recorded)
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         """Response of the engine or the router."""
+        if request.url.path == "/metrics":
+            if self.hits is None:
+                return httpx.Response(404)
+            text = (
+                "# TYPE vllm:prefix_cache_hits_total counter\n"
+                f'vllm:prefix_cache_hits_total{{engine="0"}} {self.hits}.0\n'
+            )
+            return httpx.Response(200, text=text)
         body = json.loads(request.content)
         self.bodies.append(body)
         content = body["messages"][0]["content"]
-        code = self.codes.get(content[1]["image_url"]["url"], "")
+        code = self.codes.get(image_url(content), "")
         if request.url.host != "router":
             read = self.alone
             if self.last or self.unnamed:
@@ -77,6 +92,8 @@ class FakeFleet:
             text = code if read else "I can't read it."
             return httpx.Response(200, json={"choices": [{"message": {"content": text}}]})
         rid = request.headers.get("x-request-id")
+        if self.hits is not None:
+            self.hits += self.hits_per_request
         if rid is not None and self.refuse:
             self.refuse -= 1
             return httpx.Response(429, json={"error": "saturated"})
@@ -85,7 +102,7 @@ class FakeFleet:
         self.unnamed += rid is None
         if rid is None:
             return httpx.Response(200, json={"choices": [{"message": {"content": code}}]})
-        tokens = 100 + len(content[1]["image_url"]["url"]) // 1000
+        tokens = 100 + len(image_url(content)) // 1000
         row = {
             "client_rid": rid,
             "input_len": round(tokens * self.counted),
@@ -409,4 +426,38 @@ def test_codes_have_no_equal_digits_in_a_row():
 
     assert all(len(code) == 8 and code.isdigit() for code in codes)
     assert not any(a == b for code in codes for a, b in itertools.pairwise(code))
-    assert len(set(codes)) == len(codes)
+    # About 48 million codes are possible, so a few of 2000 can repeat by chance.
+    assert len(set(codes)) > 1990
+
+
+@pytest.mark.parametrize(("per_request", "status"), [(1, 0), (0, 1)])
+async def test_cache_pairs_need_prefix_hits_when_engines_count_them(
+    check, fake, capsys, per_request, status
+):
+    fake.hits, fake.hits_per_request = 0, per_request
+
+    assert await check.run("cache", 4, 0.05) == status
+
+    out = capsys.readouterr().out
+    if status:
+        assert "prefix cache metrics show no hits" in out
+    else:
+        # Each of the two engines reports the fake's total of 8 hits.
+        assert "prefix caches had 16 hits" in out
+
+
+async def test_cache_pairs_share_long_text_and_put_the_image_first_in_half(check, fake):
+    assert await check.run("cache", 4, 0.05) == 0
+
+    routed = [body for body in fake.bodies if body["messages"][0]["content"]]
+    orders = [[part["type"] for part in body["messages"][0]["content"]] for body in routed]
+    assert ["image_url", "text"] in orders
+    assert ["text", "image_url"] in orders
+    texts = [
+        part["text"]
+        for body in routed
+        for part in body["messages"][0]["content"]
+        if part["type"] == "text"
+    ]
+    # Longer than two 896-token cache blocks at about four characters a token.
+    assert min(len(text) for text in texts) > 2 * 896 * 4
