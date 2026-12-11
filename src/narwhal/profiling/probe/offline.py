@@ -29,7 +29,7 @@ from ..model import (
     evidence_matches,
     profile_row,
 )
-from ..store import ProfileStore, measured_evidence
+from ..store import METHOD_VERSION, ProfileStore, measured_evidence
 from .engine import kv_capacity
 from .instance import prefill_fields, queue_terms
 from .warm import apply_cached_fit
@@ -136,7 +136,7 @@ def refit_saved_prefill(samples_path: Path, output_path: Path, engine_ids: set[s
         )
         print(f"  {iid}: prefill median fit MAPE {error:.1%}")
         profiles.append(profile_row(updated))
-    record["method_version"] = 2
+    record["method_version"] = METHOD_VERSION
     record["prefill_refit_source"] = str(samples_path)
     profile_document = versioned(PROFILES, {"meta": stamp()["meta"], "profiles": profiles})
     output_path.parent.mkdir(parents=True, exist_ok=True)
@@ -202,7 +202,9 @@ def merge_profiles(sources: list[Path], output_path: Path, engine_ids: set[str])
         raise ValueError(f"merged profiles miss fleet engines: {', '.join(sorted(missing))}")
     for row in profiles.values():
         store.put(row)
-    sidecar_path.write_text(json.dumps({"method_version": 3, "sources": records}, indent=2) + "\n")
+    sidecar_path.write_text(
+        json.dumps({"method_version": METHOD_VERSION, "sources": records}, indent=2) + "\n"
+    )
     if left_out:
         print(f"left out profiles for engines outside the fleet: {', '.join(sorted(left_out))}")
     print(f"merged {len(profiles)} measured profiles to {output_path}")
@@ -313,7 +315,7 @@ async def copy_profile(
     out = ProfileStore(output_path, load=False)
     for row in copied:
         out.put(row)
-    record = {"method_version": 2, "engines": engines}
+    record = {"method_version": METHOD_VERSION, "engines": engines}
     write_private(sidecar_path, json.dumps(record, indent=2) + "\n")
     print(f"copied the {source} profile to {target} in {output_path}")
     return 0

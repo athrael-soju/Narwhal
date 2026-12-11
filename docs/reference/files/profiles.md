@@ -85,11 +85,11 @@ The cached prediction applies only inside the measured prefix and suffix ranges.
 
 The sample sidecar has the measurements behind the store: the raw prefill and decode samples of each engine and the row that was fitted from them. Its path is the store path with its suffix replaced by `.samples.json`. It has no `schema` field. `narwhal-profile` refuses to merge or copy a store row that has no matching `profile` in the sidecar.
 
-A live sweep, `--refit-samples` and `--copy-from` write `method_version` 2:
+A live sweep, `--refit-samples` and `--copy-from` write `method_version` 3:
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `method_version` | integer | `2`. |
+| `method_version` | integer | `3`, the version of the measurement method. Deployments measure again when it changes. |
 | `meta` | object | Build that wrote the file. Written by a live sweep. |
 | `model` | string | Served model name. Written by a live sweep. |
 | `sweep` | object | Sweep that was asked for: `prefill_lens`, `decode_concurrency`, `decode_tokens`, `prefill_repeats`, `decode_input_lens`, `decode_repeats`, `cached_prefix_lens`, `cached_suffix_lens`, `cached_repeats`, and `warmup_requests` when above zero. Written by a live sweep. |
@@ -122,7 +122,7 @@ Each entry of `engines` has these fields:
 | `error` | string | Error of a failed sweep, in place of `profile`. |
 | `copied_from` | object | Written by `--copy-from`: source `iid`, the source store path `profiles`, its `profiles_sha256` and `kv_capacity_tokens`. |
 
-`--merge` writes `method_version` 3. The file then has `sources`, one entry for each merged store: `profiles` and `samples`, each a path relative to the output directory, with `profiles_sha256` and `samples_sha256`. A reader follows each source sidecar and rejects one whose digest changed.
+`--merge` writes the same `method_version`. The file then has `sources`, one entry for each merged store: `profiles` and `samples`, each a path relative to the output directory, with `profiles_sha256` and `samples_sha256`. A reader follows each source sidecar and rejects one whose digest changed.
 
 ## `first-token-calibration.json`
 
