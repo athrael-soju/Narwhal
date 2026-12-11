@@ -119,7 +119,7 @@ With `"wave": true` and no `engines` list, the router drains every member engine
 
 !!! warning
 
-    Sending this request drains every engine. The router answers completion requests with HTTP 503 until all engines restart and rejoin placement.
+    While the wave is active, the router answers completion requests with HTTP 503 until every engine restarts and rejoins placement.
 
 ```bash
 curl -s -X POST http://127.0.0.1:18000/narwhal/lifecycle/drain \
