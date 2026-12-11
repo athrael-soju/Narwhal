@@ -37,7 +37,7 @@ class LocalResourceError(httpx.TransportError):
 
 
 class LocalFailure(str):
-    """Error of an engine call that the router could not make for lack of its own resources."""
+    """Error of an engine call that the router could not make for lack of local resources."""
 
 
 def local_resource_failure(exc: BaseException | None) -> bool:

@@ -75,7 +75,7 @@ if TYPE_CHECKING:
     from ...runtime.state import HandoffWriter
 
 log = logging.getLogger("narwhal.router")
-# Waits before the router tries a role switch again after running out of its own resources.
+# Waits before the router retries a role switch after running out of local resources.
 # The last wait repeats until the switch runs.
 LOCAL_SWITCH_RETRY_S = (1.0, 2.0, 4.0, 8.0, 15.0)
 

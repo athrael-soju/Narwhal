@@ -143,8 +143,8 @@ COMPLETIONS = Page(
                     "`media_io_kwargs` and `mm_processor_kwargs` are absent.",
                     "`n` and `best_of` are at most 1: the prefill leg runs with "
                     "`max_tokens=1`, and the two legs would sample differently.",
-                    "The output limit, `max_completion_tokens` or else `max_tokens`, is not "
-                    "below the smallest output limit of the backend.",
+                    "The output limit (`max_completion_tokens`, or `max_tokens` if omitted) is at "
+                    "least the backend's minimum output limit.",
                     "Without `stream`, `audio` is absent, `modalities` is absent or "
                     '`["text"]`, and `tools` is an array of objects of type `function`.',
                     "The body sets no field that the backend reserves.",
@@ -183,9 +183,9 @@ COMPLETIONS = Page(
             "sequence fails the request with HTTP 502. When the decode stream omits `usage`, "
             "the router adds a `usage` object using the output tokens it counted and the prompt "
             "tokens the decode engine reported. If the engine did not report a prompt token "
-            "count, the router uses its own prompt count or estimate. It leaves out `usage` "
-            "when it only estimated the length of a prompt with media, because that estimate "
-            "can be far off."
+            "count, the router uses its own prompt count or estimate. It omits `usage` when a "
+            "media prompt's length comes only from an estimate, because pixel-based estimates "
+            "are approximate."
             "\n\nEvery response carries `x-request-id`, "
             "the request ID the router assigns, except the HTTP 500 of an unhandled error. The "
             "router forwards an `x-request-id` header of the client to the engines and records it "

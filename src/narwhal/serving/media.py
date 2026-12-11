@@ -39,7 +39,7 @@ UNKNOWN_PIXELS = 1024 * 1024
 DECODED_PIXELS = 178_956_970
 # Pixels of one unit of the per-pixel feature, which keeps the features of a similar size.
 MEGAPIXEL = 1_000_000
-# Weight that each engine count keeps for the next one, so that the last 20 or so counts matter.
+# Exponential decay per count (effective window ~20 counts).
 FORGETTING = 0.95
 # Weight of the starting estimate against the counts, in counts. It is small, so that counts of
 # images of a few sizes outweigh it, and not 0, so that it settles what the counts leave open.

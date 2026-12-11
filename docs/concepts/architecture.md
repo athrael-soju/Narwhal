@@ -62,31 +62,35 @@ When an attempt fails before any output reaches the client, the router can run a
 
 ## Media prompt sizing
 
-To count an image's tokens, an engine decodes the image and runs the model's image processor, work that the prefill and decode engines repeat during serving. The router estimates a request's media tokens before that count, and uses the estimate if tokenization times out. The estimate combines three non-negative terms:
+To count an image's tokens, an engine decodes the image and runs the model's image processor. The prefill and decode engines repeat that work during serving, so the router keeps a lightweight token estimator for arrival demand and for tokenization timeouts.
 
-- A per-request term for tokens added by the chat template (starts at 0).
-- A per-image term for framing tokens such as vision start and end tokens (starts at 2).
-- A per-pixel term (starts at 1 token per 28×28 pixels, matching the Qwen2-VL image processor).
+### Token estimate and online fit
 
-For a base64 `data:` URL, the router reads the image's width and height from its PNG, JPEG, GIF, or WebP header. Image processors scale images to a model-specific pixel range; set `serving.media_min_pixels` and `serving.media_max_pixels` to `min_pixels` and `max_pixels` (or `size.shortest_edge` and `size.longest_edge`) from the model's `preprocessor_config.json` so the router clamps each image's pixel count to the same range. By default, the router does not clamp pixel counts, so estimates can drift for models that rescale images outside that range. When the router cannot read an image's dimensions (for example, at a web URL), it uses `serving.media_max_pixels`, or 1,048,576 pixels if unset.
+The estimator sums three non-negative terms:
 
-The router updates these three terms from engine tokenize counts on requests whose image sizes it could read. It subtracts its text-and-tools token estimate from each engine count and runs a non-negative weighted least-squares fit that weights recent counts more heavily. The starting values carry a weight of 0.1 counts, so observed counts dominate once the router sees images of several sizes. Two bounds prevent a single unusual request (such as a tiny image, many tools, or a long system prompt) from skewing the model:
+| Term | What it models | Starting value |
+| --- | --- | --- |
+| Per-request | Chat template overhead on media requests | `0` |
+| Per-image | Framing tokens such as vision start and end markers | `2` |
+| Per-pixel | Visual patch tokens | `1` token per 28×28 pixels (Qwen2-VL default) |
 
-- The router clamps each observed count to between 0.5× and 2× its current estimate.
-- A single count can change the estimate for any image request by at most a factor of 1.5, plus or minus 1 token per image and 1 token per megapixel (so a zero term can grow again).
+For a base64 `data:` URL, the router reads image width and height from the PNG, JPEG, GIF, or WebP header. Because image processors rescale inputs to a model-specific pixel range, configure `serving.media_min_pixels` and `serving.media_max_pixels` to match the model's processor limits; see [Serving](../reference/configuration/serving.md#media). Without those settings, the router uses raw pixel counts, which over- or underestimates tokens for models that rescale images. When image dimensions are unreadable, such as at a web URL, the router substitutes `serving.media_max_pixels`, or 1,048,576 pixels if unset.
 
-With `engine.tokenize` set to `false`, the three terms remain at their starting values.
+When `engine.tokenize` is `true`, the router updates the three terms from engine tokenize counts on requests whose image sizes it could read. It subtracts its text-and-tools estimate and runs a non-negative weighted least-squares fit that weights recent counts more heavily. Starting values carry a weight of 0.1 counts, so observed counts govern the fit once the router sees several image sizes. Two bounds stop a single unusual request, such as a tiny image, many tools, or a long system prompt, from shifting the estimate sharply:
+
+- Observed counts are clamped to between 0.5× and 2× the current estimate.
+- One count shifts the estimate for any image request by at most a factor of 1.5, plus or minus 1 token per image and 1 token per megapixel so a zero term can recover.
+
+With `engine.tokenize` set to `false`, the three terms stay at their starting values.
+
+### Tokenization timeouts and reporting
 
 All tokenize attempts for a media request share one `engine.tokenize_timeout_s` deadline, because each engine decodes the media again:
 
-- If an engine accepts the connection but does not reply before the deadline, the sizer backs off from that engine without recording an engine failure and keeps the estimate.
-- If an engine fails to accept the connection or returns a transient error, the sizer records a failure against it and tries another live engine while time remains. If no engine completes the count, the sizer keeps the estimate instead of failing the request.
+- If an engine accepts the connection and misses the deadline, the sizer backs off from that engine without recording a failure and keeps the estimate.
+- If an engine refuses the connection or returns a transient error, the sizer records a failure and tries another live engine while time remains. If every attempt fails or time expires, the sizer keeps the estimate instead of failing the request.
 
-Each time the sizer falls back to the estimate, the router increments `narwhal_media_length_estimates_total` and logs `estimated the length of <n> media prompts` at most once per minute.
-
-The router returns HTTP 400 for any `data:` URL image whose header declares more than 178,956,970 pixels. Engines decode images with Pillow, which refuses images above that limit, so those requests would fail on every engine.
-
-Each request's journal row records the source of `input_len` in `input_len_source` and the arrival estimate in `input_estimate`. The router does not report a media prompt estimate as `usage.prompt_tokens`. See [Responses](../reference/http-api/completions.md#responses).
+Each fallback increments `narwhal_media_length_estimates_total` and logs `estimated the length of <n> media prompts` at most once per minute. Each request's journal row records the length source in `input_len_source` and the arrival estimate in `input_estimate`. The router omits `usage` on non-streaming responses when only an estimate is available for a media prompt; see [Responses](../reference/http-api/completions.md#responses). For media body and pixel limits, see [Request body](../reference/http-api/completions.md#request-body).
 
 ## Parts of the router
 

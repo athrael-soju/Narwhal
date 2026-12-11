@@ -132,7 +132,7 @@ gh attestation verify narwhal_inference-<version>-py3-none-any.whl --repo athrae
   --bundle narwhal-inference.intoto.jsonl
 ```
 
-Repeat the command for `narwhal_inference-<version>.tar.gz`. The command fails for a file whose SHA-256 is not among the digests listed in the provenance.
+Repeat the command for `narwhal_inference-<version>.tar.gz`. The command fails if the file's SHA-256 is missing from the provenance bundle.
 
 ## Pin the release in a fleet
 

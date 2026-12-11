@@ -103,8 +103,8 @@ class RequestSizer:
                         self._back_off(engine)
                         self._estimated(exc)
                         break
-                    # A count that the router could not send for lack of its own resources
-                    # says nothing about the engine, and another engine may still count it.
+                    # A count that failed for lack of local resources says nothing about the
+                    # engine, and another engine may still count it.
                     local = local_resource_failure(exc)
                     if not local:
                         self._count_failed(engine, exc)

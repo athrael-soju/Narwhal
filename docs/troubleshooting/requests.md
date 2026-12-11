@@ -70,8 +70,9 @@ The router rejects new requests while its event loop lag, or the median request 
 
 1. Read the two values in the message to see which delay reached the threshold.
 2. Check the CPU that the router process has on its host. Another process that takes the CPU of the router raises the loop lag.
-3. If clients send media, check image sizes. Sizing delay includes the time an engine spends decoding and processing media before counting tokens. If `narwhal_media_length_estimates_total` rises (or journal rows record `input_len_source: "estimate"` while `engine.tokenize` is enabled), engines are not finishing media tokenization within `engine.tokenize_timeout_s`. If `input_estimate` differs significantly from `input_len` on engine-counted rows, set `serving.media_min_pixels` and `serving.media_max_pixels` from the model's `preprocessor_config.json`. See [Media prompt sizing](../concepts/architecture.md#media-prompt-sizing).
-4. Lower the request rate at the router.
+3. If clients send media, check whether `narwhal_media_length_estimates_total` is rising or journal rows record `input_len_source: "estimate"` while `engine.tokenize` is enabled. Either signal means engines are missing `engine.tokenize_timeout_s` while decoding large images, which inflates sizing delay.
+4. On engine-counted journal rows, compare `input_estimate` against `input_len`. If the estimate consistently misses the counted length, set `serving.media_min_pixels` and `serving.media_max_pixels` from the model's `preprocessor_config.json`; see [Media prompt sizing](../concepts/architecture.md#media-prompt-sizing).
+5. Lower the request rate at the router.
 
 ## HTTP 503 with `Router is not ready`
 
@@ -100,7 +101,7 @@ The last two count in `narwhal_failed_total{reason="no_engine"}`.
 
 ## HTTP 503 with `Router could not open an engine connection`
 
-The router ran out of file descriptors or memory while opening a connection to an engine. The router sets `error.type` to the phase that failed and increments `narwhal_failed_total{reason="local_resource"}`. The router keeps the engine in placement and logs a warning at most once every 10 seconds. When the router has no free file descriptors, it also closes new client connections without a response, so some clients see a closed connection instead of this error.
+The router ran out of file descriptors or memory while opening an engine connection, setting `error.type` to the failed phase and incrementing `narwhal_failed_total{reason="local_resource"}`. Affected engines stay in placement, and the router logs a rate-limited warning at most once every 10 seconds. If zero descriptors remain, new client connections close without a response, so some clients see a dropped connection instead of HTTP 503.
 
 1. Find the `open file limit` line in the router log. At startup, the router raises its soft open-file limit as close to the hard limit as the system allows.
 2. Compare the open descriptor count in `/proc/<pid>/fd` for the router process against that limit. Each active or queued request holds a client socket, and each engine leg holds another.
