@@ -9,11 +9,13 @@ import random
 import struct
 import zlib
 
+import anyio
 import httpx
 import pytest
 
 from narwhal.config import SLO, EngineSpec, FleetConfig
 from narwhal.diagnostics.check import output
+from narwhal.serving.media import image_size
 from narwhal.types import Role
 from tools.measurement import media_check
 from tools.measurement.media_check import GLYPHS, MediaCheck, code_png, sizes, stream_usage
@@ -41,6 +43,7 @@ class FakeFleet:
         self.codes: dict[str, str] = {}
         self.alone = True
         self.alone_after_router = True
+        self.rereads = None
         self.routed = True
         self.previous = False
         self.split = {"prefill_iid": "p0", "decode_iid": "d0", "attempts": 1}
@@ -49,6 +52,9 @@ class FakeFleet:
         self.last = ""
         self.unnamed = 0
         self.bodies: list[dict] = []
+        self.router_status = 200
+        self.refuse = 0
+        self.cached: list[int | None] = []
         made = media_check.media_prompt
 
         def recorded(*args, **kwargs):
@@ -63,12 +69,19 @@ class FakeFleet:
         body = json.loads(request.content)
         self.bodies.append(body)
         content = body["messages"][0]["content"]
-        code = self.codes[content[1]["image_url"]["url"]]
+        code = self.codes.get(content[1]["image_url"]["url"], "")
         if request.url.host != "router":
-            read = self.alone_after_router if self.last or self.unnamed else self.alone
+            read = self.alone
+            if self.last or self.unnamed:
+                read = next(self.rereads) if self.rereads else self.alone_after_router
             text = code if read else "I can't read it."
             return httpx.Response(200, json={"choices": [{"message": {"content": text}}]})
         rid = request.headers.get("x-request-id")
+        if rid is not None and self.refuse:
+            self.refuse -= 1
+            return httpx.Response(429, json={"error": "saturated"})
+        if rid is not None and self.router_status != 200:
+            return httpx.Response(self.router_status, json={"error": "failed"})
         self.unnamed += rid is None
         if rid is None:
             return httpx.Response(200, json={"choices": [{"message": {"content": code}}]})
@@ -92,7 +105,10 @@ class FakeFleet:
             chunk = {"choices": [{"delta": {"content": text}}]}
             events = [f"data: {json.dumps(item)}\n\n" for item in (chunk, usage)]
             return httpx.Response(200, text="".join(events) + "data: [DONE]\n\n")
-        return httpx.Response(200, json={"choices": [{"message": {"content": f"{text}."}}]})
+        payload: dict = {"choices": [{"message": {"content": f"{text}."}}]}
+        if self.cached:
+            payload["usage"] = {"prompt_tokens_details": {"cached_tokens": self.cached.pop(0)}}
+        return httpx.Response(200, json=payload)
 
 
 @pytest.fixture
@@ -100,6 +116,12 @@ def fake(tmp_path, monkeypatch):
     """Fleet whose answers contain the codes of the images."""
     monkeypatch.setattr(output, "JOURNAL_WAIT_S", 0.0)
     return FakeFleet(tmp_path / "journal.jsonl", monkeypatch)
+
+
+@pytest.fixture(autouse=True)
+def no_refusal_wait(monkeypatch):
+    """Send a refused request again at once."""
+    monkeypatch.setattr(media_check, "REFUSAL_WAIT_S", 0.0)
 
 
 @pytest.fixture
@@ -237,6 +259,116 @@ async def test_load_sends_uncounted_requests(check, fake):
 
     assert fake.unnamed > 0
     assert check.load_failed == 0
+
+
+async def test_a_router_error_is_not_a_transfer_failure(check, fake, capsys):
+    fake.router_status = 502
+
+    assert await check.run("codes", 4, 0.05) == 1
+
+    out = capsys.readouterr().out
+    assert "4 of 4 requests through the router failed (" in out
+    assert "RouterError: HTTP 502" in out
+    assert "alone read in the same images" not in out
+
+
+async def test_misreads_stay_in_the_report_of_transfer_failures(check, fake, capsys):
+    fake.routed = False
+    fake.rereads = iter([True, False, True, False])
+
+    assert await check.run("codes", 4, 0.05) == 1
+
+    out = capsys.readouterr().out
+    assert "2 of 4 requests through the router did not return their code, which p0" in out
+    assert out.count("misread by p0 alone too") == 2
+
+
+async def test_refusals_are_sent_again_and_reported(check, fake, capsys):
+    fake.refuse = 2
+
+    assert await check.run("codes", 4, 0.05) == 0
+
+    assert "the router refused 2 requests with HTTP 429 or 503" in capsys.readouterr().out
+
+
+async def test_refusals_under_load_fail(check, fake, capsys):
+    fake.refuse = 1
+    check.load_rps = 0.001
+
+    assert await check.run("codes", 4, 0.05) == 1
+
+    assert "the router refused 1 requests under load" in capsys.readouterr().out
+
+
+async def test_a_failed_load_request_fails_the_check(check, fake, capsys):
+    check.load_rps = 1000.0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "router" and "x-request-id" not in request.headers:
+            return httpx.Response(500, json={"error": "failed"})
+        return fake(request)
+
+    async def counted(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "router" and "x-request-id" in request.headers:
+            while not check.load_failed:
+                await anyio.lowlevel.checkpoint()
+        return handler(request)
+
+    check.transport = httpx.MockTransport(counted)
+
+    assert await check.run("lengths", 2, 0.05) == 1
+
+    assert "uncounted requests failed" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("cached", "status", "message"),
+    [
+        ([0, 12] * 3, 0, "the second request of 3 pairs had cached tokens"),
+        ([0, 0] * 3, 1, "pair 1: the second request had no cached tokens"),
+        ([], 0, "cache hits are not confirmed"),
+    ],
+    ids=["cached", "not-cached", "not-reported"],
+)
+async def test_cache_pairs_need_cached_tokens_when_engines_report_them(
+    check, fake, capsys, cached, status, message
+):
+    fake.cached = cached
+
+    assert await check.run("cache", 3, 0.05) == status
+
+    assert message in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("value", ["[1]", '"text"', "{nope"], ids=["list", "string", "not-json"])
+def test_extra_body_must_be_a_json_object(value, capsys):
+    args = ["codes", "--fleet", "f", "--router-url", ROUTER, "--journal", "j", "--extra-body"]
+
+    with pytest.raises(SystemExit):
+        media_check.parse_args([*args, value])
+
+    assert "--extra-body" in capsys.readouterr().err
+
+
+async def test_lengths_send_images_below_256_by_256_and_above_a_megapixel(check, fake):
+    assert await check.run("lengths", 6, 0.05) == 0
+
+    sent = [
+        image_size(body["messages"][0]["content"][1]["image_url"]["url"]) for body in fake.bodies
+    ]
+    assert min(w * h for w, h in sent) < 256 * 256
+    assert max(w * h for w, h in sent) > 1_000_000
+
+
+def test_length_sizes_span_small_and_large_images_within_the_body_limit():
+    shapes = media_check.length_sizes(20)
+
+    assert len(shapes) == 20
+    assert min(w * h for w, h in shapes) < 256 * 256
+    assert max(w * h for w, h in shapes) > 1_000_000
+    for width, height in shapes:
+        prompt = media_check.image_prompt(width, height)
+        assert prompt.image_bytes * 4 // 3 < 4 * 2**20 - 4096
 
 
 def test_a_small_image_is_refused():
