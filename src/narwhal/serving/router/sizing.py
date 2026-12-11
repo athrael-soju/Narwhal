@@ -56,7 +56,8 @@ class RequestSizer:
         self.backoff: dict[str, tuple[int, float]] = {}
         self._contract: EngineContract | None = None
         self._fingerprint = ""
-        self.media = MediaTokens(router.cfg.media_min_pixels, router.cfg.media_max_pixels)
+        serving = router.cfg.serving
+        self.media = MediaTokens(serving.media_min_pixels, serving.media_max_pixels)
         self.media_estimates = 0
         self._estimates_logged = (0, float("-inf"))
 

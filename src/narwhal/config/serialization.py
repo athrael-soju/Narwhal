@@ -88,8 +88,6 @@ def document(config: FleetConfig) -> dict[str, Any]:
             "dialect": config.dialect,
             "tokenize": config.tokenize,
             "chars_per_token": config.chars_per_token,
-            "media_min_pixels": config.media_min_pixels,
-            "media_max_pixels": config.media_max_pixels,
             "tokenize_timeout_s": config.tokenize_timeout_s,
             "engine_api_key_env": config.engine_api_key_env,
             "control_connections": config.control_connections,

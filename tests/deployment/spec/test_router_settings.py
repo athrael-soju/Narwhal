@@ -56,6 +56,25 @@ def test_media_domains_reach_router_and_launch():
     assert router_settings.problems(env) == []
 
 
+def test_media_pixel_limits_reach_the_router_with_the_other_serving_settings():
+    env = router_settings.env({"serving": {"mediaMinPixels": 65536, "mediaMaxPixels": 16777216}})
+
+    assert router_settings.read(env) == {
+        "serving": {"media_min_pixels": 65536, "media_max_pixels": 16777216}
+    }
+    assert router_settings.MEDIA_ENV not in env
+    assert digested_by(ENV) == ("slo",)
+    assert router_settings.problems(env) == []
+
+
+def test_a_media_pixel_maximum_below_the_minimum_is_a_problem():
+    env = router_settings.env({"serving": {"mediaMinPixels": 100, "mediaMaxPixels": 99}})
+
+    assert router_settings.problems(env) == [
+        "spec.serving.mediaMaxPixels 99 is below spec.serving.mediaMinPixels 100"
+    ]
+
+
 @pytest.mark.parametrize("backend", ["sglang", "trtllm"])
 def test_media_domains_require_vllm(backend):
     env = router_settings.env({"serving": {"mediaDomains": ["a.example"]}})

@@ -238,6 +238,20 @@ SETTINGS: tuple[Setting, ...] = (
         (),
         "Hosts that engines may download images, video and audio from",
     ),
+    _s(
+        "serving.media_min_pixels",
+        "int",
+        0,
+        "Pixels of the smallest image that the model's image processor makes, for the router's "
+        "estimate of image tokens",
+    ),
+    _s(
+        "serving.media_max_pixels",
+        "int",
+        0,
+        "Pixels of the largest image that the model's image processor makes, for the router's "
+        "estimate of image tokens; 0 for no limit",
+    ),
     _s("serving.request_timeout_s", "decimal", "600.0", "Seconds a request may take"),
     _s("serving.prefill_timeout_s", "decimal", "120.0", "Seconds a prefill leg may take"),
     _s(

@@ -7,7 +7,7 @@ metadata:
     "app.kubernetes.io/name": "narwhal"
     "app.kubernetes.io/part-of": "narwhal"
   annotations:
-    "narwhal-inference.com/schema-sha256": "fd4a4a0f4e60a693ee0706b40722124973885f0e286504d4a08b0b27678dffba"
+    "narwhal-inference.com/schema-sha256": "84c1f8913d010804e7ba96e762faa92de2bb7c459b770fe36bb1368f8a8b9289"
 spec:
   group: "narwhal-inference.com"
   names:
@@ -810,6 +810,16 @@ spec:
                         pattern: "^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$"
                       maxItems: 64
                       x-kubernetes-list-type: "atomic"
+                    mediaMinPixels:
+                      type: "integer"
+                      description: "Pixels of the smallest image that the model's image processor makes, for the router's estimate of image tokens. Default 0"
+                      minimum: 0
+                      maximum: 2147483647
+                    mediaMaxPixels:
+                      type: "integer"
+                      description: "Pixels of the largest image that the model's image processor makes, for the router's estimate of image tokens; 0 for no limit. Default 0"
+                      minimum: 0
+                      maximum: 2147483647
                     requestTimeoutS:
                       type: "string"
                       description: "Seconds a request may take. Default \"600.0\""

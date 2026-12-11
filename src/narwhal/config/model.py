@@ -193,8 +193,6 @@ class FleetConfig:
     request_timeout_s: float = 600.0
     prefill_timeout_s: float = 120.0
     chars_per_token: float = 3.8
-    media_min_pixels: int = 0
-    media_max_pixels: int = 0
     tokenize: bool = True
     engine_api_key_env: str = ""
     decode_read_timeout_s: float = 10.0

@@ -69,7 +69,7 @@ The router rejects new requests while its event loop lag, or the median request 
 
 1. Read the two values in the message to see which delay reached the threshold.
 2. Check the CPU that the router process has on its host. Another process that takes the CPU of the router raises the loop lag.
-3. If clients send media, check the size of the images. The sizing delay includes the time that an engine takes to decode and process the media of a request before it counts the tokens. A rising `narwhal_media_length_estimates_total`, or journal rows with `input_len_source` set to `estimate` while `engine.tokenize` is on, show requests with media that no engine counted within `engine.tokenize_timeout_s`. If `input_estimate` differs much from `input_len` in rows counted by an engine, set `engine.media_min_pixels` and `engine.media_max_pixels` from the model's `preprocessor_config.json`. See [Prompt length of media](../concepts/architecture.md#prompt-length-of-media).
+3. If clients send media, check the size of the images. The sizing delay includes the time that an engine takes to decode and process the media of a request before it counts the tokens. A rising `narwhal_media_length_estimates_total`, or journal rows with `input_len_source` set to `estimate` while `engine.tokenize` is on, show requests with media that no engine counted within `engine.tokenize_timeout_s`. If `input_estimate` differs much from `input_len` in rows counted by an engine, set `serving.media_min_pixels` and `serving.media_max_pixels` from the model's `preprocessor_config.json`. See [Prompt length of media](../concepts/architecture.md#prompt-length-of-media).
 4. Lower the request rate at the router.
 
 ## HTTP 503 with `Router is not ready`

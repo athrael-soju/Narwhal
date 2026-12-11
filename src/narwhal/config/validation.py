@@ -71,17 +71,10 @@ def _check_limits(config: FleetConfig, problems: list[str]) -> None:
         ("engine.decode_read_timeout_s", config.decode_read_timeout_s),
         ("controller.thresholds.flip_resident_guard", config.thresholds.flip_resident_guard),
         ("recovery.liveness_every", config.liveness_every),
-        ("engine.media_min_pixels", config.media_min_pixels),
-        ("engine.media_max_pixels", config.media_max_pixels),
     ]
     for name, value in not_negative:
         if value < 0:
             problems.append(f"{name} must be nonnegative, got {value}")
-    if 0 < config.media_max_pixels < config.media_min_pixels:
-        problems.append(
-            f"engine.media_max_pixels {config.media_max_pixels} is below "
-            f"engine.media_min_pixels {config.media_min_pixels}"
-        )
     if not float(config.graceful_timeout_s).is_integer():
         problems.append("serving.graceful_timeout_s must be whole seconds")
 

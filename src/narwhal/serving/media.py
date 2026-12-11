@@ -32,7 +32,7 @@ TEXT_PARTS = frozenset(
 # makes, and a vision start and a vision end token around them. Counts correct both.
 PIXELS_PER_TOKEN = 784
 IMAGE_TOKENS = 2
-# Pixels of an image whose size the router can't read, when engine.media_max_pixels is 0.
+# Pixels of an image whose size the router can't read, when serving.media_max_pixels is 0.
 UNKNOWN_PIXELS = 1024 * 1024
 # Most pixels that Pillow decodes: above twice Image.MAX_IMAGE_PIXELS, which is 89,478,485 in
 # Pillow 12, it raises DecompressionBombError instead of decoding the image.

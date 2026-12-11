@@ -13,6 +13,7 @@ import pytest
 from narwhal import backends
 from narwhal.engines.client import EngineError
 from narwhal.serving.media import MediaTokens, PromptParts, image_size
+from narwhal.serving.policy import ServingPolicy
 
 from .conftest import HANG, chunk, sse
 
@@ -37,8 +38,8 @@ TEXT = "What is in the picture?"
 # Smallest and largest image of the Qwen2-VL image processor in transformers 5, in pixels.
 MIN_PIXELS, MAX_PIXELS = 56 * 56, 28 * 28 * 1280
 # Image limits of a processor with 16 by 16 patches merged 2 by 2, from its size setting.
-LARGE_MODEL = {"media_min_pixels": 65536, "media_max_pixels": 16777216}
-# Pixels of an image whose size the router can't read, without engine.media_max_pixels.
+LARGE_MODEL = {"serving": ServingPolicy(media_min_pixels=65536, media_max_pixels=16777216)}
+# Pixels of an image whose size the router can't read, without serving.media_max_pixels.
 UNKNOWN = 1024 * 1024
 # Image sizes of tools/measurement/media_check.py, from 448 to 1024 pixels wide.
 SIZES = [(448, 224), (530, 397), (612, 306), (694, 520), (777, 388), (859, 644), (941, 470)]
