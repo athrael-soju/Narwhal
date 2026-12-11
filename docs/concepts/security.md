@@ -28,7 +28,7 @@ To report a vulnerability, open a [GitHub security advisory](https://github.com/
 
 ## Media URLs
 
-Engines download external image, video, and audio URLs from their own network, where a client could target private services. By default, the router accepts only `data:` URLs for media and only media types tested on the backend (only images on vLLM; see [Media types](../reference/backends.md#media-types)). Any other URL or untested media type returns HTTP 400 before the router contacts an engine.
+Engines download external image, video, and audio URLs from their own network, where a client could target private services. By default, the router accepts only `data:` URLs for media and only media types tested on the backend (only images on vLLM, listed in [Media types](../reference/backends.md#media-types)). Any other URL or untested media type returns HTTP 400 before the router contacts an engine.
 
 ### Allowing external hosts (vLLM only)
 
@@ -38,14 +38,14 @@ To let vLLM engines fetch media over HTTP or HTTPS, list the trusted hostnames i
 
 Some audio and video formats can reference external files that an engine's decoder would fetch over the network. For every request, the router applies these payload rules:
 
-- **Images:** `data:` URLs up to 178,956,970 pixels pass through unchanged; larger images return HTTP 400.
+- **Images:** `data:` URLs up to 178,956,970 pixels pass through unchanged. Larger images return HTTP 400.
 - **Audio:** `audio_url` `data:` URLs and `input_audio` parts must begin with WAV, FLAC, Ogg, or MP3 magic bytes in base64 (ignoring the declared MIME type). Because a malformed payload can still reach a fallback decoder on an engine, this check reduces container spoofing rather than guaranteeing safe decoding.
-- **Video:** Only HTTP or HTTPS URLs on hosts in `spec.serving.mediaDomains` are permitted; video `data:` URLs return HTTP 400.
+- **Video:** Only HTTP or HTTPS URLs on hosts in `spec.serving.mediaDomains` are permitted. Video `data:` URLs return HTTP 400.
 - **Decoder overrides:** `media_io_kwargs` returns HTTP 400 so clients cannot pick a custom decoder on older vLLM builds.
 
 ### Network controls and manual vLLM launches
 
-The router never inspects files that engines download directly from allowed hosts. Restrict engine egress at the network layer to required destinations (allowed media hosts, the container registry, and the model store) and treat router checks as a second layer. If you launch vLLM manually, configure `serving.media_domains` in the router fleet file, pass the same hosts to `--allowed-media-domains`, and set `VLLM_MEDIA_URL_ALLOW_REDIRECTS=0`; the router cannot verify engine flags, and requests sent directly to an engine bypass router validation.
+The router never inspects files that engines download directly from allowed hosts. Restrict engine egress at the network layer to required destinations (allowed media hosts, the container registry, and the model store) and treat router checks as a second layer. If you launch vLLM manually, configure `serving.media_domains` in the router fleet file, pass the same hosts to `--allowed-media-domains`, and set `VLLM_MEDIA_URL_ALLOW_REDIRECTS=0`. The router cannot verify engine flags, and requests sent directly to an engine bypass router validation.
 
 ## Control token
 

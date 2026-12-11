@@ -46,7 +46,7 @@ make docs-setup
 
 ## Fuzzing
 
-`tools/fuzzing/completion_body.py` sends arbitrary request bodies to the router's completion body parser. Every input must parse into a JSON-encodable engine request or return a 4xx status; any other outcome fails the fuzzer. The `fuzz.yml` workflow runs it for 10 minutes each night and uploads any failing input as the `fuzz-failures` artifact.
+`tools/fuzzing/completion_body.py` sends arbitrary request bodies to the router's completion body parser. Every input must parse into a JSON-encodable engine request or return a 4xx status. Any other outcome fails the fuzzer. The `fuzz.yml` workflow runs it for 10 minutes each night and uploads any failing input as the `fuzz-failures` artifact.
 
 The fuzzer needs Atheris, which `make setup` doesn't install. Atheris 3.1.0 has wheels only for Python 3.12 to 3.14 on x86-64 Linux. If `.venv` runs one of these, install the pinned Atheris and run the fuzzer for 10 minutes:
 
@@ -104,7 +104,7 @@ When a pull request requires a live test, the `Check PR description` check passe
 
 The author, an agent, or a maintainer adds that label once the description lists passing results and the tested commit SHA. After pushing new commits, remove and re-add the label.
 
-To waive all live tests, a maintainer adds `test: GPU test waived`. Only a maintainer adds this label, because a waiver has no results to check. When that label is present, `live-labels.yml` leaves the pull request's labels untouched.
+To waive all live tests, a maintainer adds `test: GPU test waived`. Only a maintainer adds this label, because a waiver bypasses live test verification. When that label is present, `live-labels.yml` leaves the pull request's labels untouched.
 
 ### Automatic labels
 

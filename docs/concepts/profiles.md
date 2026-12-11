@@ -59,7 +59,7 @@ burst time = prefill_time(length) + 15 * (prefill_time(length) - ttft_c + queue 
 queue time = ttft_queue_c + ttft_queue_b * length
 ```
 
-With two lengths, the fit draws a line through both medians with non-negative coefficients; with one length, `ttft_queue_c` is zero and `ttft_queue_b` carries the full queue time. A queue time equal to `ttft_c` means the engine prefills a queue at single-prompt speed; zero means a queue pays the constant once.
+With two lengths, the fit draws a line through both medians with non-negative coefficients. With one length, `ttft_queue_c` is zero and `ttft_queue_b` carries the full queue time. A queue time equal to `ttft_c` means the engine prefills a queue at single-prompt speed, while zero means a queue pays the constant once.
 
 Both fields are omitted if a burst fails, exceeds KV capacity, or hits the prefix cache. When omitted, the scheduler prices queues with one shared constant. See [Placement](placement.md#queue-time).
 

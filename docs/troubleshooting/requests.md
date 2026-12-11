@@ -71,7 +71,7 @@ The router rejects new requests while its event loop lag, or the median request 
 1. Read the two values in the message to see which delay reached the threshold.
 2. Check the CPU that the router process has on its host. Another process that takes the CPU of the router raises the loop lag.
 3. If clients send media, check whether `narwhal_media_length_estimates_total` is rising or journal rows record `input_len_source: "estimate"` while `engine.tokenize` is enabled. Either signal means engines are missing `engine.tokenize_timeout_s` while decoding large images, which inflates sizing delay.
-4. On engine-counted journal rows, compare `input_estimate` against `input_len`. If the estimate consistently misses the counted length, set `serving.media_min_pixels` and `serving.media_max_pixels` from the model's `preprocessor_config.json`; see [Media prompt sizing](../concepts/architecture.md#media-prompt-sizing).
+4. On engine-counted journal rows, compare `input_estimate` against `input_len`. If the estimate consistently misses the counted length, set `serving.media_min_pixels` and `serving.media_max_pixels` from the model's `preprocessor_config.json`. See [Media prompt sizing](../concepts/architecture.md#media-prompt-sizing).
 5. Lower the request rate at the router.
 
 ## HTTP 503 with `Router is not ready`
