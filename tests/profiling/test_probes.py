@@ -221,16 +221,17 @@ async def test_a_failed_burst_prompt_cancels_the_others(engines):
 
 @pytest.mark.anyio
 @pytest.mark.parametrize(
-    ("hits", "fails", "measured"),
+    ("hits", "fails", "lengths", "measured"),
     [
-        pytest.param(0, False, True, id="cold"),
-        pytest.param(None, False, True, id="no-hit-counter"),
-        pytest.param(12, False, False, id="cache-hits"),
-        pytest.param(0, True, False, id="failed-prompt"),
+        pytest.param(0, False, (10, 20), True, id="cold"),
+        pytest.param(None, False, (10, 20), True, id="no-hit-counter"),
+        pytest.param(12, False, (10, 20), False, id="cache-hits"),
+        pytest.param(0, True, (10, 20), False, id="failed-prompt"),
+        pytest.param(0, False, (), False, id="no-length-fits-the-kv-cache"),
     ],
 )
 async def test_queue_samples_are_dropped_when_a_burst_fails_or_hits_the_cache(
-    engines, client, hits, fails, measured
+    engines, client, hits, fails, lengths, measured
 ):
     if fails:
         engines["e0"].statuses["/v1/completions"] = 500
@@ -239,14 +240,26 @@ async def test_queue_samples_are_dropped_when_a_burst_fails_or_hits_the_cache(
         return hits
 
     sweep = Sweep(prefill_lens=(10, 20, 80), prefill_repeats=1)
-    samples = await queue_samples(client, URL, "m", VLLM.dialect, sweep, 3.8, None, cold)
+    samples = await queue_samples(client, URL, "m", VLLM.dialect, sweep, 3.8, None, cold, lengths)
 
     assert (samples is not None) is measured
 
 
-def test_queue_bursts_use_the_shortest_length_and_a_longer_one_within_four_times_it():
-    assert queue_lengths(Sweep(prefill_lens=(1024, 2048, 4096, 8192))) == (1024, 4096)
-    assert queue_lengths(Sweep(prefill_lens=(1024, 8192))) == (1024,)
+@pytest.mark.parametrize(
+    ("lens", "kv_tokens", "lengths"),
+    [
+        pytest.param((1024, 2048, 4096, 8192), 100_000, (1024, 4096), id="four-times-fits"),
+        pytest.param((1024, 8192), 1_000_000, (1024,), id="nothing-within-four-times"),
+        pytest.param((1024, 2048, 4096), 40_000, (1024, 2048), id="longest-that-fits"),
+        pytest.param((1024, 2048, 4096), 20_000, (1024,), id="only-the-shortest-fits"),
+        pytest.param((1024, 2048, 4096), 10_000, (), id="nothing-fits"),
+        pytest.param((1024, 2048, 4096), None, (1024,), id="unknown-capacity"),
+    ],
+)
+def test_queue_bursts_fit_the_kv_cache_within_four_times_the_shortest_length(
+    lens, kv_tokens, lengths
+):
+    assert queue_lengths(Sweep(prefill_lens=lens), kv_tokens, 16) == lengths
 
 
 def test_the_profiling_pool_holds_a_whole_prefill_queue_burst():

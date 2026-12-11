@@ -128,8 +128,25 @@ def load_sequence_limits(path: Path, engine_ids: set[str]) -> dict[str, int]:
     return limits
 
 
-def queue_lengths(sweep: Sweep) -> tuple[int, ...]:
-    """Prompt lengths of the prefill queue bursts: the shortest, and a longer one when it exists."""
+def queue_lengths(
+    sweep: Sweep, kv_tokens: int | None, block_tokens: int | None = None
+) -> tuple[int, ...]:
+    """Prompt lengths of the prefill queue bursts whose prompts all fit the engine's KV cache.
+
+    The bursts use the shortest prefill length, and the longest one up to `PREFILL_QUEUE_SPAN`
+    times it when the engine reports a KV capacity that holds a whole burst of it. A burst that
+    overflows the cache makes the engine preempt prompts, which inflates the per-token term.
+    """
+
+    def fits(length: int) -> bool:
+        if kv_tokens is None:
+            return False
+        block = block_tokens or 1
+        return PREFILL_QUEUE_PROMPTS * -(-(length + 1) // block) * block <= kv_tokens
+
     shortest = min(sweep.prefill_lens)
+    if kv_tokens is not None and not fits(shortest):
+        return ()
     longer = [n for n in sweep.prefill_lens if shortest < n <= PREFILL_QUEUE_SPAN * shortest]
-    return (shortest, max(longer)) if longer else (shortest,)
+    kept = [n for n in longer if fits(n)]
+    return (shortest, max(kept)) if kept else (shortest,)

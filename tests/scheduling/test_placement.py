@@ -345,7 +345,8 @@ def test_an_engine_held_for_a_role_switch_does_not_lend(lending, request_for):
     ("limit_s", "lends"),
     [
         pytest.param(0.3, False, id="lent-prefill-past-the-deadline"),
-        pytest.param(0.5, True, id="lent-prefill-inside-the-deadline"),
+        pytest.param(0.5, False, id="lent-prefill-past-its-share-of-the-deadline"),
+        pytest.param(0.6, True, id="lent-prefill-inside-its-share-of-the-deadline"),
     ],
 )
 def test_a_decode_engine_lends_only_inside_the_deadline_of_a_leg_awaiting_its_first_token(
@@ -358,6 +359,7 @@ def test_a_decode_engine_lends_only_inside_the_deadline_of_a_leg_awaiting_its_fi
     request = request_for("r1", 400)
 
     # The 400-token prefill takes 0.41 s, and the leg awaits its first token until it ends.
+    # It may fill 80% of the time the leg has left.
     assert lending.borrows(request, lending.monitor.instances["d1"]) is lends
     assert lending.borrows(request, lending.monitor.instances["d2"]) is True
 
@@ -447,12 +449,22 @@ def test_a_decode_engine_keeps_room_for_the_kv_it_prefilled_for_others(
     assert lending.borrows(request, lending.monitor.instances["d1"]) is True
 
 
-def test_no_engine_lends_while_the_request_would_wait_for_a_decode_slot(lending, request_for):
-    lending.monitor.dispatched("p0", request_for("r0", 300))
-    lending.slot_wait = lambda request, ready_s: 0.2
+@pytest.mark.parametrize(
+    ("slots_free_s", "iid"),
+    [
+        pytest.param(0.5, "p0", id="slot-frees-after-the-lender-ends"),
+        pytest.param(0.05, "d1", id="slot-frees-before-the-lender-ends"),
+    ],
+)
+def test_no_engine_lends_while_the_request_would_wait_there_for_a_decode_slot(
+    lending, request_for, slots_free_s, iid
+):
+    # p0 ends the prefill in 0.71 s, after a slot frees; a lender would end it in 0.11 s.
+    lending.monitor.dispatched("p0", request_for("r0", 600))
+    lending.slot_wait = lambda request, ready_s: max(0.0, slots_free_s - ready_s)
     request = request_for("r1", 100)
 
-    assert lending.schedule(request).iid == "p0"
+    assert lending.schedule(request).iid == iid
 
 
 def test_a_cached_request_is_priced_cold_on_a_lender(lending, request_for, store, make_profile):

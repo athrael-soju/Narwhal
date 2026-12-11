@@ -112,7 +112,7 @@ Each entry of `engines` has these fields:
 | `decode_skipped` | list | Decode points that were skipped. Written when any were. |
 | `prefix_cache_hit_tokens` | integer or null | Prompt tokens served from the prefix cache during the cold sweep. Null when the engine exports no hit counter. |
 | `prefill_share` | object | `samples` with `slowdown` and `max_share`, or with the `reason` the share was left unfitted. |
-| `prefill_queue` | object | `samples`, each a list of the prompt count, the mean prompt length and the seconds until the last prompt of a burst finished, with the fitted `queue_b` and `queue_c`, or with the `reason` the queue time was left unfitted. The `prefill` phase in `seconds` includes the bursts. |
+| `prefill_queue` | object | `samples`, each a list of the prompt count, the mean prompt length and the seconds until the last prompt of a burst finished, with the fitted `queue_b` and `queue_c`, or with the `reason` the queue time was left unfitted. `lengths` lists the burst lengths that fit the KV cache, and `kv_capacity_tokens` the capacity the engine reported, null when unknown. The `prefill` phase in `seconds` includes the bursts. |
 | `cached_prefill` | object | `samples` with the cached fit, or with the `reason` the engine kept a cold fit. |
 | `colocated_load` | object | Neighbour load of a shared-device measurement. |
 | `kept_prefill` | boolean | True when the prefill and cached prefill samples come from the rejected measurement before this one. |

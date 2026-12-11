@@ -35,7 +35,7 @@ The incoming request joins the queue on the same terms. The price is never below
 
 In the example, with a queue time of 0.05 s for each prompt, the queue of the three prompts takes 0.20 + 0.15 + 0.25 + 0.05 + 2 * 0.05 = 0.75 s. That is more than 0.70 s, so the price is 0.75 s. With a queue time of 0.01 s, the queue would take 0.67 s, and the price stays 0.70 s.
 
-Role control and the prefill seats use the same queue time. Neither counts it for the first prompt on an engine.
+The prefill seats and the role controller's projection of waiting prompts use the same queue time, and neither counts it for the first prompt on an engine. The role controller's demand estimate adds the queue time to every arriving prompt, since it does not track which engine each prompt joins.
 
 ### Projected first token
 
@@ -115,13 +115,13 @@ The `seats` object in the state reports the limits of each engine and the mean p
 - The KV tokens on the engine fit the limit in the profile. They include the prompt, and the prompts the engine already prefilled for decode legs that have not yet pulled their KV.
 - Every stream on the engine stays within `slo.tpot_s` with the slowdown.
 - The prefill takes at most the profiled share of the time that the streams have left.
-- Each decode leg on the engine that awaits its first token still gets it within its first-token limit. The leg waits for the lent prefill, the new prompt included, plus the mean handoff delay.
+- Each decode leg on the engine that awaits its first token still gets it within its first-token limit. The leg waits for the lent prefill, the new prompt included, plus the mean handoff delay, and that wait may fill at most 80% of the time the leg has left. The scheduler prices lent prefill from the curve of an idle engine, but a decode engine runs it in batches with its decode streams, so it can take longer.
 
 The scheduler prices prefill on a lending engine as cold, because the cache evidence of an engine that only lends can be stale.
 
-A lending engine joins the candidates when its projected first token comes earlier than that of every prefill engine by more than the delay that the prefill adds to its decode legs, plus 5% of `slo.ttft_s`. A stream that decodes slows by `decode_prefill_slowdown` times the prefill time that the request adds to the engine. A leg that awaits its first token waits all of that time. The 5% margin keeps prediction noise alone from moving a prompt onto a decode engine. No lending engine joins while the request would wait for a decode slot after a prefill on a prefill engine. The scheduler then picks as described in [Projected first token](#projected-first-token).
+A lending engine joins the candidates when its projected first token comes earlier than that of every prefill engine by more than the delay that the prefill adds to its decode legs, plus 5% of `slo.ttft_s`. A stream that decodes slows by `decode_prefill_slowdown` times the prefill time that the request adds to the engine. A leg that awaits its first token waits all of that time. The 5% margin keeps prediction noise alone from moving a prompt onto a decode engine. A lending engine does not join when the request would wait for a decode slot once its prefill on that engine ends, since the engine would hold the prompt's KV until a slot frees. The scheduler then picks as described in [Projected first token](#projected-first-token).
 
-The scheduler weighs lending against every prefill engine, including one whose prefill seats are full. A request that the scheduler gives to a prefill engine without a free seat waits in the queue for a seat, and does not move to a lending engine.
+The scheduler weighs lending against every prefill engine, including one whose prefill seats are full. With `serving.queue_capacity` above zero, a request that the scheduler gives to a prefill engine without a free seat waits in the queue for a seat, and does not move to a lending engine. With no queue, prefill seats do not limit placement.
 
 A decode leg on an engine that lends gets the time of the lent prefill resident on that engine on top of its first-token limit. See [KV handoff](kv-handoff.md#first-token-limit).
 

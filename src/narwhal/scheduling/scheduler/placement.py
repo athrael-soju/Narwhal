@@ -25,6 +25,10 @@ log = logging.getLogger("narwhal.scheduler")
 # Share of the TTFT target by which a lender's projected first token must beat the prefill
 # engines', so that prediction noise alone does not move a prompt onto a decode engine.
 LEND_MARGIN = 0.05
+# Share of a waiting decode leg's time left that lent prefill and the handoff may fill. The
+# lent prefill is priced from the curve of an idle engine, but a lender runs it in batches
+# with its decode streams, so it can take longer than priced.
+LENT_SLACK_SHARE = 0.8
 
 
 class GlobalScheduler:
@@ -475,12 +479,14 @@ class GlobalScheduler:
     def _legs_keep_deadlines(self, request: Request, inst: Instance, handoff_s: float) -> bool:
         """Whether the decode legs awaiting a first token on an engine meet their deadlines.
 
-        Such a leg waits until the engine also finishes the prefill of the request.
+        Such a leg waits until the engine also finishes the prefill of the request. The wait
+        and the handoff may fill `LENT_SLACK_SHARE` of the leg's time left.
         """
         slack = self.monitor.first_token_slack(inst.iid)
         if slack == float("inf"):
             return True
-        return self.monitor.lent_prefill_s(inst.iid, request) + handoff_s <= slack
+        lent = self.monitor.lent_prefill_s(inst.iid, request)
+        return lent + handoff_s <= LENT_SLACK_SHARE * slack
 
     def _decode_seats_full(self) -> bool:
         """Whether a decode leg waits for a seat, so that decode engines have no time to lend."""
@@ -565,21 +571,20 @@ class GlobalScheduler:
     ) -> list[Instance]:
         """Tier to choose from: the prefill engines, and the lenders that pay for their lending.
 
-        No lender pays while the request would wait for a decode slot after its prefill.
+        No lender pays when the request would wait for a decode slot once its prefill there
+        ends, since the lender would hold the KV of the prompt until a slot frees.
         """
         own = [inst for inst in candidates if inst.iid not in borrowed]
         lent = [inst for inst in candidates if inst.iid in borrowed]
         if not lent or not own:
             return own or lent
-        earliest = min(own, key=lambda i: (prices[i.iid][1], i.iid))
-        if self.slot_wait is not None and self.slot_wait(request, prices[earliest.iid][1]) > 0:
-            return own
         waits = self.lent_waits() if waits is None else waits
         first = min(self.first_token_s(request, i, prices[i.iid][1], waits) for i in own)
         return own + [
             inst
             for inst in lent
             if self.lending_pays(request, inst, prices[inst.iid][1], first, waits)
+            and (self.slot_wait is None or self.slot_wait(request, prices[inst.iid][1]) <= 0)
         ]
 
     def earliest_prefill(

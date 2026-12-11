@@ -374,9 +374,12 @@ class InstanceMonitor:
             if iid in self._cold:
                 self._cold.discard(iid)
                 self._warm_at[iid] = now
-            elif prev >= self._warm_at.get(iid, float("-inf")):
-                # The wait behind lent prefill is priced on its own as the decode wait.
-                self._handoffs[iid].add(max(0.0, now - prev - self._lent_overlap(iid, prev, now)))
+            elif prev >= self._warm_at.get(iid, float("-inf")) and not self._lent_overlap(
+                iid, prev, now
+            ):
+                # A handoff beside lent prefill is left out: the decode wait prices that prefill,
+                # and the engine can move the KV during it, so the rest is not a handoff time.
+                self._handoffs[iid].add(now - prev)
         if rid not in self._decode_started and iid in self._missed_first_token:
             self._missed_first_token.discard(iid)
             self.on_capacity_change()
@@ -488,8 +491,9 @@ class InstanceMonitor:
     def first_token_slack(self, iid: str) -> float:
         """Seconds left before the earliest first-token deadline of a decode leg on an engine."""
         now = self._clock()
+        # A leg past its deadline has failed or is about to; the stall check covers its engine.
         return min(
-            (due - now for rid, (on, due) in self._first_token_due.items() if on == iid),
+            (due - now for on, due in self._first_token_due.values() if on == iid and due > now),
             default=float("inf"),
         )
 
