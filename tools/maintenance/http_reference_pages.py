@@ -132,6 +132,8 @@ COMPLETIONS = Page(
                     "with, the `type` of each content part is a text type or the part type of "
                     "such a media type, and no content part sets `uuid`. See "
                     "[Media types](../backends.md#media-types).",
+                    "Each image in a `data:` URL in `messages` has at most 178,956,970 pixels, "
+                    "the most that the Pillow library of the engines decodes.",
                     "Each `image_url` and `audio_url` in `messages` is a `data:` URL, or an HTTP "
                     "or HTTPS URL whose host is in `serving.media_domains`. Each `video_url` is "
                     "an HTTP or HTTPS URL on such a host.",
@@ -181,7 +183,8 @@ COMPLETIONS = Page(
             "sequence fails the request with HTTP 502. When the decode stream has no `usage`, "
             "the router adds one with the output tokens it counted and the prompt tokens that "
             "the decode engine reported. If the engine reported none, the router uses its own "
-            "count of the prompt, and leaves out `usage` when it only estimated the length."
+            "count or estimate of the prompt. It leaves out `usage` when it only estimated the "
+            "length of a prompt with media, because that estimate can be far off."
             "\n\nEvery response carries `x-request-id`, "
             "the request ID the router assigns, except the HTTP 500 of an unhandled error. The "
             "router forwards an `x-request-id` header of the client to the engines and records it "

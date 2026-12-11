@@ -38,13 +38,7 @@ def events(text: str) -> list[object]:
     return [p if p == "[DONE]" else json.loads(p) for p in payloads]
 
 
-async def test_a_completion_returns_the_decoded_text_with_computed_usage(
-    build, connect, make_config, engines, journal
-):
-    client = await connect(build(make_config(tokenize=True)))
-    for host in ("p0", "d0"):
-        engines.queue(f"{host}/tokenize", (200, {"count": 1}))
-
+async def test_a_completion_returns_the_decoded_text_with_computed_usage(client, journal):
     response = await client.post("/v1/completions", json=PROMPT)
 
     assert response.status_code == 200

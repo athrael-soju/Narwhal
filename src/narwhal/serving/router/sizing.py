@@ -56,7 +56,7 @@ class RequestSizer:
         self.backoff: dict[str, tuple[int, float]] = {}
         self._contract: EngineContract | None = None
         self._fingerprint = ""
-        self.media = MediaTokens()
+        self.media = MediaTokens(router.cfg.media_min_pixels, router.cfg.media_max_pixels)
         self.media_estimates = 0
         self._estimates_logged = (0, float("-inf"))
 
@@ -79,32 +79,42 @@ class RequestSizer:
             live = self.router.scheduler.live_instances()
             attempts = min(len(live), self.router.cfg.serving.max_attempts)
             tried: set[str] = set()
+            timeout_s = self.router.cfg.tokenize_timeout_s
+            # The counts of a request with media share one deadline, because an engine decodes
+            # the media again for each count, and the estimate can stand in for the count.
+            deadline = asyncio.get_running_loop().time() + timeout_s
             for attempt in range(1, attempts + 1):
                 live = [inst for inst in live if inst.iid in self.router.membership]
                 engine = self._tokenize_engine(live, tried)
                 tried.add(engine.iid)
+                if media:
+                    timeout_s = deadline - asyncio.get_running_loop().time()
+                    if timeout_s <= 0:
+                        self._estimated(f"no count within {self.router.cfg.tokenize_timeout_s:g}s")
+                        break
                 try:
                     got = await self.router.engines.tokenize(
-                        engine.url, body, self.router.cfg.tokenize_timeout_s, strict=True
+                        engine.url, body, timeout_s, strict=True
                     )
                 except EngineError as exc:
+                    if media and _slow(exc):
+                        # A count that takes too long delays the engine's next counts but
+                        # doesn't eject it, because the engine is busy with the media.
+                        self._back_off(engine)
+                        self._estimated(exc)
+                        break
+                    self._count_failed(engine, exc)
                     untried = [
                         inst
                         for inst in live
                         if inst.iid in self.router.membership and inst.iid not in tried
                     ]
-                    if media and _slow(exc):
-                        # Engines process the media to count its tokens, which can take longer,
-                        # so a late count delays the engine's next counts but doesn't eject it.
-                        self._back_off(engine)
-                        if attempt < attempts and untried:
-                            continue
+                    if attempt < attempts and transient(exc) and untried:
+                        continue
+                    if media and transient(exc):
                         self._estimated(exc)
                         break
-                    self._count_failed(engine, exc)
-                    if attempt == attempts or not transient(exc) or not untried:
-                        raise
-                    continue
+                    raise
                 if got is None:
                     break
                 self.backoff.pop(engine.iid, None)
@@ -116,13 +126,13 @@ class RequestSizer:
                 return got.count, *(await self._cache_evidence(body, got.token_ids)), "engine"
         return self.estimate_length(body), {}, {}, {}, "estimate"
 
-    def _estimated(self, exc: EngineError) -> None:
+    def _estimated(self, reason: object) -> None:
         self.media_estimates += 1
         logged, at = self._estimates_logged
         now = self.router._clock()
         if now - at >= ESTIMATE_LOG_S:
             count = self.media_estimates - logged
-            log.warning("estimated the length of %d media prompts: %s", count, exc)
+            log.warning("estimated the length of %d media prompts: %s", count, reason)
             self._estimates_logged = (self.media_estimates, now)
 
     def _back_off(self, engine: Instance) -> None:

@@ -9,7 +9,7 @@ from collections.abc import Sequence
 from typing import Any
 
 from ..engines.stream import SseEvent
-from .media import part_media, part_types
+from .media import DECODED_PIXELS, image_size, part_media, part_types
 
 _INTEGER_FIELDS = ("n", "best_of", "max_tokens", "max_completion_tokens")
 MAX_INTEGER = 2**63 - 1
@@ -104,6 +104,15 @@ def _inline_error(name: str, value: Any) -> str | None:
     elif name == "audio_url":
         header, _, data = value.partition(",")
         data = data if header.lower().endswith(";base64") else None
+    elif name in ("image_url", "input_image"):
+        size = image_size(value)
+        if size is not None and size[0] * size[1] > DECODED_PIXELS:
+            # Engines decode images with Pillow, which refuses this many pixels with an error.
+            return (
+                f"{name} in messages is an image of {size[0]} by {size[1]} pixels, more than "
+                f"the {DECODED_PIXELS:,} that engines decode"
+            )
+        return None
     else:
         return None
     if _plain_audio(_decoded(data)):

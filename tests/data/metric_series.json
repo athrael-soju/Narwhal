@@ -815,7 +815,7 @@
       "type": "gauge"
     },
     "narwhal_media_length_estimates": {
-      "help": "Requests with media whose prompt length the router estimated after a late engine count",
+      "help": "Requests with media whose prompt length the router estimated without an engine count",
       "series": {
         "narwhal_media_length_estimates_total": []
       },

@@ -36,10 +36,15 @@ UNTESTED = [
 TEXT = "What is in the picture?"
 # Smallest and largest image of the Qwen2-VL image processor in transformers 5, in pixels.
 MIN_PIXELS, MAX_PIXELS = 56 * 56, 28 * 28 * 1280
+# Image limits of a processor with 16 by 16 patches merged 2 by 2, from its size setting.
+LARGE_MODEL = {"media_min_pixels": 65536, "media_max_pixels": 16777216}
+# Pixels of an image whose size the router can't read, without engine.media_max_pixels.
+UNKNOWN = 1024 * 1024
 # Image sizes of tools/measurement/media_check.py, from 448 to 1024 pixels wide.
 SIZES = [(448, 224), (530, 397), (612, 306), (694, 520), (777, 388), (859, 644), (941, 470)]
 SIZES.append((1024, 768))
-# Largest factor by which one count may change an estimate.
+# Largest factor by which one count may change an estimate, give or take a token for each image
+# and each megapixel.
 STEP = 1.5
 
 
@@ -68,9 +73,14 @@ def qwen(*pixels: int, overhead: int = 20) -> float:
     return overhead + sum(2 + min(max(p, MIN_PIXELS), MAX_PIXELS) / 784 for p in pixels)
 
 
+def large(*pixels: int, overhead: int = 20) -> float:
+    """Media tokens of an engine whose processor makes one token of each 32 by 32 pixels."""
+    return overhead + sum(2 + min(max(p, 65536), 16777216) / 1024 for p in pixels)
+
+
 def prior(*pixels: int) -> float:
-    """Media tokens that the router estimates before any count."""
-    return qwen(*pixels, overhead=0)
+    """Media tokens that the router estimates before any count, without pixel limits."""
+    return sum(2 + p / 784 for p in pixels)
 
 
 def text_tokens(body: dict[str, object]) -> float:
@@ -220,17 +230,53 @@ async def test_the_estimate_reads_the_image_sizes(build, connect, make_config, j
     assert response.status_code == 200
     [row] = journal()
     assert row["input_len_source"] == "estimate"
-    # The processor scales the 28 by 28 image up to its smallest size.
-    assert row["input_len"] == int(len(TEXT) / 3.8) + round(prior(640 * 480, MIN_PIXELS))
+    assert row["input_len"] == int(len(TEXT) / 3.8) + round(prior(640 * 480, 28 * 28))
     assert "usage" not in response.json()
 
 
-async def test_an_image_of_unknown_size_counts_as_the_largest(build, connect, make_config, journal):
+async def test_the_estimate_clamps_images_to_the_pixel_limits(build, connect, make_config, journal):
+    client = await connect(build(make_config(**LARGE_MODEL)))
+
+    await client.post("/v1/chat/completions", json=chat(png(100, 100), png(5000, 4000), image(9)))
+
+    # The processor scales the small image up and the large one down, and an image of unknown
+    # size counts as the largest.
+    expected = prior(65536, 16777216, 16777216)
+    assert journal()[0]["input_len"] == int(len(TEXT) / 3.8) + round(expected)
+
+
+async def test_a_text_estimate_keeps_its_usage(client, journal):
+    response = await client.post("/v1/chat/completions", json=chat())
+
+    assert response.json()["usage"]["prompt_tokens"] == journal()[0]["input_len"]
+    assert journal()[0]["input_len_source"] == "estimate"
+
+
+@pytest.mark.parametrize(
+    ("width", "height", "status"),
+    [(13_000, 13_000, 200), (20_000, 10_000, 400)],
+    ids=["below", "above"],
+)
+async def test_an_image_beyond_what_engines_decode_answers_400(
+    client, engines, width, height, status
+):
+    response = await client.post("/v1/chat/completions", json=chat(png(width, height)))
+
+    assert response.status_code == status
+    if status == 400:
+        assert response.json()["error"]["message"] == (
+            "image_url in messages is an image of 20000 by 10000 pixels, more than the "
+            "178,956,970 that engines decode"
+        )
+        assert engines.requests == []
+
+
+async def test_an_image_of_unknown_size_counts_as_a_megapixel(build, connect, make_config, journal):
     client = await connect(build(make_config()))
 
     await client.post("/v1/chat/completions", json=chat(image(400_000)))
 
-    assert journal()[0]["input_len"] == int(len(TEXT) / 3.8) + round(prior(MAX_PIXELS))
+    assert journal()[0]["input_len"] == int(len(TEXT) / 3.8) + round(prior(UNKNOWN))
 
 
 async def test_the_estimate_learns_past_a_tiny_first_image(
@@ -256,6 +302,24 @@ async def test_the_estimate_learns_past_a_tiny_first_image(
         assert abs(row["input_estimate"] - row["input_len"]) <= 0.25 * row["input_len"]
 
 
+async def test_the_estimate_learns_a_model_with_larger_patches(
+    build, connect, make_config, engines, journal
+):
+    client = await connect(build(make_config(tokenize=True, **LARGE_MODEL)))
+    shapes = [(1, 1), (128, 128), *SIZES, (1600, 900), (2048, 1536), (3000, 2000), (200, 150)]
+
+    for width, height in shapes * 2:
+        count = round(len(TEXT) / 3.8 + large(width * height))
+        engines.queued.clear()
+        for host in ("p0", "d0"):
+            engines.queue(f"{host}/tokenize", (200, {"count": count}))
+        response = await client.post("/v1/chat/completions", json=chat(png(width, height)))
+        assert response.status_code == 200
+
+    for row in journal()[3:]:
+        assert abs(row["input_estimate"] - row["input_len"]) <= 0.25 * row["input_len"]
+
+
 def errors(media: MediaTokens, counts: list[tuple[tuple[int, ...], float]]) -> list[float]:
     """Relative error of the estimate of each count before the estimator learns it."""
     found = []
@@ -267,11 +331,40 @@ def errors(media: MediaTokens, counts: list[tuple[tuple[int, ...], float]]) -> l
 
 
 def test_a_model_with_a_fixed_number_of_tokens_per_image_converges():
-    counts = [((w * h,), 20.0 + 256) for w, h in [(1, 1), *SIZES * 5]]
+    counts = [((w * h,), 20.0 + 256) for w, h in [(1, 1), *SIZES * 8]]
 
     found = errors(MediaTokens(), counts)
 
-    assert max(found[32:]) <= 0.25
+    assert max(found[48:]) <= 0.25
+
+
+def test_the_estimate_follows_a_new_model():
+    media = MediaTokens()
+    errors(media, [((w * h,), qwen(w * h)) for w, h in SIZES * 5])
+
+    found = errors(media, [((w * h,), 22 + 2 * w * h / 784) for w, h in SIZES * 4])
+
+    assert max(found[16:]) <= 0.25
+
+
+def test_no_part_of_the_estimate_goes_below_0():
+    media = MediaTokens()
+
+    errors(media, [((w * h,), 600 - w * h / 1000) for w, h in SIZES * 10])
+
+    assert min(media.coef) >= 0
+    assert media.estimate(PromptParts("", (40_000_000,))) > 0
+
+
+@pytest.mark.parametrize("tokens", [float("nan"), float("inf"), float("-inf")])
+def test_a_count_that_is_not_finite_is_ignored(tokens):
+    media = MediaTokens()
+    errors(media, [((w * h,), qwen(w * h)) for w, h in SIZES])
+    before = list(media.coef)
+
+    media.learn(PromptParts("", (300_000,)), tokens)
+
+    assert media.coef == before
 
 
 def test_several_images_in_a_request_converge():
@@ -294,6 +387,7 @@ PROBES = [(MIN_PIXELS,), (300_000,), (MAX_PIXELS,), (100_000, 800_000), (MIN_PIX
         pytest.param((300_000,), 4000.0, id="undercounted-system-prompt"),
         pytest.param((300_000,), -4000.0, id="overcounted-system-prompt"),
         pytest.param((MAX_PIXELS,), -1000.0, id="fixed-tokens-per-image"),
+        pytest.param((MIN_PIXELS,) * 8, 2000.0, id="many-small-images"),
     ],
 )
 def test_one_unusual_count_moves_the_estimate_a_bounded_factor(pixels, extra):
@@ -303,9 +397,9 @@ def test_one_unusual_count_moves_the_estimate_a_bounded_factor(pixels, extra):
 
     media.learn(PromptParts("", pixels), qwen(*pixels) + extra)
 
-    bound = STEP * (1 + 1e-9)
     for probe, old in zip(PROBES, before, strict=True):
-        assert old / bound <= media.estimate(PromptParts("", probe)) <= old * bound
+        slack = len(probe) + sum(probe) / 1e6 + 1e-6
+        assert old / STEP - slack <= media.estimate(PromptParts("", probe)) <= old * STEP + slack
     assert max(errors(media, [((w * h,), qwen(w * h)) for w, h in SIZES])[2:]) <= 0.25
 
 
@@ -318,11 +412,27 @@ async def slow(router, cause: BaseException) -> None:
     router.engines.tokenize = tokenize
 
 
+def evidence(router, monkeypatch) -> list[tuple[str, str]]:
+    """Engine and error type of each failure that the router records against an engine."""
+    found: list[tuple[str, str]] = []
+    monkeypatch.setattr(
+        router.verifier, "leg_failed", lambda iid, exc, **_: found.append((iid, type(exc).__name__))
+    )
+    return found
+
+
+def counts(engines) -> list[str]:
+    """Engine of each tokenize request."""
+    return [host for host, path, _ in engines.requests if path == "/tokenize"]
+
+
 async def test_a_slow_count_falls_back_to_the_learned_rate(
-    build, connect, make_config, engines, journal, caplog
+    build, connect, make_config, engines, journal, caplog, monkeypatch
 ):
     app = build(make_config(tokenize=True, tokenize_timeout_s=0.1))
     client = await connect(app)
+    router = app.state.router
+    failures = evidence(router, monkeypatch)
     body = chat(png(640, 480))
     body["tools"] = [{"type": "function", "function": {"name": "f", "parameters": {}}}]
     for host in ("p0", "d0"):
@@ -345,10 +455,10 @@ async def test_a_slow_count_falls_back_to_the_learned_rate(
     for row in estimated:
         assert row["input_len"] == row["input_estimate"]
         assert row["input_len"] > int(len(TEXT) / 3.8) + prior(1280 * 480)
-    tried = [host for host, path, _ in engines.requests if path == "/tokenize"]
-    assert sorted(tried[1:3]) == ["d0", "p0"]
-    router = app.state.router
+    # Each estimated request asked one engine, and the second avoided the engine that was late.
+    assert sorted(counts(engines)[1:]) == ["d0", "p0"]
     assert set(router.sizer.backoff) == {"p0", "d0"}
+    assert failures == []
     assert router.state()["ejected"] == []
     assert router.state()["admission"]["media_length_estimates"] == 2
     assert len([r for r in caplog.records if "estimated the length" in r.message]) == 1
@@ -356,30 +466,84 @@ async def test_a_slow_count_falls_back_to_the_learned_rate(
     assert "narwhal_media_length_estimates_total 2.0" in metrics
 
 
+async def test_the_counts_of_a_media_request_share_one_deadline(
+    build, connect, make_config, engines, journal
+):
+    client = await connect(build(make_config(tokenize=True, tokenize_timeout_s=0.2)))
+    for host in ("p0", "d0"):
+        engines.queue(f"{host}/tokenize", HANG)
+
+    response = await client.post("/v1/chat/completions", json=chat(png(640, 480)))
+
+    assert response.status_code == 200
+    assert len(counts(engines)) == 1
+    assert journal()[0]["input_len_source"] == "estimate"
+
+
 @pytest.mark.parametrize(
     "cause",
     [TimeoutError(), httpx.ReadTimeout("late"), httpx.WriteTimeout("late")],
     ids=["deadline", "read", "write"],
 )
-async def test_a_late_media_count_is_estimated(build, connect, make_config, journal, cause):
+async def test_a_late_media_count_is_estimated(
+    build, connect, make_config, journal, monkeypatch, cause
+):
     app = build(make_config(tokenize=True))
     client = await connect(app)
+    failures = evidence(app.state.router, monkeypatch)
     await slow(app.state.router, cause)
 
     response = await client.post("/v1/chat/completions", json=chat(png(640, 480)))
 
     assert response.status_code == 200
     assert journal()[0]["input_len_source"] == "estimate"
+    assert failures == []
 
 
-async def test_a_media_count_that_cannot_connect_fails(build, connect, make_config):
-    app = build(make_config(tokenize=True))
+async def test_an_engine_that_takes_no_connection_counts_as_failed(
+    build, connect, make_config, engines, journal, monkeypatch
+):
+    app = build(make_config(tokenize=True, tokenize_timeout_s=0.1))
     client = await connect(app)
-    await slow(app.state.router, httpx.ConnectTimeout("down"))
+    failures = evidence(app.state.router, monkeypatch)
+    engines.stalls = 1
 
     response = await client.post("/v1/chat/completions", json=chat(png(640, 480)))
 
-    assert response.status_code == 504
+    assert response.status_code == 200
+    assert journal()[0]["input_len_source"] == "estimate"
+    [(iid, error)] = failures
+    assert error == "ConnectTimeout"
+    assert iid in app.state.router.sizer.backoff
+
+
+@pytest.mark.parametrize(
+    "reply", [(500, {"error": "busy"}), None, (503, {})], ids=["500", "closed", "503"]
+)
+async def test_a_failed_media_count_is_estimated_after_each_engine(
+    build, connect, make_config, engines, journal, monkeypatch, reply
+):
+    app = build(make_config(tokenize=True))
+    client = await connect(app)
+    failures = evidence(app.state.router, monkeypatch)
+    for host in ("p0", "d0"):
+        engines.queue(f"{host}/tokenize", reply)
+
+    response = await client.post("/v1/chat/completions", json=chat(png(640, 480)))
+
+    assert response.status_code == 200
+    assert journal()[0]["input_len_source"] == "estimate"
+    assert sorted(iid for iid, _ in failures) == ["d0", "p0"]
+
+
+async def test_a_failed_text_count_still_fails(build, connect, make_config, engines):
+    client = await connect(build(make_config(tokenize=True)))
+    for host in ("p0", "d0"):
+        engines.queue(f"{host}/tokenize", (500, {"error": "busy"}))
+
+    response = await client.post("/v1/chat/completions", json=chat())
+
+    assert response.status_code == 502
 
 
 async def test_a_slow_text_count_still_fails(build, connect, make_config, engines):

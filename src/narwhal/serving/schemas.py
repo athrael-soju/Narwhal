@@ -79,8 +79,8 @@ class AdmissionOut(BaseModel):
     media_length_estimates: int = Field(
         default=0,
         ge=0,
-        description="Requests with media whose prompt length the router estimated because the "
-        "engines took longer than `engine.tokenize_timeout_s` to count it",
+        description="Requests with media whose prompt length the router estimated because no "
+        "engine counted it within `engine.tokenize_timeout_s` or without a transient error",
     )
     rejected: int = Field(
         description="Requests rejected with HTTP 429 at the in-flight limit or on saturation, "

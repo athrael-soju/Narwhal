@@ -31,6 +31,7 @@ The router checks these rules before it places a request, and returns HTTP 400 w
 - `prompt_embeds` contains one prompt; when set, `prompt` must be absent or empty.
 - `messages` is an array of objects.
 - Each media part in `messages` is of a type that the backend is tested with, the `type` of each content part is a text type or the part type of such a media type, and no content part sets `uuid`. See [Media types](../backends.md#media-types).
+- Each image in a `data:` URL in `messages` has at most 178,956,970 pixels, the most that the Pillow library of the engines decodes.
 - Each `image_url` and `audio_url` in `messages` is a `data:` URL, or an HTTP or HTTPS URL whose host is in `serving.media_domains`. Each `video_url` is an HTTP or HTTPS URL on such a host.
 - Inline audio, in an `audio_url` `data:` URL or an `input_audio` part, is WAV, FLAC, Ogg or MP3 in base64. See [Media URLs](../../concepts/security.md#media-urls).
 - `media_io_kwargs` and `mm_processor_kwargs` are absent.
@@ -62,7 +63,7 @@ With `stream: true`, the router relays the server-sent events of the decode engi
 - `expired`: The request deadline, `serving.request_timeout_s`, passed.
 - `failed`: The request failed for another reason, such as an engine failure.
 
-Without `stream`, the router reads the decode stream and returns one JSON object with one choice, in the form of the route. A decode stream with more than one output sequence fails the request with HTTP 502. When the decode stream has no `usage`, the router adds one with the output tokens it counted and the prompt tokens that the decode engine reported. If the engine reported none, the router uses its own count of the prompt, and leaves out `usage` when it only estimated the length.
+Without `stream`, the router reads the decode stream and returns one JSON object with one choice, in the form of the route. A decode stream with more than one output sequence fails the request with HTTP 502. When the decode stream has no `usage`, the router adds one with the output tokens it counted and the prompt tokens that the decode engine reported. If the engine reported none, the router uses its own count or estimate of the prompt. It leaves out `usage` when it only estimated the length of a prompt with media, because that estimate can be far off.
 
 Every response carries `x-request-id`, the request ID the router assigns, except the HTTP 500 of an unhandled error. The router forwards an `x-request-id` header of the client to the engines and records it in the journal as `client_rid`.
 

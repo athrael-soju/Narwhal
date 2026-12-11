@@ -66,20 +66,27 @@ To count the tokens of an image, an engine decodes the image and runs the image 
 
 - A part for each request with media, for the tokens that the chat template adds. It starts at 0.
 - A part for each image, for tokens such as the vision start and end tokens. It starts at 2.
-- A part for each pixel, which starts at one token for each 28 by 28 pixels.
+- A part for each pixel, which starts at one token for each 28 by 28 pixels, as in the Qwen2-VL image processor.
 
-The router reads the width and height of an image in a base64 `data:` URL from its PNG, JPEG, GIF or WebP header. It clamps the pixels to between 3,136 (56 by 56) and 1,003,520 (1,280 times 28 by 28), the smallest and largest image of the Qwen2-VL image processor in Hugging Face Transformers 5, which scales images to that range. An image whose size the router can't read, such as an image at a web URL, counts as the largest image.
+The router reads the width and height of an image in a base64 `data:` URL from its PNG, JPEG, GIF or WebP header. An image processor scales each image to between a smallest and a largest number of pixels, which differ between models. The router clamps the pixels of each image to `engine.media_min_pixels` and `engine.media_max_pixels`. Set them to the `min_pixels` and `max_pixels`, or `size.shortest_edge` and `size.longest_edge`, in the model's `preprocessor_config.json`. By default the router doesn't clamp, and the estimate of a model that clamps images can then be far off for images outside its range. An image whose size the router can't read, such as an image at a web URL, counts as `engine.media_max_pixels`, or as 1,048,576 pixels without that setting.
 
 The router learns the three parts from engine counts of requests whose image sizes it reads. It subtracts its estimate of the text and tools from each count, and fits the parts to the results by least squares, with recent counts weighing more and no part below 0. The starting values weigh as a tenth of a count, so the counts decide the parts once they cover images of a few sizes. Two bounds keep one unusual request, such as a tiny image, many tools or a long system prompt, from moving the estimate far:
 
 - A count more than twice or less than half its own estimate counts as that limit.
-- One count changes the estimate of any request with images by at most a factor of 1.5.
+- One count changes the estimate of any request with images by at most a factor of 1.5, give or take a token for each image and each million pixels, so that a part at 0 can grow again.
 
 With `engine.tokenize` set to `false`, the parts keep their starting values.
 
-When an engine takes longer than `engine.tokenize_timeout_s` to count a request with media, the sizer backs off from that engine without counting a failure against it, and asks another live engine. When no engine answers in time, the sizer keeps the estimate instead of failing the request. The router then adds one to `narwhal_media_length_estimates_total`, and logs `estimated the length of <n> media prompts` at most once a minute.
+The counts of a request with media share one deadline of `engine.tokenize_timeout_s`, because an engine decodes the media again for each count:
 
-The journal row of each request records the source of `input_len` in `input_len_source` and the arrival estimate in `input_estimate`. The router doesn't report an estimate as `usage.prompt_tokens`. See [Responses](../reference/http-api/completions.md#responses).
+- When an engine takes the connection but doesn't answer before the deadline, the sizer backs off from that engine without counting a failure against it, and keeps the estimate.
+- When an engine doesn't take the connection, or fails with an error that another engine might not have, the sizer counts a failure against it and asks another live engine while time remains. When no engine counts the request, the sizer keeps the estimate instead of failing the request.
+
+Each time the sizer keeps the estimate, the router adds one to `narwhal_media_length_estimates_total`, and logs `estimated the length of <n> media prompts` at most once a minute.
+
+The router returns HTTP 400 for an image in a `data:` URL whose header declares more than 178,956,970 pixels. The engines decode images with Pillow, which refuses that many pixels, so such a request would fail on every engine that it reached.
+
+The journal row of each request records the source of `input_len` in `input_len_source` and the arrival estimate in `input_estimate`. The router doesn't report the estimate of a prompt with media as `usage.prompt_tokens`. See [Responses](../reference/http-api/completions.md#responses).
 
 ## Parts of the router
 

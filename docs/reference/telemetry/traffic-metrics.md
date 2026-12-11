@@ -55,6 +55,7 @@ One request can take more than one prefill attempt. These metrics count the HTTP
 | `narwhal_router_loop_lag_seconds` | gauge | | Latest router event-loop wake-up lateness. |
 | `narwhal_request_sizing_delay_seconds` | gauge | | Median request sizing delay over the trailing window. |
 | `narwhal_saturation_threshold_seconds` | gauge | | Loop lag or sizing delay at which ingress returns a saturation 429. |
+| `narwhal_media_length_estimates_total` | counter | | Requests with media whose prompt length the router estimated without an engine count. |
 | `narwhal_admission_info` | gauge | `mode` | Admission mode set by `serving.admission`. |
 | `narwhal_admission_margin` | gauge | | Fraction `serving.admission_margin` adds to the TTFT budget. |
 | `narwhal_queued` | gauge | | Requests in the admission queue. |
@@ -79,7 +80,6 @@ One request can take more than one prefill attempt. These metrics count the HTTP
 | Metric | Type | Labels | Description |
 | --- | --- | --- | --- |
 | `narwhal_contract_info` | gauge | `contract`, `version` | Machine-readable Narwhal metrics contract version. |
-| `narwhal_media_length_estimates_total` | counter | | Requests with media whose prompt length the router estimated after a late engine count. |
 | `narwhal_attainment_evidence_covered_seconds` | gauge | | Observed SLO outcome span, oldest bucket to now, capped at the retained span. |
 | `narwhal_attainment_evidence_outcomes` | gauge | | Outcomes of completed, refused, failed and expired requests held as SLO outcome diagnostics. |
 | `narwhal_attainment_evidence_buckets` | gauge | | Time buckets that currently have SLO outcome diagnostics. |

@@ -172,7 +172,8 @@ PAGES = (
                 "",
                 "traffic",
                 "narwhal_(http_retained.*|admission_.*|router_loop_lag_seconds|"
-                "request_sizing_delay_seconds|saturation_threshold_seconds|queued|queue_.*|"
+                "request_sizing_delay_seconds|media_length_estimates_total|"
+                "saturation_threshold_seconds|queued|queue_.*|"
                 "waiting_.*|engine_seats|seat_seconds)",
             ),
             Section(

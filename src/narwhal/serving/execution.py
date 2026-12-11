@@ -32,6 +32,7 @@ from .completion import output_cap, prompt_token_count, reassemble
 from .dispatch import placement_hold
 from .handoff import handoff_bound
 from .lifecycle import RequestLifecycle
+from .media import has_media
 from .outcomes import (
     CLIENT_ERROR_TYPES,
     NoEngine,
@@ -597,9 +598,10 @@ async def serve_request(
             events, endpoint=endpoint, choice_fields=router.engines.dialect.choice_fields
         )
         tokens = state.measured_tokens
-        # An estimated length is not a count, so the usage needs the engine's own count.
+        # The estimate of a prompt with media can be far off, so its usage needs the engine's
+        # own count. Usage of other prompts takes the router's count or estimate, as before.
         prompt = state.engine_prompt_tokens
-        if prompt is None and state.input_source != "estimate":
+        if prompt is None and not (state.input_source == "estimate" and has_media(body)):
             prompt = req.input_len
         if tokens is not None and prompt is not None:
             out.setdefault(

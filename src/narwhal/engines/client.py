@@ -406,11 +406,21 @@ class EngineClient:
         if "messages" in body and dialect.render_path is None and not dialect.tokenize_messages:
             return None
         model = body.get("model")
+        connected = False
+
+        def reached() -> None:
+            nonlocal connected
+            connected = True
+
         try:
             async with asyncio.timeout(timeout_s):
                 if dialect.render_path is not None and "messages" in body:
                     rendered = await self._tokenize_call(
-                        url, dialect.render_path, dialect.render_request(model, body), timeout_s
+                        url,
+                        dialect.render_path,
+                        dialect.render_request(model, body),
+                        timeout_s,
+                        reached,
                     )
                     prompt = (
                         dialect.render_response(rendered) if isinstance(rendered, dict) else None
@@ -422,13 +432,19 @@ class EngineClient:
                     request = dialect.rendered_tokenize_request(model, prompt, body)
                 else:
                     request = dialect.tokenize_request(model, body)
-                payload = await self._tokenize_call(url, dialect.tokenize_path, request, timeout_s)
+                payload = await self._tokenize_call(
+                    url, dialect.tokenize_path, request, timeout_s, reached
+                )
         except (httpx.TimeoutException, TimeoutError) as exc:
-            if strict:
+            if not strict:
+                return None
+            if not connected and not isinstance(exc, httpx.TimeoutException):
+                # The deadline passed before the engine took the connection.
+                late = httpx.ConnectTimeout(f"no connection within {timeout_s:g}s")
                 raise EngineError(
-                    "tokenize", url, 504, f"exact count exceeded {timeout_s:g}s"
-                ) from exc
-            return None
+                    "tokenize", url, 504, f"connect exceeded {timeout_s:g}s"
+                ) from late
+            raise EngineError("tokenize", url, 504, f"exact count exceeded {timeout_s:g}s") from exc
         except httpx.HTTPError as exc:
             if strict:
                 raise EngineError("tokenize", url, 502, str(exc)) from exc
@@ -446,7 +462,12 @@ class EngineClient:
         return Tokenization(count, None if token_ids is None else tuple(token_ids))
 
     async def _tokenize_call(
-        self, url: str, path: str, request: dict[str, Any], timeout_s: float
+        self,
+        url: str,
+        path: str,
+        request: dict[str, Any],
+        timeout_s: float,
+        on_connected: Callable[[], None] | None = None,
     ) -> Any:
         headers = self._auth(None, url)
         with self._watched(url):
@@ -455,6 +476,7 @@ class EngineClient:
                 request,
                 headers,
                 timeout_s=timeout_s,
+                on_connected=on_connected,
                 vouch=self._voucher(url, headers),
             )
         if r.status_code != 200:

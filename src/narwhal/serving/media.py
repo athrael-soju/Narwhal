@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import binascii
 import json
+import math
 import struct
 from collections.abc import Iterable
 from dataclasses import dataclass
@@ -27,13 +28,17 @@ PART_MEDIA = {
 TEXT_PARTS = frozenset(
     {"text", "input_text", "output_text", "refusal", "thinking", "tool_reference"}
 )
-# Image sizes and tokens of the Qwen2-VL image processor in transformers 5: it resizes an image
-# to between min_pixels = 56 * 56 and max_pixels = 28 * 28 * 1280 pixels, and makes one token of
-# each 28 by 28 pixels. The chat template puts a vision start and a vision end token around them.
-MIN_PIXELS = 56 * 56
-MAX_PIXELS = 28 * 28 * 1280
+# Starting tokens of an image: one for each 28 by 28 pixels, as the Qwen2-VL image processor
+# makes, and a vision start and a vision end token around them. Counts correct both.
 PIXELS_PER_TOKEN = 784
 IMAGE_TOKENS = 2
+# Pixels of an image whose size the router can't read, when engine.media_max_pixels is 0.
+UNKNOWN_PIXELS = 1024 * 1024
+# Most pixels that Pillow decodes: above twice Image.MAX_IMAGE_PIXELS, which is 89,478,485 in
+# Pillow 12, it raises DecompressionBombError instead of decoding the image.
+DECODED_PIXELS = 178_956_970
+# Pixels of one unit of the per-pixel feature, which keeps the features of a similar size.
+MEGAPIXEL = 1_000_000
 # Weight that each engine count keeps for the next one, so that the last 20 or so counts matter.
 FORGETTING = 0.95
 # Weight of the starting estimate against the counts, in counts. It is small, so that counts of
@@ -41,8 +46,10 @@ FORGETTING = 0.95
 PRIOR_WEIGHT = 0.1
 # Largest factor between a count and the estimate of its request, beyond which the count is cut.
 SAMPLE_BAND = 2.0
-# Largest factor by which one engine count can change the estimate of any request with images.
+# Largest factor by which one engine count can change the estimate of any request with images,
+# give or take STEP_TOKENS for each image and each megapixel, so that a part at 0 can grow.
 STEP_FACTOR = 1.5
+STEP_TOKENS = 1.0
 # Base64 characters of a data: URL that the router decodes to find the image size.
 HEADER_CHARS = 1 << 18
 _JPEG_FRAMES = frozenset(range(0xC0, 0xD0)) - {0xC4, 0xC8, 0xCC}
@@ -57,6 +64,17 @@ def part_media(part: dict[str, Any]) -> set[str]:
     if isinstance(kind, str) and kind in PART_MEDIA:
         found.add(PART_MEDIA[kind])
     return found
+
+
+def has_media(body: dict[str, Any]) -> bool:
+    """Whether the messages of a chat body have a media part."""
+    for message in body.get("messages") or []:
+        content = message.get("content") if isinstance(message, dict) else None
+        if isinstance(content, list) and any(
+            isinstance(part, dict) and part_media(part) for part in content
+        ):
+            return True
+    return False
 
 
 def part_types(media_types: Iterable[str]) -> frozenset[str]:
@@ -188,37 +206,50 @@ def _dot(a: Iterable[float], b: Iterable[float]) -> float:
     return sum(x * y for x, y in zip(a, b, strict=True))
 
 
-# Tokens of a request with media: a part per request, a part per image, and a part per pixel.
-PRIOR = (0.0, float(IMAGE_TOKENS), MAX_PIXELS / PIXELS_PER_TOKEN)
-# The cone of the features of every request with images, for the bound on each change.
-_FLOOR = MIN_PIXELS / MAX_PIXELS
-_CORNERS = ((1.0, 1.0, _FLOOR), (1.0, 1.0, 1.0), (0.0, 1.0, _FLOOR), (0.0, 1.0, 1.0))
+# Tokens of a request with media: a part per request, a part per image, and a part per megapixel.
+PRIOR = (0.0, float(IMAGE_TOKENS), MEGAPIXEL / PIXELS_PER_TOKEN)
 
 
 class MediaTokens:
     """Tokens of the media of a prompt, learned from engine counts.
 
-    The estimate is `request + images * image + pixels * pixel`, where `pixels` sums the pixels of
-    each image clamped to the sizes that the image processor keeps, and an image without a
-    readable size counts as the largest. The router fits the three coefficients by least squares
-    over the engine counts of requests whose image sizes it read: recent counts weigh more, the
-    starting values weigh as a tenth of a count spread over the corners of the features, and no
+    The estimate is `request + images * image + megapixels * pixel`, where `megapixels` sums the
+    pixels of each image clamped to the sizes that the image processor makes. The router fits
+    the three coefficients by least squares over the engine counts of requests whose image sizes
+    it read: recent counts weigh more, the starting values weigh as a tenth of a count, and no
     coefficient goes below 0. Until counts span different sizes and numbers of images, the
     starting values decide how the fit splits a count between the parts. Two bounds keep one
     unusual request, such as a tiny image or many tools, from moving the estimate far: a count
     beyond twice or half its estimate counts as that limit, and one count changes the estimate of
-    any request with images by at most `STEP_FACTOR`.
+    any request with images by at most `STEP_FACTOR`, give or take `STEP_TOKENS` for each image
+    and each megapixel.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, min_pixels: int = 0, max_pixels: int = 0) -> None:
+        self.min_pixels = min_pixels
+        self.max_pixels = max_pixels
         self.coef = list(PRIOR)
         self._gram = [[0.0] * 3 for _ in range(3)]
         self._moment = [0.0] * 3
+        floor = min_pixels / MEGAPIXEL
+        # Every request with n images and P megapixels is (1, 1, floor) + (n - 1) * (0, 1, floor)
+        # + (P - n * floor) * (0, 0, 1), so the change of its estimate lies within the changes
+        # of these three, with the request part, the image part and the pixel part.
+        self._corners = ((1.0, 1.0, floor), (0.0, 1.0, floor), (0.0, 0.0, 1.0))
+        # The starting values count as requests with one or two images of a quarter and of one
+        # megapixel, clamped to the sizes that the image processor makes.
+        sizes = [self._clamp(n) / MEGAPIXEL for n in (MEGAPIXEL // 4, MEGAPIXEL)]
+        self._prior_points = [(1.0, n, n * size) for n in (1.0, 2.0) for size in sizes]
 
-    @staticmethod
-    def _features(pixels: Iterable[int | None]) -> tuple[float, float, float]:
-        clamped = [MAX_PIXELS if p is None else min(max(p, MIN_PIXELS), MAX_PIXELS) for p in pixels]
-        return 1.0, float(len(clamped)), sum(clamped) / MAX_PIXELS
+    def _clamp(self, pixels: int | None) -> int:
+        if pixels is None:
+            return self.max_pixels or UNKNOWN_PIXELS
+        pixels = max(pixels, self.min_pixels)
+        return min(pixels, self.max_pixels) if self.max_pixels else pixels
+
+    def _features(self, pixels: Iterable[int | None]) -> tuple[float, float, float]:
+        clamped = [self._clamp(p) for p in pixels]
+        return 1.0, float(len(clamped)), sum(clamped) / MEGAPIXEL
 
     def estimate(self, parts: PromptParts) -> float:
         """Tokens of the media parts of a prompt, with the tokens that a request with media adds."""
@@ -226,7 +257,7 @@ class MediaTokens:
 
     def learn(self, parts: PromptParts, tokens: float) -> None:
         """Update the estimate from the tokens that an engine counted beyond the text estimate."""
-        if not parts.pixels or None in parts.pixels:
+        if not parts.pixels or None in parts.pixels or not math.isfinite(tokens):
             return
         features = self._features(parts.pixels)
         estimate = _dot(self.coef, features)
@@ -239,15 +270,14 @@ class MediaTokens:
 
     def _fit(self) -> list[float]:
         """Non-negative coefficients of the weighted least squares fit with the prior."""
-        # The starting values count as requests at the corners, which weigh PRIOR_WEIGHT in all.
-        weight = PRIOR_WEIGHT / len(_CORNERS)
+        weight = PRIOR_WEIGHT / len(self._prior_points)
+        points = self._prior_points
         matrix = [
-            [self._gram[i][j] + weight * sum(c[i] * c[j] for c in _CORNERS) for j in range(3)]
+            [self._gram[i][j] + weight * sum(x[i] * x[j] for x in points) for j in range(3)]
             for i in range(3)
         ]
         vector = [
-            self._moment[i] + weight * sum(c[i] * _dot(PRIOR, c) for c in _CORNERS)
-            for i in range(3)
+            self._moment[i] + weight * sum(x[i] * _dot(PRIOR, x) for x in points) for i in range(3)
         ]
         best, lowest = [0.0] * 3, 0.0
         # The fit is convex, so the best of the solutions with each set of coefficients at 0
@@ -266,16 +296,13 @@ class MediaTokens:
         return best
 
     def _bounded(self, fit: list[float]) -> list[float]:
-        """Coefficients the largest part of the way to a fit that changes no estimate too much.
-
-        Every request with images has features in the cone of the corners, so the change of its
-        estimate lies between the changes at the corners.
-        """
+        """Coefficients the largest part of the way to a fit that changes no corner too much."""
         share = 1.0
-        for corner in _CORNERS:
+        for corner in self._corners:
             old, new = _dot(self.coef, corner), _dot(fit, corner)
-            if new > old * STEP_FACTOR:
-                share = min(share, old * (STEP_FACTOR - 1) / (new - old))
-            elif new < old / STEP_FACTOR:
-                share = min(share, old * (1 - 1 / STEP_FACTOR) / (old - new))
+            high, low = old * STEP_FACTOR + STEP_TOKENS, old / STEP_FACTOR - STEP_TOKENS
+            if new > high:
+                share = min(share, (high - old) / (new - old))
+            elif new < low:
+                share = min(share, (old - low) / (old - new))
         return [a + share * (b - a) for a, b in zip(self.coef, fit, strict=True)]

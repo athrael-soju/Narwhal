@@ -167,7 +167,7 @@ def render_admission(state: dict) -> Iterator[Metric]:
         yield gauge(f"narwhal_{name}", help_text, [({}, admission[field_name])])
     yield counter(
         "narwhal_media_length_estimates_total",
-        "Requests with media whose prompt length the router estimated after a late engine count",
+        "Requests with media whose prompt length the router estimated without an engine count",
         [({}, admission.get("media_length_estimates", 0))],
     )
     yield gauge(
