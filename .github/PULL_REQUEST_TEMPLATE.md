@@ -8,7 +8,7 @@ For milestone work, target the branch in [Milestone delivery](https://github.com
 
 - [ ] I have read and followed the [contributing guide](https://github.com/athrael-soju/Narwhal/blob/main/CONTRIBUTING.md) and the [documentation style guide](https://github.com/athrael-soju/Narwhal/blob/main/docs/contribute/style-guide.md).
 
-List each check and its result. If a check is pending, open a draft.
+List each check and its result. If a check is pending, open a draft. CI checks each later push, so you don't need to run `make check` again for it.
 
 ## Live test results
 

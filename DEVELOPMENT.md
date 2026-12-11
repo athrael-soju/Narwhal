@@ -4,7 +4,7 @@
 
 | Command | What it does |
 | --- | --- |
-| `make check` | Runs all checks before you open a pull request |
+| `make check` | Runs all checks before you mark a pull request ready for review |
 | `make test TEST_ARGS='-k failover'` | Runs a specific subset of tests |
 | `make fix` | Fixes lint and formatting issues |
 | `make generate` | Updates generated files |
@@ -14,7 +14,7 @@
 
 If you've added new files, stage them with `git add` before running `make check`.
 
-CI runs automatically on pull requests targeting `main` and `integration` once they're marked ready for review. If you change the base branch of a pull request from a fork, close and reopen it to trigger CI.
+CI runs automatically on pull requests targeting `main` and `integration` once they're marked ready for review, and again on each push. CI skips every job while a pull request is a draft. To stop CI while you make large changes, convert the pull request to a draft with `gh pr ready --undo`, and mark it ready again when you're done. If you change the base branch of a pull request from a fork, close and reopen it to trigger CI.
 
 To trigger CI manually on another branch, run:
 
@@ -100,11 +100,11 @@ Engine labels specify which backends to test. If an issue has no engine label, t
 When a pull request requires a live test, the `Check PR description` check passes only when both conditions are met:
 
 - The PR description lists the test results and the tested commit SHA.
-- A maintainer applies the `test: GPU results accepted` label after the latest push.
+- The `test: GPU results accepted` label was added after the latest push.
 
-After pushing new commits, a maintainer must remove and re-add the label to approve them.
+The author, an agent, or a maintainer adds that label once the description lists passing results and the tested commit SHA. After pushing new commits, remove and re-add the label.
 
-To waive all live tests, a maintainer adds `test: GPU test waived`. When that label is present, `live-labels.yml` leaves the pull request's labels untouched.
+To waive all live tests, a maintainer adds `test: GPU test waived`. Only a maintainer adds this label, because a waiver has no results to check. When that label is present, `live-labels.yml` leaves the pull request's labels untouched.
 
 ### Automatic labels
 
