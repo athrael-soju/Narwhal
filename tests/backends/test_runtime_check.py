@@ -59,24 +59,38 @@ def test_vllm_probe_result_rejects_a_failed_probe(plan, output, problem):
 
 
 @pytest.mark.parametrize(
-    ("plan", "ucx", "peer_release", "notes"),
+    ("plan", "ucx", "cache", "peer_release", "notes", "advice"),
     [
-        pytest.param(vllm_plan(engine_ttl=60), "1.22.1", True, 1, id="evicting-current-ucx"),
-        pytest.param(vllm_plan(engine_ttl=60), "1.21.0", False, 1, id="evicting-old-ucx"),
-        pytest.param(vllm_plan(engine_ttl=60), None, False, 1, id="evicting-unknown-ucx"),
-        pytest.param(vllm_plan(engine_ttl=60), "dev", False, 1, id="evicting-unreadable-ucx"),
-        pytest.param({**vllm_plan(), "cuda_ipc_peers": True}, "1.22.0", False, 1, id="no-ttl"),
-        pytest.param({**vllm_plan(engine_ttl=60), "cuda_ipc_peers": False}, "1", True, 0,
-                     id="no-peers"),
+        pytest.param(vllm_plan(engine_ttl=60), "1.22.1", "n", True, 1, False,
+                     id="evicting-current-ucx"),
+        pytest.param(vllm_plan(engine_ttl=60), "1.23.0", "0", True, 1, False, id="cache-off-as-0"),
+        pytest.param(vllm_plan(engine_ttl=60), "1.21.0", "n", False, 1, False,
+                     id="evicting-old-ucx"),
+        pytest.param(vllm_plan(engine_ttl=60), None, "n", False, 1, False,
+                     id="evicting-unknown-ucx"),
+        pytest.param(vllm_plan(engine_ttl=60), "dev", "n", False, 1, False,
+                     id="evicting-unreadable-ucx"),
+        pytest.param({**vllm_plan(), "cuda_ipc_peers": True}, "1.22.1", None, False, 1, True,
+                     id="ucx-1.22-cache-on"),
+        pytest.param({**vllm_plan(), "cuda_ipc_peers": True}, "1.23.0", None, False, 1, True,
+                     id="ucx-1.23-cache-on"),
+        pytest.param({**vllm_plan(), "cuda_ipc_peers": True}, "1.24.1", "y", False, 1, True,
+                     id="ucx-1.24-cache-explicitly-on"),
+        pytest.param({**vllm_plan(), "cuda_ipc_peers": True}, "1.22.0", "n", False, 1, False,
+                     id="no-ttl"),
+        pytest.param({**vllm_plan(engine_ttl=60), "cuda_ipc_peers": False}, "1", "n", True, 0,
+                     False, id="no-peers"),
     ],
 )  # fmt: skip
 def test_vllm_probe_result_reports_whether_peers_release_a_stopped_engine(
-    plan, ucx, peer_release, notes
+    plan, ucx, cache, peer_release, notes, advice
 ):
-    result = reader("vllm").probe_result(plan, {}, vllm_output(ucx=ucx))
+    environment = {} if cache is None else {"UCX_CUDA_IPC_CACHE": cache}
+    result = reader("vllm").probe_result(plan, environment, vllm_output(ucx=ucx))
 
     assert result["fields"]["peer_release"] is peer_release
     assert len(result["notes"]) == notes
+    assert any("or set UCX_CUDA_IPC_CACHE=n" in note for note in result["notes"]) is advice
 
 
 @pytest.mark.parametrize(
