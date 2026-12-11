@@ -61,11 +61,12 @@ def image(size: int) -> dict[str, object]:
 
 
 def png(width: int, height: int, pad: int = 0) -> dict[str, object]:
-    """Image part with the header of a PNG of a size, padded with base64 characters."""
+    """Image part with the header of a PNG of a size, and about pad more base64 characters."""
     head = (
         b"\x89PNG\r\n\x1a\n" + struct.pack(">I", 13) + b"IHDR" + struct.pack(">II", width, height)
     )
-    url = "data:image/png;base64," + base64.b64encode(head + bytes(8)).decode() + "A" * pad
+    # Padding characters can only end base64 data: Python 3.14 refuses data after them.
+    url = "data:image/png;base64," + base64.b64encode(head + bytes(8 + pad * 3 // 4)).decode()
     return {"type": "image_url", "image_url": {"url": url}}
 
 
