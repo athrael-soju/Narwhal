@@ -65,7 +65,7 @@ Each target supplies the token in its own way:
 
 The engine key is the API key that the engines require on their own HTTP APIs. When the router fleet file sets a variable in `engine.engine_api_key_env`, the router reads the key from that variable and sends it to the engines as a bearer token. Each target supplies the key in its own way:
 
-- **SSH**: `engineKey` in the secrets file. The key is required for SGLang and optional for the other backends.
+- **SSH**: `engineKey` in the secrets file. Required for SGLang; optional for other backends.
 - **Kubernetes**: The Secret in `spec.engines.apiKeySecret`. Without that field, the controller generates a Secret that the fleet owns.
 - **Manually started router**: The variable in `engine.engine_api_key_env`. The key is optional.
 

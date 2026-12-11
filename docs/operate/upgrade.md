@@ -41,7 +41,7 @@ For the fields, see [NarwhalFleet](../reference/configuration/narwhalfleet.md).
 
 ### Preview deployment changes
 
-`narwhal deploy plan` identifies the deployment stages that must run again. On SSH hosts, a release change reruns `images` and the stages that follow, with two exceptions. `profile` and `calibrate` can reuse their results. A change to the profiling method invalidates `profile`. A change to the first-token calibration method invalidates `calibrate`. Changes to the engine image or launch settings can invalidate the measurements too. Upgrading from 0.54.0 or earlier reruns `profile` and `calibrate`; later upgrades reuse those results unless the profiling or calibration method version changes. A fleet file that sets `spec.calibration.samples` keeps its configured value, so lower it to 10 if you want shorter calibration.
+Run `narwhal deploy plan` to see which stages will rerun. On SSH hosts, a release upgrade reruns `images` and later stages, while `profile` and `calibrate` reuse existing measurements unless the profiling method, calibration method, engine image, or launch settings changed (upgrading from 0.54.0 or earlier reruns both). If your fleet file sets `spec.calibration.samples`, `narwhal deploy` keeps that value instead of the default of 10; set it to 10 for faster calibration.
 
 ```bash
 narwhal deploy plan
@@ -51,7 +51,7 @@ narwhal deploy plan
 
 !!! warning
 
-    The fleet cannot serve requests while routers and engines restart.
+    The fleet stops serving requests while routers and engines restart.
 
 ```bash
 narwhal deploy run
@@ -126,9 +126,9 @@ narwhal deploy status --target kubernetes
 
 ## Upgrade across the control token on read routes
 
-These steps apply when upgrading from a release before 0.52.0. For other breaking changes, see the [changelog](https://github.com/athrael-soju/Narwhal/blob/main/CHANGELOG.md).
+Applies only when upgrading from a release before 0.52.0 (for other breaking changes, see the [changelog](https://github.com/athrael-soju/Narwhal/blob/main/CHANGELOG.md)).
 
-Routers from 0.52.0 onward require the control token for `GET /narwhal/targets`, and HAProxy checks routers through `/ready` (which reports `controls_fleet`). Older HAProxy instances check `/narwhal/targets` without a token, and older routers omit `controls_fleet`. While HAProxy and the active router run mismatched versions, HAProxy marks that router down and requests wait. `narwhal deploy` upgrades both in one run; expect requests to wait until both are replaced.
+Starting in 0.52.0, routers require the control token on `GET /narwhal/targets` and report `controls_fleet` on `/ready`, which HAProxy uses for health checks. Pre-0.52.0 HAProxy instances probe `/narwhal/targets` without a token and pre-0.52.0 routers omit `controls_fleet`, so HAProxy takes the active router out of rotation while versions differ. `narwhal deploy` upgrades both in one run; client requests wait until both processes are replaced.
 
 ## Give an SSH fleet its own attestation key
 

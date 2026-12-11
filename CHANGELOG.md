@@ -82,7 +82,7 @@ All notable changes to Narwhal are documented in this file. Releases after 0.52.
 
 ### Added
 
-- Deployments on Secure Shell (SSH) hosts can reuse measurements from an earlier release. The first deployment after 0.54.0 measures again, and later upgrades reuse the measurements.
+- Deployments on SSH hosts reuse measurements from earlier releases when measurement methods are unchanged. Upgrading from 0.54.0 re-measures once; later upgrades reuse those measurements.
 
 ### Changed
 
@@ -90,7 +90,7 @@ All notable changes to Narwhal are documented in this file. Releases after 0.52.
 - **Breaking:** On SSH hosts, SGLang 1.0 requires an engine key. Set `engineKey` in the secrets file. On Kubernetes, the controller generates the key when `spec.engines.apiKeySecret` is unset.
 - **Breaking:** In `ENGINE_ARGS` for SGLang, replace `--disable-cuda-graph` with `--disable-decode-cuda-graph` or `--disable-prefill-cuda-graph`.
 - The tested engine images are SGLang 1.0.0 and TensorRT-LLM 1.4.0rc5. Upgrade fleets that run TensorRT-LLM 1.3.0.
-- Calibration takes 10 samples per group by default. A fleet file that sets `calibration.samples` keeps its value, so set it to 10 to shorten calibration.
+- Calibration defaults to 10 samples per group. If your fleet file sets `spec.calibration.samples`, `narwhal deploy` keeps that value; set it to 10 for faster calibration.
 - SGLang profiling takes one measurement per decode point instead of three.
 
 ### Fixed
@@ -111,7 +111,7 @@ All notable changes to Narwhal are documented in this file. Releases after 0.52.
 
 - `spec.ssh.loadBalancer.tls.bind` sets the address and port of the HAProxy TLS listener, such as `0.0.0.0:8443`, independently of `tls.url`. `tls.url` then gives only the certificate's hostname and the origin that clients use.
 - `narwhal-profile` prints the duration of each measurement phase and records it in the `seconds` field of each engine's evidence in `profiles.samples.json`.
-- `narwhal-check --calibrate-first-token` prints the time it spent switching engine roles, measuring prefill and measuring decode, and records it in the `seconds` field of the calibration file.
+- `narwhal-check --calibrate-first-token` prints the time it spent switching engine roles, measuring prefill, and measuring decode, and records it in the `seconds` field of the calibration file.
 - Documentation URLs from before the rewrite redirect to the current page, or to the nearest related page where a page has no direct successor.
 - `spec.profiles.maxDecodeFitMape` and `spec.profiles.maxDecodeCvMape` set the decode fit and cross-validation error limits of the `profile` stage. They correspond to `profiles.max_decode_fit_mape` and `profiles.max_decode_cv_mape` in the fleet file. `maxDecodeFitMape` must not exceed `spec.controller.reactive.movementMargin`, so a fit limit above the default 0.05 requires raising the margin as well.
 
