@@ -182,18 +182,29 @@ def prefill_time(tokens: int) -> float:
     return 1e-4 * tokens + 0.01
 
 
+def burst(tokens: int, added: float) -> float:
+    """Time of 16 concurrent prompts when each one after the first adds a queue time."""
+    return prefill_time(tokens) + 15 * (prefill_time(tokens) - 0.01 + added)
+
+
 @pytest.mark.parametrize(
-    ("elapsed", "queue_c"),
+    ("bursts", "terms"),
     [
-        pytest.param(16 * 0.11, 0.01, id="constant-for-each-prompt"),
-        pytest.param(0.11 + 15 * 0.1, 0.0, id="constant-once"),
-        pytest.param(0.11 + 15 * 0.09, 0.0, id="faster-than-the-curve"),
+        pytest.param({1000: 0.01}, (1e-5, 0.0), id="one-length-counts-per-token"),
+        pytest.param({1000: 0.02, 4000: 0.05}, (1e-5, 0.01), id="two-lengths"),
+        pytest.param({1000: 0.0}, (0.0, 0.0), id="constant-once"),
+        pytest.param({1000: -0.01}, (0.0, 0.0), id="faster-than-the-curve"),
+        pytest.param({1000: 0.03, 4000: 0.0}, (0.0, 0.015), id="no-negative-slope"),
     ],
 )
-def test_fit_prefill_queue_measures_what_each_queued_prompt_adds(elapsed, queue_c):
-    samples = [(16.0, 1000.0, elapsed), (16.0, 1000.0, elapsed + 0.5), (16.0, 1000.0, elapsed)]
+def test_fit_prefill_queue_measures_what_each_queued_prompt_adds(bursts, terms):
+    samples = [
+        (16.0, float(tokens), burst(tokens, added) + extra)
+        for tokens, added in bursts.items()
+        for extra in (0.0, 0.5, 0.0)
+    ]
 
-    assert fit_prefill_queue(samples, prefill_time, 0.01) == pytest.approx(queue_c)
+    assert fit_prefill_queue(samples, prefill_time, 0.01) == pytest.approx(terms, abs=1e-9)
 
 
 @pytest.mark.parametrize(

@@ -247,7 +247,14 @@ def _price_admission(state: RequestLifecycle, prefill: Instance) -> float:
     placement = scheduler.prefill_admission_price(req, prefill)
     elapsed = max(0.0, router._clock() - state.arrived)
     profile = router.profiles.get(prefill.iid)
-    own = prefill_seconds(profile, req) if profile is not None else None
+    lends = scheduler.prefill_on_decode and prefill.role is Role.DECODE
+    own = (
+        None
+        if profile is None
+        else profile.prefill_time(req.input_len)
+        if lends
+        else prefill_seconds(profile, req)
+    )
     handoff = scheduler.handoff_s()
     waits = scheduler.lent_waits()
     finite = math.isfinite(placement)
@@ -313,9 +320,14 @@ def price_waiting(state: RequestLifecycle) -> float | None:
         if not candidates:
             return None
         if borrowed:
-            prices = {i.iid: scheduler.cost(req, i, probation=probation) for i in candidates}
-            tier = scheduler.prefill_tier(req, candidates, prices, borrowed)
-            cheapest = scheduler.earliest_prefill(req, tier, prices, borrowed)[0]
+            prices = {
+                i.iid: scheduler.cost(req, i, warm=i.iid not in borrowed, probation=probation)
+                for i in candidates
+            }
+            placed = scheduler.prefill_choice(req, candidates, prices, borrowed)
+            if placed is None:
+                return None
+            cheapest = placed[0]
             placements = {cheapest.iid: scheduler.prefill_admission_price(req, cheapest, borrowed)}
         else:
             placements = {
@@ -663,15 +675,15 @@ async def _decode_attempt(
             },
         }
     handoff = prepared.handoff
+    first_token_s = handoff.first_token_bound(first_token_limit(router, prepared.decode.iid))
+    router.monitor.leg_started(prepared.decode.iid, state.rid, first_token_s)
     upstream = router.engines.decode(
         prepared.decode.url,
         endpoint,
         engine_body,
         headers,
         handoff.result,
-        first_token_timeout_s=handoff.first_token_bound(
-            first_token_limit(router, prepared.decode.iid)
-        ),
+        first_token_timeout_s=first_token_s,
         request_id=state.leg_id("decode"),
         rendezvous=handoff.rendezvous,
         prefill=handoff.task,

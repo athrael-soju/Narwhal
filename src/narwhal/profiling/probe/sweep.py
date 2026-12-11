@@ -13,8 +13,10 @@ DECODE_CONCURRENCY = (1, 4, 16, 48)
 DECODE_INPUT_LENS = (512, 4096, 8192)
 DECODE_TOKENS = 64
 PREFILL_REPEATS = 3
-# Concurrent prompts of the shortest prefill length that measure the cost of a queued prompt.
+# Concurrent prompts of a burst that measures the cost of a queued prompt.
 PREFILL_QUEUE_PROMPTS = 16
+# The bursts use the shortest prefill length and the longest one up to this multiple of it.
+PREFILL_QUEUE_SPAN = 4
 DECODE_REPEATS = 3
 CACHED_PREFIX_LENS = (2048, 4096, 8192)
 CACHED_SUFFIX_LENS = (700, 1300, 2600)
@@ -124,3 +126,10 @@ def load_sequence_limits(path: Path, engine_ids: set[str]) -> dict[str, int]:
             f"positive limit: {'; '.join(problems)}"
         )
     return limits
+
+
+def queue_lengths(sweep: Sweep) -> tuple[int, ...]:
+    """Prompt lengths of the prefill queue bursts: the shortest, and a longer one when it exists."""
+    shortest = min(sweep.prefill_lens)
+    longer = [n for n in sweep.prefill_lens if shortest < n <= PREFILL_QUEUE_SPAN * shortest]
+    return (shortest, max(longer)) if longer else (shortest,)

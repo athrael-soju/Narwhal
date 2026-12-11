@@ -9,7 +9,8 @@ import json
 import pytest
 
 from narwhal.profiling.store import ProfileStore
-from narwhal.serving.admission import PlacementRefused
+from narwhal.serving.admission import PlacementRefused, QueueExpired
+from narwhal.serving.execution import price_waiting
 from narwhal.serving.lifecycle import RequestLifecycle
 from narwhal.serving.policy import ServingPolicy
 from narwhal.serving.records import refuse_request
@@ -409,6 +410,31 @@ async def test_prefill_on_decode_keeps_a_queued_prefill_on_its_producer(
     assert (journal()[0]["prefill_iid"], journal()[0]["prefill_role"]) == ("p0", "prefill")
 
 
+@pytest.mark.parametrize(
+    ("lent_tokens", "status", "decode_wait_s"),
+    [
+        pytest.param(5000, 200, 0.51, id="inside-the-budget"),
+        pytest.param(25_000, 429, 2.51, id="past-the-budget"),
+    ],
+)
+async def test_predictive_admission_prices_the_wait_behind_lent_prefill(
+    build, connect, make_config, journal, lent_tokens, status, decode_wait_s
+):
+    serving = ServingPolicy(prefill_on_decode=True)
+    app = build(make_config(admission="predictive", serving=serving))
+    client = await connect(app)
+    # The nominal profile prefills 5,000 tokens in 0.51 s; the only decode engine lends them.
+    lent = Request("lent", lent_tokens, Phase.PREFILL, borrowed=True)
+    app.state.router.monitor.dispatched("d0", lent)
+
+    response = await client.post("/v1/completions", json=PROMPT)
+
+    assert response.status_code == status
+    price = journal()[0]["admission_price"]
+    assert price["decode_wait_s"] == pytest.approx(decode_wait_s, abs=0.01)
+    assert price["price_s"] >= decode_wait_s
+
+
 async def test_a_queued_decode_leg_takes_a_stalled_engine_when_the_others_are_full(
     build, make_config
 ):
@@ -430,3 +456,74 @@ async def test_a_queued_decode_leg_takes_a_stalled_engine_when_the_others_are_fu
     )
 
     assert placed.iid == "d0"
+
+
+@pytest.mark.parametrize(
+    ("resident_tokens", "placed"),
+    [
+        pytest.param(100, None, id="lending-gains-too-little"),
+        pytest.param(10_000, "d0", id="lending-pays"),
+    ],
+)
+async def test_a_prefill_waits_for_the_seat_of_a_full_prefill_engine_that_lending_cannot_beat(
+    build, make_config, resident_tokens, placed
+):
+    cfg = make_config(
+        (("p0", Role.PREFILL), ("d0", Role.DECODE), ("d1", Role.DECODE)),
+        serving=ServingPolicy(prefill_on_decode=True, queue_capacity=4, queue_timeout_s=1.0),
+    )
+    store = ProfileStore(cfg.profiles_path)
+    for iid in ("d0", "d1"):
+        store.put(
+            dataclasses.replace(
+                profile(iid), decode_prefill_slowdown=0.5, decode_prefill_max_share=0.9
+            )
+        )
+    router = build(cfg).state.router
+    # With a 10,000-token mean prompt, p0 seats one prompt.
+    router.input_lengths.add(10_000)
+    router.monitor.dispatched("p0", Request("r0", resident_tokens, Phase.PREFILL))
+    request = Request("r1", 100, Phase.PREFILL)
+
+    if placed is None:
+        with pytest.raises(QueueExpired):
+            await router.dispatcher.place(
+                request, deadline=router._clock() + 0.05, claim=lambda inst: None
+            )
+    else:
+        chosen = await router.dispatcher.place(
+            request, deadline=router._clock() + 0.05, claim=lambda inst: None
+        )
+        assert (chosen.iid, request.borrowed) == (placed, True)
+
+
+async def test_a_queued_prefill_must_start_by_the_time_of_its_earliest_first_token(
+    build, make_config
+):
+    cfg = make_config(
+        (("p0", Role.PREFILL), ("d0", Role.DECODE), ("d1", Role.DECODE)),
+        admission="predictive",
+        serving=ServingPolicy(prefill_on_decode=True, queue_capacity=4, queue_timeout_s=1.0),
+    )
+    store = ProfileStore(cfg.profiles_path)
+    for iid in ("d0", "d1"):
+        store.put(
+            dataclasses.replace(
+                profile(iid), decode_prefill_slowdown=0.5, decode_prefill_max_share=0.9
+            )
+        )
+    router = build(cfg).state.router
+    # p0 holds 1.01 s of prefill. Each lender decodes one short stream, so p0 has the lowest
+    # placement cost, but a lender projects the earlier first token.
+    router.monitor.dispatched("p0", Request("r0", 10_000, Phase.PREFILL))
+    for iid in ("d0", "d1"):
+        stream = Request(f"{iid}-s", 10, Phase.DECODE, prefill_instance="p0", wanted_len=4)
+        router.monitor.dispatched(iid, stream)
+        router.monitor.output_token(iid, stream.rid)
+    now = router._clock()
+    state = RequestLifecycle(router, Request("r1", 100, Phase.PREFILL, arrived_at=now), now)
+
+    start_by = price_waiting(state)
+
+    # The lender prefills the 100-token prompt in 0.02 s, within the 2 s budget.
+    assert start_by == pytest.approx(now + 2.0 - 0.02, abs=0.01)

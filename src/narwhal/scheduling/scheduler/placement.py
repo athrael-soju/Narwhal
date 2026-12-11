@@ -22,6 +22,10 @@ from .roles import RoleChanges
 
 log = logging.getLogger("narwhal.scheduler")
 
+# Share of the TTFT target by which a lender's projected first token must beat the prefill
+# engines', so that prediction noise alone does not move a prompt onto a decode engine.
+LEND_MARGIN = 0.05
+
 
 class GlobalScheduler:
     """Scheduler that places each request on the cheapest engine for its phase."""
@@ -58,6 +62,8 @@ class GlobalScheduler:
         self.advisory = advisory
         self.prefill_on_decode = prefill_on_decode
         self.output_estimator: Callable[[], Callable[[Request], int]] = lambda: lambda r: 0
+        self.slot_wait: Callable[[Request, float], float] | None = None
+        self.ttft_margin = 0.0
         self.on_floor_event = on_floor_event
         self.on_control_event = on_control_event
         self.on_eject: Callable[[str], None] | None = None
@@ -334,7 +340,8 @@ class GlobalScheduler:
             and not (inst.iid in borrowed if borrowed is not None else self.borrows(request, inst))
         ):
             return float("inf")
-        return self.cost(request, inst)[1]
+        lends = self.prefill_on_decode and inst.role is Role.DECODE
+        return self.cost(request, inst, warm=not lends)[1]
 
     def role_placeable(self, role: Role) -> bool:
         """Whether a live engine can take work for a role."""
@@ -440,14 +447,19 @@ class GlobalScheduler:
         if not self.prefill_on_decode or self._decode_seats_full():
             return lambda inst: False
         unusable = self.held_for_switch() | self.pinned
+        if self.health is not None:
+            unusable |= self.health.probation_set()
         decode_pool = {inst.iid for inst in self.role_pool(Role.DECODE, self.live_instances())}
         estimate = self.output_estimator()
+        handoff = self.handoff_s()
 
         def borrows(inst: Instance) -> bool:
             return (
                 inst.role is Role.DECODE
                 and inst.iid not in unusable
                 and len(decode_pool) > (inst.iid in decode_pool)
+                and not self.monitor.decode_stalled(inst.iid)
+                and self._legs_keep_deadlines(request, inst, handoff)
                 and costs.decode_engine_prefill(
                     request,
                     inst,
@@ -459,6 +471,16 @@ class GlobalScheduler:
             )
 
         return borrows
+
+    def _legs_keep_deadlines(self, request: Request, inst: Instance, handoff_s: float) -> bool:
+        """Whether the decode legs awaiting a first token on an engine meet their deadlines.
+
+        Such a leg waits until the engine also finishes the prefill of the request.
+        """
+        slack = self.monitor.first_token_slack(inst.iid)
+        if slack == float("inf"):
+            return True
+        return self.monitor.lent_prefill_s(inst.iid, request) + handoff_s <= slack
 
     def _decode_seats_full(self) -> bool:
         """Whether a decode leg waits for a seat, so that decode engines have no time to lend."""
@@ -518,13 +540,20 @@ class GlobalScheduler:
         own_first_s: float,
         waits: dict[str, float] | None = None,
     ) -> bool:
-        """Whether a lender brings the first token forward by more than it delays its streams."""
+        """Whether a lender brings the first token forward by more than it delays its streams.
+
+        A stream that decodes slows by the profiled share of the added prefill time, and a leg
+        awaiting its first token waits all of it. The gain must also exceed `LEND_MARGIN`.
+        """
         profile = self.profiles.get(inst.iid)
         if profile is None or profile.decode_prefill_slowdown is None:
             return False
-        added = max(0.0, price_s - resident_prefill_seconds(profile, inst))
-        delay = profile.decode_prefill_slowdown * added * len(inst.decode)
-        return own_first_s - self.first_token_s(request, inst, price_s, waits) > delay
+        added = max(0.0, price_s - resident_prefill_seconds(profile, inst, warm=False))
+        awaiting = self.monitor.awaiting_first_token(inst.iid)
+        decoding = len(inst.decode) - awaiting
+        delay = added * (profile.decode_prefill_slowdown * decoding + awaiting)
+        gain = own_first_s - self.first_token_s(request, inst, price_s, waits)
+        return gain > delay + LEND_MARGIN * self.slo.ttft_s
 
     def prefill_tier(
         self,
@@ -534,11 +563,17 @@ class GlobalScheduler:
         borrowed: Collection[str],
         waits: dict[str, float] | None = None,
     ) -> list[Instance]:
-        """Tier to choose from: the prefill engines, and the lenders that pay for their lending."""
+        """Tier to choose from: the prefill engines, and the lenders that pay for their lending.
+
+        No lender pays while the request would wait for a decode slot after its prefill.
+        """
         own = [inst for inst in candidates if inst.iid not in borrowed]
         lent = [inst for inst in candidates if inst.iid in borrowed]
         if not lent or not own:
             return own or lent
+        earliest = min(own, key=lambda i: (prices[i.iid][1], i.iid))
+        if self.slot_wait is not None and self.slot_wait(request, prices[earliest.iid][1]) > 0:
+            return own
         waits = self.lent_waits() if waits is None else waits
         first = min(self.first_token_s(request, i, prices[i.iid][1], waits) for i in own)
         return own + [
@@ -554,25 +589,49 @@ class GlobalScheduler:
         prices: dict[str, Cost],
         borrowed: Collection[str],
         waits: dict[str, float] | None = None,
-    ) -> tuple[Instance, bool]:
+    ) -> tuple[Instance | None, bool]:
         """Prefill engine for a request among those whose projected first token meets the budget.
 
         With a lender in the tier, the earliest projected first token wins and a prefill engine
         wins a tie. Otherwise the fewest resident decode tokens win, then the lowest price. When
-        no engine meets the budget, the request stays off the lenders.
+        no engine meets the budget, the request stays off the lenders, or gets None when only
+        lenders remain. The flag says whether some engine's price alone meets the budget.
         """
         waits = self.lent_waits() if waits is None else waits
+        served = any(self.meets_slo(request, prices[i.iid]) for i in tier)
         first = {i.iid: self.first_token_s(request, i, prices[i.iid][1], waits) for i in tier}
-        eligible = [i for i in tier if self.meets_slo(request, (0.0, first[i.iid]))]
+        eligible = [
+            i
+            for i in tier
+            if self.meets_slo(request, (0.0, first[i.iid]), ttft_margin=self.ttft_margin)
+        ]
         if eligible and any(i.iid in borrowed for i in tier):
-            return min(eligible, key=lambda i: (first[i.iid], i.iid in borrowed, i.iid)), True
+            return min(eligible, key=lambda i: (first[i.iid], i.iid in borrowed, i.iid)), served
         if eligible:
-            return min(eligible, key=lambda i: (prices[i.iid], i.iid)), True
-        own = [i for i in tier if i.iid not in borrowed] or tier
-        return min(own, key=lambda i: (prices[i.iid], i.iid)), False
+            return min(eligible, key=lambda i: (prices[i.iid], i.iid)), served
+        own = [i for i in tier if i.iid not in borrowed]
+        if not own:
+            return None, served
+        return min(own, key=lambda i: (prices[i.iid], i.iid)), served
 
     def schedule(self, request: Request, exclude: set[str] | None = None) -> Instance:
         """Choose the engine for a request in its phase."""
+        chosen = self.place(request, exclude)
+        if chosen is None:
+            raise RuntimeError("no schedulable instances")
+        return chosen
+
+    def place(
+        self,
+        request: Request,
+        exclude: set[str] | None = None,
+        seated: Collection[str] | None = None,
+    ) -> Instance | None:
+        """Choose the engine for a request in its phase, or None when it must wait for a seat.
+
+        With `seated`, the prefill tier still counts the engines without a free seat, but only
+        an engine in `seated` takes the request.
+        """
         exclude = set(exclude or ())
         exclude |= self.decode_exclusion(request, exclude)
         instances = self.live_instances(exclude=exclude)
@@ -594,9 +653,18 @@ class GlobalScheduler:
             candidates = [inst for inst in candidates if inst.iid not in held]
         if request.phase is Phase.PREFILL:
             candidates = self._fresh_producers(candidates)
-        prices = {i.iid: self.cost(request, i, probation=probation) for i in candidates}
+        prices = {
+            i.iid: self.cost(request, i, warm=i.iid not in borrowed, probation=probation)
+            for i in candidates
+        }
 
-        chosen, served = self._cheapest(request, candidates, prices, borrowed, probation)
+        if request.phase is Phase.PREFILL:
+            placed = self.prefill_choice(request, candidates, prices, borrowed, seated)
+            if placed is None:
+                return None
+            chosen, served = placed
+        else:
+            chosen, served = self._cheapest(request, candidates, prices, borrowed, probation)
         if request.phase is Phase.PREFILL:
             request.borrowed = chosen.iid in borrowed
         if not served:
@@ -645,9 +713,10 @@ class GlobalScheduler:
         probation: Collection[str] | None = None,
     ) -> tuple[Instance, bool]:
         if request.phase is Phase.PREFILL:
-            waits = self.lent_waits()
-            tier = self.prefill_tier(request, candidates, prices, borrowed, waits)
-            return self.earliest_prefill(request, tier, prices, borrowed, waits)
+            placed = self.prefill_choice(request, candidates, prices, borrowed)
+            if placed is None:
+                raise RuntimeError("no schedulable instances")
+            return placed
         eligible = [i for i in candidates if self.meets_slo(request, prices[i.iid])]
         if eligible:
             if probation is None and self.health is not None:
@@ -657,6 +726,29 @@ class GlobalScheduler:
                 eligible, key=lambda i: (prices[i.iid][0], shares[i.iid], prices[i.iid], i.iid)
             ), True
         return min(candidates, key=lambda i: (prices[i.iid], i.iid)), False
+
+    def prefill_choice(
+        self,
+        request: Request,
+        candidates: list[Instance],
+        prices: dict[str, Cost],
+        borrowed: Collection[str],
+        seated: Collection[str] | None = None,
+    ) -> tuple[Instance, bool] | None:
+        """Prefill engine with a seat for a request, chosen from the tier of all candidates."""
+        waits = self.lent_waits()
+        tier = self.prefill_tier(request, candidates, prices, borrowed, waits)
+        if seated is not None:
+            tier = [inst for inst in tier if inst.iid in seated]
+        if not tier:
+            return None
+        chosen, served = self.earliest_prefill(request, tier, prices, borrowed, waits)
+        if chosen is not None:
+            return chosen, served
+        if any(inst.iid not in borrowed for inst in candidates):
+            return None
+        # Only lenders can prefill: the cheapest takes the request.
+        return min(tier, key=lambda i: (prices[i.iid], i.iid)), served
 
     def _cache_placement(
         self,

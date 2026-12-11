@@ -260,19 +260,28 @@ def test_profile_row_leaves_out_nominal_and_absent_share_and_queue_fits():
     row = profile_row(Profile(**measured()))
     assert "nominal" not in row
     assert "decode_prefill_slowdown" not in row
+    assert "ttft_queue_b" not in row
     assert "ttft_queue_c" not in row
     assert Profile(**row) == Profile(**measured())
 
 
 def test_profile_row_keeps_nominal_and_measured_share_and_queue_fits():
     shared = Profile(
-        **measured(decode_prefill_slowdown=0.5, decode_prefill_max_share=0.3, ttft_queue_c=0.01)
+        **measured(
+            decode_prefill_slowdown=0.5,
+            decode_prefill_max_share=0.3,
+            ttft_queue_b=1e-5,
+            ttft_queue_c=0.01,
+        )
     )
     nominal = nominal_profile(
         "e0", prefill_token_s=1e-4, token_interval_s=0.02, kv_capacity_tokens=8000, max_requests=16
     )
     assert profile_row(shared)["decode_prefill_max_share"] == 0.3
-    assert profile_row(shared)["ttft_queue_c"] == 0.01
+    assert (profile_row(shared)["ttft_queue_b"], profile_row(shared)["ttft_queue_c"]) == (
+        1e-5,
+        0.01,
+    )
     assert profile_row(nominal)["nominal"] is True
 
 

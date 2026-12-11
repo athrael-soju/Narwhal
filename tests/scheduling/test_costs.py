@@ -12,8 +12,10 @@ from narwhal.scheduling.prefill import (
     batched_prefill_seconds,
     prefill_seconds,
     prefill_terms,
+    queue_seconds,
     resident_prefill_seconds,
 )
+from narwhal.scheduling.scoring import queue_prefill
 from narwhal.types import Instance
 
 
@@ -121,28 +123,47 @@ def test_a_prefill_behind_resident_legs_adds_its_full_prefill(build, request_for
 
 
 @pytest.mark.parametrize(
-    ("queue_c", "seconds"),
+    ("queue_b", "queue_c", "seconds"),
     [
-        pytest.param(None, 0.42, id="no-queue-constant"),
-        pytest.param(0.01, 0.44, id="queue-constant-of-the-curve-constant"),
-        pytest.param(0.0, 0.41, id="queue-constant-of-zero"),
+        pytest.param(None, None, 0.42, id="no-queue-time"),
+        pytest.param(0.0, 0.01, 0.44, id="queue-time-of-the-curve-constant"),
+        pytest.param(0.0001, 0.0, 0.44, id="queue-time-for-each-token"),
+        pytest.param(0.0, 0.02, 0.47, id="queue-time-above-the-curve-constant"),
+        pytest.param(0.0, 0.0, 0.42, id="no-lower-than-without-queue-time"),
     ],
 )
-def test_a_long_queue_pays_the_queue_constant_for_each_prompt(
-    make_profile, request_for, queue_c, seconds
+def test_a_long_queue_pays_the_queue_time_for_each_prompt(
+    make_profile, request_for, queue_b, queue_c, seconds
 ):
     # Alone, each 100-token prompt takes 0.11 s, 0.01 s of it the curve constant.
-    profile = make_profile("e0", ttft_queue_c=queue_c)
+    profile = make_profile("e0", ttft_queue_b=queue_b, ttft_queue_c=queue_c)
     inst = Instance("e0", "http://e0:8000")
     inst.prefill = {f"r{i}": request_for(f"r{i}", 100) for i in range(3)}
 
     assert appended_prefill_seconds(profile, inst, request_for("r3", 100)) == pytest.approx(seconds)
 
 
-def test_a_queued_prompt_adds_the_queue_constant_to_the_demand_price(make_profile):
-    assert batched_prefill_seconds(make_profile("e0", ttft_queue_c=0.01), 100) == pytest.approx(
-        0.11
+@pytest.mark.parametrize(
+    ("cached", "seconds"),
+    [
+        pytest.param({}, 0.02 + 0.0001 * 100, id="cold"),
+        pytest.param({"e0": 60}, 0.02 + 0.0001 * 40, id="cached-prefix"),
+    ],
+)
+def test_the_queue_time_counts_only_the_tokens_the_engine_computes(
+    make_profile, request_for, cached, seconds
+):
+    profile = make_profile("e0", warm=True, ttft_queue_b=0.0001, ttft_queue_c=0.02)
+
+    assert queue_seconds(profile, request_for("r0", 100, cached_tokens=cached)) == pytest.approx(
+        seconds
     )
+
+
+def test_a_queued_prompt_adds_the_queue_time_to_the_demand_price(make_profile):
+    profile = make_profile("e0", ttft_queue_b=0.0001, ttft_queue_c=0.01)
+
+    assert batched_prefill_seconds(profile, 100) == pytest.approx(0.1 + 0.01 + 0.01)
     assert batched_prefill_seconds(make_profile("e0"), 100) == pytest.approx(0.1)
 
 
@@ -325,3 +346,20 @@ def test_pool_load_averages_the_engines_doing_a_phase(build, request_for):
     scheduler.monitor.dispatched("p0", request_for("r1", 990))
 
     assert scheduler.pool_load(scheduler.monitor.instances["p0"].role) == pytest.approx(0.5)
+
+
+def test_the_role_score_adds_the_queue_time_from_the_second_queued_prompt(
+    make_profile, request_for
+):
+    def completions(**queue: float) -> list[float]:
+        profiles = {"e0": make_profile("e0", **queue)}
+        # A probation penalty of 1.5 s loads the engine, which holds no prompt yet.
+        rows = [request_for("r0", 100), request_for("r1", 100)]
+        queued = queue_prefill(rows, profiles, {"e0": 1.5}, {"e0": 0.0}, {"e0": 0})
+        return [completion for completion, _ in queued]
+
+    measured = completions(ttft_queue_b=0.0, ttft_queue_c=0.02)
+    unmeasured = completions()
+
+    assert measured[0] == pytest.approx(unmeasured[0])
+    assert measured[1] == pytest.approx(unmeasured[1] + 0.02)

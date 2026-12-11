@@ -59,34 +59,44 @@ async def probe_prefill_queue(
     url: str,
     model: str,
     dialect: EngineDialect,
-    target: int,
+    targets: tuple[int, ...],
     count: int = PREFILL_QUEUE_PROMPTS,
     repeats: int = PREFILL_REPEATS,
     chars_per_token: float = 3.8,
     observation_timeout_s: float | None = None,
 ) -> list[tuple[float, float, float]]:
-    """Prompt count, prompt length and elapsed time of each burst of concurrent cold prompts."""
-    prompt, n = await make_prompt(
-        client,
-        url,
-        model,
-        target,
-        dialect,
-        chars_per_token,
-        timeout_s=observation_timeout_s or 30.0,
-    )
+    """Prompt count, mean prompt length and elapsed time of each burst of concurrent prompts.
+
+    Each prompt of a burst starts with its own text, so that no prompt reuses another's prefix.
+    """
     samples: list[tuple[float, float, float]] = []
-    for _ in range(repeats):
-        start = time.monotonic()
-        await asyncio.gather(
-            *(
-                _prefill_once(client, url, model, dialect, prompt, n, observation_timeout_s)
-                for _ in range(count)
-            )
-        )
-        samples.append((float(count), float(n), time.monotonic() - start))
-    median = statistics.median(elapsed for _, _, elapsed in samples)
-    print(f"    prefill queue {count} x {n} tok -> {median * 1000:7.1f} ms median")
+    for target in targets:
+        bursts = []
+        for repeat in range(repeats):
+            prompts = [
+                await make_prompt(
+                    client,
+                    url,
+                    model,
+                    target,
+                    dialect,
+                    chars_per_token,
+                    timeout_s=observation_timeout_s or 30.0,
+                    prefix=f"burst {target}.{repeat}.{index}: ",
+                )
+                for index in range(count)
+            ]
+            start = time.monotonic()
+            async with asyncio.TaskGroup() as group:
+                for prompt, n in prompts:
+                    group.create_task(
+                        _prefill_once(client, url, model, dialect, prompt, n, observation_timeout_s)
+                    )
+            elapsed = time.monotonic() - start
+            bursts.append(elapsed)
+            samples.append((float(count), sum(n for _, n in prompts) / count, elapsed))
+        median = statistics.median(bursts)
+        print(f"    prefill queue {count} x {target} tok -> {median * 1000:7.1f} ms median")
     return samples
 
 

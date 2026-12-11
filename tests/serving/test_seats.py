@@ -41,16 +41,17 @@ async def test_full_engines_without_an_attested_limit_share_the_overflow(
 
 
 @pytest.mark.parametrize(
-    ("queue_c", "seats"),
+    ("queue", "seats"),
     [
-        pytest.param(None, 18, id="no-queue-constant"),
-        pytest.param(0.0, 19, id="shared-constant"),
-        pytest.param(0.01, 18, id="constant-for-each-prompt"),
+        pytest.param({}, 18, id="no-queue-time"),
+        pytest.param({"ttft_queue_b": 0.0, "ttft_queue_c": 0.0}, 18, id="never-more-seats"),
+        pytest.param({"ttft_queue_b": 0.0, "ttft_queue_c": 0.05}, 13, id="time-for-each-prompt"),
+        pytest.param({"ttft_queue_b": 0.0001, "ttft_queue_c": 0.0}, 10, id="time-for-each-token"),
     ],
 )
-def test_prefill_seats_follow_the_queue_price(build, make_config, queue_c, seats):
+def test_prefill_seats_follow_the_queue_price(build, make_config, queue, seats):
     cfg = make_config()
-    ProfileStore(cfg.profiles_path).put(dataclasses.replace(profile("p0"), ttft_queue_c=queue_c))
+    ProfileStore(cfg.profiles_path).put(dataclasses.replace(profile("p0"), **queue))
     router = build(cfg).state.router
     # A 1,000-token prompt takes 0.11 s alone, 0.01 s of it the curve constant.
     router.input_lengths.add(1000)

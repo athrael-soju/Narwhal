@@ -258,9 +258,15 @@ def test_a_lender_keeps_its_streams_when_the_first_token_gains_less_than_they_lo
     assert lending.schedule(request).iid == "p0"
 
 
-def test_no_decode_engine_lends_while_a_decode_leg_waits_for_a_seat(lending, request_for):
+@pytest.mark.parametrize("wait", ["queued", "seat"])
+def test_no_decode_engine_lends_while_a_decode_leg_waits_for_a_seat(lending, request_for, wait):
     lending.monitor.dispatched("p0", request_for("r0", 990))
-    lending.monitor.waiting["w0"] = request_for("w0", 100, "decode")
+    if wait == "queued":
+        lending.monitor.waiting["w0"] = request_for("w0", 100, "decode")
+    else:
+        lending.monitor.sequence_limit = lambda iid: 1 if iid == "d2" else 0
+        for n in range(2):
+            lending.monitor.dispatched("d2", request_for(f"w{n}", 100, "decode", wanted_len=10))
     request = request_for("r1", 100)
 
     assert lending.borrows(request, lending.monitor.instances["d1"]) is False
@@ -276,12 +282,29 @@ def test_without_lending_a_busy_prefill_engine_keeps_the_prefill(build, request_
     assert request.borrowed is False
 
 
-def test_placement_counts_the_time_a_request_waited_against_ttft(build, request_for, clock):
-    scheduler = build("PD")
-    request = request_for("r1", 100, arrived_at=clock.now - 0.95)
+@pytest.mark.parametrize(
+    ("waited", "iid", "unserved"),
+    [
+        pytest.param(0.5, "d1", 0, id="first-token-inside-the-budget"),
+        pytest.param(0.95, "p0", 0, id="first-token-past-the-budget"),
+    ],
+)
+def test_placement_counts_the_time_a_request_waited_against_ttft(
+    lending, request_for, clock, waited, iid, unserved
+):
+    lending.monitor.dispatched("p0", request_for("r0", 300))
+    request = request_for("r1", 100, arrived_at=clock.now - waited)
 
-    assert scheduler.schedule(request).iid == "p0"
-    assert scheduler.unserved == 1
+    assert lending.schedule(request).iid == iid
+    # The unserved count still asks only whether a prefill price meets the target.
+    assert lending.unserved == unserved
+
+
+def test_the_admission_margin_widens_the_placement_budget(lending, request_for, clock):
+    lending.monitor.dispatched("p0", request_for("r0", 300))
+    lending.ttft_margin = 0.5
+
+    assert lending.schedule(request_for("r1", 100, arrived_at=clock.now - 0.95)).iid == "d1"
 
 
 def test_the_first_token_waits_for_the_decode_engine_with_the_least_lent_prefill(
@@ -294,6 +317,171 @@ def test_the_first_token_waits_for_the_decode_engine_with_the_least_lent_prefill
 
     assert lending.first_token_s(request, p0, 0.11) == pytest.approx(0.21)
     assert lending.first_token_s(request, d2, 0.11) == pytest.approx(0.51)
+
+
+def test_an_engine_that_switches_role_stops_holding_decode_legs_behind_lent_prefill(
+    lending, request_for
+):
+    lending.monitor.dispatched("d1", request_for("b1", 500, borrowed=True))
+    lending.monitor.dispatched("d2", request_for("b2", 200, borrowed=True))
+    lending.monitor.instances["d2"].role = Role.PREFILL
+    request = request_for("r1", 100)
+
+    assert lending.first_token_s(request, lending.monitor.instances["p0"], 0.11) == (
+        pytest.approx(0.51)
+    )
+
+
+def test_an_engine_held_for_a_role_switch_does_not_lend(lending, request_for):
+    lending.monitor.dispatched("p0", request_for("r0", 300))
+    lending.hold_for_switch("d1")
+    request = request_for("r1", 100)
+
+    assert lending.borrows(request, lending.monitor.instances["d1"]) is False
+    assert lending.schedule(request).iid == "d2"
+
+
+@pytest.mark.parametrize(
+    ("limit_s", "lends"),
+    [
+        pytest.param(0.3, False, id="lent-prefill-past-the-deadline"),
+        pytest.param(0.5, True, id="lent-prefill-inside-the-deadline"),
+    ],
+)
+def test_a_decode_engine_lends_only_inside_the_deadline_of_a_leg_awaiting_its_first_token(
+    lending, request_for, limit_s, lends
+):
+    lending.monitor.dispatched("p0", request_for("r0", 990))
+    leg = request_for("x", 100, "decode", prefill_instance="p0", wanted_len=10)
+    lending.monitor.dispatched("d1", leg)
+    lending.monitor.leg_started("d1", "x", limit_s)
+    request = request_for("r1", 400)
+
+    # The 400-token prefill takes 0.41 s, and the leg awaits its first token until it ends.
+    assert lending.borrows(request, lending.monitor.instances["d1"]) is lends
+    assert lending.borrows(request, lending.monitor.instances["d2"]) is True
+
+
+def test_the_next_lent_prefill_avoids_the_engine_of_a_new_decode_leg(lending, request_for):
+    lending.monitor.dispatched("d1", request_for("b1", 300, borrowed=True))
+    leg = request_for("x", 100, "decode", prefill_instance="p0", wanted_len=10)
+    decode = lending.schedule(leg)
+    lending.monitor.dispatched(decode.iid, leg)
+    lending.monitor.leg_started(decode.iid, "x", 0.2)
+    lending.monitor.dispatched("p0", request_for("r0", 600))
+    request = request_for("r1", 300)
+
+    chosen = lending.schedule(request)
+
+    assert decode.iid == "d2"
+    assert (chosen.iid, request.borrowed) == ("d1", True)
+
+
+@pytest.mark.parametrize(
+    ("started", "iid"),
+    [
+        pytest.param(True, "d1", id="decoding-streams-slow-by-a-share"),
+        pytest.param(False, "p0", id="legs-awaiting-a-first-token-wait-it-all"),
+    ],
+)
+def test_a_leg_awaiting_its_first_token_counts_the_whole_lent_prefill(
+    lending, request_for, started, iid
+):
+    lending.monitor.dispatched("p0", request_for("r0", 300))
+    for engine in ("d1", "d2"):
+        for n in range(3):
+            rid = f"{engine}-{n}"
+            lending.monitor.dispatched(engine, request_for(rid, 100, "decode", wanted_len=10))
+            if started:
+                lending.monitor.output_token(engine, rid)
+
+    # Lending gains 0.31 s. Three decoding streams lose 3 x 0.5 x 0.11 s, three waiting legs
+    # 3 x 0.11 s.
+    assert lending.schedule(request_for("r1", 100)).iid == iid
+
+
+def test_a_lender_must_gain_more_than_the_margin(lending, request_for):
+    # The busy prefill engine projects the first token 0.04 s after the idle lender.
+    lending.monitor.dispatched("p0", request_for("r0", 40))
+    request = request_for("r1", 100)
+
+    assert lending.borrows(request, lending.monitor.instances["d1"]) is True
+    assert lending.schedule(request).iid == "p0"
+
+
+def test_a_decode_engine_stalled_on_a_first_token_does_not_lend(lending, request_for):
+    lending.monitor.dispatched("p0", request_for("r0", 300))
+    lending.monitor.dispatched("d1", request_for("x", 100, "decode", wanted_len=10))
+    lending.monitor.missed_first_token("d1")
+    request = request_for("r1", 100)
+
+    assert lending.borrows(request, lending.monitor.instances["d1"]) is False
+    assert lending.schedule(request).iid == "d2"
+
+
+def test_a_decode_engine_on_probation_does_not_lend(build, request_for, clock):
+    health = DriftTracker(clock=clock, window_s=1.0, min_samples=1, probation_windows=1)
+    health.penalty_s = 0.0
+    scheduler = build("PDD", prefill_on_decode=True, profile_fields=LENDER, health=health)
+    for residual in (1.0, 3.0):
+        health.note("d1", residual)
+        clock.advance(1.0)
+        health.tick()
+    assert health.probation_set() == {"d1"}
+    scheduler.monitor.dispatched("p0", request_for("r0", 300))
+    request = request_for("r1", 100)
+
+    assert scheduler.borrows(request, scheduler.monitor.instances["d1"]) is False
+    assert scheduler.schedule(request).iid == "d2"
+
+
+def test_a_decode_engine_keeps_room_for_the_kv_it_prefilled_for_others(
+    lending, request_for, store, make_profile
+):
+    store.put(make_profile("d1", **LENDER, decode_max_kv_tokens=1000))
+    lending.monitor.dispatched("d2", request_for("x", 800, "decode", prefill_instance="d1"))
+    request = request_for("r1", 300)
+
+    assert lending.borrows(request, lending.monitor.instances["d1"]) is False
+    lending.monitor.output_token("d2", "x")
+    assert lending.borrows(request, lending.monitor.instances["d1"]) is True
+
+
+def test_no_engine_lends_while_the_request_would_wait_for_a_decode_slot(lending, request_for):
+    lending.monitor.dispatched("p0", request_for("r0", 300))
+    lending.slot_wait = lambda request, ready_s: 0.2
+    request = request_for("r1", 100)
+
+    assert lending.schedule(request).iid == "p0"
+
+
+def test_a_cached_request_is_priced_cold_on_a_lender(lending, request_for, store, make_profile):
+    store.put(make_profile("d1", warm=True, **LENDER))
+    # Evidence, perhaps stale, says d1 holds most of the prompt, which takes 0.41 s cold.
+    request = request_for("r1", 400, cached_tokens={"d1": 390})
+
+    assert lending.schedule(request).iid == "p0"
+    assert request.borrowed is False
+
+
+@pytest.mark.parametrize(
+    ("busy", "length", "seated", "placed"),
+    [
+        pytest.param(300, 100, {"d1", "d2"}, "d1", id="lending-pays-against-the-full-engine"),
+        pytest.param(40, 100, {"d1", "d2"}, None, id="lending-gains-less-than-the-margin"),
+        pytest.param(990, 1500, {"d1", "d2"}, None, id="no-engine-meets-the-budget"),
+        pytest.param(40, 100, {"p0", "d1", "d2"}, "p0", id="prefill-engine-with-a-seat"),
+    ],
+)
+def test_a_request_waits_for_a_prefill_engine_without_a_free_seat(
+    lending, request_for, busy, length, seated, placed
+):
+    lending.monitor.dispatched("p0", request_for("r0", busy))
+    request = request_for("r1", length)
+
+    chosen = lending.place(request, seated=seated)
+
+    assert (chosen.iid if chosen is not None else None) == placed
 
 
 @pytest.fixture

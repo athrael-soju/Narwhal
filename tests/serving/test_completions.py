@@ -664,6 +664,26 @@ async def test_a_decode_leg_waits_for_the_prefill_its_engine_lends(
     assert response.status_code == status
 
 
+async def test_a_decode_leg_holds_its_first_token_deadline_until_its_first_token(
+    build, connect, make_config, engines
+):
+    app = build(make_config(serving=_serving(max_attempts=1), first_token_timeout_s=0.5))
+    client = await connect(app)
+    monitor = app.state.router.monitor
+    gate = asyncio.Event()
+    engines.queue("d0", gate)
+
+    sent = asyncio.create_task(client.post("/v1/completions", json=PROMPT))
+    await engines.arrived(2)
+    slack = monitor.first_token_slack("d0")
+    gate.set()
+    response = await sent
+
+    assert response.status_code == 200
+    assert 0 < slack <= 0.5
+    assert monitor.first_token_slack("d0") == float("inf")
+
+
 async def test_a_decode_engine_that_misses_a_first_token_stalls_its_next_leg(
     build, connect, make_config, engines
 ):
