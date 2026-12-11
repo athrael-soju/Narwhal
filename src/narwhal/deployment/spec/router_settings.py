@@ -11,9 +11,14 @@ from pathlib import Path
 from typing import Any
 
 from .fleet_resource.identity import MAX_ENGINES
+from .fleet_resource.patterns import DNS_SUBDOMAIN
+from .fleet_resource.rules import array_field, string_field
 
 ENV = "NARWHAL_FLEET_SETTINGS"
 PROFILE_ENV = "NARWHAL_PROFILE_LIMITS"
+PREFILL_ON_DECODE_ENV = "NARWHAL_PROFILE_PREFILL_ON_DECODE"
+MEDIA_ENV = "NARWHAL_MEDIA_DOMAINS"
+MAX_MEDIA_DOMAINS = 64
 SECTIONS = ("controller", "serving", "recovery", "profiles")
 _DECIMAL = r"^(0|[1-9][0-9]{0,6})(\.[0-9]{1,6})?$"
 
@@ -228,6 +233,26 @@ SETTINGS: tuple[Setting, ...] = (
         False,
         "Let a prefill leg run on a decode engine inside its profiled envelope",
     ),
+    _s(
+        "serving.media_domains",
+        "hosts",
+        (),
+        "Hosts that engines may download images, video and audio from",
+    ),
+    _s(
+        "serving.media_min_pixels",
+        "int",
+        0,
+        "Minimum pixel count output by the model's image processor, used by the router to "
+        "estimate image tokens",
+    ),
+    _s(
+        "serving.media_max_pixels",
+        "int",
+        0,
+        "Maximum pixel count output by the model's image processor, used by the router to "
+        "estimate image tokens; 0 disables the upper bound",
+    ),
     _s("serving.request_timeout_s", "decimal", "600.0", "Seconds a request may take"),
     _s("serving.prefill_timeout_s", "decimal", "120.0", "Seconds a prefill leg may take"),
     _s(
@@ -318,6 +343,9 @@ def _leaf(setting: Setting, max_length: int = 16) -> dict[str, Any]:
             "minimum": setting.minimum,
             "maximum": 2**31 - 1,
         }
+    if setting.kind == "hosts":
+        host = string_field("A lowercase host name", 253, pattern=DNS_SUBDOMAIN)
+        return array_field(description, host, MAX_MEDIA_DOMAINS)
     if setting.kind == "enum":
         return {
             "type": "string",
@@ -374,7 +402,9 @@ def sections(spec: Mapping[str, Any]) -> dict[str, Any]:
 def env(spec: Mapping[str, Any]) -> dict[str, str]:
     """Environment variables that carry the settings of a fleet spec, when any are set.
 
-    The fit limits travel apart from the router settings, because only they rerun `profile`.
+    The fit limits travel apart from the router settings, and `serving.prefill_on_decode` also has
+    its own variable, because only these settings rerun `profile`. The media domains also have
+    their own variable, because they rerun `discover`.
     """
     found = sections(spec)
     limits = found.pop("profiles", None)
@@ -383,6 +413,10 @@ def env(spec: Mapping[str, Any]) -> dict[str, str]:
         variables[ENV] = json.dumps(found, sort_keys=True, separators=(",", ":"))
     if limits:
         variables[PROFILE_ENV] = json.dumps(limits, sort_keys=True, separators=(",", ":"))
+    if found.get("serving", {}).get("prefill_on_decode") is True:
+        variables[PREFILL_ON_DECODE_ENV] = "true"
+    if domains := found.get("serving", {}).get("media_domains"):
+        variables[MEDIA_ENV] = json.dumps(domains)
     return variables
 
 
@@ -486,6 +520,8 @@ def problems(env: Mapping[str, str], engines: int | None = None) -> list[str]:
         ],
         "slo": {"ttft_s": 1.0, "tpot_s": 0.1},
     }
+    if backend := env.get("NARWHAL_ENGINE_BACKEND"):
+        fleet["engine"] = {"backend": backend}
     merge(fleet, found)
     with tempfile.TemporaryDirectory() as scratch:
         path = Path(scratch) / "fleet.json"

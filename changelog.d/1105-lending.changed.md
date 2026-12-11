@@ -1,0 +1,1 @@
+With `spec.serving.prefillOnDecode: true` (`serving.prefill_on_decode`), decode engines lend prefill only when they beat prefill engines after decode delay plus 5% of `slo.ttft_s`, a decode slot will be free, and waiting legs keep 20% first-token slack. Decode legs on a lending engine extend `engine.first_token_timeout_s` by remaining lent-prefill time.

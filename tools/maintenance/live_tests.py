@@ -140,7 +140,7 @@ def acceptance_status(number: int, sha: str) -> str:
 
 
 def passed_on_head(number: int, sha: str) -> bool:
-    """Whether a maintainer accepted the live test results after the last push."""
+    """Whether live test results were accepted after the last push."""
     return acceptance_status(number, sha) == "accepted"
 
 

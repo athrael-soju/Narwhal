@@ -185,6 +185,9 @@ SETTING_VALUES: dict[str, str] = {
     "serving.request_timeout_s": "Greater than 0",
     "serving.prefill_timeout_s": "Greater than 0, at most `request_timeout_s`",
     "serving.graceful_timeout_s": "Whole seconds, 0 or greater",
+    "serving.media_domains": "Lowercase host names or IPv4 addresses, without a scheme or port",
+    "serving.media_min_pixels": "0 or greater",
+    "serving.media_max_pixels": "0, or at least `media_min_pixels`",
     "recovery.eject_after": "1 or greater",
     "recovery.readmit_every": "1 or greater",
     "recovery.liveness_every": "0 or greater",
@@ -271,12 +274,17 @@ FILE_KEYS: dict[str, Key] = {
     "engine.tokenize": Key(
         "`true` or `false`",
         "Count prompt tokens through an engine's tokenize route. Off, the router estimates "
-        "the count from `chars_per_token`.",
+        "the count from `chars_per_token`, and the tokens of each image from its size. See "
+        "[Path of one request](../../concepts/architecture.md#path-of-one-request).",
     ),
     "engine.chars_per_token": Key(
         "Greater than 0", "Characters per token of the estimate without tokenizing."
     ),
-    "engine.tokenize_timeout_s": Key("Greater than 0", "Seconds a tokenize request may take."),
+    "engine.tokenize_timeout_s": Key(
+        "Greater than 0",
+        "Seconds a tokenize request may take. A request with media that takes longer gets an "
+        "estimated length instead of an error.",
+    ),
     "engine.engine_api_key_env": Key(
         "Variable name",
         "Environment variable with the engines' API key. Empty when the engines require no key.",
@@ -401,7 +409,7 @@ SECRETS: tuple[tuple[str, str, str], ...] = (
     (
         "engineKey",
         "At least 32 random bytes: 64 hex digits or 43 base64url characters",
-        "API key of the engines. Without it, the engines require no key.",
+        "API key for the engines. Required for SGLang and optional for other backends.",
     ),
     (
         "modelToken",
@@ -452,8 +460,9 @@ TEMPLATE_FIELDS: dict[str, str] = {
     "runtime.memory_mib": "Memory each engine needs, in MiB, checked against the free memory "
     "before the engines start.",
     "runtime.extra_args": "More engine server arguments.",
-    "runtime.expected_packages.<name>": "Exact version of each Python package that the engine "
-    "runtime requires.",
+    "runtime.expected_packages.<name>": "Required Python package versions for the engine runtime. "
+    "Omit the local label (such as `2.13.0`) to match the same release with or without a local "
+    "label (such as `2.13.0+cu130`). Include the local label to require an exact match.",
     "runtime.model_dtype": "Model data type.",
     "runtime.kv_cache_dtype": "KV cache data type.",
     "runtime.block_size": "KV cache block size in tokens.",
@@ -821,8 +830,8 @@ PAGES: tuple[Page, ...] = (
     Page(
         "reference/configuration/serving.md",
         "Serving",
-        "Fields of spec.serving: admission, limits, queue, retries and timeouts, with their "
-        "router fleet file keys, defaults and allowed values.",
+        "Fields of spec.serving: admission, limits, queue, retries, timeouts, and media, with "
+        "their router fleet file keys, defaults, and allowed values.",
         "`spec.serving` sets how the routers admit, queue, retry and bound requests. "
         + SPELLINGS.format(file=FLEET_FILE)
         + " For how admission and retries work, see "
@@ -831,7 +840,9 @@ PAGES: tuple[Page, ...] = (
             Section(
                 "Admission",
                 "settings:serving/admission,admission_margin,max_connections,prefill_on_decode",
-                after="`prefill_on_decode` requires a connector whose engines serve either leg.",
+                after="`prefill_on_decode` requires a connector whose engines serve either leg. "
+                "Turning it on or off reruns the `profile` stage. With it on, the stage also "
+                "measures how much prefill on a decode engine slows the engine's streams.",
             ),
             Section(
                 "Queue",
@@ -849,6 +860,18 @@ PAGES: tuple[Page, ...] = (
                 "request_timeout_s,prefill_timeout_s,graceful_timeout_s",
                 after="`engine.first_token_timeout_s` in the fleet file must not exceed "
                 "`request_timeout_s`.",
+            ),
+            Section(
+                "Media",
+                "settings:serving/media_domains,media_min_pixels,media_max_pixels",
+                after="`media_domains` requires vLLM. `narwhal deploy` passes the list to the "
+                "engines, so a change restarts them. See "
+                "[Media URLs](../../concepts/security.md#media-urls).\n\n"
+                "Set `media_min_pixels` and `media_max_pixels` to `min_pixels` and "
+                "`max_pixels`, or to `size.shortest_edge` and `size.longest_edge`, in the "
+                "model's `preprocessor_config.json`. The router clamps each image's pixel count "
+                "to that range when estimating tokens for image requests. See "
+                "[Media prompt sizing](../../concepts/architecture.md#media-prompt-sizing).",
             ),
         ),
     ),

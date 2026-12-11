@@ -35,6 +35,7 @@ NONNEGATIVE = [
     *fields("controller.reactive", "demand_rise_tolerance"),
     *fields("serving", "admission_margin", "graceful_timeout_s"),
     *fields("engine", "decode_read_timeout_s"),
+    *fields("serving", "media_min_pixels", "media_max_pixels"),
     *fields("recovery", "failure_quarantine_s", "liveness_every"),
     *fields("recovery.health", "probation_penalty_s", "relative_band"),
 ]
@@ -131,8 +132,13 @@ def test_load_rejects_a_value_past_the_limit_another_field_sets(fleet_with, fiel
         ({"engine.connector": "nonesuch"}, "'nonesuch'"),
         ({"engine.dialect": "sglang"}, "'sglang'"),
         ({"engine.backend": "sglang", "serving.prefill_on_decode": True}, "prefill_on_decode"),
+        ({"engine.backend": "sglang", "serving.media_domains": ["a.example"]}, "SGLang engines"),
         ({"serving.retry_cap_s": 0.05}, "retry_cap_s"),
         ({"serving.queue_capacity": 2}, "serving.queue_capacity"),
+        (
+            {"serving.media_min_pixels": 100, "serving.media_max_pixels": 99},
+            "serving.media_max_pixels 99 is below serving.media_min_pixels 100",
+        ),
         (
             {"recovery.engine_restart_policy": "whole_wave", "engine_contract.engine_version": "1"},
             r"recovery\.engine_restart_policy.*engine_contract",
@@ -143,8 +149,11 @@ def test_load_rejects_a_value_past_the_limit_another_field_sets(fleet_with, fiel
         ),
     ],
     ids=[
-        *["backend", "connector", "dialect", "sglang-prefill-on-decode", "retry-delays"],
-        *["queue-without-timeout", "whole-wave-incomplete-contract", "whole-wave-no-liveness"],
+        *["backend", "connector", "dialect", "sglang-prefill-on-decode", "sglang-media"],
+        "retry-delays",
+        "queue-without-timeout",
+        "media-pixel-limits",
+        *["whole-wave-incomplete-contract", "whole-wave-no-liveness"],
     ],
 )
 def test_load_rejects_a_combination_the_backend_or_policy_cannot_run(fleet_with, settings, problem):

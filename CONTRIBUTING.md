@@ -6,7 +6,7 @@ Use the [issue chooser](https://github.com/athrael-soju/Narwhal/issues/new/choos
 
 Changes to local GPU fleets, engine launch, KV transfer, placement, and role switching require a [live test](DEVELOPMENT.md#live-tests). Each issue uses `test:` labels for the minimum setup and engine labels for the backends to test. Only pick up an issue if you can run its required tests.
 
-If an issue doesn't have a `test:` label yet, wait for a maintainer to add one. Documentation issues don't need this label.
+If an issue doesn't have a `test:` label yet, add the one that the [live tests](DEVELOPMENT.md#live-tests) table gives for the changed paths. If you can't add labels, ask a maintainer. Documentation issues don't need this label.
 
 To report a security vulnerability, follow the [security policy](SECURITY.md).
 
@@ -35,7 +35,7 @@ To use another interpreter, pass `PYTHON=<interpreter>` to both `make setup` and
 
 Target `integration` for milestone tasks, and `main` for everything else.
 
-Keep each branch focused on one change, and open a draft pull request while work is still in progress. Before marking it ready for review, run `make check` and the tests listed in the issue.
+Keep each branch focused on one change, and open a draft pull request while work is still in progress. Before marking it ready for review, run `make check` and the tests listed in the issue. After that, CI checks each push, so run only the tests for the code you changed. If a review asks for more than a small fix, return the pull request to draft until the changes are done, so that CI doesn't run on each push.
 
 Use a Conventional Commit prefix in the PR title, such as `fix: preserve queued requests`. The title check accepts the types `feat`, `fix`, `perf`, `docs`, `ci`, `build`, `test`, `refactor`, `chore`, and `revert`.
 

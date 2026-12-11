@@ -29,6 +29,7 @@ class EngineBackend:
     """Dialect, connectors, identity reader, metrics and launcher of one engine backend.
 
     `api_key_reason` says why a fleet of the backend needs an engine API key, when it does.
+    `media_domains` says whether Narwhal supports `serving.media_domains` for the engines.
     """
 
     name: str
@@ -49,6 +50,7 @@ class EngineBackend:
     tested_image: str = ""
     launch_defaults: tuple[tuple[str, str], ...] = ()
     api_key_reason: str = ""
+    media_domains: bool = False
 
     def role_switcher(self, connector: str) -> RoleSwitcher:
         """Role switcher of the backend for a connector."""

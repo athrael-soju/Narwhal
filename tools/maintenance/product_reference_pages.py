@@ -77,8 +77,8 @@ LOCAL_DIRECT = "Engines that start directly"
 BACKENDS = Page(
     "reference/backends.md",
     "Engine backends",
-    "Connectors, role changes, launchers, cache capture, transfer measurement and tested images "
-    "of each engine backend.",
+    "Connectors, role changes, launchers, cache capture, transfer measurement, tested media "
+    "types and tested images of each engine backend.",
     "Narwhal ships {count} engine backends: {names}. Compare what each supports in "
     "[Capabilities](#capabilities) before you choose one. For how each connector moves the KV "
     "cache, see [KV handoff](../concepts/kv-handoff.md).",
@@ -99,6 +99,28 @@ REQUEST_LIMITS = (
     "| `vllm` | `include_reasoning` is `false` |"
 )
 
+MEDIA_TYPES_INTRO = (
+    "In chat `messages`, the router accepts only media types tested on the backend. "
+    "For any other media type, it returns HTTP 400 before any engine receives the request."
+)
+
+MEDIA_LABELS = {"image": "Images", "video": "Video", "audio": "Audio", "embedding": "Embeddings"}
+
+MEDIA_PARTS = (
+    "The router determines a content part's media types from its `type` field and from any "
+    "non-null media fields, regardless of `type`:"
+)
+
+MEDIA_TYPES = (
+    "No backend is tested with embeddings. The `prompt_embeds` field of a content part in "
+    "`messages` is an embedding. The top-level `prompt_embeds` field of `POST /v1/completions` "
+    "is not a content part, and the router accepts it on every backend.\n\n"
+    "A content part's `type` must be one of {text_parts}, or match a tested media "
+    "type. The router also returns HTTP 400 for a content part with a `uuid`, because the "
+    "engine would read media that it cached for another request. For the largest media that a "
+    "request can carry, see [Request body](http-api/completions.md#request-body)."
+)
+
 # Capabilities that no launcher interface class describes.
 CAPABILITIES = {
     "cache events": (
@@ -115,6 +137,10 @@ CAPABILITIES = {
         "Direct start",
         'Starts the engine binary on the workstation, for a local template with `"start": '
         '"direct"`.',
+    ),
+    "media domains": (
+        "Media domains",
+        "Supports `serving.media_domains`, the hosts that engines may download media from.",
     ),
 }
 
@@ -142,8 +168,9 @@ BACKEND_RELEASE = (
     "context length minus the reserved output tokens and the backend's **Context shortfall**. "
     "If `spec.profiling.decodeRepeats` is unset, `profile` uses the **Decode repeats** value "
     "for the backend. A blank cell uses the `narwhal-profile` default of 3. "
-    "A backend that needs an engine key refuses a fleet without `engineKey` in the SSH secrets "
-    "file or `spec.engines.apiKeySecret` on Kubernetes, and `deploy init` generates the key for it."
+    "When **Needs an engine key** is `Yes`, SSH deployments require `engineKey` in the secrets "
+    "file, which `deploy init` creates for you. On Kubernetes, the controller creates a Secret "
+    "if you omit `spec.engines.apiKeySecret`."
 )
 
 COMMAND_RESULTS = Page(

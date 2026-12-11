@@ -1,5 +1,5 @@
 ---
-description: Control token, engine key and process check, secrets file, redaction, and the chart's admission and network policies.
+description: Media URLs, control token, engine key and process check, secrets file, redaction, and the chart's admission and network policies.
 type: concept
 ---
 
@@ -11,7 +11,7 @@ Authenticate clients at an ingress in front of Narwhal's serving routes. Operato
 | --- | --- | --- | --- |
 | None | A client | No part of Narwhal. An ingress in front of the routers must authenticate clients. | `POST /v1/completions`, `POST /v1/chat/completions`, `GET /v1/models`, `GET /health` and `GET /ready`. |
 | Control token | An operator's tool such as `narwhal fleet`, and each router of a pair | The router, for its fleet management and inspection routes. The witness, for lease requests. The standby, for the signature of the handoff. | Draining, readmitting, adding and removing engines. Reading `/narwhal/*` and `/metrics`. Claiming, renewing and releasing the router lease on a witness. |
-| Engine key | The router, `narwhal-check` and `narwhal-profile` | Each engine | Requests to the engine's own HTTP API. |
+| Engine key | The router, each attestation sidecar, `narwhal-check`, and `narwhal-profile` | Each engine | Requests to the engine's own HTTP API. |
 | Attestation key | Each attestation sidecar, to sign its attestations | The router, to verify them | Receiving the engine key and joining placement. |
 
 The control token and the engine key are the two credentials that callers present. The two values must differ, because every engine has the engine key: the router refuses to start when they are equal, `narwhal deploy` rejects equal values in the secrets file, and the NarwhalFleet schema rejects a `spec.controlTokenSecret` that names the same Secret and key as `spec.engines.apiKeySecret`.
@@ -25,6 +25,27 @@ To report a vulnerability, open a [GitHub security advisory](https://github.com/
 - Terminates TLS and authenticates the client. HAProxy on SSH hosts and a Gateway on Kubernetes can terminate TLS: see [Serve over TLS](../deploy/ssh.md#serve-over-tls) and [Create the Gateway](../deploy/gateway.md#create-the-gateway). Neither authenticates the client.
 - Removes the credentials and the internal request IDs that the client sent, and sets the trusted values.
 - Forwards only the completion routes. `/narwhal/*`, `/metrics`, the engine APIs and the attestation sidecars stay on the private network. HAProxy's TLS listener and the chart's HTTPRoute also forward `GET /v1/models`, `GET /health` and `GET /ready`; an ingress that needs them private must deny them.
+
+## Media URLs
+
+Engines download external image, video, and audio URLs from their own network, where a client could target private services. By default, the router accepts only `data:` URLs for media and only media types tested on the backend (only images on vLLM, listed in [Media types](../reference/backends.md#media-types)). Any other URL or untested media type returns HTTP 400 before the router contacts an engine.
+
+### Allowing external hosts (vLLM only)
+
+To let vLLM engines fetch media over HTTP or HTTPS, list the trusted hostnames in `spec.serving.mediaDomains`. Each entry matches that exact hostname on any port, without subdomains, and matches hostnames rather than resolved IP addresses, so list only hosts whose DNS records and content you trust. `narwhal deploy` passes the list to vLLM (`--allowed-media-domains`) and disables redirects (`VLLM_MEDIA_URL_ALLOW_REDIRECTS=0`). SGLang and TensorRT-LLM do not support this setting, so `narwhal deploy` rejects it for those backends.
+
+### Inline payload checks
+
+Some audio and video formats can reference external files that an engine's decoder would fetch over the network. For every request, the router applies these payload rules:
+
+- **Images:** `data:` URLs up to 178,956,970 pixels pass through unchanged. Larger images return HTTP 400.
+- **Audio:** `audio_url` `data:` URLs and `input_audio` parts must begin with WAV, FLAC, Ogg, or MP3 magic bytes in base64 (ignoring the declared MIME type). Because a malformed payload can still reach a fallback decoder on an engine, this check reduces container spoofing rather than guaranteeing safe decoding.
+- **Video:** Only HTTP or HTTPS URLs on hosts in `spec.serving.mediaDomains` are permitted. Video `data:` URLs return HTTP 400.
+- **Decoder overrides:** `media_io_kwargs` returns HTTP 400 so clients cannot pick a custom decoder on older vLLM builds.
+
+### Network controls and manual vLLM launches
+
+The router never inspects files that engines download directly from allowed hosts. Restrict engine egress at the network layer to required destinations (allowed media hosts, the container registry, and the model store) and treat router checks as a second layer. If you launch vLLM manually, configure `serving.media_domains` in the router fleet file, pass the same hosts to `--allowed-media-domains`, and set `VLLM_MEDIA_URL_ALLOW_REDIRECTS=0`. The router cannot verify engine flags, and requests sent directly to an engine bypass router validation.
 
 ## Control token
 
@@ -44,7 +65,7 @@ Each target supplies the token in its own way:
 
 The engine key is the API key that the engines require on their own HTTP APIs. When the router fleet file sets a variable in `engine.engine_api_key_env`, the router reads the key from that variable and sends it to the engines as a bearer token. Each target supplies the key in its own way:
 
-- **SSH**: `engineKey` in the secrets file. The key is optional.
+- **SSH**: `engineKey` in the secrets file. Required for SGLang and optional for other backends.
 - **Kubernetes**: The Secret in `spec.engines.apiKeySecret`. Without that field, the controller generates a Secret that the fleet owns.
 - **Manually started router**: The variable in `engine.engine_api_key_env`. The key is optional.
 

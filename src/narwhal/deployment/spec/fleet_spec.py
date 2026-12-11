@@ -159,6 +159,7 @@ FIELDS: tuple[tuple[str, str], ...] = (
         for name, key in zip(SLO, ("ttftS", "tpotS", "routerOverheadS"), strict=True)
     ),
     (MARGIN, "spec.firstTokenMarginS"),
+    (router_settings.MEDIA_ENV, "spec.serving.mediaDomains"),
     *(
         (name, f"spec.profiling.{key}")
         for name, key in zip(

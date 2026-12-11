@@ -14,6 +14,14 @@ def handoff_bound(router: NarwhalRouter, iid: str) -> float | None:
     return None if lease is None else router.engines.kv.handoff_bound(lease)
 
 
+def first_token_limit(router: NarwhalRouter, iid: str) -> float:
+    """First-token timeout for a decode leg, plus resident lent prefill (0 stays unbounded)."""
+    limit = router.cfg.first_token_timeout_s
+    if not limit:
+        return limit
+    return limit + router.monitor.lent_prefill_s(iid)
+
+
 def snapshot(router: NarwhalRouter) -> dict[str, Any]:
     """KV lease, renewal margin and handoff bound of each engine."""
     rows: dict[str, Any] = {}

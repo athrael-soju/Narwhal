@@ -24,14 +24,16 @@ from ..engines.stream import (
     sse_token_count,
     sse_token_ids,
 )
+from ..engines.wire import local_resource_failure
 from ..scheduling.prefill import prefill_seconds
 from ..scheduling.scheduler.occupancy import DecodeCheck, decode_check, decode_occupancy
 from ..types import Instance, Phase, Request, Role
 from .admission import PlacementRefused, QueueExpired
-from .completion import output_cap, reassemble
+from .completion import output_cap, prompt_token_count, reassemble
 from .dispatch import placement_hold
-from .handoff import handoff_bound
+from .handoff import first_token_limit, handoff_bound
 from .lifecycle import RequestLifecycle
+from .media import has_media
 from .outcomes import (
     CLIENT_ERROR_TYPES,
     NoEngine,
@@ -103,7 +105,7 @@ def request_error(router: NarwhalRouter, body: dict[str, Any]) -> JSONResponse |
 def _status_of(exc: BaseException) -> int:
     if isinstance(exc, RequestExpired | QueueExpired | HandoffExpired):
         return 504
-    if isinstance(exc, NoEngine):
+    if isinstance(exc, NoEngine) or local_resource_failure(exc):
         return 503
     if isinstance(exc, EngineError):
         return 504 if exc.status in (408, 504) else 502
@@ -139,7 +141,7 @@ def _failed_leg(state: RequestLifecycle, inst: Instance, exc: Exception, *, deco
         router.controller.safety.note_risk_event("first_token_timeout")
         router.monitor.missed_first_token(inst.iid)
         return
-    if reason is not None and reason != "local_pool":
+    if reason not in (None, "local_pool", "local_resource"):
         router.scheduler.quarantine(inst.iid, router.cfg.failure_quarantine_s)
 
 
@@ -242,21 +244,32 @@ def _seated_decode_engines(router: NarwhalRouter, request: Request, exclude: set
 def _price_admission(state: RequestLifecycle, prefill: Instance) -> float:
     """Projected TTFT of a request on a prefill engine, saved as its admission price."""
     router, req = state.router, state.request
-    placement = router.scheduler.prefill_admission_price(req, prefill)
+    scheduler = router.scheduler
+    placement = scheduler.prefill_admission_price(req, prefill)
     elapsed = max(0.0, router._clock() - state.arrived)
     profile = router.profiles.get(prefill.iid)
-    own = prefill_seconds(profile, req) if profile is not None else None
-    handoff = router.scheduler.handoff_s()
+    lends = scheduler.prefill_on_decode and prefill.role is Role.DECODE
+    own = (
+        None
+        if profile is None
+        else profile.prefill_time(req.input_len)
+        if lends
+        else prefill_seconds(profile, req)
+    )
+    handoff = scheduler.handoff_s()
+    waits = scheduler.lent_waits()
     finite = math.isfinite(placement)
+    price = scheduler.first_token_s(req, prefill, placement, waits) if finite else math.inf
     state.admission_price = {
         "attempt": state.attempts + 1,
         "backlog_s": placement - own if finite and own is not None else None,
         "own_prefill_s": own,
         "elapsed_s": elapsed,
         "handoff_s": handoff,
-        "price_s": placement + elapsed + handoff if finite else None,
+        "decode_wait_s": scheduler.decode_wait_s(prefill.iid, waits),
+        "price_s": price if finite else None,
     }
-    return placement + elapsed + handoff
+    return price
 
 
 def _check_ttft(state: RequestLifecycle, priced: float) -> None:
@@ -304,23 +317,25 @@ def price_waiting(state: RequestLifecycle) -> float | None:
     probation = scheduler.health.probation_set() if scheduler.health is not None else None
     phase, req.phase = req.phase, Phase.PREFILL
     try:
-        tier = scheduler.own_prefill_meets(req, live, probation)
-        if tier is None:
-            candidates, borrowed = scheduler.prefill_pool(req, live)
-            if not candidates:
+        candidates, borrowed = scheduler.prefill_pool(req, live)
+        if not candidates:
+            return None
+        if borrowed:
+            prices = {
+                i.iid: scheduler.cost(req, i, warm=i.iid not in borrowed, probation=probation)
+                for i in candidates
+            }
+            placed = scheduler.prefill_choice(req, candidates, prices, borrowed)
+            if placed is None:
                 return None
-            prices = (
-                {inst.iid: scheduler.cost(req, inst, probation=probation) for inst in candidates}
-                if borrowed
-                else {}
-            )
-            tier = scheduler.prefill_tier(req, candidates, prices, borrowed)
+            cheapest = placed[0]
+            placements = {cheapest.iid: scheduler.prefill_admission_price(req, cheapest, borrowed)}
         else:
-            borrowed = set()
-        placements = {
-            inst.iid: scheduler.prefill_admission_price(req, inst, borrowed) for inst in tier
-        }
-        cheapest = min(tier, key=lambda inst: (placements[inst.iid], inst.iid))
+            placements = {
+                inst.iid: scheduler.prefill_admission_price(req, inst, borrowed)
+                for inst in candidates
+            }
+            cheapest = min(candidates, key=lambda inst: (placements[inst.iid], inst.iid))
         priced = _price_admission(state, cheapest)
         _check_ttft(state, priced)
         check = _decode_slot_check(state, cheapest, priced)
@@ -483,8 +498,11 @@ def _failure(state: RequestLifecycle, exc: Exception) -> JSONResponse:
         kind = "handoff_expired"
     if isinstance(exc, NoEngine):
         kind = "backend_unavailable" if state.attempts else "no_schedulable_engines"
+    local = local_resource_failure(exc)
     if isinstance(exc, NoEngine):
         public_detail = "Engine capacity is unavailable"
+    elif local:
+        public_detail = "Router could not open an engine connection"
     elif isinstance(exc, HandoffExpired):
         public_detail = "KV handoff expired before decode dispatch"
     elif isinstance(exc, RequestExpired | QueueExpired):
@@ -499,7 +517,7 @@ def _failure(state: RequestLifecycle, exc: Exception) -> JSONResponse:
         status,
         kind,
         public_detail,
-        headers={"retry-after": "1"} if isinstance(exc, NoEngine) else None,
+        headers={"retry-after": "1"} if isinstance(exc, NoEngine) or local else None,
         code=kind,
     )
     terminal = "expired" if expired else "failed"
@@ -556,6 +574,7 @@ async def serve_request(
                 req.cached_tokens,
                 req.cache_sequences,
                 req.cache_identities,
+                state.input_source,
             ) = await state.wait(lambda: router.sizer.size(body))
             req.cache_checked_at = router._clock()
         finally:
@@ -596,13 +615,17 @@ async def serve_request(
             events, endpoint=endpoint, choice_fields=router.engines.dialect.choice_fields
         )
         tokens = state.measured_tokens
-        if tokens is not None:
+        # Omit usage for estimated media prompts because pixel estimates are approximate.
+        prompt = state.engine_prompt_tokens
+        if prompt is None and not (state.input_source == "estimate" and has_media(body)):
+            prompt = req.input_len
+        if tokens is not None and prompt is not None:
             out.setdefault(
                 "usage",
                 {
-                    "prompt_tokens": req.input_len,
+                    "prompt_tokens": prompt,
                     "completion_tokens": tokens,
-                    "total_tokens": req.input_len + tokens,
+                    "total_tokens": prompt + tokens,
                 },
             )
         response = JSONResponse(content=out)
@@ -655,13 +678,15 @@ async def _decode_attempt(
             },
         }
     handoff = prepared.handoff
+    first_token_s = handoff.first_token_bound(first_token_limit(router, prepared.decode.iid))
+    router.monitor.leg_started(prepared.decode.iid, state.rid, first_token_s)
     upstream = router.engines.decode(
         prepared.decode.url,
         endpoint,
         engine_body,
         headers,
         handoff.result,
-        first_token_timeout_s=handoff.first_token_bound(router.cfg.first_token_timeout_s),
+        first_token_timeout_s=first_token_s,
         request_id=state.leg_id("decode"),
         rendezvous=handoff.rendezvous,
         prefill=handoff.task,
@@ -722,6 +747,10 @@ async def _decode_attempt(
                         if reported is not None:
                             state.reported_tokens = reported
                             router.monitor.output_counted(prepared.decode.iid, state.rid, reported)
+                    if isinstance(event.data, dict) and (
+                        (counted := prompt_token_count(event.data)) is not None
+                    ):
+                        state.engine_prompt_tokens = counted
                     state.decode_tokens_observed += n
                     router.decode_tokens_observed += n
                     if added_usage and body.get("stream") and _usage_frame(event):

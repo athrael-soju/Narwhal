@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any
 
 import httpx
 
+from ..engines.wire import local_failure
 from ..types import Instance, Role
 from . import state as handoff_state
 from .lifecycle.identity import allow_profile_recovery, check_process_identities
@@ -270,7 +271,9 @@ async def readmit(router: NarwhalRouter, after_s: float) -> list[str]:
                 log.info("readmitted %s: recovery validation passed", ", ".join(engines))
             else:
                 router.lifecycle.validation_failed(outcome)
-                if recovery_wave:
+                if outcome.inconclusive:
+                    router.lifecycle.retry_soon(engines)
+                elif recovery_wave:
                     router.lifecycle.wave_tried(group.pair)
                 wait = min(router.lifecycle.retry_later(iid) for iid in engines)
                 log.warning(
@@ -286,9 +289,16 @@ async def readmit(router: NarwhalRouter, after_s: float) -> list[str]:
 async def attested(router: NarwhalRouter, engines: list[str]) -> list[str]:
     """Engines whose attestation sidecar answers."""
     urls = {spec.iid: spec.attestation_url for spec in router.membership}
-    async with httpx.AsyncClient(
-        timeout=router.cfg.health_timeout_s, transport=router.lifecycle_transport
-    ) as client:
+    try:
+        client = httpx.AsyncClient(
+            timeout=router.cfg.health_timeout_s, transport=router.lifecycle_transport
+        )
+    except OSError as exc:
+        if not local_failure(exc):
+            raise
+        log.info("readmission deferred; router out of local resources: %s", exc)
+        return []
+    async with client:
 
         async def answers(iid: str) -> bool:
             if not urls.get(iid):
@@ -335,7 +345,11 @@ async def sweep_liveness(router: NarwhalRouter, *, eject: bool = True) -> list[s
             router.scheduler.record_answer(iid, "health")
             continue
         if ok is None:
-            log.info("liveness %s: probe waited out the control pool; sweep skipped", iid)
+            log.info(
+                "liveness %s: probe inconclusive (control pool busy or router out of local "
+                "resources); sweep skipped",
+                iid,
+            )
             continue
         if not eject:
             continue

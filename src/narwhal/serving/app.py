@@ -20,7 +20,7 @@ from prometheus_client.core import Metric
 
 from .. import __version__
 from ..config import FleetConfig
-from ..engines.attestation import read_attestation_key
+from ..engines.attestation import fleet_attestation_key
 from ..observability import restarts
 from ..observability.journal import RunJournal
 from ..observability.metrics.deployment import read_status, render_deployment
@@ -126,7 +126,7 @@ def create_app(
             "generate a separate token"
         )
     if cfg.engine_contract is not None:
-        read_attestation_key(cfg.attestation_key_path)
+        fleet_attestation_key(cfg.attestation_key_path)
     standby = Standby(
         peer=standby_of,
         probe_interval_s=standby_probe_interval_s,
@@ -433,7 +433,13 @@ async def _completion_body(
         message = "the request body is not valid JSON or has a value that the router cannot encode"
         return _invalid_refusal(state, message, None)
     dialect = router.engines.dialect
-    problem = completion_body_error(raw, dialect.reserved_fields)
+    problem = completion_body_error(
+        raw,
+        dialect.reserved_fields,
+        router.cfg.serving.media_domains,
+        dialect.media_types,
+        dialect.name,
+    )
     if problem is not None:
         return _invalid_refusal(state, *problem)
     problem = dialect.refused_request(request.url.path, raw)

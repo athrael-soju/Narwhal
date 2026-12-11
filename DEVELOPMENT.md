@@ -4,7 +4,7 @@
 
 | Command | What it does |
 | --- | --- |
-| `make check` | Runs all checks before you open a pull request |
+| `make check` | Runs all checks before you mark a pull request ready for review |
 | `make test TEST_ARGS='-k failover'` | Runs a specific subset of tests |
 | `make fix` | Fixes lint and formatting issues |
 | `make generate` | Updates generated files |
@@ -14,7 +14,7 @@
 
 If you've added new files, stage them with `git add` before running `make check`.
 
-CI runs automatically on pull requests targeting `main` and `integration` once they're marked ready for review. If you change the base branch of a pull request from a fork, close and reopen it to trigger CI.
+CI runs automatically on pull requests targeting `main` and `integration` once they're marked ready for review, and again on each push. CI skips every job while a pull request is a draft. To stop CI while you make large changes, convert the pull request to a draft with `gh pr ready --undo`, and mark it ready again when you're done. If you change the base branch of a pull request from a fork, close and reopen it to trigger CI.
 
 To trigger CI manually on another branch, run:
 
@@ -43,6 +43,27 @@ make docs-setup
 - Prefer `monkeypatch` over `unittest.mock`.
 - Keep test names short and direct (for example, `test_empty_chat_completion_returns_200` rather than long sentences with extra articles or `of_the` chains).
 - Keep individual tests under 5 seconds. If a test takes longer (up to 30 seconds), mark it as `slow`.
+
+## Fuzzing
+
+`tools/fuzzing/completion_body.py` sends arbitrary request bodies to the router's completion body parser. Every input must parse into a JSON-encodable engine request or return a 4xx status. Any other outcome fails the fuzzer. The `fuzz.yml` workflow runs it for 10 minutes each night and uploads any failing input as the `fuzz-failures` artifact.
+
+The fuzzer needs Atheris, which `make setup` doesn't install. Atheris 3.1.0 has wheels only for Python 3.12 to 3.14 on x86-64 Linux. If `.venv` runs one of these, install the pinned Atheris and run the fuzzer for 10 minutes:
+
+```bash
+.venv/bin/python tools/maintenance/install_pinned.py atheris
+mkdir -p runs/fuzz/corpus
+.venv/bin/python tools/fuzzing/completion_body.py runs/fuzz/corpus tools/fuzzing/seeds/completion_body \
+  -max_total_time=600 -artifact_prefix=runs/fuzz/
+```
+
+The fuzzer adds new inputs to `runs/fuzz/corpus`, and on a failure it prints the traceback and writes the input to `runs/fuzz/crash-<hash>`. To run one input again, such as a file from the `fuzz-failures` artifact, pass its path instead of the two directories:
+
+```bash
+.venv/bin/python tools/fuzzing/completion_body.py runs/fuzz/crash-<hash>
+```
+
+When you fix a bug in how the router handles a request body, add that input to `tools/fuzzing/seeds/completion_body/`. `tests/tools/test_fuzzing.py` checks each seed without Atheris.
 
 ## Live tests
 
@@ -79,11 +100,11 @@ Engine labels specify which backends to test. If an issue has no engine label, t
 When a pull request requires a live test, the `Check PR description` check passes only when both conditions are met:
 
 - The PR description lists the test results and the tested commit SHA.
-- A maintainer applies the `test: GPU results accepted` label after the latest push.
+- The `test: GPU results accepted` label was added after the latest push.
 
-After pushing new commits, a maintainer must remove and re-add the label to approve them.
+The author, an agent, or a maintainer adds that label once the description lists passing results and the tested commit SHA. After pushing new commits, remove and re-add the label.
 
-To waive all live tests, a maintainer adds `test: GPU test waived`. When that label is present, `live-labels.yml` leaves the pull request's labels untouched.
+To waive all live tests, a maintainer adds `test: GPU test waived`. Only a maintainer adds this label, because a waiver bypasses live test verification. When that label is present, `live-labels.yml` leaves the pull request's labels untouched.
 
 ### Automatic labels
 
@@ -97,7 +118,7 @@ If an issue's "GPU fleet time" section doesn't start with "None", `issue-labels.
 
 ## Docstrings and comments
 
-Add a one-line docstring to every module, public class, function, and method. Do not add docstrings to test functions.
+Add a concise one-line docstring to every module, public class, function, and method. Keep public docstrings to one line rather than expanding them into multi-paragraph blocks, and do not add docstrings to test functions.
 
 | Type | Style | Example |
 | --- | --- | --- |
@@ -108,7 +129,7 @@ Add a one-line docstring to every module, public class, function, and method. Do
 | Test module | Starts with "Tests for" plus the behavior | `"""Tests for decode drift windows and health verdicts."""` |
 | Fixture | Describes what it provides | `"""Fake clock at t=1000 s."""` |
 
-Save inline comments for context that the code itself can't express, such as a limit imposed by another system.
+Save inline comments for context that the code itself cannot express, such as a limit imposed by another system or a non-obvious math invariant. Delete comments that restate adjacent code, constant names, test setup, or error messages.
 
 ## CLI help text
 

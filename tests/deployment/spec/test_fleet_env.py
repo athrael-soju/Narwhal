@@ -74,10 +74,12 @@ def test_spec_env_gives_the_kubernetes_settings_as_canonical_json(spec_env):
             "spec.haproxy": {"replicas": 1},
             "spec.timeouts.stages.discover": 5,
             "spec.calibration.inputTokens": [1, 2],
+            "spec.serving.prefillOnDecode": True,
         }
     )
 
     assert env["NARWHAL_MODEL_PATH"] == "/model/w/model.gguf"
+    assert env["NARWHAL_PROFILE_PREFILL_ON_DECODE"] == "true"
     assert env["NARWHAL_MODEL_SOURCE_REGION"] == "eu-1"
     assert env["NARWHAL_KUBERNETES_MODEL_TOKEN_SECRET"] == "s/k"
     assert env["NARWHAL_KUBERNETES_API_KEY_SECRET"] == "a/b"
@@ -98,6 +100,10 @@ def test_spec_env_gives_the_kubernetes_settings_as_canonical_json(spec_env):
         (
             {"spec.engines.launch": [{"name": "NARWHAL_ENGINE_IMAGE", "value": "x"}]},
             "engines.launch: the fleet sets or refuses NARWHAL_ENGINE_IMAGE",
+        ),
+        (
+            {"spec.engines.launch": [{"name": "NARWHAL_NODE_1_MEDIA_DOMAINS", "value": "[]"}]},
+            "refuses NARWHAL_NODE_1_MEDIA_DOMAINS",
         ),
         ({"spec.engines.launch": [{"name": "OTHER", "value": "x"}]}, "refuses OTHER"),
         (
@@ -120,6 +126,7 @@ def test_spec_env_gives_the_kubernetes_settings_as_canonical_json(spec_env):
     ids=[
         "name",
         "launch-refused",
+        "launch-media-domains",
         "launch-pattern",
         "shared-secret",
         "control",
@@ -316,6 +323,8 @@ def test_state_exports_decodes_an_ipv6_server_and_an_escaped_path():
         ("NARWHAL_KUBERNETES_MODEL_TOKEN_SECRET", None),
         ("NARWHAL_NODE_2_RDMA_GID_INDEX", "fabric_test"),
         ("NARWHAL_FLEET_SETTINGS", "slo"),
+        ("NARWHAL_PROFILE_PREFILL_ON_DECODE", "profiling"),
+        ("NARWHAL_MEDIA_DOMAINS", "discovery"),
         ("NARWHAL_STAGE_DISCOVER_TIMEOUT_SECONDS", None),
         ("NARWHAL_GPU_IDS", "discovery"),
     ],

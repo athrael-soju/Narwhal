@@ -138,7 +138,9 @@ For an SGLang engine, `narwhal deploy` also sets `NARWHAL_TRANSFER_MEASURE_TOOL`
 | `NARWHAL_ROUTER_OVERHEAD_S` | `spec.slo.routerOverheadS` |
 | `NARWHAL_FIRST_TOKEN_MARGIN_S` | `spec.firstTokenMarginS` |
 | `NARWHAL_FLEET_SETTINGS` | `spec.controller`, `spec.serving` and `spec.recovery`, as one JSON object |
+| `NARWHAL_MEDIA_DOMAINS` | `spec.serving.mediaDomains`, as a JSON array |
 | `NARWHAL_PROFILE_LIMITS` | `spec.profiles`, as one JSON object |
+| `NARWHAL_PROFILE_PREFILL_ON_DECODE` | `spec.serving.prefillOnDecode`, set to `true` only when the field is `true` |
 | `NARWHAL_PROFILE_PREFILL_LENS` | `spec.profiling.prefillLens` |
 | `NARWHAL_PROFILE_DECODE_INPUT_LENS` | `spec.profiling.decodeInputLens` |
 | `NARWHAL_PROFILE_DECODE_CONCURRENCY` | `spec.profiling.decodeConcurrency` |

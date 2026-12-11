@@ -61,7 +61,14 @@ Its Role in the namespace grants:
 The other Roles are in [What the chart installs](https://athrael-soju.github.io/Narwhal/deploy/helm-chart/#what-the-chart-installs).
 The controller has no verb on RBAC objects or `pods/exec`. It copies the fleet's `apiKeySecret` and `controlTokenSecret` references into the pods that need them and never reads a Secret the fleet names.
 
-The controller generates two kinds of Secret. For a fleet that names neither reference, it creates `narwhal-router-token` and `narwhal-engine-key`, owned by the fleet. For every fleet, it creates `narwhal-attestation-key`, owned by the fleet: the attestation sidecars sign with it, and the routers verify with it. Without `monitoring.grafana.admin`, it creates `grafana-admin` when it takes the controller Lease, and again within a minute whenever the Secret is missing, while a pass runs too. That Secret contains the user `admin` under the key `user` and a random password under `password`, and the Deployment `grafana` owns it. A Secret of that name that exists stays as it is.
+The controller generates up to four Secrets:
+
+- `narwhal-router-token` when you omit `controlTokenSecret`.
+- `narwhal-engine-key` when you omit `engines.apiKeySecret`.
+- `narwhal-attestation-key` for every fleet. Attestation sidecars sign engine attestations with this key, and routers verify those signatures.
+- `grafana-admin` when you omit `monitoring.grafana.admin`. This Secret stores `admin` under `user` and a random password under `password`. The controller creates it after claiming the controller Lease, keeps any existing `grafana-admin` Secret, and recreates a deleted one within a minute.
+
+Deleting the `NarwhalFleet` deletes the first three Secrets. Deleting the `grafana` Deployment deletes `grafana-admin`.
 
 The admission policy `<namespace>-narwhal-secrets` lets the controller create only these Secrets, each Opaque and immutable, so it cannot create a ServiceAccount token Secret. It generates no fleet Secret while that policy or its binding is missing.
 
@@ -89,7 +96,14 @@ The policy trusts the engine, router, gate and HAProxy labels only on an object 
 Admission cannot stop a user who can act as the controller, and the routers' NetworkPolicy admits any pod labeled as Prometheus. With `monitoring.enabled` off or `monitoring.serviceMonitors.enabled` set, the NetworkPolicy leaves that label out; scrape with a cluster Prometheus through `networkPolicy.monitoring`.
 The namespace runs with the Pod Security `privileged` level, because `baseline` refuses the engine pods' host network and `IPC_LOCK`. If the cluster enforces `baseline` by default, label the namespace `pod-security.kubernetes.io/enforce=privileged`. The admission policy then enforces the baseline's rules on every other pod.
 
-`helm uninstall` keeps the policy and its binding, and the state claim. Delete the policy and binding by hand once the namespace runs no fleet: `kubectl delete validatingadmissionpolicybinding <namespace>-narwhal` and `kubectl delete validatingadmissionpolicy <namespace>-narwhal`. If the fleet is gone for good, delete the claim or the namespace, since its run directories hold the salts and the key check's HMACs. The API server takes a few seconds to use a changed policy, so it refuses a direct engine that needs a source an install or upgrade adds to the allow-lists, until you upgrade again.
+`helm uninstall` keeps the admission policy and its binding, the state claim, the `narwhal-router` Lease, and the `controller.narwhal-inference.com` Lease. After deleting every fleet in the namespace, delete the admission policy and binding manually:
+
+```bash
+kubectl delete validatingadmissionpolicybinding <namespace>-narwhal
+kubectl delete validatingadmissionpolicy <namespace>-narwhal
+```
+
+If you do not plan to redeploy the fleet, also delete the state claim or namespace because its run directories store run salts and key-check HMACs. After updating the model volume allow-lists, wait a few seconds for the Kubernetes API server to apply the policy.
 
 `modelVolumeSources` allows only `persistentVolumeClaim` by default. A hostPath also needs a directory in `modelHostPathPrefixes`. An NFS export needs a server in `modelNfsServers` and a directory in `modelNfsPathPrefixes`. A CSI volume needs a driver in `modelCsiDrivers`. Each list is empty by default, which keeps that source off.
 
@@ -143,9 +157,9 @@ The released chart needs none of these. Keep any values file you write in the ig
 
 The controller runs the router pair, `router-0` and `router-1` in the headless Service `routers`, from the fleet's `routers` settings.
 
-The routers elect the primary through the Lease `narwhal-router`, as Electing the primary on Kubernetes describes. The chart makes the Lease and their ServiceAccount, Role and RoleBinding `narwhal-router`, because RBAC cannot limit a create to one name. The Role grants only `get` and `update` on that Lease. A deleted router Lease stays gone, and neither router can hold it, until the next `helm upgrade`.
+The router holding the `narwhal-router` Lease is the primary. See [Kubernetes Lease](https://athrael-soju.github.io/Narwhal/concepts/router-failover/#kubernetes-lease). Because Kubernetes RBAC does not limit `create` to one resource name, the chart creates the Lease with the `narwhal-router` ServiceAccount, Role, and RoleBinding, granting only `get` and `update` on the Lease. If you delete the Lease, run `helm upgrade` to recreate it.
 
-Only the router container mounts the ServiceAccount's token. Each router runs as UID 10001 on a read-only root filesystem and writes only its own volume at `/narwhal-router` and a `/tmp` scratch directory. The volume is an emptyDir unless the fleet's `routers.storageClassName` names a class for a claim. A router reads its fleet file, profiles and calibration from a ConfigMap the controller writes, and mounts no part of the state claim. See Storage on a lost node.
+Router pods run as UID 10001 on a read-only root filesystem, and only the router container mounts the ServiceAccount token. Routers read their fleet file, profiles, and calibration from a ConfigMap instead of mounting the state claim, and write only to `/tmp` and `/narwhal-router`. Set `routers.storageClassName` to use a PersistentVolumeClaim for `/narwhal-router` instead of the default `emptyDir`.
 
 The controller runs HAProxy in front of the routers: one pod for each node the engines run on, up to two, unless the fleet's `haproxy.replicas` sets a count. The pods spread over nodes, and the chart's PodDisruptionBudget keeps a drain from taking both at once. HAProxy forwards `POST /v1/completions`, `POST /v1/chat/completions`, `GET /v1/models`, `GET /health`, `GET /ready` and `GET /narwhal/targets`, and answers 404 to every other route. The NetworkPolicy `<release>-routers` admits connections to the routers' port 8000 only from HAProxy, the gate Jobs, the other router, the chart's Prometheus and the peers in `networkPolicy.monitoring`, plus `gateway.peers` with `gateway.mode: inferencePool`. A NetworkPolicy needs a network plugin that enforces it.
 

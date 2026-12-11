@@ -73,6 +73,11 @@ def test_a_sweep_writes_a_profile_bound_to_the_engine_generation(
     assert profile.decode_fit_mape < 0.01
     assert profile.generation_digest == timed_engines.digest("e0")
     assert profile.cached_ttft_a is None
+    # The fake engine prefills queued prompts one at a time, each with its curve constant.
+    assert (profile.ttft_queue_b, profile.ttft_queue_c) == pytest.approx((0.0, 0.01), abs=1e-6)
+    queue = evidence(tmp_path)["e0"]["prefill_queue"]
+    assert {row[1] for row in queue["samples"]} == {100, 400}
+    assert (queue["lengths"], queue["kv_capacity_tokens"]) == ([100, 400], 100_000)
     assert evidence(tmp_path)["e0"]["cached_prefill"]["reason"] == (
         "engine exports no prefix-cache hit counter"
     )
@@ -87,6 +92,17 @@ def test_a_sweep_records_the_seconds_of_each_phase(sweep, tmp_path, capsys):
     assert all(value >= 0 for value in seconds.values())
     assert seconds["engine"] >= sum(value for phase, value in seconds.items() if phase != "engine")
     assert "    seconds: " in capsys.readouterr().out
+
+
+def test_sweep_skips_bursts_over_kv_cache(sweep, timed_engines, tmp_path):
+    # 16 prompts of 400 tokens and their output token need 6,416 KV tokens.
+    timed_engines["e0"].kv_capacity = 5000
+
+    assert sweep() == 0
+
+    queue = evidence(tmp_path)["e0"]["prefill_queue"]
+    assert queue["lengths"] == [100]
+    assert {row[1] for row in queue["samples"]} == {100}
 
 
 def test_a_sweep_fits_warm_prefill_on_an_engine_with_a_prefix_cache(sweep, timed_engines, tmp_path):

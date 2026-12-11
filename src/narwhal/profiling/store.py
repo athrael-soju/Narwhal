@@ -15,7 +15,7 @@ from ..types import Role
 from .model import _FIELD_NAMES, _REQUIRED_FIELDS, Profile, profile_row
 
 # Raise when a change alters what narwhal-profile measures, so that deployments measure again.
-METHOD_VERSION = 2
+METHOD_VERSION = 3
 
 
 def _reject_constant(name: str) -> NoReturn:

@@ -93,7 +93,7 @@ def test_load_carries_each_field_to_its_variable(ssh_load):
             "spec.ssh.monitoring": {"fleetName": "prod", "targetsUrl": "http://t"},
             "spec.ssh.jump": "bastion",
             "spec.timeouts": {"defaultSeconds": 600, "stages": {"engine-check": 60}},
-            "spec.serving": {"maxConnections": 32},
+            "spec.serving": {"maxConnections": 32, "prefillOnDecode": True},
             "spec.profiling.decodeConcurrency": [1, 4],
             "spec.profiling.decodeRepeats": 2,
         }
@@ -110,7 +110,10 @@ def test_load_carries_each_field_to_its_variable(ssh_load):
     assert env["NARWHAL_SSH_JUMP"] == "bastion"
     assert env["NARWHAL_STAGE_TIMEOUT_SECONDS"] == "600"
     assert env["NARWHAL_STAGE_ENGINE_CHECK_TIMEOUT_SECONDS"] == "60"
-    assert json.loads(env["NARWHAL_FLEET_SETTINGS"]) == {"serving": {"max_connections": 32}}
+    assert json.loads(env["NARWHAL_FLEET_SETTINGS"]) == {
+        "serving": {"max_connections": 32, "prefill_on_decode": True}
+    }
+    assert env["NARWHAL_PROFILE_PREFILL_ON_DECODE"] == "true"
     assert env["NARWHAL_PROFILE_DECODE_CONCURRENCY"] == "1,4"
     assert env["NARWHAL_PROFILE_DECODE_REPEATS"] == "2"
 
@@ -159,6 +162,7 @@ def test_load_sets_the_launch_entries_of_the_fleet(ssh_load):
     [
         ("NARWHAL_ENGINE_PORT", "spec.engines.ports.engine"),
         ("NARWHAL_SSH_PASSWORD", "names a credential"),
+        ("NARWHAL_MEDIA_DOMAINS", "spec.serving.mediaDomains"),
         ("NARWHAL_ROUTER_URL", "spec.ssh.router.url"),
         ("NARWHAL_PROFILE_PREFILL_LENS", "spec.profiling.prefillLens"),
         ("NARWHAL_WITNESS_SSH", "witnessHost (which no stage reads as a launch input)"),

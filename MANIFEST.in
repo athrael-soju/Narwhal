@@ -42,6 +42,7 @@ include deploy/vllm-gguf/Dockerfile deploy/vllm-gguf/requirements.txt
 include deploy/vllm-gguf/check_packages.py deploy/vllm-gguf/install_plugin_sources.py
 include src/narwhal/observability/stack/README.md
 recursive-include tools *.py
+recursive-include tools/fuzzing/seeds *.json
 recursive-include tests *.py
 include tests/data/fleet.json tests/data/metric_series.json
 include tests/data/vllm-0.30.0-nixl-startup.log

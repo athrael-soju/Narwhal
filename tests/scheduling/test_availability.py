@@ -76,6 +76,20 @@ def test_eject_returns_false_for_an_engine_it_cannot_eject(scheduler, iid, eject
     assert scheduler.eject(iid, "drift") is False
 
 
+def test_waiting_role_switch_preserves_first_wait_time(scheduler, clock):
+    availability = scheduler.availability
+    availability.wait_for_switch("d2", Role.PREFILL, "first")
+    clock.advance(2.0)
+
+    availability.wait_for_switch("d2", Role.PREFILL, "second")
+
+    assert scheduler.holds_snapshot()["role_switch"] == [
+        {"iid": "d2", "role": "prefill", "held_s": 2.0, "error": "second"}
+    ]
+    availability.forget("d2")
+    assert scheduler.holds_snapshot()["role_switch"] == []
+
+
 def test_a_timed_quarantine_holds_an_engine_until_its_deadline(scheduler, clock, events):
     assert scheduler.quarantine("d2", 5.0) is True
     assert live(scheduler, Role.DECODE) == ["d3"]
@@ -83,6 +97,7 @@ def test_a_timed_quarantine_holds_an_engine_until_its_deadline(scheduler, clock,
     assert scheduler.holds_snapshot() == {
         "timed": [{"iid": "d2", "held_s": 2.0, "remaining_s": 3.0}],
         "inference": [],
+        "role_switch": [],
     }
 
     clock.advance(3.0)

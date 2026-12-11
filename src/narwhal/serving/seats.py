@@ -7,6 +7,10 @@ from collections import deque
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
+from ..scheduling.prefill import batched_prefill_seconds
+from ..scheduling.scheduler.occupancy import decode_check
+from ..types import Request
+
 if TYPE_CHECKING:
     from .router.routing import NarwhalRouter
 
@@ -55,12 +59,34 @@ def prefill_seats(router: NarwhalRouter, iid: str) -> int:
     seconds = profile.prefill_time(max(1, round(mean)))
     if seconds <= 0:
         return 0
-    return max(1, math.floor(router.cfg.slo.ttft_s / seconds))
+    ttft_s = router.cfg.slo.ttft_s
+    seats = max(1, math.floor(ttft_s / seconds))
+    if profile.ttft_queue_c is None:
+        return seats
+    # Each prompt after the first adds its time without the curve constant, plus the queue
+    # time, as in the prefill price. A measured queue time only ever lowers the seat count.
+    length = max(1, round(mean))
+    step = batched_prefill_seconds(profile, length)
+    if step <= 0:
+        return seats
+    return min(seats, max(1, 1 + math.floor((ttft_s - seconds) / step)))
 
 
 def decode_seat_map(router: NarwhalRouter) -> dict[str, int]:
     """Decode seat limit of every engine."""
     return {iid: decode_seats(router, iid) for iid in router.monitor.instances}
+
+
+def slot_wait_s(router: NarwhalRouter, request: Request, ready_s: float) -> float:
+    """Projected wait for a decode slot of a request whose prefill ends in `ready_s` seconds."""
+    return decode_check(
+        router.scheduler,
+        request,
+        ready_s=ready_s,
+        seats=decode_seat_map(router),
+        expected_output=router.controller.demand.output_estimator(),
+        post_seat_s=ready_s if router.engines.kv.concurrent else 0.0,
+    ).slot_wait_s
 
 
 def snapshot(router: NarwhalRouter) -> dict[str, Any]:

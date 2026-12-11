@@ -3,9 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+import errno
 import json
+import logging
+import math
 import select
 import socket
+import time
 from collections import deque
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
@@ -19,14 +23,103 @@ Dial = Callable[[str, int], Awaitable[socket.socket]]
 GapTimeout = Callable[[], float | None]
 Vouch = Callable[[float], Awaitable[None]]
 
+log = logging.getLogger("narwhal.engines")
+
+# EADDRNOTAVAIL is left out. A connect raises it when the router runs out of local ports, but
+# also when the host has no usable source address for the engine's address, as with an IPv6
+# address still in duplicate address detection, which is a host setting to surface.
+LOCAL_ERRNOS = frozenset({errno.EMFILE, errno.ENFILE, errno.ENOBUFS, errno.ENOMEM})
+LOCAL_FAULT_LOG_INTERVAL_S = 10.0
+
+
+class LocalResourceError(httpx.TransportError):
+    """Connection that the router could not open because it ran out of descriptors or memory."""
+
+
+class LocalFailure(str):
+    """Error of an engine call that the router could not make for lack of local resources."""
+
+
+def local_resource_failure(exc: BaseException | None) -> bool:
+    """Whether an error, or the first OS error in its cause chain, is a local resource error."""
+    seen: set[int] = set()
+    while exc is not None and id(exc) not in seen:
+        seen.add(id(exc))
+        if isinstance(exc, LocalResourceError):
+            return True
+        if isinstance(exc, OSError) and exc.errno is not None:
+            return exc.errno in LOCAL_ERRNOS
+        if isinstance(exc, BaseExceptionGroup):
+            return all(local_resource_failure(inner) for inner in exc.exceptions)
+        exc = exc.__cause__ or exc.__context__
+    return False
+
+
+def descriptors_exhausted() -> OSError | None:
+    """Local resource OSError raised when opening a test socket, or None."""
+    try:
+        socket.socket().close()
+    except OSError as exc:
+        if exc.errno in LOCAL_ERRNOS:
+            return exc
+    return None
+
+
+def local_failure(exc: BaseException) -> bool:
+    """Whether an engine call failed because the router ran out of local resources."""
+    # With no descriptors left, DNS resolution can fail to read /etc/resolv.conf and raise
+    # gaierror, so treat a resolver error as local while a test socket cannot open. Known limit:
+    # a genuinely unknown hostname also counts as local until descriptors are free again.
+    if local_resource_failure(exc):
+        return True
+    seen: set[int] = set()
+    cause: BaseException | None = exc
+    while cause is not None and id(cause) not in seen:
+        seen.add(id(cause))
+        if isinstance(cause, socket.gaierror):
+            return descriptors_exhausted() is not None
+        cause = cause.__cause__ or cause.__context__
+    return False
+
+
+class LocalFaultLog:
+    """Warning about local connection failures, written at most once in each interval."""
+
+    def __init__(self, interval_s: float = LOCAL_FAULT_LOG_INTERVAL_S) -> None:
+        self.interval_s = interval_s
+        self.count = 0
+        self._unreported = 0
+        self._logged_at = -math.inf
+
+    def note(self, exc: BaseException) -> None:
+        """Count a local connection failure and log a warning if the interval has elapsed."""
+        self.count += 1
+        self._unreported += 1
+        now = time.monotonic()
+        if now - self._logged_at < self.interval_s:
+            return
+        log.warning(
+            "the router could not open %d engine connection(s) since its last warning because "
+            "it ran out of local resources (file descriptors or memory), and kept the engines in "
+            "placement: %s",
+            self._unreported,
+            exc,
+        )
+        self._logged_at = now
+        self._unreported = 0
+
 
 async def dial_tcp(host: str, port: int) -> socket.socket:
     """Open a non-blocking TCP socket to an engine."""
     loop = asyncio.get_running_loop()
     failure: OSError | None = None
-    for family, kind, proto, _, address in await loop.getaddrinfo(
-        host, port, type=socket.SOCK_STREAM
-    ):
+    try:
+        addresses = await loop.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    except socket.gaierror as exc:
+        if (exhausted := descriptors_exhausted()) is not None:
+            raise exhausted from exc
+        raise
+    for family, kind, proto, _, address in addresses:
         sock = socket.socket(family, kind, proto)
         sock.setblocking(False)
         try:
@@ -296,7 +389,11 @@ class _Pool:
                 f"connect to {self.host}:{self.port} exceeded {connect_timeout_s:g}s"
             ) from exc
         except OSError as exc:
-            raise httpx.ConnectError(f"connect to {self.host}:{self.port} failed: {exc}") from exc
+            failure = f"connect to {self.host}:{self.port} failed: {exc}"
+            if local_resource_failure(exc):
+                self.client.local_faults.note(exc)
+                raise LocalResourceError(failure) from exc
+            raise httpx.ConnectError(failure) from exc
         return connection
 
     def release(self, connection: _Connection) -> None:
@@ -352,6 +449,7 @@ class WireClient:
         self.connect_timeout_s = connect_timeout_s
         self.pool_timeout_s = pool_timeout_s
         self.dial = dial
+        self.local_faults = LocalFaultLog()
         self._pools: dict[tuple[str, int], _Pool] = {}
 
     def _pool(self, host: str, port: int) -> _Pool:
@@ -370,6 +468,7 @@ class WireClient:
         gap: GapTimeout,
         budget_s: float | None = None,
         on_connection: Callable[[], None] | None = None,
+        on_connected: Callable[[], None] | None = None,
         vouch: Vouch | None = None,
     ) -> AsyncIterator[WireResponse]:
         """Post a JSON body and yield the response once its headers arrive."""
@@ -400,6 +499,8 @@ class WireClient:
         request = ("\r\n".join(head) + "\r\n\r\n").encode("latin-1") + content
         pool = self._pool(host, port)
         connection = await pool.acquire(pool_timeout_s, connect_timeout_s, on_connection, vouch)
+        if on_connected is not None:
+            on_connected()
         try:
             connection.send(request, gap)
             await connection.headers_ready()
@@ -415,6 +516,7 @@ class WireClient:
         *,
         timeout_s: float,
         on_connection: Callable[[], None] | None = None,
+        on_connected: Callable[[], None] | None = None,
         vouch: Vouch | None = None,
     ) -> WireResponse:
         """Post a JSON body and return the response with its body read."""
@@ -425,6 +527,7 @@ class WireClient:
             gap=lambda: timeout_s,
             budget_s=timeout_s,
             on_connection=on_connection,
+            on_connected=on_connected,
             vouch=vouch,
         ) as response:
             await response.aread()

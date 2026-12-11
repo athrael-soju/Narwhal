@@ -255,6 +255,11 @@ def _check_backend(config: FleetConfig, problems: list[str]) -> None:
                     f"engine.connector {config.connector!r} binds each {backend.label} engine "
                     "to its role"
                 )
+        if config.serving.media_domains and not backend.media_domains:
+            problems.append(
+                f"serving.media_domains must be empty: Narwhal does not support it for "
+                f"{backend.label} engines"
+            )
         if config.dialect != backend.dialect.name:
             problems.append(
                 f"backend {backend.name!r} has no dialect {config.dialect!r}: "

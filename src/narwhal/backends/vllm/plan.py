@@ -9,6 +9,7 @@ from ...deployment.launch_engine.plan import (
     SECRET_WORDS,
     check_environment,
     check_extra_args,
+    check_media_support,
     check_versions_and_dtype,
     option,
 )
@@ -48,6 +49,8 @@ MANAGED_ENV = {
     "VLLM_NIXL_SIDE_CHANNEL_HOST",
     "VLLM_NIXL_SIDE_CHANNEL_PORT",
     "VLLM_API_KEY",
+    "VLLM_MEDIA_CONNECTOR",
+    "VLLM_MEDIA_URL_ALLOW_REDIRECTS",
 }
 ENV_PREFIXES = (
     "VLLM_",
@@ -88,6 +91,7 @@ def validate_runtime(runtime: dict) -> None:
     if not packages.get("vllm") or not any(name in packages for name in ("nixl", "nixl-rocm")):
         raise ValueError("runtime.expected_packages requires pinned vLLM and NIXL versions")
     check_versions_and_dtype(runtime)
+    check_media_support(runtime)
     if type(runtime.get("block_size")) is not int or runtime["block_size"] < 1:
         raise ValueError("runtime.block_size must be positive")
     lease = runtime.get("kv_lease_s", KV_LEASE_S)
@@ -143,6 +147,7 @@ def serve_args(
             **({"engine_ttl": ENGINE_TTL_S} if evict_peers else {}),
         },
     }
+    domains = runtime.get("media_domains")
     args = render(
         record,
         SETTINGS,
@@ -154,6 +159,7 @@ def serve_args(
             "tokenizer",
             "prefix_caching",
             "kv_events",
+            ("--allowed-media-domains", *domains) if domains else (),
             ("--kv-transfer-config", json.dumps(connector)),
             "extra",
         ),

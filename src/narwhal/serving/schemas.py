@@ -76,6 +76,12 @@ class AdmissionOut(BaseModel):
         description="Loop lag or sizing delay in seconds at which ingress rejects new requests "
         "as saturated, a quarter of `slo.ttft_s`",
     )
+    media_length_estimates: int = Field(
+        default=0,
+        ge=0,
+        description="Media requests whose prompt length the router estimated after engine "
+        "tokenization timed out (`engine.tokenize_timeout_s`) or failed with transient errors",
+    )
     rejected: int = Field(
         description="Requests rejected with HTTP 429 at the in-flight limit or on saturation, "
         "or with HTTP 503 while the router was not ready. A response of 400 or above that ends a "
@@ -1433,6 +1439,18 @@ class InferenceHoldOut(BaseModel):
     )
 
 
+class RoleSwitchHoldOut(BaseModel):
+    """Engine kept out of placement until the router can send its role change."""
+
+    iid: str = Field(description="Engine ID")
+    role: str = Field(description="Role that the router assigned to the engine")
+    held_s: float = Field(description="Seconds since the router first failed to send the change")
+    error: str = Field(
+        description="Error from the last failed attempt to send the role change (caused by file "
+        "descriptor or memory exhaustion)"
+    )
+
+
 class HoldsOut(BaseModel):
     """Placement holds in effect."""
 
@@ -1443,6 +1461,12 @@ class HoldsOut(BaseModel):
     inference: list[InferenceHoldOut] = Field(
         default_factory=list,
         description="Holds of inference suspects, which last until the inference probe passes",
+    )
+    role_switch: list[RoleSwitchHoldOut] = Field(
+        default_factory=list,
+        description="Engines waiting for the router to free file descriptors or memory before "
+        "sending their role change. While a role change is pending, the controller does not move "
+        "any other engine",
     )
 
 

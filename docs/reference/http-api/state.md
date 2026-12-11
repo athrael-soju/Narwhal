@@ -17,7 +17,7 @@ description: "Every field of the narwhal.state document that GET /narwhal/state 
 | --- | --- |
 | Does this router hold the lease, and at which epoch? | [`ha`](#ha): `role`, `epoch` and `holder`. `blocked` has the lease or takeover problem of the router, and is empty without one. |
 | Is an engine eligible for placement? | `accepts_new` of the engine in [`lifecycle.engines.*`](#lifecycleengines). |
-| Why is an engine out of placement? | `ejected`, `quarantined` and `draining` list the engines. [`holds`](#holds) and [`breaker`](#breaker) have the detail of a quarantine or an ejection, and `state` in [`lifecycle.engines.*`](#lifecycleengines) that of a drain. |
+| Why is an engine out of placement? | `ejected`, `quarantined` and `draining` list the engines. [`holds`](#holds) and [`breaker`](#breaker) have the detail of a quarantine, a waiting role change or an ejection, and `state` in [`lifecycle.engines.*`](#lifecycleengines) that of a drain. |
 | Which role does each engine have? | [`pools`](#pools): the engines of the prefill pool and of the decode pool. |
 | What did the role controller decide last? | [`control.last_decision`](#controllast_decision): the proposed split in `prefill` and `decode`, with `by`, `reason`, `result` and `applied`. |
 
@@ -315,6 +315,7 @@ Admission seats, queue depths, saturation and refusal counts.
 | `loop_lag_s` | number | Event loop scheduling delay that the latest 50 ms probe measured, in seconds. |
 | `sizing_delay_s` | number | Median prompt sizing time over the last 2 seconds, in seconds. 0 with fewer than 8 samples. |
 | `saturation_threshold_s` | number | Loop lag or sizing delay in seconds at which ingress rejects new requests as saturated, a quarter of `slo.ttft_s`. |
+| `media_length_estimates` | integer | Media requests whose prompt length the router estimated after engine tokenization timed out (`engine.tokenize_timeout_s`) or failed with transient errors. |
 | `rejected` | integer | Requests rejected with HTTP 429 at the in-flight limit or on saturation, or with HTTP 503 while the router was not ready. A response of 400 or above that ends a request before dispatch without an outcome, other than 400, 404, 413 and 422, counts under the reason `unclassified`. `standby_refusals` are not counted. |
 | `refused` | integer | Number of requests refused by a projected TTFT or decode check of predictive admission. |
 | `standby_refusals` | map of integers | Requests this router rejected as a standby while its primary was live, by reason. The client retries them at the primary. |
@@ -553,6 +554,7 @@ Placement holds in effect.
 | --- | --- | --- |
 | `timed` | list of objects | Holds of `recovery.failure_quarantine_s` after a failed leg. |
 | `inference` | list of objects | Holds of inference suspects, which last until the inference probe passes. |
+| `role_switch` | list of objects | Engines waiting for the router to free file descriptors or memory before sending their role change. While a role change is pending, the controller does not move any other engine. |
 
 #### `holds.timed[]`
 
@@ -573,6 +575,17 @@ Placement hold on one engine until an inference probe passes.
 | `iid` | string | Engine ID. |
 | `held_s` | number or null | Seconds since the hold started. |
 | `recorded_producers` | list of strings | Prefill engines of the failed decode streams that made the engine a suspect. The inference probe tries a live one of them first. |
+
+#### `holds.role_switch[]`
+
+Engine kept out of placement until the router can send its role change.
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `iid` | string | Engine ID. |
+| `role` | string | Role that the router assigned to the engine. |
+| `held_s` | number | Seconds since the router first failed to send the change. |
+| `error` | string | Error from the last failed attempt to send the role change (caused by file descriptor or memory exhaustion). |
 
 #### `breaker`
 

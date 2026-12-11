@@ -132,6 +132,10 @@ Without a calibration file, the router starts and logs that the first-token dead
 
 `narwhal-serve` binds `127.0.0.1` by default. `--host` sets the address that clients reach:
 
+!!! warning
+
+    Any client that can reach this address can send completion requests to the router. Bind a private network address, or place an authenticating proxy in front of the router. See [Security model](../concepts/security.md#client-requests).
+
 ```bash
 narwhal-serve --fleet fleet.json --host <router-address> --port 8000
 ```

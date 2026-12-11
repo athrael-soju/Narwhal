@@ -90,18 +90,19 @@ class _PriceWindow:
 
 
 def _lent_spans(
-    profile: Profile, legs: list[Request], start: float, now: float
+    profile: Profile, legs: list[Request], start: float, now: float, *, warm: bool = True
 ) -> list[tuple[float, float]]:
     """Spans in which a decode engine runs borrowed prefills, end to end in send order.
 
     The first leg runs from `start` until its predicted end or `now`, whichever is later.
     """
     # The engine prefills queued prompts in shared passes, so each later leg adds its time
-    # without the curve constant, plus what its constant exceeds the largest one ahead of it.
+    # without the curve constant, plus the queue time and what its constant exceeds the
+    # largest one ahead of it.
     spans: list[tuple[float, float]] = []
     cursor = start
     before = 0.0
-    for end in queued_prefill_ends(profile, legs):
+    for end in queued_prefill_ends(profile, legs, warm=warm):
         stop = cursor + end - before if spans else max(now, cursor + end - before)
         spans.append((cursor, stop))
         cursor, before = stop, end
@@ -147,6 +148,7 @@ class InstanceMonitor:
         self._warm_at: dict[str, float] = {}
         self._last_prefill_activity: dict[str, float] = {}
         self._lent: dict[str, list[_LentWindow]] = {}
+        self._first_token_due: dict[str, tuple[str, float]] = {}
         self._prefill_sent: dict[str, set[str]] = {}
         self.requests_sent: dict[str, int] = {}
 
@@ -174,6 +176,8 @@ class InstanceMonitor:
         instance = self.instances.pop(iid, None)
         self._missed_first_token.discard(iid)
         self._cold.discard(iid)
+        for rid in [rid for rid, (on, _) in self._first_token_due.items() if on == iid]:
+            del self._first_token_due[rid]
         for table in (
             self._warm_at,
             self._windows,
@@ -370,11 +374,16 @@ class InstanceMonitor:
             if iid in self._cold:
                 self._cold.discard(iid)
                 self._warm_at[iid] = now
-            elif prev >= self._warm_at.get(iid, float("-inf")):
+            elif prev >= self._warm_at.get(iid, float("-inf")) and not self._lent_overlap(
+                iid, prev, now
+            ):
+                # A handoff beside lent prefill is left out: the decode wait prices that prefill,
+                # and the engine can move the KV during it, so the rest is not a handoff time.
                 self._handoffs[iid].add(now - prev)
         if rid not in self._decode_started and iid in self._missed_first_token:
             self._missed_first_token.discard(iid)
             self.on_capacity_change()
+        self._first_token_due.pop(rid, None)
         self._decode_started.add(rid)
         self._last_token[rid] = now
         req = self.instances[iid].decode.get(rid)
@@ -398,6 +407,8 @@ class InstanceMonitor:
     def finished(self, iid: str, rid: str) -> None:
         """Remove a finished request from an engine."""
         inst = self.instances.get(iid)
+        if self._first_token_due.get(rid, (iid,))[0] == iid:
+            self._first_token_due.pop(rid, None)
         if inst is None:
             self._last_token.pop(rid, None)
             self._prefilled_at.pop(rid, None)
@@ -452,6 +463,65 @@ class InstanceMonitor:
         self._lent[iid] = history + running
         self._prune_lent(iid)
 
+    def lent_prefill_s(self, iid: str, added: Request | None = None) -> float:
+        """Cold-priced seconds until an engine finishes its resident lent prefills (and `added`)."""
+        inst = self.instances.get(iid)
+        profile = self.profiles.get(iid) if self.profiles is not None else None
+        if inst is None or profile is None:
+            return 0.0
+        legs = [r for r in inst.prefill.values() if r.borrowed]
+        if added is not None:
+            legs.append(added)
+        if not legs:
+            return 0.0
+        now = self._clock()
+        starts = {w.rid: w.start for w in self._lent.get(iid, ()) if w.rid is not None}
+        start = min(starts.get(legs[0].rid, now), now)
+        return max(0.0, _lent_spans(profile, legs, start, now, warm=False)[-1][1] - now)
+
+    def leg_started(self, iid: str, rid: str, limit_s: float | None) -> None:
+        """Record that a decode leg was sent to an engine with a first-token time limit."""
+        if limit_s is not None and 0 < limit_s < float("inf") and rid not in self._decode_started:
+            self._first_token_due[rid] = (iid, self._clock() + limit_s)
+
+    def first_token_slack(self, iid: str) -> float:
+        """Seconds left before the earliest first-token deadline of a decode leg on an engine."""
+        now = self._clock()
+        # A leg past its deadline has failed or is about to; the stall check covers its engine.
+        return min(
+            (due - now for on, due in self._first_token_due.values() if on == iid and due > now),
+            default=float("inf"),
+        )
+
+    def awaiting_first_token(self, iid: str) -> int:
+        """Number of decode legs on an engine that have not produced their first token."""
+        inst = self.instances.get(iid)
+        if inst is None:
+            return 0
+        return sum(1 for rid in inst.decode if rid not in self._decode_started)
+
+    def pending_handoff_tokens(self, producer: str) -> int:
+        """Prompt tokens whose KV a prefill engine holds until decode legs elsewhere pull it."""
+        placed = sum(
+            leg.input_len
+            for iid, inst in self.instances.items()
+            if iid != producer
+            for rid, leg in inst.decode.items()
+            if leg.prefill_instance == producer and rid not in self._decode_started
+        )
+        queued = sum(
+            request.input_len
+            for request in self.waiting.values()
+            if request.phase is Phase.DECODE and request.prefill_instance == producer
+        )
+        return placed + queued
+
+    def _lent_overlap(self, iid: str, since: float, until: float) -> float:
+        """Seconds between two times in which an engine ran prefill lent to others."""
+        return sum(
+            max(0.0, min(until, w.end) - max(since, w.start)) for w in self._lent.get(iid, ())
+        )
+
     def _timed(self, iid: str) -> list[str]:
         """Return IDs of started requests on `iid` for which the monitor records token timings."""
         return [
@@ -470,7 +540,7 @@ class InstanceMonitor:
             (
                 self._untimed.get(rid, self._last_token[rid])
                 for rid in self.instances[iid].decode
-                if rid in self._last_token and rid in self._decode_started
+                if rid in self._last_token
             ),
             default=self._clock(),
         )

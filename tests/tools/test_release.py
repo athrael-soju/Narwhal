@@ -333,6 +333,89 @@ def test_sync_release_pr_returns_false_when_no_fragments_exist(tree, monkeypatch
     assert called == []
 
 
+def test_github_release_body_collapses_details_below_highlights_and_breaking():
+    body = (
+        "### Highlights\n\n"
+        "- **Fast bursts:** Cut p90 TTFT under bursts.\n\n"
+        "### Added\n\n"
+        "- Add `ttft_queue_b`.\n\n"
+        "### Changed\n\n"
+        "- **Breaking:** Drop old flag.\n"
+        "- Refine image estimates.\n\n"
+        "### Fixed\n\n"
+        "- Keep engines in placement on EMFILE."
+    )
+
+    assert release.github_release_body(body) == (
+        "### Highlights\n\n"
+        "- **Fast bursts:** Cut p90 TTFT under bursts.\n\n"
+        "### Breaking changes\n\n"
+        "- Drop old flag.\n\n"
+        "<details>\n<summary>Full changelog</summary>\n\n"
+        "### Added\n\n"
+        "- Add `ttft_queue_b`.\n\n"
+        "### Changed\n\n"
+        "- **Breaking:** Drop old flag.\n"
+        "- Refine image estimates.\n\n"
+        "### Fixed\n\n"
+        "- Keep engines in placement on EMFILE.\n\n"
+        "</details>"
+    )
+
+
+def test_github_release_body_omits_breaking_heading_when_none_present():
+    body = "### Highlights\n\n- Faster startup.\n\n### Fixed\n\n- Warm up kernels."
+
+    assert release.github_release_body(body) == (
+        "### Highlights\n\n"
+        "- Faster startup.\n\n"
+        "<details>\n<summary>Full changelog</summary>\n\n"
+        "### Fixed\n\n"
+        "- Warm up kernels.\n\n"
+        "</details>"
+    )
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "### Fixed\n\n- Keep queued requests.",
+        "### Highlights\n\n- Standalone summary.",
+    ],
+    ids=["no-highlights", "highlights-only"],
+)
+def test_github_release_body_keeps_single_view_without_details_block(body):
+    assert release.github_release_body(body) == body
+
+
+def test_sync_release_pr_formats_github_body_while_keeping_full_changelog(tree, monkeypatch):
+    root = towncrier_tree(
+        tree,
+        version="0.58.0",
+        extra={
+            "changelog.d/a-summary.highlight.md": "**Headline:** Faster bursts.\n",
+            "changelog.d/101.breaking.md": "Reject unknown media.\n",
+            "changelog.d/102.fixed.md": "Raise open-file limit.\n",
+        },
+    )
+    committed: list[bytes] = []
+    bodies: list[str] = []
+    monkeypatch.setattr(
+        release, "command", lambda *args: SHA if args[:2] == ("git", "rev-parse") else ""
+    )
+    monkeypatch.setattr(
+        release, "commit_changelog", lambda _b, _o, _v, data, _d: committed.append(data)
+    )
+    monkeypatch.setattr(release, "update_pr_body", lambda _num, body: bodies.append(body))
+
+    assert release.sync_release_pr(root, release.RELEASE_BRANCH, 1104, "2026-12-11") is True
+    changelog_text = committed[0].decode("utf-8")
+    assert "<details>" not in changelog_text
+    assert "### Highlights" in changelog_text
+    assert "### Breaking changes\n\n- Reject unknown media." in bodies[0]
+    assert "<details>\n<summary>Full changelog</summary>" in bodies[0]
+
+
 @pytest.mark.parametrize(
     ("name", "text", "match"),
     [
@@ -589,10 +672,48 @@ def test_publish_tags_the_commit_creates_the_release_and_uploads_both_files(
     assert "Published v1.2.3" in capsys.readouterr().out
 
 
+def test_publish_collapses_changelog_below_highlights(root, dist, publishing, fp):
+    highlighted = (
+        "# Changelog\n\n## [1.2.3] - 2026-04-02\n\n"
+        "### Highlights\n\n- **Headline:** Faster bursts.\n\n"
+        "### Fixed\n\n- Keep engines in placement.\n"
+    )
+    (root / "CHANGELOG.md").write_text(highlighted)
+    expected_body = release.github_release_body(release.notes(root, "1.2.3"))
+    publishing()
+    created = {
+        "id": 9,
+        "tag_name": "v1.2.3",
+        "body": expected_body + "\n",
+        "assets": [],
+        "draft": False,
+    }
+    fp.register(
+        ["gh", "api", f"{API}/releases", "--method", "POST", fp.any()], stdout=json.dumps(created)
+    )
+    fp.register(["gh", "release", "upload", "v1.2.3", fp.any()], occurrences=2)
+    assets = [asset(WHEEL, b"wheel", 1), asset(SDIST, b"sdist", 2)]
+    fp.register(["gh", "api", f"{API}/releases/9"], stdout=json.dumps(created | {"assets": assets}))
+    fp.register(["gh", "pr", "edit", "42", fp.any()])
+
+    release.publish(root, dist)
+
+    post_call = next(call for call in fp.calls if f"{API}/releases" in call and "POST" in call)
+    assert f"body={expected_body}" in post_call
+    assert "<details>\n<summary>Full changelog</summary>" in expected_body
+
+
 @pytest.mark.parametrize(
     "attached",
-    [[], ["narwhal-release-manifest.json", "narwhal-release-manifest.json.sigstore.json"]],
-    ids=["distributions", "manifest"],
+    [
+        [],
+        [
+            "narwhal-release-manifest.json",
+            "narwhal-release-manifest.json.sigstore.json",
+            "narwhal-inference.intoto.jsonl",
+        ],
+    ],
+    ids=["distributions", "attached"],
 )
 def test_publish_keeps_an_existing_tag_and_release_on_the_commit(
     root, dist, publishing, fp, attached

@@ -70,11 +70,13 @@ class VllmLauncher(
     def engine_env(
         self, host: str, side_channel_port: int, api_key: str, bind_host: str | None = None
     ) -> dict[str, str]:
-        """Environment that sets the NIXL side channel and the API key of an engine."""
+        """Environment that sets the NIXL side channel, media redirects and the engine API key."""
         return {
             "NIXL_HOST_IP": host,
             "VLLM_NIXL_SIDE_CHANNEL_HOST": host,
             "VLLM_NIXL_SIDE_CHANNEL_PORT": str(side_channel_port),
+            "VLLM_MEDIA_CONNECTOR": "http",
+            "VLLM_MEDIA_URL_ALLOW_REDIRECTS": "0",
             **({self.api_key_env: api_key} if api_key else {}),
         }
 

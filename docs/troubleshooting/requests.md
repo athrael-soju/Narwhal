@@ -12,6 +12,7 @@ Start with the HTTP status and `error.type` of the response, and record its `x-r
 | 429 | `server_overloaded_error` | By `error.message`: [a projected TTFT or decode check](#http-429-with-a-projected-ttft), [`router in-flight limit reached`](#http-429-with-router-in-flight-limit-reached) or [`router saturated`](#http-429-with-router-saturated) |
 | 503 | `not_ready`, `standby` | [HTTP 503 with `Router is not ready`](#http-503-with-router-is-not-ready) |
 | 503 | `backend_unavailable`, `no_schedulable_engines` | [HTTP 503 with `No engines are available` or `Engine capacity is unavailable`](#http-503-with-no-engines-are-available-or-engine-capacity-is-unavailable) |
+| 503 | `admission`, `prefill`, `decode` | [HTTP 503 with `Router could not open an engine connection`](#http-503-with-router-could-not-open-an-engine-connection) |
 | 504 | `request_expired`, `queue_expired`, `expired`, `handoff_expired`, `prefill`, `decode` | [HTTP 504](#http-504) |
 | 502 | `admission`, `prefill`, `decode` | [HTTP 502](#http-502) |
 | 400, 404 | `invalid_request_error` | [A projected TTFT](#http-429-with-a-projected-ttft) if `error.message` contains `TTFT`, or [HTTP 400, 404 or 413](#http-400-404-or-413) |
@@ -69,7 +70,9 @@ The router rejects new requests while its event loop lag, or the median request 
 
 1. Read the two values in the message to see which delay reached the threshold.
 2. Check the CPU that the router process has on its host. Another process that takes the CPU of the router raises the loop lag.
-3. Lower the request rate at the router.
+3. If clients send media, check whether `narwhal_media_length_estimates_total` is rising or journal rows record `input_len_source: "estimate"` while `engine.tokenize` is enabled. Either signal means engines are missing `engine.tokenize_timeout_s` while decoding large images, which inflates sizing delay.
+4. On engine-counted journal rows, compare `input_estimate` against `input_len`. If the estimate consistently misses the counted length, set `serving.media_min_pixels` and `serving.media_max_pixels` from the model's `preprocessor_config.json`. See [Media prompt sizing](../concepts/architecture.md#media-prompt-sizing).
+5. Lower the request rate at the router.
 
 ## HTTP 503 with `Router is not ready`
 
@@ -95,6 +98,14 @@ The last two count in `narwhal_failed_total{reason="no_engine"}`.
 1. Run `narwhal fleet status` and read the state of each engine.
 2. For each engine that is ejected, quarantined or drained, follow [Engines](engines.md).
 3. When an alert mentions a role, such as `NarwhalPoolStarved`, read the controller decisions in [`/narwhal/state`](../reference/http-api/state.md).
+
+## HTTP 503 with `Router could not open an engine connection`
+
+The router ran out of file descriptors or memory while opening an engine connection, setting `error.type` to the failed phase and incrementing `narwhal_failed_total{reason="local_resource"}`. Affected engines stay in placement, and the router logs a rate-limited warning at most once every 10 seconds. If zero descriptors remain, new client connections close without a response, so some clients see a dropped connection instead of HTTP 503.
+
+1. Find the `open file limit` line in the router log. At startup, the router raises its soft open-file limit as close to the hard limit as the system allows.
+2. Compare the open descriptor count in `/proc/<pid>/fd` for the router process against that limit. Each active or queued request holds a client socket, and each engine leg holds another.
+3. Raise the hard open-file limit for the router process, or lower `narwhal-serve --max-concurrent` and `serving.queue_capacity`.
 
 ## HTTP 504
 
@@ -163,6 +174,16 @@ The router rejects a request body before it places the request, and `narwhal_inv
 | 404 | `invalid_request_error` | `model '<name>' is not served here; this router serves '<name>'` |
 | 400 | `invalid_request_error` | `<field> > 1 cannot be served across a split: the prefill leg runs with max_tokens=1 and the two legs would disagree on sampling width`, for `n` and `best_of` |
 | 400 | `invalid_request_error` | `an output limit below <count> tokens cannot be served across a split: the decode leg returns at least <count>` |
+| 400 | `invalid_request_error` | `<type> input in messages is not supported by <backend>`. Narwhal is not tested with this media type on the backend. See [Media types](../reference/backends.md#media-types) |
+| 400 | `invalid_request_error` | `content part type '<type>' in messages is not supported by <backend>`. Send text in `text` parts and media in the part types that [Media types](../reference/backends.md#media-types) lists |
+| 400 | `invalid_request_error` | `uuid in messages is not supported: engines would reuse cached media`. Remove `uuid` from the content parts, and send the media itself |
+| 400 | `invalid_request_error` | `image_url in messages is an image of <width> by <height> pixels, more than the 178,956,970 that engines decode`. Scale the image down before you send it |
+| 400 | `invalid_request_error` | `mm_processor_kwargs is not supported: engines process media with their own settings`. Remove the field |
+| 400 | `invalid_request_error` | `<field> in messages must be a data: URL`. To allow other URLs, see [Media URLs](../concepts/security.md#media-urls) |
+| 400 | `invalid_request_error` | `video_url in messages must be a web URL from a host in serving.media_domains`. Send video from a listed host, not in a `data:` URL |
+| 400 | `invalid_request_error` | `<field> in messages must be WAV, FLAC, Ogg or MP3 audio in base64`, for `input_audio` and `audio_url` `data:` URLs. Convert the audio to one of these formats |
+| 400 | `invalid_request_error` | `input_audio.format in messages must contain only ASCII letters and digits` |
+| 400 | `invalid_request_error` | `media_io_kwargs is not supported: engines read media with their own settings`. Remove the field |
 | 413 | `request_too_large` | `request body exceeds max_request_bytes` |
 
 For a body larger than the limit that clients need, raise `serving.max_request_bytes`.

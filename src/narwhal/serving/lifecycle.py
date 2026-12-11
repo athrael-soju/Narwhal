@@ -66,6 +66,9 @@ class RequestLifecycle:
         self.tokens = 0
         self.reported_tokens: int | None = None
         self.sized = False
+        self.input_estimate: int | None = None
+        self.input_source = "estimate"
+        self.engine_prompt_tokens: int | None = None
         self.demand_pending = False
         self.demand_observation: ArrivalObservation | None = None
         self.decode_tokens_observed = 0
@@ -358,6 +361,8 @@ class RequestLifecycle:
             "arrived": self.arrived,
             "input_len": req.input_len,
             "input_sized": self.sized,
+            "input_len_source": self.input_source,
+            "input_estimate": self.input_estimate,
             "wanted_len": req.wanted_len,
             "output_len": measured,
             "ttft_s": prefill_s,

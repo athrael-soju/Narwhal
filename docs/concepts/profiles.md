@@ -44,6 +44,25 @@ cached_prefill_time = cached_ttft_a * (2 * prefix * suffix + suffix^2)
 
 The prediction adds `ttft_split` when the suffix ends inside a block. If the request falls outside the measured prefix or suffix range, or the profile has no warm fit, the scheduler uses the cold curve. See [Prefix residency](prefix-residency.md).
 
+### Queue time
+
+Single-prompt curves do not capture the overhead each prompt adds when prompts queue on a busy engine. After the cold sweep, `narwhal-profile` measures concurrent bursts:
+
+- **Burst shape:** Sends `--prefill-repeats` bursts of 16 cold prompts simultaneously and times each burst until the last prompt finishes, using the shortest sweep length and the longest sweep length up to four times the shortest.
+- **KV capacity guard:** Runs a length only if the engine's reported KV capacity holds all 16 prompts (preventing preemption from inflating queue time). If capacity is unreported, only the shortest length runs.
+- **Unique prefixes:** Starts each prompt in a burst with distinct text so prompts do not share prefix cache hits.
+
+From the median burst at each length, `narwhal-profile` fits the queue overhead each prompt after the first adds beyond its non-constant prefill time:
+
+```text
+burst time = prefill_time(length) + 15 * (prefill_time(length) - ttft_c + queue time)
+queue time = ttft_queue_c + ttft_queue_b * length
+```
+
+With two lengths, the fit draws a line through both medians with non-negative coefficients. With one length, `ttft_queue_c` is zero and `ttft_queue_b` carries the full queue time. A queue time equal to `ttft_c` means the engine prefills a queue at single-prompt speed, while zero means a queue pays the constant once.
+
+Both fields are omitted if a burst fails, exceeds KV capacity, or hits the prefix cache. When omitted, the scheduler prices queues with one shared constant. See [Placement](placement.md#queue-time).
+
 ## Decode plane
 
 The decode plane predicts the interval between output tokens for a given batch size and KV token count. The scheduler uses it to calculate the largest batch that satisfies `slo.tpot_s`.

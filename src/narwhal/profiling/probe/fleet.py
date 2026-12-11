@@ -39,6 +39,7 @@ from .instance import KeptPrefill, profile_instance
 from .neighbours import ColocatedWorkload, NeighbourLoad
 from .pairing import PairedTransport, paired_transport
 from .sweep import (
+    PREFILL_QUEUE_PROMPTS,
     Sweep,
     bounded_sweep,
     decode_concurrency,
@@ -75,7 +76,7 @@ def _profile_lanes(
     return list(lanes.values())
 
 
-def _pool_size(
+def pool_size(
     sweep: Sweep,
     lanes: int,
     engines: int,
@@ -95,7 +96,8 @@ def _pool_size(
         default=0,
     )
     legs = 2 if paired else 1
-    return max(largest, *sweep.decode_concurrency) * legs * lanes + engines
+    widest = max(largest, *sweep.decode_concurrency, PREFILL_QUEUE_PROMPTS)
+    return widest * legs * lanes + engines
 
 
 def _peer(spec: EngineSpec, engines: list[EngineSpec]) -> EngineSpec:
@@ -419,7 +421,7 @@ async def run(
     if done is None:
         done = []
         activity.plan(len(targets), lambda: len(done))
-    connections = _pool_size(
+    connections = pool_size(
         sweep or Sweep(),
         len(lanes),
         len(cfg.engines),

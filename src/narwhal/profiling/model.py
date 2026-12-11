@@ -29,6 +29,8 @@ _FLOAT_FIELDS = (
     "cached_cv_mape",
     "decode_prefill_slowdown",
     "decode_prefill_max_share",
+    "ttft_queue_b",
+    "ttft_queue_c",
 )
 
 
@@ -69,6 +71,9 @@ CACHED_PROFILE_FIELDS = (
 
 
 PREFILL_SHARE_FIELDS = ("decode_prefill_slowdown", "decode_prefill_max_share")
+
+
+QUEUE_FIELDS = ("ttft_queue_b", "ttft_queue_c")
 
 
 _DECODE_BOUNDS = (
@@ -151,6 +156,8 @@ def _check(raw: Mapping[str, Any], label: str) -> None:
         raise ValueError(
             f"{where}: decode_prefill_slowdown and decode_prefill_max_share go together"
         )
+    if ("ttft_queue_b" in values) != ("ttft_queue_c" in values):
+        raise ValueError(f"{where}: ttft_queue_b and ttft_queue_c go together")
     if "decode_prefill_max_share" in values and not 0 < values["decode_prefill_max_share"] < 1:
         raise ValueError(f"{where}: decode_prefill_max_share must be above 0 and below 1")
     cached = [name for name in CACHED_PROFILE_FIELDS if name in values]
@@ -216,6 +223,8 @@ class Profile:
     cached_max_suffix_tokens: int | None = None
     decode_prefill_slowdown: float | None = None
     decode_prefill_max_share: float | None = None
+    ttft_queue_b: float | None = None
+    ttft_queue_c: float | None = None
     nominal: bool = False
 
     def __post_init__(self) -> None:
@@ -402,6 +411,9 @@ def profile_row(profile: Profile) -> dict[str, Any]:
         del row["nominal"]
     if profile.decode_prefill_slowdown is None:
         for name in PREFILL_SHARE_FIELDS:
+            del row[name]
+    if profile.ttft_queue_c is None:
+        for name in QUEUE_FIELDS:
             del row[name]
     return row
 

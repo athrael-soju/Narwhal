@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 import time
 from types import SimpleNamespace
@@ -10,6 +11,7 @@ from types import SimpleNamespace
 import pytest
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from narwhal.backends.vllm.dialect import VllmDialect
 from narwhal.engines.handoff import HandoffLegs
 from narwhal.serving import execution
 from narwhal.serving import response as response_module
@@ -633,6 +635,53 @@ async def test_a_decode_without_a_first_token_in_time_answers_504(
     assert "no first token within" in journal()[0]["error"]
 
 
+@pytest.mark.parametrize(
+    ("lent_tokens", "reply", "status"),
+    [
+        pytest.param(3000, "late", 200, id="waits-for-its-lent-prefill"),
+        pytest.param(0, "late", 504, id="nothing-lent"),
+        pytest.param(1000, "hang", 504, id="stuck-past-its-lent-prefill"),
+    ],
+)
+async def test_decode_leg_waits_for_lent_prefill(
+    build, connect, make_config, engines, lent_tokens, reply, status
+):
+    app = build(make_config(serving=_serving(max_attempts=1), first_token_timeout_s=0.05))
+    client = await connect(app)
+    if lent_tokens:
+        # The nominal profile prefills 3,000 tokens in 0.31 s and 1,000 tokens in 0.11 s.
+        lent = Request("lent", lent_tokens, Phase.PREFILL, borrowed=True)
+        app.state.router.monitor.dispatched("d0", lent)
+    if reply == "late":
+        late = asyncio.Event()
+        asyncio.get_running_loop().call_later(0.15, late.set)
+        engines.queue("d0", late)
+    else:
+        engines.queue("d0", reply)
+
+    response = await client.post("/v1/completions", json=PROMPT)
+
+    assert response.status_code == status
+
+
+async def test_decode_leg_holds_deadline_until_first_token(build, connect, make_config, engines):
+    app = build(make_config(serving=_serving(max_attempts=1), first_token_timeout_s=0.5))
+    client = await connect(app)
+    monitor = app.state.router.monitor
+    gate = asyncio.Event()
+    engines.queue("d0", gate)
+
+    sent = asyncio.create_task(client.post("/v1/completions", json=PROMPT))
+    await engines.arrived(2)
+    slack = monitor.first_token_slack("d0")
+    gate.set()
+    response = await sent
+
+    assert response.status_code == 200
+    assert 0 < slack <= 0.5
+    assert monitor.first_token_slack("d0") == float("inf")
+
+
 async def test_a_decode_engine_that_misses_a_first_token_stalls_its_next_leg(
     build, connect, make_config, engines
 ):
@@ -779,6 +828,22 @@ async def test_a_transient_count_failure_moves_the_count_to_another_engine(
     assert response.status_code == 200
     assert journal()[0]["input_len"] == 7
     assert [host for host, path, _ in engines.requests if path == "/tokenize"] == ["d0", "p0"]
+
+
+async def test_unsent_count_fails_over_without_backoff(
+    build, connect, make_config, engines, journal
+):
+    app = build(make_config(tokenize=True))
+    client = await connect(app)
+    engines.exhausted.add("d0")
+    engines.queue("p0/tokenize", (200, {"count": 7}))
+
+    await client.post("/v1/completions", json=PROMPT)
+
+    [row] = journal()
+    assert (row["input_len"], row["reason"]) == (7, "local_resource")
+    assert [host for host, path, _ in engines.requests if path == "/tokenize"] == ["p0"]
+    assert app.state.router.sizer.backoff == {}
 
 
 @pytest.mark.parametrize(
@@ -1246,3 +1311,239 @@ async def test_a_request_that_both_sglang_engines_reject_answers_400(
 
     assert response.status_code == 400
     assert response.json()["error"]["message"] == "temperature must be non-negative"
+
+
+def media_chat(part: object, *, stream: bool = False) -> dict[str, object]:
+    """Chat request with one content part after a text part."""
+    content = [{"type": "text", "text": "hi"}, part]
+    return {**CHAT, "messages": [{"role": "user", "content": content}], "stream": stream}
+
+
+WEB = "https://media.example/a"
+
+
+@pytest.fixture
+def all_media(monkeypatch):
+    """Dialect of vLLM that takes images, video and audio, for the checks of each media URL."""
+    monkeypatch.setattr(VllmDialect, "media_types", ("image", "video", "audio"))
+
+
+@pytest.mark.usefixtures("all_media")
+@pytest.mark.parametrize("stream", [False, True], ids=["buffered", "streamed"])
+@pytest.mark.parametrize(
+    "part",
+    [
+        pytest.param({"type": "image_url", "image_url": {"url": WEB}}, id="image"),
+        pytest.param({"type": "video_url", "video_url": {"url": WEB}}, id="video"),
+        pytest.param({"type": "audio_url", "audio_url": {"url": WEB}}, id="audio"),
+        pytest.param({"type": "input_image", "image_url": WEB}, id="string"),
+        pytest.param({"image_url": WEB}, id="no-type"),
+        pytest.param({"type": "text", "text": "a", "video_url": WEB}, id="other-type"),
+        pytest.param({"type": "image_url", "image_url": {"url": "file:///a.png"}}, id="file"),
+        pytest.param({"image_url": {"url": {"url": WEB}}}, id="nested"),
+    ],
+)
+async def test_media_url_rejected_by_default(build, make_config, connect, engines, part, stream):
+    app = build(make_config(tokenize=True))
+
+    client = await connect(app)
+    response = await client.post("/v1/chat/completions", json=media_chat(part, stream=stream))
+
+    assert response.status_code == 400
+    assert response.json()["error"]["param"] == "messages"
+    assert engines.requests == []
+
+
+async def test_data_url_reaches_engines(client, engines):
+    body = media_chat({"type": "image_url", "image_url": {"url": "data:image/png;base64,AA=="}})
+
+    response = await client.post("/v1/chat/completions", json=body)
+
+    assert response.status_code == 200
+    assert [engines.legs(host)[0]["messages"] for host in ("p0", "d0")] == [body["messages"]] * 2
+
+
+@pytest.mark.parametrize(
+    ("url", "status"),
+    [
+        (WEB, 200),
+        ("HTTP://Media.Example:8080?a=1", 200),
+        ("https://other.example/a", 400),
+        ("https://sub.media.example/a", 400),
+        ("https://media.example@other.example/a", 400),
+        ("https://other.example\\@media.example/a", 400),
+        ("https://media.example\\@other.example/a", 400),
+        ("ftp://media.example/a", 400),
+        ("file://media.example/a", 400),
+        (f" {WEB}", 400),
+    ],
+)
+async def test_media_domains(build, make_config, connect, engines, url, status):
+    app = build(make_config(serving=ServingPolicy(media_domains=["media.example"])))
+
+    client = await connect(app)
+    body = media_chat({"image_url": {"url": url}})
+    response = await client.post("/v1/chat/completions", json=body)
+
+    assert response.status_code == status
+    assert bool(engines.requests) is (status == 200)
+
+
+def b64(data: bytes) -> str:
+    """Base64 text of data."""
+    return base64.b64encode(data).decode()
+
+
+WAV = b"RIFF\x24\x00\x00\x00WAVEfmt "
+ID3 = b"ID3\x04\x00\x00\x00\x00\x00\x02\x00\x00"
+AUDIO = [
+    pytest.param(WAV, id="wav"),
+    pytest.param(b"fLaC\x00\x00\x00\x22", id="flac"),
+    pytest.param(b"OggS\x00\x02", id="ogg"),
+    pytest.param(b"\xff\xfb\x90\x00", id="mp3"),
+    pytest.param(ID3 + b"\xff\xfb\x90\x00", id="mp3-id3"),
+    pytest.param(
+        b"ID3\x04\x00\x10\x00\x00\x00\x02\x00\x00" + bytes(10) + b"\xff\xfb\x90\x00",
+        id="id3-footer",
+    ),
+    pytest.param(ID3 + b"fLaC\x00\x00\x00\x22", id="flac-id3"),
+    pytest.param(b"RF64\xff\xff\xff\xffWAVEds64", id="rf64"),
+]
+NOT_AUDIO = [
+    pytest.param(b"plain text, not audio", id="text"),
+    pytest.param(ID3 + b"text", id="id3-without-frames"),
+    pytest.param(b"RIFF\x24\x00\x00\x00AVI LIST", id="riff-video"),
+    pytest.param(b"\xff\xe0" + b"plain text", id="reserved-mpeg"),
+    pytest.param(
+        b"ID3\x04\x00\x00\x00\x00\x7f\x7f" + b"\xff\xfb\x90\x00", id="id3-larger-than-data"
+    ),
+]
+
+
+@pytest.mark.usefixtures("all_media")
+@pytest.mark.parametrize("data", AUDIO)
+async def test_inline_audio_reaches_engines(client, engines, data):
+    for part in (
+        {"type": "audio_url", "audio_url": {"url": f"data:audio/x;base64,{b64(data)}"}},
+        {"type": "input_audio", "input_audio": {"data": b64(data), "format": "wav"}},
+    ):
+        response = await client.post("/v1/chat/completions", json=media_chat(part))
+
+        assert response.status_code == 200
+
+
+@pytest.mark.usefixtures("all_media")
+@pytest.mark.parametrize("data", NOT_AUDIO)
+@pytest.mark.parametrize("field", ["audio_url", "input_audio"])
+async def test_other_inline_audio_rejected(client, engines, data, field):
+    if field == "audio_url":
+        part = {"type": "audio_url", "audio_url": {"url": f"data:audio/wav;base64,{b64(data)}"}}
+    else:
+        part = {"type": "input_audio", "input_audio": {"data": b64(data), "format": "wav"}}
+
+    response = await client.post("/v1/chat/completions", json=media_chat(part))
+
+    assert response.status_code == 400
+    message = response.json()["error"]["message"]
+    assert message == f"{field} in messages must be WAV, FLAC, Ogg or MP3 audio in base64"
+    assert engines.requests == []
+
+
+@pytest.mark.usefixtures("all_media")
+@pytest.mark.parametrize(
+    "part",
+    [
+        pytest.param({"audio_url": {"url": f"data:audio/wav,{WAV.decode()}"}}, id="not-base64"),
+        pytest.param({"audio_url": {"url": "data:audio/wav;base64,UklGR@@@"}}, id="bad-base64"),
+        pytest.param({"input_audio": {"data": "UklGR@@@", "format": "wav"}}, id="bad-input-audio"),
+        pytest.param({"input_audio": b64(b"plain text")}, id="input-audio-string"),
+        pytest.param({"input_audio": {"data": b64(WAV), "format": "wav;base64,AA#"}}, id="format"),
+    ],
+)
+async def test_malformed_inline_audio_rejected(client, engines, part):
+    response = await client.post("/v1/chat/completions", json=media_chat(part))
+
+    assert response.status_code == 400
+    assert engines.requests == []
+
+
+@pytest.mark.usefixtures("all_media")
+@pytest.mark.parametrize("domains", [[], ["media.example"]], ids=["default", "listed"])
+async def test_inline_video_rejected(build, make_config, connect, engines, domains):
+    app = build(make_config(serving=ServingPolicy(media_domains=domains)))
+    client = await connect(app)
+    part = {
+        "type": "video_url",
+        "video_url": {"url": f"data:video/mp4;base64,{b64(b'....ftypisom')}"},
+    }
+
+    response = await client.post("/v1/chat/completions", json=media_chat(part))
+
+    assert response.status_code == 400
+    message = response.json()["error"]["message"]
+    assert message == "video_url in messages must be a web URL from a host in serving.media_domains"
+    assert engines.requests == []
+
+
+@pytest.mark.usefixtures("all_media")
+async def test_video_from_listed_host_reaches_engines(build, make_config, connect, engines):
+    app = build(make_config(serving=ServingPolicy(media_domains=["media.example"])))
+    client = await connect(app)
+
+    response = await client.post(
+        "/v1/chat/completions", json=media_chat({"type": "video_url", "video_url": {"url": WEB}})
+    )
+
+    assert response.status_code == 200
+
+
+@pytest.mark.usefixtures("all_media")
+@pytest.mark.parametrize(
+    "part",
+    [
+        pytest.param(
+            {"type": "text", "text": "a", "input_audio": {"data": b64(WAV)}}, id="other-type"
+        ),
+        pytest.param(
+            {"audio_url": {"url": f"data:audio/wav;rate=16000;base64,{b64(WAV)}"}}, id="parameters"
+        ),
+        pytest.param({"audio_url": {"url": f"DATA:audio/wav;BASE64,{b64(WAV)}"}}, id="uppercase"),
+    ],
+)
+async def test_inline_audio_variants_reach_engines(client, engines, part):
+    response = await client.post("/v1/chat/completions", json=media_chat(part))
+
+    assert response.status_code == 200
+
+
+@pytest.mark.usefixtures("all_media")
+@pytest.mark.parametrize(
+    "part",
+    [
+        pytest.param({"video_url": f"DATA:video/mp4;base64,{b64(b'....ftypisom')}"}, id="string"),
+        pytest.param(
+            {"type": "text", "text": "a", "video_url": {"url": "data:video/mp4;base64,AAAA"}},
+            id="other-type",
+        ),
+        pytest.param(
+            {"input_audio": {"data": ""}, "audio_url": {"url": "data:,a"}}, id="audio-url"
+        ),
+    ],
+)
+async def test_inline_media_variants_rejected(client, engines, part):
+    response = await client.post("/v1/chat/completions", json=media_chat(part))
+
+    assert response.status_code == 400
+    assert engines.requests == []
+
+
+@pytest.mark.usefixtures("all_media")
+async def test_media_io_kwargs_rejected(client, engines):
+    body = media_chat({"input_audio": {"data": b64(WAV), "format": "wav"}})
+    body["media_io_kwargs"] = {"audio": {"audio_backend": "pyav"}}
+
+    response = await client.post("/v1/chat/completions", json=body)
+
+    assert response.status_code == 400
+    assert response.json()["error"]["param"] == "media_io_kwargs"
+    assert engines.requests == []

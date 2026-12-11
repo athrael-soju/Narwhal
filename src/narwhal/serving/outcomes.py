@@ -13,6 +13,7 @@ from fastapi.responses import JSONResponse
 
 from ..engines.client import EngineError
 from ..engines.connector import HandoffExpired
+from ..engines.wire import local_resource_failure
 from .admission import PlacementRefused, QueueExpired
 
 
@@ -49,6 +50,7 @@ FAILED_REASONS = (
     "engine_rejected",
     "engine_error",
     "local_pool",
+    "local_resource",
     "invalid_response",
     "response_limit",
     "internal",
@@ -80,7 +82,7 @@ ERROR_RESPONSES = frozenset(
         (504, "request_expired"),
         (504, "expired"),
         (504, "handoff_expired"),
-        *((status, phase) for status in (502, 504) for phase in FAULT_PHASES),
+        *((status, phase) for status in (502, 503, 504) for phase in FAULT_PHASES),
     }
 )
 
@@ -223,6 +225,8 @@ def failure_reason(exc: BaseException, *, deadline_passed: bool) -> str:
         if 400 <= exc.status < 500:
             return "engine_rejected"
         return "engine_error"
+    if local_resource_failure(exc):
+        return "local_resource"
     if isinstance(exc, httpx.PoolTimeout):
         return "local_pool"
     if isinstance(exc, httpx.ConnectError | httpx.ConnectTimeout):

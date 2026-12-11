@@ -1,7 +1,8 @@
-"""Slow test timeout, fake subprocesses, disk syncs, asyncio, metrics, signing keys, promtool."""
+"""Shared fixtures for timeouts, subprocesses, syncs, metrics, signing, promtool and packages."""
 
 from __future__ import annotations
 
+import errno
 import functools
 import hashlib
 import hmac
@@ -15,6 +16,7 @@ from importlib.metadata import version
 from pathlib import Path
 from typing import Any
 
+import httpx
 import pytest
 from prometheus_client.parser import text_string_to_metric_families
 from pytest_subprocess.fake_process import FakeProcess
@@ -122,6 +124,13 @@ def anyio_backend() -> str:
     return "asyncio"
 
 
+def out_of_descriptors(number: int = errno.EMFILE) -> httpx.ConnectError:
+    """Connect error that httpx raises when the router has no file descriptor left."""
+    error = httpx.ConnectError("All connection attempts failed")
+    error.__context__ = OSError(number, os.strerror(number))
+    return error
+
+
 def families(text: str) -> dict[str, Any]:
     """Type, help text and series label names of each family in metrics text."""
     found: dict[str, Any] = {}
@@ -200,3 +209,19 @@ def promtool() -> Callable[..., subprocess.CompletedProcess[bytes]]:
         return subprocess.run(command, input=stdin, capture_output=True, check=False, cwd=folder)
 
     return run
+
+
+@pytest.fixture
+def distribution(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Callable[[str, str], Path]:
+    """Function that installs the metadata of a package on the import path."""
+    site = tmp_path / "site"
+    site.mkdir()
+    monkeypatch.syspath_prepend(str(site))
+
+    def install(name: str, version: str) -> Path:
+        info = site / f"{name.replace('-', '_')}-{version}.dist-info"
+        info.mkdir()
+        (info / "METADATA").write_text(f"Metadata-Version: 2.1\nName: {name}\nVersion: {version}\n")
+        return site
+
+    return install

@@ -21,9 +21,33 @@ The profile of the engine predicts the prefill time in seconds from the prompt l
 
 An engine prefills resident prompts in shared batches. To estimate their total prefill time, the scheduler subtracts each prompt's constant from its predicted time, sums the results and adds back the largest constant once. The constant is `cached_ttft_c` for a warm prefill and `ttft_c` otherwise. The scheduler then adds the full predicted time of the incoming request. The decode-slot projection, role control and [prefill on decode engines](#prefill-on-decode-engines) use the same estimate.
 
-A price meets the budget when it is at most `slo.ttft_s`. Among the engines that meet the budget, the scheduler picks the one with the fewest resident decode tokens, then the lowest price.
+Suppose two resident prompts have predicted prefill times of 0.25 s and 0.20 s, each with a 0.05 s constant. Together they account for (0.25 - 0.05) + (0.20 - 0.05) + 0.05 = 0.40 s. The incoming prompt adds 0.30 s. With no probation penalty, the total is 0.70 s.
 
-Suppose two resident prompts have predicted prefill times of 0.25 s and 0.20 s, each with a 0.05 s constant. Together they account for (0.25 - 0.05) + (0.20 - 0.05) + 0.05 = 0.40 s. The incoming prompt adds 0.30 s. With no probation penalty, the total is 0.70 s, which meets a `slo.ttft_s` of 2 s.
+### Queue time
+
+When the profile includes `ttft_queue_b` and `ttft_queue_c`, each prompt after the first in the queue adds its queue time:
+
+```text
+queue time = ttft_queue_c + ttft_queue_b * uncached prompt tokens
+```
+
+The incoming request joins the queue on the same terms, and the scheduler uses the larger of the queue-adjusted price and the base price (which adds the full predicted time of the incoming request). `narwhal-profile` measures queue time with concurrent prompts because a queued batch can take longer than one shared constant predicts. See [Profiles and cost models](profiles.md#queue-time).
+
+In the example, with a queue time of 0.05 s for each prompt, the queue of three prompts takes 0.20 + 0.15 + 0.25 + 0.05 + 2 * 0.05 = 0.75 s. That exceeds 0.70 s, so the price is 0.75 s. With a queue time of 0.01 s, the queue would take 0.67 s, so the price stays 0.70 s.
+
+Prefill seats and the role controller's projection of waiting prompts apply the same queue time to every prompt after the first on an engine. The role controller's demand estimate adds queue time to every arriving prompt because it does not track which engine each prompt joins.
+
+### Projected first token
+
+The scheduler compares a projected time to first token with `slo.ttft_s`:
+
+```text
+projected first token = time since arrival + max(prefill price, decode wait) + mean handoff delay
+```
+
+The decode wait is the time until the decode engine with the least lent prefill finishes that prefill, leaving out the engine that would run the prefill. A decode leg waits behind the prefill that its engine runs for other requests. The wait is zero unless decode engines run prefill. The handoff delay leaves out that wait, so the projection counts it once. For the handoff delay, see [Admission](admission.md#ttft-check).
+
+The projection meets the budget when it is at most `slo.ttft_s * (1 + serving.admission_margin)`, the budget of [admission](admission.md#ttft-check). Among the engines whose projection meets the budget, the scheduler picks the one with the fewest resident decode tokens, then the lowest price. When a lending decode engine is among the candidates, it picks the earliest projected first token instead.
 
 ## Decode price
 
@@ -64,13 +88,13 @@ With router-assigned roles, when no available engine has a role, any available e
 
 ## Requests that fit no engine
 
-When no candidate meets the budget, the scheduler still places the request and adds 1 to `unserved` in the state. It picks the engine with the fewest resident tokens of the other phase, then the lowest price. In `predictive` admission mode, the router checks the projected time to first token of the chosen prefill engine and refuses the request before the prefill starts. See [Admission and retries](admission.md).
+When no candidate meets the budget, the scheduler still places the request, choosing the engine with the fewest resident tokens of the other phase, then the lowest price. If no engine meets the budget, the scheduler places the prefill leg on a prefill engine rather than a lending decode engine. It increments `unserved` in the state when no candidate's price meets `slo.ttft_s` (excluding wait time and handoff delay, so ordinary queueing does not raise `unserved`). In `predictive` admission mode, the router checks the projected time to first token of the chosen prefill engine and refuses the request before prefill starts. See [Admission and retries](admission.md).
 
 ## Seats
 
 Each engine has a seat limit for each phase:
 
-- **Prefill seats**: The number of prompts of mean length that the engine prefills within `slo.ttft_s`, at least 1. The mean covers the prompts of the last `controller.reactive.window_s`.
+- **Prefill seats**: The number of prompts of mean length that the engine prefills within `slo.ttft_s`, at least 1. The mean covers the prompts of the last `controller.reactive.window_s`. When the profile has a [queue time](#queue-time), the scheduler also prices the seats as a queue and keeps the smaller count, so a measured queue time never adds seats.
 - **Decode seats**: The smaller of the sequence limit that the engine attests and the `decode_max_requests` of its profile.
 
 An engine whose limit for a phase is unknown has no seat limit in that phase. The prefill limit is unknown before the window has a prompt.
@@ -81,16 +105,27 @@ The `seats` object in the state reports the limits of each engine and the mean p
 
 ## Prefill on decode engines
 
-`serving.prefill_on_decode` lets a decode engine run the prefill of a request. A decode engine can lend prefill to a request when all of these are true:
+`serving.prefill_on_decode` lets a decode engine lend prefill capacity. The scheduler prices lent prefill cold because prefix cache evidence on an engine that only lends can be stale.
 
-- The engine has no pin, and the role controller has not reserved it for a role change.
-- Another decode engine is available.
-- The engine's profile has the measured slowdown that prefill causes to its decode streams.
-- The KV tokens on the engine, with the prompt, fit the limit in the profile.
-- Every stream on the engine stays within `slo.tpot_s` with the slowdown.
-- The prefill takes at most the profiled share of the time that the streams have left.
+### Lending eligibility
 
-The scheduler uses the prefill engines when one of them meets the budget. It uses the lending decode engines when only they meet the budget. The journal row of the request records the role of the engine that ran the prefill in `prefill_role`.
+A decode engine can lend prefill to a request only when all of these hold:
+
+- The engine is unpinned, not reserved for a role change, not on probation, and not stalled on a missed first-token deadline.
+- Another decode engine is available, and no decode legs are queued for decode seats.
+- A decode slot will be free on another engine when the lent prefill finishes (so the lender does not hold the prompt's KV waiting for a decode slot).
+- The engine's profile includes the measured decode slowdown caused by concurrent prefill.
+- Total KV tokens on the engine stay within the profile's limit, counting the new prompt and any prompts already prefilled for decode legs that have not yet pulled their KV.
+- Every active decode stream stays within `slo.tpot_s` under the slowdown, and the prefill takes at most the profiled share of the streams' remaining time.
+- Each decode leg awaiting its first token on the engine still finishes within 80% of its remaining first-token slack after adding the lent prefill (including the new prompt) and mean handoff delay. The 80% cap leaves headroom because lent prefill is priced from an idle curve but runs alongside decode batches.
+
+### Lender selection and queueing
+
+An eligible lending engine joins the candidate pool only when its projected first token beats every prefill engine by more than the delay the prefill adds to its decode legs plus 5% of `slo.ttft_s`. Active decode streams slow by `decode_prefill_slowdown` times the added prefill time, while legs awaiting a first token wait the full added prefill time. The 5% margin prevents prediction noise from shifting work onto decode engines. Once a lender joins, the scheduler picks the earliest projected first token as described in [Projected first token](#projected-first-token).
+
+The scheduler compares lenders against all prefill engines, including those with full seats. When `serving.queue_capacity` is above zero and the chosen prefill engine's seats are full, the request queues for a seat there instead of moving to a decode engine. When queueing is disabled, prefill seats do not constrain placement.
+
+Decode legs starting on a lending engine add the remaining resident lent prefill time to their first-token limit. See [KV handoff](kv-handoff.md#first-token-limit). Each request's journal row records the prefill engine's role in `prefill_role`.
 
 ## What the operator observes
 

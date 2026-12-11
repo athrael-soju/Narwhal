@@ -1,6 +1,10 @@
-"""Tests for the router's signature check of the attestations of engines in service."""
+"""Tests for the router's attestation, identity and readmission checks of engines."""
 
 from __future__ import annotations
+
+import errno
+import json
+from pathlib import Path
 
 import httpx
 import pytest
@@ -8,10 +12,22 @@ import pytest
 from narwhal.config import EngineSpec
 from narwhal.engines.attestation import AttestationDocument, EngineIdentity, make_attestation
 from narwhal.engines.attestation import sign_attestation as sign
-from narwhal.runtime.lifecycle.identity import attest_member, check_process_identities
+from narwhal.engines.wire import LocalFailure
+from narwhal.profiling.model import Profile
+from narwhal.profiling.store import ProfileStore
+from narwhal.runtime.lifecycle import identity, readmission
+from narwhal.runtime.lifecycle.identity import (
+    allow_profile_recovery,
+    attest_member,
+    capture_process_identities,
+    check_process_identities,
+)
+from narwhal.runtime.lifecycle.readmission import _Readmission
+from narwhal.serving.lifecycle_api import _drain
+from narwhal.serving.schemas import DrainIn
 
-from ..conftest import ATTESTATION_KEY
-from .conftest import ENGINES
+from ..conftest import ATTESTATION_KEY, out_of_descriptors
+from .conftest import DECODE_FIT, ENGINES
 
 pytestmark = pytest.mark.anyio
 STARTED = 1_700_000_000.5
@@ -130,3 +146,433 @@ async def test_an_engine_whose_attestation_signature_fails_leaves_placement_with
     assert router.lifecycle.events[-1]["reason"].startswith("attestation: attestation")
     assert engine_requests
     assert all("authorization" not in request.headers for request in engine_requests)
+
+
+@pytest.mark.parametrize(
+    ("error", "excluded"),
+    [
+        pytest.param(out_of_descriptors, [], id="out-of-descriptors"),
+        pytest.param(lambda: httpx.ConnectError("refused"), ["d0"], id="refused"),
+    ],
+)
+async def test_identity_check_ejects_only_on_engine_failure(attested_router, error, excluded):
+    def refuse(request: httpx.Request) -> httpx.Response:
+        raise error()
+
+    router = attested_router(httpx.MockTransport(refuse))
+    router.trust.grant("http://d0:8000", STARTED)
+
+    assert await check_process_identities(router, ["d0"]) == excluded
+    assert sorted(router.scheduler.ejected) == excluded
+    assert router.trust.allows("http://d0:8000") is not bool(excluded)
+
+
+@pytest.fixture
+def profiled(monkeypatch) -> None:
+    """Treat every attested engine as matching its profiles."""
+    monkeypatch.setattr(identity, "profile_generation_problems", lambda *args, **kwargs: [])
+
+
+def exhausted(transport: httpx.MockTransport) -> tuple[httpx.MockTransport, list[bool]]:
+    """Transport that fails as a router out of descriptors while its flag list is not empty."""
+    flag = [True]
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        if flag:
+            raise out_of_descriptors()
+        return transport.handler(request)
+
+    return httpx.MockTransport(handle), flag
+
+
+async def test_untrusted_engine_waits_for_deferred_identity_check(attested_router, serve, profiled):
+    transport, flag = exhausted(serve(signed))
+    router = attested_router(transport)
+
+    assert await check_process_identities(router, ["d0"]) == []
+    assert "d0" in router.scheduler.availability.unattested
+    assert not router.scheduler.ejected
+
+    flag.clear()
+
+    assert await check_process_identities(router, ["d0"]) == []
+    assert "d0" not in router.scheduler.availability.unattested
+    assert router.trust.allows("http://d0:8000")
+
+
+async def test_identity_check_defers_when_client_open_fails(attested_router, serve, monkeypatch):
+    router = attested_router(serve(signed))
+    router.trust.grant("http://d0:8000", STARTED)
+
+    def no_client(*args, **kwargs):
+        raise OSError(errno.EMFILE, "Too many open files")
+
+    monkeypatch.setattr(httpx, "AsyncClient", no_client)
+
+    assert await check_process_identities(router, ["d0"]) == []
+    assert router.trust.allows("http://d0:8000")
+
+
+async def test_identity_check_holds_engine_when_role_switch_blocked(
+    attested_router, serve, profiled, monkeypatch
+):
+    router = attested_router(serve(signed))
+
+    async def resume_role(iid: str) -> str:
+        return LocalFailure("ConnectError: [Errno 24] Too many open files")
+
+    monkeypatch.setattr(router, "resume_role", resume_role)
+
+    assert await check_process_identities(router, ["d0"]) == []
+    assert "d0" in router.scheduler.availability.unattested
+    assert not router.scheduler.ejected
+
+
+FAILURES = {
+    "out-of-descriptors": out_of_descriptors,
+    "refused": lambda: httpx.ConnectError("refused"),
+}
+
+
+@pytest.mark.parametrize(
+    ("failure", "error"),
+    [
+        ("out-of-descriptors", "ran out of local resources"),
+        ("no-client", "ran out of local resources"),
+        ("refused", "process identity unreadable: ConnectError"),
+    ],
+    ids=["out-of-descriptors", "no-client", "refused"],
+)
+async def test_drain_returns_503_on_failed_identity_capture(
+    attested_router, serve, monkeypatch, failure, error
+):
+    inner = serve(signed)
+    failing = [failure]
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        if failing and failure in FAILURES:
+            raise FAILURES[failure]()
+        return inner.handler(request)
+
+    router = attested_router(httpx.MockTransport(handle))
+    real = httpx.AsyncClient
+    if failure == "no-client":
+
+        def no_client(*args, **kwargs):
+            raise OSError(errno.EMFILE, "Too many open files")
+
+        monkeypatch.setattr(httpx, "AsyncClient", no_client)
+
+    response = await _drain(router, ["d0"], DrainIn(engines=["d0"]))
+
+    assert response.status_code == 503
+    assert error in json.loads(response.body)["error"]
+    assert router.lifecycle.records["d0"].state == "blocked"
+    assert "d0" not in router.scheduler.ejected
+    failing.clear()
+    monkeypatch.setattr(httpx, "AsyncClient", real)
+
+    response = await _drain(router, ["d0"], DrainIn(engines=["d0"]))
+
+    assert response.status_code == 200
+    assert router.lifecycle.records["d0"].old_process_start == STARTED
+
+
+async def test_drain_capture_propagates_non_local_os_error(attested_router, serve, monkeypatch):
+    router = attested_router(serve(signed))
+
+    def no_client(*args, **kwargs):
+        raise FileNotFoundError(errno.ENOENT, "no such file")
+
+    monkeypatch.setattr(httpx, "AsyncClient", no_client)
+
+    with pytest.raises(FileNotFoundError):
+        await capture_process_identities(
+            router.cfg,
+            ["d0"],
+            specs=router.membership.by_id(),
+            transport=router.lifecycle_transport,
+        )
+
+
+@pytest.fixture
+def key_unreadable(monkeypatch):
+    """Make reads of a file fail with an error number."""
+
+    def make(path: Path, number: int) -> None:
+        read = Path.read_text
+
+        def read_text(self: Path, *args, **kwargs) -> str:
+            if self == path:
+                raise OSError(number, "unreadable")
+            return read(self, *args, **kwargs)
+
+        monkeypatch.setattr(Path, "read_text", read_text)
+
+    return make
+
+
+@pytest.mark.parametrize(
+    ("number", "excluded"),
+    [(errno.EMFILE, []), (errno.EACCES, ["d0"])],
+    ids=["out-of-descriptors", "denied"],
+)
+async def test_router_reuses_last_key_only_on_emfile(
+    attested_router, serve, profiled, key_unreadable, number, excluded
+):
+    router = attested_router(serve(signed))
+    router.trust.grant("http://d0:8000", STARTED)
+    assert await check_process_identities(router, ["d0"]) == []
+    key_unreadable(router.cfg.attestation_key_path, number)
+    router.trust.revoke("http://d0:8000")
+
+    assert await check_process_identities(router, ["d0"]) == excluded
+    assert router.trust.allows("http://d0:8000") is not bool(excluded)
+    assert "d0" not in router.scheduler.availability.unattested
+
+
+async def test_rotated_attestation_key_applies_live(attested_router, serve, profiled):
+    router = attested_router(serve(signed))
+    router.trust.grant("http://d0:8000", STARTED)
+    assert await check_process_identities(router, ["d0"]) == []
+    router.cfg.attestation_key_path.write_text("6b" * 32)
+
+    assert await check_process_identities(router, ["d0"]) == ["d0"]
+
+
+@pytest.mark.parametrize(
+    ("error", "ejected"),
+    [
+        pytest.param(out_of_descriptors, [], id="out-of-descriptors"),
+        pytest.param(lambda: httpx.ConnectError("refused"), ["d0"], id="refused"),
+    ],
+)
+async def test_profile_check_ejects_only_on_engine_failure(
+    attested_router, tmp_path, error, ejected
+):
+    store = ProfileStore(tmp_path / "profiles.json", load=False)
+    store.put(Profile("d0", 1e-7, 1e-4, 0.02, 1e-4, 0.01, **DECODE_FIT))
+
+    def refuse(request: httpx.Request) -> httpx.Response:
+        raise error()
+
+    router = attested_router(httpx.MockTransport(refuse))
+
+    assert await allow_profile_recovery(router, "d0") is False
+    assert sorted(router.scheduler.ejected) == ejected
+
+
+@pytest.fixture
+def validation(attested_router, monkeypatch):
+    """Make a readmission of d0 with p0 as its peer, over a transport, with healthy engines."""
+
+    def make(transport: httpx.MockTransport, health: bool | None = True) -> _Readmission:
+        router = attested_router(transport)
+
+        async def healthy(url: str) -> bool | None:
+            return health
+
+        monkeypatch.setattr(router.engines, "healthy", healthy)
+        for spec in router.membership:
+            router.trust.grant(spec.url, STARTED)
+        gates = _Readmission(router, ["d0"], False, transport, None, None)
+        gates.participants = [router.membership.spec("d0"), router.membership.spec("p0")]
+        return gates
+
+    return make
+
+
+@pytest.mark.parametrize(
+    ("error", "trusted", "inconclusive"),
+    [
+        pytest.param(out_of_descriptors, True, True, id="out-of-descriptors"),
+        pytest.param(lambda: httpx.ConnectError("refused"), False, False, id="refused"),
+    ],
+)
+async def test_readmission_keeps_unreadable_peer_trust(validation, error, trusted, inconclusive):
+    def refuse(request: httpx.Request) -> httpx.Response:
+        raise error()
+
+    gates = validation(httpx.MockTransport(refuse))
+    peer = gates.router.membership.spec("p0")
+
+    async with httpx.AsyncClient(transport=gates.transport) as client:
+        await gates._attest(client, peer, {})
+
+    assert gates.router.trust.allows(peer.url) is trusted
+    assert gates.outcome.inconclusive is inconclusive
+
+
+async def test_readmission_inconclusive_on_health_check_error(validation, serve):
+    gates = validation(serve(signed), health=None)
+    target = gates.router.membership.spec("d0")
+
+    async with httpx.AsyncClient(transport=gates.transport) as client:
+        await gates._attest(client, target, {})
+
+    assert gates.outcome.inconclusive
+    assert "health check could not run" in gates.outcome.failures["d0"][0]
+
+
+@pytest.mark.parametrize(
+    ("error", "ejected"),
+    [
+        pytest.param(out_of_descriptors, [], id="out-of-descriptors"),
+        pytest.param(lambda: httpx.ConnectError("refused"), ["d0", "p0"], id="refused"),
+    ],
+)
+async def test_readmission_ejects_only_on_identity_failure(validation, monkeypatch, error, ejected):
+    gates = validation(httpx.MockTransport(lambda request: httpx.Response(404)))
+
+    async def unread(*args, **kwargs):
+        raise error()
+
+    monkeypatch.setattr(readmission, "read_attestation", unread)
+
+    assert await gates._identities_unchanged() is False
+    assert sorted(gates.router.scheduler.ejected) == ejected
+
+
+def failing(transport: httpx.MockTransport, path: str, error) -> httpx.MockTransport:
+    """Transport that raises an error for requests to a path and passes the rest on."""
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        if request.url.path == path:
+            raise error()
+        return transport.handler(request)
+
+    return httpx.MockTransport(handle)
+
+
+LEG_ERRORS = [
+    pytest.param(out_of_descriptors, True, id="out-of-descriptors"),
+    pytest.param(lambda: httpx.ConnectError("refused"), False, id="refused"),
+]
+
+
+@pytest.mark.parametrize(("error", "inconclusive"), LEG_ERRORS)
+async def test_readmission_inconclusive_on_model_list_error(
+    validation, serve, monkeypatch, error, inconclusive
+):
+    monkeypatch.setattr(readmission, "profile_generation_problems", lambda *a, **k: [])
+    gates = validation(failing(serve(signed), "/v1/models", error))
+
+    async with httpx.AsyncClient(transport=gates.transport) as client:
+        await gates._attest(client, gates.router.membership.spec("d0"), {})
+
+    assert gates.outcome.inconclusive is inconclusive
+    assert "model list" in gates.outcome.failures["d0"][0]
+
+
+@pytest.mark.parametrize(("error", "inconclusive"), LEG_ERRORS)
+async def test_readmission_inconclusive_on_generation_error(validation, serve, error, inconclusive):
+    gates = validation(failing(serve(signed), "/v1/completions", error))
+    target = gates.router.membership.spec("d0")
+    gates.identities["d0"] = EngineIdentity("1", STARTED)
+
+    async with httpx.AsyncClient(transport=gates.transport) as client:
+        await gates._check_target(client, target)
+
+    assert gates.outcome.inconclusive is inconclusive
+    assert "generation" in gates.outcome.failures["d0"][0]
+
+
+@pytest.mark.parametrize(
+    ("switched", "inconclusive"),
+    [
+        pytest.param(LocalFailure("ConnectError: [Errno 24]"), True, id="out-of-descriptors"),
+        pytest.param("engine refused the role", False, id="refused"),
+    ],
+)
+async def test_readmission_role_switch_error_is_local(
+    validation, serve, monkeypatch, switched, inconclusive
+):
+    monkeypatch.setattr(readmission, "profile_generation_problems", lambda *a, **k: [])
+    gates = validation(serve(signed))
+
+    async def resume_role(iid: str) -> str:
+        return switched
+
+    monkeypatch.setattr(gates.router, "resume_role", resume_role)
+
+    async with httpx.AsyncClient(transport=gates.transport) as client:
+        await gates._attest(client, gates.router.membership.spec("d0"), {})
+
+    assert gates.outcome.local.get("d0", 0) == int(inconclusive)
+    assert "role switch" in gates.outcome.failures["d0"][0]
+
+
+@pytest.mark.parametrize(("error", "inconclusive"), LEG_ERRORS)
+async def test_readmission_inconclusive_on_handoff_error(
+    validation, serve, monkeypatch, error, inconclusive
+):
+    gates = validation(serve(signed))
+    gates.by_id = gates.router.membership.by_id()
+
+    async def unchanged() -> bool:
+        return True
+
+    async def start_handoff(*args, **kwargs):
+        raise error()
+
+    monkeypatch.setattr(gates, "_identities_unchanged", unchanged)
+    monkeypatch.setattr(gates.router.engines, "start_handoff", start_handoff)
+
+    assert await gates._handoff("p0", "d0", {})
+
+    assert gates.outcome.inconclusive is inconclusive
+    assert sorted(gates.outcome.failures) == ["d0", "p0"]
+    assert sum(gates.outcome.fabric.values()) == (0 if inconclusive else 2)
+
+
+@pytest.mark.parametrize(
+    ("number", "raised"),
+    [(errno.EMFILE, None), (errno.ENOENT, FileNotFoundError)],
+    ids=["out-of-descriptors", "missing-file"],
+)
+async def test_readmission_inconclusive_on_client_open_error(
+    validation, serve, monkeypatch, number, raised
+):
+    gates = validation(serve(signed))
+
+    def no_client(*args, **kwargs):
+        raise OSError(number, "no client")
+
+    monkeypatch.setattr(readmission.httpx, "AsyncClient", no_client)
+
+    if raised is not None:
+        with pytest.raises(raised):
+            await gates.run()
+        return
+    outcome = await gates.run()
+
+    assert outcome.inconclusive
+    assert "validation could not start" in outcome.failures["d0"][0]
+
+
+@pytest.mark.parametrize(("health", "inconclusive"), [(None, True), (False, False)])
+async def test_readmission_inconclusive_on_final_health_error(
+    validation, serve, monkeypatch, health, inconclusive
+):
+    gates = validation(serve(signed))
+
+    async def passed(*args, **kwargs) -> bool:
+        return True
+
+    async def nothing(*args, **kwargs) -> None:
+        return None
+
+    async def healthy(url: str) -> bool | None:
+        return health
+
+    for name in ("_attest", "_check_target"):
+        monkeypatch.setattr(gates, name, nothing)
+    for name in ("_handoff", "_identities_unchanged"):
+        monkeypatch.setattr(gates, name, passed)
+    monkeypatch.setattr(gates, "_fabric_pairs", lambda: True)
+    monkeypatch.setattr(gates.router.engines, "healthy", healthy)
+
+    outcome = await gates.run()
+
+    assert outcome.inconclusive is inconclusive
+    assert "final health" in outcome.failures["d0"][0]

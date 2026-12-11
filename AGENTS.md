@@ -31,8 +31,15 @@ make check
 
 Replace `<package>` with the package you changed.
 
+- Run `make check` once before the pull request is marked ready for review. After that, CI checks each push, so run only the tests for the package you changed. Run `make check` again after you change generated files, documentation, or tooling.
+- When a command runs in the background, wait for its completion notice. Do not poll its output with `sleep`.
+- When you review a pull request, do not run `make check` again on a commit that already lists its result.
+
 ## Opening a pull request
 
 - Open pull requests as drafts using the [pull request template](.github/PULL_REQUEST_TEMPLATE.md).
 - List each check and its result under `Checks`, and back up any claims about GPU fleets with a live test.
 - Leave the confirmation box unticked so the human reviewer can review the diff, tick it, and mark the pull request ready for review.
+- If the issue does not have a `test:` label yet, add the one that the [live tests](DEVELOPMENT.md#live-tests) table gives for the changed paths.
+- When the PR description lists passing results of the required live tests and the tested commit SHA, add the `test: GPU results accepted` label after your latest push. Never add `test: GPU test waived`.
+- If a review asks for more than a small fix, convert the pull request to a draft with `gh pr ready --undo`. Make the changes, run `make check`, and ask the reviewer to mark it ready again.

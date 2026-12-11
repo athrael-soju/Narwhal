@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import errno
+import os
+
 import httpx
 import pytest
 
@@ -14,6 +17,7 @@ from narwhal.engines.trust import (
     connection_hooks,
     on_connect,
 )
+from narwhal.engines.wire import local_failure
 
 from .conftest import STARTED, routes, vllm_routes
 
@@ -85,6 +89,22 @@ async def test_check_process_refuses_an_engine_whose_identity_is_unreadable():
 
     with pytest.raises(httpx.ConnectError, match="no metrics"):
         await check_process(URL, EngineTrust(attested=True), unreadable)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("number", "raised"),
+    [(errno.EMFILE, httpx.ConnectError), (errno.ENOENT, FileNotFoundError)],
+    ids=["out-of-descriptors", "missing-file"],
+)
+async def test_check_process_treats_local_os_error_as_refusal(number, raised):
+    async def unreadable(url: str) -> float:
+        raise OSError(number, os.strerror(number))
+
+    with pytest.raises(raised) as caught:
+        await check_process(URL, EngineTrust(attested=True), unreadable)
+
+    assert local_failure(caught.value) is (number == errno.EMFILE)
 
 
 @pytest.mark.anyio
