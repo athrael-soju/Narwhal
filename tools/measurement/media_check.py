@@ -59,7 +59,6 @@ CHAT = "/v1/chat/completions"
 # Repeats of the filler text in the text that both requests of a pair share: about 2,500 tokens,
 # more than two cache blocks of a hybrid attention model, which caches blocks of up to 896 tokens.
 CACHE_FILLERS = 72
-# Part of the name of an engine metric that counts prefix cache hits, as vLLM reports them.
 PREFIX_HITS = "prefix_cache_hits"
 QUESTION = "Read the 8-digit number in the image. Reply with the digits only."
 # Shortest and longest image widths. The largest noisy image takes about 1.8 MB.
@@ -74,9 +73,7 @@ MIN_SCALE = 8
 # A vision model misreads larger digits more often, so the digits keep this size in large images.
 MAX_SCALE = 10
 WHITE = b"\xff\xff\xff"
-# Maps random bytes to the light values 192 to 255, so that the black digits stand out.
 LIGHT = bytes(value | 0xC0 for value in range(256))
-# 5 by 7 bitmaps of the digits, one string of 5 pixels per row.
 GLYPHS = {
     "0": ("01110", "10001", "10001", "10001", "10001", "10001", "01110"),
     "1": ("00100", "01100", "00100", "00100", "00100", "00100", "01110"),

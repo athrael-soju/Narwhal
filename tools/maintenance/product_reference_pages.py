@@ -104,7 +104,6 @@ MEDIA_TYPES_INTRO = (
     "For any other media type, it returns HTTP 400 before any engine receives the request."
 )
 
-# Label of each media type that the router reads from a content part.
 MEDIA_LABELS = {"image": "Images", "video": "Video", "audio": "Audio", "embedding": "Embeddings"}
 
 MEDIA_PARTS = (

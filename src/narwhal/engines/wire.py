@@ -42,7 +42,6 @@ class LocalFailure(str):
 
 def local_resource_failure(exc: BaseException | None) -> bool:
     """Whether an error, or the first OS error in its cause chain, is a local resource error."""
-    # A local error (such as EMFILE) happened in the router before any packet reached the engine.
     seen: set[int] = set()
     while exc is not None and id(exc) not in seen:
         seen.add(id(exc))
@@ -473,7 +472,6 @@ class WireClient:
         vouch: Vouch | None = None,
     ) -> AsyncIterator[WireResponse]:
         """Post a JSON body and yield the response once its headers arrive."""
-        # `on_connection` runs on acquiring a pool slot; `on_connected` runs once connected.
         parts = urlsplit(url)
         host = parts.hostname or ""
         port = parts.port or 80

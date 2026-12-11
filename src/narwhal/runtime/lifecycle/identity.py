@@ -138,9 +138,6 @@ async def check_process_identities(
         ]
 
         def deferred(spec: EngineSpec, cause: object, *, hold: bool) -> tuple[None, str]:
-            # The router ran out of local resources, which says nothing about the engine:
-            # check it again on the next pass, and keep it out of placement meanwhile when it
-            # holds no trust yet or its role is unknown.
             log.info(
                 "%s: identity check deferred; router out of local resources: %s",
                 spec.iid,

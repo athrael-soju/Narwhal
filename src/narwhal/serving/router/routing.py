@@ -75,8 +75,6 @@ if TYPE_CHECKING:
     from ...runtime.state import HandoffWriter
 
 log = logging.getLogger("narwhal.router")
-# Waits before the router retries a role switch after running out of local resources.
-# The last wait repeats until the switch runs.
 LOCAL_SWITCH_RETRY_S = (1.0, 2.0, 4.0, 8.0, 15.0)
 
 
@@ -498,8 +496,6 @@ class NarwhalRouter:
                     error,
                     wait,
                 )
-                # The engine stays out of placement as an idle engine switching into the role,
-                # and the controller moves no other engine until this switch runs.
                 waiting = availability.wait_for_switch(iid, role, error)
                 availability.switching.add(iid)
                 self.scheduler.refresh_floor_state()

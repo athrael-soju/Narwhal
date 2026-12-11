@@ -272,7 +272,6 @@ async def readmit(router: NarwhalRouter, after_s: float) -> list[str]:
             else:
                 router.lifecycle.validation_failed(outcome)
                 if outcome.inconclusive:
-                    # The router ran out of local resources, so the engines are not at fault.
                     router.lifecycle.retry_soon(engines)
                 elif recovery_wave:
                     router.lifecycle.wave_tried(group.pair)

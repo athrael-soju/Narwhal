@@ -451,7 +451,6 @@ class EngineClient:
             if not strict:
                 return None
             if not connected and not isinstance(exc, httpx.TimeoutException):
-                # The deadline passed before the engine took the connection.
                 late = httpx.ConnectTimeout(f"no connection within {timeout_s:g}s")
                 raise EngineError(
                     "tokenize", url, 504, f"connect exceeded {timeout_s:g}s"

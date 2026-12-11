@@ -331,8 +331,7 @@ _KEYS: dict[Path, bytes] = {}
 
 def fleet_attestation_key(path: Path | None) -> bytes:
     """Attestation key read from its file, or the last cached key if the router is out of FDs."""
-    # Re-reading on each attestation picks up rotated keys without a restart. Known limit: a key
-    # rotated while descriptors are exhausted takes effect once descriptors free up again.
+    # A key rotated while FDs are exhausted takes effect once descriptors free up again.
     try:
         key = read_attestation_key(path)
     except OSError as exc:

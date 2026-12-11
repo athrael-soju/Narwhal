@@ -107,7 +107,6 @@ def _inline_error(name: str, value: Any) -> str | None:
     elif name in ("image_url", "input_image"):
         size = image_size(value)
         if size is not None and size[0] * size[1] > DECODED_PIXELS:
-            # Engines decode images with Pillow, which refuses this many pixels with an error.
             return (
                 f"{name} in messages is an image of {size[0]} by {size[1]} pixels, more than "
                 f"the {DECODED_PIXELS:,} that engines decode"
@@ -132,7 +131,6 @@ def _media_error(
             if untested := sorted(part_media(part).difference(media_types)):
                 return f"{untested[0]} input in messages is not supported by {backend}"
             if part.get("uuid") is not None:
-                # An engine takes the media of a part with a uuid from a cache of other requests.
                 return "uuid in messages is not supported: engines would reuse cached media"
             kind = part.get("type")
             if kind is not None and (not isinstance(kind, str) or kind not in kinds):
