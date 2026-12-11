@@ -30,10 +30,10 @@ The router checks these rules before it places a request, and returns HTTP 400 w
 - `prompt` contains one prompt: a string, an array of token IDs, or a single-element array wrapping one of those.
 - `prompt_embeds` contains one prompt; when set, `prompt` must be absent or empty.
 - `messages` is an array of objects.
-- Each media part in `messages` is of a type that the backend is tested with, the `type` of each content part is a text type or the part type of such a media type, and no content part sets `uuid`. See [Media types](../backends.md#media-types).
-- Each image in a `data:` URL in `messages` has at most 178,956,970 pixels, the most that the Pillow library of the engines decodes.
+- Every media part in `messages` uses a media type tested on the backend, every content part's `type` is a supported text type or tested media part type, and no content part sets `uuid`. See [Media types](../backends.md#media-types).
+- Each image in a `data:` URL in `messages` has at most 178,956,970 pixels, the maximum that Pillow decodes on the engines.
 - Each `image_url` and `audio_url` in `messages` is a `data:` URL, or an HTTP or HTTPS URL whose host is in `serving.media_domains`. Each `video_url` is an HTTP or HTTPS URL on such a host.
-- Inline audio, in an `audio_url` `data:` URL or an `input_audio` part, is WAV, FLAC, Ogg or MP3 in base64. See [Media URLs](../../concepts/security.md#media-urls).
+- Inline audio, in an `audio_url` `data:` URL or an `input_audio` part, is WAV, FLAC, Ogg, or MP3 in base64. See [Media URLs](../../concepts/security.md#media-urls).
 - `media_io_kwargs` and `mm_processor_kwargs` are absent.
 - `n` and `best_of` are at most 1: the prefill leg runs with `max_tokens=1`, and the two legs would sample differently.
 - The output limit, `max_completion_tokens` or else `max_tokens`, is not below the smallest output limit of the backend.
@@ -43,7 +43,7 @@ The router checks these rules before it places a request, and returns HTTP 400 w
 
 The router returns HTTP 413 if the request body exceeds `serving.max_request_bytes`, and HTTP 404 (`model_not_found`) if `model` does not match the served model.
 
-Media in a `data:` URL counts toward `serving.max_request_bytes` in base64, which takes 4 bytes for every 3 bytes of the file. With the default limit of 4 MiB (4,194,304 bytes), a request carries at most 3 MiB (3,145,728 bytes) of inline media, less three quarters of the size of the rest of the body. To accept larger media, raise `serving.max_request_bytes`.
+Media in a `data:` URL counts toward `serving.max_request_bytes` in base64, which takes 4 bytes for every 3 bytes of the file. With the default limit of 4 MiB (4,194,304 bytes), a request carries at most 3 MiB (3,145,728 bytes) of inline media, minus three-quarters of the remaining body size. To accept larger media, raise `serving.max_request_bytes`.
 
 ## Backend fields and output limits
 
@@ -63,7 +63,7 @@ With `stream: true`, the router relays the server-sent events of the decode engi
 - `expired`: The request deadline, `serving.request_timeout_s`, passed.
 - `failed`: The request failed for another reason, such as an engine failure.
 
-Without `stream`, the router reads the decode stream and returns one JSON object with one choice, in the form of the route. A decode stream with more than one output sequence fails the request with HTTP 502. When the decode stream has no `usage`, the router adds one with the output tokens it counted and the prompt tokens that the decode engine reported. If the engine reported none, the router uses its own count or estimate of the prompt. It leaves out `usage` when it only estimated the length of a prompt with media, because that estimate can be far off.
+Without `stream`, the router reads the decode stream and returns one JSON object with one choice, in the form of the route. A decode stream with more than one output sequence fails the request with HTTP 502. When the decode stream omits `usage`, the router adds a `usage` object using the output tokens it counted and the prompt tokens the decode engine reported. If the engine did not report a prompt token count, the router uses its own prompt count or estimate. It leaves out `usage` when it only estimated the length of a prompt with media, because that estimate can be far off.
 
 Every response carries `x-request-id`, the request ID the router assigns, except the HTTP 500 of an unhandled error. The router forwards an `x-request-id` header of the client to the engines and records it in the journal as `client_rid`.
 

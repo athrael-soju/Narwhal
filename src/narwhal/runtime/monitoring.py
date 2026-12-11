@@ -297,7 +297,7 @@ async def attested(router: NarwhalRouter, engines: list[str]) -> list[str]:
     except OSError as exc:
         if not local_failure(exc):
             raise
-        log.info("readmission deferred; the router ran out of its own resources: %s", exc)
+        log.info("readmission deferred; router out of local resources: %s", exc)
         return []
     async with client:
 
@@ -347,7 +347,7 @@ async def sweep_liveness(router: NarwhalRouter, *, eject: bool = True) -> list[s
             continue
         if ok is None:
             log.info(
-                "liveness %s: probe inconclusive (control pool busy or router out of its own "
+                "liveness %s: probe inconclusive (control pool busy or router out of local "
                 "resources); sweep skipped",
                 iid,
             )

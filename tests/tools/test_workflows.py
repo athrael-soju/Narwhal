@@ -923,7 +923,7 @@ def test_codeql_runs_on_every_pull_request_to_main():
     assert set(found) == {"push", "pull_request", "schedule", "workflow_dispatch"}
 
 
-def test_the_fuzzer_runs_nightly_for_10_minutes_and_keeps_each_failing_input():
+def test_fuzz_workflow_runs_nightly_and_uploads_failures():
     workflow = load("fuzz.yml")
     found = triggers(workflow)
     job = workflow["jobs"]["completion-body"]

@@ -243,8 +243,8 @@ FAILURES = {
 @pytest.mark.parametrize(
     ("failure", "error"),
     [
-        ("out-of-descriptors", "ran out of its own resources"),
-        ("no-client", "ran out of its own resources"),
+        ("out-of-descriptors", "ran out of local resources"),
+        ("no-client", "ran out of local resources"),
         ("refused", "process identity unreadable: ConnectError"),
     ],
     ids=["out-of-descriptors", "no-client", "refused"],

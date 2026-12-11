@@ -34,12 +34,12 @@ To let vLLM engines download media, list the hosts in `spec.serving.mediaDomains
 
 The list checks host names, not the addresses they resolve to. List only hosts whose DNS records and content you trust.
 
-Some audio and video formats can refer to other files, which the engine's decoder then reads from its own network. The router also checks media sent inline in a request:
+Some audio and video formats can refer to other files, which the engine's decoder then reads from its own network. For any backend that accepts a media type, the router also enforces inline checks (today only images on vLLM are accepted; see [Media types](../reference/backends.md#media-types)):
 
-- Audio in an `audio_url` `data:` URL or an `input_audio` part must start as a WAV, FLAC, Ogg or MP3 file, in base64. The router checks the start of the file, not the declared type. An engine that can't decode the rest of the file may pass it to another decoder, so this check narrows the risk without removing it.
-- Video must come from a host in `spec.serving.mediaDomains`. The router refuses video in `data:` URLs, so SGLang and TensorRT-LLM fleets accept no video.
-- Images in `data:` URLs reach the engines unchanged.
-- The router refuses the `media_io_kwargs` request field, which lets some vLLM versions choose the decoder for a request.
+- Inline audio in an `audio_url` `data:` URL or an `input_audio` part must start with a WAV, FLAC, Ogg, or MP3 header in base64. The router inspects the start of the decoded bytes, not the declared MIME type; an engine that fails to decode the rest of the payload may fall back to another decoder, so this check narrows the risk without removing it.
+- Video URLs must use HTTP or HTTPS on a host in `spec.serving.mediaDomains`. The router rejects video in `data:` URLs.
+- Images in `data:` URLs up to 178,956,970 pixels reach the engines unchanged; larger images return HTTP 400.
+- The router rejects the `media_io_kwargs` request field, which lets some vLLM versions choose the decoder for a request.
 
 The router can't check a file that an engine downloads from a listed host. Limit the engines' outbound network access to the hosts they need, such as the listed media hosts, the image registry and the model store. The router's checks add to that limit and don't replace it.
 

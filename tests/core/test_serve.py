@@ -115,9 +115,7 @@ def test_a_bad_fleet_or_router_token_exits_with_status_2_naming_it(
     ],
     ids=["hard", "nr-open-below-hard", "unlimited-hard", "macos", "already-raised", "unlimited"],
 )
-def test_the_router_raises_its_open_file_limit_as_far_as_allowed(
-    limits, tmp_path, caplog, before, nr_open, after
-):
+def test_raise_open_file_limit_to_hard_limit(limits, tmp_path, caplog, before, nr_open, after):
     limits[:] = before
     if nr_open is None:
         (tmp_path / "nr_open").unlink()
@@ -131,7 +129,7 @@ def test_the_router_raises_its_open_file_limit_as_far_as_allowed(
     assert "open file limit" in caplog.text
 
 
-def test_a_refused_raise_keeps_the_limit_and_warns(limits, monkeypatch, caplog):
+def test_refused_open_file_limit_keeps_value_and_warns(limits, monkeypatch, caplog):
     def refuse(kind: int, values: tuple[int, int]) -> None:
         raise ValueError("not allowed")
 
@@ -143,13 +141,13 @@ def test_a_refused_raise_keeps_the_limit_and_warns(limits, monkeypatch, caplog):
     assert "the system refused open file limits of 524288: not allowed" in caplog.text
 
 
-def test_a_platform_without_resource_limits_is_left_alone(monkeypatch):
+def test_missing_resource_module_returns_none(monkeypatch):
     monkeypatch.setitem(sys.modules, "resource", None)
 
     assert raise_open_file_limit() is None
 
 
-def test_serve_raises_the_open_file_limit_before_it_starts(limits, tmp_path):
+def test_serve_raises_open_file_limit_on_startup(limits, tmp_path):
     serve(["--fleet", str(tmp_path / "missing.json"), "--port", "0"])
 
     assert limits == [524288, 524288]

@@ -63,10 +63,8 @@ class RequestSizer:
         self._estimates_logged = (0, float("-inf"))
 
     async def size(self, body: dict[str, Any]) -> Sizing:
-        """Prompt token count of a body, its prefix cache evidence and the source of the count.
-
-        The source is `prompt` for token IDs, `engine` for an engine's count and `estimate`.
-        """
+        """Prompt token count, per-engine prefix cache evidence, and count source."""
+        # Source is `prompt` for token IDs, `engine` for an engine count, or `estimate`.
         prompt = body.get("prompt")
         if (
             "messages" not in body

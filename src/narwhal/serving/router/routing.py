@@ -521,7 +521,7 @@ class NarwhalRouter:
                 self.scheduler.eject(iid, "role_switch")
 
     def _switch_stopped(self, iid: str, instance: Instance | None, role: Role) -> str:
-        """Why a role switch that waits to run again no longer applies, or an empty string."""
+        """Reason to stop retrying a pending role switch, or an empty string."""
         availability = self.scheduler.availability
         current = self.monitor.instances.get(iid)
         if self.lease_lost:

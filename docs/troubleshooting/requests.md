@@ -70,7 +70,7 @@ The router rejects new requests while its event loop lag, or the median request 
 
 1. Read the two values in the message to see which delay reached the threshold.
 2. Check the CPU that the router process has on its host. Another process that takes the CPU of the router raises the loop lag.
-3. If clients send media, check the size of the images. The sizing delay includes the time that an engine takes to decode and process the media of a request before it counts the tokens. A rising `narwhal_media_length_estimates_total`, or journal rows with `input_len_source` set to `estimate` while `engine.tokenize` is on, show requests with media that no engine counted within `engine.tokenize_timeout_s`. If `input_estimate` differs much from `input_len` in rows counted by an engine, set `serving.media_min_pixels` and `serving.media_max_pixels` from the model's `preprocessor_config.json`. See [Prompt length of media](../concepts/architecture.md#prompt-length-of-media).
+3. If clients send media, check image sizes. Sizing delay includes the time an engine spends decoding and processing media before counting tokens. If `narwhal_media_length_estimates_total` rises (or journal rows record `input_len_source: "estimate"` while `engine.tokenize` is enabled), engines are not finishing media tokenization within `engine.tokenize_timeout_s`. If `input_estimate` differs significantly from `input_len` on engine-counted rows, set `serving.media_min_pixels` and `serving.media_max_pixels` from the model's `preprocessor_config.json`. See [Media prompt sizing](../concepts/architecture.md#media-prompt-sizing).
 4. Lower the request rate at the router.
 
 ## HTTP 503 with `Router is not ready`
@@ -100,11 +100,11 @@ The last two count in `narwhal_failed_total{reason="no_engine"}`.
 
 ## HTTP 503 with `Router could not open an engine connection`
 
-The router ran out of file descriptors or memory while it opened a connection to an engine. The error type is the phase that failed, and the request counts in `narwhal_failed_total{reason="local_resource"}`. The router keeps the engine in placement and logs a warning at most once every 10 seconds. While no descriptor is left, the router also closes new client connections without a response, so some clients see a closed connection instead of this error.
+The router ran out of file descriptors or memory while opening a connection to an engine. The router sets `error.type` to the phase that failed and increments `narwhal_failed_total{reason="local_resource"}`. The router keeps the engine in placement and logs a warning at most once every 10 seconds. When the router has no free file descriptors, it also closes new client connections without a response, so some clients see a closed connection instead of this error.
 
-1. Find the `open file limit` line in the router log. At start, the router raises its soft limit as close to the hard limit as the system allows.
-2. Compare the number of entries in `/proc/<pid>/fd` of the router process with that limit. Each request that the router serves or queues holds its client connection, and each engine leg holds another.
-3. Raise the hard limit for the router process, or lower `--max-concurrent` of `narwhal-serve` and `serving.queue_capacity`.
+1. Find the `open file limit` line in the router log. At startup, the router raises its soft open-file limit as close to the hard limit as the system allows.
+2. Compare the open descriptor count in `/proc/<pid>/fd` for the router process against that limit. Each active or queued request holds a client socket, and each engine leg holds another.
+3. Raise the hard open-file limit for the router process, or lower `narwhal-serve --max-concurrent` and `serving.queue_capacity`.
 
 ## HTTP 504
 
@@ -174,14 +174,14 @@ The router rejects a request body before it places the request, and `narwhal_inv
 | 400 | `invalid_request_error` | `<field> > 1 cannot be served across a split: the prefill leg runs with max_tokens=1 and the two legs would disagree on sampling width`, for `n` and `best_of` |
 | 400 | `invalid_request_error` | `an output limit below <count> tokens cannot be served across a split: the decode leg returns at least <count>` |
 | 400 | `invalid_request_error` | `<type> input in messages is not supported by <backend>`. Narwhal is not tested with this media type on the backend. See [Media types](../reference/backends.md#media-types) |
-| 400 | `invalid_request_error` | `content part type <type> in messages is not supported by <backend>`. Send text in `text` parts and media in the part types that [Media types](../reference/backends.md#media-types) lists |
+| 400 | `invalid_request_error` | `content part type '<type>' in messages is not supported by <backend>`. Send text in `text` parts and media in the part types that [Media types](../reference/backends.md#media-types) lists |
 | 400 | `invalid_request_error` | `uuid in messages is not supported: engines would reuse cached media`. Remove `uuid` from the content parts, and send the media itself |
 | 400 | `invalid_request_error` | `image_url in messages is an image of <width> by <height> pixels, more than the 178,956,970 that engines decode`. Scale the image down before you send it |
 | 400 | `invalid_request_error` | `mm_processor_kwargs is not supported: engines process media with their own settings`. Remove the field |
 | 400 | `invalid_request_error` | `<field> in messages must be a data: URL`. To allow other URLs, see [Media URLs](../concepts/security.md#media-urls) |
 | 400 | `invalid_request_error` | `video_url in messages must be a web URL from a host in serving.media_domains`. Send video from a listed host, not in a `data:` URL |
 | 400 | `invalid_request_error` | `<field> in messages must be WAV, FLAC, Ogg or MP3 audio in base64`, for `input_audio` and `audio_url` `data:` URLs. Convert the audio to one of these formats |
-| 400 | `invalid_request_error` | `input_audio.format in messages must be letters and digits` |
+| 400 | `invalid_request_error` | `input_audio.format in messages must contain only ASCII letters and digits` |
 | 400 | `invalid_request_error` | `media_io_kwargs is not supported: engines read media with their own settings`. Remove the field |
 | 413 | `request_too_large` | `request body exceeds max_request_bytes` |
 

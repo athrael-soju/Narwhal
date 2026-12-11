@@ -332,7 +332,7 @@ def errors(media: MediaTokens, counts: list[tuple[tuple[int, ...], float]]) -> l
     return found
 
 
-def test_a_model_with_a_fixed_number_of_tokens_per_image_converges():
+def test_fixed_tokens_per_image_converges():
     counts = [((w * h,), 20.0 + 256) for w, h in [(1, 1), *SIZES * 8]]
 
     found = errors(MediaTokens(), counts)
@@ -340,7 +340,7 @@ def test_a_model_with_a_fixed_number_of_tokens_per_image_converges():
     assert max(found[48:]) <= 0.25
 
 
-def test_the_estimate_follows_a_new_model():
+def test_estimate_adapts_to_new_model():
     media = MediaTokens()
     errors(media, [((w * h,), qwen(w * h)) for w, h in SIZES * 5])
 
@@ -349,7 +349,7 @@ def test_the_estimate_follows_a_new_model():
     assert max(found[16:]) <= 0.25
 
 
-def test_no_part_of_the_estimate_goes_below_0():
+def test_media_coefficients_stay_non_negative():
     media = MediaTokens()
 
     errors(media, [((w * h,), 600 - w * h / 1000) for w, h in SIZES * 10])
@@ -359,7 +359,7 @@ def test_no_part_of_the_estimate_goes_below_0():
 
 
 @pytest.mark.parametrize("tokens", [float("nan"), float("inf"), float("-inf")])
-def test_a_count_that_is_not_finite_is_ignored(tokens):
+def test_non_finite_count_ignored(tokens):
     media = MediaTokens()
     errors(media, [((w * h,), qwen(w * h)) for w, h in SIZES])
     before = list(media.coef)

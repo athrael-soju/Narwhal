@@ -500,7 +500,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.engines and (args.state_base or args.router_token_env):
         parser.error("--state-base and --router-token-env need a Narwhal router, not --engine")
     if args.backend and not args.engines:
-        parser.error("--backend applies only to --engine engines")
+        parser.error("--backend requires --engine")
     if len({same_url(url) for url in args.engines or []}) != len(args.engines or []):
         parser.error("each --engine URL must be different")
     for option, value in urls:

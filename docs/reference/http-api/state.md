@@ -554,7 +554,7 @@ Placement holds in effect.
 | --- | --- | --- |
 | `timed` | list of objects | Holds of `recovery.failure_quarantine_s` after a failed leg. |
 | `inference` | list of objects | Holds of inference suspects, which last until the inference probe passes. |
-| `role_switch` | list of objects | Engines whose role change waits until the router has the file descriptors or memory to send it. While any change waits, the controller moves no other engine. |
+| `role_switch` | list of objects | Engines waiting for the router to free file descriptors or memory before sending their role change. While a role change is pending, the controller does not move any other engine. |
 
 #### `holds.timed[]`
 
@@ -585,7 +585,7 @@ Engine kept out of placement until the router can send its role change.
 | `iid` | string | Engine ID. |
 | `role` | string | Role that the router assigned to the engine. |
 | `held_s` | number | Seconds since the router first failed to send the change. |
-| `error` | string | Last error of the change, which the router could not send because it ran out of file descriptors or memory. |
+| `error` | string | Error from the last failed attempt to send the role change (caused by file descriptor or memory exhaustion). |
 
 #### `breaker`
 

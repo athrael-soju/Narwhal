@@ -247,4 +247,4 @@ def test_backend_needs_engines(tmp_path, capsys):
     argv = ["--base", "http://127.0.0.1:3", "--backend", "vllm", "--model", MODEL]
     with pytest.raises(SystemExit):
         benchmark_runner.main([*argv, "--plan", "p", "--out", str(tmp_path)])
-    assert "applies only to --engine" in capsys.readouterr().err
+    assert "--backend requires --engine" in capsys.readouterr().err

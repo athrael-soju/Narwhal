@@ -76,7 +76,7 @@ def test_eject_returns_false_for_an_engine_it_cannot_eject(scheduler, iid, eject
     assert scheduler.eject(iid, "drift") is False
 
 
-def test_a_waiting_role_switch_is_held_from_its_first_wait(scheduler, clock):
+def test_waiting_role_switch_preserves_first_wait_time(scheduler, clock):
     availability = scheduler.availability
     availability.wait_for_switch("d2", Role.PREFILL, "first")
     clock.advance(2.0)

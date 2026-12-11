@@ -296,9 +296,7 @@ async def test_a_failed_recovery_waits_longer_after_each_round(ejected_router, f
 
 
 @pytest.mark.anyio
-async def test_a_recovery_the_router_could_not_run_is_tried_again_without_backoff(
-    ejected_router, fleet, clock
-):
+async def test_inconclusive_recovery_retries_without_backoff(ejected_router, fleet, clock):
     router = ejected_router()
     fleet.silent.add("p0")
     fleet.unchecked.add("d0")

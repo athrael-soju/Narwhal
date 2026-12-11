@@ -98,7 +98,7 @@ def _inline_error(name: str, value: Any) -> str | None:
         data = value.get("data") if isinstance(value, dict) else value
         kind = value.get("format") if isinstance(value, dict) else None
         if kind is not None and not (isinstance(kind, str) and kind.isascii() and kind.isalnum()):
-            return "input_audio.format in messages must be letters and digits"
+            return "input_audio.format in messages must contain only ASCII letters and digits"
     elif name == "video_url":
         return VIDEO_SOURCE
     elif name == "audio_url":
@@ -137,7 +137,7 @@ def _media_error(
             kind = part.get("type")
             if kind is not None and (not isinstance(kind, str) or kind not in kinds):
                 shown = kind if isinstance(kind, str) else type(kind).__name__
-                return f"content part type {shown[:40]} in messages is not supported by {backend}"
+                return f"content part type '{shown[:40]}' in messages is not supported by {backend}"
             # Engines read these fields whatever the type of the part.
             audio = part.get("input_audio")
             if audio is not None and (problem := _inline_error("input_audio", audio)):

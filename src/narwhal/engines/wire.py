@@ -41,11 +41,8 @@ class LocalFailure(str):
 
 
 def local_resource_failure(exc: BaseException | None) -> bool:
-    """Whether an error, or the first operating system error it was raised from, is local.
-
-    A local error, such as too many open files, happened in the router before any packet
-    reached the engine, so it says nothing about the engine.
-    """
+    """Whether an error, or the first OS error in its cause chain, is a local resource error."""
+    # A local error (such as EMFILE) happened in the router before any packet reached the engine.
     seen: set[int] = set()
     while exc is not None and id(exc) not in seen:
         seen.add(id(exc))
@@ -60,7 +57,7 @@ def local_resource_failure(exc: BaseException | None) -> bool:
 
 
 def descriptors_exhausted() -> OSError | None:
-    """Error that opening a socket raises now when the router is out of resources, or None."""
+    """Local resource OSError raised when opening a test socket, or None."""
     try:
         socket.socket().close()
     except OSError as exc:
@@ -70,13 +67,10 @@ def descriptors_exhausted() -> OSError | None:
 
 
 def local_failure(exc: BaseException) -> bool:
-    """Whether an engine call failed for lack of the router's own resources.
-
-    With no descriptor left, the resolver can fail to read its files and report an unknown
-    name, so a resolver error counts as local while a new socket cannot be opened.
-    """
-    # Known limit: a hostname that is really unknown also counts as local while descriptors
-    # are exhausted, and counts against the engine only once the router has descriptors again.
+    """Whether an engine call failed because the router ran out of local resources."""
+    # With no descriptors left, DNS resolution can fail to read /etc/resolv.conf and raise
+    # gaierror, so treat a resolver error as local while a test socket cannot open. Known limit:
+    # a genuinely unknown hostname also counts as local until descriptors are free again.
     if local_resource_failure(exc):
         return True
     seen: set[int] = set()
@@ -99,7 +93,7 @@ class LocalFaultLog:
         self._logged_at = -math.inf
 
     def note(self, exc: BaseException) -> None:
-        """Count a local connection failure and log it unless the interval has not passed."""
+        """Count a local connection failure and log a warning if the interval has elapsed."""
         self.count += 1
         self._unreported += 1
         now = time.monotonic()
@@ -107,7 +101,7 @@ class LocalFaultLog:
             return
         log.warning(
             "the router could not open %d engine connection(s) since its last warning because "
-            "it ran out of its own resources, such as file descriptors, and kept the engines in "
+            "it ran out of local resources (file descriptors or memory), and kept the engines in "
             "placement: %s",
             self._unreported,
             exc,
@@ -478,11 +472,8 @@ class WireClient:
         on_connected: Callable[[], None] | None = None,
         vouch: Vouch | None = None,
     ) -> AsyncIterator[WireResponse]:
-        """Post a JSON body and yield the response once its headers arrive.
-
-        `on_connection` runs when the request takes a connection slot, and `on_connected` once
-        it has a connection to the engine.
-        """
+        """Post a JSON body and yield the response once its headers arrive."""
+        # `on_connection` runs on acquiring a pool slot; `on_connected` runs once connected.
         parts = urlsplit(url)
         host = parts.hostname or ""
         port = parts.port or 80

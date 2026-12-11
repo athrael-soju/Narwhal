@@ -71,8 +71,8 @@ class ValidationOutcome:
         self.failures.setdefault(iid, []).append(message)
 
     def fail_local(self, iid: str, message: str) -> None:
-        """Record a check that the router could not run for lack of its own resources."""
-        self.fail(iid, f"{message} (the router ran out of its own resources)")
+        """Record a check that the router could not run for lack of local resources."""
+        self.fail(iid, f"{message} (router out of local resources)")
         self.local[iid] = self.local.get(iid, 0) + 1
 
     def fail_fabric(self, iid: str, message: str) -> None:

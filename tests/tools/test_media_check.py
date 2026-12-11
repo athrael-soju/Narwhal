@@ -388,7 +388,7 @@ def test_length_sizes_span_small_and_large_images_within_the_body_limit():
         assert prompt.image_bytes * 4 // 3 < 4 * 2**20 - 4096
 
 
-def test_a_small_image_is_refused():
+def test_small_image_refused():
     with pytest.raises(ValueError, match="too small"):
         code_png("12345678", 256, 128)
 

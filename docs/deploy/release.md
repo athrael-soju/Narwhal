@@ -118,7 +118,7 @@ Repeat both commands for `narwhal_inference-<version>.tar.gz`. PyPI publishes it
 
 ### Verify the distributions against the provenance file
 
-`narwhal-inference.intoto.jsonl` holds the signed build provenance of the wheel and the source archive, as one Sigstore bundle. With `--bundle`, `gh attestation verify` reads the provenance from this file instead of from GitHub's attestation store. Download the file into the directory that holds the distributions:
+`narwhal-inference.intoto.jsonl` contains the signed build provenance for the wheel and source archive as a single Sigstore bundle. With `--bundle`, `gh attestation verify` reads the provenance from this file instead of from GitHub's attestation store. Download the file into the directory that holds the distributions:
 
 ```bash
 gh release download v<version> --repo athrael-soju/Narwhal --pattern narwhal-inference.intoto.jsonl

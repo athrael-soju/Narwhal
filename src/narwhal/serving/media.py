@@ -211,19 +211,11 @@ PRIOR = (0.0, float(IMAGE_TOKENS), MEGAPIXEL / PIXELS_PER_TOKEN)
 
 
 class MediaTokens:
-    """Tokens of the media of a prompt, learned from engine counts.
+    """Estimated media token counts learned from engine tokenize responses."""
 
-    The estimate is `request + images * image + megapixels * pixel`, where `megapixels` sums the
-    pixels of each image clamped to the sizes that the image processor makes. The router fits
-    the three coefficients by least squares over the engine counts of requests whose image sizes
-    it read: recent counts weigh more, the starting values weigh as a tenth of a count, and no
-    coefficient goes below 0. Until counts span different sizes and numbers of images, the
-    starting values decide how the fit splits a count between the parts. Two bounds keep one
-    unusual request, such as a tiny image or many tools, from moving the estimate far: a count
-    beyond twice or half its estimate counts as that limit, and one count changes the estimate of
-    any request with images by at most `STEP_FACTOR`, give or take `STEP_TOKENS` for each image
-    and each megapixel.
-    """
+    # Fits `request + images * image + megapixels * pixel` via non-negative weighted least squares
+    # against engine counts (with prior weight PRIOR_WEIGHT, sample clamping SAMPLE_BAND, and
+    # per-corner step bound STEP_FACTOR / STEP_TOKENS). See docs/concepts/architecture.md.
 
     def __init__(self, min_pixels: int = 0, max_pixels: int = 0) -> None:
         self.min_pixels = min_pixels
@@ -296,7 +288,7 @@ class MediaTokens:
         return best
 
     def _bounded(self, fit: list[float]) -> list[float]:
-        """Coefficients the largest part of the way to a fit that changes no corner too much."""
+        """Interpolated coefficients moving toward the fit within the per-corner step bound."""
         share = 1.0
         for corner in self._corners:
             old, new = _dot(self.coef, corner), _dot(fit, corner)

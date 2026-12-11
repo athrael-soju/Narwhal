@@ -296,11 +296,8 @@ def _open_file_targets(hard: int, unlimited: int) -> list[int]:
 
 
 def raise_open_file_limit() -> int | None:
-    """Soft limit of open files after raising it toward the hard limit, or None without `resource`.
-
-    Each client request and each engine leg holds a socket, so the common soft limit of 1,024
-    runs out under a burst.
-    """
+    """Soft open-file limit after raising it toward the hard limit, or None without `resource`."""
+    # Each request and engine leg holds a socket, so a 1,024 limit runs out under bursts.
     try:
         import resource
     except ImportError:
