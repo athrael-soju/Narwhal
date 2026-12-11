@@ -1,1 +1,0 @@
-**Prefill burst pricing and selective lending:** 16-prompt burst profiling (method version 3) and stricter decode-engine lending cut 256-request burst p90 TTFT to 1.63 to 1.81 s (down from 2.40 to 2.51 s) with zero HTTP 504s on an 8-GPU H100 vLLM fleet (`narwhal deploy run` re-profiles on upgrade).
