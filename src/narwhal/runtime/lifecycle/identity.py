@@ -20,7 +20,7 @@ from ...engines.attestation import (
     read_process_start_of,
 )
 from ...engines.trust import endpoint
-from ...engines.wire import local_resource_failure
+from ...engines.wire import LocalFailure, local_failure
 from ...profiling.generation import (
     AttestationMismatch,
     binding_digest,
@@ -137,6 +137,19 @@ async def check_process_identities(
             and spec.iid not in router.scheduler.draining
         ]
 
+        def deferred(spec: EngineSpec, cause: object, *, hold: bool) -> tuple[None, str]:
+            # The router ran out of its own resources, which says nothing about the engine:
+            # check it again on the next pass, and keep it out of placement meanwhile when it
+            # holds no trust yet or its role is unknown.
+            log.info(
+                "%s: identity check deferred; the router ran out of its own resources: %s",
+                spec.iid,
+                cause,
+            )
+            if hold or not router.trust.allows(spec.url):
+                router.scheduler.availability.hold_unattested(spec.iid)
+            return None, ""
+
         async def inspect(spec: EngineSpec) -> tuple[float | None, str]:
             try:
                 attested = await attest_member(router, spec)
@@ -153,17 +166,16 @@ async def check_process_identities(
                 router.attested(spec.iid, payload)
                 if manager.process_starts.get(spec.iid) != start:
                     switched = await router.resume_role(spec.iid)
+                    if isinstance(switched, LocalFailure):
+                        return deferred(spec, switched, hold=True)
                     if switched is not None:
                         return None, f"role switch failed: {switched}"
                 return start, ""
-            except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
-                if local_resource_failure(exc):
-                    log.info(
-                        "%s: identity check skipped; the router ran out of its own resources: %s",
-                        spec.iid,
-                        exc,
-                    )
-                    return None, ""
+            except (httpx.HTTPError, OSError, ValueError, KeyError, TypeError) as exc:
+                if local_failure(exc):
+                    return deferred(spec, exc, hold=False)
+                if isinstance(exc, OSError):
+                    raise
                 router.trust.revoke(spec.url)
                 return None, f"process identity unavailable: {type(exc).__name__}"
 
@@ -252,7 +264,16 @@ async def allow_profile_recovery(router: NarwhalRouter, iid: str) -> bool:
             problems = profile_generation_problems(
                 router.profiles, iid, live, contract=router.cfg.engine_contract is not None
             )
-        except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
+        except (httpx.HTTPError, OSError, ValueError, KeyError, TypeError) as exc:
+            if local_failure(exc):
+                log.info(
+                    "%s: profile check deferred; the router ran out of its own resources: %s",
+                    iid,
+                    exc,
+                )
+                return False
+            if isinstance(exc, OSError):
+                raise
             problems = [
                 f"{iid} profile generation unreadable: {type(exc).__name__}; "
                 "restart its attestation sidecar if it answers HTTP 503"

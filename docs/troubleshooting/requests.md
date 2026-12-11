@@ -100,11 +100,11 @@ The last two count in `narwhal_failed_total{reason="no_engine"}`.
 
 ## HTTP 503 with `Router could not open an engine connection`
 
-The router ran out of file descriptors or memory while it opened a connection to an engine. The error type is the phase that failed, and the request counts in `narwhal_failed_total{reason="local_resource"}`. The router keeps the engine in placement and logs a warning at most once every 10 seconds.
+The router ran out of file descriptors or memory while it opened a connection to an engine. The error type is the phase that failed, and the request counts in `narwhal_failed_total{reason="local_resource"}`. The router keeps the engine in placement and logs a warning at most once every 10 seconds. While no descriptor is left, the router also closes new client connections without a response, so some clients see a closed connection instead of this error.
 
-1. Find the `open file limit` line in the router log. At start, the router raises its soft limit to the hard limit.
-2. Compare the number of entries in `/proc/<pid>/fd` of the router process with that limit. Each client request and each engine connection holds one.
-3. Raise the hard limit for the router process, or lower `--max-concurrent` of `narwhal-serve`.
+1. Find the `open file limit` line in the router log. At start, the router raises its soft limit as close to the hard limit as the system allows.
+2. Compare the number of entries in `/proc/<pid>/fd` of the router process with that limit. Each request that the router serves or queues holds its client connection, and each engine leg holds another.
+3. Raise the hard limit for the router process, or lower `--max-concurrent` of `narwhal-serve` and `serving.queue_capacity`.
 
 ## HTTP 504
 

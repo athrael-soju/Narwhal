@@ -45,7 +45,7 @@ async def check_process(url: str, trust: EngineTrust, process_start: ProcessRead
     """Refuse a connection unless the engine process is the one trusted for its URL."""
     try:
         live = await process_start(url)
-    except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
+    except (httpx.HTTPError, OSError, ValueError, KeyError, TypeError) as exc:
         detail = f"{type(exc).__name__}: {exc}" if str(exc) else type(exc).__name__
         raise httpx.ConnectError(
             f"{url}: engine identity unreadable, so the connection carries no credential: {detail}"

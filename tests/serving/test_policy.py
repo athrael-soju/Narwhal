@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import errno
 import json
 
 import httpx
@@ -23,10 +22,19 @@ from narwhal.serving.outcomes import (
 from narwhal.serving.policy import ServingPolicy
 from narwhal.serving.retry import RetryBudget, RetryPolicy, leg_failure_reason, transient
 
+from ..conftest import out_of_descriptors
+
 
 def engine_error(status: int) -> EngineError:
     """Decode engine error with a status."""
     return EngineError("decode", "http://d0:8000", status, "detail")
+
+
+def wrapped(cause: BaseException) -> EngineError:
+    """Engine error raised from a cause."""
+    error = engine_error(502)
+    error.__cause__ = cause
+    return error
 
 
 @pytest.mark.parametrize(
@@ -129,6 +137,7 @@ def test_successes_never_raise_credit_above_capacity():
         (engine_error(400), False, None),
         (httpx.PoolTimeout("pool"), False, "local_pool"),
         (LocalResourceError("no descriptor"), False, "local_resource"),
+        (wrapped(out_of_descriptors()), False, "local_resource"),
         (httpx.ConnectError("refused"), True, "engine_dead"),
         (httpx.ReadTimeout("slow"), True, "timeout"),
         (httpx.RemoteProtocolError("closed"), True, "engine_dead"),
@@ -141,6 +150,7 @@ def test_successes_never_raise_credit_above_capacity():
         "engine-400",
         "pool-timeout",
         "local-resource",
+        "count-out-of-descriptors",
         "connect",
         "read-timeout",
         "protocol",
@@ -154,20 +164,6 @@ def test_failures_classify_for_retry_and_quarantine(exc, retryable, leg_reason):
 
 def test_a_timeout_error_is_a_timeout_leg_failure():
     assert leg_failure_reason(TimeoutError()) == "timeout"
-
-
-def out_of_descriptors() -> httpx.ConnectError:
-    """Connect error that httpx raises when the router has no file descriptor left."""
-    error = httpx.ConnectError("All connection attempts failed")
-    error.__context__ = OSError(errno.EMFILE, "Too many open files")
-    return error
-
-
-def wrapped(cause: BaseException) -> EngineError:
-    """Engine error raised from a cause."""
-    error = engine_error(502)
-    error.__cause__ = cause
-    return error
 
 
 @pytest.mark.parametrize(

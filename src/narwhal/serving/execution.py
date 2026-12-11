@@ -128,7 +128,6 @@ def _failed_leg(state: RequestLifecycle, inst: Instance, exc: Exception, *, deco
         decode
         and not state.output_started
         and state.prefill_iid is not None
-        and reason != "local_resource"
         and not isinstance(exc, httpx.ConnectError | httpx.ConnectTimeout)
     ):
         state.failed_engines["prefill"].add(state.prefill_iid)

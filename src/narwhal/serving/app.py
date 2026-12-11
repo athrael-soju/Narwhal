@@ -20,7 +20,7 @@ from prometheus_client.core import Metric
 
 from .. import __version__
 from ..config import FleetConfig
-from ..engines.attestation import read_attestation_key
+from ..engines.attestation import fleet_attestation_key
 from ..observability import restarts
 from ..observability.journal import RunJournal
 from ..observability.metrics.deployment import read_status, render_deployment
@@ -126,7 +126,7 @@ def create_app(
             "generate a separate token"
         )
     if cfg.engine_contract is not None:
-        read_attestation_key(cfg.attestation_key_path)
+        fleet_attestation_key(cfg.attestation_key_path)
     standby = Standby(
         peer=standby_of,
         probe_interval_s=standby_probe_interval_s,

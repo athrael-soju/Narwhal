@@ -48,6 +48,7 @@ from .wire import (
     WireClient,
     WireResponse,
     dial_tcp,
+    local_failure,
     local_resource_failure,
 )
 
@@ -340,12 +341,7 @@ class EngineClient:
         return hook
 
     def _refused(self, url: str, exc: BaseException) -> None:
-        if (
-            isinstance(exc, httpx.ConnectError)
-            and not local_resource_failure(exc)
-            and self.trust is not None
-            and self.trust.attested
-        ):
+        if isinstance(exc, httpx.ConnectError) and self.trust is not None and self.trust.attested:
             self.trust.revoke(url)
             if self.on_refused is not None:
                 self.on_refused(url)
@@ -355,7 +351,7 @@ class EngineClient:
         try:
             yield
         except httpx.ConnectError as exc:
-            if local_resource_failure(exc):
+            if local_failure(exc):
                 self._wire.local_faults.note(exc)
                 raise LocalResourceError(str(exc)) from exc
             self._refused(url, exc)
@@ -1097,7 +1093,7 @@ class EngineClient:
         except (httpx.PoolTimeout, LocalResourceError):
             return ProbeLeg(inconclusive=True)
         except httpx.HTTPError as exc:
-            if local_resource_failure(exc):
+            if local_failure(exc):
                 self._wire.local_faults.note(exc)
                 return ProbeLeg(inconclusive=True)
             self._refused(url, exc)

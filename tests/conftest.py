@@ -1,7 +1,8 @@
-"""Shared fixtures for timeouts, subprocesses, syncs, metrics, signing, promtool, and packages."""
+"""Shared fixtures for timeouts, subprocesses, syncs, metrics, signing, promtool and packages."""
 
 from __future__ import annotations
 
+import errno
 import functools
 import hashlib
 import hmac
@@ -15,6 +16,7 @@ from importlib.metadata import version
 from pathlib import Path
 from typing import Any
 
+import httpx
 import pytest
 from prometheus_client.parser import text_string_to_metric_families
 from pytest_subprocess.fake_process import FakeProcess
@@ -120,6 +122,13 @@ def checked_sync(descriptor: Any) -> None:
 def anyio_backend() -> str:
     """Asyncio as the backend of the anyio tests."""
     return "asyncio"
+
+
+def out_of_descriptors(number: int = errno.EMFILE) -> httpx.ConnectError:
+    """Connect error that httpx raises when the router has no file descriptor left."""
+    error = httpx.ConnectError("All connection attempts failed")
+    error.__context__ = OSError(number, os.strerror(number))
+    return error
 
 
 def families(text: str) -> dict[str, Any]:

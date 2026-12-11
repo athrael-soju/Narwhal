@@ -32,6 +32,7 @@ class Fleet:
     def __init__(self) -> None:
         self.silent: set[str] = set()
         self.broken: set[str] = set()
+        self.unchecked: set[str] = set()
         self.validated: list[set[str]] = []
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
@@ -47,6 +48,9 @@ class Fleet:
         if self.broken.intersection(engines):
             for iid in engines:
                 outcome.fail(iid, "handoff failed")
+        elif self.unchecked.intersection(engines):
+            for iid in engines:
+                outcome.fail_local(iid, "attestation not read")
         return outcome
 
 
@@ -288,6 +292,26 @@ async def test_a_failed_recovery_waits_longer_after_each_round(ejected_router, f
     waits = [later - earlier for earlier, later in pairwise(started)]
 
     assert waits[:8] == [wait for wait in RECOVERY_RETRY_S[:4] for _ in range(2)]
+
+
+@pytest.mark.anyio
+async def test_a_recovery_the_router_could_not_run_is_tried_again_without_backoff(
+    ejected_router, fleet, clock
+):
+    router = ejected_router()
+    fleet.silent.add("p0")
+    fleet.unchecked.add("d0")
+    started = []
+    for _ in range(60):
+        attempts = len(fleet.validated)
+        await readmit(router, 10.0)
+        if len(fleet.validated) > attempts:
+            started.append(clock.now)
+        clock.advance(1.0)
+
+    waits = [later - earlier for earlier, later in pairwise(started)]
+
+    assert waits[:6] == [RECOVERY_RETRY_S[0]] * 6
 
 
 @pytest.mark.anyio

@@ -11,10 +11,14 @@ import socket
 import httpx
 import pytest
 
+from narwhal.engines import wire as wire_module
 from narwhal.engines.wire import (
     LocalFaultLog,
     LocalResourceError,
     WireClient,
+    descriptors_exhausted,
+    dial_tcp,
+    local_failure,
     local_resource_failure,
 )
 
@@ -204,6 +208,47 @@ def chained(*errors: BaseException) -> BaseException:
 )
 def test_local_resource_failure_reads_the_first_operating_system_error(error, local):
     assert local_resource_failure(error) is local
+
+
+@pytest.mark.parametrize(
+    ("number", "exhausted"),
+    [(errno.EMFILE, True), (errno.ENFILE, True), (errno.EAFNOSUPPORT, False)],
+)
+def test_descriptors_exhausted_reports_only_a_local_socket_error(monkeypatch, number, exhausted):
+    def no_socket(*args, **kwargs):
+        raise OSError(number, "no socket")
+
+    monkeypatch.setattr(wire_module.socket, "socket", no_socket)
+
+    assert (descriptors_exhausted() is not None) is exhausted
+
+
+@pytest.mark.parametrize("exhausted", [True, False], ids=["out-of-descriptors", "unknown-name"])
+def test_a_resolver_error_is_local_only_while_no_socket_opens(monkeypatch, exhausted):
+    error = chained(httpx.ConnectError("x"), socket.gaierror(socket.EAI_NONAME, "unknown"))
+    found = OSError(errno.EMFILE, "x") if exhausted else None
+    monkeypatch.setattr(wire_module, "descriptors_exhausted", lambda: found)
+
+    assert local_failure(error) is exhausted
+    assert not local_resource_failure(error)
+
+
+@pytest.mark.parametrize("exhausted", [True, False], ids=["out-of-descriptors", "unknown-name"])
+async def test_a_dial_whose_name_fails_to_resolve_without_descriptors_is_local(
+    monkeypatch, exhausted
+):
+    def unresolved(*args, **kwargs):
+        raise socket.gaierror(socket.EAI_NONAME, "Name or service not known")
+
+    monkeypatch.setattr(wire_module.socket, "getaddrinfo", unresolved)
+    found = OSError(errno.EMFILE, "Too many open files") if exhausted else None
+    monkeypatch.setattr(wire_module, "descriptors_exhausted", lambda: found)
+
+    with pytest.raises(OSError, match=r"Too many open files|Name or service not known") as raised:
+        await dial_tcp("engine-0.example.com", 8000)
+
+    assert local_resource_failure(raised.value) is exhausted
+    assert isinstance(raised.value, socket.gaierror) is not exhausted
 
 
 def test_local_faults_log_once_in_each_interval(caplog):

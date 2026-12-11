@@ -25,12 +25,19 @@ Vouch = Callable[[float], Awaitable[None]]
 
 log = logging.getLogger("narwhal.engines")
 
+# EADDRNOTAVAIL is left out. A connect raises it when the router runs out of local ports, but
+# also when the host has no usable source address for the engine's address, as with an IPv6
+# address still in duplicate address detection, which is a host setting to surface.
 LOCAL_ERRNOS = frozenset({errno.EMFILE, errno.ENFILE, errno.ENOBUFS, errno.ENOMEM})
 LOCAL_FAULT_LOG_INTERVAL_S = 10.0
 
 
 class LocalResourceError(httpx.TransportError):
     """Connection that the router could not open because it ran out of descriptors or memory."""
+
+
+class LocalFailure(str):
+    """Error of an engine call that the router could not make for lack of its own resources."""
 
 
 def local_resource_failure(exc: BaseException | None) -> bool:
@@ -49,6 +56,34 @@ def local_resource_failure(exc: BaseException | None) -> bool:
         if isinstance(exc, BaseExceptionGroup):
             return all(local_resource_failure(inner) for inner in exc.exceptions)
         exc = exc.__cause__ or exc.__context__
+    return False
+
+
+def descriptors_exhausted() -> OSError | None:
+    """Error that opening a socket raises now when the router is out of resources, or None."""
+    try:
+        socket.socket().close()
+    except OSError as exc:
+        if exc.errno in LOCAL_ERRNOS:
+            return exc
+    return None
+
+
+def local_failure(exc: BaseException) -> bool:
+    """Whether an engine call failed for lack of the router's own resources.
+
+    With no descriptor left, the resolver can fail to read its files and report an unknown
+    name, so a resolver error counts as local while a new socket cannot be opened.
+    """
+    if local_resource_failure(exc):
+        return True
+    seen: set[int] = set()
+    cause: BaseException | None = exc
+    while cause is not None and id(cause) not in seen:
+        seen.add(id(cause))
+        if isinstance(cause, socket.gaierror):
+            return descriptors_exhausted() is not None
+        cause = cause.__cause__ or cause.__context__
     return False
 
 
@@ -83,9 +118,13 @@ async def dial_tcp(host: str, port: int) -> socket.socket:
     """Open a non-blocking TCP socket to an engine."""
     loop = asyncio.get_running_loop()
     failure: OSError | None = None
-    for family, kind, proto, _, address in await loop.getaddrinfo(
-        host, port, type=socket.SOCK_STREAM
-    ):
+    try:
+        addresses = await loop.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    except socket.gaierror as exc:
+        if (exhausted := descriptors_exhausted()) is not None:
+            raise exhausted from exc
+        raise
+    for family, kind, proto, _, address in addresses:
         sock = socket.socket(family, kind, proto)
         sock.setblocking(False)
         try:

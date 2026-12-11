@@ -13,7 +13,7 @@ narwhal-serve --fleet fleet.json --host <router-address> --port 8000
 
 The router reads its control token from `NARWHAL_ROUTER_TOKEN` and does not start without one. Without `--host`, it binds `127.0.0.1`. For the fleet file, the sidecars and the profiles that the router needs before it starts, see [Running a router with existing engines](../../deploy/manual.md).
 
-At start, the router raises its soft limit of open files to the hard limit, or to 1,048,576 when the hard limit is unlimited, and logs the limit in a line that starts with `open file limit`.
+At start, the router raises its soft limit of open files as close to the hard limit as the system allows, and logs the limit in a line that starts with `open file limit`.
 
 ## Options
 

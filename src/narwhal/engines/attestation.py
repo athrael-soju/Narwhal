@@ -32,6 +32,7 @@ from ..contracts import (
     versioned,
 )
 from ..runtime.control_token import token_problem
+from .wire import local_resource_failure
 
 ATTESTATION_PATH = "/v1/attestation"
 PROCESS_PATH = "/v1/process"
@@ -323,6 +324,26 @@ def read_attestation_key(path: Path | None) -> bytes:
     if problem := token_problem(key, f"attestation key file {path}"):
         raise ValueError(problem)
     return key.encode()
+
+
+_KEYS: dict[Path, bytes] = {}
+
+
+def fleet_attestation_key(path: Path | None) -> bytes:
+    """Attestation key read from its file, or the last key read when the router is out of files.
+
+    The router reads the file for each attestation, so a rotated key takes effect without a
+    restart.
+    """
+    try:
+        key = read_attestation_key(path)
+    except OSError as exc:
+        if path is not None and path in _KEYS and local_resource_failure(exc):
+            return _KEYS[path]
+        raise
+    if path is not None:
+        _KEYS[path] = key
+    return key
 
 
 def new_nonce() -> str:
@@ -697,7 +718,7 @@ def signature_failures(cfg: FleetConfig, spec: EngineSpec, payload: Any, nonce: 
             f"{engine_url}"
         )
     try:
-        key = read_attestation_key(cfg.attestation_key_path)
+        key = fleet_attestation_key(cfg.attestation_key_path)
     except (OSError, ValueError) as exc:
         return [*failures, f"attestation key unreadable: {exc}"]
     digest = payload.get("attestation_digest")

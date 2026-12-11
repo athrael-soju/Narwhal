@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import errno
+
 import httpx
 import pytest
 
@@ -17,9 +19,10 @@ from narwhal.runtime.control import Standby, take_control
 from narwhal.runtime.fencing import announce_epoch
 from narwhal.runtime.lease import FileLease
 from narwhal.runtime.standby import LEASE_LOST_EXIT, standby_loop
+from narwhal.serving.router import routing
 from narwhal.types import Role
 
-from ..conftest import ATTESTATION_KEY
+from ..conftest import ATTESTATION_KEY, out_of_descriptors
 from .conftest import ENGINES
 
 pytestmark = pytest.mark.anyio
@@ -35,6 +38,7 @@ class Fleet(httpx.AsyncBaseTransport):
     def __init__(self, tmp_path, *, fenced: bool = True) -> None:
         self.writes: list[str] = []
         self.refusals: list[str] = []
+        self.exhausted = 0
         self.sent: list[httpx.Request] = []
         self.marks = {iid: FenceMark(tmp_path / f"{iid}-fence.json") for iid, _ in ENGINES}
         self.sidecars = {
@@ -71,6 +75,9 @@ class Fleet(httpx.AsyncBaseTransport):
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
         """Response from the sidecar on port 8010 or the engine of the request's host."""
         self.sent.append(request)
+        if self.exhausted and request.url.path.endswith(SWITCH):
+            self.exhausted -= 1
+            raise out_of_descriptors()
         if request.url.port == 8010:
             return await self.sidecars[request.url.host].handle_async_request(request)
         return self.engine(request)
@@ -140,6 +147,49 @@ async def test_a_controller_switch_waits_for_the_kv_releases_of_the_engine(
     router = make_sglang(fleet)
     fleet.raise_fence(2)
     fleet.refusals = [PENDING_RELEASES] * 3
+
+    await router._apply_switch("d0", Role.DECODE)
+
+    assert fleet.writes == ["d0"]
+    assert "d0" not in router.scheduler.ejected
+
+
+@pytest.mark.parametrize(
+    ("exhausted", "writes", "ejected"),
+    [(2, ["d0"], False), (9, [], True)],
+    ids=["recovers", "stays-out"],
+)
+async def test_a_role_switch_out_of_descriptors_tries_again_before_it_ejects(
+    fleet, make_sglang, monkeypatch, exhausted, writes, ejected
+):
+    monkeypatch.setattr(routing, "LOCAL_SWITCH_RETRY_S", (0.0, 0.0, 0.0))
+    router = make_sglang(fleet)
+    fleet.raise_fence(2)
+    fleet.exhausted = exhausted
+
+    await router._apply_switch("d0", Role.DECODE)
+
+    assert fleet.writes == writes
+    assert ("d0" in router.scheduler.ejected) is ejected
+    assert "d0" not in router.scheduler.availability.switching
+
+
+async def test_a_role_switch_that_cannot_open_its_client_tries_again(
+    fleet, make_sglang, monkeypatch
+):
+    monkeypatch.setattr(routing, "LOCAL_SWITCH_RETRY_S", (0.0,))
+    router = make_sglang(fleet)
+    fleet.raise_fence(2)
+    real = httpx.AsyncClient
+    opened: list[bool] = []
+
+    def client(*args, **kwargs):
+        if not opened:
+            opened.append(True)
+            raise OSError(errno.EMFILE, "Too many open files")
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(routing.httpx, "AsyncClient", client)
 
     await router._apply_switch("d0", Role.DECODE)
 

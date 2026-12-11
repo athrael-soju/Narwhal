@@ -1,4 +1,4 @@
-"""Tests for the exit status of `narwhal-serve` on bad arguments, a port in use and a bad fleet."""
+"""Tests for the exit status and the open file limit of `narwhal-serve`."""
 
 from __future__ import annotations
 
@@ -9,7 +9,33 @@ import sys
 
 import pytest
 
-from narwhal.cli import MAX_OPEN_FILES, raise_open_file_limit, serve
+from narwhal import cli
+from narwhal.cli import OPEN_MAX, raise_open_file_limit, serve
+
+UNLIMITED = resource.RLIM_INFINITY
+
+
+@pytest.fixture(autouse=True)
+def limits(monkeypatch, tmp_path):
+    """Fake open file limits, as a [soft, hard] list that setrlimit raises up to fs.nr_open.
+
+    Without the fs.nr_open file, as on macOS, setrlimit refuses a soft limit above OPEN_MAX.
+    """
+    current = [1024, 524288]
+    nr_open = tmp_path / "nr_open"
+    nr_open.write_text("1048576\n")
+    monkeypatch.setattr(cli, "NR_OPEN_PATH", nr_open)
+
+    def setrlimit(kind: int, values: tuple[int, int]) -> None:
+        assert kind == resource.RLIMIT_NOFILE
+        ceiling = int(nr_open.read_text()) if nr_open.exists() else OPEN_MAX
+        if values[0] > ceiling:
+            raise ValueError("not allowed")
+        current[:] = values
+
+    monkeypatch.setattr(resource, "getrlimit", lambda kind: tuple(current))
+    monkeypatch.setattr(resource, "setrlimit", setrlimit)
+    return current
 
 
 @pytest.mark.parametrize(
@@ -77,32 +103,26 @@ def test_a_bad_fleet_or_router_token_exits_with_status_2_naming_it(
     assert named in capsys.readouterr().err
 
 
-@pytest.fixture
-def limits(monkeypatch):
-    """Fake open file limits, as a [soft, hard] list that setrlimit updates."""
-    current = [1024, 524288]
-
-    def setrlimit(kind: int, values: tuple[int, int]) -> None:
-        assert kind == resource.RLIMIT_NOFILE
-        current[:] = values
-
-    monkeypatch.setattr(resource, "getrlimit", lambda kind: tuple(current))
-    monkeypatch.setattr(resource, "setrlimit", setrlimit)
-    return current
-
-
 @pytest.mark.parametrize(
-    ("before", "after"),
+    ("before", "nr_open", "after"),
     [
-        ([1024, 524288], [524288, 524288]),
-        ([1024, resource.RLIM_INFINITY], [MAX_OPEN_FILES, resource.RLIM_INFINITY]),
-        ([4096, 4096], [4096, 4096]),
-        ([resource.RLIM_INFINITY] * 2, [resource.RLIM_INFINITY] * 2),
+        ([1024, 524288], 1048576, [524288, 524288]),
+        ([1024, 524288], 65536, [65536, 524288]),
+        ([1024, UNLIMITED], 1048576, [1048576, UNLIMITED]),
+        ([256, UNLIMITED], None, [OPEN_MAX, UNLIMITED]),
+        ([4096, 4096], 1048576, [4096, 4096]),
+        ([UNLIMITED, UNLIMITED], 1048576, [UNLIMITED, UNLIMITED]),
     ],
-    ids=["finite-hard", "unlimited-hard", "already-raised", "unlimited"],
+    ids=["hard", "nr-open-below-hard", "unlimited-hard", "macos", "already-raised", "unlimited"],
 )
-def test_the_router_raises_its_open_file_limit_to_the_hard_limit(limits, caplog, before, after):
+def test_the_router_raises_its_open_file_limit_as_far_as_allowed(
+    limits, tmp_path, caplog, before, nr_open, after
+):
     limits[:] = before
+    if nr_open is None:
+        (tmp_path / "nr_open").unlink()
+    else:
+        (tmp_path / "nr_open").write_text(f"{nr_open}\n")
 
     with caplog.at_level(logging.INFO, logger="narwhal.server"):
         raised = raise_open_file_limit()
@@ -120,7 +140,7 @@ def test_a_refused_raise_keeps_the_limit_and_warns(limits, monkeypatch, caplog):
     with caplog.at_level(logging.INFO, logger="narwhal.server"):
         assert raise_open_file_limit() == 1024
 
-    assert "could not raise the open file limit from 1024 to 524288" in caplog.text
+    assert "the system refused open file limits of 524288: not allowed" in caplog.text
 
 
 def test_a_platform_without_resource_limits_is_left_alone(monkeypatch):

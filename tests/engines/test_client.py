@@ -36,18 +36,12 @@ from narwhal.types import (
     LEG_TIMEOUT,
 )
 
+from ..conftest import out_of_descriptors
 from .conftest import http, routes, sse, token
 
 pytestmark = pytest.mark.anyio
 
 URL = "http://e0:8000"
-
-
-def out_of_descriptors() -> httpx.ConnectError:
-    """Connect error that httpx raises when the router has no file descriptor left."""
-    error = httpx.ConnectError("All connection attempts failed")
-    error.__context__ = OSError(errno.EMFILE, "Too many open files")
-    return error
 
 
 PARAMS = {"remote_engine_id": "p0", "remote_block_ids": [1, 2]}
@@ -414,13 +408,16 @@ async def test_a_prefill_failure_ends_a_decode_without_response_headers(unopened
     assert (raised.value.leg, raised.value.status) == ("decode", 502)
 
 
-def completions(prefill: httpx.Response, decode: bytes) -> httpx.MockTransport:
-    """Mock transport that answers the prefill and the decode leg of a probe."""
+def completions(
+    prefill: httpx.Response | Exception, decode: bytes | Exception
+) -> httpx.MockTransport:
+    """Mock transport that answers, or fails, the prefill and the decode leg of a probe."""
 
     def answer(request: httpx.Request) -> httpx.Response:
-        if json.loads(request.content)["stream"]:
-            return httpx.Response(200, content=decode)
-        return prefill
+        reply = decode if json.loads(request.content)["stream"] else prefill
+        if isinstance(reply, Exception):
+            raise reply
+        return reply if isinstance(reply, httpx.Response) else httpx.Response(200, content=reply)
 
     return routes({"/v1/completions": answer})
 
@@ -451,6 +448,24 @@ def completions(prefill: httpx.Response, decode: bytes) -> httpx.MockTransport:
             sse({"choices": []}, "[DONE]"),
             InferenceProbe(ProbeLeg(), ProbeLeg(failed=LEG_STREAM)),
             id="no-token",
+        ),
+        pytest.param(
+            out_of_descriptors(),
+            sse(token(), "[DONE]"),
+            InferenceProbe(ProbeLeg(inconclusive=True), ProbeLeg(inconclusive=True)),
+            id="prefill-out-of-descriptors",
+        ),
+        pytest.param(
+            httpx.Response(200, json={"kv_transfer_params": PARAMS}),
+            out_of_descriptors(),
+            InferenceProbe(ProbeLeg(), ProbeLeg(inconclusive=True)),
+            id="decode-out-of-descriptors",
+        ),
+        pytest.param(
+            httpx.Response(200, json={"kv_transfer_params": PARAMS}),
+            httpx.ConnectError("refused"),
+            InferenceProbe(ProbeLeg(), ProbeLeg(failed=LEG_CONNECTION)),
+            id="decode-refused",
         ),
     ],
 )
@@ -579,6 +594,26 @@ async def test_only_a_connection_the_engine_refused_revokes_its_trust(
         await client.prefill(URL, "/v1/completions", {}, {})
 
     assert (held, trust.allows(URL)) == (refused, not refused)
+
+
+async def test_a_process_check_without_a_free_descriptor_keeps_the_engine_trusted(
+    make_client, engine
+):
+    trust = EngineTrust(attested=True)
+    trust.grant(URL, 100.0)
+    held: list[str] = []
+
+    async def unreadable(url: str) -> float:
+        raise OSError(errno.EMFILE, "Too many open files")
+
+    client = make_client(
+        engine_api_key="k", trust=trust, process_start=unreadable, on_refused=held.append
+    )
+
+    with pytest.raises(LocalResourceError):
+        await client.prefill(URL, "/v1/completions", {}, {})
+
+    assert (held, trust.allows(URL)) == ([], True)
 
 
 @pytest.mark.parametrize(
