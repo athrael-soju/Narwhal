@@ -145,14 +145,17 @@ def _failed_leg(state: RequestLifecycle, inst: Instance, exc: Exception, *, deco
         router.scheduler.quarantine(inst.iid, router.cfg.failure_quarantine_s)
 
 
+def leg_seat_wait_s(router: NarwhalRouter, state: RequestLifecycle) -> float:
+    """Priced decode seat wait that the decode leg adds to its first-token limit."""
+    # Concurrent legs wait for the seat before prefill ends, where their first-token limit starts.
+    return 0.0 if router.engines.kv.concurrent else state.decode_seat_wait_s
+
+
 def _note_late_first_token(
     state: RequestLifecycle, late_after_s: float | None, began: float, now: float
 ) -> None:
     """Count a first token past the calibrated limit as a risk for the role controller."""
-    if late_after_s is None:
-        return
-    started = max(began, state.prefilled_at or began)
-    if now - started > late_after_s:
+    if late_after_s is not None and now - began > late_after_s:
         state.router.controller.safety.note_risk_event("first_token_timeout")
 
 
@@ -690,16 +693,17 @@ async def _decode_attempt(
             },
         }
     handoff = prepared.handoff
+    seat_wait_s = leg_seat_wait_s(router, state)
     calibrated_s = handoff.first_token_bound(first_token_limit(router, prepared.decode.iid))
     first_token_s = handoff.first_token_bound(
-        first_token_limit(router, prepared.decode.iid, seat_wait_s=state.decode_seat_wait_s)
+        first_token_limit(router, prepared.decode.iid, seat_wait_s=seat_wait_s)
     )
-    late_after_s = calibrated_s if calibrated_s and state.decode_seat_wait_s else None
+    late_after_s = calibrated_s if calibrated_s and seat_wait_s else None
     router.monitor.leg_started(
         prepared.decode.iid,
         state.rid,
         first_token_s,
-        handoff_within_s=late_after_s,
+        calibrated_s=late_after_s,
     )
     upstream = router.engines.decode(
         prepared.decode.url,
@@ -717,6 +721,7 @@ async def _decode_attempt(
     held: list[SseEvent] = []
     metadata_bytes = 0
     began = router._clock()
+    late_noted = False
     try:
         while True:
             try:
@@ -746,6 +751,9 @@ async def _decode_attempt(
                     bearing = sse_token_bearing(event, dialect, endpoint)
                     starts = silent_tools and sse_role_chunk(event)
                     now = router._clock()
+                    if (bearing or starts) and state.first_at is None and not late_noted:
+                        late_noted = True
+                        _note_late_first_token(state, late_after_s, began, now)
                     if (bearing or starts) and state.slot_wait_first_s is not None:
                         router.scheduler.slot_headroom.note(
                             now - state.arrived - state.slot_wait_first_s
@@ -754,7 +762,6 @@ async def _decode_attempt(
                     if bearing:
                         if state.first_at is None:
                             state.first_at = now
-                            _note_late_first_token(state, late_after_s, began, now)
                         state.last_at = now
                     if starts:
                         router.monitor.output_started(prepared.decode.iid, state.rid)

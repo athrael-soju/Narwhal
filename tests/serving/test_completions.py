@@ -701,23 +701,61 @@ async def test_decode_leg_waits_for_a_priced_decode_seat(
     assert response.status_code == status
 
 
-async def test_a_leg_waiting_for_a_decode_seat_is_due_after_the_priced_wait(
+@pytest.mark.parametrize(
+    ("samples", "status"),
+    [pytest.param(16, 200, id="with-headroom"), pytest.param(0, 504, id="without-headroom")],
+)
+async def test_the_slot_headroom_extends_the_first_token_limit(
+    build, connect, make_config, engines, monkeypatch, samples, status
+):
+    _priced_seat_waits(monkeypatch, 0.1)
+    app = build(_predictive(make_config, max_attempts=1))
+    client = await connect(app)
+    for _ in range(samples):
+        app.state.router.scheduler.slot_headroom.note(0.2)
+    late = asyncio.Event()
+    asyncio.get_running_loop().call_later(0.25, late.set)
+    engines.queue("d0", late)
+
+    response = await client.post("/v1/completions", json=PROMPT)
+
+    assert response.status_code == status
+
+
+async def test_a_seat_wait_stays_out_of_the_lending_slack(
     build, connect, make_config, engines, monkeypatch
 ):
     _priced_seat_waits(monkeypatch, 0.3)
     app = build(_predictive(make_config, max_attempts=1))
     client = await connect(app)
+    monitor = app.state.router.monitor
+    started = []
+    leg_started = monitor.leg_started
+    monkeypatch.setattr(
+        monitor,
+        "leg_started",
+        lambda *args, **kwargs: started.append(kwargs) or leg_started(*args, **kwargs),
+    )
     gate = asyncio.Event()
     engines.queue("d0", gate)
 
     sent = asyncio.create_task(client.post("/v1/completions", json=PROMPT))
     await engines.arrived(2)
-    slack = app.state.router.monitor.first_token_slack("d0")
+    slack = monitor.first_token_slack("d0")
     gate.set()
     response = await sent
 
     assert response.status_code == 200
-    assert 0.05 < slack <= 0.35
+    assert started == [{"calibrated_s": 0.05}]
+    assert 0 <= slack <= 0.05
+
+
+def test_a_concurrent_leg_adds_no_seat_wait():
+    state = SimpleNamespace(decode_seat_wait_s=0.5)
+
+    for concurrent, wait_s in ((True, 0.0), (False, 0.5)):
+        router = SimpleNamespace(engines=SimpleNamespace(kv=SimpleNamespace(concurrent=concurrent)))
+        assert execution.leg_seat_wait_s(router, state) == wait_s
 
 
 async def test_a_retry_without_a_priced_seat_wait_gets_the_calibrated_limit(
