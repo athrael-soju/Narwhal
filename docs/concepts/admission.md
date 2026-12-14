@@ -83,7 +83,7 @@ The router then projects the decode slots of the fleet: when each resident strea
 
 A `slot_wait` refusal is also a signal for the role controller. See [Role control](role-control.md#decode-slot-wait).
 
-When a projected slot wait fits the budget, the router admits the request and adds the wait and the headroom to the first-token limit of its decode leg. See [First token limit](kv-handoff.md#first-token-limit). An admitted request can still fail, for example when an engine returns an error or a decode leg misses its first-token limit. [Retries](#retries) lists the failures that the router retries.
+When a projected slot wait fits the budget, the router admits the request. With a sequential connector, it adds the part of the wait that is left when the decode leg starts, plus the headroom, to the first-token limit of that leg. See [First token limit](kv-handoff.md#first-token-limit). An admitted request can still fail, for example when an engine returns an error or a decode leg misses its first-token limit. [Retries](#retries) lists the failures that the router retries.
 
 ### Refusal response
 

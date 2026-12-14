@@ -496,7 +496,7 @@ class InstanceMonitor:
                 self._calibrated[rid] = (calibrated_s, now + calibrated_s)
 
     def first_token_slack(self, iid: str) -> float:
-        """Seconds left before the earliest first-token deadline of a decode leg on an engine."""
+        """Seconds left before the earliest calibrated first-token deadline on an engine."""
         now = self._clock()
         # A leg past its deadline has failed or is about to; the stall check covers its engine.
         # A seat wait added to a leg's limit is left out, so lending ahead of it stays bounded.

@@ -40,7 +40,7 @@ In a fleet with `engine_contract`, one failed connection stops new placements on
 
 !!! note "A first-token timeout does not eject the engine"
 
-    A decode leg that returns no first token within its first-token limit counts as `overload`, and it starts no timed hold. An engine that continues to respond successfully to health checks remains eligible for placement even if its decode requests exceed the first-token timeout. The limit includes the time of the KV transfer. See [KV handoff](kv-handoff.md#first-token-limit). The router also records each such timeout as a risk for the role controller. See [Role control](role-control.md#demand-evidence).
+    A decode leg that returns no first token within its first-token limit counts as `overload`, and it starts no timed hold. An engine that continues to respond successfully to health checks remains eligible for placement even if its decode legs miss their first-token limit. The limit includes the time of the KV transfer. See [KV handoff](kv-handoff.md#first-token-limit). The router also records each such timeout as a risk for the role controller. See [Role control](role-control.md#demand-evidence).
 
 Three failure classes leave engine health streaks unchanged:
 

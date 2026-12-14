@@ -137,7 +137,7 @@ Until then, the decision is `held` with the reason `waiting for sustained demand
 
 A move from decode to prefill removes decode capacity, which a rise in decode demand would need back. The controller therefore requires evidence before it makes one.
 
-The evidence counts the arrivals since the latest restart event, over at most `controller.reactive.evidence_max_span_s`. Two events restart the collection: a decode leg with no first token within `engine.first_token_timeout_s`, and a move of an engine to decode. A leg that waits for a decode seat and returns its first token later than that limit also counts. The evidence is closed when one of these is true:
+The evidence counts the arrivals since the latest restart event, over at most `controller.reactive.evidence_max_span_s`. Two events restart the collection: a decode leg with no first token within its calibrated [first token limit](kv-handoff.md#first-token-limit), and a move of an engine to decode. The evidence is closed when one of these is true:
 
 - The arrivals span at least `controller.reactive.evidence_span_s` and number at least `controller.reactive.evidence_min_arrivals`.
 - The arrivals span `evidence_max_span_s`.
@@ -150,7 +150,7 @@ The evidence counts the arrivals since the latest restart event, over at most `c
 - **`trend`**: The evidence is closed, the last `controller.reactive.evidence_span_s` has at least `evidence_min_arrivals` arrivals, and the decode work over that span exceeds the window estimate by more than the fraction `controller.reactive.demand_rise_tolerance`.
 - **`none`**: The evidence allows the move.
 
-The controller scores a move to prefill with the larger of the two decode estimates. In a regular evaluation, while the TTFT ratio on window or recent demand is above `controller.thresholds.shrink`, the gates do not block a move to prefill. The exception is the `risk` gate after a decode leg with no first token within `engine.first_token_timeout_s`.
+The controller scores a move to prefill with the larger of the two decode estimates. In a regular evaluation, while the TTFT ratio on window or recent demand is above `controller.thresholds.shrink`, the gates do not block a move to prefill. The exception is the `risk` gate after a decode leg with no first token within its calibrated first token limit.
 
 ## Guards on the move
 
