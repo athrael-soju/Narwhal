@@ -57,7 +57,7 @@ Two time limits apply between the end of prefill and the first token. They measu
 | Handoff bound | From the end of the prefill leg to the dispatch of the decode leg | The KV lease of the prefill engine | The attempt fails as an expired handoff. A request with no attempt left gets HTTP 504 with `handoff_expired`. |
 | [First token limit](#first-token-limit) | From the decode call to the first token, with the KV transfer | `engine.first_token_timeout_s`, lent prefill and the seat wait | The decode leg fails, and the failure counts against the decode engine. |
 
-The handoff bound covers the time a request waits in the router for a decode seat. The first token limit covers the transfer and the decode engine's work, including the time the engine holds a leg until one of its own seats frees.
+The handoff bound covers the time a request waits in the router for a decode seat. The first token limit covers the transfer and the decode engine's work. It includes the wait for a free decode seat: on the engine, or with `slot-file`, in the router's slot claim.
 
 With a sequential connector, the prefill engine keeps the KV cache of a request for a limited time. The router reads that time, the KV lease, from the attested launch settings of each engine:
 
@@ -79,7 +79,7 @@ The limit is the sum of these parts:
 
 - `engine.first_token_timeout_s`.
 - The remaining cold-priced time of prefill that the decode engine lends, when the leg starts. See [Prefill on decode engines](placement.md#prefill-on-decode-engines).
-- With a sequential connector, the time left until the projected seat time plus the slot headroom, when the leg starts. See [Admission](admission.md). With the concurrent connector, the seat wait passes before the prefill leg ends, so the router adds nothing.
+- With a sequential connector, the time left when the leg starts until the projected seat time plus the slot headroom has passed. See [Admission](admission.md). With the concurrent connector, the seat wait passes before the prefill leg ends, so the router adds nothing.
 
 The first two parts form the calibrated limit. Once set, the limit stays fixed.
 

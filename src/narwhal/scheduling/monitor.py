@@ -383,6 +383,7 @@ class InstanceMonitor:
             ):
                 # A handoff beside lent prefill is left out: the decode wait prices that prefill,
                 # and the engine can move the KV during it, so the rest is not a handoff time.
+                # A first token past the calibrated limit is left out too: the slot wait prices it.
                 self._handoffs[iid].add(now - prev)
         if rid not in self._decode_started and iid in self._missed_first_token:
             self._missed_first_token.discard(iid)
