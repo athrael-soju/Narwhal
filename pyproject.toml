@@ -59,7 +59,7 @@ dev = [
   "pytest-subprocess==1.6.0",
   "pytest-timeout==2.4.0",
   "pytest-xdist==3.8.0",
-  "ruff==0.17.6",
+  "ruff==0.17.7",
   "mypy==2.4.1",
   "pre-commit>=4",
   "build>=1.2",
@@ -70,7 +70,7 @@ dev = [
   "narwhal-inference[gateway]",
 ]
 docs = [
-  "zensical==0.1.5",
+  "zensical==0.1.6",
 ]
 # Envoy ext_proc protos come from envoyproxy/data-plane-api as xds-protos.
 gateway = [
