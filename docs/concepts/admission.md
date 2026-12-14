@@ -61,7 +61,7 @@ The router projects the time to first token of the request on the chosen prefill
 projected TTFT = time since arrival + max(prefill price, decode wait) + mean handoff delay of the decode engines
 ```
 
-The prefill price and the decode wait are the ones from [Placement](placement.md#projected-first-token), which uses the same projection. The router measures handoff delay from the end of prefill to the first decoded token. It leaves out a handoff during which the decode engine ran prefill lent to other requests: the decode wait prices that prefill, and the engine can move the KV while it runs. When an engine joins the fleet or switches to decode, its first handoff can take several seconds longer than later handoffs. The router excludes that handoff and any that overlap it from the delay estimate. The router refuses the request when the projection exceeds the budget:
+The prefill price and the decode wait are the ones from [Placement](placement.md#projected-first-token), which uses the same projection. The router measures handoff delay from the end of prefill to the first decoded token. It leaves out a handoff during which the decode engine ran prefill lent to other requests: the decode wait prices that prefill, and the engine can move the KV while it runs. It also leaves out a handoff whose first token came after the calibrated [first token limit](kv-handoff.md#first-token-limit) of a leg with a projected seat wait, because the slot wait prices that time. When an engine joins the fleet or switches to decode, its first handoff can take several seconds longer than later handoffs. The router excludes that handoff and any that overlap it from the delay estimate. The router refuses the request when the projection exceeds the budget:
 
 ```text
 budget = slo.ttft_s * (1 + serving.admission_margin)
@@ -83,7 +83,7 @@ The router then projects the decode slots of the fleet: when each resident strea
 
 A `slot_wait` refusal is also a signal for the role controller. See [Role control](role-control.md#decode-slot-wait).
 
-When a projected slot wait fits the budget, the router admits the request. With a sequential connector, it adds the part of the wait that is left when the decode leg starts, plus the headroom, to the first-token limit of that leg. See [First token limit](kv-handoff.md#first-token-limit). An admitted request can still fail, for example when an engine returns an error or a decode leg misses its first-token limit. [Retries](#retries) lists the failures that the router retries.
+When the router admits a request with a projected slot wait, a sequential connector gives the decode leg more time. The router adds the time left until the projected seat time plus the headroom to the first-token limit of that leg. See [First token limit](kv-handoff.md#first-token-limit). An admitted request can still fail, for example when an engine returns an error or a decode leg misses its first-token limit. [Retries](#retries) lists the failures that the router retries.
 
 ### Refusal response
 

@@ -688,7 +688,7 @@ def _predictive(make_config, **fields):
         pytest.param(0.1, 0.4, 504, id="past-the-priced-wait"),
     ],
 )
-async def test_decode_leg_waits_for_a_priced_decode_seat(
+async def test_decode_leg_waits_for_priced_seat(
     build, connect, make_config, engines, monkeypatch, seat_wait_s, reply_s, status
 ):
     _priced_seat_waits(monkeypatch, seat_wait_s)
@@ -706,7 +706,7 @@ async def test_decode_leg_waits_for_a_priced_decode_seat(
     ("samples", "status"),
     [pytest.param(16, 200, id="with-headroom"), pytest.param(0, 504, id="without-headroom")],
 )
-async def test_the_slot_headroom_extends_the_first_token_limit(
+async def test_slot_headroom_extends_first_token_limit(
     build, connect, make_config, engines, monkeypatch, samples, status
 ):
     _priced_seat_waits(monkeypatch, 0.1)
@@ -723,10 +723,13 @@ async def test_the_slot_headroom_extends_the_first_token_limit(
     assert response.status_code == status
 
 
-async def test_a_seat_wait_stays_out_of_the_lending_slack(
-    build, connect, make_config, engines, monkeypatch
+@pytest.mark.parametrize(
+    ("seat_wait_s", "calibrated_s"), [(0.3, 0.05), (0.0, None)], ids=["seat-wait", "no-seat-wait"]
+)
+async def test_seat_wait_stays_out_of_lending_slack(
+    build, connect, make_config, engines, monkeypatch, seat_wait_s, calibrated_s
 ):
-    _priced_seat_waits(monkeypatch, 0.3)
+    _priced_seat_waits(monkeypatch, seat_wait_s)
     app = build(_predictive(make_config, max_attempts=1))
     client = await connect(app)
     monitor = app.state.router.monitor
@@ -747,7 +750,7 @@ async def test_a_seat_wait_stays_out_of_the_lending_slack(
     response = await sent
 
     assert response.status_code == 200
-    assert started == [{"calibrated_s": 0.05}]
+    assert started == [{"calibrated_s": calibrated_s}]
     assert 0 <= slack <= 0.05
 
 
@@ -756,7 +759,7 @@ async def test_a_seat_wait_stays_out_of_the_lending_slack(
     [(True, 10.5, 0.0), (False, 10.5, 0.5), (False, 9.5, 0.0), (False, None, 0.0)],
     ids=["concurrent", "sequential", "seat-already-free", "no-priced-wait"],
 )
-def test_a_decode_leg_adds_the_seat_wait_left_at_dispatch(concurrent, seat_at, wait_s):
+def test_decode_leg_adds_seat_wait_left(concurrent, seat_at, wait_s):
     router = SimpleNamespace(
         engines=SimpleNamespace(kv=SimpleNamespace(concurrent=concurrent)), _clock=lambda: 10.0
     )
@@ -765,7 +768,7 @@ def test_a_decode_leg_adds_the_seat_wait_left_at_dispatch(concurrent, seat_at, w
     assert execution.leg_seat_wait_s(router, state) == wait_s
 
 
-async def test_a_leg_queued_in_the_router_adds_only_the_seat_wait_left(
+async def test_router_queued_leg_adds_seat_wait_left(
     build, connect, make_config, engines, monkeypatch
 ):
     _priced_seat_waits(monkeypatch, 0.3, 0.3)
@@ -796,7 +799,7 @@ async def test_a_leg_queued_in_the_router_adds_only_the_seat_wait_left(
     assert 0.05 <= limits[1] < 0.2
 
 
-async def test_a_retry_without_a_priced_seat_wait_gets_the_calibrated_limit(
+async def test_retry_without_seat_wait_gets_calibrated_limit(
     build, connect, make_config, engines, monkeypatch, journal
 ):
     _priced_seat_waits(monkeypatch, 0.1)
@@ -823,6 +826,28 @@ async def test_a_retry_without_a_priced_seat_wait_gets_the_calibrated_limit(
     assert limits[1] == 0.05
 
 
+async def test_retry_drops_stale_seat_time(
+    build, connect, make_config, engines, monkeypatch, journal
+):
+    _priced_seat_waits(monkeypatch, 0.5)
+    fleet = (("p0", Role.PREFILL), ("d0", Role.DECODE), ("d1", Role.DECODE))
+    cfg = make_config(
+        fleet,
+        serving=_serving(max_attempts=2),
+        admission="predictive",
+        first_token_timeout_s=0.05,
+        request_timeout_s=2.0,
+    )
+    client = await connect(build(cfg))
+    engines.queue("d0", (503, "busy"))
+    engines.queue("d1", "hang")
+
+    response = await client.post("/v1/completions", json=PROMPT)
+
+    assert response.status_code == 504
+    assert "within 0.05s" in journal()[0]["attempt_failures"][-1]["error_message"]
+
+
 def _risk_events(app) -> int:
     safety = app.state.router.controller.safety
     return safety.consolidation_evidence_snapshot()["risk_events"]["first_token_timeout"]
@@ -831,7 +856,7 @@ def _risk_events(app) -> int:
 @pytest.mark.parametrize(
     ("reply_s", "risks"), [(0.15, 1), (0.0, 0)], ids=["late-first-token", "on-time-first-token"]
 )
-async def test_a_first_token_past_the_calibrated_limit_is_a_controller_risk(
+async def test_late_first_token_is_controller_risk(
     build, connect, make_config, engines, monkeypatch, reply_s, risks
 ):
     _priced_seat_waits(monkeypatch, 0.3)
@@ -847,7 +872,7 @@ async def test_a_first_token_past_the_calibrated_limit_is_a_controller_risk(
     assert _risk_events(app) == risks
 
 
-async def test_a_concurrent_leg_after_a_long_prefill_is_not_a_controller_risk(
+async def test_concurrent_leg_after_long_prefill_is_no_risk(
     build, connect, make_config, engines, monkeypatch
 ):
     _priced_seat_waits(monkeypatch, 0.3)
@@ -874,7 +899,7 @@ async def test_a_concurrent_leg_after_a_long_prefill_is_not_a_controller_risk(
     assert _risk_events(app) == 0
 
 
-def test_an_unbounded_first_token_limit_stays_unbounded_with_a_seat_wait():
+def test_unbounded_first_token_limit_ignores_seat_wait():
     router = SimpleNamespace(cfg=SimpleNamespace(first_token_timeout_s=0.0))
 
     assert first_token_limit(router, "d0", seat_wait_s=0.5) == 0.0

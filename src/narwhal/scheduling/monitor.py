@@ -149,7 +149,7 @@ class InstanceMonitor:
         self._last_prefill_activity: dict[str, float] = {}
         self._lent: dict[str, list[_LentWindow]] = {}
         self._first_token_due: dict[str, tuple[str, float]] = {}
-        self._calibrated: dict[str, tuple[float, float]] = {}
+        self._calibrated: dict[str, float] = {}
         self._prefill_sent: dict[str, set[str]] = {}
         self.requests_sent: dict[str, int] = {}
 
@@ -379,7 +379,7 @@ class InstanceMonitor:
             elif (
                 prev >= self._warm_at.get(iid, float("-inf"))
                 and not self._lent_overlap(iid, prev, now)
-                and now - prev <= self._calibrated.get(rid, (float("inf"),))[0]
+                and now <= self._calibrated.get(rid, float("inf"))
             ):
                 # A handoff beside lent prefill is left out: the decode wait prices that prefill,
                 # and the engine can move the KV during it, so the rest is not a handoff time.
@@ -493,7 +493,7 @@ class InstanceMonitor:
             now = self._clock()
             self._first_token_due[rid] = (iid, now + limit_s)
             if calibrated_s is not None:
-                self._calibrated[rid] = (calibrated_s, now + calibrated_s)
+                self._calibrated[rid] = now + calibrated_s
 
     def first_token_slack(self, iid: str) -> float:
         """Seconds left before the earliest calibrated first-token deadline on an engine."""
@@ -502,7 +502,7 @@ class InstanceMonitor:
         # A seat wait added to a leg's limit is left out, so lending ahead of it stays bounded.
         return min(
             (
-                max(0.0, self._calibrated.get(rid, (0.0, due))[1] - now)
+                max(0.0, self._calibrated.get(rid, due) - now)
                 for rid, (on, due) in self._first_token_due.items()
                 if on == iid and due > now
             ),

@@ -628,9 +628,7 @@ def test_handoff_delay_skips_lent_prefill_handoffs(lending, stream, request_for)
     assert lending.handoff_delay("d1") == pytest.approx(0.3)
 
 
-def test_a_handoff_past_its_sample_cap_is_left_out_of_the_handoff_delay(
-    monitor, stream, request_for, clock
-):
+def test_late_handoff_stays_out_of_handoff_delay(monitor, stream, request_for, clock):
     stream("r0", [0.1])
     for rid, gap in (("r1", 1.0), ("r2", 0.4)):
         monitor.dispatched("p0", request_for(rid, 100))
@@ -645,7 +643,7 @@ def test_a_handoff_past_its_sample_cap_is_left_out_of_the_handoff_delay(
     assert monitor.handoff_delay("d1") == pytest.approx(0.4)
 
 
-def test_a_finished_leg_drops_its_handoff_cap(monitor, stream, request_for, clock):
+def test_finished_leg_drops_handoff_cap(monitor, stream, request_for, clock):
     stream("r0", [0.1])
     for capped in (True, False):
         monitor.dispatched("p0", request_for("r1", 100))
@@ -662,7 +660,7 @@ def test_a_finished_leg_drops_its_handoff_cap(monitor, stream, request_for, cloc
     assert monitor.handoff_delay("d1") == pytest.approx(1.0)
 
 
-def test_first_token_slack_leaves_out_a_seat_wait(monitor, request_for, clock):
+def test_first_token_slack_ignores_seat_wait(monitor, request_for, clock):
     monitor.dispatched("d1", request_for("x", 100, "decode", prefill_instance="p0"))
     monitor.leg_started("d1", "x", 1.0, calibrated_s=0.3)
     clock.advance(0.1)
