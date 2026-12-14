@@ -38,7 +38,7 @@ theme:
 extra_css:
   - stylesheets/extra.css
 
-copyright: Copyright &copy; athrael-soju
+copyright: 'Copyright &copy; athrael-soju &middot; <a href="https://narwhal-inference.com">narwhal-inference.com</a>'
 
 plugins:
   - search
