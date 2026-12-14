@@ -101,25 +101,18 @@ body {
 }
 
 .md-grid {
-  max-width: 80rem;
+  max-width: 70rem;
 }
 
+/* Everything in a page shares one readable width, so text, tables, rules and figures line up. */
 .md-content__inner {
   margin-bottom: 2rem;
+  max-width: 44rem;
 }
 
-/* Prose stays at a readable width. Tables, code and figures may run wider. */
 .md-typeset {
   font-size: 0.74rem;
   line-height: 1.7;
-}
-
-.md-typeset > p,
-.md-typeset > ul,
-.md-typeset > ol,
-.md-typeset > blockquote,
-.md-typeset .admonition {
-  max-width: 82ch;
 }
 
 /* The header: the page's own colors with a thin rule, like the site's navigation bar */
