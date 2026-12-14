@@ -20,8 +20,8 @@
 
 {% block extrahead %}
   {% set description = page.meta.description if page.meta and page.meta.description else config.site_description %}
-  {% set image = config.site_url ~ "assets/social-preview.png" %}
-  {% set image_alt = "The Narwhal logo, a black narwhal with a teal spiral tusk above the wordmark" %}
+  {% set image = config.site_url ~ "assets/social-card.png" %}
+  {% set image_alt = "The dithered Narwhal logo beside the name Narwhal and the line \"Adaptive disaggregated inference on a role-free fleet\"" %}
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="{{ config.site_name }}">
   <meta property="og:title" content="{{ page_title() | striptags | e }}">
@@ -30,8 +30,8 @@
     <meta property="og:url" content="{{ page.canonical_url }}">
   {% endif %}
   <meta property="og:image" content="{{ image }}">
-  <meta property="og:image:width" content="1280">
-  <meta property="og:image:height" content="640">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
   <meta property="og:image:alt" content="{{ image_alt }}">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="{{ page_title() | striptags | e }}">
