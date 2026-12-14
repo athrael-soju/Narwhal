@@ -77,6 +77,8 @@ The decode engine must return its first token within `engine.first_token_timeout
 
 When a decode leg starts on an engine running lent prefill, the router adds the remaining cold-priced lent prefill time to that leg's first-token limit. Once set, the limit stays fixed, and the scheduler caps additional lending at 80% of each waiting leg's remaining slack. Because engines only lend prefill within the TTFT budget, a stalled lending engine can take up to about `slo.ttft_s` longer to time out. See [Prefill on decode engines](placement.md#prefill-on-decode-engines).
 
+When predictive admission projected a wait for a decode seat, the router extends the limit of the decode leg to the TTFT budget of the request, if that ends later. The budget is `slo.ttft_s` plus `serving.admission_margin` of it, counted from arrival. A decode engine at its request limit holds the leg until a seat frees, so its first token can arrive after the calibrated limit and still meet the TTFT target. A leg with no projected wait keeps the calibrated limit, so the router still detects a stalled engine quickly.
+
 A decode leg that misses the limit fails the attempt. The router also records the event as a risk for the role controller, which then collects demand evidence again before it moves a decode engine to prefill. See [Role control](role-control.md#demand-evidence).
 
 A deployment calibrates the limit from measured handoffs. See [Running preflight and calibration](../measure/preflight.md).

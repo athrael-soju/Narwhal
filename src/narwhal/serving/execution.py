@@ -404,6 +404,7 @@ async def _prepare_once(
             state.slot_wait_first_s = (
                 priced + check.slot_wait_s if check.slot_wait_s > 0 and not retry else None
             )
+            state.awaits_decode_seat = check.slot_wait_s > 0
         state.reserve(prefill)
 
     prefill = await _place(state, prefill=True, claim=admit_prefill)
@@ -678,7 +679,10 @@ async def _decode_attempt(
             },
         }
     handoff = prepared.handoff
-    first_token_s = handoff.first_token_bound(first_token_limit(router, prepared.decode.iid))
+    until = state.ttft_deadline if state.awaits_decode_seat else None
+    first_token_s = handoff.first_token_bound(
+        first_token_limit(router, prepared.decode.iid, until=until)
+    )
     router.monitor.leg_started(prepared.decode.iid, state.rid, first_token_s)
     upstream = router.engines.decode(
         prepared.decode.url,

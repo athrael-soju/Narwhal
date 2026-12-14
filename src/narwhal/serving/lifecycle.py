@@ -54,6 +54,7 @@ class RequestLifecycle:
         self.queue_waits: dict[str, float] = {}
         self.admission_price: dict[str, Any] | None = None
         self.slot_wait_first_s: float | None = None
+        self.awaits_decode_seat = False
         self.owned: set[str] = set()
         self.terminal: str | None = None
         self.outcome: dict[str, Any] = {"error": None, "status": 200}
@@ -175,6 +176,12 @@ class RequestLifecycle:
         self.first_at = self.last_at = self.prefilled_at = None
         self.prefill_iid = self.decode_iid = self.prefill_role = None
         self.request.output_len = 0
+
+    @property
+    def ttft_deadline(self) -> float:
+        """Time by which the first token meets the TTFT budget that admission priced against."""
+        cfg = self.router.cfg
+        return self.arrived + cfg.slo.ttft_s * (1.0 + cfg.admission_margin)
 
     def leg_id(self, phase: str) -> str:
         """Request id sent to an engine for one leg of the current attempt."""

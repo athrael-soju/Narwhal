@@ -664,6 +664,56 @@ async def test_decode_leg_waits_for_lent_prefill(
     assert response.status_code == status
 
 
+@pytest.mark.parametrize(
+    ("slot_wait_s", "status"),
+    [
+        pytest.param(0.3, 200, id="priced-seat-wait"),
+        pytest.param(0.0, 504, id="no-seat-wait"),
+    ],
+)
+async def test_decode_leg_waits_for_a_priced_decode_seat(
+    build, connect, make_config, engines, monkeypatch, slot_wait_s, status
+):
+    monkeypatch.setattr(
+        execution, "decode_check", lambda *_, **__: execution.DecodeCheck(None, slot_wait_s)
+    )
+    cfg = make_config(
+        serving=_serving(max_attempts=1), admission="predictive", first_token_timeout_s=0.05
+    )
+    client = await connect(build(cfg))
+    late = asyncio.Event()
+    asyncio.get_running_loop().call_later(0.15, late.set)
+    engines.queue("d0", late)
+
+    response = await client.post("/v1/completions", json=PROMPT)
+
+    assert response.status_code == status
+
+
+async def test_a_leg_waiting_for_a_decode_seat_is_due_at_the_ttft_deadline(
+    build, connect, make_config, engines, monkeypatch
+):
+    monkeypatch.setattr(
+        execution, "decode_check", lambda *_, **__: execution.DecodeCheck(None, 0.3)
+    )
+    cfg = make_config(
+        serving=_serving(max_attempts=1), admission="predictive", first_token_timeout_s=0.05
+    )
+    app = build(cfg)
+    client = await connect(app)
+    gate = asyncio.Event()
+    engines.queue("d0", gate)
+
+    sent = asyncio.create_task(client.post("/v1/completions", json=PROMPT))
+    await engines.arrived(2)
+    slack = app.state.router.monitor.first_token_slack("d0")
+    gate.set()
+    response = await sent
+
+    assert response.status_code == 200
+    assert 1.5 < slack <= 2.0
+
+
 async def test_decode_leg_holds_deadline_until_first_token(build, connect, make_config, engines):
     app = build(make_config(serving=_serving(max_attempts=1), first_token_timeout_s=0.5))
     client = await connect(app)

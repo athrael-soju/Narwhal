@@ -83,6 +83,10 @@ The router then projects the decode slots of the fleet: when each resident strea
 
 A `slot_wait` refusal is also a signal for the role controller. See [Role control](role-control.md#decode-slot-wait).
 
+A request whose projected slot wait fits the budget is admitted, and its decode leg waits for a seat. That leg may wait for its first token until the TTFT budget ends. See [First token limit](kv-handoff.md#first-token-limit).
+
+An admitted request can still fail after dispatch. An engine can return an error, the KV handoff can expire, the decode leg can miss its first-token limit, or the request can reach its deadline. The router then retries under the rules in [Retries](#retries), and otherwise returns the error to the client.
+
 ### Refusal response
 
 For temporary refusals, the router returns HTTP 429 (`server_overloaded_error`). The error message of a `queue` or `prompt` refusal gives the projected time and the budget. Other messages say only that the engines are busy with decode work. To see which check failed, read `reason` in the journal row. For `queue` refusals, the router sets `retry-after` to the number of seconds over budget, rounded up to at least 1. For all other 429 refusals, the router sets `retry-after: 1`.
