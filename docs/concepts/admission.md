@@ -122,7 +122,7 @@ On a retry, the router places both legs again and skips engines involved in earl
 
 If no engine is left for a leg, the router returns HTTP 503 `backend_unavailable`.
 
-In `predictive` mode, a retry skips the TTFT check and keeps the decode checks.
+In `predictive` mode, a retry skips the TTFT check and keeps the decode checks. The seat wait that a retry adds to its first-token limit still ends at the TTFT deadline of the request. A retry that starts its decode leg after that deadline gets only the calibrated limit.
 
 ### Retry budget
 
