@@ -30,8 +30,8 @@ make test TEST_ARGS='tests/<package>'
 
 Replace `<package>` with the package you changed.
 
+- CI runs `make check` when a pull request is marked ready for review and on each push after that. Don't run it yourself, before or after.
 - When a command runs in the background, wait for its completion notice. Do not poll its output with `sleep`.
-- When you review a pull request, do not run `make check` again on a commit that already lists its result.
 
 ## Opening a pull request
 
