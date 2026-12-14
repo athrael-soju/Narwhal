@@ -26,12 +26,10 @@ Whoever submits the pull request is responsible for reviewing every line, runnin
 make setup
 make docs-setup
 make test TEST_ARGS='tests/<package>'
-make check
 ```
 
 Replace `<package>` with the package you changed.
 
-- Run `make check` once before the pull request is marked ready for review. After that, CI checks each push, so run only the tests for the package you changed. Run `make check` again after you change generated files, documentation, or tooling.
 - When a command runs in the background, wait for its completion notice. Do not poll its output with `sleep`.
 - When you review a pull request, do not run `make check` again on a commit that already lists its result.
 
