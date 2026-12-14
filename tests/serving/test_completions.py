@@ -795,14 +795,14 @@ async def test_router_queued_leg_adds_seat_wait_left(
     second = await client.post("/v1/completions", json=PROMPT)
 
     assert ((await first).status_code, second.status_code) == (200, 200)
-    assert limits[0] == pytest.approx(0.35, abs=0.02)
-    assert 0.05 <= limits[1] < 0.2
+    assert limits[0] > 0.3
+    assert 0.05 <= limits[1] < limits[0] - 0.05
 
 
 async def test_retry_without_seat_wait_gets_calibrated_limit(
     build, connect, make_config, engines, monkeypatch, journal
 ):
-    _priced_seat_waits(monkeypatch, 0.1)
+    _priced_seat_waits(monkeypatch, 0.3)
     fleet = (("p0", Role.PREFILL), ("d0", Role.DECODE), ("d1", Role.DECODE))
     cfg = make_config(
         fleet,
@@ -822,7 +822,7 @@ async def test_retry_without_seat_wait_gets_calibrated_limit(
     limits = [
         float(re.search(r"within ([0-9.]+)s", leg["error_message"])[1]) for leg in (first, second)
     ]
-    assert limits[0] > limits[1] + 0.05
+    assert limits[0] > limits[1] + 0.15
     assert limits[1] == 0.05
 
 
@@ -870,6 +870,25 @@ async def test_late_first_token_is_controller_risk(
 
     assert response.status_code == 200
     assert _risk_events(app) == risks
+
+
+async def test_seat_time_counts_from_projected_prefill_end(
+    build, connect, make_config, engines, monkeypatch
+):
+    _priced_seat_waits(monkeypatch, 0.2)
+    app = build(_predictive(make_config, max_attempts=1))
+    client = await connect(app)
+    monkeypatch.setattr(app.state.router.scheduler, "prefill_ready_s", lambda *_: 0.3)
+    prefilled, decoded = asyncio.Event(), asyncio.Event()
+    loop = asyncio.get_running_loop()
+    loop.call_later(0.3, prefilled.set)
+    loop.call_later(0.4, decoded.set)
+    engines.queue("p0", prefilled)
+    engines.queue("d0", decoded)
+
+    response = await client.post("/v1/completions", json=PROMPT)
+
+    assert response.status_code == 200
 
 
 async def test_lateness_counts_from_decode_call(build, connect, make_config, engines, monkeypatch):

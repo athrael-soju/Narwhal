@@ -79,21 +79,20 @@ The limit is the sum of these parts:
 
 - `engine.first_token_timeout_s`.
 - The remaining cold-priced time of prefill that the decode engine lends, when the leg starts. See [Prefill on decode engines](placement.md#prefill-on-decode-engines).
-- With a sequential connector, the time left when the leg starts until the projected seat time plus the slot headroom has passed. See [Admission](admission.md). With the concurrent connector, the seat wait passes before the prefill leg ends, so the router adds nothing.
+- With `serving.admission: predictive` and a sequential connector, the time left when the leg starts until the projected seat time plus the slot headroom has passed. See [Decode checks](admission.md#decode-checks). With the concurrent connector, the seat wait passes before the prefill leg ends, so the router adds nothing.
 
-The first two parts form the calibrated limit. Once set, the limit stays fixed.
+The first two parts form the calibrated limit. Once set, the limit stays fixed. The scheduler caps additional lending at 80% of each waiting leg's remaining slack before its calibrated limit.
 
-A decode engine at its request limit holds a leg until a seat frees. The seat wait lets the first token of that leg arrive after the calibrated limit, as admission priced it. The router handles such a leg as follows:
+A decode engine at its request limit holds a leg until a seat frees. The seat wait lets the first token of that leg arrive after the calibrated limit, as admission priced it. When the first token arrives after the calibrated limit, the router handles it as follows:
 
-- A first token after the calibrated limit counts as a risk for the role controller.
+- It counts as a risk for the role controller.
 - Its handoff time stays out of the handoff delay that admission prices, because admission prices the seat wait separately.
-- The scheduler caps additional lending at 80% of each waiting leg's remaining slack before the calibrated limit.
 
 Both added parts delay the detection of a stalled decode engine. Lent prefill can add up to about `slo.ttft_s`, because engines only lend prefill within the TTFT budget. The seat wait adds up to the projected wait plus the slot headroom.
 
 A decode leg that misses the limit fails the attempt. The router also records the event as a risk for the role controller, which then collects demand evidence again before it moves a decode engine to prefill. See [Role control](role-control.md#demand-evidence).
 
-A deployment calibrates the limit from measured handoffs. See [Running preflight and calibration](../measure/preflight.md).
+A deployment calibrates `engine.first_token_timeout_s` from measured handoffs. See [Running preflight and calibration](../measure/preflight.md).
 
 After the first token, or the first chat chunk on SGLang, the decode leg fails when the engine sends nothing for `engine.decode_read_timeout_s`. SGLang chat requests with `tools` are an exception. See [SGLang](../reference/configuration/engine-launch.md#sglang).
 
