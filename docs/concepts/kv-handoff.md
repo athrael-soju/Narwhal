@@ -57,7 +57,7 @@ Two time limits apply between the end of prefill and the first token. They measu
 | Handoff bound | From the end of the prefill leg to the dispatch of the decode leg | The KV lease of the prefill engine | The attempt fails as an expired handoff. A request with no attempt left gets HTTP 504 with `handoff_expired`. |
 | [First token limit](#first-token-limit) | From the decode call to the first token, with the KV transfer | `engine.first_token_timeout_s`, lent prefill and the seat wait | The decode leg fails, and the failure counts against the decode engine. |
 
-The handoff bound covers the time a request waits in the router for a decode seat. The first token limit covers the transfer and the decode engine's work. It includes the wait for a free decode seat: on the engine, or with `slot-file`, in the router's slot claim.
+The handoff bound covers the time a request waits in the router for a decode seat. The first-token limit covers the transfer and the decode engine's work. It includes the wait for a free decode seat: on the engine, or with `slot-file`, in the router's slot claim.
 
 With a sequential connector, the prefill engine keeps the KV cache of a request for a limited time. The router reads that time, the KV lease, from the attested launch settings of each engine:
 
@@ -83,12 +83,12 @@ The limit is the sum of these parts:
 
 The first two parts form the calibrated limit. Once set, the limit stays fixed. The scheduler caps additional lending at 80% of each waiting leg's remaining slack before its calibrated limit.
 
-A decode engine at its request limit holds a leg until a seat frees. The seat wait lets the first token of that leg arrive after the calibrated limit, as admission priced it. When the first token arrives after the calibrated limit, the router handles it as follows:
+A decode engine at its request limit holds a leg until a seat frees. With the added seat wait, the router accepts a first token from that leg after the calibrated limit, as admission priced it. When the first token arrives after the calibrated limit, the router handles it as follows:
 
 - It counts as a risk for the role controller.
 - Its handoff time stays out of the handoff delay that admission prices, because admission prices the seat wait separately.
 
-Both added parts delay the detection of a stalled decode engine. Lent prefill can add up to about `slo.ttft_s`, because engines only lend prefill within the TTFT budget. The seat wait adds up to the projected wait plus the slot headroom.
+Both added parts delay the detection of a stalled decode engine. Lent prefill can add up to about `slo.ttft_s`, because engines only lend prefill within the TTFT budget. The seat wait adds the time until the projected seat time plus the slot headroom. When prefill ends earlier than projected, that time is longer than the slot wait, and can approach the TTFT budget.
 
 A decode leg that misses the limit fails the attempt. The router also records the event as a risk for the role controller, which then collects demand evidence again before it moves a decode engine to prefill. See [Role control](role-control.md#demand-evidence).
 
