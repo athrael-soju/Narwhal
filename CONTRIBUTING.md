@@ -18,10 +18,9 @@ You need Git, Make, and Python 3.11 or newer, installed as `python3`. Fork [Narw
 make setup
 make docs-setup
 .venv/bin/pre-commit install
-make check
 ```
 
-To use another interpreter, pass `PYTHON=<interpreter>` to both `make setup` and `make check`.
+To use another interpreter, pass `PYTHON=<interpreter>` to `make setup`.
 
 ## Guides
 
@@ -35,7 +34,7 @@ To use another interpreter, pass `PYTHON=<interpreter>` to both `make setup` and
 
 Target `integration` for milestone tasks, and `main` for everything else.
 
-Keep each branch focused on one change, and open a draft pull request while work is still in progress. Before marking it ready for review, run `make check` and the tests listed in the issue. After that, CI checks each push, so run only the tests for the code you changed. If a review asks for more than a small fix, return the pull request to draft until the changes are done, so that CI doesn't run on each push.
+Keep each branch focused on one change, and open a draft pull request while work is still in progress. Before marking it ready for review, run the tests listed in the issue. CI runs `make check` when the pull request is marked ready for review and on each push after that, so don't run it yourself. If a review asks for more than a small fix, return the pull request to draft until the changes are done, so that CI doesn't run on each push.
 
 Use a Conventional Commit prefix in the PR title, such as `fix: preserve queued requests`. The title check accepts the types `feat`, `fix`, `perf`, `docs`, `ci`, `build`, `test`, `refactor`, `chore`, and `revert`.
 
