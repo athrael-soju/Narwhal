@@ -1,6 +1,6 @@
 site_name: Narwhal
 site_description: Adaptive hot-swap disaggregation for LLM inference
-site_url: https://athrael-soju.github.io/Narwhal/
+site_url: https://docs.narwhal-inference.com/
 repo_url: https://github.com/athrael-soju/Narwhal
 repo_name: athrael-soju/Narwhal
 strict: true
