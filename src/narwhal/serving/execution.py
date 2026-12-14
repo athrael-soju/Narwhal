@@ -315,9 +315,12 @@ def _decode_slot_check(
     if state.admission_price is not None:
         state.admission_price["slot_wait_s"] = check.slot_wait_s
         state.admission_price["slot_headroom_s"] = headroom if check.slot_wait_s > 0 else 0.0
-    state.decode_seat_at = (
-        router._clock() + ready_s + check.slot_wait_s + headroom if check.slot_wait_s > 0 else None
-    )
+    state.decode_seat_at = None
+    if check.slot_wait_s > 0:
+        # A retry is priced against a fresh budget, so the seat time is capped at the TTFT deadline.
+        deadline = state.arrived + router.cfg.slo.ttft_s * (1.0 + router.cfg.admission_margin)
+        seat_at = router._clock() + ready_s + check.slot_wait_s + headroom
+        state.decode_seat_at = min(seat_at, deadline)
     return check
 
 

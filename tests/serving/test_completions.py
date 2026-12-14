@@ -826,6 +826,33 @@ async def test_retry_without_seat_wait_gets_calibrated_limit(
     assert limits[1] == 0.05
 
 
+async def test_retry_seat_wait_ends_at_ttft_deadline(
+    build, connect, make_config, engines, monkeypatch, journal
+):
+    _priced_seat_waits(monkeypatch, 1.9, 0.5)
+    fleet = (("p0", Role.PREFILL), ("d0", Role.DECODE), ("d1", Role.DECODE))
+    cfg = make_config(
+        fleet,
+        serving=_serving(max_attempts=2),
+        admission="predictive",
+        first_token_timeout_s=0.05,
+        request_timeout_s=5.0,
+    )
+    client = await connect(build(cfg))
+    engines.queue("d0", "hang")
+    engines.queue("d1", "hang")
+
+    response = await client.post("/v1/completions", json=PROMPT)
+
+    assert response.status_code == 504
+    first, second = journal()[0]["attempt_failures"]
+    limits = [
+        float(re.search(r"within ([0-9.]+)s", leg["error_message"])[1]) for leg in (first, second)
+    ]
+    assert limits[0] > 1.5
+    assert limits[1] < 0.2
+
+
 async def test_retry_drops_stale_seat_time(
     build, connect, make_config, engines, monkeypatch, journal
 ):

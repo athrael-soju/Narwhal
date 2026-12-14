@@ -79,7 +79,7 @@ The limit is the sum of these parts:
 
 - `engine.first_token_timeout_s`.
 - The remaining cold-priced time of prefill that the decode engine lends, when the leg starts. See [Prefill on decode engines](placement.md#prefill-on-decode-engines).
-- With `serving.admission: predictive` and a sequential connector, the time left when the leg starts until the projected seat time plus the slot headroom has passed. See [Decode checks](admission.md#decode-checks). With the concurrent connector, the seat wait passes before the prefill leg ends, so the router adds nothing.
+- With `serving.admission: predictive` and a sequential connector, the time left when the leg starts until the projected seat time plus the slot headroom has passed, but no later than the TTFT deadline of the request. See [Decode checks](admission.md#decode-checks). With the concurrent connector, the seat wait passes before the prefill leg ends, so the router adds nothing.
 
 The first two parts form the calibrated limit. Once set, the limit stays fixed. The scheduler caps additional lending at 80% of each waiting leg's remaining slack before its calibrated limit.
 
