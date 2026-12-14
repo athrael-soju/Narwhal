@@ -1,1 +1,0 @@
-**File-descriptor resilience:** `narwhal-serve` raises its soft open-file limit at startup and isolates `EMFILE`, `ENFILE`, `ENOBUFS`, and `ENOMEM` as `503 local_resource` without ejecting healthy engines, cutting burst-load 503s to 0 (down from 25 to 404) on an 8-GPU H100 vLLM fleet.
