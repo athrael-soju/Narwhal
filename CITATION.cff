@@ -7,6 +7,7 @@ type: software
 version: 0.58.0
 license: Apache-2.0
 repository-code: https://github.com/athrael-soju/Narwhal
+url: https://narwhal-inference.com
 authors:
   - name: Athrael Soju
 keywords:

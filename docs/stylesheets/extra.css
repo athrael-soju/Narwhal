@@ -74,11 +74,11 @@
   --md-code-hl-variable-color: hsl(var(--nw-foreground));
   --md-admonition-bg-color: transparent;
   --md-admonition-fg-color: hsl(var(--nw-foreground));
-  --md-footer-bg-color: hsl(var(--nw-foreground));
-  --md-footer-bg-color--dark: hsl(var(--nw-foreground));
-  --md-footer-fg-color: hsl(var(--nw-background));
-  --md-footer-fg-color--light: hsl(var(--nw-background) / 70%);
-  --md-footer-fg-color--lighter: hsl(var(--nw-background) / 50%);
+  --md-footer-bg-color: hsl(var(--nw-background));
+  --md-footer-bg-color--dark: hsl(var(--nw-background));
+  --md-footer-fg-color: hsl(var(--nw-foreground));
+  --md-footer-fg-color--light: hsl(var(--nw-muted-foreground));
+  --md-footer-fg-color--lighter: hsl(var(--nw-muted-foreground));
   --md-shadow-z1: none;
   --md-shadow-z2: none;
   --md-shadow-z3: none;
@@ -680,33 +680,89 @@ body {
   z-index: 1;
 }
 
-/* The footer: an inverted band, like the site's support section */
+/* The footer: the page's own colors under a thin rule, like the site's footer */
 
 .md-footer,
 .md-footer-meta {
-  background: hsl(var(--nw-foreground));
-  color: hsl(var(--nw-background));
+  background: hsl(var(--nw-background));
+  color: hsl(var(--nw-foreground));
 }
 
-.md-footer__title,
+.md-footer {
+  border-top: 1px solid hsl(var(--nw-foreground) / 20%);
+}
+
+/* One line for the previous and next pages. The arrow shows the direction, and each link's
+   label names it for screen readers. */
+.md-footer__inner {
+  padding: 0.2rem;
+}
+
+.md-footer__link {
+  align-items: center;
+  margin: 0;
+  padding: 0.2rem 0;
+  width: auto;
+}
+
+.md-footer__title .md-ellipsis {
+  overflow: visible;
+}
+
+/* On narrow screens a long title wraps instead of running into its arrow. */
+@media screen and (max-width: 44.9375em) {
+  .md-footer__title .md-ellipsis {
+    white-space: normal;
+  }
+}
+
+.md-footer__title {
+  margin-bottom: 0;
+  padding: 0 0.4rem;
+}
+
 .md-footer__direction {
+  display: none;
+}
+
+.md-footer__button {
+  margin: 0;
+  padding: 0.2rem;
+}
+
+.md-footer__title {
+  font-size: 0.65rem;
   letter-spacing: 0.1em;
   text-transform: uppercase;
 }
 
 .md-footer-meta__inner {
   justify-content: center;
+  padding: 0;
 }
 
 .md-copyright {
-  font-size: 0.6rem;
+  color: hsl(var(--nw-muted-foreground));
+  font-size: 0.58rem;
   letter-spacing: 0.1em;
   margin: auto;
+  padding: 0.2rem 0 0.5rem;
   text-align: center;
+  text-transform: uppercase;
   width: 100%;
 }
 
+html .md-footer-meta.md-typeset .md-copyright a {
+  color: hsl(var(--nw-accent));
+}
+
+.md-footer-meta.md-typeset .md-copyright a:is(:hover, :focus) {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+
 .md-copyright__highlight {
+  color: hsl(var(--nw-muted-foreground));
   display: inline;
 }
 

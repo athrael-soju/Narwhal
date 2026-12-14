@@ -16,6 +16,7 @@
 </p>
 
 <p align="center">
+  <a href="https://narwhal-inference.com"><img src="https://img.shields.io/badge/Website-0f766e" alt="Website"></a>
   <a href="https://docs.narwhal-inference.com/"><img src="https://img.shields.io/badge/Documentation-0f766e" alt="Documentation"></a>
   <a href="https://docs.narwhal-inference.com/deploy/"><img src="https://img.shields.io/badge/Deployment-0f766e" alt="Deployment"></a>
   <a href="https://docs.narwhal-inference.com/reference/#http-api"><img src="https://img.shields.io/badge/API%20reference-0f766e" alt="API reference"></a>
