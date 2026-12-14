@@ -145,6 +145,17 @@ def _failed_leg(state: RequestLifecycle, inst: Instance, exc: Exception, *, deco
         router.scheduler.quarantine(inst.iid, router.cfg.failure_quarantine_s)
 
 
+def _note_late_first_token(
+    state: RequestLifecycle, late_after_s: float | None, began: float, now: float
+) -> None:
+    """Count a first token past the calibrated limit as a risk for the role controller."""
+    if late_after_s is None:
+        return
+    started = max(began, state.prefilled_at or began)
+    if now - started > late_after_s:
+        state.router.controller.safety.note_risk_event("first_token_timeout")
+
+
 async def _place(
     state: RequestLifecycle,
     *,
@@ -298,6 +309,7 @@ def _decode_slot_check(
     if state.admission_price is not None:
         state.admission_price["slot_wait_s"] = check.slot_wait_s
         state.admission_price["slot_headroom_s"] = headroom if check.slot_wait_s > 0 else 0.0
+    state.decode_seat_wait_s = check.slot_wait_s + headroom if check.slot_wait_s > 0 else 0.0
     return check
 
 
@@ -404,7 +416,6 @@ async def _prepare_once(
             state.slot_wait_first_s = (
                 priced + check.slot_wait_s if check.slot_wait_s > 0 and not retry else None
             )
-            state.awaits_decode_seat = check.slot_wait_s > 0
         state.reserve(prefill)
 
     prefill = await _place(state, prefill=True, claim=admit_prefill)
@@ -679,11 +690,17 @@ async def _decode_attempt(
             },
         }
     handoff = prepared.handoff
-    until = state.ttft_deadline if state.awaits_decode_seat else None
+    calibrated_s = handoff.first_token_bound(first_token_limit(router, prepared.decode.iid))
     first_token_s = handoff.first_token_bound(
-        first_token_limit(router, prepared.decode.iid, until=until)
+        first_token_limit(router, prepared.decode.iid, seat_wait_s=state.decode_seat_wait_s)
     )
-    router.monitor.leg_started(prepared.decode.iid, state.rid, first_token_s)
+    late_after_s = calibrated_s if calibrated_s and state.decode_seat_wait_s else None
+    router.monitor.leg_started(
+        prepared.decode.iid,
+        state.rid,
+        first_token_s,
+        handoff_within_s=late_after_s,
+    )
     upstream = router.engines.decode(
         prepared.decode.url,
         endpoint,
@@ -737,6 +754,7 @@ async def _decode_attempt(
                     if bearing:
                         if state.first_at is None:
                             state.first_at = now
+                            _note_late_first_token(state, late_after_s, began, now)
                         state.last_at = now
                     if starts:
                         router.monitor.output_started(prepared.decode.iid, state.rid)

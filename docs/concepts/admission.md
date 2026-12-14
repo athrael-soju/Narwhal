@@ -83,9 +83,7 @@ The router then projects the decode slots of the fleet: when each resident strea
 
 A `slot_wait` refusal is also a signal for the role controller. See [Role control](role-control.md#decode-slot-wait).
 
-A request whose projected slot wait fits the budget is admitted, and its decode leg waits for a seat. That leg may wait for its first token until the TTFT budget ends. See [First token limit](kv-handoff.md#first-token-limit).
-
-An admitted request can still fail after dispatch. An engine can return an error, the KV handoff can expire, the decode leg can miss its first-token limit, or the request can reach its deadline. The router then retries under the rules in [Retries](#retries), and otherwise returns the error to the client.
+When a projected slot wait fits the budget, the router admits the request and adds the wait to the first-token limit of its decode leg. See [First token limit](kv-handoff.md#first-token-limit). An admitted request can still fail, for example when an engine returns an error or a decode leg misses its first-token limit. [Retries](#retries) lists the failures that the router retries.
 
 ### Refusal response
 

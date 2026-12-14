@@ -513,7 +513,7 @@ Demand evidence that gates a move of an engine from decode to prefill.
 | `required_arrivals` | integer | Arrivals that close the evidence over `required_span_s`, `controller.reactive.evidence_min_arrivals`. |
 | `max_span_s` | number | Longest span the evidence covers, `controller.reactive.evidence_max_span_s`. |
 | `closed` | boolean | Whether the evidence is closed. |
-| `risk_kind` | string or null | Latest restart event: `first_token_timeout` for a decode leg with no first token in time, `p_to_d_recovery` for a move to decode. Null before the first. |
+| `risk_kind` | string or null | Latest restart event: `first_token_timeout` for a decode leg with no first token within `engine.first_token_timeout_s`, `p_to_d_recovery` for a move to decode. Null before the first. |
 | `risk_age_s` | number or null | Seconds since the latest restart event. Null before the first. |
 | `risk_events` | map of integers | Restart events counted by kind: `first_token_timeout` and `p_to_d_recovery`. |
 | `short_decode_engines` | number or null | Decode work over the last `required_span_s`, in engines. Null when it is infinite. |

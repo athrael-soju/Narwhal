@@ -403,8 +403,8 @@ class DemandEvidenceOut(BaseModel):
     risk_kind: str | None = Field(
         default=None,
         description="Latest restart event: `first_token_timeout` for a decode leg with no first"
-        " token in time, `p_to_d_recovery` for a move to decode. Null before the "
-        "first",
+        " token within `engine.first_token_timeout_s`, `p_to_d_recovery` for a move to decode."
+        " Null before the first",
     )
     risk_age_s: float | None = Field(
         default=None, description="Seconds since the latest restart event. Null before the first"

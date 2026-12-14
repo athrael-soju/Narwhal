@@ -628,6 +628,23 @@ def test_handoff_delay_skips_lent_prefill_handoffs(lending, stream, request_for)
     assert lending.handoff_delay("d1") == pytest.approx(0.3)
 
 
+def test_a_handoff_past_its_sample_cap_is_left_out_of_the_handoff_delay(
+    monitor, stream, request_for, clock
+):
+    stream("r0", [0.1])
+    for rid, gap in (("r1", 1.0), ("r2", 0.4)):
+        monitor.dispatched("p0", request_for(rid, 100))
+        monitor.first_token("p0", rid)
+        monitor.dispatched("d1", request_for(rid, 100, "decode", prefill_instance="p0"))
+        monitor.leg_started("d1", rid, 2.0, handoff_within_s=0.5)
+        clock.advance(gap)
+        monitor.output_token("d1", rid)
+
+    monitor.roll_interval()
+
+    assert monitor.handoff_delay("d1") == pytest.approx(0.4)
+
+
 def test_decode_leg_keeps_deadline_until_first_token(monitor, request_for, clock):
     monitor.dispatched("d1", request_for("x", 100, "decode", prefill_instance="p0"))
     monitor.leg_started("d1", "x", 0.5)

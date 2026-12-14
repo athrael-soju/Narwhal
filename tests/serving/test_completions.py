@@ -15,6 +15,7 @@ from narwhal.backends.vllm.dialect import VllmDialect
 from narwhal.engines.handoff import HandoffLegs
 from narwhal.serving import execution
 from narwhal.serving import response as response_module
+from narwhal.serving.handoff import first_token_limit
 from narwhal.serving.lifecycle import RequestLifecycle
 from narwhal.serving.policy import ServingPolicy
 from narwhal.types import Phase, Request, Role
@@ -664,25 +665,35 @@ async def test_decode_leg_waits_for_lent_prefill(
     assert response.status_code == status
 
 
+def _priced_seat_waits(monkeypatch, *waits_s):
+    """Make admission price the given decode seat waits, one per attempt, then none."""
+    waits = iter(waits_s)
+    monkeypatch.setattr(
+        execution, "decode_check", lambda *_, **__: execution.DecodeCheck(None, next(waits, 0.0))
+    )
+
+
+def _predictive(make_config, **fields):
+    return make_config(
+        serving=_serving(**fields), admission="predictive", first_token_timeout_s=0.05
+    )
+
+
 @pytest.mark.parametrize(
-    ("slot_wait_s", "status"),
+    ("seat_wait_s", "reply_s", "status"),
     [
-        pytest.param(0.3, 200, id="priced-seat-wait"),
-        pytest.param(0.0, 504, id="no-seat-wait"),
+        pytest.param(0.3, 0.15, 200, id="within-the-priced-wait"),
+        pytest.param(0.0, 0.15, 504, id="no-priced-wait"),
+        pytest.param(0.1, 0.4, 504, id="past-the-priced-wait"),
     ],
 )
 async def test_decode_leg_waits_for_a_priced_decode_seat(
-    build, connect, make_config, engines, monkeypatch, slot_wait_s, status
+    build, connect, make_config, engines, monkeypatch, seat_wait_s, reply_s, status
 ):
-    monkeypatch.setattr(
-        execution, "decode_check", lambda *_, **__: execution.DecodeCheck(None, slot_wait_s)
-    )
-    cfg = make_config(
-        serving=_serving(max_attempts=1), admission="predictive", first_token_timeout_s=0.05
-    )
-    client = await connect(build(cfg))
+    _priced_seat_waits(monkeypatch, seat_wait_s)
+    client = await connect(build(_predictive(make_config, max_attempts=1)))
     late = asyncio.Event()
-    asyncio.get_running_loop().call_later(0.15, late.set)
+    asyncio.get_running_loop().call_later(reply_s, late.set)
     engines.queue("d0", late)
 
     response = await client.post("/v1/completions", json=PROMPT)
@@ -690,16 +701,11 @@ async def test_decode_leg_waits_for_a_priced_decode_seat(
     assert response.status_code == status
 
 
-async def test_a_leg_waiting_for_a_decode_seat_is_due_at_the_ttft_deadline(
+async def test_a_leg_waiting_for_a_decode_seat_is_due_after_the_priced_wait(
     build, connect, make_config, engines, monkeypatch
 ):
-    monkeypatch.setattr(
-        execution, "decode_check", lambda *_, **__: execution.DecodeCheck(None, 0.3)
-    )
-    cfg = make_config(
-        serving=_serving(max_attempts=1), admission="predictive", first_token_timeout_s=0.05
-    )
-    app = build(cfg)
+    _priced_seat_waits(monkeypatch, 0.3)
+    app = build(_predictive(make_config, max_attempts=1))
     client = await connect(app)
     gate = asyncio.Event()
     engines.queue("d0", gate)
@@ -711,7 +717,54 @@ async def test_a_leg_waiting_for_a_decode_seat_is_due_at_the_ttft_deadline(
     response = await sent
 
     assert response.status_code == 200
-    assert 1.5 < slack <= 2.0
+    assert 0.05 < slack <= 0.35
+
+
+async def test_a_retry_without_a_priced_seat_wait_gets_the_calibrated_limit(
+    build, connect, make_config, engines, monkeypatch, journal
+):
+    _priced_seat_waits(monkeypatch, 0.1)
+    fleet = (("p0", Role.PREFILL), ("d0", Role.DECODE), ("d1", Role.DECODE))
+    cfg = make_config(
+        fleet,
+        serving=_serving(max_attempts=2),
+        admission="predictive",
+        first_token_timeout_s=0.05,
+        request_timeout_s=2.0,
+    )
+    client = await connect(build(cfg))
+    engines.queue("d0", "hang")
+    engines.queue("d1", "hang")
+
+    response = await client.post("/v1/completions", json=PROMPT)
+
+    assert response.status_code == 504
+    first, second = journal()[0]["attempt_failures"]
+    assert "within 0.15s" in first["error_message"]
+    assert "within 0.05s" in second["error_message"]
+
+
+async def test_a_first_token_past_the_calibrated_limit_is_a_controller_risk(
+    build, connect, make_config, engines, monkeypatch
+):
+    _priced_seat_waits(monkeypatch, 0.3)
+    app = build(_predictive(make_config, max_attempts=1))
+    client = await connect(app)
+    late = asyncio.Event()
+    asyncio.get_running_loop().call_later(0.15, late.set)
+    engines.queue("d0", late)
+
+    response = await client.post("/v1/completions", json=PROMPT)
+
+    assert response.status_code == 200
+    safety = app.state.router.controller.safety
+    assert safety.consolidation_evidence_snapshot()["risk_events"]["first_token_timeout"] == 1
+
+
+def test_an_unbounded_first_token_limit_stays_unbounded_with_a_seat_wait():
+    router = SimpleNamespace(cfg=SimpleNamespace(first_token_timeout_s=0.0))
+
+    assert first_token_limit(router, "d0", seat_wait_s=0.5) == 0.0
 
 
 async def test_decode_leg_holds_deadline_until_first_token(build, connect, make_config, engines):
