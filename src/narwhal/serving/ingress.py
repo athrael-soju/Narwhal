@@ -215,30 +215,43 @@ async def serve_connected(
     router: NarwhalRouter, request: Request, body: dict, headers: dict[str, str]
 ) -> Response:
     """Serve a completion and cancel it when the client disconnects before the response."""
-
-    async def disconnected() -> None:
-        while (await request.receive())["type"] != "http.disconnect":
-            pass
-
     serving = asyncio.create_task(
         router.serve(request.url.path, body, headers, lifecycle=request.scope[LIFECYCLE])
     )
+
+    async def disconnected() -> None:
+        try:
+            while (await request.receive())["type"] != "http.disconnect":
+                pass
+        finally:
+            serving.cancel()
+
     watching = asyncio.create_task(disconnected())
     handed_off = False
     try:
-        done, _ = await asyncio.wait((serving, watching), return_when=asyncio.FIRST_COMPLETED)
-        if watching in done:
-            watching.result()
+        # Each wait costs a full event loop turn, which is long under load, so the response is
+        # handed off as soon as the serving task ends.
+        try:
+            response = await serving
+        except asyncio.CancelledError:
+            if watching.done() and not watching.cancelled():
+                watching.result()
+                raise ClientDisconnect from None
+            raise
+        if watching.done():
             raise ClientDisconnect
-        response = serving.result()
         handed_off = True
+        # Cancelling the watcher cancels its pending receive at once, so the response can read
+        # from the client without waiting for the watcher to end.
+        watching.cancel()
         return response
     finally:
-        for task in (watching, serving):
-            if not task.done():
-                task.cancel()
-        await asyncio.gather(watching, serving, return_exceptions=True)
-        if not handed_off and not serving.cancelled() and serving.exception() is None:
-            response = serving.result()
-            if isinstance(response, RequestStreamResponse):
-                await response.aclose()
+        if not handed_off:
+            for task in (watching, serving):
+                if not task.done():
+                    task.cancel()
+            await asyncio.gather(watching, serving, return_exceptions=True)
+            if not serving.cancelled() and serving.exception() is None:
+                response = serving.result()
+                if isinstance(response, RequestStreamResponse):
+                    await response.aclose()

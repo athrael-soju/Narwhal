@@ -7,9 +7,12 @@ import base64
 import json
 import re
 import time
+import types
+from collections.abc import Generator
 from types import SimpleNamespace
 
 import pytest
+from starlette.requests import ClientDisconnect
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from narwhal.backends.vllm.dialect import VllmDialect
@@ -17,6 +20,7 @@ from narwhal.engines.handoff import HandoffLegs
 from narwhal.serving import execution
 from narwhal.serving import response as response_module
 from narwhal.serving.handoff import first_token_limit
+from narwhal.serving.ingress import LIFECYCLE, serve_connected
 from narwhal.serving.lifecycle import RequestLifecycle
 from narwhal.serving.policy import ServingPolicy
 from narwhal.types import Phase, Request, Role
@@ -1248,7 +1252,8 @@ async def test_a_stream_past_its_deadline_after_output_ends_with_an_expired_even
             async def forward(message: Message) -> None:
                 nonlocal elapsed
                 await send(message)
-                if message["type"] == "http.response.body" and message.get("body") and timers:
+                first = message["type"] == "http.response.body" and message.get("body")
+                if first and timers and not elapsed:
                     elapsed = cfg.request_timeout_s
                     timers[0].reschedule(asyncio.get_running_loop().time())
 
@@ -1848,3 +1853,101 @@ async def test_media_io_kwargs_rejected(client, engines):
     assert response.status_code == 400
     assert response.json()["error"]["param"] == "media_io_kwargs"
     assert engines.requests == []
+
+
+@types.coroutine
+def _next_turn() -> Generator[None, None, None]:
+    """Give up the event loop for one turn."""
+    yield
+
+
+async def test_first_token_reaches_the_client_within_two_loop_turns(
+    build, connect, make_config, engines, monkeypatch
+):
+    app = build(make_config())
+    turns, at = 0, {}
+
+    async def tick() -> None:
+        nonlocal turns
+        while True:
+            turns += 1
+            await _next_turn()
+
+    monitor = app.state.router.monitor
+    output_token = monitor.output_token
+
+    def first_output(iid: str, rid: str) -> None:
+        at.setdefault("token", turns)
+        output_token(iid, rid)
+
+    monkeypatch.setattr(monitor, "output_token", first_output)
+
+    class FirstBody:
+        def __init__(self, app: ASGIApp) -> None:
+            self.app = app
+
+        async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+            async def forward(message: Message) -> None:
+                if message["type"] == "http.response.body" and message.get("body"):
+                    at.setdefault("body", turns)
+                await send(message)
+
+            await self.app(scope, receive, forward)
+
+    app.add_middleware(FirstBody)
+    client = await connect(app)
+    engines.queue("d0", (200, [sse(chunk("a", 1), chunk("b", 1))]))
+    ticker = asyncio.create_task(tick())
+    try:
+        response = await client.post("/v1/completions", json={**PROMPT, "stream": True})
+    finally:
+        ticker.cancel()
+
+    assert response.status_code == 200
+    assert at["body"] - at["token"] <= 2
+
+
+class _Client:
+    """Request double whose receive reads from a queue of ASGI messages."""
+
+    def __init__(self) -> None:
+        self.messages: asyncio.Queue[dict] = asyncio.Queue()
+        self.scope = {LIFECYCLE: None}
+        self.url = SimpleNamespace(path="/v1/completions")
+
+    async def receive(self) -> dict:
+        return await self.messages.get()
+
+
+async def test_disconnect_before_the_response_cancels_serving():
+    client, cancelled = _Client(), asyncio.Event()
+
+    async def serve(*_, **__) -> None:
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            cancelled.set()
+            raise
+
+    client.messages.put_nowait({"type": "http.disconnect"})
+
+    with pytest.raises(ClientDisconnect):
+        await serve_connected(SimpleNamespace(serve=serve), client, {}, {})
+
+    assert cancelled.is_set()
+
+
+async def test_response_receives_the_disconnect_after_the_hand_off():
+    client = _Client()
+
+    async def serve(*_, **__) -> str:
+        for _ in range(3):
+            await _next_turn()
+        return "response"
+
+    response = await serve_connected(SimpleNamespace(serve=serve), client, {}, {})
+    received = asyncio.create_task(client.receive())
+    client.messages.put_nowait({"type": "http.disconnect"})
+
+    assert response == "response"
+    assert (await received)["type"] == "http.disconnect"

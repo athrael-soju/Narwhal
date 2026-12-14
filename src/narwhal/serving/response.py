@@ -38,6 +38,7 @@ class RequestStreamResponse(StreamingResponse):
         self.upstream = stream
         self.first = first
         self.closed = False
+        self.head_sent = False
         self.iterator = self._iterate()
         super().__init__(self.iterator, media_type="text/event-stream")
 
@@ -49,6 +50,26 @@ class RequestStreamResponse(StreamingResponse):
                 yield batch.text
         finally:
             await self._close_upstream()
+
+    async def stream_response(self, send: Send) -> None:
+        """Send the response head unless it is sent, then the body."""
+        if not self.head_sent:
+            await self._send_head(send)
+        async for chunk in self.body_iterator:
+            body = chunk if isinstance(chunk, bytes | memoryview) else chunk.encode(self.charset)
+            await send({"type": "http.response.body", "body": body, "more_body": True})
+        await send({"type": "http.response.body", "body": b"", "more_body": False})
+
+    async def _send_head(self, send: Send) -> None:
+        """Send the status, the headers and the first batch."""
+        self.head_sent = True
+        await send(
+            {"type": "http.response.start", "status": self.status_code, "headers": self.raw_headers}
+        )
+        if self.first is not None:
+            first, self.first = self.first, None
+            body = first.text.encode(self.charset)
+            await send({"type": "http.response.body", "body": body, "more_body": True})
 
     async def _close_upstream(self) -> None:
         if self.closed:
@@ -89,6 +110,9 @@ class RequestStreamResponse(StreamingResponse):
             async with timer:
                 if self.lifecycle.ingress_timer is not None:
                     self.lifecycle.ingress_timer.reschedule(None)
+                # The head and the first batch go out before Starlette starts its task group,
+                # which would cost the first token another event loop turn.
+                await self._send_head(record_send)
                 await super().__call__(scope, receive, record_send)
         except TimeoutError:
             if not timer.expired():
