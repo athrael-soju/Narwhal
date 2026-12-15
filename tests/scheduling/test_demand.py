@@ -7,7 +7,7 @@ import math
 import pytest
 
 from narwhal.profiling.model import Profile
-from narwhal.scheduling.demand import Arrival, DemandModel, rounded
+from narwhal.scheduling.demand import Arrival, Demand, DemandModel, rounded
 
 
 @pytest.fixture
@@ -218,26 +218,39 @@ def test_pricing_the_same_profiles_again_reuses_their_decode_capacities(model, c
     assert again == pytest.approx(first)
 
 
-def test_pricing_without_profiles_reads_no_decode_rows(model, clock, monkeypatch):
+def test_pricing_without_profiles_reads_no_window_rows(model, clock, monkeypatch):
     model.saw_arrival(1000, wanted_len=100)
+    model.unsized_pending = 1
 
     def unexpected(*_args, **_kwargs):
-        raise AssertionError("priced a decode row without profiles")
+        raise AssertionError("read window rows without profiles")
 
-    monkeypatch.setattr(model, "_expected_output", unexpected)
+    monkeypatch.setattr(model.arrivals, "rows", unexpected)
+    monkeypatch.setattr(model.expected_decode, "rows", unexpected)
     demand = model.price_profiles(clock(), window_s=60.0, step_s=1.0, profiles=())
 
-    assert (demand.prefill_engines, demand.complete, demand.arrivals) == (0.0, False, 1)
+    assert demand == Demand(
+        prefill_engines=0.0,
+        decode_engines=0.0,
+        arrivals=2,
+        output_observations=0,
+        complete=False,
+        arrivals_beyond_profile=0,
+        unsized_offers=1,
+    )
 
 
-def test_new_output_estimates_reprice_decode_demand(model, clock):
+def test_each_set_of_output_estimates_prices_decode_demand_with_its_own_lengths(model, clock):
     for _ in range(10):
         model.saw_arrival(100, wanted_len=1000)
-    _, wanted = price(model, clock)
+    requested = model.refresh_output_estimates()
+    _, wanted = price(model, clock, estimates=requested)
     for _ in range(10):
         model.saw_completion(100, 1000, 100)
-    model.refresh_output_estimates()
+    learned = model.refresh_output_estimates()
 
-    _, learned = price(model, clock)
+    _, shorter = price(model, clock, estimates=learned)
+    _, again = price(model, clock, estimates=requested)
 
-    assert 0.0 < learned < wanted
+    assert 0.0 < shorter < wanted
+    assert again == pytest.approx(wanted)

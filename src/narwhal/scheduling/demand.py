@@ -260,7 +260,7 @@ class DemandModel:
         h0 = now - window
         parsed = self.arrivals.count(h0)
         unsized = self.unsized.count(h0) + self.unsized_pending
-        demand_complete = bool(profiles) and (parsed > 0 or not unsized)
+        estimates = self._output_estimates() if estimates is None else estimates
         if not profiles:
             # Without profiles no arrival or decode row can be priced, so the demand is incomplete.
             return Demand(
@@ -274,23 +274,22 @@ class DemandModel:
                 arrivals_beyond_profile=0,
                 unsized_offers=unsized,
             )
+        demand_complete = parsed > 0 or not unsized
         prefill = 0.0
         beyond = 0
         prices = self._prices_for(profiles, prefill_iids)
-        if profiles:
-            for row in self.arrivals.rows(h0):
-                shape = (row.value.input_len, row.value.cached)
-                if shape not in prices:
-                    prices[shape] = (
-                        self._arrival_price(profiles, *shape, prefill_iids),
-                        not all(p.covers_prefill(shape[0]) for p in profiles),
-                    )
-                cost, outside = prices[shape]
-                prefill += cost * row.count / span
-                if outside:
-                    beyond += row.count
+        for row in self.arrivals.rows(h0):
+            shape = (row.value.input_len, row.value.cached)
+            if shape not in prices:
+                prices[shape] = (
+                    self._arrival_price(profiles, *shape, prefill_iids),
+                    not all(p.covers_prefill(shape[0]) for p in profiles),
+                )
+            cost, outside = prices[shape]
+            prefill += cost * row.count / span
+            if outside:
+                beyond += row.count
         expected_decode = 0.0
-        estimates = self._output_estimates() if estimates is None else estimates
         correction = self._decode_correction() if correction is None else correction
         capacities = self._capacities_for(profiles, correction)
         buckets = self._shapes_for(estimates)
@@ -368,6 +367,7 @@ class DemandModel:
         self, profiles: tuple[Profile, ...], correction: float
     ) -> dict[tuple[int, int], float | None]:
         # The controller prices the same profiles with the same correction several times a step.
+        # Each entry keeps its profiles alive, so their ids can't be reused while it holds them.
         key = (tuple(id(p) for p in profiles), correction, self.scheduler.slo.tpot_s)
         if key not in self._capacities and len(self._capacities) >= _PRICE_MEMO_SETS:
             self._capacities.clear()
