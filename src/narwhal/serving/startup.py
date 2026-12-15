@@ -9,7 +9,6 @@ from ..profiling.calibration import verify_calibration
 from ..profiling.membership import engine_set_problem, generation_problems
 from ..runtime import state as handoff_state
 from ..runtime.standby import controls_fleet
-from ..scheduling.opening import open_fleet
 
 if TYPE_CHECKING:
     from .router.routing import NarwhalRouter
@@ -65,4 +64,4 @@ async def check_startup(router: NarwhalRouter, *, standby: bool) -> None:
 def open_roles(router: NarwhalRouter) -> None:
     """Move engines to the opening split when the router controls the fleet and has no handoff."""
     if controls_fleet(router) and not router.roles_restored:
-        open_fleet(router.scheduler, router.cfg.opening_prefill)
+        router.lifecycle.open_split()

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import math
 import time
 import uuid
@@ -11,6 +12,7 @@ from dataclasses import asdict, dataclass
 from typing import TYPE_CHECKING, Any
 
 from ...contracts import LIFECYCLE, versioned
+from ...scheduling.opening import open_fleet
 from .records import DrainRecord, LifecycleError, MembershipCounts, ValidationOutcome
 
 if TYPE_CHECKING:
@@ -20,6 +22,9 @@ if TYPE_CHECKING:
 RECOVERY_RETRY_S = (5.0, 10.0, 20.0, 40.0, 60.0)
 RECOVERY_WAIT = "not part of the current whole-fleet recovery attempt"
 HELD_REASON_MAX = 300
+
+
+log = logging.getLogger("narwhal.lifecycle")
 
 
 @dataclass
@@ -48,6 +53,15 @@ class LifecycleManager:
         self.relaunch: set[str] = set()
         self.recovery_tried: set[tuple[str, ...]] = set()
         self.recovery_rounds = 0
+        self.opening_pending = False
+
+    def open_split(self) -> None:
+        """Move engines to the opening split now, or after the restart wave that drains them."""
+        if self.wave_id:
+            self.opening_pending = True
+            log.info("opening split: waiting for restart wave %s", self.wave_id)
+            return
+        open_fleet(self.router.scheduler, self.router.cfg.opening_prefill)
 
     def begin(
         self, engines: list[str], *, wave: bool, deadline_s: float, restart: bool = True
@@ -400,6 +414,9 @@ class LifecycleManager:
             for record in self.records.values():
                 if record.wave_id == completed:
                     record.wave_id = ""
+            if self.opening_pending:
+                self.opening_pending = False
+                open_fleet(self.router.scheduler, self.router.cfg.opening_prefill)
         self.router.scheduler.refresh_floor_state()
 
     def refresh(self) -> None:

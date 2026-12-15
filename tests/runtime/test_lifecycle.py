@@ -196,6 +196,25 @@ def test_a_whole_wave_holds_the_fleet_until_every_engine_is_readmitted(router):
     assert actions(router)[-1] == "wave_readmitted"
 
 
+def test_the_opening_split_waits_for_the_restart_wave(make_router, write_profiles):
+    write_profiles(ALL)
+    router = make_router(opening_prefill=2)
+    manager = router.lifecycle
+    manager.require_restart_wave("test")
+
+    manager.open_split()
+    assert router.scheduler.roles.flips == []
+
+    for iid in ALL:
+        manager.record_old_identity(iid, 1500.0)
+    manager.check_readmission(ALL, wave=True)
+    manager.mark_validating(ALL)
+    manager.readmitted(ALL, passed(ALL))
+
+    assert [flip.by for flip in router.scheduler.roles.flips] == ["opening"]
+    assert not manager.opening_pending
+
+
 @pytest.mark.parametrize(
     ("engines", "wave", "match"),
     [(ALL, True, "active wave"), (["d0", "d1"], False, "exactly one engine")],
