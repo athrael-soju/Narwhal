@@ -1,4 +1,4 @@
-"""Tests for the exit status, the open file limit and the listeners of `narwhal-serve`."""
+"""Tests for `narwhal-serve` exit status, open file limits, and socket listeners."""
 
 from __future__ import annotations
 
@@ -159,7 +159,7 @@ def test_serve_raises_open_file_limit_on_startup(limits, tmp_path):
 
 
 LIFESPAN: list[str] = []
-"""Lifespan messages after startup that the test app received."""
+"""Lifespan messages received by the test app after startup."""
 
 
 async def _no_content(scope, receive, send) -> None:
@@ -174,7 +174,7 @@ async def _no_content(scope, receive, send) -> None:
 
 
 def _server() -> cli.YieldingServer:
-    """Router server on a free loopback port, with the lifespan that `serve` would create."""
+    """YieldingServer bound to a free loopback port with the lifespan `serve` creates."""
     config = uvicorn.Config(
         _no_content, host="127.0.0.1", port=0, lifespan="on", log_level="warning"
     )
@@ -220,8 +220,8 @@ async def test_router_server_listens_from_extra_listeners():
     ports = {each.sockets[0].getsockname()[1] for each in server.servers}
     port = next(iter(ports))
     try:
-        # More connections than listeners, so that the extra listeners serve some on either
-        # loop. A listener that never answers fails the test instead of hanging it.
+        # Open more connections than listeners so extra listeners serve requests on both event
+        # loops. The timeout fails the test instead of hanging if any listener never answers.
         async with asyncio.timeout(2):
             statuses = await asyncio.gather(*(_get(port) for _ in range(4 * ACCEPT_LISTENERS)))
     finally:
@@ -231,7 +231,7 @@ async def test_router_server_listens_from_extra_listeners():
     assert len(server.servers) == ACCEPT_LISTENERS
     assert len(ports) == 1
     assert all(status.startswith(b"HTTP/1.1 204") for status in statuses)
-    # The extra listeners share uvicorn's state, so that shutdown also drains their connections.
+    # Extra listeners share uvicorn's server state so shutdown drains their connections too.
     assert server.server_state.total_requests == 4 * ACCEPT_LISTENERS
     assert await _refused(port)
 
@@ -259,6 +259,6 @@ async def test_failed_extra_listener_stops_startup(monkeypatch):
     assert stopped.value.code == STARTUP_FAILURE
     assert LIFESPAN == ["lifespan.shutdown"]
     assert errors == [
-        "add listeners on the router's listening socket: [Errno 24] Too many open files"
+        "Failed to add listeners on the router's listening socket: [Errno 24] Too many open files"
     ]
     assert await _refused(ports[0])

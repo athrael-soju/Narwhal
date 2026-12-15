@@ -1,4 +1,4 @@
-"""Tests for the extra listeners on the router's listening socket."""
+"""Tests for extra listeners attached to the router's listening sockets."""
 
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ PENDING = 48
 
 
 def _accept_turns(extra: bool) -> list[int]:
-    """Loop turn in which each of PENDING waiting connections is accepted, on a busy uvloop."""
+    """Event loop turn index when each PENDING queued connection is accepted on a busy uvloop."""
     turns: list[int] = []
     made: list[int] = []
 
@@ -64,8 +64,8 @@ def test_extra_listeners_accept_a_burst_in_few_turns():
 def test_one_uvloop_listener_accepts_one_connection_per_turn():
     made = _accept_turns(extra=False)
 
-    # If this fails, uvloop accepts more than one connection per turn again, and the extra
-    # listeners may no longer be needed.
+    # If this fails, uvloop accepts multiple connections per turn again and the extra listeners
+    # may be unnecessary.
     assert max(made) - min(made) >= PENDING - 1
 
 

@@ -381,9 +381,9 @@ class InstanceMonitor:
                 and not self._lent_overlap(iid, prev, now)
                 and now <= self._calibrated.get(rid, float("inf"))
             ):
-                # A handoff beside lent prefill is left out: the decode wait prices that prefill,
-                # and the engine can move the KV during it, so the rest is not a handoff time.
-                # A first token past the calibrated limit is left out too: the slot wait prices it.
+                # Exclude handoffs overlapping lent prefill: admission accounts for that prefill in
+                # the decode wait, and the engine can transfer KV during it. Also exclude first
+                # tokens past the calibrated limit, since the slot wait covers that delay.
                 self._handoffs[iid].add(now - prev)
         if rid not in self._decode_started and iid in self._missed_first_token:
             self._missed_first_token.discard(iid)
@@ -489,7 +489,7 @@ class InstanceMonitor:
     def leg_started(
         self, iid: str, rid: str, limit_s: float | None, *, calibrated_s: float | None = None
     ) -> None:
-        """Record a decode leg sent to an engine, with its first-token limit and calibrated part."""
+        """Record a decode leg's first-token deadline and optional calibrated limit on an engine."""
         if limit_s is not None and 0 < limit_s < float("inf") and rid not in self._decode_started:
             now = self._clock()
             self._first_token_due[rid] = (iid, now + limit_s)
@@ -500,7 +500,8 @@ class InstanceMonitor:
         """Seconds left before the earliest calibrated first-token deadline on an engine."""
         now = self._clock()
         # A leg past its deadline has failed or is about to; the stall check covers its engine.
-        # A seat wait added to a leg's limit is left out, so lending ahead of it stays bounded.
+        # Exclude any seat-wait extension from slack so lent prefill stays bounded by the
+        # calibrated limit.
         return min(
             (
                 max(0.0, self._calibrated.get(rid, due) - now)

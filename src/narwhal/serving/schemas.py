@@ -402,9 +402,9 @@ class DemandEvidenceOut(BaseModel):
     closed: bool = Field(default=False, description="Whether the evidence is closed")
     risk_kind: str | None = Field(
         default=None,
-        description="Latest restart event: `first_token_timeout` for a decode leg with no first"
-        " token within its calibrated first-token limit, `p_to_d_recovery` for a move to decode."
-        " Null before the first",
+        description="Latest restart event: `first_token_timeout` when a decode leg misses its "
+        "calibrated first-token limit, or `p_to_d_recovery` when an engine moves to decode. "
+        "Null before the first event",
     )
     risk_age_s: float | None = Field(
         default=None, description="Seconds since the latest restart event. Null before the first"
@@ -1626,8 +1626,8 @@ class StateOut(BaseModel):
     thresholds: ThresholdsOut = Field(description="Role control thresholds from the configuration")
     slo: SLOOut = Field(description="TTFT and TPOT targets and their origin")
     first_token_timeout_s: float = Field(
-        description="Seconds a decode leg may take to return its first token before lent prefill"
-        " and a priced seat wait are added, `engine.first_token_timeout_s`"
+        description="Seconds a decode leg has to return its first token before the router adds "
+        "lent prefill time or a projected seat wait, `engine.first_token_timeout_s`"
     )
     first_token_calibration: FirstTokenCalibrationOut = Field(
         description="First-token deadline calibration and its status on each engine"

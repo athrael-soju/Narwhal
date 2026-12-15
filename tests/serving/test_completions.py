@@ -671,7 +671,7 @@ async def test_decode_leg_waits_for_lent_prefill(
 
 
 def _priced_seat_waits(monkeypatch, *waits_s):
-    """Make admission price the given decode seat waits, one per attempt, then none."""
+    """Patch decode_check to return the given seat waits for successive attempts, then 0."""
     waits = iter(waits_s)
     monkeypatch.setattr(
         execution, "decode_check", lambda *_, **__: execution.DecodeCheck(None, next(waits, 0.0))
@@ -1904,7 +1904,7 @@ async def test_first_token_sent_next_turn(build, connect, make_config, engines, 
 
 
 class _Client:
-    """Request double whose receive reads from a queue of ASGI messages."""
+    """Test request stub whose receive() reads ASGI messages from a queue."""
 
     def __init__(self) -> None:
         self.messages: asyncio.Queue[dict] = asyncio.Queue()

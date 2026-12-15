@@ -1,1 +1,1 @@
-On uvloop, the router accepts up to 16 new connections on each listening socket per event loop turn instead of one. Before, requests that opened a new connection during a burst could wait up to about 6 s before the router read them, a wait that the journal's `ttft_s` and `first_byte_s` don't include.
+On uvloop, the router accepts up to 16 new connections per listening socket on each event loop turn instead of 1. During traffic bursts, new connections could wait up to about 6 s before the router read them, outside the journal's `ttft_s` and `first_byte_s`.

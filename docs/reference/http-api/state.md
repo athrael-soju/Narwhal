@@ -63,7 +63,7 @@ Current router and scheduler state.
 | `load` | object | Observed load of the prefill and the decode role. |
 | `thresholds` | object | Role control thresholds from the configuration. |
 | `slo` | object | TTFT and TPOT targets and their origin. |
-| `first_token_timeout_s` | number | Seconds a decode leg may take to return its first token before lent prefill and a priced seat wait are added, `engine.first_token_timeout_s`. |
+| `first_token_timeout_s` | number | Seconds a decode leg has to return its first token before the router adds lent prefill time or a projected seat wait, `engine.first_token_timeout_s`. |
 | `first_token_calibration` | object | First-token deadline calibration and its status on each engine. |
 | `resident` | map of objects | Legs resident on each engine in each phase, by engine ID. |
 | `pinned` | list of strings | Engines that keep their role because `pin` is set. |
@@ -513,7 +513,7 @@ Demand evidence that gates a move of an engine from decode to prefill.
 | `required_arrivals` | integer | Arrivals that close the evidence over `required_span_s`, `controller.reactive.evidence_min_arrivals`. |
 | `max_span_s` | number | Longest span the evidence covers, `controller.reactive.evidence_max_span_s`. |
 | `closed` | boolean | Whether the evidence is closed. |
-| `risk_kind` | string or null | Latest restart event: `first_token_timeout` for a decode leg with no first token within its calibrated first-token limit, `p_to_d_recovery` for a move to decode. Null before the first. |
+| `risk_kind` | string or null | Latest restart event: `first_token_timeout` when a decode leg misses its calibrated first-token limit, or `p_to_d_recovery` when an engine moves to decode. Null before the first event. |
 | `risk_age_s` | number or null | Seconds since the latest restart event. Null before the first. |
 | `risk_events` | map of integers | Restart events counted by kind: `first_token_timeout` and `p_to_d_recovery`. |
 | `short_decode_engines` | number or null | Decode work over the last `required_span_s`, in engines. Null when it is infinite. |

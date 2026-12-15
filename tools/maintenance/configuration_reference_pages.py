@@ -308,8 +308,9 @@ FILE_KEYS: dict[str, Key] = {
     ),
     "engine.first_token_timeout_s": Key(
         "Greater than 0, at most `serving.request_timeout_s`",
-        "Seconds the decode leg may take to its first token, before the router adds lent "
-        "prefill and a priced seat wait. Calibration requires it above its measured candidate.",
+        "Seconds a decode leg may take to return its first token before the router adds lent "
+        "prefill time or a projected seat wait. Calibration requires a value above the measured "
+        "candidate.",
     ),
     "engine.first_token_calibration_path": Key(
         "Path", "First-token calibration file. Empty for a fleet without calibration."

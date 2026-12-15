@@ -117,7 +117,7 @@ A decode engine can lend prefill to a request only when all of these hold:
 - The engine's profile includes the measured decode slowdown caused by concurrent prefill.
 - Total KV tokens on the engine stay within the profile's limit, counting the new prompt and any prompts already prefilled for decode legs that have not yet pulled their KV.
 - Every active decode stream stays within `slo.tpot_s` under the slowdown, and the prefill takes at most the profiled share of the streams' remaining time.
-- Each decode leg awaiting its first token on the engine still finishes within 80% of its remaining slack before its calibrated [first-token limit](kv-handoff.md#first-token-limit) after adding the lent prefill (including the new prompt) and mean handoff delay. The 80% cap leaves headroom because lent prefill is priced from an idle curve but runs alongside decode batches.
+- For every decode leg awaiting its first token on the engine, the total lent prefill (including the new prompt) plus the mean handoff delay stays within 80% of the leg's remaining slack before its calibrated [first-token limit](kv-handoff.md#first-token-limit). The 80% cap leaves headroom because lent prefill is priced from an idle curve but runs alongside decode batches.
 
 ### Lender selection and queueing
 

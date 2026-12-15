@@ -146,8 +146,9 @@ def _failed_leg(state: RequestLifecycle, inst: Instance, exc: Exception, *, deco
 
 
 def leg_seat_wait_s(router: NarwhalRouter, state: RequestLifecycle) -> float:
-    """Part of the priced decode seat wait still left when the decode leg is sent."""
-    # Concurrent legs wait for the seat before prefill ends, where their first-token limit starts.
+    """Remaining projected decode seat wait, in seconds, when the decode leg dispatches."""
+    # Concurrent legs wait for a decode seat before prefill ends, when their first-token limit
+    # starts.
     if router.engines.kv.concurrent or state.decode_seat_at is None:
         return 0.0
     return max(0.0, state.decode_seat_at - router._clock())
@@ -156,7 +157,7 @@ def leg_seat_wait_s(router: NarwhalRouter, state: RequestLifecycle) -> float:
 def _note_late_first_token(
     state: RequestLifecycle, late_after_s: float | None, began: float, now: float
 ) -> None:
-    """Count a first token past the calibrated limit as a risk for the role controller."""
+    """Record a controller risk event when the first token arrives past the calibrated limit."""
     if late_after_s is not None and now - began > late_after_s:
         state.router.controller.safety.note_risk_event("first_token_timeout")
 
@@ -317,7 +318,8 @@ def _decode_slot_check(
         state.admission_price["slot_headroom_s"] = headroom if check.slot_wait_s > 0 else 0.0
     state.decode_seat_at = None
     if check.slot_wait_s > 0:
-        # A retry is priced against a fresh budget, so the seat time is capped at the TTFT deadline.
+        # Retries skip the TTFT check and run decode_check with a fresh budget, so cap seat_at at
+        # the request's original TTFT deadline.
         deadline = state.arrived + router.cfg.slo.ttft_s * (1.0 + router.cfg.admission_margin)
         seat_at = router._clock() + ready_s + check.slot_wait_s + headroom
         state.decode_seat_at = min(seat_at, deadline)
