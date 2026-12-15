@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 
 import anyio
 from fastapi.responses import StreamingResponse
+from starlette.requests import ClientDisconnect
 from starlette.types import Message, Receive, Scope, Send
 
 from ..engines.stream import SseEvent
@@ -43,12 +44,27 @@ class RequestStreamResponse(StreamingResponse):
 
     async def _iterate(self) -> AsyncGenerator[str, None]:
         try:
-            if self.first is not None:
-                yield self.first.text
             async for batch in self.upstream:
                 yield batch.text
         finally:
             await self._close_upstream()
+
+    async def stream_response(self, send: Send) -> None:
+        """Send the rest of the body after the head and the first batch."""
+        async for chunk in self.body_iterator:
+            body = chunk if isinstance(chunk, bytes | memoryview) else chunk.encode(self.charset)
+            await send({"type": "http.response.body", "body": body, "more_body": True})
+        await send({"type": "http.response.body", "body": b"", "more_body": False})
+
+    async def _send_head(self, send: Send) -> None:
+        """Send the status, the headers and the first batch."""
+        await send(
+            {"type": "http.response.start", "status": self.status_code, "headers": self.raw_headers}
+        )
+        if self.first is not None:
+            first, self.first = self.first, None
+            body = first.text.encode(self.charset)
+            await send({"type": "http.response.body", "body": body, "more_body": True})
 
     async def _close_upstream(self) -> None:
         if self.closed:
@@ -89,6 +105,14 @@ class RequestStreamResponse(StreamingResponse):
             async with timer:
                 if self.lifecycle.ingress_timer is not None:
                     self.lifecycle.ingress_timer.reschedule(None)
+                # The head and the first batch go out before Starlette starts its task group,
+                # which would cost the first token another event loop turn.
+                try:
+                    await self._send_head(record_send)
+                except OSError:
+                    # The head goes out before Starlette's call, which converts this error only
+                    # for its own sends under ASGI 2.4.
+                    raise ClientDisconnect() from None
                 await super().__call__(scope, receive, record_send)
         except TimeoutError:
             if not timer.expired():

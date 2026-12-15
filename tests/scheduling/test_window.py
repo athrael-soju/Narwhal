@@ -178,3 +178,75 @@ def test_weighted_median_matches_the_median_of_the_expanded_values(values, media
 def test_weighted_median_rejects_values_without_observations():
     with pytest.raises(ValueError, match="observations"):
         weighted_median([(1.0, 0)])
+
+
+def test_count_from_inside_a_bucket(clock, window):
+    window.add(1, at=clock() - 3.8)
+    window.add(2, at=clock() - 3.3)
+    window.add(2, at=clock() - 3.3)
+    window.add(3, at=clock() - 1.5)
+    window.add(4, at=clock() - 1.2)
+    window.add(5, at=clock() - 1.1)
+
+    assert window.count(clock() - 3.5) == 5
+    assert window.count(clock() - 1.15) == 1
+    assert window.count() == 6
+
+
+def test_count_after_replace(clock, window):
+    row = window.add(1, at=clock() - 2.5)
+    window.add(1, at=clock() - 2.5)
+
+    window.replace(row, 2, at=clock() - 2.5)
+    window.replace(window.add(3, at=clock() - 2.5), 3, at=clock() - 2.5)
+
+    assert window.count(clock() - 4.0) == 3
+    assert window.count() == 3
+    assert sorted((r.value, r.count) for r in window.rows()) == [(1, 1), (2, 1), (3, 1)]
+
+
+def test_count_drops_buckets_past_retention(clock, window):
+    window.add(1)
+    clock.advance(20.0)
+
+    assert window.count(0.0) == 0
+    window.add(2)
+    assert window.count(0.0) == 1
+
+
+def test_count_without_a_cutoff_skips_observations_past_retention(clock, window):
+    clock.advance(0.5)
+    window.add(1, at=clock() - 10.3)
+    window.add(2)
+
+    assert window.count() == 1
+
+
+def test_count_includes_an_observation_at_the_cutoff(clock, window):
+    window.add(1, at=clock() - 5.0)
+
+    assert window.count(clock() - 5.0) == 1
+
+
+def test_count_skips_an_observation_older_than_retention(clock, window):
+    window.add(1, at=clock() - 20.0)
+
+    assert window.count(0.0) == 0
+
+
+@pytest.mark.parametrize(
+    ("since", "count"),
+    [
+        pytest.param(-math.inf, 1, id="minus-infinity"),
+        pytest.param(math.nan, 0, id="nan"),
+        pytest.param(math.inf, 0, id="infinity"),
+        pytest.param(1e308, 0, id="far-future"),
+        pytest.param(-1e308, 1, id="far-past"),
+    ],
+)
+def test_count_from_a_cutoff_far_from_now(clock, since, count):
+    # With half-second buckets, 1e308 overflows to infinity once divided by the bucket size.
+    window = DemandWindow(clock, retained_s=10.0, bucket_s=0.5, merge=max)
+    window.add(1)
+
+    assert window.count(since) == count

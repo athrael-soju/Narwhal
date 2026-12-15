@@ -6,7 +6,9 @@ import math
 
 import pytest
 
-from narwhal.scheduling.demand import Arrival, DemandModel, rounded
+from narwhal.profiling.model import Profile
+from narwhal.scheduling.control import SLO
+from narwhal.scheduling.demand import Arrival, Demand, DemandModel, rounded
 
 
 @pytest.fixture
@@ -195,3 +197,117 @@ def test_history_summary_reports_each_window(model):
 @pytest.mark.parametrize(("value", "result"), [(1.23456789, 1.234568), (math.inf, None)])
 def test_rounded_rounds_finite_values_and_drops_the_rest(value, result):
     assert rounded(value) == result
+
+
+def test_repricing_reuses_decode_capacities(model, clock, monkeypatch):
+    for n in range(20):
+        model.saw_arrival(100 + 37 * n, wanted_len=50 + 11 * n)
+    calls = []
+    decode_rps = Profile.decode_rps
+
+    def counted(self, *args, **kwargs):
+        calls.append(self.iid)
+        return decode_rps(self, *args, **kwargs)
+
+    monkeypatch.setattr(Profile, "decode_rps", counted)
+    _, first = price(model, clock)
+    priced = len(calls)
+    decode_only = (model.scheduler.profiles.get("d2"),)
+    model.price_profiles(clock(), window_s=60.0, step_s=1.0, profiles=decode_only)
+    both = len(calls)
+    _, again = price(model, clock, horizon_s=30.0)
+    model.price_profiles(clock(), window_s=60.0, step_s=1.0, profiles=decode_only)
+
+    assert 0 < priced < both
+    assert len(calls) == both
+    assert again == pytest.approx(first)
+
+
+@pytest.mark.parametrize(
+    ("slope", "correction", "tpot_s"),
+    [
+        pytest.param(1e-5, 1.0, 0.05, id="refit-profile"),
+        pytest.param(None, 1.5, 0.05, id="other-correction"),
+        pytest.param(None, 1.0, 0.03, id="other-tpot"),
+    ],
+)
+def test_repricing_matches_a_fresh_model(model, clock, make_profile, slope, correction, tpot_s):
+    fresh = DemandModel(model.monitor, model.scheduler, clock, window_s=60.0, bucket_s=1.0)
+    fresh.started_at = model.started_at
+    for each in (model, fresh):
+        for _ in range(20):
+            each.saw_arrival(1000, wanted_len=200)
+    base = (make_profile("d0", tpot_slope=1e-6),)
+    other = base if slope is None else (make_profile("d0", tpot_slope=slope),)
+
+    def decode(each, profiles, scale):
+        return each.price_profiles(
+            clock(), window_s=60.0, step_s=1.0, profiles=profiles, correction=scale
+        ).decode_engines
+
+    before = decode(model, base, 1.0)
+    model.scheduler.slo = SLO(ttft_s=1.0, tpot_s=tpot_s)
+    after = decode(model, other, correction)
+
+    assert after == pytest.approx(decode(fresh, other, correction))
+    assert after > before
+
+
+def test_pricing_without_profiles_reads_no_decode_rows(model, clock, monkeypatch, request_for):
+    model.saw_completion(1000, 100, 90, at=clock() - 100.0)
+    model.saw_arrival(1000, wanted_len=100)
+    model.sample()
+    clock.advance(30.0)
+    model.saw_arrival(1000, wanted_len=100)
+    model.saw_completion(1000, 100, 80)
+    model.unsized_pending = 1
+    model.monitor.dispatched("d2", request_for("r0", 20_000, "decode"))
+    model.sample()
+
+    def unexpected(*_args, **_kwargs):
+        raise AssertionError("read decode rows without profiles")
+
+    monkeypatch.setattr(model.expected_decode, "rows", unexpected)
+    demand = model.price_profiles(
+        clock(), window_s=60.0, step_s=1.0, profiles=(), horizon_s=10.0, resident_s=5.0
+    )
+
+    assert demand == Demand(
+        prefill_engines=0.0,
+        decode_engines=pytest.approx(0.5),
+        arrivals=3,
+        output_observations=2,
+        complete=False,
+        arrivals_beyond_profile=0,
+        unsized_offers=1,
+    )
+
+
+def test_pricing_without_profiles_learns_output_estimates(model, clock):
+    for observed in (40, 50, 60):
+        model.saw_completion(100, 100, observed)
+
+    demand = model.price_profiles(clock(), window_s=60.0, step_s=1.0, profiles=())
+    # Past 128 shapes in a bucket the history overflows, and the estimates fall back to the last
+    # ones learned, here by the pricing above.
+    for n in range(200):
+        model.saw_completion(100 + n, 100, 50)
+
+    assert demand.complete is False
+    assert model.refresh_output_estimates()[0] == {(128, 128): 0.5}
+
+
+def test_pricing_with_each_set_of_output_estimates(model, clock):
+    for _ in range(10):
+        model.saw_arrival(100, wanted_len=1000)
+    requested = model.refresh_output_estimates()
+    _, wanted = price(model, clock, estimates=requested)
+    for _ in range(10):
+        model.saw_completion(100, 1000, 100)
+    learned = model.refresh_output_estimates()
+
+    _, shorter = price(model, clock, estimates=learned)
+    _, again = price(model, clock, estimates=requested)
+
+    assert 0.0 < shorter < wanted
+    assert again == pytest.approx(wanted)

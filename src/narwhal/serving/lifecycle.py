@@ -54,6 +54,7 @@ class RequestLifecycle:
         self.queue_waits: dict[str, float] = {}
         self.admission_price: dict[str, Any] | None = None
         self.slot_wait_first_s: float | None = None
+        self.decode_seat_at: float | None = None
         self.owned: set[str] = set()
         self.terminal: str | None = None
         self.outcome: dict[str, Any] = {"error": None, "status": 200}

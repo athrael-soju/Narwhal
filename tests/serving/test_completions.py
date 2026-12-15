@@ -4,22 +4,28 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextlib
 import json
+import re
 import time
 from types import SimpleNamespace
 
+import anyio.lowlevel
 import pytest
+from starlette.requests import ClientDisconnect
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from narwhal.backends.vllm.dialect import VllmDialect
 from narwhal.engines.handoff import HandoffLegs
 from narwhal.serving import execution
 from narwhal.serving import response as response_module
+from narwhal.serving.handoff import first_token_limit
+from narwhal.serving.ingress import LIFECYCLE, serve_connected
 from narwhal.serving.lifecycle import RequestLifecycle
 from narwhal.serving.policy import ServingPolicy
 from narwhal.types import Phase, Request, Role
 
-from .conftest import DESCRIPTOR, MODEL, chunk, hold, sse
+from .conftest import AUTH, DESCRIPTOR, MODEL, chunk, hold, sse
 
 pytestmark = pytest.mark.anyio
 
@@ -664,6 +670,305 @@ async def test_decode_leg_waits_for_lent_prefill(
     assert response.status_code == status
 
 
+def _priced_seat_waits(monkeypatch, *waits_s):
+    """Make admission price the given decode seat waits, one per attempt, then none."""
+    waits = iter(waits_s)
+    monkeypatch.setattr(
+        execution, "decode_check", lambda *_, **__: execution.DecodeCheck(None, next(waits, 0.0))
+    )
+
+
+def _predictive(make_config, **fields):
+    return make_config(
+        serving=_serving(**fields), admission="predictive", first_token_timeout_s=0.05
+    )
+
+
+@pytest.mark.parametrize(
+    ("seat_wait_s", "reply_s", "status"),
+    [
+        pytest.param(0.3, 0.15, 200, id="within-the-priced-wait"),
+        pytest.param(0.0, 0.15, 504, id="no-priced-wait"),
+        pytest.param(0.1, 0.4, 504, id="past-the-priced-wait"),
+    ],
+)
+async def test_decode_leg_waits_for_priced_seat(
+    build, connect, make_config, engines, monkeypatch, seat_wait_s, reply_s, status
+):
+    _priced_seat_waits(monkeypatch, seat_wait_s)
+    client = await connect(build(_predictive(make_config, max_attempts=1)))
+    late = asyncio.Event()
+    asyncio.get_running_loop().call_later(reply_s, late.set)
+    engines.queue("d0", late)
+
+    response = await client.post("/v1/completions", json=PROMPT)
+
+    assert response.status_code == status
+
+
+@pytest.mark.parametrize(
+    ("samples", "status"),
+    [pytest.param(16, 200, id="with-headroom"), pytest.param(0, 504, id="without-headroom")],
+)
+async def test_slot_headroom_extends_first_token_limit(
+    build, connect, make_config, engines, monkeypatch, samples, status
+):
+    _priced_seat_waits(monkeypatch, 0.1)
+    app = build(_predictive(make_config, max_attempts=1))
+    client = await connect(app)
+    for _ in range(samples):
+        app.state.router.scheduler.slot_headroom.note(0.2)
+    late = asyncio.Event()
+    asyncio.get_running_loop().call_later(0.25, late.set)
+    engines.queue("d0", late)
+
+    response = await client.post("/v1/completions", json=PROMPT)
+
+    assert response.status_code == status
+
+
+@pytest.mark.parametrize(
+    ("seat_wait_s", "calibrated_s"), [(0.3, 0.05), (0.0, None)], ids=["seat-wait", "no-seat-wait"]
+)
+async def test_seat_wait_stays_out_of_lending_slack(
+    build, connect, make_config, engines, monkeypatch, seat_wait_s, calibrated_s
+):
+    _priced_seat_waits(monkeypatch, seat_wait_s)
+    app = build(_predictive(make_config, max_attempts=1))
+    client = await connect(app)
+    monitor = app.state.router.monitor
+    started = []
+    leg_started = monitor.leg_started
+    monkeypatch.setattr(
+        monitor,
+        "leg_started",
+        lambda *args, **kwargs: started.append(kwargs) or leg_started(*args, **kwargs),
+    )
+    gate = asyncio.Event()
+    engines.queue("d0", gate)
+
+    sent = asyncio.create_task(client.post("/v1/completions", json=PROMPT))
+    await engines.arrived(2)
+    slack = monitor.first_token_slack("d0")
+    gate.set()
+    response = await sent
+
+    assert response.status_code == 200
+    assert started == [{"calibrated_s": calibrated_s}]
+    assert 0 <= slack <= 0.05
+
+
+@pytest.mark.parametrize(
+    ("concurrent", "seat_at", "wait_s"),
+    [(True, 10.5, 0.0), (False, 10.5, 0.5), (False, 9.5, 0.0), (False, None, 0.0)],
+    ids=["concurrent", "sequential", "seat-already-free", "no-priced-wait"],
+)
+def test_decode_leg_adds_seat_wait_left(concurrent, seat_at, wait_s):
+    router = SimpleNamespace(
+        engines=SimpleNamespace(kv=SimpleNamespace(concurrent=concurrent)), _clock=lambda: 10.0
+    )
+    state = SimpleNamespace(decode_seat_at=seat_at)
+
+    assert execution.leg_seat_wait_s(router, state) == wait_s
+
+
+async def test_router_queued_leg_adds_seat_wait_left(
+    build, connect, make_config, engines, monkeypatch
+):
+    _priced_seat_waits(monkeypatch, 0.3, 0.3)
+    serving = _serving(max_attempts=1, queue_capacity=4, queue_timeout_s=5.0)
+    app = build(make_config(serving=serving, admission="predictive", first_token_timeout_s=0.05))
+    client = await connect(app)
+    router = app.state.router
+    router.sequence_limits["d0"] = 1
+    limits = []
+    leg_started = router.monitor.leg_started
+    monkeypatch.setattr(
+        router.monitor,
+        "leg_started",
+        lambda iid, rid, limit_s, **kwargs: (
+            limits.append(limit_s) or leg_started(iid, rid, limit_s, **kwargs)
+        ),
+    )
+    held = asyncio.Event()
+    asyncio.get_running_loop().call_later(0.2, held.set)
+    engines.queue("d0", held)
+
+    first = asyncio.create_task(client.post("/v1/completions", json=PROMPT))
+    await engines.arrived(2)
+    second = await client.post("/v1/completions", json=PROMPT)
+
+    assert ((await first).status_code, second.status_code) == (200, 200)
+    assert limits[0] > 0.3
+    assert 0.05 <= limits[1] < limits[0] - 0.05
+
+
+async def test_retry_without_seat_wait_gets_calibrated_limit(
+    build, connect, make_config, engines, monkeypatch, journal
+):
+    _priced_seat_waits(monkeypatch, 0.3)
+    fleet = (("p0", Role.PREFILL), ("d0", Role.DECODE), ("d1", Role.DECODE))
+    cfg = make_config(
+        fleet,
+        serving=_serving(max_attempts=2),
+        admission="predictive",
+        first_token_timeout_s=0.05,
+        request_timeout_s=2.0,
+    )
+    client = await connect(build(cfg))
+    engines.queue("d0", "hang")
+    engines.queue("d1", "hang")
+
+    response = await client.post("/v1/completions", json=PROMPT)
+
+    assert response.status_code == 504
+    first, second = journal()[0]["attempt_failures"]
+    limits = [
+        float(re.search(r"within ([0-9.]+)s", leg["error_message"])[1]) for leg in (first, second)
+    ]
+    assert limits[0] > limits[1] + 0.15
+    assert limits[1] == 0.05
+
+
+async def test_retry_seat_wait_ends_at_ttft_deadline(
+    build, connect, make_config, engines, monkeypatch, journal
+):
+    _priced_seat_waits(monkeypatch, 1.9, 0.5)
+    fleet = (("p0", Role.PREFILL), ("d0", Role.DECODE), ("d1", Role.DECODE))
+    cfg = make_config(
+        fleet,
+        serving=_serving(max_attempts=2),
+        admission="predictive",
+        first_token_timeout_s=0.05,
+        request_timeout_s=5.0,
+    )
+    client = await connect(build(cfg))
+    engines.queue("d0", "hang")
+    engines.queue("d1", "hang")
+
+    response = await client.post("/v1/completions", json=PROMPT)
+
+    assert response.status_code == 504
+    first, second = journal()[0]["attempt_failures"]
+    limits = [
+        float(re.search(r"within ([0-9.]+)s", leg["error_message"])[1]) for leg in (first, second)
+    ]
+    assert limits[0] > 1.5
+    assert limits[1] < 0.2
+
+
+async def test_retry_drops_stale_seat_time(
+    build, connect, make_config, engines, monkeypatch, journal
+):
+    _priced_seat_waits(monkeypatch, 0.5)
+    fleet = (("p0", Role.PREFILL), ("d0", Role.DECODE), ("d1", Role.DECODE))
+    cfg = make_config(
+        fleet,
+        serving=_serving(max_attempts=2),
+        admission="predictive",
+        first_token_timeout_s=0.05,
+        request_timeout_s=2.0,
+    )
+    client = await connect(build(cfg))
+    engines.queue("d0", (503, "busy"))
+    engines.queue("d1", "hang")
+
+    response = await client.post("/v1/completions", json=PROMPT)
+
+    assert response.status_code == 504
+    assert "within 0.05s" in journal()[0]["attempt_failures"][-1]["error_message"]
+
+
+def _risk_events(app) -> int:
+    safety = app.state.router.controller.safety
+    return safety.consolidation_evidence_snapshot()["risk_events"]["first_token_timeout"]
+
+
+@pytest.mark.parametrize(
+    ("reply_s", "risks"), [(0.15, 1), (0.0, 0)], ids=["late-first-token", "on-time-first-token"]
+)
+async def test_late_first_token_is_controller_risk(
+    build, connect, make_config, engines, monkeypatch, reply_s, risks
+):
+    _priced_seat_waits(monkeypatch, 0.3)
+    app = build(_predictive(make_config, max_attempts=1))
+    client = await connect(app)
+    late = asyncio.Event()
+    asyncio.get_running_loop().call_later(reply_s, late.set)
+    engines.queue("d0", late)
+
+    response = await client.post("/v1/completions", json=PROMPT)
+
+    assert response.status_code == 200
+    assert _risk_events(app) == risks
+
+
+async def test_seat_time_counts_from_projected_prefill_end(
+    build, connect, make_config, engines, monkeypatch
+):
+    _priced_seat_waits(monkeypatch, 0.2)
+    app = build(_predictive(make_config, max_attempts=1))
+    client = await connect(app)
+    monkeypatch.setattr(app.state.router.scheduler, "prefill_ready_s", lambda *_: 0.3)
+    prefilled, decoded = asyncio.Event(), asyncio.Event()
+    loop = asyncio.get_running_loop()
+    loop.call_later(0.3, prefilled.set)
+    loop.call_later(0.4, decoded.set)
+    engines.queue("p0", prefilled)
+    engines.queue("d0", decoded)
+
+    response = await client.post("/v1/completions", json=PROMPT)
+
+    assert response.status_code == 200
+
+
+async def test_lateness_counts_from_decode_call(build, connect, make_config, engines, monkeypatch):
+    _priced_seat_waits(monkeypatch, 0.3)
+    app = build(_predictive(make_config, max_attempts=1))
+    client = await connect(app)
+    prefilled = asyncio.Event()
+    asyncio.get_running_loop().call_later(0.15, prefilled.set)
+    engines.queue("p0", prefilled)
+
+    response = await client.post("/v1/completions", json=PROMPT)
+
+    assert response.status_code == 200
+    assert _risk_events(app) == 0
+
+
+async def test_concurrent_leg_after_long_prefill_is_no_risk(
+    build, connect, make_config, engines, monkeypatch
+):
+    _priced_seat_waits(monkeypatch, 0.3)
+    fleet = {"backend": "sglang", "connector": "mooncake"}
+    app = build(
+        make_config(
+            serving=_serving(max_attempts=1),
+            admission="predictive",
+            first_token_timeout_s=0.1,
+            **fleet,
+        )
+    )
+    client = await connect(app)
+    prefilled, decoded = asyncio.Event(), asyncio.Event()
+    loop = asyncio.get_running_loop()
+    loop.call_later(0.15, prefilled.set)
+    loop.call_later(0.2, decoded.set)
+    engines.queue("p0", prefilled)
+    engines.queue("d0", decoded)
+
+    response = await client.post("/v1/completions", json=PROMPT)
+
+    assert response.status_code == 200
+    assert _risk_events(app) == 0
+
+
+def test_unbounded_first_token_limit_ignores_seat_wait():
+    router = SimpleNamespace(cfg=SimpleNamespace(first_token_timeout_s=0.0))
+
+    assert first_token_limit(router, "d0", seat_wait_s=0.5) == 0.0
+
+
 async def test_decode_leg_holds_deadline_until_first_token(build, connect, make_config, engines):
     app = build(make_config(serving=_serving(max_attempts=1), first_token_timeout_s=0.5))
     client = await connect(app)
@@ -947,7 +1252,8 @@ async def test_a_stream_past_its_deadline_after_output_ends_with_an_expired_even
             async def forward(message: Message) -> None:
                 nonlocal elapsed
                 await send(message)
-                if message["type"] == "http.response.body" and message.get("body") and timers:
+                first = message["type"] == "http.response.body" and message.get("body")
+                if first and timers and not elapsed:
                     elapsed = cfg.request_timeout_s
                     timers[0].reschedule(asyncio.get_running_loop().time())
 
@@ -1547,3 +1853,230 @@ async def test_media_io_kwargs_rejected(client, engines):
     assert response.status_code == 400
     assert response.json()["error"]["param"] == "media_io_kwargs"
     assert engines.requests == []
+
+
+async def test_first_token_sent_next_turn(build, connect, make_config, engines, monkeypatch):
+    app = build(make_config())
+    turns, at = 0, {}
+
+    async def tick() -> None:
+        nonlocal turns
+        while True:
+            turns += 1
+            await anyio.lowlevel.checkpoint()
+
+    monitor = app.state.router.monitor
+    output_token = monitor.output_token
+
+    def first_output(iid: str, rid: str) -> None:
+        at.setdefault("token", turns)
+        output_token(iid, rid)
+
+    monkeypatch.setattr(monitor, "output_token", first_output)
+
+    class FirstBody:
+        """Middleware that records the loop turn of the first body write."""
+
+        def __init__(self, app: ASGIApp) -> None:
+            self.app = app
+
+        async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+            async def forward(message: Message) -> None:
+                if message["type"] == "http.response.body" and message.get("body"):
+                    at.setdefault("body", turns)
+                await send(message)
+
+            await self.app(scope, receive, forward)
+
+    app.add_middleware(FirstBody)
+    client = await connect(app)
+    engines.queue("d0", (200, [sse(chunk("a", 1), chunk("b", 1))]))
+    ticker = asyncio.create_task(tick())
+    try:
+        response = await client.post("/v1/completions", json={**PROMPT, "stream": True})
+    finally:
+        ticker.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await ticker
+
+    assert response.status_code == 200
+    assert at["body"] - at["token"] <= 1
+
+
+class _Client:
+    """Request double whose receive reads from a queue of ASGI messages."""
+
+    def __init__(self) -> None:
+        self.messages: asyncio.Queue[dict] = asyncio.Queue()
+        self.scope = {LIFECYCLE: None}
+        self.url = SimpleNamespace(path="/v1/completions")
+
+    async def receive(self) -> dict:
+        return await self.messages.get()
+
+
+async def test_disconnect_cancels_serving():
+    client, cancelled = _Client(), asyncio.Event()
+
+    async def serve(*_, **__) -> None:
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            cancelled.set()
+            raise
+
+    client.messages.put_nowait({"type": "http.disconnect"})
+
+    with pytest.raises(ClientDisconnect):
+        await serve_connected(SimpleNamespace(serve=serve), client, {}, {})
+
+    assert cancelled.is_set()
+
+
+async def test_response_reads_disconnect_after_hand_off():
+    client = _Client()
+
+    async def serve(*_, **__) -> str:
+        for _ in range(3):
+            await anyio.lowlevel.checkpoint()
+        return "response"
+
+    response = await serve_connected(SimpleNamespace(serve=serve), client, {}, {})
+    client.messages.put_nowait({"type": "http.disconnect"})
+    for _ in range(3):
+        await anyio.lowlevel.checkpoint()
+
+    assert response == "response"
+    assert client.messages.get_nowait()["type"] == "http.disconnect"
+
+
+async def test_disconnect_as_serving_ends():
+    client = _Client()
+
+    async def serve(*_, **__) -> str:
+        return "response"
+
+    client.messages.put_nowait({"type": "http.disconnect"})
+
+    with pytest.raises(ClientDisconnect):
+        await serve_connected(SimpleNamespace(serve=serve), client, {}, {})
+
+
+async def test_outer_cancel_with_disconnect_stays_cancelled():
+    client, outer = _Client(), None
+
+    async def receive() -> dict:
+        outer.cancel()
+        return {"type": "http.disconnect"}
+
+    async def serve(*_, **__) -> None:
+        await asyncio.Event().wait()
+
+    client.receive = receive
+    outer = asyncio.create_task(serve_connected(SimpleNamespace(serve=serve), client, {}, {}))
+
+    with pytest.raises(asyncio.CancelledError):
+        await outer
+
+
+async def test_head_send_error_is_a_disconnect(build, connect, make_config, engines, journal):
+    app = build(make_config())
+    await connect(app)
+    engines.queue("d0", (200, [sse(chunk("a", 1), chunk("b", 1))]))
+    body = json.dumps({**PROMPT, "stream": True}).encode()
+    headers = [(b"content-type", b"application/json")]
+    headers += [(k.lower().encode(), v.encode()) for k, v in AUTH.items()]
+    scope = {
+        "type": "http",
+        "asgi": {"version": "3.0", "spec_version": "2.3"},
+        "http_version": "1.1",
+        "method": "POST",
+        "scheme": "http",
+        "path": "/v1/completions",
+        "raw_path": b"/v1/completions",
+        "query_string": b"",
+        "root_path": "",
+        "headers": headers,
+        "client": ("127.0.0.1", 1),
+        "server": ("router", 80),
+    }
+    messages = [{"type": "http.request", "body": body, "more_body": False}]
+
+    async def receive() -> Message:
+        return messages.pop(0) if messages else await asyncio.Event().wait()
+
+    async def send(message: Message) -> None:
+        if message["type"] == "http.response.start":
+            raise OSError("client gone")
+
+    await app(scope, receive, send)
+
+    [row] = journal()
+    assert row["terminal"] == "cancelled"
+
+
+async def test_watcher_error_reaches_caller():
+    client = _Client()
+
+    async def receive() -> dict:
+        raise RuntimeError("receive failed")
+
+    async def serve(*_, **__) -> None:
+        await asyncio.Event().wait()
+
+    client.receive = receive
+
+    with pytest.raises(RuntimeError, match="receive failed"):
+        await serve_connected(SimpleNamespace(serve=serve), client, {}, {})
+
+
+async def test_cancel_swallowed_by_serving_stays_cancelled():
+    client, started = _Client(), asyncio.Event()
+
+    async def serve(*_, **__) -> str:
+        started.set()
+        with contextlib.suppress(asyncio.CancelledError):
+            await asyncio.Event().wait()
+        return "response"
+
+    outer = asyncio.create_task(serve_connected(SimpleNamespace(serve=serve), client, {}, {}))
+    await started.wait()
+    outer.cancel()
+
+    with pytest.raises(asyncio.CancelledError):
+        await outer
+
+
+async def test_cancel_counts_from_the_call():
+    client, results = _Client(), []
+
+    async def serve(*_, **__) -> str:
+        return "response"
+
+    async def call() -> None:
+        task = asyncio.current_task()
+        task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await asyncio.Event().wait()
+        results.append(await serve_connected(SimpleNamespace(serve=serve), client, {}, {}))
+
+    await asyncio.create_task(call())
+
+    assert results == ["response"]
+
+
+async def test_disconnect_counts_cancels_from_the_call():
+    client = _Client()
+
+    async def serve(*_, **__) -> None:
+        await asyncio.Event().wait()
+
+    async def call() -> None:
+        asyncio.current_task().cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await asyncio.Event().wait()
+        client.messages.put_nowait({"type": "http.disconnect"})
+        await serve_connected(SimpleNamespace(serve=serve), client, {}, {})
+
+    with pytest.raises(ClientDisconnect):
+        await asyncio.create_task(call())
