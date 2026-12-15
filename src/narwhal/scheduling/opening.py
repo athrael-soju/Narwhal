@@ -52,20 +52,17 @@ def profiled_prefill(
     )
 
 
-def _live(scheduler: GlobalScheduler, role: Role | None = None) -> list[Instance]:
-    return scheduler.live_instances(role, switching=True)
-
-
 def opening_target(scheduler: GlobalScheduler, configured: int) -> tuple[int, str] | None:
     """Prefill engine count the live engines open at and its source, or None to keep their roles."""
-    instances = _live(scheduler)
+    instances = scheduler.live_instances(switching=True)
     engines = len(instances)
     if engines < 2 or _donor(scheduler) is None:
         return None
     if any(profile.colocated_group for profile in scheduler.profiles.all_profiles()):
         return None
     profiles = [scheduler.profiles.get(inst.iid) for inst in instances]
-    low = max(scheduler.min_prefill, len(_live(scheduler, Role.PREFILL)))
+    # Prefill engines count by role, so an unavailable one still holds its place in the split.
+    low = max(scheduler.min_prefill, len(scheduler.monitor.pool(Role.PREFILL)))
     high = engines - scheduler.min_decode
     if low > high:
         return None
@@ -84,20 +81,22 @@ def _host(inst: Instance) -> str:
 
 def _donor(scheduler: GlobalScheduler) -> Instance | None:
     """Live decode engine on the host with the fewest prefill engines."""
-    prefill = Counter(_host(inst) for inst in _live(scheduler, Role.PREFILL))
-    donors = [inst for inst in _live(scheduler, Role.DECODE) if inst.iid not in scheduler.pinned]
+    prefill = Counter(_host(inst) for inst in scheduler.monitor.pool(Role.PREFILL))
+    donors = [
+        inst for inst in scheduler.live_instances(Role.DECODE) if inst.iid not in scheduler.pinned
+    ]
     return min(donors, key=lambda inst: prefill[_host(inst)], default=None)
 
 
 def open_split(scheduler: GlobalScheduler, prefill: int) -> int:
     """Move live decode engines to prefill until the given number prefill, and return the count."""
     for _ in scheduler.monitor.instances:
-        if len(_live(scheduler, Role.PREFILL)) >= prefill:
+        if len(scheduler.monitor.pool(Role.PREFILL)) >= prefill:
             break
         moved = scheduler.roles.flip(Role.PREFILL, "opening", candidate=_donor(scheduler))
         if moved is None:
             break
-    return len(_live(scheduler, Role.PREFILL))
+    return len(scheduler.monitor.pool(Role.PREFILL))
 
 
 def open_fleet(scheduler: GlobalScheduler, configured: int) -> None:

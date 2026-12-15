@@ -71,6 +71,21 @@ def test_configured_opening_only_adds_prefill(build):
     assert opening_target(scheduler, 1) == (2, "configured")
 
 
+def test_unavailable_prefill_keeps_configured_roles(build):
+    scheduler = build("PPDDDDDD")
+    scheduler.availability.eject("p1", "test")
+
+    assert opening_target(scheduler, 2) == (2, "configured")
+    assert open_split(scheduler, 2) == 2
+    assert scheduler.roles.flips == []
+
+
+def test_configured_opening_keeps_min_decode(build):
+    scheduler = build("PDDDDD", min_decode=3)
+
+    assert opening_target(scheduler, 5) == (3, "configured")
+
+
 def test_configured_opening_needs_no_profiles(build):
     scheduler = build("PDDD", unprofiled=("p0", "d1", "d2", "d3"))
 
