@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 from ..profiling.calibration import verify_calibration
 from ..profiling.membership import engine_set_problem, generation_problems
 from ..runtime import state as handoff_state
-from ..scheduling.opening import open_split, opening_target
+from ..scheduling.opening import open_fleet
 
 if TYPE_CHECKING:
     from .router.routing import NarwhalRouter
@@ -63,17 +63,5 @@ async def check_startup(router: NarwhalRouter, *, standby: bool) -> None:
 
 def open_roles(router: NarwhalRouter) -> None:
     """Move engines to the opening split, unless a handoff restored their roles."""
-    if router.roles_restored:
-        return
-    found = opening_target(router.scheduler, router.cfg.opening_prefill)
-    if found is None:
-        log.info("opening split: keeping the roles of the fleet file")
-        return
-    prefill, source = found
-    reached = open_split(router.scheduler, prefill)
-    log.info(
-        "opening split: %d prefill engines from the %s, %d reached",
-        prefill,
-        "fleet file" if source == "configured" else "profiles",
-        reached,
-    )
+    if not router.roles_restored:
+        open_fleet(router.scheduler, router.cfg.opening_prefill)

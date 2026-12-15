@@ -7,39 +7,47 @@ import pytest
 from narwhal.scheduling.opening import open_split, opening_target, profiled_prefill
 from narwhal.types import Role
 
+# Prefill of a 1,024-token prompt takes 0.31 s, so four of eight engines prefill.
+FAST_PREFILL = {"ttft_b": 0.0003}
 
-def on_hosts(scheduler, *hosts):
-    """Place each engine, in order, on the named host."""
-    for inst, host in zip(scheduler.monitor.instances.values(), hosts, strict=True):
-        inst.url = f"http://{host}:{8000 + int(inst.iid[1:])}"
-    return scheduler
-
-
-def prefill_hosts(scheduler):
-    return sorted(
-        inst.url.split(":")[1].strip("/")
-        for inst in scheduler.monitor.instances.values()
-        if inst.role is Role.PREFILL
-    )
+SHARED_DEVICE = {
+    "colocated_group": "gpu0",
+    "colocated_target_role": "decode",
+    "colocated_prefill_engines": 1,
+    "colocated_decode_engines": 3,
+    "colocated_prefill_rps": 1.0,
+    "colocated_decode_rps": 1.0,
+}
 
 
 def test_profiles_with_slower_decode_open_with_more_decode_engines(make_profile):
-    fast = [make_profile(f"e{n}") for n in range(8)]
-    slow = [make_profile(f"e{n}", tpot_slope=4e-6) for n in range(8)]
+    fast = [make_profile(f"e{n}", **FAST_PREFILL) for n in range(8)]
+    slow = [make_profile(f"e{n}", **FAST_PREFILL, tpot_slope=4e-6) for n in range(8)]
 
-    faster = profiled_prefill(fast, 0.05, low=1, high=7)
-    slower = profiled_prefill(slow, 0.05, low=1, high=7)
+    assert profiled_prefill(fast, 0.05, low=1, high=7) == 4
+    assert profiled_prefill(slow, 0.05, low=1, high=7) == 2
 
-    assert faster is not None
-    assert slower is not None
-    assert slower < faster
+
+def test_the_batch_constant_does_not_change_the_opening(make_profile):
+    profiles = [make_profile(f"e{n}", **FAST_PREFILL, ttft_c=1.0) for n in range(8)]
+
+    assert profiled_prefill(profiles, 0.05, low=1, high=7) == 4
+
+
+def test_queue_time_opens_with_more_prefill_engines(make_profile):
+    profiles = [
+        make_profile(f"e{n}", **FAST_PREFILL, ttft_queue_b=0.0003, ttft_queue_c=0.0)
+        for n in range(8)
+    ]
+
+    assert profiled_prefill(profiles, 0.05, low=1, high=7) == 5
 
 
 def test_profiles_keep_the_opening_within_its_bounds(make_profile):
-    profiles = [make_profile(f"e{n}") for n in range(8)]
+    profiles = [make_profile(f"e{n}", **FAST_PREFILL) for n in range(8)]
 
     assert profiled_prefill(profiles, 0.05, low=1, high=2) == 2
-    assert profiled_prefill(profiles, 0.05, low=7, high=7) == 7
+    assert profiled_prefill(profiles, 0.05, low=6, high=7) == 6
 
 
 def test_profiles_that_miss_the_reference_request_keep_the_roles(make_profile):
@@ -49,72 +57,69 @@ def test_profiles_that_miss_the_reference_request_keep_the_roles(make_profile):
 
 
 def test_a_configured_opening_wins_within_the_role_minimums(build):
-    scheduler = on_hosts(build("PDDDD"), *["h"] * 5)
+    scheduler = build("PDDDD", profile_fields=FAST_PREFILL)
 
     assert opening_target(scheduler, 3) == (3, "configured")
     assert opening_target(scheduler, 9) == (4, "configured")
 
 
-def test_an_opening_from_the_profiles_names_its_source(build):
-    scheduler = on_hosts(build("PDDDDDDD"), *["h"] * 8)
+def test_a_configured_opening_keeps_the_prefill_engines_of_the_fleet_file(build):
+    scheduler = build("PPDDD")
 
-    prefill, source = opening_target(scheduler, 0)
-
-    assert source == "profiles"
-    assert 1 <= prefill <= 7
+    assert opening_target(scheduler, 1) == (2, "configured")
 
 
-@pytest.mark.parametrize(
-    ("roles", "fields"),
-    [
-        pytest.param("P", {}, id="one-engine"),
-        pytest.param(
-            "PDDD",
-            {
-                "colocated_group": "gpu0",
-                "colocated_target_role": "decode",
-                "colocated_prefill_engines": 1,
-                "colocated_decode_engines": 3,
-                "colocated_prefill_rps": 1.0,
-                "colocated_decode_rps": 1.0,
-            },
-            id="shared-device",
-        ),
-    ],
-)
-def test_fleets_the_opening_cannot_price_keep_their_roles(build, roles, fields):
-    scheduler = on_hosts(build(roles, profile_fields=fields), *["h"] * len(roles))
+def test_a_configured_opening_needs_no_profiles(build):
+    scheduler = build("PDDD", unprofiled=("p0", "d1", "d2", "d3"))
 
+    assert opening_target(scheduler, 2) == (2, "configured")
     assert opening_target(scheduler, 0) is None
 
 
-def test_two_hosts_open_with_prefill_on_both(build):
-    scheduler = on_hosts(build("PDDDDDDD"), "a", "a", "a", "a", "b", "b", "b", "b")
+def test_an_opening_from_the_profiles_names_its_source(build):
+    scheduler = build("PDDDDDDD", profile_fields=FAST_PREFILL)
 
-    prefill, _ = opening_target(scheduler, 1)
-    reached = open_split(scheduler, prefill)
-
-    assert (prefill, reached) == (2, 2)
-    assert prefill_hosts(scheduler) == ["a", "b"]
+    assert opening_target(scheduler, 0) == (4, "profiles")
 
 
-def test_opening_spreads_prefill_across_hosts(build):
-    scheduler = on_hosts(build("PDDDDDDD"), "a", "a", "a", "a", "b", "b", "b", "b")
+def test_the_opening_counts_only_live_engines(build):
+    scheduler = build("PDDDDDDD", profile_fields=FAST_PREFILL)
+    for iid in ("d5", "d6", "d7"):
+        scheduler.availability.eject(iid, "test")
+
+    assert opening_target(scheduler, 0) == (2, "profiles")
+    assert open_split(scheduler, 4) == 4
+    assert not {"d5", "d6", "d7"} & {flip.iid for flip in scheduler.roles.flips}
+
+
+def test_one_engine_keeps_its_role(build):
+    assert opening_target(build("P"), 1) is None
+
+
+def test_shared_device_engines_keep_their_roles(build):
+    scheduler = build("PDDD", profile_fields=SHARED_DEVICE)
+    scheduler.profiles.bind_role_mix(
+        dict.fromkeys(scheduler.monitor.instances, "gpu0"),
+        lambda group: (1, 3),
+        lambda iid: scheduler.monitor.instances[iid].role,
+    )
+
+    assert scheduler.profiles.get("d1") is not None
+    assert opening_target(scheduler, 0) is None
+    assert opening_target(scheduler, 2) is None
+
+
+def test_opening_moves_decode_engines_to_prefill(build):
+    scheduler = build("PDDDDDDD")
 
     assert open_split(scheduler, 4) == 4
-    assert prefill_hosts(scheduler) == ["a", "a", "b", "b"]
     assert [flip.by for flip in scheduler.roles.flips] == ["opening"] * 3
+    assert {flip.to for flip in scheduler.roles.flips} == {Role.PREFILL}
 
 
-def test_opening_below_the_current_split_moves_engines_to_decode(build):
-    scheduler = on_hosts(build("PPPPPDDD"), *["h"] * 8)
-
-    assert open_split(scheduler, 3) == 3
-    assert {flip.to for flip in scheduler.roles.flips} == {Role.DECODE}
-
-
-def test_opening_stops_where_the_role_guards_refuse(build):
-    scheduler = on_hosts(build("PDDD", advisory=True), *["h"] * 4)
+@pytest.mark.parametrize("kwargs", [{"advisory": True}, {"pinned": {"d1", "d2", "d3"}}])
+def test_opening_stops_where_the_role_guards_refuse(build, kwargs):
+    scheduler = build("PDDD", **kwargs)
 
     assert open_split(scheduler, 3) == 1
     assert scheduler.roles.flips == []

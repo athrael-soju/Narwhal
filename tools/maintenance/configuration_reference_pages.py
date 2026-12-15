@@ -823,9 +823,10 @@ PAGES: tuple[Page, ...] = (
                 "settings:controller",
                 after="`min_prefill` plus `min_decode` must not exceed the number of engines, "
                 "except in a fleet of one engine.\n\n"
-                "A starting router moves engines to `opening_prefill` prefill engines, kept within "
-                "the role minimums. At `0` it derives the number from the profiles and the TPOT "
-                "target; see [Opening split](../../concepts/role-control.md#opening-split).",
+                "A router that starts without a state handoff moves decode engines to prefill "
+                "until `opening_prefill` engines prefill, within the role minimums. At `0` it "
+                "derives the number from the profiles and the TPOT target. See "
+                "[Opening split](../../concepts/role-control.md#opening-split).",
             ),
             Section("Thresholds", "settings:controller.thresholds"),
             Section("Reactive control", "settings:controller.reactive"),

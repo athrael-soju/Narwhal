@@ -327,7 +327,7 @@ class FlipOut(BaseModel):
     at: float = Field(description="Router monotonic clock reading at the role change, in seconds")
     iid: str = Field(description="Engine ID")
     to: str = Field(description="New role: `prefill` or `decode`")
-    by: str = Field(description="Caller: `reactive`, `decode_floor` or `floor_recovery`")
+    by: str = Field(description="Caller: `reactive`, `decode_floor`, `floor_recovery` or `opening`")
     prefill_inflight: int = Field(description="Prefill requests on the engine at the change")
     decode_inflight: int = Field(description="Decode requests on the engine at the change")
     drained_s: float | None = Field(
@@ -530,7 +530,7 @@ class ControllerDecisionOut(BaseModel):
     )
     by: str = Field(
         description="Caller: `reactive` for an evaluation, `decode_floor` or `floor_recovery` "
-        "for a role floor restoration"
+        "for a role floor restoration, `opening` for the opening split of a starting router"
     )
     reason: str = Field(
         description="Reason the controller moved, held or blocked, such as `waiting for sustained "

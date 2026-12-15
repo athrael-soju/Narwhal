@@ -61,7 +61,7 @@ SETTINGS: tuple[Setting, ...] = (
         "controller.opening_prefill",
         "int",
         0,
-        "Prefill engines the router opens at; 0 derives the number from the profiles",
+        "Prefill engines the router opens at. 0 derives the number from the profiles",
     ),
     _s("controller.monitor_interval_s", "decimal", "1.0", "Seconds between controller ticks"),
     _s(

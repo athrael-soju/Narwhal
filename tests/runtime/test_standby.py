@@ -26,6 +26,7 @@ from narwhal.runtime.standby import (
 )
 from narwhal.runtime.witness import Gate, StateFile
 from narwhal.runtime.witness_lease import WitnessLease
+from narwhal.types import Role
 
 PRIMARY = "http://router-a:8000"
 
@@ -313,6 +314,40 @@ async def test_a_standby_starts_a_free_witness_lease_cold_without_a_handoff(
     )
 
     assert (standby.standby, standby.lease_epoch, standby.failover_blocked) == (False, 1, "")
+
+
+@pytest.mark.anyio
+async def test_a_cold_takeover_opens_at_the_configured_split(
+    make_router, write_profiles, make_witness, tmp_path, witness_transport, token, clock, wall
+):
+    write_profiles(["p0", "d0", "d1"])
+    standby = make_router(opening_prefill=2)
+    standby.standby = True
+    witness = make_witness(StateFile(tmp_path / "lease.json"), max_ttl_s=5.0)
+    clock.advance(5.0)
+    lease = WitnessLease(
+        "http://witness:8470",
+        "router-b:1",
+        5.0,
+        token,
+        transport=witness_transport(witness, Gate(token, wall_clock=wall)),
+        wall_clock=wall,
+        monotonic_clock=clock,
+    )
+
+    await standby_loop(
+        standby,
+        PRIMARY,
+        lease,
+        probe_interval_s=0.001,
+        takeover_after=1,
+        transport=httpx.MockTransport(Primary()),
+        token=token,
+    )
+
+    assert not standby.standby
+    assert [flip.by for flip in standby.scheduler.roles.flips] == ["opening"]
+    assert len(standby.monitor.pool(Role.PREFILL)) == 2
 
 
 @pytest.mark.anyio

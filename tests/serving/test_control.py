@@ -262,15 +262,15 @@ def journal_events(tmp_path, app, event):
 
 
 async def test_router_opens_at_the_configured_split(build, connect, make_config, tmp_path):
-    app = build(make_config(FOUR, opening_prefill=2))
+    app = build(make_config(FOUR, opening_prefill=3))
     await connect(app)
 
     async with app.router.lifespan_context(app):
         opened = prefill_engines(app)
 
-    assert len(opened) == 2
+    assert len(opened) == 3
     decisions = journal_events(tmp_path, app, "controller_decision")
-    assert [row["reason"] for row in decisions if row["applied"]] == ["opening split"]
+    assert [row["reason"] for row in decisions if row["applied"]] == ["opening split"] * 2
 
 
 async def test_a_resumed_router_keeps_the_roles_of_its_handoff(build, connect, make_config):

@@ -15,6 +15,7 @@ from ..contracts import ContractVersionError
 from ..engines.fence import StaleLeaseEpoch
 from ..profiling.calibration import verify_calibration
 from ..profiling.membership import engine_set_problem
+from ..scheduling.opening import open_fleet
 from . import control_token
 from . import state as handoff_state
 from .fencing import announce_epoch
@@ -511,6 +512,7 @@ async def _take_control(
         router.failover_blocked = ""
         router.takeover_gap_s = time.monotonic() - last_good
         if doc is None:
+            open_fleet(router.scheduler, router.cfg.opening_prefill)
             log.warning(
                 "COLD START: claimed epoch %d after %d failed probes with no fresh handoff; "
                 "serving the configured engine set; %.2fs since last good answer",

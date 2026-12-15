@@ -7,7 +7,7 @@ metadata:
     "app.kubernetes.io/name": "narwhal"
     "app.kubernetes.io/part-of": "narwhal"
   annotations:
-    "narwhal-inference.com/schema-sha256": "396f5521e58f980cbf806285e6674d36599d6a853dd9f08ee178769c535608ae"
+    "narwhal-inference.com/schema-sha256": "08a742af340e1d50ded3a0947bc658c55d7400eb544627bca9cbfc0df145f0df"
 spec:
   group: "narwhal-inference.com"
   names:
@@ -592,7 +592,7 @@ spec:
                       maximum: 2147483647
                     openingPrefill:
                       type: "integer"
-                      description: "Prefill engines the router opens at; 0 derives the number from the profiles. Default 0"
+                      description: "Prefill engines the router opens at. 0 derives the number from the profiles. Default 0"
                       minimum: 0
                       maximum: 2147483647
                     monitorIntervalS:
