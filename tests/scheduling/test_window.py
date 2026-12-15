@@ -226,8 +226,16 @@ def test_count_skips_an_observation_older_than_retention(clock, window):
     assert window.count(0.0) == 0
 
 
-@pytest.mark.parametrize("since", [-math.inf, math.nan, 1e308])
-def test_count_from_a_cutoff_out_of_range(clock, window, since):
+@pytest.mark.parametrize(
+    ("since", "count"),
+    [
+        pytest.param(-math.inf, 1, id="minus-infinity"),
+        pytest.param(math.nan, 0, id="nan"),
+        pytest.param(math.inf, 0, id="infinity"),
+        pytest.param(1e308, 0, id="far-future"),
+    ],
+)
+def test_count_from_a_cutoff_far_from_now(clock, window, since, count):
     window.add(1)
 
-    assert window.count(since) == (1 if since == -math.inf else 0)
+    assert window.count(since) == count

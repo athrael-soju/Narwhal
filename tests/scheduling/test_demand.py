@@ -212,10 +212,14 @@ def test_repricing_reuses_decode_capacities(model, clock, monkeypatch):
     monkeypatch.setattr(Profile, "decode_rps", counted)
     _, first = price(model, clock)
     priced = len(calls)
+    decode_only = (model.scheduler.profiles.get("d2"),)
+    model.price_profiles(clock(), window_s=60.0, step_s=1.0, profiles=decode_only)
+    both = len(calls)
     _, again = price(model, clock, horizon_s=30.0)
+    model.price_profiles(clock(), window_s=60.0, step_s=1.0, profiles=decode_only)
 
-    assert priced > 0
-    assert len(calls) == priced
+    assert 0 < priced < both
+    assert len(calls) == both
     assert again == pytest.approx(first)
 
 
@@ -250,6 +254,7 @@ def test_repricing_matches_a_fresh_model(model, clock, make_profile, slope, corr
 
 
 def test_pricing_without_profiles_reads_no_window_rows(model, clock, monkeypatch, request_for):
+    model.saw_completion(1000, 100, 90, at=clock() - 100.0)
     model.saw_arrival(1000, wanted_len=100)
     model.sample()
     clock.advance(30.0)
@@ -272,7 +277,7 @@ def test_pricing_without_profiles_reads_no_window_rows(model, clock, monkeypatch
         prefill_engines=0.0,
         decode_engines=pytest.approx(0.5),
         arrivals=3,
-        output_observations=1,
+        output_observations=2,
         complete=False,
         arrivals_beyond_profile=0,
         unsized_offers=1,

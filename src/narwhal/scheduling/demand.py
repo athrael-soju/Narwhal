@@ -263,15 +263,16 @@ class DemandModel:
         parsed = self.arrivals.count(h0)
         unsized = self.unsized.count(h0) + self.unsized_pending
         estimates = self._output_estimates() if estimates is None else estimates
+        resident = self.resident_demand(now, window_s if resident_s is None else resident_s)
+        arrivals = self.arrival_count(now - window_s)
+        observations = self.observed_decode.count(now - 4 * window_s)
         if not profiles:
             # Without profiles no arrival or decode row can be priced, so the demand is incomplete.
             return Demand(
                 prefill_engines=0.0,
-                decode_engines=self.resident_demand(
-                    now, window_s if resident_s is None else resident_s
-                ),
-                arrivals=self.arrival_count(now - window_s),
-                output_observations=self.observed_decode.count(now - 4 * window_s),
+                decode_engines=resident,
+                arrivals=arrivals,
+                output_observations=observations,
                 complete=False,
                 arrivals_beyond_profile=0,
                 unsized_offers=unsized,
@@ -331,12 +332,9 @@ class DemandModel:
         scale = (parsed + unsized) / parsed if parsed else 1.0
         return Demand(
             prefill_engines=prefill * scale,
-            decode_engines=max(
-                self.resident_demand(now, window_s if resident_s is None else resident_s),
-                expected_decode * scale,
-            ),
-            arrivals=self.arrival_count(now - window_s),
-            output_observations=self.observed_decode.count(now - 4 * window_s),
+            decode_engines=max(resident, expected_decode * scale),
+            arrivals=arrivals,
+            output_observations=observations,
             complete=demand_complete,
             arrivals_beyond_profile=beyond,
             unsized_offers=unsized,
