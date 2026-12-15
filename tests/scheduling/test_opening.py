@@ -6,7 +6,12 @@ from urllib.parse import urlsplit
 
 import pytest
 
-from narwhal.scheduling.opening import open_split, opening_target, profiled_prefill
+from narwhal.scheduling.opening import (
+    open_split,
+    opening_target,
+    profiled_prefill,
+    reference_prompts,
+)
 from narwhal.types import Role
 
 # Prefill of a 1,024-token prompt takes 0.31 s, so four of eight engines prefill.
@@ -55,6 +60,58 @@ def test_opening_stays_within_bounds(make_profile):
 def test_uncovered_reference_keeps_roles(make_profile):
     profiles = [make_profile(f"e{n}", prefill_max_tokens=512) for n in range(4)]
 
+    assert profiled_prefill(profiles, 0.05, low=1, high=3) is None
+
+
+# Prefill of a 1,024-token prompt takes 0.05 s and decode slows little with context.
+LIGHT_DECODE = {"ttft_b": 0.00005, "tpot_slope": 1e-7}
+
+
+def test_longer_measured_prompts_open_more_prefill_engines(make_profile):
+    reference = [make_profile(f"e{n}", **LIGHT_DECODE) for n in range(8)]
+    measured = [
+        make_profile(f"e{n}", **LIGHT_DECODE, prefill_min_tokens=1024, prefill_max_tokens=4096)
+        for n in range(8)
+    ]
+
+    assert profiled_prefill(reference, 0.05, low=1, high=7) == 3
+    assert profiled_prefill(measured, 0.05, low=1, high=7) == 4
+
+
+def test_shorter_measured_prompts_open_fewer_prefill_engines(make_profile):
+    profiles = [
+        make_profile(f"e{n}", **FAST_PREFILL, prefill_min_tokens=256, prefill_max_tokens=1024)
+        for n in range(8)
+    ]
+
+    assert profiled_prefill(profiles, 0.05, low=1, high=7) == 3
+
+
+def test_reference_prompts_span_the_shared_measured_range(make_profile):
+    profiles = [
+        make_profile("e0", prefill_min_tokens=512, prefill_max_tokens=8192),
+        make_profile("e1", prefill_min_tokens=1024, prefill_max_tokens=4096),
+    ]
+
+    assert reference_prompts(profiles) == (1024, 2048, 4096)
+
+
+def test_unmeasured_range_prices_the_reference_prompt(make_profile):
+    profiles = [
+        make_profile("e0", prefill_min_tokens=512, prefill_max_tokens=8192),
+        make_profile("e1"),
+    ]
+
+    assert reference_prompts(profiles) == (1024,)
+
+
+def test_disjoint_measured_ranges_keep_roles(make_profile):
+    profiles = [
+        make_profile(f"e{n}", prefill_min_tokens=low, prefill_max_tokens=low * 2)
+        for n, low in enumerate((1024, 1024, 4096, 4096))
+    ]
+
+    assert reference_prompts(profiles) is None
     assert profiled_prefill(profiles, 0.05, low=1, high=3) is None
 
 

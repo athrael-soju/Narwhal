@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import math
 from collections import Counter
 from collections.abc import Sequence
 from statistics import fmean
@@ -19,34 +20,67 @@ if TYPE_CHECKING:
 log = logging.getLogger("narwhal.scheduler")
 
 REFERENCE_INPUT_TOKENS = 1024
-"""Prompt length of the reference request that the profiles price the opening split for."""
+"""Prompt length the opening split is priced at when a profile records no measured prefill range."""
 
 REFERENCE_OUTPUT_TOKENS = 256
-"""Output length of the reference request that the profiles price the opening split for."""
+"""Output length of the reference requests that the profiles price the opening split for."""
+
+
+def reference_prompts(profiles: Sequence[Profile]) -> tuple[int, ...] | None:
+    """Prompt lengths that price the opening split, or None when the profiles share no range."""
+    # The shortest, geometric middle and longest prompt that every profile measured.
+    shortest = [p.prefill_min_tokens for p in profiles]
+    longest = [p.prefill_max_tokens for p in profiles]
+    if None in shortest or None in longest:
+        return (REFERENCE_INPUT_TOKENS,)
+    low = max(n for n in shortest if n is not None)
+    high = min(n for n in longest if n is not None)
+    if low > high:
+        return None
+    return tuple(sorted({low, round(math.sqrt(low * high)), high}))
+
+
+def _served_rps(profiles: Sequence[Profile], tpot_s: float, prompt: int) -> list[float] | None:
+    """Reference requests per second that each prefill engine count serves, from 0 up to all."""
+    # Prefill and decode are priced as the demand model prices an arrival and its decode shape.
+    if not all(
+        p.covers_prefill(prompt) and p.covers_output(REFERENCE_OUTPUT_TOKENS) for p in profiles
+    ):
+        return None
+    seconds = fmean(batched_prefill_seconds(p, prompt) for p in profiles)
+    context = prompt + REFERENCE_OUTPUT_TOKENS / 2.0
+    decode_rps = fmean(p.decode_rps(tpot_s, context, REFERENCE_OUTPUT_TOKENS) for p in profiles)
+    if not (seconds > 0 and decode_rps > 0):
+        return None
+    engines = len(profiles)
+    return [
+        min(prefill / seconds, (engines - prefill) * decode_rps) for prefill in range(engines + 1)
+    ]
 
 
 def profiled_prefill(
     profiles: Sequence[Profile], tpot_s: float, *, low: int, high: int
 ) -> int | None:
-    """Prefill engine count from low to high that serves the most reference requests per second."""
-    # Prefill and decode are priced as the demand model prices an arrival and its decode shape.
+    """Prefill engine count from low to high that falls least short of the best at any prompt."""
     engines = len(profiles)
     if not profiles or low > high or high >= engines or low < 1:
         return None
-    if not all(
-        p.covers_prefill(REFERENCE_INPUT_TOKENS) and p.covers_output(REFERENCE_OUTPUT_TOKENS)
-        for p in profiles
-    ):
+    prompts = reference_prompts(profiles)
+    if prompts is None:
         return None
-    seconds = fmean(batched_prefill_seconds(p, REFERENCE_INPUT_TOKENS) for p in profiles)
-    context = REFERENCE_INPUT_TOKENS + REFERENCE_OUTPUT_TOKENS / 2.0
-    decode_rps = fmean(p.decode_rps(tpot_s, context, REFERENCE_OUTPUT_TOKENS) for p in profiles)
-    if not (seconds > 0 and decode_rps > 0):
-        return None
+    shares: dict[int, list[float]] = {prefill: [] for prefill in range(low, high + 1)}
+    for prompt in prompts:
+        served = _served_rps(profiles, tpot_s, prompt)
+        if served is None:
+            return None
+        best = max(served[low : high + 1])
+        for prefill in shares:
+            shares[prefill].append(served[prefill] / best)
     return max(
-        range(low, high + 1),
+        shares,
         key=lambda prefill: (
-            min(prefill / seconds, (engines - prefill) * decode_rps),
+            min(shares[prefill]),
+            fmean(shares[prefill]),
             -abs(2 * prefill - engines),
         ),
     )
