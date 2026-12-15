@@ -28,12 +28,12 @@ An engine with `pin` set in the fleet file keeps its role.
 
 ## Opening split
 
-When a router starts or takes over without a [state handoff](../reference/files/router-state.md#state-handoff), it moves idle decode engines to prefill until the fleet reaches an opening split:
+A router that starts or takes over without a [state handoff](../reference/files/router-state.md#state-handoff) moves idle decode engines to prefill until it reaches an opening split:
 
 - With `controller.opening_prefill` set, the router opens with that many prefill engines.
-- Otherwise the router prices a reference request of 1,024 prompt tokens and 256 output tokens as the demand model prices an arrival, from the profiles and the TPOT target. It opens at the split that serves the most of these requests per second.
+- Otherwise it prices a request of 1,024 prompt and 256 output tokens as the demand model does, from the profiles and the TPOT target, and opens at the split that serves the most such requests per second.
 
-The opening counts only live engines and stays within `min_prefill` and `min_decode`. It moves engines to prefill only, so it keeps the prefill engines of the fleet file, which `narwhal deploy` spreads across hosts. Its moves skip the cooldown and the dwell time, and the router records them with the caller `opening` and the reason `opening split`. The router keeps the fleet file's roles when engines share a device. Without `opening_prefill`, it also keeps them when an engine has no profile or a profile misses the reference request.
+The opening stays within `min_prefill` and `min_decode` and counts only live engines. The opening only adds prefill engines, so an `opening_prefill` at or below the fleet file's prefill count keeps its roles. Each move takes a decode engine from the host with the fewest prefill engines, with the caller `opening` and the reason `opening split`. Advisory mode records the move and keeps the roles. The router also keeps the fleet file's roles when engines share a device, and, without `opening_prefill`, when an engine has no profile or a profile misses the reference request. A changed `opening_prefill` takes effect at the next start without a handoff.
 
 ## Evaluation timing
 

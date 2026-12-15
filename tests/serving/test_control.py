@@ -284,3 +284,12 @@ async def test_a_resumed_router_keeps_the_roles_of_its_handoff(build, connect, m
     open_roles(resumed.state.router)
 
     assert prefill_engines(resumed) == opened
+
+
+async def test_a_standby_keeps_the_roles_of_the_fleet_file(build, make_config):
+    app = build(make_config(FOUR, opening_prefill=3))
+    app.state.router.standby = True
+
+    open_roles(app.state.router)
+
+    assert prefill_engines(app) == ["p0"]

@@ -284,7 +284,7 @@ def _check_pool_minimums(config: FleetConfig, problems: list[str]) -> None:
         problems.append("controller.opening_prefill must be an integer")
     elif config.opening_prefill < 0:
         problems.append(
-            f"controller.opening_prefill must be 0 or greater, got {config.opening_prefill}"
+            f"controller.opening_prefill must be nonnegative, got {config.opening_prefill}"
         )
     if (
         isinstance(config.min_prefill, int)

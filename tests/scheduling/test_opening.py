@@ -20,7 +20,7 @@ SHARED_DEVICE = {
 }
 
 
-def test_profiles_with_slower_decode_open_with_more_decode_engines(make_profile):
+def test_slower_decode_opens_more_decode_engines(make_profile):
     fast = [make_profile(f"e{n}", **FAST_PREFILL) for n in range(8)]
     slow = [make_profile(f"e{n}", **FAST_PREFILL, tpot_slope=4e-6) for n in range(8)]
 
@@ -28,13 +28,13 @@ def test_profiles_with_slower_decode_open_with_more_decode_engines(make_profile)
     assert profiled_prefill(slow, 0.05, low=1, high=7) == 2
 
 
-def test_the_batch_constant_does_not_change_the_opening(make_profile):
+def test_batch_constant_leaves_the_opening(make_profile):
     profiles = [make_profile(f"e{n}", **FAST_PREFILL, ttft_c=1.0) for n in range(8)]
 
     assert profiled_prefill(profiles, 0.05, low=1, high=7) == 4
 
 
-def test_queue_time_opens_with_more_prefill_engines(make_profile):
+def test_queue_time_opens_more_prefill_engines(make_profile):
     profiles = [
         make_profile(f"e{n}", **FAST_PREFILL, ttft_queue_b=0.0003, ttft_queue_c=0.0)
         for n in range(8)
@@ -43,46 +43,52 @@ def test_queue_time_opens_with_more_prefill_engines(make_profile):
     assert profiled_prefill(profiles, 0.05, low=1, high=7) == 5
 
 
-def test_profiles_keep_the_opening_within_its_bounds(make_profile):
+def test_opening_stays_within_bounds(make_profile):
     profiles = [make_profile(f"e{n}", **FAST_PREFILL) for n in range(8)]
 
     assert profiled_prefill(profiles, 0.05, low=1, high=2) == 2
     assert profiled_prefill(profiles, 0.05, low=6, high=7) == 6
 
 
-def test_profiles_that_miss_the_reference_request_keep_the_roles(make_profile):
+def test_uncovered_reference_keeps_roles(make_profile):
     profiles = [make_profile(f"e{n}", prefill_max_tokens=512) for n in range(4)]
 
     assert profiled_prefill(profiles, 0.05, low=1, high=3) is None
 
 
-def test_a_configured_opening_wins_within_the_role_minimums(build):
+def test_configured_opening_within_minimums(build):
     scheduler = build("PDDDD", profile_fields=FAST_PREFILL)
 
     assert opening_target(scheduler, 3) == (3, "configured")
     assert opening_target(scheduler, 9) == (4, "configured")
 
 
-def test_a_configured_opening_keeps_the_prefill_engines_of_the_fleet_file(build):
+def test_configured_opening_only_adds_prefill(build):
     scheduler = build("PPDDD")
 
     assert opening_target(scheduler, 1) == (2, "configured")
 
 
-def test_a_configured_opening_needs_no_profiles(build):
+def test_configured_opening_needs_no_profiles(build):
     scheduler = build("PDDD", unprofiled=("p0", "d1", "d2", "d3"))
 
     assert opening_target(scheduler, 2) == (2, "configured")
     assert opening_target(scheduler, 0) is None
 
 
-def test_an_opening_from_the_profiles_names_its_source(build):
+def test_one_unprofiled_engine_keeps_roles(build):
+    scheduler = build("PDDDDDDD", profile_fields=FAST_PREFILL, unprofiled=("d3",))
+
+    assert opening_target(scheduler, 0) is None
+
+
+def test_profiled_opening_names_its_source(build):
     scheduler = build("PDDDDDDD", profile_fields=FAST_PREFILL)
 
     assert opening_target(scheduler, 0) == (4, "profiles")
 
 
-def test_the_opening_counts_only_live_engines(build):
+def test_opening_counts_live_engines(build):
     scheduler = build("PDDDDDDD", profile_fields=FAST_PREFILL)
     for iid in ("d5", "d6", "d7"):
         scheduler.availability.eject(iid, "test")
@@ -96,7 +102,7 @@ def test_one_engine_keeps_its_role(build):
     assert opening_target(build("P"), 1) is None
 
 
-def test_shared_device_engines_keep_their_roles(build):
+def test_shared_device_keeps_roles(build):
     scheduler = build("PDDD", profile_fields=SHARED_DEVICE)
     scheduler.profiles.bind_role_mix(
         dict.fromkeys(scheduler.monitor.instances, "gpu0"),
@@ -117,8 +123,25 @@ def test_opening_moves_decode_engines_to_prefill(build):
     assert {flip.to for flip in scheduler.roles.flips} == {Role.PREFILL}
 
 
+def test_opening_spreads_prefill_across_hosts(build):
+    scheduler = build("PDDDPDDD")
+    for n, inst in enumerate(scheduler.monitor.instances.values()):
+        inst.url = f"http://{'ab'[n // 4]}:{8000 + n}"
+
+    assert open_split(scheduler, 4) == 4
+    assert sorted(i.url[7] for i in scheduler.monitor.pool(Role.PREFILL)) == ["a", "a", "b", "b"]
+
+
+def test_opening_counts_switching_engines(build):
+    scheduler = build("PDDDDDDD")
+    scheduler.on_flip = lambda inst, role: scheduler.availability.switching.add(inst.iid)
+
+    assert open_split(scheduler, 4) == 4
+    assert len(scheduler.monitor.pool(Role.PREFILL)) == 4
+
+
 @pytest.mark.parametrize("kwargs", [{"advisory": True}, {"pinned": {"d1", "d2", "d3"}}])
-def test_opening_stops_where_the_role_guards_refuse(build, kwargs):
+def test_opening_stops_at_role_guards(build, kwargs):
     scheduler = build("PDDD", **kwargs)
 
     assert open_split(scheduler, 3) == 1

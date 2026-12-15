@@ -351,6 +351,20 @@ async def test_a_cold_takeover_opens_at_the_configured_split(
 
 
 @pytest.mark.anyio
+async def test_a_warm_takeover_keeps_the_roles_of_the_handoff(
+    make_router, write_profiles, handoff, lease, token
+):
+    write_profiles(["p0", "d0", "d1"])
+    standby = make_router(opening_prefill=2)
+    standby.standby = True
+
+    await shadow(standby, lease, Primary(READY, handoff), token)
+
+    assert (standby.standby, standby.failover_blocked) == (False, "")
+    assert standby.scheduler.roles.flips == []
+
+
+@pytest.mark.anyio
 async def test_a_handoff_of_an_unknown_schema_stops_the_standby_and_names_why(
     standby, lease_path, token
 ):

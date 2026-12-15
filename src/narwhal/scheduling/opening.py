@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import logging
+from collections import Counter
 from collections.abc import Sequence
 from statistics import fmean
 from typing import TYPE_CHECKING
+from urllib.parse import urlsplit
 
 from ..profiling.model import Profile
 from ..types import Instance, Role
@@ -56,8 +58,6 @@ def _live(scheduler: GlobalScheduler, role: Role | None = None) -> list[Instance
 
 def opening_target(scheduler: GlobalScheduler, configured: int) -> tuple[int, str] | None:
     """Prefill engine count the live engines open at and its source, or None to keep their roles."""
-    # The opening only adds prefill engines, so the fleet keeps the ones its fleet file starts,
-    # which deployment spreads across hosts.
     instances = _live(scheduler)
     engines = len(instances)
     profiles = [scheduler.profiles.get(inst.iid) for inst in instances]
@@ -76,13 +76,24 @@ def opening_target(scheduler: GlobalScheduler, configured: int) -> tuple[int, st
     return None if found is None else (found, "profiles")
 
 
+def _host(inst: Instance) -> str:
+    return urlsplit(inst.url).hostname or inst.url
+
+
+def _donor(scheduler: GlobalScheduler) -> Instance | None:
+    """Live decode engine on the host with the fewest prefill engines."""
+    prefill = Counter(_host(inst) for inst in _live(scheduler, Role.PREFILL))
+    donors = [inst for inst in _live(scheduler, Role.DECODE) if inst.iid not in scheduler.pinned]
+    return min(donors, key=lambda inst: prefill[_host(inst)], default=None)
+
+
 def open_split(scheduler: GlobalScheduler, prefill: int) -> int:
     """Move live decode engines to prefill until the given number prefill, and return the count."""
     for _ in scheduler.monitor.instances:
         if len(_live(scheduler, Role.PREFILL)) >= prefill:
             break
         moved = scheduler.roles.flip(
-            Role.PREFILL, "opening", bypass_cooldown=True, bypass_dwell=True
+            Role.PREFILL, "opening", candidate=_donor(scheduler), bypass_dwell=True
         )
         if moved is None:
             break
