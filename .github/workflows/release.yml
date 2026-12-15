@@ -614,7 +614,7 @@ jobs:
           published=$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases" |
             jq -r 'any(.[][]; .tag_name == "v0.1.0" and .draft == false)')
           echo "published=$published" >> "$GITHUB_OUTPUT"
-      - uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
+      - uses: googleapis/release-please-action@668c1de704f17c706ec89857d41bc761a4835d9a # v5.0.2
         if: steps.first_release.outputs.published == 'true'
         with:
           token: ${{ github.token }}

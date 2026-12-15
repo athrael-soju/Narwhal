@@ -146,8 +146,8 @@ def wanted(env: Mapping[str, str], hosts: Sequence[Host]) -> dict[str, list[Port
             if role.startswith("engine-"):
                 n = int(role.split("-")[1])
                 defaults = default_ports(n)
-                for field, what, process in _ENGINE_PORTS:
-                    number = value(env, n, field, defaults[field])
+                for name, what, process in _ENGINE_PORTS:
+                    number = value(env, n, name, defaults[name])
                     if number.isdecimal():
                         ports.append(
                             Port(
