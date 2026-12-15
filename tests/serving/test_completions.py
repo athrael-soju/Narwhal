@@ -1881,7 +1881,7 @@ async def test_first_token_sent_next_turn(build, connect, make_config, engines, 
     monkeypatch.setattr(monitor, "output_token", first_output)
 
     class FirstBody:
-        """Records the loop turn of the first body write."""
+        """Middleware that records the loop turn of the first body write."""
 
         def __init__(self, app: ASGIApp) -> None:
             self.app = app
@@ -1968,7 +1968,7 @@ async def test_disconnect_as_serving_ends():
         await serve_connected(SimpleNamespace(serve=serve), client, {}, {})
 
 
-async def test_outer_cancel_with_disconnect_stays_a_cancel():
+async def test_outer_cancel_with_disconnect_stays_cancelled():
     client, outer = _Client(), None
 
     async def receive() -> dict:
@@ -2021,7 +2021,7 @@ async def test_head_send_error_is_a_disconnect(build, connect, make_config, engi
     assert row["terminal"] == "cancelled"
 
 
-async def test_watcher_error_reaches_the_caller():
+async def test_watcher_error_reaches_caller():
     client = _Client()
 
     async def receive() -> dict:
@@ -2036,7 +2036,7 @@ async def test_watcher_error_reaches_the_caller():
         await serve_connected(SimpleNamespace(serve=serve), client, {}, {})
 
 
-async def test_cancel_swallowed_by_serving_stays_a_cancel():
+async def test_cancel_swallowed_by_serving_stays_cancelled():
     client, started = _Client(), asyncio.Event()
 
     async def serve(*_, **__) -> str:
@@ -2051,3 +2051,21 @@ async def test_cancel_swallowed_by_serving_stays_a_cancel():
 
     with pytest.raises(asyncio.CancelledError):
         await outer
+
+
+async def test_cancel_counts_from_the_call():
+    client, results = _Client(), []
+
+    async def serve(*_, **__) -> str:
+        return "response"
+
+    async def call() -> None:
+        task = asyncio.current_task()
+        task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await asyncio.Event().wait()
+        results.append(await serve_connected(SimpleNamespace(serve=serve), client, {}, {}))
+
+    await asyncio.create_task(call())
+
+    assert results == ["response"]

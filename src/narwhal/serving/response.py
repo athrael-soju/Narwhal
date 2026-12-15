@@ -110,7 +110,7 @@ class RequestStreamResponse(StreamingResponse):
                 try:
                     await self._send_head(record_send)
                 except OSError:
-                    # A failed head send is a disconnect under every ASGI version.
+                    # A failed send of the head or first batch is a disconnect, as in Starlette.
                     raise ClientDisconnect() from None
                 await super().__call__(scope, receive, record_send)
         except TimeoutError:
