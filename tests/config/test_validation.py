@@ -264,6 +264,14 @@ def test_validate_names_the_source_and_every_broken_rule(config):
     assert "recovery.eject_after" in str(excinfo.value)
 
 
+@pytest.mark.parametrize("value", [1.5, True], ids=["fraction", "boolean"])
+def test_validate_rejects_non_integer_opening_prefill(config, value):
+    with pytest.raises(
+        ValueError, match=re.escape("controller.opening_prefill must be an integer")
+    ):
+        replace(config, opening_prefill=value).validate("fleet.json")
+
+
 def test_validate_rejects_a_serving_policy_built_in_code_that_breaks_its_rules(config):
     with pytest.raises(ValueError, match=r"serving\.max_attempts"):
         validate(replace(config, serving=ServingPolicy(max_attempts=0)))

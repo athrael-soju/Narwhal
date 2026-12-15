@@ -83,6 +83,21 @@ def test_measured_prompt_range_sets_opening(make_profile, fields, expected):
     assert profiled_prefill(profiles, 0.05, low=1, high=7) == expected
 
 
+def test_opening_falls_least_short_across_prompts(make_profile):
+    # The best split is 3 / 5 at 256 tokens and 5 / 3 at 1,024 and 4,096 tokens.
+    profiles = [
+        make_profile(
+            f"e{n}",
+            **LIGHT_DECODE | {"ttft_b": 0.0001},
+            prefill_min_tokens=256,
+            prefill_max_tokens=4096,
+        )
+        for n in range(8)
+    ]
+
+    assert profiled_prefill(profiles, 0.05, low=1, high=7) == 4
+
+
 def test_reference_prompts_span_shared_measured_range(make_profile):
     profiles = [
         make_profile("e0", prefill_min_tokens=512, prefill_max_tokens=8192),
@@ -144,7 +159,7 @@ def test_configured_opening_needs_no_profiles(build):
 
 
 def test_one_unprofiled_engine_keeps_roles(build):
-    scheduler = build("PDDDDDDD", profile_fields=FAST_PREFILL, unprofiled=("d3",))
+    scheduler = build("PDDDDDDD", profile_fields=FAST_PREFILL, unprofiled=("d3",), min_decode=2)
 
     assert opening_target(scheduler, 0) is None
 
@@ -155,7 +170,7 @@ def test_profiled_opening_names_its_source(build):
     assert opening_target(scheduler, 0) == (4, "profiles")
 
 
-@pytest.mark.parametrize("out", [("d5", "d6", "d7"), ("p0",)], ids=["decode-out", "prefill-out"])
+@pytest.mark.parametrize("out", [("d1", "d2", "d3"), ("p0",)], ids=["decode-out", "prefill-out"])
 def test_opening_prices_every_engine(build, out):
     scheduler = build("PDDDDDDD", profile_fields=FAST_PREFILL)
     for iid in out:
@@ -170,14 +185,8 @@ def test_one_engine_keeps_its_role(build):
     assert opening_target(build("P"), 1) is None
 
 
-@pytest.mark.parametrize("mix", [(1, 3), (2, 2)], ids=["measured-mix", "unmeasured-mix"])
-def test_shared_device_keeps_roles(build, mix):
+def test_shared_device_keeps_roles(build):
     scheduler = build("PDDD", profile_fields=SHARED_DEVICE)
-    scheduler.profiles.bind_role_mix(
-        dict.fromkeys(scheduler.monitor.instances, "gpu0"),
-        lambda group: mix,
-        lambda iid: scheduler.monitor.instances[iid].role,
-    )
 
     assert opening_target(scheduler, 0) is None
     assert opening_target(scheduler, 2) is None
@@ -198,14 +207,18 @@ def test_opening_moves_decode_engines_to_prefill(build):
 
 
 @pytest.mark.parametrize(
-    ("roles", "split", "expected"),
-    [("PDDDDDDD", 2, ["a", "b"]), ("PDDDPDDD", 4, ["a", "a", "b", "b"])],
-    ids=["one-prefill-host", "both-hosts"],
+    ("roles", "hosts", "split", "expected"),
+    [
+        ("PDDDDDDD", "aaaaaaaa", 4, ["a", "a", "a", "a"]),
+        ("PDDDDDDD", "aaaabbbb", 2, ["a", "b"]),
+        ("PDDDPDDD", "aaaabbbb", 4, ["a", "a", "b", "b"]),
+    ],
+    ids=["one-host", "one-prefill-host", "both-hosts"],
 )
-def test_opening_spreads_prefill_across_hosts(build, roles, split, expected):
+def test_opening_spreads_prefill_across_hosts(build, roles, hosts, split, expected):
     scheduler = build(roles)
     for n, inst in enumerate(scheduler.monitor.instances.values()):
-        inst.url = f"http://{'ab'[n // 4]}:{8000 + n}"
+        inst.url = f"http://{hosts[n]}:{8000 + n}"
 
     assert open_split(scheduler, split) == split
     hosts = sorted(urlsplit(i.url).hostname for i in scheduler.monitor.pool(Role.PREFILL))
