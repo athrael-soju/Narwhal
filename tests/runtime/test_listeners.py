@@ -1,4 +1,4 @@
-"""Tests for the event loop of the router's HTTP server."""
+"""Tests for the extra listeners on the router's listening socket."""
 
 from __future__ import annotations
 
@@ -6,14 +6,17 @@ import asyncio
 import socket
 import time
 
-import uvicorn
+import pytest
 
-from narwhal.runtime.listeners import ROUTER_LOOP
+from narwhal.runtime.listeners import ACCEPT_LISTENERS, add_listeners
 
-PENDING = 50
+uvloop = pytest.importorskip("uvloop")
+
+PENDING = 48
 
 
-def test_router_loop_accepts_pending_connections_in_one_turn():
+def _accept_turns(extra: bool) -> list[int]:
+    """Loop turn in which each of PENDING waiting connections is accepted, on a busy uvloop."""
     turns: list[int] = []
     made: list[int] = []
 
@@ -33,18 +36,32 @@ def test_router_loop_accepts_pending_connections_in_one_turn():
                 done.set()
 
     async def accept() -> None:
-        server = await asyncio.get_running_loop().create_server(Count, "127.0.0.1", 0)
+        loop = asyncio.get_running_loop()
+        server = await loop.create_server(Count, "127.0.0.1", 0, backlog=PENDING)
+        servers = [server]
+        if extra:
+            servers += await add_listeners([server], Count, backlog=PENDING)
         port = server.sockets[0].getsockname()[1]
         clients = [socket.create_connection(("127.0.0.1", port)) for _ in range(PENDING)]
-        asyncio.get_running_loop().call_soon(busy)
+        loop.call_soon(busy)
         await done.wait()
         for client in clients:
             client.close()
-        server.close()
+        for each in servers:
+            each.close()
 
     done = asyncio.Event()
-    factory = uvicorn.Config(app="", loop=ROUTER_LOOP).get_loop_factory()
-    with asyncio.Runner(loop_factory=factory) as runner:
-        runner.run(accept())
+    uvloop.run(accept())
+    return made
 
-    assert max(made) - min(made) <= 1
+
+def test_extra_listeners_accept_a_burst_in_few_turns():
+    made = _accept_turns(extra=True)
+
+    assert max(made) - min(made) <= PENDING // ACCEPT_LISTENERS
+
+
+def test_one_uvloop_listener_accepts_one_connection_per_turn():
+    made = _accept_turns(extra=False)
+
+    assert max(made) - min(made) >= PENDING - 1

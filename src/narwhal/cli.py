@@ -30,7 +30,7 @@ from .runtime.lease import (
     RouterLease,
     new_holder,
 )
-from .runtime.listeners import ROUTER_LOOP, check_http_bind
+from .runtime.listeners import add_listeners, check_http_bind
 from .runtime.standby import MAX_HANDOFF_AGE_S
 from .serving.app import create_app
 
@@ -369,7 +369,6 @@ def _run(app: FastAPI, cfg: FleetConfig, args: argparse.Namespace) -> int:
         host=args.host,
         port=args.port,
         log_level=args.log_level,
-        loop=ROUTER_LOOP,
         timeout_graceful_shutdown=int(
             args.graceful_timeout if args.graceful_timeout is not None else cfg.graceful_timeout_s
         ),
@@ -402,6 +401,19 @@ class YieldingServer(uvicorn.Server):
     def __init__(self, config: uvicorn.Config, *, drain_s: float = SHUTDOWN_DRAIN_S) -> None:
         super().__init__(config)
         self.drain_s = drain_s
+
+    async def startup(self, sockets: list[socket.socket] | None = None) -> None:
+        """Start serving, with more listeners so that a busy event loop accepts a burst quickly."""
+        await super().startup(sockets=sockets)
+
+        def protocol() -> asyncio.Protocol:
+            # The same protocol as uvicorn's own listener. uvicorn types the class as a bare
+            # asyncio.Protocol, so its keyword arguments need the same ignore as in uvicorn.
+            return self.config.http_protocol_class(  # type: ignore[call-arg]
+                config=self.config, server_state=self.server_state, app_state=self.lifespan.state
+            )
+
+        self.servers += await add_listeners(self.servers, protocol, backlog=self.config.backlog)
 
     async def shutdown(self, sockets: list[socket.socket] | None = None) -> None:
         """Stop the router after the drain period and the handover of control."""
@@ -442,7 +454,7 @@ class YieldingServer(uvicorn.Server):
 def _port_in_use(port: int, host: str = "127.0.0.1") -> str | None:
     """Reason that the router cannot bind the address, or None when it can."""
     try:
-        check_http_bind(host, port, loop=ROUTER_LOOP)
+        check_http_bind(host, port)
     except OSError as error:
         return str(error)
     return None

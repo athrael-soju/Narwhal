@@ -94,7 +94,7 @@ Each fallback increments `narwhal_media_length_estimates_total` and logs `estima
 
 ## Parts of the router
 
-The router is one process with one event loop. It uses Python's standard asyncio loop rather than uvloop, because uvloop accepts only one new connection per loop turn, so a burst of new connections waits seconds under load. The first four parts below serve each request. The role controller and the monitoring loop work between requests, and the journal records both:
+The router is one process with one event loop. Its HTTP server listens on 16 descriptors of the same socket, because uvloop accepts one new connection per descriptor in each loop turn, and a burst of new connections would otherwise wait seconds under load. The first four parts below serve each request. The role controller and the monitoring loop work between requests, and the journal records both:
 
 - **Ingress**: The middleware that counts each completion request, enforces the in-flight limit and authenticates control requests.
 - **Sizer**: The part that counts the prompt tokens of a request and matches the prompt against the prefix caches of the engines.

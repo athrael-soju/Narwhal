@@ -2,19 +2,18 @@
 
 from __future__ import annotations
 
-import argparse
+import asyncio
 import logging
 import resource
 import socket
 import sys
-from types import SimpleNamespace
 
 import pytest
-from fastapi import FastAPI
+import uvicorn
 
 from narwhal import cli
 from narwhal.cli import OPEN_MAX, raise_open_file_limit, serve
-from narwhal.runtime.listeners import ROUTER_LOOP
+from narwhal.runtime.listeners import ACCEPT_LISTENERS
 
 UNLIMITED = resource.RLIM_INFINITY
 
@@ -157,12 +156,24 @@ def test_serve_raises_open_file_limit_on_startup(limits, tmp_path):
     assert limits == [524288, 524288]
 
 
-def test_router_serves_on_the_router_loop(monkeypatch):
-    loops: list[str] = []
-    monkeypatch.setattr(cli.YieldingServer, "run", lambda self: loops.append(self.config.loop))
-    args = argparse.Namespace(
-        host="127.0.0.1", port=0, log_level="warning", graceful_timeout=1, shutdown_drain=0.0
-    )
+@pytest.mark.anyio
+async def test_router_server_listens_from_extra_listeners():
+    async def app(scope, receive, send) -> None:
+        await send({"type": "http.response.start", "status": 204, "headers": []})
+        await send({"type": "http.response.body", "body": b""})
 
-    assert cli._run(FastAPI(), SimpleNamespace(graceful_timeout_s=1), args) == 0
-    assert loops == [ROUTER_LOOP]
+    config = uvicorn.Config(app, host="127.0.0.1", port=0, lifespan="off", log_level="warning")
+    config.load()
+    server = cli.YieldingServer(config)
+    server.lifespan = config.lifespan_class(config)
+    await server.startup()
+    ports = {each.sockets[0].getsockname()[1] for each in server.servers}
+    reader, writer = await asyncio.open_connection("127.0.0.1", next(iter(ports)))
+    writer.write(b"GET / HTTP/1.1\r\nHost: router\r\nConnection: close\r\n\r\n")
+    status = await reader.readline()
+    writer.close()
+    await server.shutdown()
+
+    assert len(server.servers) == ACCEPT_LISTENERS
+    assert len(ports) == 1
+    assert status.startswith(b"HTTP/1.1 204")
