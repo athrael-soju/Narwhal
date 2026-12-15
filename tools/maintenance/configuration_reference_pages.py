@@ -825,8 +825,8 @@ PAGES: tuple[Page, ...] = (
                 after="`min_prefill` plus `min_decode` must not exceed the number of engines, "
                 "except in a fleet of one engine.\n\n"
                 "A router that starts or takes over without a state handoff moves decode engines "
-                "to prefill until it has `opening_prefill` prefill engines, within the role "
-                "minimums. At `0`, the router derives the number from the profiles and the TPOT "
+                "to prefill once, toward `opening_prefill` prefill engines and within the role "
+                "minimums. At `0`, the router derives the count from the profiles and the TPOT "
                 "target. See "
                 "[Opening split](../../concepts/role-control.md#opening-split).",
             ),

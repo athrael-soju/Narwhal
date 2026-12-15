@@ -21,7 +21,7 @@ An evaluation ends in one of three ways:
 
 The backend decides how a role changes:
 
-- **Router-assigned roles**: The router records the new role and sends no request to the engine. vLLM, TensorRT-LLM and llama.cpp engines work this way.
+- **Router-assigned roles**: The router records the new role without a request to the engine. vLLM, TensorRT-LLM and llama.cpp engines work this way.
 - **Engine-held roles**: The router asks the engine to change role, and the engine must be idle. SGLang engines work this way.
 
 An engine with `pin` set in the fleet file keeps its role.
@@ -31,15 +31,15 @@ An engine with `pin` set in the fleet file keeps its role.
 A router that starts or takes over without a [state handoff](../reference/files/router-state.md#state-handoff) moves decode engines to prefill once, toward an opening split:
 
 - `controller.opening_prefill`, when above 0, is the prefill count.
-- Otherwise the router prices requests of 256 output tokens with the profiles and TPOT target at the shortest, geometric mean and longest prompt every profile measured, or at 1,024 tokens if a profile lacks a range, and opens at the split with the smallest worst shortfall from each prompt's best split.
+- Otherwise the router prices requests of 256 output tokens with the profiles and TPOT target at the shortest, geometric mean and longest prompt inside every profile's measured range, or at 1,024 tokens if a profile lacks a range, and opens at the split with the smallest worst shortfall from each prompt's best split.
 
-The router counts unavailable engines in the split, stays within `min_prefill` and `min_decode`, waits for verified engines and any restart wave, and moves engines first from the URL host with the fewest prefill engines. On Kubernetes, engine URL hosts all differ, so moves follow fleet-file order. The role controller later adjusts a split left short by unavailable engines or a [guard](#guards-on-the-move). In advisory mode, the router records only the first move.
+The router counts unavailable engines in the split, stays within `min_prefill` and `min_decode`, and waits for verified engines and any restart wave. The router takes engines first from the URL host with the fewest prefill engines, or in fleet-file order on Kubernetes, where every engine URL has its own host. The role controller later adjusts a split left short by unavailable engines or a [guard](#guards-on-the-move). In advisory mode, the router records only the first move.
 
 The router keeps the fleet file's roles when:
 
-- The opening split has no more prefill engines than the fleet file.
-- Engines share a device, or no available decode engine is unpinned.
-- `opening_prefill` is `0` and an engine lacks a profile, measured ranges don't overlap, a profile doesn't cover a reference request, or the engines can't meet the TPOT target.
+- The fleet file has at least as many prefill engines as the opening split.
+- Engines share a device, or every available decode engine is pinned.
+- `opening_prefill` is `0` and an engine lacks a profile, measured ranges don't overlap, a reference request falls outside a profile, or the engines can't meet the TPOT target.
 
 ## Evaluation timing
 
@@ -60,7 +60,7 @@ When the window also has arrivals the router could not size, the controller scal
 
 The demand is complete when at least one engine has a profile, the window has a sized arrival or no unsized one, and every arrival has an expected output that the decode profiles can price. With incomplete demand, the controller acts only on observed load. It needs a profile for every available engine, and a move needs an observed load of at least `controller.thresholds.expand` in the role that gains the engine. While requests wait for prefill, the observed prefill load is at least the resident and queued prefill seconds divided by `prefill_engines * slo.ttft_s`.
 
-The controller records a decision with the result `held` and makes no move in these cases, checked in this order:
+The controller records a `held` decision without a move in these cases, checked in this order:
 
 - A role has engines but none of them is available for placement. The reason is `fleet health is changing`.
 - The window has fewer than `controller.reactive.min_arrivals` arrivals.
@@ -69,7 +69,7 @@ The controller records a decision with the result `held` and makes no move in th
 
 ## Split score
 
-The score of a split is the worst of three ratios. A ratio of 1.0 means that the phase uses its whole target.
+The score of a split is the worst of three ratios. A ratio of 1.0 means the phase uses its whole target.
 
 - **TTFT ratio**: The prefill work divided by the prefill capacity of the split.
 - **TPOT ratio**: The decode work divided by the decode capacity of the split.
@@ -99,7 +99,7 @@ Decode uses more than its target at the current split. The split 1:3 lowers the 
 
 ## Rules that admit a move
 
-A regular evaluation admits a move to an adjacent split when the move passes every one of these checks:
+A regular evaluation admits a move to an adjacent split when the move passes all these checks:
 
 - The split keeps `controller.min_prefill` and `controller.min_decode`.
 - The decode profiles cover the work of the split.
