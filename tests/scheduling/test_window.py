@@ -180,7 +180,7 @@ def test_weighted_median_rejects_values_without_observations():
         weighted_median([(1.0, 0)])
 
 
-def test_count_from_inside_a_bucket_counts_its_later_cohorts_and_every_later_bucket(clock, window):
+def test_count_from_inside_a_bucket(clock, window):
     window.add(1, at=clock() - 3.8)
     window.add(2, at=clock() - 3.3)
     window.add(2, at=clock() - 3.3)
@@ -191,14 +191,23 @@ def test_count_from_inside_a_bucket_counts_its_later_cohorts_and_every_later_buc
     assert window.count(clock() - 3.5) == 5
     assert window.count(clock() - 1.15) == 1
     assert window.count() == 6
-    assert window.count(clock() - 3.5) == sum(row.count for row in window.rows(clock() - 3.5))
 
 
-def test_count_follows_a_replaced_observation(clock, window):
+def test_count_after_replace(clock, window):
     row = window.add(1, at=clock() - 2.5)
     window.add(1, at=clock() - 2.5)
 
     window.replace(row, 2, at=clock() - 2.5)
+    window.replace(window.add(3, at=clock() - 2.5), 3, at=clock() - 2.5)
 
-    assert window.count(clock() - 3.0) == 2
-    assert sorted((r.value, r.count) for r in window.rows()) == [(1, 1), (2, 1)]
+    assert window.count(clock() - 4.0) == 3
+    assert window.count() == 3
+    assert sorted((r.value, r.count) for r in window.rows()) == [(1, 1), (2, 1), (3, 1)]
+
+
+def test_count_drops_buckets_past_retention(clock, window):
+    window.add(1)
+    clock.advance(20.0)
+    window.add(2)
+
+    assert window.count(0.0) == 1

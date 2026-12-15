@@ -129,7 +129,7 @@ class DemandWindow(Generic[T]):
         """Number of observations since a time."""
         self.prune()
         cutoff = self._clock() - self.retained_s if since is None else since
-        if not math.isfinite(cutoff):
+        if not math.isfinite(cutoff / self.bucket_s):
             return sum(row.count for row in self.rows(since))
         edge = math.floor(cutoff / self.bucket_s)
         total = sum(count for index, count in self._totals.items() if index > edge)

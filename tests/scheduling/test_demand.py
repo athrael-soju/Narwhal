@@ -7,6 +7,7 @@ import math
 import pytest
 
 from narwhal.profiling.model import Profile
+from narwhal.scheduling.control import SLO
 from narwhal.scheduling.demand import Arrival, Demand, DemandModel, rounded
 
 
@@ -198,7 +199,7 @@ def test_rounded_rounds_finite_values_and_drops_the_rest(value, result):
     assert rounded(value) == result
 
 
-def test_pricing_the_same_profiles_again_reuses_their_decode_capacities(model, clock, monkeypatch):
+def test_repricing_reuses_decode_capacities(model, clock, monkeypatch):
     for n in range(20):
         model.saw_arrival(100 + 37 * n, wanted_len=50 + 11 * n)
     calls = []
@@ -218,8 +219,39 @@ def test_pricing_the_same_profiles_again_reuses_their_decode_capacities(model, c
     assert again == pytest.approx(first)
 
 
+@pytest.mark.parametrize(
+    ("slope", "correction", "tpot_s"),
+    [
+        pytest.param(1e-5, 1.0, 0.05, id="other-profile"),
+        pytest.param(None, 1.5, 0.05, id="other-correction"),
+        pytest.param(None, 1.0, 0.03, id="other-tpot"),
+    ],
+)
+def test_repricing_with_other_inputs(model, clock, make_profile, slope, correction, tpot_s):
+    fresh = DemandModel(model.monitor, model.scheduler, clock, window_s=60.0, bucket_s=1.0)
+    fresh.started_at = model.started_at
+    for each in (model, fresh):
+        for _ in range(20):
+            each.saw_arrival(1000, wanted_len=200)
+    base = (make_profile("d0", tpot_slope=1e-6),)
+    other = base if slope is None else (make_profile("d1", tpot_slope=slope),)
+
+    def decode(each, profiles, scale):
+        return each.price_profiles(
+            clock(), window_s=60.0, step_s=1.0, profiles=profiles, correction=scale
+        ).decode_engines
+
+    before = decode(model, base, 1.0)
+    model.scheduler.slo = SLO(ttft_s=1.0, tpot_s=tpot_s)
+    after = decode(model, other, correction)
+
+    assert after == pytest.approx(decode(fresh, other, correction))
+    assert after > before
+
+
 def test_pricing_without_profiles_reads_no_window_rows(model, clock, monkeypatch):
     model.saw_arrival(1000, wanted_len=100)
+    model.saw_completion(1000, 100, 80)
     model.unsized_pending = 1
 
     def unexpected(*_args, **_kwargs):
@@ -233,14 +265,14 @@ def test_pricing_without_profiles_reads_no_window_rows(model, clock, monkeypatch
         prefill_engines=0.0,
         decode_engines=0.0,
         arrivals=2,
-        output_observations=0,
+        output_observations=1,
         complete=False,
         arrivals_beyond_profile=0,
         unsized_offers=1,
     )
 
 
-def test_each_set_of_output_estimates_prices_decode_demand_with_its_own_lengths(model, clock):
+def test_pricing_with_each_set_of_output_estimates(model, clock):
     for _ in range(10):
         model.saw_arrival(100, wanted_len=1000)
     requested = model.refresh_output_estimates()
