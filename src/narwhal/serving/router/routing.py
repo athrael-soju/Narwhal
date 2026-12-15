@@ -118,6 +118,8 @@ class NarwhalRouter:
         self.checked_engines: tuple[str, ...] = ()
         self.checked_exact = True
         self.roles_restored = False
+        # Opening split skipped because the router was fenced while it started.
+        self.opening_due = False
         self._clock = clock
         self.profiles = ProfileStore(cfg.profiles_path)
         self.membership = Membership.initial(cfg.engines)

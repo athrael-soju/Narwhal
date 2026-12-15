@@ -31,9 +31,9 @@ An engine with `pin` set in the fleet file keeps its role.
 A router that starts or takes over without a [state handoff](../reference/files/router-state.md#state-handoff) moves decode engines to prefill once, toward an opening split:
 
 - With `controller.opening_prefill` above 0, the router opens at that many prefill engines.
-- Otherwise the router prices requests of 256 output tokens with the profiles and the TPOT target at the shortest, geometric mean and longest prompt every profile measured, or at 1,024 tokens if a profile lacks a range. The router opens at the split whose worst shortfall from each prompt's best split is smallest.
+- Otherwise the router prices requests of 256 output tokens with the profiles and TPOT target at the shortest, geometric mean and longest prompt every profile measured, or at 1,024 tokens if a profile lacks a range. It opens at the split with the smallest worst shortfall from each prompt's best split.
 
-The router counts unavailable engines in the split, stays within `min_prefill` and `min_decode`, waits for any restart wave, and moves engines from the host with the fewest prefill engines first. When unavailable engines or a [guard](#guards-on-the-move) leave the split short, the role controller adjusts it later. In advisory mode, the router records only the first move.
+The router counts unavailable engines, stays within `min_prefill` and `min_decode`, waits for any restart wave, and moves engines first from the URL host with the fewest prefill engines. On Kubernetes, each engine URL has its own host. When unavailable engines or a [guard](#guards-on-the-move) leave the split short, the role controller adjusts it later. In advisory mode, the router records only the first move.
 
 The router keeps the fleet file's roles when:
 

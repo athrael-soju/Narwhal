@@ -183,6 +183,9 @@ async def _renew_until_lost(router: NarwhalRouter, lease: RouterLease, interval_
         router.lease_lost = False
         router.failover_blocked = ""
         router.standby = False
+        if router.opening_due:
+            router.opening_due = False
+            router.lifecycle.open_when_ready()
         log.warning(
             "router fenced at epoch %d serves again at epoch %d: the lease store answers "
             "again, and no other router claimed the lease meanwhile",

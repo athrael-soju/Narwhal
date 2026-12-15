@@ -26,6 +26,7 @@ from narwhal.runtime.standby import (
 )
 from narwhal.runtime.witness import Gate, StateFile
 from narwhal.runtime.witness_lease import WitnessLease
+from narwhal.serving.startup import open_roles
 from narwhal.types import Role
 
 PRIMARY = "http://router-a:8000"
@@ -380,6 +381,49 @@ class _ReleasedLease:
 
     def release(self) -> None:
         self.owned = False
+
+
+class _BlipLease:
+    """Lease whose first renewal fails while no other router claims it, and whose router stops."""
+
+    def __init__(self, router, while_fenced: Callable[[], None]) -> None:
+        self.owned, self.epoch, self.holder, self.ttl_s = True, 1, "router-a:1", 5.0
+        self.router, self.while_fenced, self.renewals = router, while_fenced, 0
+
+    def valid(self) -> bool:
+        return True
+
+    def renew(self) -> bool:
+        self.renewals += 1
+        self.router.stopping = self.renewals > 1
+        return False
+
+    def read(self) -> LeaseRecord:
+        self.while_fenced()
+        return LeaseRecord(self.epoch, self.holder, 0.0, 0.0)
+
+    def claim(self) -> bool:
+        self.epoch += 1
+        return True
+
+
+@pytest.mark.anyio
+async def test_router_fenced_while_starting_opens_when_it_serves_again(make_router, write_profiles):
+    write_profiles(["p0", "d0", "d1"])
+    router = make_router(opening_prefill=2)
+    fenced_flips = []
+
+    def start_fenced() -> None:
+        open_roles(router)
+        fenced_flips.extend(router.scheduler.roles.flips)
+
+    router.lease = _BlipLease(router, start_fenced)
+
+    await lease_renew_loop(router, 0.0)
+
+    assert fenced_flips == []
+    assert [flip.by for flip in router.scheduler.roles.flips] == ["opening"]
+    assert len(router.monitor.pool(Role.PREFILL)) == 2
 
 
 @pytest.mark.anyio
