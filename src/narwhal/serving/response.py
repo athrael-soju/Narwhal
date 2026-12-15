@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 
 import anyio
 from fastapi.responses import StreamingResponse
+from starlette.requests import ClientDisconnect
 from starlette.types import Message, Receive, Scope, Send
 
 from ..engines.stream import SseEvent
@@ -38,23 +39,18 @@ class RequestStreamResponse(StreamingResponse):
         self.upstream = stream
         self.first = first
         self.closed = False
-        self.head_sent = False
         self.iterator = self._iterate()
         super().__init__(self.iterator, media_type="text/event-stream")
 
     async def _iterate(self) -> AsyncGenerator[str, None]:
         try:
-            if self.first is not None:
-                yield self.first.text
             async for batch in self.upstream:
                 yield batch.text
         finally:
             await self._close_upstream()
 
     async def stream_response(self, send: Send) -> None:
-        """Send the response head unless it is sent, then the body."""
-        if not self.head_sent:
-            await self._send_head(send)
+        """Send the rest of the body after the head and the first batch."""
         async for chunk in self.body_iterator:
             body = chunk if isinstance(chunk, bytes | memoryview) else chunk.encode(self.charset)
             await send({"type": "http.response.body", "body": body, "more_body": True})
@@ -62,7 +58,6 @@ class RequestStreamResponse(StreamingResponse):
 
     async def _send_head(self, send: Send) -> None:
         """Send the status, the headers and the first batch."""
-        self.head_sent = True
         await send(
             {"type": "http.response.start", "status": self.status_code, "headers": self.raw_headers}
         )
@@ -112,7 +107,11 @@ class RequestStreamResponse(StreamingResponse):
                     self.lifecycle.ingress_timer.reschedule(None)
                 # The head and the first batch go out before Starlette starts its task group,
                 # which would cost the first token another event loop turn.
-                await self._send_head(record_send)
+                try:
+                    await self._send_head(record_send)
+                except OSError:
+                    # Starlette converts this error only for the sends inside its own call.
+                    raise ClientDisconnect() from None
                 await super().__call__(scope, receive, record_send)
         except TimeoutError:
             if not timer.expired():

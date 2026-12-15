@@ -4,12 +4,12 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextlib
 import json
 import re
 import time
-import types
 from collections.abc import Generator
-from types import SimpleNamespace
+from types import SimpleNamespace, coroutine
 
 import pytest
 from starlette.requests import ClientDisconnect
@@ -1855,13 +1855,13 @@ async def test_media_io_kwargs_rejected(client, engines):
     assert engines.requests == []
 
 
-@types.coroutine
+@coroutine
 def _next_turn() -> Generator[None, None, None]:
     """Give up the event loop for one turn."""
     yield
 
 
-async def test_first_token_reaches_the_client_within_two_loop_turns(
+async def test_first_token_reaches_the_client_in_the_next_loop_turn(
     build, connect, make_config, engines, monkeypatch
 ):
     app = build(make_config())
@@ -1902,9 +1902,11 @@ async def test_first_token_reaches_the_client_within_two_loop_turns(
         response = await client.post("/v1/completions", json={**PROMPT, "stream": True})
     finally:
         ticker.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await ticker
 
     assert response.status_code == 200
-    assert at["body"] - at["token"] <= 2
+    assert at["body"] - at["token"] <= 1
 
 
 class _Client:
@@ -1946,8 +1948,21 @@ async def test_response_receives_the_disconnect_after_the_hand_off():
         return "response"
 
     response = await serve_connected(SimpleNamespace(serve=serve), client, {}, {})
-    received = asyncio.create_task(client.receive())
     client.messages.put_nowait({"type": "http.disconnect"})
+    for _ in range(3):
+        await _next_turn()
 
     assert response == "response"
-    assert (await received)["type"] == "http.disconnect"
+    assert client.messages.get_nowait()["type"] == "http.disconnect"
+
+
+async def test_disconnect_in_the_turn_serving_ends_is_a_disconnect():
+    client = _Client()
+
+    async def serve(*_, **__) -> str:
+        return "response"
+
+    client.messages.put_nowait({"type": "http.disconnect"})
+
+    with pytest.raises(ClientDisconnect):
+        await serve_connected(SimpleNamespace(serve=serve), client, {}, {})
