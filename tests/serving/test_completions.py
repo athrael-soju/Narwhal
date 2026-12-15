@@ -4,12 +4,15 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextlib
 import json
 import re
 import time
 from types import SimpleNamespace
 
+import anyio.lowlevel
 import pytest
+from starlette.requests import ClientDisconnect
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from narwhal.backends.vllm.dialect import VllmDialect
@@ -17,11 +20,12 @@ from narwhal.engines.handoff import HandoffLegs
 from narwhal.serving import execution
 from narwhal.serving import response as response_module
 from narwhal.serving.handoff import first_token_limit
+from narwhal.serving.ingress import LIFECYCLE, serve_connected
 from narwhal.serving.lifecycle import RequestLifecycle
 from narwhal.serving.policy import ServingPolicy
 from narwhal.types import Phase, Request, Role
 
-from .conftest import DESCRIPTOR, MODEL, chunk, hold, sse
+from .conftest import AUTH, DESCRIPTOR, MODEL, chunk, hold, sse
 
 pytestmark = pytest.mark.anyio
 
@@ -1248,7 +1252,8 @@ async def test_a_stream_past_its_deadline_after_output_ends_with_an_expired_even
             async def forward(message: Message) -> None:
                 nonlocal elapsed
                 await send(message)
-                if message["type"] == "http.response.body" and message.get("body") and timers:
+                first = message["type"] == "http.response.body" and message.get("body")
+                if first and timers and not elapsed:
                     elapsed = cfg.request_timeout_s
                     timers[0].reschedule(asyncio.get_running_loop().time())
 
@@ -1848,3 +1853,230 @@ async def test_media_io_kwargs_rejected(client, engines):
     assert response.status_code == 400
     assert response.json()["error"]["param"] == "media_io_kwargs"
     assert engines.requests == []
+
+
+async def test_first_token_sent_next_turn(build, connect, make_config, engines, monkeypatch):
+    app = build(make_config())
+    turns, at = 0, {}
+
+    async def tick() -> None:
+        nonlocal turns
+        while True:
+            turns += 1
+            await anyio.lowlevel.checkpoint()
+
+    monitor = app.state.router.monitor
+    output_token = monitor.output_token
+
+    def first_output(iid: str, rid: str) -> None:
+        at.setdefault("token", turns)
+        output_token(iid, rid)
+
+    monkeypatch.setattr(monitor, "output_token", first_output)
+
+    class FirstBody:
+        """Middleware that records the loop turn of the first body write."""
+
+        def __init__(self, app: ASGIApp) -> None:
+            self.app = app
+
+        async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+            async def forward(message: Message) -> None:
+                if message["type"] == "http.response.body" and message.get("body"):
+                    at.setdefault("body", turns)
+                await send(message)
+
+            await self.app(scope, receive, forward)
+
+    app.add_middleware(FirstBody)
+    client = await connect(app)
+    engines.queue("d0", (200, [sse(chunk("a", 1), chunk("b", 1))]))
+    ticker = asyncio.create_task(tick())
+    try:
+        response = await client.post("/v1/completions", json={**PROMPT, "stream": True})
+    finally:
+        ticker.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await ticker
+
+    assert response.status_code == 200
+    assert at["body"] - at["token"] <= 1
+
+
+class _Client:
+    """Request double whose receive reads from a queue of ASGI messages."""
+
+    def __init__(self) -> None:
+        self.messages: asyncio.Queue[dict] = asyncio.Queue()
+        self.scope = {LIFECYCLE: None}
+        self.url = SimpleNamespace(path="/v1/completions")
+
+    async def receive(self) -> dict:
+        return await self.messages.get()
+
+
+async def test_disconnect_cancels_serving():
+    client, cancelled = _Client(), asyncio.Event()
+
+    async def serve(*_, **__) -> None:
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            cancelled.set()
+            raise
+
+    client.messages.put_nowait({"type": "http.disconnect"})
+
+    with pytest.raises(ClientDisconnect):
+        await serve_connected(SimpleNamespace(serve=serve), client, {}, {})
+
+    assert cancelled.is_set()
+
+
+async def test_response_reads_disconnect_after_hand_off():
+    client = _Client()
+
+    async def serve(*_, **__) -> str:
+        for _ in range(3):
+            await anyio.lowlevel.checkpoint()
+        return "response"
+
+    response = await serve_connected(SimpleNamespace(serve=serve), client, {}, {})
+    client.messages.put_nowait({"type": "http.disconnect"})
+    for _ in range(3):
+        await anyio.lowlevel.checkpoint()
+
+    assert response == "response"
+    assert client.messages.get_nowait()["type"] == "http.disconnect"
+
+
+async def test_disconnect_as_serving_ends():
+    client = _Client()
+
+    async def serve(*_, **__) -> str:
+        return "response"
+
+    client.messages.put_nowait({"type": "http.disconnect"})
+
+    with pytest.raises(ClientDisconnect):
+        await serve_connected(SimpleNamespace(serve=serve), client, {}, {})
+
+
+async def test_outer_cancel_with_disconnect_stays_cancelled():
+    client, outer = _Client(), None
+
+    async def receive() -> dict:
+        outer.cancel()
+        return {"type": "http.disconnect"}
+
+    async def serve(*_, **__) -> None:
+        await asyncio.Event().wait()
+
+    client.receive = receive
+    outer = asyncio.create_task(serve_connected(SimpleNamespace(serve=serve), client, {}, {}))
+
+    with pytest.raises(asyncio.CancelledError):
+        await outer
+
+
+async def test_head_send_error_is_a_disconnect(build, connect, make_config, engines, journal):
+    app = build(make_config())
+    await connect(app)
+    engines.queue("d0", (200, [sse(chunk("a", 1), chunk("b", 1))]))
+    body = json.dumps({**PROMPT, "stream": True}).encode()
+    headers = [(b"content-type", b"application/json")]
+    headers += [(k.lower().encode(), v.encode()) for k, v in AUTH.items()]
+    scope = {
+        "type": "http",
+        "asgi": {"version": "3.0", "spec_version": "2.3"},
+        "http_version": "1.1",
+        "method": "POST",
+        "scheme": "http",
+        "path": "/v1/completions",
+        "raw_path": b"/v1/completions",
+        "query_string": b"",
+        "root_path": "",
+        "headers": headers,
+        "client": ("127.0.0.1", 1),
+        "server": ("router", 80),
+    }
+    messages = [{"type": "http.request", "body": body, "more_body": False}]
+
+    async def receive() -> Message:
+        return messages.pop(0) if messages else await asyncio.Event().wait()
+
+    async def send(message: Message) -> None:
+        if message["type"] == "http.response.start":
+            raise OSError("client gone")
+
+    await app(scope, receive, send)
+
+    [row] = journal()
+    assert row["terminal"] == "cancelled"
+
+
+async def test_watcher_error_reaches_caller():
+    client = _Client()
+
+    async def receive() -> dict:
+        raise RuntimeError("receive failed")
+
+    async def serve(*_, **__) -> None:
+        await asyncio.Event().wait()
+
+    client.receive = receive
+
+    with pytest.raises(RuntimeError, match="receive failed"):
+        await serve_connected(SimpleNamespace(serve=serve), client, {}, {})
+
+
+async def test_cancel_swallowed_by_serving_stays_cancelled():
+    client, started = _Client(), asyncio.Event()
+
+    async def serve(*_, **__) -> str:
+        started.set()
+        with contextlib.suppress(asyncio.CancelledError):
+            await asyncio.Event().wait()
+        return "response"
+
+    outer = asyncio.create_task(serve_connected(SimpleNamespace(serve=serve), client, {}, {}))
+    await started.wait()
+    outer.cancel()
+
+    with pytest.raises(asyncio.CancelledError):
+        await outer
+
+
+async def test_cancel_counts_from_the_call():
+    client, results = _Client(), []
+
+    async def serve(*_, **__) -> str:
+        return "response"
+
+    async def call() -> None:
+        task = asyncio.current_task()
+        task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await asyncio.Event().wait()
+        results.append(await serve_connected(SimpleNamespace(serve=serve), client, {}, {}))
+
+    await asyncio.create_task(call())
+
+    assert results == ["response"]
+
+
+async def test_disconnect_counts_cancels_from_the_call():
+    client = _Client()
+
+    async def serve(*_, **__) -> None:
+        await asyncio.Event().wait()
+
+    async def call() -> None:
+        asyncio.current_task().cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await asyncio.Event().wait()
+        client.messages.put_nowait({"type": "http.disconnect"})
+        await serve_connected(SimpleNamespace(serve=serve), client, {}, {})
+
+    with pytest.raises(ClientDisconnect):
+        await asyncio.create_task(call())
