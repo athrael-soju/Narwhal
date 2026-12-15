@@ -3,14 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+import errno
 import socket
 import time
 
 import pytest
 
-from narwhal.runtime.listeners import ACCEPT_LISTENERS, add_listeners
-
-uvloop = pytest.importorskip("uvloop")
+from narwhal.runtime.listeners import add_listeners
 
 PENDING = 48
 
@@ -51,6 +50,7 @@ def _accept_turns(extra: bool) -> list[int]:
             each.close()
 
     done = asyncio.Event()
+    uvloop = pytest.importorskip("uvloop")
     uvloop.run(accept())
     return made
 
@@ -58,7 +58,7 @@ def _accept_turns(extra: bool) -> list[int]:
 def test_extra_listeners_accept_a_burst_in_few_turns():
     made = _accept_turns(extra=True)
 
-    assert max(made) - min(made) <= PENDING // ACCEPT_LISTENERS
+    assert max(made) - min(made) <= 3
 
 
 def test_one_uvloop_listener_accepts_one_connection_per_turn():
@@ -67,3 +67,27 @@ def test_one_uvloop_listener_accepts_one_connection_per_turn():
     # If this fails, uvloop accepts more than one connection per turn again, and the extra
     # listeners may no longer be needed.
     assert max(made) - min(made) >= PENDING - 1
+
+
+@pytest.mark.anyio
+async def test_failed_listener_closes_the_added_ones(monkeypatch):
+    loop = asyncio.get_running_loop()
+    base = await loop.create_server(asyncio.Protocol, sock=socket.create_server(("127.0.0.1", 0)))
+    create_server = loop.create_server
+    added: list[asyncio.Server] = []
+    refused: list[socket.socket] = []
+
+    async def fail_third(*args, sock: socket.socket, **kwargs) -> asyncio.Server:
+        if len(added) == 2:
+            refused.append(sock)
+            raise OSError(errno.EMFILE, "Too many open files")
+        added.append(await create_server(*args, sock=sock, **kwargs))
+        return added[-1]
+
+    monkeypatch.setattr(loop, "create_server", fail_third)
+    with pytest.raises(OSError, match="Too many open files"):
+        await add_listeners([base], asyncio.Protocol, backlog=8)
+    base.close()
+
+    assert [server.is_serving() for server in added] == [False, False]
+    assert refused[0].fileno() == -1

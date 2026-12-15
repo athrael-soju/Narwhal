@@ -15,7 +15,7 @@ from uvicorn.config import STARTUP_FAILURE
 
 from narwhal import cli
 from narwhal.cli import OPEN_MAX, raise_open_file_limit, serve
-from narwhal.runtime.listeners import ACCEPT_LISTENERS, add_listeners
+from narwhal.runtime.listeners import ACCEPT_LISTENERS
 
 UNLIMITED = resource.RLIM_INFINITY
 
@@ -158,6 +158,10 @@ def test_serve_raises_open_file_limit_on_startup(limits, tmp_path):
     assert limits == [524288, 524288]
 
 
+LIFESPAN: list[str] = []
+"""Lifespan messages after startup that the test app received."""
+
+
 async def _no_content(scope, receive, send) -> None:
     if scope["type"] == "lifespan":
         while (message := await receive())["type"] != "lifespan.shutdown":
@@ -167,9 +171,6 @@ async def _no_content(scope, receive, send) -> None:
         return
     await send({"type": "http.response.start", "status": 204, "headers": []})
     await send({"type": "http.response.body", "body": b""})
-
-
-LIFESPAN: list[str] = []
 
 
 def _server() -> cli.YieldingServer:
@@ -246,25 +247,3 @@ async def test_failed_extra_listener_stops_startup(monkeypatch):
     assert stopped.value.code == STARTUP_FAILURE
     assert LIFESPAN == ["lifespan.shutdown"]
     assert await _refused(ports[0])
-
-
-@pytest.mark.anyio
-async def test_failed_listener_closes_the_added_ones(monkeypatch):
-    sock = socket.create_server(("127.0.0.1", 0))
-    loop = asyncio.get_running_loop()
-    base = await loop.create_server(asyncio.Protocol, sock=sock)
-    create_server = loop.create_server
-    added: list[asyncio.Server] = []
-
-    async def fail_third(*args, **kwargs) -> asyncio.Server:
-        if len(added) == 2:
-            raise OSError(errno.EMFILE, "Too many open files")
-        added.append(await create_server(*args, **kwargs))
-        return added[-1]
-
-    monkeypatch.setattr(loop, "create_server", fail_third)
-    with pytest.raises(OSError, match="Too many open files"):
-        await add_listeners([base], asyncio.Protocol, backlog=8)
-    base.close()
-
-    assert [server.is_serving() for server in added] == [False, False]

@@ -31,9 +31,14 @@ async def add_listeners(
     socks = [sock for server in servers for sock in server.sockets for _ in range(count - 1)]
     try:
         for sock in socks:
-            server = await loop.create_server(
-                protocol_factory, sock=sock.dup(), backlog=backlog, ssl=ssl
-            )
+            dup = sock.dup()
+            try:
+                server = await loop.create_server(
+                    protocol_factory, sock=dup, backlog=backlog, ssl=ssl
+                )
+            except BaseException:
+                dup.close()
+                raise
             added.append(server)
     except BaseException:
         for each in added:
