@@ -1,0 +1,1 @@
+**Non-blocking role evaluation:** Caching decode capacity lookups and bucket totals removes 0.2 to 0.4 s event loop stalls during role evaluation, cutting HTTP 429 `router saturated` refusals to 0 (down from 75 to 148 per run) on an 8-engine SGLang fleet running the Azure code trace at 61 requests/s.

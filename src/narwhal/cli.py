@@ -403,12 +403,12 @@ class YieldingServer(uvicorn.Server):
         self.drain_s = drain_s
 
     async def startup(self, sockets: list[socket.socket] | None = None) -> None:
-        """Start serving, with more listeners so that a busy event loop accepts a burst quickly."""
+        """Start serving with duplicated socket listeners so a busy event loop handles bursts."""
         await super().startup(sockets=sockets)
 
         def protocol() -> asyncio.Protocol:
-            # The same protocol as uvicorn's own listener. uvicorn types the class as a bare
-            # asyncio.Protocol, so its keyword arguments need the same ignore as in uvicorn.
+            # Build the same protocol uvicorn uses. Uvicorn types http_protocol_class as a bare
+            # asyncio.Protocol, so passing kwargs requires the same type ignore.
             return self.config.http_protocol_class(  # type: ignore[call-arg]
                 config=self.config, server_state=self.server_state, app_state=self.lifespan.state
             )
@@ -419,7 +419,7 @@ class YieldingServer(uvicorn.Server):
             )
         except OSError as error:
             # Fail as uvicorn does when its own bind fails.
-            server_log.error("add listeners on the router's listening socket: %s", error)
+            server_log.error("Failed to add listeners on the router's listening socket: %s", error)
             for server in self.servers:
                 server.close()
             await self.lifespan.shutdown()
