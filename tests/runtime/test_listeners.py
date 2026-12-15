@@ -20,7 +20,7 @@ def _accept_turns(extra: bool) -> list[int]:
     made: list[int] = []
 
     def busy() -> None:
-        # Each turn holds the loop for 5 ms. Under load a router turn takes 20 to 30 ms.
+        # Each turn holds the loop for 5 ms. Under load a router turn takes 25 to 30 ms.
         turns.append(len(turns))
         end = time.perf_counter() + 0.005
         while time.perf_counter() < end:
@@ -86,7 +86,7 @@ async def test_failed_listener_closes_the_added_ones(monkeypatch):
 
     monkeypatch.setattr(loop, "create_server", fail_third)
     with pytest.raises(OSError, match="Too many open files"):
-        await add_listeners([base], asyncio.Protocol, backlog=8)
+        await add_listeners([base], asyncio.Protocol, backlog=8, count=4)
     base.close()
 
     assert [server.is_serving() for server in added] == [False, False]

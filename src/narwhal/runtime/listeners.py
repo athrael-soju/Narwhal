@@ -11,7 +11,7 @@ from ssl import SSLContext
 import uvicorn
 
 # The libuv bundled with uvloop accepts one connection per listener in each event loop turn.
-# Under load a router turn takes 20 to 30 ms, so with one listener a burst of new connections
+# Under load a router turn takes 25 to 30 ms, so with one listener a burst of new connections
 # would wait seconds before the router read them.
 ACCEPT_LISTENERS = 16
 """Listeners that serve each of the router's listening sockets, each on its own descriptor."""

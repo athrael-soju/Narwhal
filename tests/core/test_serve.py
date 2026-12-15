@@ -211,9 +211,14 @@ async def test_router_server_listens_from_extra_listeners():
     await server.startup()
     ports = {each.sockets[0].getsockname()[1] for each in server.servers}
     port = next(iter(ports))
-    # More connections than listeners, so that the extra listeners serve some on either loop.
-    statuses = await asyncio.gather(*(_get(port) for _ in range(4 * ACCEPT_LISTENERS)))
-    await server.shutdown()
+    try:
+        # More connections than listeners, so that the extra listeners serve some on either
+        # loop. A listener that never answers fails the test instead of hanging it.
+        async with asyncio.timeout(2):
+            statuses = await asyncio.gather(*(_get(port) for _ in range(4 * ACCEPT_LISTENERS)))
+    finally:
+        async with asyncio.timeout(2):
+            await server.shutdown()
 
     assert len(server.servers) == ACCEPT_LISTENERS
     assert len(ports) == 1
