@@ -245,6 +245,7 @@ def test_count_skips_an_observation_older_than_retention(clock, window):
     ],
 )
 def test_count_from_a_cutoff_far_from_now(clock, since, count):
+    # With half-second buckets, 1e308 overflows to infinity once divided by the bucket size.
     window = DemandWindow(clock, retained_s=10.0, bucket_s=0.5, merge=max)
     window.add(1)
 
