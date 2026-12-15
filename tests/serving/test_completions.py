@@ -771,14 +771,32 @@ def test_decode_leg_adds_seat_wait_left(concurrent, seat_at, wait_s):
     assert execution.leg_seat_wait_s(router, state) == wait_s
 
 
+def _fake_clock(monkeypatch, router) -> list[float]:
+    now = [time.monotonic()]
+
+    def tick() -> float:
+        return now[0]
+
+    for target in (
+        router,
+        router.monitor,
+        router.scheduler,
+        router.admission_queue,
+        *router.dispatcher.queues.values(),
+    ):
+        monkeypatch.setattr(target, "_clock", tick)
+    return now
+
+
 async def test_router_queued_leg_adds_seat_wait_left(
     build, connect, make_config, engines, monkeypatch
 ):
     _priced_seat_waits(monkeypatch, 0.3, 0.3)
     serving = _serving(max_attempts=1, queue_capacity=4, queue_timeout_s=5.0)
-    app = build(make_config(serving=serving, admission="predictive", first_token_timeout_s=0.05))
+    app = build(make_config(serving=serving, admission="predictive", first_token_timeout_s=1.0))
     client = await connect(app)
     router = app.state.router
+    now = _fake_clock(monkeypatch, router)
     router.sequence_limits["d0"] = 1
     limits = []
     leg_started = router.monitor.leg_started
@@ -789,17 +807,28 @@ async def test_router_queued_leg_adds_seat_wait_left(
             limits.append(limit_s) or leg_started(iid, rid, limit_s, **kwargs)
         ),
     )
+    queued = asyncio.Event()
+    place = router.dispatcher.place
+
+    async def watch_place(request, **kwargs):
+        if request.phase is Phase.DECODE and limits:
+            queued.set()
+        return await place(request, **kwargs)
+
+    monkeypatch.setattr(router.dispatcher, "place", watch_place)
     held = asyncio.Event()
-    asyncio.get_running_loop().call_later(0.2, held.set)
     engines.queue("d0", held)
 
     first = asyncio.create_task(client.post("/v1/completions", json=PROMPT))
     await engines.arrived(2)
-    second = await client.post("/v1/completions", json=PROMPT)
+    second = asyncio.create_task(client.post("/v1/completions", json=PROMPT))
+    await queued.wait()
+    now[0] += 0.2
+    held.set()
 
-    assert ((await first).status_code, second.status_code) == (200, 200)
-    assert limits[0] > 0.3
-    assert 0.05 <= limits[1] < limits[0] - 0.05
+    assert ((await first).status_code, (await second).status_code) == (200, 200)
+    assert limits[0] > 1.3
+    assert limits[0] - limits[1] == pytest.approx(0.2)
 
 
 async def test_retry_without_seat_wait_gets_calibrated_limit(
@@ -884,19 +913,26 @@ def _risk_events(app) -> int:
 
 
 @pytest.mark.parametrize(
-    ("reply_s", "risks"), [(0.15, 1), (0.0, 0)], ids=["late-first-token", "on-time-first-token"]
+    ("delay_s", "risks"), [(1.5, 1), (0.5, 0)], ids=["late-first-token", "on-time-first-token"]
 )
 async def test_late_first_token_is_controller_risk(
-    build, connect, make_config, engines, monkeypatch, reply_s, risks
+    build, connect, make_config, engines, monkeypatch, delay_s, risks
 ):
-    _priced_seat_waits(monkeypatch, 0.3)
-    app = build(_predictive(make_config, max_attempts=1))
+    _priced_seat_waits(monkeypatch, 2.0)
+    cfg = make_config(
+        serving=_serving(max_attempts=1), admission="predictive", first_token_timeout_s=1.0
+    )
+    app = build(cfg)
     client = await connect(app)
-    late = asyncio.Event()
-    asyncio.get_running_loop().call_later(reply_s, late.set)
-    engines.queue("d0", late)
+    now = _fake_clock(monkeypatch, app.state.router)
+    gate = asyncio.Event()
+    engines.queue("d0", gate)
 
-    response = await client.post("/v1/completions", json=PROMPT)
+    sent = asyncio.create_task(client.post("/v1/completions", json=PROMPT))
+    await engines.arrived(2)
+    now[0] += delay_s
+    gate.set()
+    response = await sent
 
     assert response.status_code == 200
     assert _risk_events(app) == risks
@@ -906,30 +942,52 @@ async def test_seat_time_counts_from_projected_prefill_end(
     build, connect, make_config, engines, monkeypatch
 ):
     _priced_seat_waits(monkeypatch, 0.2)
-    app = build(_predictive(make_config, max_attempts=1))
+    cfg = make_config(
+        serving=_serving(max_attempts=1), admission="predictive", first_token_timeout_s=1.0
+    )
+    app = build(cfg)
     client = await connect(app)
-    monkeypatch.setattr(app.state.router.scheduler, "prefill_ready_s", lambda *_: 0.3)
-    prefilled, decoded = asyncio.Event(), asyncio.Event()
-    loop = asyncio.get_running_loop()
-    loop.call_later(0.3, prefilled.set)
-    loop.call_later(0.4, decoded.set)
+    router = app.state.router
+    now = _fake_clock(monkeypatch, router)
+    monkeypatch.setattr(router.scheduler, "prefill_ready_s", lambda *_: 0.3)
+    limits = []
+    leg_started = router.monitor.leg_started
+    monkeypatch.setattr(
+        router.monitor,
+        "leg_started",
+        lambda iid, rid, limit_s, **kwargs: (
+            limits.append(limit_s) or leg_started(iid, rid, limit_s, **kwargs)
+        ),
+    )
+    prefilled = asyncio.Event()
     engines.queue("p0", prefilled)
-    engines.queue("d0", decoded)
 
-    response = await client.post("/v1/completions", json=PROMPT)
+    sent = asyncio.create_task(client.post("/v1/completions", json=PROMPT))
+    await engines.arrived(1)
+    now[0] += 0.3
+    prefilled.set()
+    response = await sent
 
     assert response.status_code == 200
+    assert limits == [pytest.approx(1.2)]
 
 
 async def test_lateness_counts_from_decode_call(build, connect, make_config, engines, monkeypatch):
-    _priced_seat_waits(monkeypatch, 0.3)
-    app = build(_predictive(make_config, max_attempts=1))
+    _priced_seat_waits(monkeypatch, 2.0)
+    cfg = make_config(
+        serving=_serving(max_attempts=1), admission="predictive", first_token_timeout_s=1.0
+    )
+    app = build(cfg)
     client = await connect(app)
+    now = _fake_clock(monkeypatch, app.state.router)
     prefilled = asyncio.Event()
-    asyncio.get_running_loop().call_later(0.15, prefilled.set)
     engines.queue("p0", prefilled)
 
-    response = await client.post("/v1/completions", json=PROMPT)
+    sent = asyncio.create_task(client.post("/v1/completions", json=PROMPT))
+    await engines.arrived(1)
+    now[0] += 1.5
+    prefilled.set()
+    response = await sent
 
     assert response.status_code == 200
     assert _risk_events(app) == 0
@@ -938,25 +996,29 @@ async def test_lateness_counts_from_decode_call(build, connect, make_config, eng
 async def test_concurrent_leg_after_long_prefill_is_no_risk(
     build, connect, make_config, engines, monkeypatch
 ):
-    _priced_seat_waits(monkeypatch, 0.3)
+    _priced_seat_waits(monkeypatch, 2.0)
     fleet = {"backend": "sglang", "connector": "mooncake"}
     app = build(
         make_config(
             serving=_serving(max_attempts=1),
             admission="predictive",
-            first_token_timeout_s=0.1,
+            first_token_timeout_s=1.0,
             **fleet,
         )
     )
     client = await connect(app)
+    now = _fake_clock(monkeypatch, app.state.router)
     prefilled, decoded = asyncio.Event(), asyncio.Event()
-    loop = asyncio.get_running_loop()
-    loop.call_later(0.15, prefilled.set)
-    loop.call_later(0.2, decoded.set)
     engines.queue("p0", prefilled)
     engines.queue("d0", decoded)
 
-    response = await client.post("/v1/completions", json=PROMPT)
+    sent = asyncio.create_task(client.post("/v1/completions", json=PROMPT))
+    await engines.arrived(2)
+    now[0] += 1.5
+    prefilled.set()
+    now[0] += 0.5
+    decoded.set()
+    response = await sent
 
     assert response.status_code == 200
     assert _risk_events(app) == 0

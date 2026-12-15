@@ -40,19 +40,28 @@ IDLE = "vllm:num_requests_running 0.0\nvllm:num_requests_waiting 0.0\n"
 BUSY = 'vllm:num_requests_running{model_name="m"} 1.0\nvllm:num_requests_waiting 0.0\n'
 
 
+class _ReadyServer(uvicorn.Server):
+    def __init__(self, config: uvicorn.Config) -> None:
+        super().__init__(config)
+        self.ready = threading.Event()
+
+    async def startup(self, sockets: list[socket.socket] | None = None) -> None:
+        await super().startup(sockets=sockets)
+        self.ready.set()
+
+
 class Server:
     """Starlette app on a free local port, run in a background thread."""
 
     def __init__(self, app: Starlette):
-        # The socket listens before the thread starts, so a request made before the server is up
-        # waits in the backlog.
         listener = socket.create_server(("127.0.0.1", 0))
         self.base = f"http://127.0.0.1:{listener.getsockname()[1]}"
-        self._server = uvicorn.Server(uvicorn.Config(app, log_level="warning"))
+        self._server = _ReadyServer(uvicorn.Config(app, log_level="warning"))
         self._thread = threading.Thread(
             target=self._server.run, kwargs={"sockets": [listener]}, daemon=True
         )
         self._thread.start()
+        assert self._server.ready.wait(timeout=5.0)
 
     def stop(self) -> None:
         """Stop the server."""
@@ -224,7 +233,7 @@ def test_idle_wait_needs_every_engine(serve):
     busy, _ = fake_server(metrics=lambda: PlainTextResponse(BUSY))
     with httpx.Client() as client:
         engines = Engines([serve(idle), serve(busy)], "vllm")
-        record = engines.wait_idle(client, timeout=0.05, poll_s=0.01)
+        record = engines.wait_idle(client, timeout=0.25, poll_s=0.01)
     assert record["condition"] == "timeout"
     assert record["last"] == {"e1": 0.0, "e2": 1.0}
 
