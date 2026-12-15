@@ -105,14 +105,23 @@ def test_profiled_opening_names_its_source(build):
     assert opening_target(scheduler, 0) == (4, "profiles")
 
 
-def test_opening_counts_live_engines(build):
+@pytest.mark.parametrize("out", [("d5", "d6", "d7"), ("p0",)], ids=["decode-out", "prefill-out"])
+def test_opening_prices_every_engine(build, out):
     scheduler = build("PDDDDDDD", profile_fields=FAST_PREFILL)
-    for iid in ("d5", "d6", "d7"):
+    for iid in out:
         scheduler.availability.eject(iid, "test")
 
-    assert opening_target(scheduler, 0) == (2, "profiles")
+    assert opening_target(scheduler, 0) == (4, "profiles")
     assert open_split(scheduler, 4) == 4
-    assert not {"d5", "d6", "d7"} & {flip.iid for flip in scheduler.roles.flips}
+    assert not set(out) & {flip.iid for flip in scheduler.roles.flips}
+
+
+def test_unavailable_prefill_counts_toward_configured_split(build):
+    scheduler = build("PDDD")
+    scheduler.availability.eject("p0", "test")
+
+    assert opening_target(scheduler, 3) == (3, "configured")
+    assert open_split(scheduler, 3) == 3
 
 
 def test_one_engine_keeps_its_role(build):

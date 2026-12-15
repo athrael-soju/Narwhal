@@ -53,15 +53,15 @@ def profiled_prefill(
 
 
 def opening_target(scheduler: GlobalScheduler, configured: int) -> tuple[int, str] | None:
-    """Prefill engine count the live engines open at and its source, or None to keep their roles."""
-    instances = scheduler.live_instances(switching=True)
+    """Prefill engine count the fleet opens at and its source, or None to keep its roles."""
+    # The split counts every engine by role, so an unavailable engine keeps its place in it.
+    instances = list(scheduler.monitor.instances.values())
     engines = len(instances)
     if engines < 2 or _donor(scheduler) is None:
         return None
     if any(profile.colocated_group for profile in scheduler.profiles.all_profiles()):
         return None
     profiles = [scheduler.profiles.get(inst.iid) for inst in instances]
-    # Prefill engines count by role, so an unavailable one still holds its place in the split.
     low = max(scheduler.min_prefill, len(scheduler.monitor.pool(Role.PREFILL)))
     high = engines - scheduler.min_decode
     if low > high:
@@ -89,12 +89,12 @@ def _donor(scheduler: GlobalScheduler) -> Instance | None:
 
 
 def open_split(scheduler: GlobalScheduler, prefill: int) -> int:
-    """Move live decode engines to prefill until the given number prefill, and return the count."""
+    """Move live decode engines to prefill until that many engines prefill, and return the count."""
     for _ in scheduler.monitor.instances:
-        if len(scheduler.monitor.pool(Role.PREFILL)) >= prefill:
+        donor = _donor(scheduler)
+        if len(scheduler.monitor.pool(Role.PREFILL)) >= prefill or donor is None:
             break
-        moved = scheduler.roles.flip(Role.PREFILL, "opening", candidate=_donor(scheduler))
-        if moved is None:
+        if scheduler.roles.flip(Role.PREFILL, "opening", candidate=donor) is None:
             break
     return len(scheduler.monitor.pool(Role.PREFILL))
 
@@ -103,7 +103,7 @@ def open_fleet(scheduler: GlobalScheduler, configured: int) -> None:
     """Move engines to the opening split, from the configured count or the profiles."""
     found = opening_target(scheduler, configured)
     if found is None:
-        log.info("opening split: keeping the roles of the fleet file")
+        log.info("opening split: keeping the current roles")
         return
     prefill, source = found
     reached = open_split(scheduler, prefill)
