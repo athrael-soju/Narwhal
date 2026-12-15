@@ -1,16 +1,21 @@
-"""Tests for the exit status and the open file limit of `narwhal-serve`."""
+"""Tests for the exit status, the open file limit and the listeners of `narwhal-serve`."""
 
 from __future__ import annotations
 
+import asyncio
+import errno
 import logging
 import resource
 import socket
 import sys
 
 import pytest
+import uvicorn
+from uvicorn.config import STARTUP_FAILURE
 
 from narwhal import cli
 from narwhal.cli import OPEN_MAX, raise_open_file_limit, serve
+from narwhal.runtime.listeners import ACCEPT_LISTENERS
 
 UNLIMITED = resource.RLIM_INFINITY
 
@@ -151,3 +156,109 @@ def test_serve_raises_open_file_limit_on_startup(limits, tmp_path):
     serve(["--fleet", str(tmp_path / "missing.json"), "--port", "0"])
 
     assert limits == [524288, 524288]
+
+
+LIFESPAN: list[str] = []
+"""Lifespan messages after startup that the test app received."""
+
+
+async def _no_content(scope, receive, send) -> None:
+    if scope["type"] == "lifespan":
+        while (message := await receive())["type"] != "lifespan.shutdown":
+            await send({"type": "lifespan.startup.complete"})
+        LIFESPAN.append(message["type"])
+        await send({"type": "lifespan.shutdown.complete"})
+        return
+    await send({"type": "http.response.start", "status": 204, "headers": []})
+    await send({"type": "http.response.body", "body": b""})
+
+
+def _server() -> cli.YieldingServer:
+    """Router server on a free loopback port, with the lifespan that `serve` would create."""
+    config = uvicorn.Config(
+        _no_content, host="127.0.0.1", port=0, lifespan="on", log_level="warning"
+    )
+    config.load()
+    server = cli.YieldingServer(config)
+    server.lifespan = config.lifespan_class(config)
+    return server
+
+
+async def _refused(port: int) -> bool:
+    try:
+        _, writer = await asyncio.open_connection("127.0.0.1", port)
+    except ConnectionRefusedError:
+        return True
+    writer.close()
+    return False
+
+
+async def _get(port: int) -> bytes:
+    reader, writer = await asyncio.open_connection("127.0.0.1", port)
+    writer.write(b"GET / HTTP/1.1\r\nHost: router\r\nConnection: close\r\n\r\n")
+    status = await reader.readline()
+    writer.close()
+    return status
+
+
+def _uvloop() -> asyncio.AbstractEventLoop:
+    uvloop = pytest.importorskip("uvloop")
+    return uvloop.new_event_loop()
+
+
+LOOPS = [
+    pytest.param("asyncio", id="asyncio"),
+    pytest.param(("asyncio", {"loop_factory": _uvloop}), id="uvloop"),
+]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("anyio_backend", LOOPS)
+async def test_router_server_listens_from_extra_listeners():
+    server = _server()
+    await server.startup()
+    ports = {each.sockets[0].getsockname()[1] for each in server.servers}
+    port = next(iter(ports))
+    try:
+        # More connections than listeners, so that the extra listeners serve some on either
+        # loop. A listener that never answers fails the test instead of hanging it.
+        async with asyncio.timeout(2):
+            statuses = await asyncio.gather(*(_get(port) for _ in range(4 * ACCEPT_LISTENERS)))
+    finally:
+        async with asyncio.timeout(2):
+            await server.shutdown()
+
+    assert len(server.servers) == ACCEPT_LISTENERS
+    assert len(ports) == 1
+    assert all(status.startswith(b"HTTP/1.1 204") for status in statuses)
+    # The extra listeners share uvicorn's state, so that shutdown also drains their connections.
+    assert server.server_state.total_requests == 4 * ACCEPT_LISTENERS
+    assert await _refused(port)
+
+
+@pytest.mark.anyio
+async def test_failed_extra_listener_stops_startup(monkeypatch):
+    ports: list[int] = []
+
+    async def fail(servers, *_, **__) -> list:
+        ports.append(servers[0].sockets[0].getsockname()[1])
+        raise OSError(errno.EMFILE, "Too many open files")
+
+    errors: list[str] = []
+    monkeypatch.setattr(cli, "add_listeners", fail)
+    # uvicorn's loggers don't propagate, so caplog doesn't see them.
+    monkeypatch.setattr(
+        cli.server_log, "error", lambda message, *args: errors.append(message % args)
+    )
+    LIFESPAN.clear()
+    server = _server()
+
+    with pytest.raises(SystemExit) as stopped:
+        await server.startup()
+
+    assert stopped.value.code == STARTUP_FAILURE
+    assert LIFESPAN == ["lifespan.shutdown"]
+    assert errors == [
+        "add listeners on the router's listening socket: [Errno 24] Too many open files"
+    ]
+    assert await _refused(ports[0])
