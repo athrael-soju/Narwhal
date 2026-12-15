@@ -318,6 +318,7 @@ async def test_resumed_router_without_handoff_opens(build, make_config):
 
 async def test_standby_keeps_fleet_file_roles(build, make_config):
     app = build(make_config(FOUR, opening_prefill=3))
+    await check_startup(app.state.router, standby=True)
     app.state.router.standby = True
 
     open_if_due(app.state.router)

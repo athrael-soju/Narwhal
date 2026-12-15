@@ -421,10 +421,11 @@ async def test_router_fenced_at_start_opens_once_it_serves(make_router, write_pr
     # The lease set stopping only to end the renewal loop.
     router.stopping = False
     await monitor_once(router)
+    router.scheduler.roles.flip(Role.DECODE, "test", bypass_cooldown=True, bypass_dwell=True)
     await monitor_once(router)
 
-    assert [flip.by for flip in router.scheduler.roles.flips] == ["opening"]
-    assert len(router.monitor.pool(Role.PREFILL)) == 2
+    assert [flip.by for flip in router.scheduler.roles.flips] == ["opening", "test"]
+    assert len(router.monitor.pool(Role.PREFILL)) == 1
 
 
 @pytest.mark.parametrize(

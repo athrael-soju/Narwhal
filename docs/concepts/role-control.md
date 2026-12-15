@@ -30,10 +30,10 @@ An engine with `pin` set in the fleet file keeps its role.
 
 A router that starts or takes over without a [state handoff](../reference/files/router-state.md#state-handoff) moves decode engines to prefill once, toward an opening split:
 
-- With `controller.opening_prefill` above 0, it sets the prefill count.
+- `controller.opening_prefill`, when above 0, is the prefill count.
 - Otherwise the router prices requests of 256 output tokens with the profiles and TPOT target at the shortest, geometric mean and longest prompt every profile measured, or at 1,024 tokens if a profile lacks a range, and opens at the split with the smallest worst shortfall from each prompt's best split.
 
-The router counts unavailable engines in the split, stays within `min_prefill` and `min_decode`, waits for any restart wave, and moves engines first from the URL host with the fewest prefill engines. On Kubernetes, engine URL hosts all differ, so moves follow fleet-file order. The role controller later adjusts a split left short by unavailable engines or a [guard](#guards-on-the-move). In advisory mode, the router records only the first move.
+The router counts unavailable engines in the split, stays within `min_prefill` and `min_decode`, waits for verified engines and any restart wave, and moves engines first from the URL host with the fewest prefill engines. On Kubernetes, engine URL hosts all differ, so moves follow fleet-file order. The role controller later adjusts a split left short by unavailable engines or a [guard](#guards-on-the-move). In advisory mode, the router records only the first move.
 
 The router keeps the fleet file's roles when:
 
@@ -83,7 +83,7 @@ tpot_ratio = decode_work / (decode_engines * controller.reactive.utilization)
 objective  = max(ttft_ratio, tpot_ratio, decode_wait_ratio)
 ```
 
-The work that is already on the engines sets a lower bound on each ratio. The TTFT ratio is at least the resident and queued prefill seconds divided by `prefill_engines * slo.ttft_s`. The TPOT ratio is at least the ratio that the decode profile predicts for the resident tokens on each decode engine. Both are also at least the observed load of the role, scaled to the engine count of the split.
+The work already on the engines sets a lower bound on each ratio. The TTFT ratio is at least the resident and queued prefill seconds divided by `prefill_engines * slo.ttft_s`. The TPOT ratio is at least the ratio that the decode profile predicts for the resident tokens on each decode engine. Both are also at least the observed load of the role, scaled to the engine count of the split.
 
 When the decode profiles do not cover the work that a split would put on each decode engine, the TPOT ratio of that split is infinite.
 
