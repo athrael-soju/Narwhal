@@ -21,7 +21,7 @@ def _accept_turns(extra: bool) -> list[int]:
     made: list[int] = []
 
     def busy() -> None:
-        # Each turn holds the loop for 5 ms, as the router's work does under load.
+        # Each turn holds the loop for 5 ms. Under load a router turn takes 20 to 30 ms.
         turns.append(len(turns))
         end = time.perf_counter() + 0.005
         while time.perf_counter() < end:
@@ -64,4 +64,6 @@ def test_extra_listeners_accept_a_burst_in_few_turns():
 def test_one_uvloop_listener_accepts_one_connection_per_turn():
     made = _accept_turns(extra=False)
 
+    # If this fails, uvloop accepts more than one connection per turn again, and the extra
+    # listeners may no longer be needed.
     assert max(made) - min(made) >= PENDING - 1

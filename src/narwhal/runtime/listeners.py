@@ -6,11 +6,15 @@ import asyncio
 import ipaddress
 import socket
 from collections.abc import Callable
+from typing import Any
 
 import uvicorn
 
+# The libuv bundled with uvloop accepts one connection per listener in each event loop turn.
+# Under load a router turn takes tens of milliseconds, so with one listener a burst of new
+# connections waited seconds before the router read them.
 ACCEPT_LISTENERS = 16
-"""Listeners on each listening socket of the router, each on its own descriptor of it."""
+"""Listeners that serve each of the router's listening sockets, each on its own descriptor."""
 
 
 async def add_listeners(
@@ -18,20 +22,24 @@ async def add_listeners(
     protocol_factory: Callable[[], asyncio.Protocol],
     *,
     backlog: int,
+    ssl: Any = None,
     count: int = ACCEPT_LISTENERS,
 ) -> list[asyncio.Server]:
-    """Serve each listening socket from `count` listeners, and return the ones added.
-
-    uvloop 0.23 accepts one connection per listener in each event loop turn. Under load a router
-    turn takes tens of milliseconds, so with one listener a burst of new connections waited
-    seconds before the router read them.
-    """
+    """Listeners added so that `count` listeners serve each listening socket of `servers`."""
     loop = asyncio.get_running_loop()
+    added: list[asyncio.Server] = []
     socks = [sock for server in servers for sock in server.sockets for _ in range(count - 1)]
-    return [
-        await loop.create_server(protocol_factory, sock=sock.dup(), backlog=backlog)
-        for sock in socks
-    ]
+    try:
+        for sock in socks:
+            server = await loop.create_server(
+                protocol_factory, sock=sock.dup(), backlog=backlog, ssl=ssl
+            )
+            added.append(server)
+    except BaseException:
+        for each in added:
+            each.close()
+        raise
+    return added
 
 
 def check_http_bind(host: str, port: int) -> None:

@@ -413,7 +413,17 @@ class YieldingServer(uvicorn.Server):
                 config=self.config, server_state=self.server_state, app_state=self.lifespan.state
             )
 
-        self.servers += await add_listeners(self.servers, protocol, backlog=self.config.backlog)
+        try:
+            self.servers += await add_listeners(
+                self.servers, protocol, backlog=self.config.backlog, ssl=self.config.ssl
+            )
+        except OSError as error:
+            # Fail as uvicorn does when its own bind fails.
+            server_log.error(error)
+            for server in self.servers:
+                server.close()
+            await self.lifespan.shutdown()
+            sys.exit(STARTUP_FAILURE)
 
     async def shutdown(self, sockets: list[socket.socket] | None = None) -> None:
         """Stop the router after the drain period and the handover of control."""
