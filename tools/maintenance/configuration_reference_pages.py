@@ -145,6 +145,7 @@ SETTING_VALUES: dict[str, str] = {
     "slo.router_overhead_s": "0 or greater",
     "controller.min_prefill": "1 or greater",
     "controller.min_decode": "1 or greater",
+    "controller.opening_prefill": "0 or greater",
     "controller.monitor_interval_s": "Greater than 0",
     "controller.monitor_failure_limit": "1 or greater",
     "controller.flip_history": "1 or greater",
@@ -821,7 +822,10 @@ PAGES: tuple[Page, ...] = (
                 "Controller",
                 "settings:controller",
                 after="`min_prefill` plus `min_decode` must not exceed the number of engines, "
-                "except in a fleet of one engine.",
+                "except in a fleet of one engine.\n\n"
+                "A starting router moves engines to `opening_prefill` prefill engines, kept within "
+                "the role minimums. At `0` it derives the number from the profiles and the TPOT "
+                "target; see [Opening split](../../concepts/role-control.md#opening-split).",
             ),
             Section("Thresholds", "settings:controller.thresholds"),
             Section("Reactive control", "settings:controller.reactive"),

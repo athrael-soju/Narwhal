@@ -31,6 +31,7 @@ POSITIVE = [
 ]
 NONNEGATIVE = [
     *fields("slo", "router_overhead_s"),
+    *fields("controller", "opening_prefill"),
     *fields("controller.thresholds", "shrink", "cooldown_s", "dwell_s", "flip_resident_guard"),
     *fields("controller.reactive", "demand_rise_tolerance"),
     *fields("serving", "admission_margin", "graceful_timeout_s"),

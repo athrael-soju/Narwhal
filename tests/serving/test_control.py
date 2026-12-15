@@ -9,7 +9,8 @@ import pytest
 
 from narwhal.config import EngineContract
 from narwhal.serving.app import create_app
-from narwhal.serving.startup import check_startup
+from narwhal.serving.startup import check_startup, open_roles
+from narwhal.types import Role
 
 from .conftest import AUTH, TOKEN, FakeLease
 
@@ -243,3 +244,43 @@ async def test_a_lifecycle_action_on_a_standby_answers_503(client, router, actio
 
     assert response.status_code == 503
     assert response.json()["error"] == "this router does not control the fleet"
+
+
+FOUR = (("p0", Role.PREFILL), ("d0", Role.DECODE), ("d1", Role.DECODE), ("d2", Role.DECODE))
+
+
+def prefill_engines(app):
+    return sorted(
+        iid for iid, inst in app.state.router.monitor.instances.items() if inst.role is Role.PREFILL
+    )
+
+
+def journal_events(tmp_path, app, event):
+    app.state.router.journal.flush()
+    rows = [json.loads(line) for line in (tmp_path / "journal.jsonl").read_text().splitlines()]
+    return [row for row in rows if row.get("event") == event]
+
+
+async def test_router_opens_at_the_configured_split(build, connect, make_config, tmp_path):
+    app = build(make_config(FOUR, opening_prefill=2))
+    await connect(app)
+
+    async with app.router.lifespan_context(app):
+        opened = prefill_engines(app)
+
+    assert len(opened) == 2
+    decisions = journal_events(tmp_path, app, "controller_decision")
+    assert [row["reason"] for row in decisions if row["applied"]] == ["opening split"]
+
+
+async def test_a_resumed_router_keeps_the_roles_of_its_handoff(build, connect, make_config):
+    first = build(make_config(FOUR, opening_prefill=2))
+    await connect(first)
+    async with first.router.lifespan_context(first):
+        opened = prefill_engines(first)
+    resumed = build(make_config(FOUR, opening_prefill=3, resume=True))
+
+    await check_startup(resumed.state.router, standby=False)
+    open_roles(resumed.state.router)
+
+    assert prefill_engines(resumed) == opened

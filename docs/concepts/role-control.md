@@ -26,6 +26,15 @@ The backend decides how a role changes:
 
 An engine with `pin` set in the fleet file keeps its role.
 
+## Opening split
+
+When a router starts and controls the fleet, it moves engines from the fleet file's roles to an opening split:
+
+- With `controller.opening_prefill` set, the fleet opens with that many prefill engines.
+- Otherwise the router prices a reference request of 1,024 prompt tokens and 256 output tokens with the profiles and the TPOT target, and opens at the split that serves the most such requests per second. Eight B200 engines serving Qwen3.8-27B at a 45 ms TPOT target open at 4 prefill and 4 decode.
+
+The opening keeps `min_prefill` and `min_decode`, keeps prefill on at least two hosts when there are two, and spreads prefill across hosts. Its moves skip the cooldown and the dwell time, and their decisions give the reason `opening split`. The router keeps the fleet file's roles when a profile misses the reference request, when engines share a device, or when it resumes a [state handoff](../reference/files/router-state.md#state-handoff).
+
 ## Evaluation timing
 
 The monitoring loop calls the controller every `controller.monitor_interval_s`. The controller runs at most one regular evaluation every `controller.reactive.step_s`. An urgent evaluation can run between regular ones. See [Urgent recovery](#urgent-recovery).

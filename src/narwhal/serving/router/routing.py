@@ -117,6 +117,7 @@ class NarwhalRouter:
         self.first_token_calibration = CalibrationCheck("uncalibrated")
         self.checked_engines: tuple[str, ...] = ()
         self.checked_exact = True
+        self.roles_restored = False
         self._clock = clock
         self.profiles = ProfileStore(cfg.profiles_path)
         self.membership = Membership.initial(cfg.engines)
