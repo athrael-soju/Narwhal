@@ -89,7 +89,7 @@ The router then projects the decode slots of the fleet: when each resident strea
 
 A `slot_wait` refusal is also a signal for the role controller. See [Role control](role-control.md#decode-slot-wait).
 
-On a sequential connector, when admission expects a request to wait for a decode slot, the router extends the decode leg's first-token limit to cover that wait up to the request's TTFT deadline. See [First token limit](kv-handoff.md#first-token-limit). Admitted requests can still fail if an engine errors or misses its first-token limit. See [Retries](#retries) for which failures the router retries.
+On a sequential connector, when admission expects a request to wait for a decode slot, the router extends the decode leg's first-token limit to cover that wait up to the request's TTFT deadline. See [First token limit](kv-handoff.md#first-token-limit).
 
 ### Refusal response
 

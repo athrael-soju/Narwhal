@@ -92,7 +92,7 @@ The command reports a problem when the fleet file, the profile store, the engine
 
 ## Calibrate the first-token deadline
 
-`engine.first_token_timeout_s` is the base timeout from dispatching a decode leg to receiving its first token. At runtime, the router can extend this base to cover lent prefill or a projected decode seat wait (see [First token limit](../concepts/kv-handoff.md#first-token-limit)). Calibration measures baseline first-token latency across every directed engine pair and proposes a deadline above the slowest pair.
+`engine.first_token_timeout_s` sets the base [first-token limit](../concepts/kv-handoff.md#first-token-limit) from dispatching a decode leg to receiving its first token. Calibration measures that latency across every directed engine pair and proposes a deadline above the slowest pair.
 
 ### Measure every pair
 

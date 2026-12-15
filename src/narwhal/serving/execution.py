@@ -157,7 +157,6 @@ def leg_seat_wait_s(router: NarwhalRouter, state: RequestLifecycle) -> float:
 def _note_late_first_token(
     state: RequestLifecycle, late_after_s: float | None, began: float, now: float
 ) -> None:
-    """Record a controller risk event when a first token arrives past the calibrated limit."""
     if late_after_s is not None and now - began > late_after_s:
         state.router.controller.safety.note_risk_event("first_token_timeout")
 

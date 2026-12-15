@@ -267,7 +267,6 @@ class DemandModel:
         arrivals = self.arrival_count(now - window_s)
         observations = self.observed_decode.count(now - 4 * window_s)
         if not profiles:
-            # Skip scanning decode rows without profiles. Output estimates above still refresh.
             return Demand(
                 prefill_engines=0.0,
                 decode_engines=resident,
@@ -357,7 +356,6 @@ class DemandModel:
     def _shapes_for(
         self, estimates: OutputEstimates
     ) -> dict[tuple[int, int, bool], tuple[tuple[int, int], tuple[int, int]] | None]:
-        # Bucket shapes depend only on the OutputEstimates object, so identity checks suffice.
         known, shapes = self._decode_shapes
         if known is not estimates or len(shapes) > _PRICE_MEMO_LIMIT:
             self._decode_shapes = (estimates, {})

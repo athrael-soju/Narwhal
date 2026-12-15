@@ -57,7 +57,6 @@ class RequestStreamResponse(StreamingResponse):
         await send({"type": "http.response.body", "body": b"", "more_body": False})
 
     async def _send_head(self, send: Send) -> None:
-        """Send the HTTP status, headers, and first response batch."""
         await send(
             {"type": "http.response.start", "status": self.status_code, "headers": self.raw_headers}
         )

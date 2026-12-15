@@ -159,7 +159,6 @@ def test_serve_raises_open_file_limit_on_startup(limits, tmp_path):
 
 
 LIFESPAN: list[str] = []
-"""Lifespan messages received by the test app after startup."""
 
 
 async def _no_content(scope, receive, send) -> None:
@@ -174,7 +173,6 @@ async def _no_content(scope, receive, send) -> None:
 
 
 def _server() -> cli.YieldingServer:
-    """YieldingServer bound to a free loopback port with the lifespan `serve` creates."""
     config = uvicorn.Config(
         _no_content, host="127.0.0.1", port=0, lifespan="on", log_level="warning"
     )
@@ -220,8 +218,6 @@ async def test_router_server_listens_from_extra_listeners():
     ports = {each.sockets[0].getsockname()[1] for each in server.servers}
     port = next(iter(ports))
     try:
-        # Open more connections than listeners so extra listeners serve requests on both event
-        # loops. The timeout fails the test instead of hanging if any listener never answers.
         async with asyncio.timeout(2):
             statuses = await asyncio.gather(*(_get(port) for _ in range(4 * ACCEPT_LISTENERS)))
     finally:
@@ -231,7 +227,6 @@ async def test_router_server_listens_from_extra_listeners():
     assert len(server.servers) == ACCEPT_LISTENERS
     assert len(ports) == 1
     assert all(status.startswith(b"HTTP/1.1 204") for status in statuses)
-    # Extra listeners share uvicorn's server state so shutdown drains their connections too.
     assert server.server_state.total_requests == 4 * ACCEPT_LISTENERS
     assert await _refused(port)
 

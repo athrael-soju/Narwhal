@@ -14,7 +14,6 @@ import uvicorn
 # Under load, router loop turns take 25 to 30 ms, so a single listener stalls connection
 # bursts for seconds before the router can read them.
 ACCEPT_LISTENERS = 16
-"""Total listeners per router socket, each backed by a duplicated file descriptor."""
 
 
 async def add_listeners(

@@ -242,7 +242,6 @@ async def serve_connected(
                 raise ClientDisconnect from None
             raise
         if outer is not None and outer.cancelling() > cancels:
-            # Re-raise cancellation if serving suppressed it and returned normally.
             raise asyncio.CancelledError
         if watching.done():
             watching.result()
