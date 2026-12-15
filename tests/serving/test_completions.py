@@ -1881,6 +1881,8 @@ async def test_first_token_sent_next_turn(build, connect, make_config, engines, 
     monkeypatch.setattr(monitor, "output_token", first_output)
 
     class FirstBody:
+        """Records the loop turn of the first body write."""
+
         def __init__(self, app: ASGIApp) -> None:
             self.app = app
 
@@ -2017,3 +2019,35 @@ async def test_head_send_error_is_a_disconnect(build, connect, make_config, engi
 
     [row] = journal()
     assert row["terminal"] == "cancelled"
+
+
+async def test_watcher_error_reaches_the_caller():
+    client = _Client()
+
+    async def receive() -> dict:
+        raise RuntimeError("receive failed")
+
+    async def serve(*_, **__) -> None:
+        await asyncio.Event().wait()
+
+    client.receive = receive
+
+    with pytest.raises(RuntimeError, match="receive failed"):
+        await serve_connected(SimpleNamespace(serve=serve), client, {}, {})
+
+
+async def test_cancel_swallowed_by_serving_stays_a_cancel():
+    client, started = _Client(), asyncio.Event()
+
+    async def serve(*_, **__) -> str:
+        started.set()
+        with contextlib.suppress(asyncio.CancelledError):
+            await asyncio.Event().wait()
+        return "response"
+
+    outer = asyncio.create_task(serve_connected(SimpleNamespace(serve=serve), client, {}, {}))
+    await started.wait()
+    outer.cancel()
+
+    with pytest.raises(asyncio.CancelledError):
+        await outer
