@@ -1,0 +1,1 @@
+The router's HTTP server now runs on Python's standard asyncio event loop instead of uvloop, which accepted one new connection per loop turn. Under the #376 burst load on eight vLLM engines, requests on new connections waited up to 6 s before the router read them, and none of that time showed in the journal's `ttft_s` or `first_byte_s`.

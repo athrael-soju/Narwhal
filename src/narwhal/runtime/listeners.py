@@ -8,16 +8,21 @@ import socket
 
 import uvicorn
 
+# uvloop 0.23 accepts one connection per event loop turn. Under load a router turn takes tens of
+# milliseconds, so a burst of new connections waited seconds before the router read them.
+ROUTER_LOOP = "asyncio"
+"""Event loop of the router's HTTP server, as uvicorn names it."""
 
-def check_http_bind(host: str, port: int) -> None:
-    """Bind and release the router's HTTP address on the event loop used by uvicorn."""
+
+def check_http_bind(host: str, port: int, *, loop: str = "auto") -> None:
+    """Bind and release an HTTP address on the event loop that uvicorn uses with `loop`."""
 
     async def check() -> None:
         server = await asyncio.get_running_loop().create_server(asyncio.Protocol, host, port)
         server.close()
         await server.wait_closed()
 
-    factory = uvicorn.Config(app="").get_loop_factory()
+    factory = uvicorn.Config(app="", loop=loop).get_loop_factory()
     with asyncio.Runner(loop_factory=factory) as runner:
         runner.run(check())
 

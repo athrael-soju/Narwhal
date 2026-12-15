@@ -30,7 +30,7 @@ from .runtime.lease import (
     RouterLease,
     new_holder,
 )
-from .runtime.listeners import check_http_bind
+from .runtime.listeners import ROUTER_LOOP, check_http_bind
 from .runtime.standby import MAX_HANDOFF_AGE_S
 from .serving.app import create_app
 
@@ -369,6 +369,7 @@ def _run(app: FastAPI, cfg: FleetConfig, args: argparse.Namespace) -> int:
         host=args.host,
         port=args.port,
         log_level=args.log_level,
+        loop=ROUTER_LOOP,
         timeout_graceful_shutdown=int(
             args.graceful_timeout if args.graceful_timeout is not None else cfg.graceful_timeout_s
         ),
@@ -441,7 +442,7 @@ class YieldingServer(uvicorn.Server):
 def _port_in_use(port: int, host: str = "127.0.0.1") -> str | None:
     """Reason that the router cannot bind the address, or None when it can."""
     try:
-        check_http_bind(host, port)
+        check_http_bind(host, port, loop=ROUTER_LOOP)
     except OSError as error:
         return str(error)
     return None

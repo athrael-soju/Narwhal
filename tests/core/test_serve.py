@@ -2,15 +2,19 @@
 
 from __future__ import annotations
 
+import argparse
 import logging
 import resource
 import socket
 import sys
+from types import SimpleNamespace
 
 import pytest
+from fastapi import FastAPI
 
 from narwhal import cli
 from narwhal.cli import OPEN_MAX, raise_open_file_limit, serve
+from narwhal.runtime.listeners import ROUTER_LOOP
 
 UNLIMITED = resource.RLIM_INFINITY
 
@@ -151,3 +155,14 @@ def test_serve_raises_open_file_limit_on_startup(limits, tmp_path):
     serve(["--fleet", str(tmp_path / "missing.json"), "--port", "0"])
 
     assert limits == [524288, 524288]
+
+
+def test_router_serves_on_the_router_loop(monkeypatch):
+    loops: list[str] = []
+    monkeypatch.setattr(cli.YieldingServer, "run", lambda self: loops.append(self.config.loop))
+    args = argparse.Namespace(
+        host="127.0.0.1", port=0, log_level="warning", graceful_timeout=1, shutdown_drain=0.0
+    )
+
+    assert cli._run(FastAPI(), SimpleNamespace(graceful_timeout_s=1), args) == 0
+    assert loops == [ROUTER_LOOP]
