@@ -55,7 +55,7 @@ class LifecycleManager:
         self.recovery_rounds = 0
         self.opening_pending = False
 
-    def open_split(self) -> None:
+    def open_when_ready(self) -> None:
         """Move engines to the opening split now, or after the restart wave that drains them."""
         if self.wave_id:
             self.opening_pending = True
@@ -531,6 +531,7 @@ class LifecycleManager:
             "events": list(self.events),
             "engine_restart_policy": self.router.cfg.engine_restart_policy,
             "process_starts": dict(self.process_starts),
+            "opening_pending": self.opening_pending,
         }
 
     def restore(self, payload: Any) -> None:
@@ -605,6 +606,9 @@ class LifecycleManager:
                 record.state = "blocked"
                 record.error = "readmission validation was interrupted by router replacement"
             restored[record.iid] = record
+        pending = payload.get("opening_pending", False)
+        if not isinstance(pending, bool):
+            raise LifecycleError("handoff opening_pending must be a boolean")
         wave_id = payload.get("wave_id")
         if wave_id is not None and not isinstance(wave_id, str):
             raise LifecycleError("handoff lifecycle wave_id must be a string")
@@ -626,6 +630,7 @@ class LifecycleManager:
             if record.state != "active":
                 self.router.scheduler.drain(iid)
         self.wave_id = restored_wave_id
+        self.opening_pending = pending and bool(restored_wave_id)
         self.router.lifecycle_blocked = f"whole-wave drain {self.wave_id}" if self.wave_id else ""
         self._resume_monitoring()
         events = payload.get("events")

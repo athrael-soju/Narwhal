@@ -33,7 +33,7 @@ A router that starts or takes over without a [state handoff](../reference/files/
 - With `controller.opening_prefill` set, the router opens with that many prefill engines.
 - Otherwise it prices a request of 1,024 prompt and 256 output tokens with the profiles and the TPOT target, as the demand model does, and opens at the split that serves the most such requests per second.
 
-The router counts every engine in the split, available or not, within `min_prefill` and `min_decode`, and opens after any restart wave completes. Each move has the caller `opening` and the reason `opening split`. Each move takes a decode engine from the URL host with the fewest prefill engines, or on Kubernetes the next in fleet file order. Advisory mode records only the first move.
+The router counts unavailable engines in the split, stays within `min_prefill` and `min_decode`, and opens after any restart wave completes. Each move has the caller `opening` and the reason `opening split`. The router moves decode engines from the URL host with the fewest prefill engines, or in fleet file order when each engine has its own address. Advisory mode records only the first move.
 
 The router keeps the fleet file's roles when:
 

@@ -511,7 +511,7 @@ async def _take_control(
         router.failover_blocked = ""
         router.takeover_gap_s = time.monotonic() - last_good
         if doc is None:
-            router.lifecycle.open_split()
+            router.lifecycle.open_when_ready()
             log.warning(
                 "COLD START: claimed epoch %d after %d failed probes with no fresh handoff; "
                 "serving the configured engine set; %.2fs since last good answer",

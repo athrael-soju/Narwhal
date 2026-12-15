@@ -64,4 +64,4 @@ async def check_startup(router: NarwhalRouter, *, standby: bool) -> None:
 def open_roles(router: NarwhalRouter) -> None:
     """Move engines to the opening split when the router controls the fleet and has no handoff."""
     if controls_fleet(router) and not router.roles_restored:
-        router.lifecycle.open_split()
+        router.lifecycle.open_when_ready()
