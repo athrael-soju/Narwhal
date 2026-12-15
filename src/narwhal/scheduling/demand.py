@@ -23,7 +23,7 @@ CAPACITY_STEPS_PER_OCTAVE = 16
 
 _PRICE_MEMO_LIMIT = 65536
 _PRICE_MEMO_SETS = 64
-# The decode correction changes most steps, so older capacity sets are rarely reused.
+# Decode correction changes on most steps, so older capacity cache entries rarely hit.
 _CAPACITY_SETS = 8
 
 
@@ -267,7 +267,6 @@ class DemandModel:
         arrivals = self.arrival_count(now - window_s)
         observations = self.observed_decode.count(now - 4 * window_s)
         if not profiles:
-            # Pricing needs profiles, so the demand is incomplete without them.
             return Demand(
                 prefill_engines=0.0,
                 decode_engines=resident,
@@ -357,7 +356,6 @@ class DemandModel:
     def _shapes_for(
         self, estimates: OutputEstimates
     ) -> dict[tuple[int, int, bool], tuple[tuple[int, int], tuple[int, int]] | None]:
-        # The capacity shapes of decode rows depend only on the output estimates.
         known, shapes = self._decode_shapes
         if known is not estimates or len(shapes) > _PRICE_MEMO_LIMIT:
             self._decode_shapes = (estimates, {})
@@ -366,8 +364,8 @@ class DemandModel:
     def _capacities_for(
         self, profiles: tuple[Profile, ...], correction: float
     ) -> dict[tuple[int, int], float | None]:
-        # The controller prices the same profiles with the same correction several times a step.
-        # Each entry keeps its profiles alive, so their ids can't be reused while it holds them.
+        # The controller reprices the same profiles and correction several times per step.
+        # Keeping the profile tuple in the cache prevents Python from recycling profile ids.
         key = (tuple(id(p) for p in profiles), correction, self.scheduler.slo.tpot_s)
         if key not in self._capacities and len(self._capacities) >= _CAPACITY_SETS:
             self._capacities.clear()

@@ -229,8 +229,8 @@ async def serve_connected(
     watching = asyncio.create_task(disconnected())
     handed_off = False
     try:
-        # An event loop turn can take tens of milliseconds under load, so the router hands off the
-        # response as soon as the serving task ends.
+        # Await serving directly instead of asyncio.wait so the response returns without extra
+        # event loop turns, which can add tens of milliseconds under load.
         outer = asyncio.current_task()
         cancels = outer.cancelling() if outer is not None else 0
         try:
@@ -242,14 +242,13 @@ async def serve_connected(
                 raise ClientDisconnect from None
             raise
         if outer is not None and outer.cancelling() > cancels:
-            # Serving returned despite the cancel, so the cancel still ends this request.
             raise asyncio.CancelledError
         if watching.done():
             watching.result()
             raise ClientDisconnect from None
         handed_off = True
-        # Cancelling the watcher cancels its pending receive at once, so the response can read
-        # from the client without waiting for the watcher to end.
+        # Cancel the watcher without awaiting it so its pending receive aborts immediately,
+        # letting the streaming response read disconnects without another loop turn.
         watching.cancel()
         return response
     finally:

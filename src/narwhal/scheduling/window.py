@@ -47,7 +47,8 @@ class DemandWindow(Generic[T]):
         self._merge = merge
         self._buckets: dict[int, dict[T, Cohort[T]]] = {}
         self._overflow: dict[int, Cohort[T]] = {}
-        # Observations in each bucket. A cohort's last time falls in its own bucket.
+        # Total observations per bucket. Every cohort's last timestamp lies in its own bucket,
+        # so count() can sum whole buckets strictly after the cutoff bucket.
         self._totals: dict[int, int] = {}
         self._head = math.floor(clock() / bucket_s)
 
