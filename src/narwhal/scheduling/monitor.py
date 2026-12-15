@@ -149,6 +149,7 @@ class InstanceMonitor:
         self._last_prefill_activity: dict[str, float] = {}
         self._lent: dict[str, list[_LentWindow]] = {}
         self._first_token_due: dict[str, tuple[str, float]] = {}
+        self._calibrated: dict[str, float] = {}
         self._prefill_sent: dict[str, set[str]] = {}
         self.requests_sent: dict[str, int] = {}
 
@@ -178,6 +179,7 @@ class InstanceMonitor:
         self._cold.discard(iid)
         for rid in [rid for rid, (on, _) in self._first_token_due.items() if on == iid]:
             del self._first_token_due[rid]
+            self._calibrated.pop(rid, None)
         for table in (
             self._warm_at,
             self._windows,
@@ -374,16 +376,20 @@ class InstanceMonitor:
             if iid in self._cold:
                 self._cold.discard(iid)
                 self._warm_at[iid] = now
-            elif prev >= self._warm_at.get(iid, float("-inf")) and not self._lent_overlap(
-                iid, prev, now
+            elif (
+                prev >= self._warm_at.get(iid, float("-inf"))
+                and not self._lent_overlap(iid, prev, now)
+                and now <= self._calibrated.get(rid, float("inf"))
             ):
                 # A handoff beside lent prefill is left out: the decode wait prices that prefill,
                 # and the engine can move the KV during it, so the rest is not a handoff time.
+                # A first token past the calibrated limit is left out too: the slot wait prices it.
                 self._handoffs[iid].add(now - prev)
         if rid not in self._decode_started and iid in self._missed_first_token:
             self._missed_first_token.discard(iid)
             self.on_capacity_change()
         self._first_token_due.pop(rid, None)
+        self._calibrated.pop(rid, None)
         self._decode_started.add(rid)
         self._last_token[rid] = now
         req = self.instances[iid].decode.get(rid)
@@ -409,6 +415,7 @@ class InstanceMonitor:
         inst = self.instances.get(iid)
         if self._first_token_due.get(rid, (iid,))[0] == iid:
             self._first_token_due.pop(rid, None)
+            self._calibrated.pop(rid, None)
         if inst is None:
             self._last_token.pop(rid, None)
             self._prefilled_at.pop(rid, None)
@@ -479,17 +486,27 @@ class InstanceMonitor:
         start = min(starts.get(legs[0].rid, now), now)
         return max(0.0, _lent_spans(profile, legs, start, now, warm=False)[-1][1] - now)
 
-    def leg_started(self, iid: str, rid: str, limit_s: float | None) -> None:
-        """Record that a decode leg was sent to an engine with a first-token time limit."""
+    def leg_started(
+        self, iid: str, rid: str, limit_s: float | None, *, calibrated_s: float | None = None
+    ) -> None:
+        """Record a decode leg sent to an engine, with its first-token limit and calibrated part."""
         if limit_s is not None and 0 < limit_s < float("inf") and rid not in self._decode_started:
-            self._first_token_due[rid] = (iid, self._clock() + limit_s)
+            now = self._clock()
+            self._first_token_due[rid] = (iid, now + limit_s)
+            if calibrated_s is not None:
+                self._calibrated[rid] = now + calibrated_s
 
     def first_token_slack(self, iid: str) -> float:
-        """Seconds left before the earliest first-token deadline of a decode leg on an engine."""
+        """Seconds left before the earliest calibrated first-token deadline on an engine."""
         now = self._clock()
         # A leg past its deadline has failed or is about to; the stall check covers its engine.
+        # A seat wait added to a leg's limit is left out, so lending ahead of it stays bounded.
         return min(
-            (due - now for on, due in self._first_token_due.values() if on == iid and due > now),
+            (
+                max(0.0, self._calibrated.get(rid, due) - now)
+                for rid, (on, due) in self._first_token_due.items()
+                if on == iid and due > now
+            ),
             default=float("inf"),
         )
 

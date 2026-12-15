@@ -145,6 +145,22 @@ def _failed_leg(state: RequestLifecycle, inst: Instance, exc: Exception, *, deco
         router.scheduler.quarantine(inst.iid, router.cfg.failure_quarantine_s)
 
 
+def leg_seat_wait_s(router: NarwhalRouter, state: RequestLifecycle) -> float:
+    """Part of the priced decode seat wait still left when the decode leg is sent."""
+    # Concurrent legs wait for the seat before prefill ends, where their first-token limit starts.
+    if router.engines.kv.concurrent or state.decode_seat_at is None:
+        return 0.0
+    return max(0.0, state.decode_seat_at - router._clock())
+
+
+def _note_late_first_token(
+    state: RequestLifecycle, late_after_s: float | None, began: float, now: float
+) -> None:
+    """Count a first token past the calibrated limit as a risk for the role controller."""
+    if late_after_s is not None and now - began > late_after_s:
+        state.router.controller.safety.note_risk_event("first_token_timeout")
+
+
 async def _place(
     state: RequestLifecycle,
     *,
@@ -284,10 +300,11 @@ def _decode_slot_check(
     router, req = state.router, state.request
     own = (state.admission_price or {}).get("own_prefill_s")
     headroom = router.scheduler.slot_headroom.seconds(SLOT_HEADROOM_SHARE * router.cfg.slo.ttft_s)
+    ready_s = router.scheduler.prefill_ready_s(req, prefill)
     check = decode_check(
         router.scheduler,
         req,
-        ready_s=router.scheduler.prefill_ready_s(req, prefill),
+        ready_s=ready_s,
         ttft_s=priced,
         ttft_margin=router.cfg.admission_margin,
         seats=decode_seat_map(router),
@@ -298,6 +315,12 @@ def _decode_slot_check(
     if state.admission_price is not None:
         state.admission_price["slot_wait_s"] = check.slot_wait_s
         state.admission_price["slot_headroom_s"] = headroom if check.slot_wait_s > 0 else 0.0
+    state.decode_seat_at = None
+    if check.slot_wait_s > 0:
+        # A retry is priced against a fresh budget, so the seat time is capped at the TTFT deadline.
+        deadline = state.arrived + router.cfg.slo.ttft_s * (1.0 + router.cfg.admission_margin)
+        seat_at = router._clock() + ready_s + check.slot_wait_s + headroom
+        state.decode_seat_at = min(seat_at, deadline)
     return check
 
 
@@ -678,8 +701,18 @@ async def _decode_attempt(
             },
         }
     handoff = prepared.handoff
-    first_token_s = handoff.first_token_bound(first_token_limit(router, prepared.decode.iid))
-    router.monitor.leg_started(prepared.decode.iid, state.rid, first_token_s)
+    seat_wait_s = leg_seat_wait_s(router, state)
+    calibrated_s = handoff.first_token_bound(first_token_limit(router, prepared.decode.iid))
+    first_token_s = handoff.first_token_bound(
+        first_token_limit(router, prepared.decode.iid, seat_wait_s=seat_wait_s)
+    )
+    late_after_s = calibrated_s if calibrated_s and seat_wait_s else None
+    router.monitor.leg_started(
+        prepared.decode.iid,
+        state.rid,
+        first_token_s,
+        calibrated_s=late_after_s,
+    )
     upstream = router.engines.decode(
         prepared.decode.url,
         endpoint,
@@ -733,6 +766,7 @@ async def _decode_attempt(
                     if bearing:
                         if state.first_at is None:
                             state.first_at = now
+                            _note_late_first_token(state, late_after_s, began, now)
                         state.last_at = now
                     if starts:
                         router.monitor.output_started(prepared.decode.iid, state.rid)

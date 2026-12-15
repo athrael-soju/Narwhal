@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
+import re
 import time
 from types import SimpleNamespace
 
@@ -15,6 +16,7 @@ from narwhal.backends.vllm.dialect import VllmDialect
 from narwhal.engines.handoff import HandoffLegs
 from narwhal.serving import execution
 from narwhal.serving import response as response_module
+from narwhal.serving.handoff import first_token_limit
 from narwhal.serving.lifecycle import RequestLifecycle
 from narwhal.serving.policy import ServingPolicy
 from narwhal.types import Phase, Request, Role
@@ -662,6 +664,305 @@ async def test_decode_leg_waits_for_lent_prefill(
     response = await client.post("/v1/completions", json=PROMPT)
 
     assert response.status_code == status
+
+
+def _priced_seat_waits(monkeypatch, *waits_s):
+    """Make admission price the given decode seat waits, one per attempt, then none."""
+    waits = iter(waits_s)
+    monkeypatch.setattr(
+        execution, "decode_check", lambda *_, **__: execution.DecodeCheck(None, next(waits, 0.0))
+    )
+
+
+def _predictive(make_config, **fields):
+    return make_config(
+        serving=_serving(**fields), admission="predictive", first_token_timeout_s=0.05
+    )
+
+
+@pytest.mark.parametrize(
+    ("seat_wait_s", "reply_s", "status"),
+    [
+        pytest.param(0.3, 0.15, 200, id="within-the-priced-wait"),
+        pytest.param(0.0, 0.15, 504, id="no-priced-wait"),
+        pytest.param(0.1, 0.4, 504, id="past-the-priced-wait"),
+    ],
+)
+async def test_decode_leg_waits_for_priced_seat(
+    build, connect, make_config, engines, monkeypatch, seat_wait_s, reply_s, status
+):
+    _priced_seat_waits(monkeypatch, seat_wait_s)
+    client = await connect(build(_predictive(make_config, max_attempts=1)))
+    late = asyncio.Event()
+    asyncio.get_running_loop().call_later(reply_s, late.set)
+    engines.queue("d0", late)
+
+    response = await client.post("/v1/completions", json=PROMPT)
+
+    assert response.status_code == status
+
+
+@pytest.mark.parametrize(
+    ("samples", "status"),
+    [pytest.param(16, 200, id="with-headroom"), pytest.param(0, 504, id="without-headroom")],
+)
+async def test_slot_headroom_extends_first_token_limit(
+    build, connect, make_config, engines, monkeypatch, samples, status
+):
+    _priced_seat_waits(monkeypatch, 0.1)
+    app = build(_predictive(make_config, max_attempts=1))
+    client = await connect(app)
+    for _ in range(samples):
+        app.state.router.scheduler.slot_headroom.note(0.2)
+    late = asyncio.Event()
+    asyncio.get_running_loop().call_later(0.25, late.set)
+    engines.queue("d0", late)
+
+    response = await client.post("/v1/completions", json=PROMPT)
+
+    assert response.status_code == status
+
+
+@pytest.mark.parametrize(
+    ("seat_wait_s", "calibrated_s"), [(0.3, 0.05), (0.0, None)], ids=["seat-wait", "no-seat-wait"]
+)
+async def test_seat_wait_stays_out_of_lending_slack(
+    build, connect, make_config, engines, monkeypatch, seat_wait_s, calibrated_s
+):
+    _priced_seat_waits(monkeypatch, seat_wait_s)
+    app = build(_predictive(make_config, max_attempts=1))
+    client = await connect(app)
+    monitor = app.state.router.monitor
+    started = []
+    leg_started = monitor.leg_started
+    monkeypatch.setattr(
+        monitor,
+        "leg_started",
+        lambda *args, **kwargs: started.append(kwargs) or leg_started(*args, **kwargs),
+    )
+    gate = asyncio.Event()
+    engines.queue("d0", gate)
+
+    sent = asyncio.create_task(client.post("/v1/completions", json=PROMPT))
+    await engines.arrived(2)
+    slack = monitor.first_token_slack("d0")
+    gate.set()
+    response = await sent
+
+    assert response.status_code == 200
+    assert started == [{"calibrated_s": calibrated_s}]
+    assert 0 <= slack <= 0.05
+
+
+@pytest.mark.parametrize(
+    ("concurrent", "seat_at", "wait_s"),
+    [(True, 10.5, 0.0), (False, 10.5, 0.5), (False, 9.5, 0.0), (False, None, 0.0)],
+    ids=["concurrent", "sequential", "seat-already-free", "no-priced-wait"],
+)
+def test_decode_leg_adds_seat_wait_left(concurrent, seat_at, wait_s):
+    router = SimpleNamespace(
+        engines=SimpleNamespace(kv=SimpleNamespace(concurrent=concurrent)), _clock=lambda: 10.0
+    )
+    state = SimpleNamespace(decode_seat_at=seat_at)
+
+    assert execution.leg_seat_wait_s(router, state) == wait_s
+
+
+async def test_router_queued_leg_adds_seat_wait_left(
+    build, connect, make_config, engines, monkeypatch
+):
+    _priced_seat_waits(monkeypatch, 0.3, 0.3)
+    serving = _serving(max_attempts=1, queue_capacity=4, queue_timeout_s=5.0)
+    app = build(make_config(serving=serving, admission="predictive", first_token_timeout_s=0.05))
+    client = await connect(app)
+    router = app.state.router
+    router.sequence_limits["d0"] = 1
+    limits = []
+    leg_started = router.monitor.leg_started
+    monkeypatch.setattr(
+        router.monitor,
+        "leg_started",
+        lambda iid, rid, limit_s, **kwargs: (
+            limits.append(limit_s) or leg_started(iid, rid, limit_s, **kwargs)
+        ),
+    )
+    held = asyncio.Event()
+    asyncio.get_running_loop().call_later(0.2, held.set)
+    engines.queue("d0", held)
+
+    first = asyncio.create_task(client.post("/v1/completions", json=PROMPT))
+    await engines.arrived(2)
+    second = await client.post("/v1/completions", json=PROMPT)
+
+    assert ((await first).status_code, second.status_code) == (200, 200)
+    assert limits[0] > 0.3
+    assert 0.05 <= limits[1] < limits[0] - 0.05
+
+
+async def test_retry_without_seat_wait_gets_calibrated_limit(
+    build, connect, make_config, engines, monkeypatch, journal
+):
+    _priced_seat_waits(monkeypatch, 0.3)
+    fleet = (("p0", Role.PREFILL), ("d0", Role.DECODE), ("d1", Role.DECODE))
+    cfg = make_config(
+        fleet,
+        serving=_serving(max_attempts=2),
+        admission="predictive",
+        first_token_timeout_s=0.05,
+        request_timeout_s=2.0,
+    )
+    client = await connect(build(cfg))
+    engines.queue("d0", "hang")
+    engines.queue("d1", "hang")
+
+    response = await client.post("/v1/completions", json=PROMPT)
+
+    assert response.status_code == 504
+    first, second = journal()[0]["attempt_failures"]
+    limits = [
+        float(re.search(r"within ([0-9.]+)s", leg["error_message"])[1]) for leg in (first, second)
+    ]
+    assert limits[0] > limits[1] + 0.15
+    assert limits[1] == 0.05
+
+
+async def test_retry_seat_wait_ends_at_ttft_deadline(
+    build, connect, make_config, engines, monkeypatch, journal
+):
+    _priced_seat_waits(monkeypatch, 1.9, 0.5)
+    fleet = (("p0", Role.PREFILL), ("d0", Role.DECODE), ("d1", Role.DECODE))
+    cfg = make_config(
+        fleet,
+        serving=_serving(max_attempts=2),
+        admission="predictive",
+        first_token_timeout_s=0.05,
+        request_timeout_s=5.0,
+    )
+    client = await connect(build(cfg))
+    engines.queue("d0", "hang")
+    engines.queue("d1", "hang")
+
+    response = await client.post("/v1/completions", json=PROMPT)
+
+    assert response.status_code == 504
+    first, second = journal()[0]["attempt_failures"]
+    limits = [
+        float(re.search(r"within ([0-9.]+)s", leg["error_message"])[1]) for leg in (first, second)
+    ]
+    assert limits[0] > 1.5
+    assert limits[1] < 0.2
+
+
+async def test_retry_drops_stale_seat_time(
+    build, connect, make_config, engines, monkeypatch, journal
+):
+    _priced_seat_waits(monkeypatch, 0.5)
+    fleet = (("p0", Role.PREFILL), ("d0", Role.DECODE), ("d1", Role.DECODE))
+    cfg = make_config(
+        fleet,
+        serving=_serving(max_attempts=2),
+        admission="predictive",
+        first_token_timeout_s=0.05,
+        request_timeout_s=2.0,
+    )
+    client = await connect(build(cfg))
+    engines.queue("d0", (503, "busy"))
+    engines.queue("d1", "hang")
+
+    response = await client.post("/v1/completions", json=PROMPT)
+
+    assert response.status_code == 504
+    assert "within 0.05s" in journal()[0]["attempt_failures"][-1]["error_message"]
+
+
+def _risk_events(app) -> int:
+    safety = app.state.router.controller.safety
+    return safety.consolidation_evidence_snapshot()["risk_events"]["first_token_timeout"]
+
+
+@pytest.mark.parametrize(
+    ("reply_s", "risks"), [(0.15, 1), (0.0, 0)], ids=["late-first-token", "on-time-first-token"]
+)
+async def test_late_first_token_is_controller_risk(
+    build, connect, make_config, engines, monkeypatch, reply_s, risks
+):
+    _priced_seat_waits(monkeypatch, 0.3)
+    app = build(_predictive(make_config, max_attempts=1))
+    client = await connect(app)
+    late = asyncio.Event()
+    asyncio.get_running_loop().call_later(reply_s, late.set)
+    engines.queue("d0", late)
+
+    response = await client.post("/v1/completions", json=PROMPT)
+
+    assert response.status_code == 200
+    assert _risk_events(app) == risks
+
+
+async def test_seat_time_counts_from_projected_prefill_end(
+    build, connect, make_config, engines, monkeypatch
+):
+    _priced_seat_waits(monkeypatch, 0.2)
+    app = build(_predictive(make_config, max_attempts=1))
+    client = await connect(app)
+    monkeypatch.setattr(app.state.router.scheduler, "prefill_ready_s", lambda *_: 0.3)
+    prefilled, decoded = asyncio.Event(), asyncio.Event()
+    loop = asyncio.get_running_loop()
+    loop.call_later(0.3, prefilled.set)
+    loop.call_later(0.4, decoded.set)
+    engines.queue("p0", prefilled)
+    engines.queue("d0", decoded)
+
+    response = await client.post("/v1/completions", json=PROMPT)
+
+    assert response.status_code == 200
+
+
+async def test_lateness_counts_from_decode_call(build, connect, make_config, engines, monkeypatch):
+    _priced_seat_waits(monkeypatch, 0.3)
+    app = build(_predictive(make_config, max_attempts=1))
+    client = await connect(app)
+    prefilled = asyncio.Event()
+    asyncio.get_running_loop().call_later(0.15, prefilled.set)
+    engines.queue("p0", prefilled)
+
+    response = await client.post("/v1/completions", json=PROMPT)
+
+    assert response.status_code == 200
+    assert _risk_events(app) == 0
+
+
+async def test_concurrent_leg_after_long_prefill_is_no_risk(
+    build, connect, make_config, engines, monkeypatch
+):
+    _priced_seat_waits(monkeypatch, 0.3)
+    fleet = {"backend": "sglang", "connector": "mooncake"}
+    app = build(
+        make_config(
+            serving=_serving(max_attempts=1),
+            admission="predictive",
+            first_token_timeout_s=0.1,
+            **fleet,
+        )
+    )
+    client = await connect(app)
+    prefilled, decoded = asyncio.Event(), asyncio.Event()
+    loop = asyncio.get_running_loop()
+    loop.call_later(0.15, prefilled.set)
+    loop.call_later(0.2, decoded.set)
+    engines.queue("p0", prefilled)
+    engines.queue("d0", decoded)
+
+    response = await client.post("/v1/completions", json=PROMPT)
+
+    assert response.status_code == 200
+    assert _risk_events(app) == 0
+
+
+def test_unbounded_first_token_limit_ignores_seat_wait():
+    router = SimpleNamespace(cfg=SimpleNamespace(first_token_timeout_s=0.0))
+
+    assert first_token_limit(router, "d0", seat_wait_s=0.5) == 0.0
 
 
 async def test_decode_leg_holds_deadline_until_first_token(build, connect, make_config, engines):
