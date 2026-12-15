@@ -106,7 +106,7 @@ Each decision records the rule that applies in `eligibility_rule`. The controlle
 
 The pressure limit of the role that loses the engine is a projected ratio of at most `shrink`. Three cases lift the limit: the rule `mixed_pressure`, the rule `steady_demand` and a prefill surge. A `mixed_pressure` move needs a profile for every available engine and an objective that improves by more than zero.
 
-A prefill surge happens when window or recent TTFT ratio rises above `controller.thresholds.expand`, no departure toward prefill is underway, and the `risk` gate is not active from a decode leg missing its calibrated first-token limit. During a surge, the controller can move an engine to prefill as long as the resulting decode ratio stays at or below `expand`.
+A prefill surge happens when window or recent TTFT ratio rises above `controller.thresholds.expand`, no departure toward prefill is underway, and the `risk` gate is not active from a decode leg missing its calibrated first-token limit. During a surge, the controller can move an engine to prefill when the resulting decode ratio is at most `expand`.
 
 ### Recent demand
 

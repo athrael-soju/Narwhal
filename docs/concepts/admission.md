@@ -61,7 +61,7 @@ The router projects the time to first token of the request on the chosen prefill
 projected TTFT = time since arrival + max(prefill price, decode wait) + mean handoff delay of the decode engines
 ```
 
-Prefill price and decode wait use the same projection as [Placement](placement.md#projected-first-token). The router measures handoff delay from the end of prefill to the first decoded token, excluding three skewed cases from the mean:
+Prefill price and decode wait use the same projection as [Placement](placement.md#projected-first-token). The router measures handoff delay from the end of prefill to the first decoded token, excluding three cases from the mean:
 
 - Handoffs where the decode engine ran lent prefill for other requests. The decode wait already accounts for that prefill, and the engine can transfer KV while it runs.
 - Handoffs on a leg with a projected slot wait whose first token arrives past the calibrated [first-token limit](kv-handoff.md#first-token-limit). The decode checks account for that slot wait separately.
@@ -89,7 +89,7 @@ The router then projects the decode slots of the fleet: when each resident strea
 
 A `slot_wait` refusal is also a signal for the role controller. See [Role control](role-control.md#decode-slot-wait).
 
-On a sequential connector, when admission expects a request to wait for a decode slot, the router extends the decode leg's first-token limit so it does not time out during that wait. The extension runs until the projected slot opens (plus slot headroom), capped at the request's TTFT deadline. See [First token limit](kv-handoff.md#first-token-limit). Admitted requests can still fail if an engine errors or misses its first-token limit. See [Retries](#retries) for which failures the router retries.
+On a sequential connector, when admission expects a request to wait for a decode slot, the router extends the decode leg's first-token limit to cover that wait up to the request's TTFT deadline. See [First token limit](kv-handoff.md#first-token-limit). Admitted requests can still fail if an engine errors or misses its first-token limit. See [Retries](#retries) for which failures the router retries.
 
 ### Refusal response
 
@@ -128,7 +128,7 @@ On a retry, the router places both legs again and skips engines involved in earl
 
 If no engine is left for a leg, the router returns HTTP 503 `backend_unavailable`.
 
-In `predictive` mode, a retry skips the TTFT check and runs only the decode checks. Even so, any seat-wait extension on the retry stays capped at the request's original TTFT deadline. If the retry starts its decode leg after that deadline, the router enforces only the calibrated limit.
+In `predictive` mode, a retry skips the TTFT check and runs only the decode checks. Any seat-wait extension on the retry still caps at the request's original TTFT deadline. If the retry starts its decode leg after that deadline, the router enforces only the calibrated limit.
 
 ### Retry budget
 

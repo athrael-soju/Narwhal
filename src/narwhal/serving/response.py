@@ -106,7 +106,7 @@ class RequestStreamResponse(StreamingResponse):
                 if self.lifecycle.ingress_timer is not None:
                     self.lifecycle.ingress_timer.reschedule(None)
                 # Write the response head and first batch before Starlette starts its task group,
-                # avoiding an extra event loop turn before the client sees the first token.
+                # avoiding an extra event loop turn before the client receives the first token.
                 try:
                     await self._send_head(record_send)
                 except OSError:
