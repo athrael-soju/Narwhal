@@ -4,7 +4,7 @@
 
 | Command | What it does |
 | --- | --- |
-| `make check` | Runs all checks before you mark a pull request ready for review |
+| `make check` | Runs all checks. CI runs it when a pull request is marked ready for review and on each push after that |
 | `make test TEST_ARGS='-k failover'` | Runs a specific subset of tests |
 | `make fix` | Fixes lint and formatting issues |
 | `make generate` | Updates generated files |

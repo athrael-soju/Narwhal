@@ -96,7 +96,8 @@ trtllm = "narwhal.backends.trtllm:backend"
 vllm = "narwhal.backends.vllm:backend"
 
 [project.urls]
-Documentation = "https://athrael-soju.github.io/Narwhal/"
+Homepage = "https://narwhal-inference.com"
+Documentation = "https://docs.narwhal-inference.com/"
 Repository = "https://github.com/athrael-soju/Narwhal"
 Issues = "https://github.com/athrael-soju/Narwhal/issues"
 Changelog = "https://github.com/athrael-soju/Narwhal/blob/main/CHANGELOG.md"

@@ -8,7 +8,8 @@ hide:
 # Narwhal
 
 <div class="narwhal-hero">
-  <img src="assets/social-preview.png" alt="The Narwhal logo, a black narwhal with a teal spiral tusk above the wordmark">
+  <img src="assets/social-card.png#only-light" alt="The dithered Narwhal logo beside the name Narwhal and the line &quot;Adaptive disaggregated inference on a role-free fleet&quot;">
+  <img src="assets/social-card-dark.png#only-dark" alt="The dithered Narwhal logo beside the name Narwhal and the line &quot;Adaptive disaggregated inference on a role-free fleet&quot;">
 </div>
 
 Narwhal serves large language model (LLM) requests with separate prefill and decode engines. The router sends each request to a prefill engine, which processes the prompt, and then to a decode engine, which takes the prompt's KV cache from the prefill engine and generates the reply. As traffic changes, an engine can change roles while its model weights stay loaded.
@@ -32,7 +33,7 @@ A fixed split of prefill and decode engines fits one traffic mix. When prompts g
 
 `narwhal deploy run` deploys a fleet to SSH hosts from a management workstation. It inspects the hosts, starts the engines, measures them, starts the router and reports the addresses of the router, Prometheus and Grafana. The recording ends with `narwhal fleet watch` showing engines change roles under load.
 
-<div class="narwhal-figure">
+<div class="narwhal-figure narwhal-figure--banner">
   <img src="assets/demo/narwhal-deploy.gif" alt="A terminal session in fast forward. pip installs Narwhal, then narwhal deploy run takes a fleet of eight engines on one SSH host through every stage from Discover to Serve and measure, and its summary shows the router, Prometheus and Grafana addresses. narwhal fleet watch then shows the controller switching three engines from prefill to decode under load.">
 </div>
 
