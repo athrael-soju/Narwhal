@@ -419,7 +419,7 @@ class YieldingServer(uvicorn.Server):
             )
         except OSError as error:
             # Fail as uvicorn does when its own bind fails.
-            server_log.error(error)
+            server_log.error("add listeners on the router's listening socket: %s", error)
             for server in self.servers:
                 server.close()
             await self.lifespan.shutdown()

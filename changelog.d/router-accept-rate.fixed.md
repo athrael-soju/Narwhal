@@ -1,1 +1,1 @@
-Under bursts of new connections, the router reads requests on new connections within a few event loop turns. Before, the uvloop event loop accepted one new connection per turn, so under a bursty load on eight vLLM engines those requests waited up to 6 s, outside the journal's `ttft_s` and `first_byte_s`.
+The router accepts up to 16 new connections per event loop turn instead of one. Under a bursty load on eight vLLM engines, requests on new connections had waited up to 6 s before the router read them, and the journal's `ttft_s` and `first_byte_s` did not include that wait.

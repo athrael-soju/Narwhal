@@ -15,9 +15,7 @@ from uvicorn.config import STARTUP_FAILURE
 
 from narwhal import cli
 from narwhal.cli import OPEN_MAX, raise_open_file_limit, serve
-from narwhal.runtime.listeners import ACCEPT_LISTENERS
-
-uvloop = pytest.importorskip("uvloop")
+from narwhal.runtime.listeners import ACCEPT_LISTENERS, add_listeners
 
 UNLIMITED = resource.RLIM_INFINITY
 
@@ -161,14 +159,23 @@ def test_serve_raises_open_file_limit_on_startup(limits, tmp_path):
 
 
 async def _no_content(scope, receive, send) -> None:
+    if scope["type"] == "lifespan":
+        while (message := await receive())["type"] != "lifespan.shutdown":
+            await send({"type": "lifespan.startup.complete"})
+        LIFESPAN.append(message["type"])
+        await send({"type": "lifespan.shutdown.complete"})
+        return
     await send({"type": "http.response.start", "status": 204, "headers": []})
     await send({"type": "http.response.body", "body": b""})
 
 
+LIFESPAN: list[str] = []
+
+
 def _server() -> cli.YieldingServer:
-    """Router server on a free loopback port, without a lifespan."""
+    """Router server on a free loopback port, with a lifespan that its startup starts."""
     config = uvicorn.Config(
-        _no_content, host="127.0.0.1", port=0, lifespan="off", log_level="warning"
+        _no_content, host="127.0.0.1", port=0, lifespan="on", log_level="warning"
     )
     config.load()
     server = cli.YieldingServer(config)
@@ -185,9 +192,14 @@ async def _refused(port: int) -> bool:
     return False
 
 
+def _uvloop() -> asyncio.AbstractEventLoop:
+    uvloop = pytest.importorskip("uvloop")
+    return uvloop.new_event_loop()
+
+
 LOOPS = [
     pytest.param("asyncio", id="asyncio"),
-    pytest.param(("asyncio", {"loop_factory": uvloop.new_event_loop}), id="uvloop"),
+    pytest.param(("asyncio", {"loop_factory": _uvloop}), id="uvloop"),
 ]
 
 
@@ -198,16 +210,22 @@ async def test_router_server_listens_from_extra_listeners():
     await server.startup()
     ports = {each.sockets[0].getsockname()[1] for each in server.servers}
     port = next(iter(ports))
-    reader, writer = await asyncio.open_connection("127.0.0.1", port)
-    writer.write(b"GET / HTTP/1.1\r\nHost: router\r\nConnection: close\r\n\r\n")
-    status = await reader.readline()
-    writer.close()
+    # More connections than listeners, so that the extra listeners serve some on either loop.
+    statuses = await asyncio.gather(*(_get(port) for _ in range(4 * ACCEPT_LISTENERS)))
     await server.shutdown()
 
     assert len(server.servers) == ACCEPT_LISTENERS
     assert len(ports) == 1
-    assert status.startswith(b"HTTP/1.1 204")
+    assert all(status.startswith(b"HTTP/1.1 204") for status in statuses)
     assert await _refused(port)
+
+
+async def _get(port: int) -> bytes:
+    reader, writer = await asyncio.open_connection("127.0.0.1", port)
+    writer.write(b"GET / HTTP/1.1\r\nHost: router\r\nConnection: close\r\n\r\n")
+    status = await reader.readline()
+    writer.close()
+    return status
 
 
 @pytest.mark.anyio
@@ -219,10 +237,34 @@ async def test_failed_extra_listener_stops_startup(monkeypatch):
         raise OSError(errno.EMFILE, "Too many open files")
 
     monkeypatch.setattr(cli, "add_listeners", fail)
+    LIFESPAN.clear()
     server = _server()
 
     with pytest.raises(SystemExit) as stopped:
         await server.startup()
 
     assert stopped.value.code == STARTUP_FAILURE
+    assert LIFESPAN == ["lifespan.shutdown"]
     assert await _refused(ports[0])
+
+
+@pytest.mark.anyio
+async def test_failed_listener_closes_the_added_ones(monkeypatch):
+    sock = socket.create_server(("127.0.0.1", 0))
+    loop = asyncio.get_running_loop()
+    base = await loop.create_server(asyncio.Protocol, sock=sock)
+    create_server = loop.create_server
+    added: list[asyncio.Server] = []
+
+    async def fail_third(*args, **kwargs) -> asyncio.Server:
+        if len(added) == 2:
+            raise OSError(errno.EMFILE, "Too many open files")
+        added.append(await create_server(*args, **kwargs))
+        return added[-1]
+
+    monkeypatch.setattr(loop, "create_server", fail_third)
+    with pytest.raises(OSError, match="Too many open files"):
+        await add_listeners([base], asyncio.Protocol, backlog=8)
+    base.close()
+
+    assert [server.is_serving() for server in added] == [False, False]

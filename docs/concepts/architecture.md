@@ -94,7 +94,7 @@ Each fallback increments `narwhal_media_length_estimates_total` and logs `estima
 
 ## Parts of the router
 
-The router is one process with one event loop. Its HTTP server listens on 16 descriptors of the same socket, because uvloop accepts one new connection per descriptor in each loop turn, and a burst of new connections would otherwise wait seconds under load. The first four parts below serve each request. The role controller and the monitoring loop work between requests, and the journal records both:
+The router is one process with one event loop. The first four parts below serve each request. The role controller and the monitoring loop work between requests, and the journal records both:
 
 - **Ingress**: The middleware that counts each completion request, enforces the in-flight limit and authenticates control requests.
 - **Sizer**: The part that counts the prompt tokens of a request and matches the prompt against the prefix caches of the engines.
@@ -105,6 +105,8 @@ The router is one process with one event loop. Its HTTP server listens on 16 des
 - **Journal**: The JSON Lines file that receives one row for each request and one row for each control event.
 
 Every price comes from the engine profiles, which the deployment measures before the router starts. See [Profiles and cost models](profiles.md).
+
+The router's HTTP server serves each listening socket from 16 listeners, each on its own descriptor of the socket. The uvloop event loop accepts one new connection per listener in each turn, and under load a turn takes 20 to 30 ms. With one listener, requests on new connections waited up to 6 s during bursts before the router read them.
 
 ## Monitoring loop
 
