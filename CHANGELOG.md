@@ -6,6 +6,20 @@ All notable changes to Narwhal are documented in this file. Releases after 0.52.
 
 <!-- towncrier release notes start -->
 
+## [0.59.0] - 2026-12-15
+
+### Highlights
+
+- **Zero HTTP 504s and faster first-token delivery under load:** Extending sequential decode timeouts for projected slot waits, flushing streaming first tokens without extra loop turns, and accepting up to 16 uvloop connections per socket per turn cut HTTP 504s to 0 across sustained, decode-heavy, and burst loads on an 8-GPU B200 vLLM fleet (down from 1,187, 245, and 2,005 in 0.58.0) and raised burst attainment from 75.06% to 82.51%.
+- **Non-blocking role evaluation:** Caching decode capacity lookups and bucket totals removes 0.2 to 0.4 s event loop stalls during role evaluation, cutting HTTP 429 `router saturated` refusals to 0 (down from 75 to 148 per run) on an 8-engine SGLang fleet running the Azure code trace at 61 requests/s.
+
+### Fixed
+
+- On uvloop, the router accepts up to 16 new connections per listening socket on each event loop turn instead of 1. During traffic bursts, newly opened connections could stall for up to about 6 s before the router read them, outside the journal's `ttft_s` and `first_byte_s`.
+- Streaming responses now write HTTP headers and the first token immediately instead of waiting on extra event loop turns. Under sustained overload on eight vLLM engines, median lag from the journal's `first_byte_s` to the first token reaching the client dropped from 0.14 s to 0.02 s.
+- Role evaluation caches decode capacity lookups and bucket totals so it stops stalling the router's event loop for 0.2 to 0.4 s under load. On eight SGLang engines running the Azure code trace at 61 requests/s, HTTP 429 `router saturated` refusals dropped from 75 to 148 per run to 0.
+- With `serving.admission: predictive` and a sequential connector, the router extends a decode leg's first-token timeout when admission expects the request to wait for a decode slot. The extension covers the projected slot wait and slot headroom (up to the request's TTFT deadline), preventing HTTP 504 timeouts at `engine.first_token_timeout_s` when no retries remain.
+
 ## [0.58.0] - 2026-12-11
 
 ### Highlights
@@ -652,7 +666,8 @@ Narwhal's initial public release routes LLM inference across prefill and decode 
 
 See the configuration reference for defaults and the measurement guide for deployment requirements.
 
-[Unreleased]: https://github.com/athrael-soju/Narwhal/compare/v0.58.0...HEAD
+[Unreleased]: https://github.com/athrael-soju/Narwhal/compare/v0.59.0...HEAD
+[0.59.0]: https://github.com/athrael-soju/Narwhal/compare/v0.58.0...v0.59.0
 [0.58.0]: https://github.com/athrael-soju/Narwhal/compare/v0.57.0...v0.58.0
 [0.57.0]: https://github.com/athrael-soju/Narwhal/compare/v0.56.0...v0.57.0
 [0.56.0]: https://github.com/athrael-soju/Narwhal/compare/v0.55.1...v0.56.0
