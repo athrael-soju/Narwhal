@@ -50,14 +50,13 @@ class RequestStreamResponse(StreamingResponse):
             await self._close_upstream()
 
     async def stream_response(self, send: Send) -> None:
-        """Send the rest of the body after the head and the first batch."""
+        """Stream remaining body chunks after sending the response head and first batch."""
         async for chunk in self.body_iterator:
             body = chunk if isinstance(chunk, bytes | memoryview) else chunk.encode(self.charset)
             await send({"type": "http.response.body", "body": body, "more_body": True})
         await send({"type": "http.response.body", "body": b"", "more_body": False})
 
     async def _send_head(self, send: Send) -> None:
-        """Send the status, the headers and the first batch."""
         await send(
             {"type": "http.response.start", "status": self.status_code, "headers": self.raw_headers}
         )
@@ -105,13 +104,13 @@ class RequestStreamResponse(StreamingResponse):
             async with timer:
                 if self.lifecycle.ingress_timer is not None:
                     self.lifecycle.ingress_timer.reschedule(None)
-                # The head and the first batch go out before Starlette starts its task group,
-                # which would cost the first token another event loop turn.
+                # Write the response head and first batch before Starlette starts its task group,
+                # avoiding an extra event loop turn before the client receives the first token.
                 try:
                     await self._send_head(record_send)
                 except OSError:
-                    # The head goes out before Starlette's call, which converts this error only
-                    # for its own sends under ASGI 2.4.
+                    # Translate OSError to ClientDisconnect here because Starlette only does that
+                    # for sends inside its own __call__ under ASGI 2.4.
                     raise ClientDisconnect() from None
                 await super().__call__(scope, receive, record_send)
         except TimeoutError:

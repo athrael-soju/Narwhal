@@ -106,7 +106,7 @@ Each decision records the rule that applies in `eligibility_rule`. The controlle
 
 The pressure limit of the role that loses the engine is a projected ratio of at most `shrink`. Three cases lift the limit: the rule `mixed_pressure`, the rule `steady_demand` and a prefill surge. A `mixed_pressure` move needs a profile for every available engine and an objective that improves by more than zero.
 
-A prefill surge is a TTFT ratio above `controller.thresholds.expand`, on window or recent demand, while no departure toward prefill is in progress and the `risk` gate is not active after a decode leg missed its calibrated first-token limit. During a surge, a move to prefill is allowed when the decode ratio after the move is at most `expand`.
+A prefill surge happens when window or recent TTFT ratio rises above `controller.thresholds.expand`, no departure toward prefill is underway, and the `risk` gate is not active from a decode leg missing its calibrated first-token limit. During a surge, the controller can move an engine to prefill when the resulting decode ratio is at most `expand`.
 
 ### Recent demand
 
@@ -137,7 +137,7 @@ Until then, the decision is `held` with the reason `waiting for sustained demand
 
 A move from decode to prefill removes decode capacity, which a rise in decode demand would need back. The controller therefore requires evidence before it makes one.
 
-The evidence counts the arrivals since the latest restart event, over at most `controller.reactive.evidence_max_span_s`. Two events restart the collection: a decode leg with no first token within its calibrated [first-token limit](kv-handoff.md#first-token-limit), and a move of an engine to decode. The evidence is closed when one of these is true:
+Evidence counts arrivals since the latest restart event, up to `controller.reactive.evidence_max_span_s`. Either a decode leg missing its calibrated [first-token limit](kv-handoff.md#first-token-limit) or an engine moving to decode restarts collection. The evidence is closed when one of these is true:
 
 - The arrivals span at least `controller.reactive.evidence_span_s` and number at least `controller.reactive.evidence_min_arrivals`.
 - The arrivals span `evidence_max_span_s`.
@@ -150,7 +150,7 @@ The evidence counts the arrivals since the latest restart event, over at most `c
 - **`trend`**: The evidence is closed, the last `controller.reactive.evidence_span_s` has at least `evidence_min_arrivals` arrivals, and the decode work over that span exceeds the window estimate by more than the fraction `controller.reactive.demand_rise_tolerance`.
 - **`none`**: The evidence allows the move.
 
-The controller scores a move to prefill with the larger of the two decode estimates. In a regular evaluation, while the TTFT ratio on window or recent demand is above `controller.thresholds.shrink`, the gates do not block a move to prefill. The exception is the `risk` gate after a decode leg with no first token within its calibrated first-token limit.
+The controller scores a move to prefill using the larger of the two decode estimates. In a regular evaluation, when window or recent TTFT ratio exceeds `controller.thresholds.shrink`, demand gates do not block a move to prefill, except when a decode leg missing its calibrated first-token limit triggered the `risk` gate.
 
 ## Guards on the move
 

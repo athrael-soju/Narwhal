@@ -288,8 +288,8 @@ def test_pricing_without_profiles_learns_output_estimates(model, clock):
         model.saw_completion(100, 100, observed)
 
     demand = model.price_profiles(clock(), window_s=60.0, step_s=1.0, profiles=())
-    # Past 128 shapes in a bucket the history overflows, and the estimates fall back to the last
-    # ones learned, here by the pricing above.
+    # Exceeding 128 shapes in a bucket triggers overflow, forcing refresh_output_estimates() to
+    # fall back to the estimates learned during the earlier price_profiles() call.
     for n in range(200):
         model.saw_completion(100 + n, 100, 50)
 

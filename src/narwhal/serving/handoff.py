@@ -15,7 +15,7 @@ def handoff_bound(router: NarwhalRouter, iid: str) -> float | None:
 
 
 def first_token_limit(router: NarwhalRouter, iid: str, *, seat_wait_s: float = 0.0) -> float:
-    """First-token timeout of a decode leg, plus lent prefill and priced seat wait (0 stays 0)."""
+    """Decode first-token timeout plus lent prefill and seat wait, or 0 when unbounded."""
     limit = router.cfg.first_token_timeout_s
     if not limit:
         return limit
