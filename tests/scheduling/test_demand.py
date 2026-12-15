@@ -222,19 +222,19 @@ def test_repricing_reuses_decode_capacities(model, clock, monkeypatch):
 @pytest.mark.parametrize(
     ("slope", "correction", "tpot_s"),
     [
-        pytest.param(1e-5, 1.0, 0.05, id="other-profile"),
+        pytest.param(1e-5, 1.0, 0.05, id="refit-profile"),
         pytest.param(None, 1.5, 0.05, id="other-correction"),
         pytest.param(None, 1.0, 0.03, id="other-tpot"),
     ],
 )
-def test_repricing_with_other_inputs(model, clock, make_profile, slope, correction, tpot_s):
+def test_repricing_matches_a_fresh_model(model, clock, make_profile, slope, correction, tpot_s):
     fresh = DemandModel(model.monitor, model.scheduler, clock, window_s=60.0, bucket_s=1.0)
     fresh.started_at = model.started_at
     for each in (model, fresh):
         for _ in range(20):
             each.saw_arrival(1000, wanted_len=200)
     base = (make_profile("d0", tpot_slope=1e-6),)
-    other = base if slope is None else (make_profile("d1", tpot_slope=slope),)
+    other = base if slope is None else (make_profile("d0", tpot_slope=slope),)
 
     def decode(each, profiles, scale):
         return each.price_profiles(
@@ -249,27 +249,46 @@ def test_repricing_with_other_inputs(model, clock, make_profile, slope, correcti
     assert after > before
 
 
-def test_pricing_without_profiles_reads_no_window_rows(model, clock, monkeypatch):
+def test_pricing_without_profiles_reads_no_window_rows(model, clock, monkeypatch, request_for):
+    model.saw_arrival(1000, wanted_len=100)
+    model.sample()
+    clock.advance(30.0)
     model.saw_arrival(1000, wanted_len=100)
     model.saw_completion(1000, 100, 80)
     model.unsized_pending = 1
+    model.monitor.dispatched("d2", request_for("r0", 20_000, "decode"))
+    model.sample()
 
     def unexpected(*_args, **_kwargs):
         raise AssertionError("read window rows without profiles")
 
     monkeypatch.setattr(model.arrivals, "rows", unexpected)
     monkeypatch.setattr(model.expected_decode, "rows", unexpected)
-    demand = model.price_profiles(clock(), window_s=60.0, step_s=1.0, profiles=())
+    demand = model.price_profiles(
+        clock(), window_s=60.0, step_s=1.0, profiles=(), horizon_s=10.0, resident_s=5.0
+    )
 
     assert demand == Demand(
         prefill_engines=0.0,
-        decode_engines=0.0,
-        arrivals=2,
+        decode_engines=pytest.approx(0.5),
+        arrivals=3,
         output_observations=1,
         complete=False,
         arrivals_beyond_profile=0,
         unsized_offers=1,
     )
+
+
+def test_pricing_without_profiles_learns_output_estimates(model, clock):
+    for observed in (40, 50, 60):
+        model.saw_completion(100, 100, observed)
+
+    demand = model.price_profiles(clock(), window_s=60.0, step_s=1.0, profiles=())
+    for n in range(200):
+        model.saw_completion(100 + n, 100, 50)
+
+    assert demand.complete is False
+    assert model.refresh_output_estimates()[0] == {(128, 128): 0.5}
 
 
 def test_pricing_with_each_set_of_output_estimates(model, clock):

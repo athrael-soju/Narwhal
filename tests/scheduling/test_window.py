@@ -208,6 +208,26 @@ def test_count_after_replace(clock, window):
 def test_count_drops_buckets_past_retention(clock, window):
     window.add(1)
     clock.advance(20.0)
-    window.add(2)
 
+    assert window.count(0.0) == 0
+    window.add(2)
     assert window.count(0.0) == 1
+
+
+def test_count_includes_an_observation_at_the_cutoff(clock, window):
+    window.add(1, at=clock() - 5.0)
+
+    assert window.count(clock() - 5.0) == 1
+
+
+def test_count_skips_an_observation_older_than_retention(clock, window):
+    window.add(1, at=clock() - 20.0)
+
+    assert window.count(0.0) == 0
+
+
+@pytest.mark.parametrize("since", [-math.inf, math.nan, 1e308])
+def test_count_from_a_cutoff_out_of_range(clock, window, since):
+    window.add(1)
+
+    assert window.count(since) == (1 if since == -math.inf else 0)

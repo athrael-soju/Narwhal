@@ -23,6 +23,8 @@ CAPACITY_STEPS_PER_OCTAVE = 16
 
 _PRICE_MEMO_LIMIT = 65536
 _PRICE_MEMO_SETS = 64
+# The decode correction changes most steps, so older capacity sets are rarely reused.
+_CAPACITY_SETS = 8
 
 
 @dataclass(frozen=True)
@@ -369,7 +371,7 @@ class DemandModel:
         # The controller prices the same profiles with the same correction several times a step.
         # Each entry keeps its profiles alive, so their ids can't be reused while it holds them.
         key = (tuple(id(p) for p in profiles), correction, self.scheduler.slo.tpot_s)
-        if key not in self._capacities and len(self._capacities) >= _PRICE_MEMO_SETS:
+        if key not in self._capacities and len(self._capacities) >= _CAPACITY_SETS:
             self._capacities.clear()
         capacities = self._capacities.setdefault(key, (profiles, {}))[1]
         if len(capacities) > _PRICE_MEMO_LIMIT:
