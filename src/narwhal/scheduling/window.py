@@ -47,6 +47,8 @@ class DemandWindow(Generic[T]):
         self._merge = merge
         self._buckets: dict[int, dict[T, Cohort[T]]] = {}
         self._overflow: dict[int, Cohort[T]] = {}
+        # Observations in each bucket. A cohort's last time falls in its own bucket.
+        self._totals: dict[int, int] = {}
         self._head = math.floor(clock() / bucket_s)
 
     def prune(self, now: float | None = None) -> None:
@@ -59,6 +61,7 @@ class DemandWindow(Generic[T]):
         for old in [key for key in self._buckets if key < cutoff]:
             del self._buckets[old]
             self._overflow.pop(old, None)
+            self._totals.pop(old, None)
 
     def add(self, value: T, *, at: float | None = None) -> Cohort[T] | None:
         """Record one observation and return its cohort."""
@@ -69,6 +72,7 @@ class DemandWindow(Generic[T]):
         if index < self._head - math.ceil(self.retained_s / self.bucket_s):
             return None
         bucket = self._buckets.setdefault(index, {})
+        self._totals[index] = self._totals.get(index, 0) + 1
         row = bucket.get(value)
         if row is None:
             if len(bucket) < self.max_shapes:
@@ -99,6 +103,7 @@ class DemandWindow(Generic[T]):
         if not row.overflow and row.value == value:
             return row
         row.count -= 1
+        self._totals[index] -= 1
         if at == row.last:
             row.last_certain = False
         if not row.count:
@@ -122,7 +127,17 @@ class DemandWindow(Generic[T]):
 
     def count(self, since: float | None = None) -> int:
         """Number of observations since a time."""
-        return sum(row.count for row in self.rows(since))
+        self.prune()
+        cutoff = self._clock() - self.retained_s if since is None else since
+        edge = math.floor(cutoff / self.bucket_s)
+        total = sum(count for index, count in self._totals.items() if index > edge)
+        bucket = self._buckets.get(edge)
+        if bucket is not None:
+            total += sum(row.count for row in bucket.values() if row.last >= cutoff)
+        overflow = self._overflow.get(edge)
+        if overflow is not None and overflow.last >= cutoff:
+            total += overflow.count
+        return total
 
     def evidence(self, since: float) -> tuple[int, float | None]:
         """Number and earliest time of the observations certain to fall at or after a time."""
@@ -141,6 +156,7 @@ class DemandWindow(Generic[T]):
         """Remove every observation."""
         self._buckets.clear()
         self._overflow.clear()
+        self._totals.clear()
 
     def summary(self) -> dict[str, int | float]:
         """Size and bounds of the retained history."""

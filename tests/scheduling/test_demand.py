@@ -6,6 +6,7 @@ import math
 
 import pytest
 
+from narwhal.profiling.model import Profile
 from narwhal.scheduling.demand import Arrival, DemandModel, rounded
 
 
@@ -195,3 +196,48 @@ def test_history_summary_reports_each_window(model):
 @pytest.mark.parametrize(("value", "result"), [(1.23456789, 1.234568), (math.inf, None)])
 def test_rounded_rounds_finite_values_and_drops_the_rest(value, result):
     assert rounded(value) == result
+
+
+def test_pricing_the_same_profiles_again_reuses_their_decode_capacities(model, clock, monkeypatch):
+    for n in range(20):
+        model.saw_arrival(100 + 37 * n, wanted_len=50 + 11 * n)
+    calls = []
+    decode_rps = Profile.decode_rps
+
+    def counted(self, *args, **kwargs):
+        calls.append(self.iid)
+        return decode_rps(self, *args, **kwargs)
+
+    monkeypatch.setattr(Profile, "decode_rps", counted)
+    _, first = price(model, clock)
+    priced = len(calls)
+    _, again = price(model, clock, horizon_s=30.0)
+
+    assert priced > 0
+    assert len(calls) == priced
+    assert again == pytest.approx(first)
+
+
+def test_pricing_without_profiles_reads_no_decode_rows(model, clock, monkeypatch):
+    model.saw_arrival(1000, wanted_len=100)
+
+    def unexpected(*_args, **_kwargs):
+        raise AssertionError("priced a decode row without profiles")
+
+    monkeypatch.setattr(model, "_expected_output", unexpected)
+    demand = model.price_profiles(clock(), window_s=60.0, step_s=1.0, profiles=())
+
+    assert (demand.prefill_engines, demand.complete, demand.arrivals) == (0.0, False, 1)
+
+
+def test_new_output_estimates_reprice_decode_demand(model, clock):
+    for _ in range(10):
+        model.saw_arrival(100, wanted_len=1000)
+    _, wanted = price(model, clock)
+    for _ in range(10):
+        model.saw_completion(100, 1000, 100)
+    model.refresh_output_estimates()
+
+    _, learned = price(model, clock)
+
+    assert 0.0 < learned < wanted

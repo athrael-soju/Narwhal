@@ -178,3 +178,27 @@ def test_weighted_median_matches_the_median_of_the_expanded_values(values, media
 def test_weighted_median_rejects_values_without_observations():
     with pytest.raises(ValueError, match="observations"):
         weighted_median([(1.0, 0)])
+
+
+def test_count_from_inside_a_bucket_counts_its_later_cohorts_and_every_later_bucket(clock, window):
+    window.add(1, at=clock() - 3.8)
+    window.add(2, at=clock() - 3.3)
+    window.add(2, at=clock() - 3.3)
+    window.add(3, at=clock() - 1.5)
+    window.add(4, at=clock() - 1.2)
+    window.add(5, at=clock() - 1.1)
+
+    assert window.count(clock() - 3.5) == 5
+    assert window.count(clock() - 1.15) == 1
+    assert window.count() == 6
+    assert window.count(clock() - 3.5) == sum(row.count for row in window.rows(clock() - 3.5))
+
+
+def test_count_follows_a_replaced_observation(clock, window):
+    row = window.add(1, at=clock() - 2.5)
+    window.add(1, at=clock() - 2.5)
+
+    window.replace(row, 2, at=clock() - 2.5)
+
+    assert window.count(clock() - 3.0) == 2
+    assert sorted((r.value, r.count) for r in window.rows()) == [(1, 1), (2, 1)]

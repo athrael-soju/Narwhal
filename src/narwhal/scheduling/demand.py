@@ -84,6 +84,14 @@ class DemandModel:
                 dict[tuple[int, tuple[tuple[str, int], ...]], tuple[float, bool]],
             ],
         ] = {}
+        self._capacities: dict[
+            tuple[tuple[int, ...], float, float],
+            tuple[tuple[Profile, ...], dict[tuple[int, int], float | None]],
+        ] = {}
+        self._decode_shapes: tuple[
+            OutputEstimates | None,
+            dict[tuple[int, int, bool], tuple[tuple[int, int], tuple[int, int]] | None],
+        ] = (None, {})
         self.started_at = clock()
         self.unsized_pending = 0
         self.unsized = DemandWindow[bool](
@@ -253,6 +261,19 @@ class DemandModel:
         parsed = self.arrivals.count(h0)
         unsized = self.unsized.count(h0) + self.unsized_pending
         demand_complete = bool(profiles) and (parsed > 0 or not unsized)
+        if not profiles:
+            # Without profiles no arrival or decode row can be priced, so the demand is incomplete.
+            return Demand(
+                prefill_engines=0.0,
+                decode_engines=self.resident_demand(
+                    now, window_s if resident_s is None else resident_s
+                ),
+                arrivals=self.arrival_count(now - window_s),
+                output_observations=self.observed_decode.count(now - 4 * window_s),
+                complete=False,
+                arrivals_beyond_profile=0,
+                unsized_offers=unsized,
+            )
         prefill = 0.0
         beyond = 0
         prices = self._prices_for(profiles, prefill_iids)
@@ -271,9 +292,8 @@ class DemandModel:
         expected_decode = 0.0
         estimates = self._output_estimates() if estimates is None else estimates
         correction = self._decode_correction() if correction is None else correction
-        capacities: dict[tuple[int, int], float | None] = {}
-        exact_capacities: dict[tuple[int, int], float | None] = {}
-        buckets: dict[tuple[int, int, bool], tuple[tuple[int, int], tuple[int, int]] | None] = {}
+        capacities = self._capacities_for(profiles, correction)
+        buckets = self._shapes_for(estimates)
         for expected_row in self.expected_decode.rows(h0):
             input_len, wanted_len = expected_row.value
             expected_shape = (input_len, wanted_len, expected_row.overflow)
@@ -300,9 +320,9 @@ class DemandModel:
                 capacities[key] = self._shape_capacity(profiles, key, correction)
             capacity = capacities[key]
             if not capacity:
-                if exact not in exact_capacities:
-                    exact_capacities[exact] = self._shape_capacity(profiles, exact, correction)
-                capacity = exact_capacities[exact]
+                if exact not in capacities:
+                    capacities[exact] = self._shape_capacity(profiles, exact, correction)
+                capacity = capacities[exact]
             if not capacity:
                 demand_complete = False
                 continue
@@ -334,6 +354,27 @@ class DemandModel:
         if len(prices) > _PRICE_MEMO_LIMIT:
             prices.clear()
         return prices
+
+    def _shapes_for(
+        self, estimates: OutputEstimates
+    ) -> dict[tuple[int, int, bool], tuple[tuple[int, int], tuple[int, int]] | None]:
+        # The capacity shapes of decode rows depend only on the output estimates.
+        known, shapes = self._decode_shapes
+        if known is not estimates or len(shapes) > _PRICE_MEMO_LIMIT:
+            self._decode_shapes = (estimates, {})
+        return self._decode_shapes[1]
+
+    def _capacities_for(
+        self, profiles: tuple[Profile, ...], correction: float
+    ) -> dict[tuple[int, int], float | None]:
+        # The controller prices the same profiles with the same correction several times a step.
+        key = (tuple(id(p) for p in profiles), correction, self.scheduler.slo.tpot_s)
+        if key not in self._capacities and len(self._capacities) >= _PRICE_MEMO_SETS:
+            self._capacities.clear()
+        capacities = self._capacities.setdefault(key, (profiles, {}))[1]
+        if len(capacities) > _PRICE_MEMO_LIMIT:
+            capacities.clear()
+        return capacities
 
     def _shape_capacity(
         self, profiles: tuple[Profile, ...], key: tuple[int, int], correction: float
