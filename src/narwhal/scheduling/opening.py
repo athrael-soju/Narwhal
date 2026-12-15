@@ -133,6 +133,10 @@ def open_split(scheduler: GlobalScheduler, prefill: int) -> int:
     return len(scheduler.monitor.pool(Role.PREFILL))
 
 
+def _live(scheduler: GlobalScheduler) -> frozenset[str]:
+    return frozenset(inst.iid for role in Role for inst in scheduler.live_instances(role))
+
+
 def open_fleet(scheduler: GlobalScheduler, configured: int) -> None:
     """Move engines to the opening split, from the configured count or the profiles."""
     found = opening_target(scheduler, configured)
@@ -147,3 +151,17 @@ def open_fleet(scheduler: GlobalScheduler, configured: int) -> None:
         "fleet file" if source == "configured" else "profiles",
         reached,
     )
+    # Unavailable engines can leave the split short: resume_opening moves more when they return.
+    scheduler.opening_short = prefill if reached < prefill and not scheduler.advisory else 0
+    scheduler.opening_live = _live(scheduler)
+
+
+def resume_opening(scheduler: GlobalScheduler) -> None:
+    """Move more engines toward a short opening split after the set of live engines changes."""
+    if not scheduler.opening_short or (live := _live(scheduler)) == scheduler.opening_live:
+        return
+    scheduler.opening_live = live
+    reached = open_split(scheduler, scheduler.opening_short)
+    log.info("opening split: %d prefill engines, %d reached", scheduler.opening_short, reached)
+    if reached >= scheduler.opening_short:
+        scheduler.opening_short = 0

@@ -58,7 +58,7 @@ The router writes the handoff at the end of every monitoring pass, after a role 
 | `events` | list | Last 200 lifecycle events. Each has the fields of an `engine_lifecycle` journal row without `schema`, `schema_version` and `run`. |
 | `engine_restart_policy` | string | `individual` or `whole_wave`. A router refuses a handoff whose policy differs from its own. |
 | `process_starts` | object | Process start time of each engine, by engine ID. |
-| `opening_pending` | boolean | Whether the router moves engines to the [opening split](../../concepts/role-control.md#opening-split) when the open wave completes. A router reads a missing field as `false`. |
+| `opening_pending` | boolean | Whether the router moves engines to the [opening split](../../concepts/role-control.md#opening-split) when the active restart wave completes. A router reads a missing field as `false`. |
 
 ### Drain record
 

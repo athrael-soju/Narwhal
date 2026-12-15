@@ -78,7 +78,13 @@ def render_demand(state: dict) -> Iterator[Metric]:
         )
 
 
-FLIP_KEYS = ("decode_floor:decode", "floor_recovery:prefill", "reactive:decode", "reactive:prefill")
+FLIP_KEYS = (
+    "decode_floor:decode",
+    "floor_recovery:prefill",
+    "opening:prefill",
+    "reactive:decode",
+    "reactive:prefill",
+)
 
 
 def render_controller(state: dict) -> Iterator[Metric]:

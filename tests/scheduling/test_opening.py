@@ -7,10 +7,12 @@ from urllib.parse import urlsplit
 import pytest
 
 from narwhal.scheduling.opening import (
+    open_fleet,
     open_split,
     opening_target,
     profiled_prefill,
     reference_prompts,
+    resume_opening,
 )
 from narwhal.types import Role
 
@@ -230,9 +232,57 @@ def test_opening_counts_switching_engines(build):
     assert len(scheduler.monitor.pool(Role.PREFILL)) == 4
 
 
-@pytest.mark.parametrize("kwargs", [{"advisory": True}, {"pinned": {"d1", "d2", "d3"}}])
-def test_opening_stops_at_role_guards(build, kwargs):
-    scheduler = build("PDDD", **kwargs)
+def test_opening_stops_at_pinned_engines(build):
+    scheduler = build("PDDD", pinned={"d1", "d2", "d3"})
 
     assert open_split(scheduler, 3) == 1
     assert scheduler.roles.flips == []
+
+
+def test_advisory_opening_records_first_move(build):
+    scheduler = build("PDDD", advisory=True)
+
+    assert open_split(scheduler, 3) == 1
+    assert scheduler.roles.flips == []
+    assert scheduler.roles.control_snapshot()["decisions"] == {"opening:advisory": 1}
+
+
+def test_short_opening_resumes_when_engines_return(build):
+    scheduler = build("PDDDDDDD")
+    for iid in ("d1", "d2", "d3", "d4", "d5"):
+        scheduler.availability.eject(iid, "test")
+
+    open_fleet(scheduler, 4)
+    assert len(scheduler.monitor.pool(Role.PREFILL)) == 2
+    resume_opening(scheduler)
+    assert len(scheduler.monitor.pool(Role.PREFILL)) == 2
+
+    for iid in ("d1", "d2", "d3", "d4", "d5"):
+        scheduler.availability.record_answer(iid, "health")
+    resume_opening(scheduler)
+
+    assert len(scheduler.monitor.pool(Role.PREFILL)) == 4
+    assert scheduler.opening_short == 0
+
+
+def test_role_change_ends_short_opening(build):
+    scheduler = build("PDDDDDDD")
+    for iid in ("d1", "d2", "d3", "d4", "d5"):
+        scheduler.availability.eject(iid, "test")
+    open_fleet(scheduler, 4)
+    for iid in ("d1", "d2", "d3", "d4", "d5"):
+        scheduler.availability.record_answer(iid, "health")
+
+    assert scheduler.roles.flip(Role.PREFILL, "reactive", bypass_dwell=True) is not None
+    resume_opening(scheduler)
+
+    assert scheduler.opening_short == 0
+    assert len(scheduler.monitor.pool(Role.PREFILL)) == 3
+
+
+def test_advisory_opening_never_resumes(build):
+    scheduler = build("PDDD", advisory=True)
+
+    open_fleet(scheduler, 3)
+
+    assert scheduler.opening_short == 0

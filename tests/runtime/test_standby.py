@@ -317,7 +317,7 @@ async def test_a_standby_starts_a_free_witness_lease_cold_without_a_handoff(
 
 
 @pytest.mark.anyio
-async def test_a_cold_takeover_opens_at_the_configured_split(
+async def test_cold_takeover_opens_at_configured_split(
     make_router, write_profiles, make_witness, tmp_path, witness_transport, token, clock, wall
 ):
     write_profiles(["p0", "d0", "d1"])
@@ -351,7 +351,7 @@ async def test_a_cold_takeover_opens_at_the_configured_split(
 
 
 @pytest.mark.anyio
-async def test_a_warm_takeover_keeps_the_roles_of_the_handoff(
+async def test_warm_takeover_keeps_handoff_roles(
     make_router, write_profiles, handoff, lease, token
 ):
     write_profiles(["p0", "d0", "d1"])

@@ -30,16 +30,16 @@ An engine with `pin` set in the fleet file keeps its role.
 
 A router that starts or takes over without a [state handoff](../reference/files/router-state.md#state-handoff) moves decode engines to prefill until it reaches an opening split:
 
-- With `controller.opening_prefill` set, the router opens with that many prefill engines.
-- Otherwise it prices requests of 256 output tokens with the profiles and the TPOT target, as the demand model does. It opens at the split least short of the best at the shortest, middle and longest prompt every profile measured, or at 1,024 tokens.
+- When set, `controller.opening_prefill` gives the prefill count.
+- Otherwise it prices requests of 256 output tokens with the profiles and the TPOT target at the shortest, geometric mean and longest prompt every profile measured, or at 1,024 tokens. It opens at the split least short of the best at each prompt.
 
-The router counts unavailable engines in the split, stays within `min_prefill` and `min_decode`, and opens after any restart wave completes. Each move has the caller `opening` and the reason `opening split`. It moves decode engines from the URL host with the fewest prefill engines first. Advisory mode records only the first move.
+The router counts unavailable engines in the split and moves more as they return, until it reaches the split or the role controller acts. It stays within `min_prefill` and `min_decode`, waits for any restart wave, and moves engines from the host with the fewest prefill engines first. In advisory mode, the router records only the first move.
 
 The router keeps the fleet file's roles when:
 
 - `opening_prefill` is at or below the fleet file's prefill count.
 - Engines share a device, or every available decode engine is pinned.
-- `opening_prefill` is `0` and an engine has no profile, or the profiles share no measured prompt length or miss a reference request or its TPOT target.
+- `opening_prefill` is `0` and an engine has no profile, the measured prompt ranges don't overlap, or a profile doesn't cover a reference request or its TPOT target.
 
 ## Evaluation timing
 

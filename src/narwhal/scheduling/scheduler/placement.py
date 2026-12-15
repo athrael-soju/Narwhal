@@ -79,6 +79,9 @@ class GlobalScheduler:
         self.recheck_cache_evidence: Callable[[Request, float], None] | None = None
         self.roles = RoleChanges(self, flip_history)
         self.unserved = 0
+        # Opening prefill count not yet reached, and the live engines at the last attempt.
+        self.opening_short = 0
+        self.opening_live: frozenset[str] = frozenset()
         self.outcomes = OutcomeWindow(clock, outcome_bucket_s, outcome_retained_s)
         self.slot_headroom = SlotWaitHeadroom(clock)
         self.slot_refusals = SlotRefusals(clock)

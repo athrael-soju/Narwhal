@@ -305,6 +305,8 @@ class RoleChanges:
             self._record_flip_refusal(target, "advisory mode")
             return None
         self._flip_counts[(by, target.value)] += 1
+        if by != "opening":
+            self.scheduler.opening_short = 0
         if self._last_flip_role.get(chosen.iid) not in (None, target):
             self._flip_reversals += 1
         self._last_flip_role[chosen.iid] = target

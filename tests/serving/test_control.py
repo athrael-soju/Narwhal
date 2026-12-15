@@ -273,7 +273,7 @@ async def test_router_opens_at_the_configured_split(build, connect, make_config,
     assert [row["reason"] for row in decisions if row["applied"]] == ["opening split"] * 2
 
 
-async def test_a_resumed_router_keeps_the_roles_of_its_handoff(build, connect, make_config):
+async def test_resumed_router_keeps_handoff_roles(build, connect, make_config):
     first = build(make_config(FOUR, opening_prefill=2))
     await connect(first)
     async with first.router.lifespan_context(first):
@@ -286,7 +286,7 @@ async def test_a_resumed_router_keeps_the_roles_of_its_handoff(build, connect, m
     assert prefill_engines(resumed) == opened
 
 
-async def test_a_standby_keeps_the_roles_of_the_fleet_file(build, make_config):
+async def test_standby_keeps_fleet_file_roles(build, make_config):
     app = build(make_config(FOUR, opening_prefill=3))
     app.state.router.standby = True
 

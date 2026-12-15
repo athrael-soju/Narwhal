@@ -196,7 +196,7 @@ def test_a_whole_wave_holds_the_fleet_until_every_engine_is_readmitted(router):
     assert actions(router)[-1] == "wave_readmitted"
 
 
-def test_the_opening_split_waits_for_the_restart_wave(make_router, write_profiles):
+def test_opening_waits_for_restart_wave(make_router, write_profiles):
     write_profiles(ALL)
     router = make_router(opening_prefill=2)
     manager = router.lifecycle
@@ -294,7 +294,7 @@ def test_lifecycle_handoff_restores_holds_on_a_replacement_router(router, replac
     assert "d0" in replacement.scheduler.draining
 
 
-def test_a_replacement_router_opens_after_the_wave(make_router, write_profiles):
+def test_replacement_router_opens_after_wave(make_router, write_profiles):
     write_profiles(ALL)
     router, replacement = make_router(opening_prefill=2), make_router(opening_prefill=2)
     router.lifecycle.require_restart_wave("test")
