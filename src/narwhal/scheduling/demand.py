@@ -267,7 +267,7 @@ class DemandModel:
         arrivals = self.arrival_count(now - window_s)
         observations = self.observed_decode.count(now - 4 * window_s)
         if not profiles:
-            # Without profiles no arrival or decode row can be priced, so the demand is incomplete.
+            # Pricing needs profiles, so the demand is incomplete without them.
             return Demand(
                 prefill_engines=0.0,
                 decode_engines=resident,

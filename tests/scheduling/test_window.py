@@ -241,9 +241,11 @@ def test_count_skips_an_observation_older_than_retention(clock, window):
         pytest.param(math.nan, 0, id="nan"),
         pytest.param(math.inf, 0, id="infinity"),
         pytest.param(1e308, 0, id="far-future"),
+        pytest.param(-1e308, 1, id="far-past"),
     ],
 )
-def test_count_from_a_cutoff_far_from_now(clock, window, since, count):
+def test_count_from_a_cutoff_far_from_now(clock, since, count):
+    window = DemandWindow(clock, retained_s=10.0, bucket_s=0.5, merge=max)
     window.add(1)
 
     assert window.count(since) == count

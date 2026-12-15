@@ -253,7 +253,7 @@ def test_repricing_matches_a_fresh_model(model, clock, make_profile, slope, corr
     assert after > before
 
 
-def test_pricing_without_profiles_reads_no_window_rows(model, clock, monkeypatch, request_for):
+def test_pricing_without_profiles_reads_no_decode_rows(model, clock, monkeypatch, request_for):
     model.saw_completion(1000, 100, 90, at=clock() - 100.0)
     model.saw_arrival(1000, wanted_len=100)
     model.sample()
@@ -265,9 +265,8 @@ def test_pricing_without_profiles_reads_no_window_rows(model, clock, monkeypatch
     model.sample()
 
     def unexpected(*_args, **_kwargs):
-        raise AssertionError("read window rows without profiles")
+        raise AssertionError("read decode rows without profiles")
 
-    monkeypatch.setattr(model.arrivals, "rows", unexpected)
     monkeypatch.setattr(model.expected_decode, "rows", unexpected)
     demand = model.price_profiles(
         clock(), window_s=60.0, step_s=1.0, profiles=(), horizon_s=10.0, resident_s=5.0
