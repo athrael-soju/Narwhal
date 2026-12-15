@@ -7,12 +7,10 @@ from urllib.parse import urlsplit
 import pytest
 
 from narwhal.scheduling.opening import (
-    open_fleet,
     open_split,
     opening_target,
     profiled_prefill,
     reference_prompts,
-    resume_opening,
 )
 from narwhal.types import Role
 
@@ -69,27 +67,23 @@ def test_uncovered_reference_keeps_roles(make_profile):
 LIGHT_DECODE = {"ttft_b": 0.00005, "tpot_slope": 1e-7}
 
 
-def test_longer_measured_prompts_open_more_prefill_engines(make_profile):
-    reference = [make_profile(f"e{n}", **LIGHT_DECODE) for n in range(8)]
-    measured = [
-        make_profile(f"e{n}", **LIGHT_DECODE, prefill_min_tokens=1024, prefill_max_tokens=4096)
-        for n in range(8)
-    ]
+@pytest.mark.parametrize(
+    ("fields", "expected"),
+    [
+        (LIGHT_DECODE, 3),
+        (LIGHT_DECODE | {"prefill_min_tokens": 1024, "prefill_max_tokens": 4096}, 4),
+        (FAST_PREFILL, 4),
+        (FAST_PREFILL | {"prefill_min_tokens": 256, "prefill_max_tokens": 1024}, 3),
+    ],
+    ids=["reference", "longer-prompts", "fast-reference", "shorter-prompts"],
+)
+def test_measured_prompt_range_sets_opening(make_profile, fields, expected):
+    profiles = [make_profile(f"e{n}", **fields) for n in range(8)]
 
-    assert profiled_prefill(reference, 0.05, low=1, high=7) == 3
-    assert profiled_prefill(measured, 0.05, low=1, high=7) == 4
-
-
-def test_shorter_measured_prompts_open_fewer_prefill_engines(make_profile):
-    profiles = [
-        make_profile(f"e{n}", **FAST_PREFILL, prefill_min_tokens=256, prefill_max_tokens=1024)
-        for n in range(8)
-    ]
-
-    assert profiled_prefill(profiles, 0.05, low=1, high=7) == 3
+    assert profiled_prefill(profiles, 0.05, low=1, high=7) == expected
 
 
-def test_reference_prompts_span_the_shared_measured_range(make_profile):
+def test_reference_prompts_span_shared_measured_range(make_profile):
     profiles = [
         make_profile("e0", prefill_min_tokens=512, prefill_max_tokens=8192),
         make_profile("e1", prefill_min_tokens=1024, prefill_max_tokens=4096),
@@ -117,17 +111,20 @@ def test_disjoint_measured_ranges_keep_roles(make_profile):
     assert profiled_prefill(profiles, 0.05, low=1, high=3) is None
 
 
-def test_configured_opening_within_minimums(build):
-    scheduler = build("PDDDD", profile_fields=FAST_PREFILL)
+@pytest.mark.parametrize(
+    ("roles", "kwargs", "configured", "expected"),
+    [
+        ("PDDDD", {}, 3, 3),
+        ("PDDDD", {}, 9, 4),
+        ("PDDDDD", {"min_decode": 3}, 5, 3),
+        ("PPDDD", {}, 1, 2),
+    ],
+    ids=["within", "above-engines", "min-decode", "only-adds-prefill"],
+)
+def test_configured_opening_within_bounds(build, roles, kwargs, configured, expected):
+    scheduler = build(roles, **kwargs)
 
-    assert opening_target(scheduler, 3) == (3, "configured")
-    assert opening_target(scheduler, 9) == (4, "configured")
-
-
-def test_configured_opening_only_adds_prefill(build):
-    scheduler = build("PPDDD")
-
-    assert opening_target(scheduler, 1) == (2, "configured")
+    assert opening_target(scheduler, configured) == (expected, "configured")
 
 
 def test_unavailable_prefill_keeps_configured_roles(build):
@@ -137,12 +134,6 @@ def test_unavailable_prefill_keeps_configured_roles(build):
     assert opening_target(scheduler, 2) == (2, "configured")
     assert open_split(scheduler, 2) == 2
     assert scheduler.roles.flips == []
-
-
-def test_configured_opening_keeps_min_decode(build):
-    scheduler = build("PDDDDD", min_decode=3)
-
-    assert opening_target(scheduler, 5) == (3, "configured")
 
 
 def test_configured_opening_needs_no_profiles(build):
@@ -173,14 +164,6 @@ def test_opening_prices_every_engine(build, out):
     assert opening_target(scheduler, 0) == (4, "profiles")
     assert open_split(scheduler, 4) == 4
     assert not set(out) & {flip.iid for flip in scheduler.roles.flips}
-
-
-def test_unavailable_prefill_counts_toward_configured_split(build):
-    scheduler = build("PDDD")
-    scheduler.availability.eject("p0", "test")
-
-    assert opening_target(scheduler, 3) == (3, "configured")
-    assert open_split(scheduler, 3) == 3
 
 
 def test_one_engine_keeps_its_role(build):
@@ -214,14 +197,19 @@ def test_opening_moves_decode_engines_to_prefill(build):
     assert {flip.to for flip in scheduler.roles.flips} == {Role.PREFILL}
 
 
-def test_opening_spreads_prefill_across_hosts(build):
-    scheduler = build("PDDDPDDD")
+@pytest.mark.parametrize(
+    ("roles", "split", "expected"),
+    [("PDDDDDDD", 2, ["a", "b"]), ("PDDDPDDD", 4, ["a", "a", "b", "b"])],
+    ids=["one-prefill-host", "both-hosts"],
+)
+def test_opening_spreads_prefill_across_hosts(build, roles, split, expected):
+    scheduler = build(roles)
     for n, inst in enumerate(scheduler.monitor.instances.values()):
         inst.url = f"http://{'ab'[n // 4]}:{8000 + n}"
 
-    assert open_split(scheduler, 4) == 4
+    assert open_split(scheduler, split) == split
     hosts = sorted(urlsplit(i.url).hostname for i in scheduler.monitor.pool(Role.PREFILL))
-    assert hosts == ["a", "a", "b", "b"]
+    assert hosts == expected
 
 
 def test_opening_counts_switching_engines(build):
@@ -245,44 +233,3 @@ def test_advisory_opening_records_first_move(build):
     assert open_split(scheduler, 3) == 1
     assert scheduler.roles.flips == []
     assert scheduler.roles.control_snapshot()["decisions"] == {"opening:advisory": 1}
-
-
-def test_short_opening_resumes_when_engines_return(build):
-    scheduler = build("PDDDDDDD")
-    for iid in ("d1", "d2", "d3", "d4", "d5"):
-        scheduler.availability.eject(iid, "test")
-
-    open_fleet(scheduler, 4)
-    assert len(scheduler.monitor.pool(Role.PREFILL)) == 2
-    resume_opening(scheduler)
-    assert len(scheduler.monitor.pool(Role.PREFILL)) == 2
-
-    for iid in ("d1", "d2", "d3", "d4", "d5"):
-        scheduler.availability.record_answer(iid, "health")
-    resume_opening(scheduler)
-
-    assert len(scheduler.monitor.pool(Role.PREFILL)) == 4
-    assert scheduler.opening_short == 0
-
-
-def test_role_change_ends_short_opening(build):
-    scheduler = build("PDDDDDDD")
-    for iid in ("d1", "d2", "d3", "d4", "d5"):
-        scheduler.availability.eject(iid, "test")
-    open_fleet(scheduler, 4)
-    for iid in ("d1", "d2", "d3", "d4", "d5"):
-        scheduler.availability.record_answer(iid, "health")
-
-    assert scheduler.roles.flip(Role.PREFILL, "reactive", bypass_dwell=True) is not None
-    resume_opening(scheduler)
-
-    assert scheduler.opening_short == 0
-    assert len(scheduler.monitor.pool(Role.PREFILL)) == 3
-
-
-def test_advisory_opening_never_resumes(build):
-    scheduler = build("PDDD", advisory=True)
-
-    open_fleet(scheduler, 3)
-
-    assert scheduler.opening_short == 0

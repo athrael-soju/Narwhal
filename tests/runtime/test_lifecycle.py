@@ -311,6 +311,15 @@ def test_replacement_router_opens_after_wave(make_router, write_profiles):
     assert [flip.by for flip in replacement.scheduler.roles.flips] == ["opening"]
 
 
+def test_handoff_drops_pending_opening_without_wave(make_router):
+    router, replacement = make_router(opening_prefill=2), make_router(opening_prefill=2)
+    handoff = router.lifecycle.handoff() | {"opening_pending": True}
+
+    replacement.lifecycle.restore(handoff)
+
+    assert not replacement.lifecycle.opening_pending
+
+
 @pytest.mark.parametrize(
     ("change", "match"),
     [

@@ -8,11 +8,12 @@ import json
 import pytest
 
 from narwhal.config import EngineContract
+from narwhal.profiling.store import ProfileStore
 from narwhal.serving.app import create_app
 from narwhal.serving.startup import check_startup, open_roles
 from narwhal.types import Role
 
-from .conftest import AUTH, TOKEN, FakeLease
+from .conftest import AUTH, TOKEN, FakeLease, profile
 
 pytestmark = pytest.mark.anyio
 
@@ -250,18 +251,20 @@ FOUR = (("p0", Role.PREFILL), ("d0", Role.DECODE), ("d1", Role.DECODE), ("d2", R
 
 
 def prefill_engines(app):
+    """Sorted prefill engines of a router application."""
     return sorted(
         iid for iid, inst in app.state.router.monitor.instances.items() if inst.role is Role.PREFILL
     )
 
 
 def journal_events(tmp_path, app, event):
+    """Journal rows of one event type, once the journal is written."""
     app.state.router.journal.flush()
     rows = [json.loads(line) for line in (tmp_path / "journal.jsonl").read_text().splitlines()]
     return [row for row in rows if row.get("event") == event]
 
 
-async def test_router_opens_at_the_configured_split(build, connect, make_config, tmp_path):
+async def test_router_opens_at_configured_split(build, connect, make_config, tmp_path):
     app = build(make_config(FOUR, opening_prefill=3))
     await connect(app)
 
@@ -271,6 +274,23 @@ async def test_router_opens_at_the_configured_split(build, connect, make_config,
     assert len(opened) == 3
     decisions = journal_events(tmp_path, app, "controller_decision")
     assert [row["reason"] for row in decisions if row["applied"]] == ["opening split"] * 2
+
+
+async def test_router_opens_at_profiled_split(build, connect, make_config, tmp_path):
+    cfg = make_config(FOUR)
+    # Prefill of 1 ms per prompt token opens two of the four engines at prefill.
+    store = ProfileStore(cfg.profiles_path, load=False)
+    for iid, _ in FOUR:
+        store.put(dataclasses.replace(profile(iid), ttft_b=0.001))
+    app = build(cfg)
+    await connect(app)
+
+    async with app.router.lifespan_context(app):
+        opened = prefill_engines(app)
+
+    assert len(opened) == 2
+    decisions = journal_events(tmp_path, app, "controller_decision")
+    assert [row["reason"] for row in decisions if row["applied"]] == ["opening split"]
 
 
 async def test_resumed_router_keeps_handoff_roles(build, connect, make_config):

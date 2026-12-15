@@ -13,7 +13,6 @@ from typing import TYPE_CHECKING, Any
 import httpx
 
 from ..engines.wire import local_failure
-from ..scheduling.opening import resume_opening
 from ..types import Instance, Role
 from . import state as handoff_state
 from .lifecycle.identity import allow_profile_recovery, check_process_identities
@@ -439,7 +438,6 @@ async def monitor_once(router: NarwhalRouter, *, urgent: bool = False) -> Instan
         await readmit(router, interval * router.cfg.readmit_every)
         if controls_fleet(router):
             release_peers(router)
-            resume_opening(router.scheduler)
         if not router.lifecycle.lock.locked() and controls_fleet(router):
             complete_leaves(router)
     with router.monitoring.stage("transfer_refresh"):

@@ -178,6 +178,22 @@ def lease(lease_path, wall) -> FileLease:
     return FileLease(lease_path, "router-b:1", 5.0, wall_clock=wall)
 
 
+@pytest.fixture
+def witness_lease(make_witness, tmp_path, witness_transport, token, clock, wall) -> WitnessLease:
+    """Witness lease of the standby on a free witness whose lease time has passed."""
+    witness = make_witness(StateFile(tmp_path / "lease.json"), max_ttl_s=5.0)
+    clock.advance(5.0)
+    return WitnessLease(
+        "http://witness:8470",
+        "router-b:1",
+        5.0,
+        token,
+        transport=witness_transport(witness, Gate(token, wall_clock=wall)),
+        wall_clock=wall,
+        monotonic_clock=clock,
+    )
+
+
 async def shadow(router, lease, answers: Primary, token: str) -> None:
     """Run the standby against the fake primary until it takes over."""
     await standby_loop(
@@ -289,61 +305,21 @@ async def test_a_standby_refuses_an_earlier_release_handoff_that_the_lease_recor
 
 @pytest.mark.anyio
 async def test_a_standby_starts_a_free_witness_lease_cold_without_a_handoff(
-    standby, make_witness, tmp_path, witness_transport, token, clock, wall
+    standby, witness_lease, token
 ):
-    witness = make_witness(StateFile(tmp_path / "lease.json"), max_ttl_s=5.0)
-    clock.advance(5.0)
-    lease = WitnessLease(
-        "http://witness:8470",
-        "router-b:1",
-        5.0,
-        token,
-        transport=witness_transport(witness, Gate(token, wall_clock=wall)),
-        wall_clock=wall,
-        monotonic_clock=clock,
-    )
-
-    await standby_loop(
-        standby,
-        PRIMARY,
-        lease,
-        probe_interval_s=0.001,
-        takeover_after=1,
-        transport=httpx.MockTransport(Primary()),
-        token=token,
-    )
+    await shadow(standby, witness_lease, Primary(), token)
 
     assert (standby.standby, standby.lease_epoch, standby.failover_blocked) == (False, 1, "")
 
 
 @pytest.mark.anyio
 async def test_cold_takeover_opens_at_configured_split(
-    make_router, write_profiles, make_witness, tmp_path, witness_transport, token, clock, wall
+    make_router, write_profiles, witness_lease, token
 ):
     write_profiles(["p0", "d0", "d1"])
     standby = make_router(opening_prefill=2)
     standby.standby = True
-    witness = make_witness(StateFile(tmp_path / "lease.json"), max_ttl_s=5.0)
-    clock.advance(5.0)
-    lease = WitnessLease(
-        "http://witness:8470",
-        "router-b:1",
-        5.0,
-        token,
-        transport=witness_transport(witness, Gate(token, wall_clock=wall)),
-        wall_clock=wall,
-        monotonic_clock=clock,
-    )
-
-    await standby_loop(
-        standby,
-        PRIMARY,
-        lease,
-        probe_interval_s=0.001,
-        takeover_after=1,
-        transport=httpx.MockTransport(Primary()),
-        token=token,
-    )
+    await shadow(standby, witness_lease, Primary(), token)
 
     assert not standby.standby
     assert [flip.by for flip in standby.scheduler.roles.flips] == ["opening"]

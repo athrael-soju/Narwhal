@@ -28,18 +28,18 @@ An engine with `pin` set in the fleet file keeps its role.
 
 ## Opening split
 
-A router that starts or takes over without a [state handoff](../reference/files/router-state.md#state-handoff) moves decode engines to prefill until it reaches an opening split:
+A router that starts or takes over without a [state handoff](../reference/files/router-state.md#state-handoff) moves decode engines to prefill once, until it reaches an opening split:
 
-- When set, `controller.opening_prefill` gives the prefill count.
-- Otherwise it prices requests of 256 output tokens with the profiles and the TPOT target at the shortest, geometric mean and longest prompt every profile measured, or at 1,024 tokens. It opens at the split least short of the best at each prompt.
+- When `controller.opening_prefill` is above 0, the router opens at that many prefill engines.
+- Otherwise the router prices requests of 256 output tokens with the profiles and the TPOT target at the shortest, geometric mean and longest measured prompt, or at 1,024 tokens without a measured range. The router opens at the split whose worst shortfall from each prompt's best split is smallest.
 
-The router counts unavailable engines in the split and moves more as they return, until it reaches the split or the role controller acts. It stays within `min_prefill` and `min_decode`, waits for any restart wave, and moves engines from the host with the fewest prefill engines first. In advisory mode, the router records only the first move.
+The router counts unavailable engines in the split, stays within `min_prefill` and `min_decode`, waits for any restart wave, and moves engines from the host with the fewest prefill engines first. When unavailable engines or a [guard](#guards-on-the-move) leave the split short, the role controller adjusts it later. In advisory mode, the router records only the first move.
 
 The router keeps the fleet file's roles when:
 
-- `opening_prefill` is at or below the fleet file's prefill count.
-- Engines share a device, or every available decode engine is pinned.
-- `opening_prefill` is `0` and an engine has no profile, the measured prompt ranges don't overlap, or a profile doesn't cover a reference request or its TPOT target.
+- The opening split has no more prefill engines than the fleet file.
+- Engines share a device, or no available decode engine is unpinned.
+- `opening_prefill` is `0` and an engine has no profile, the measured prompt ranges don't overlap, a profile doesn't cover a reference prompt, or the profiles can't decode at the TPOT target.
 
 ## Evaluation timing
 
