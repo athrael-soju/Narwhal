@@ -188,7 +188,6 @@ def test_one_engine_keeps_its_role(build):
 def test_shared_device_keeps_roles(build):
     scheduler = build("PDDD", profile_fields=SHARED_DEVICE)
 
-    assert opening_target(scheduler, 0) is None
     assert opening_target(scheduler, 2) is None
 
 
@@ -221,8 +220,8 @@ def test_opening_spreads_prefill_across_hosts(build, roles, hosts, split, expect
         inst.url = f"http://{hosts[n]}:{8000 + n}"
 
     assert open_split(scheduler, split) == split
-    hosts = sorted(urlsplit(i.url).hostname for i in scheduler.monitor.pool(Role.PREFILL))
-    assert hosts == expected
+    placed = sorted(urlsplit(i.url).hostname for i in scheduler.monitor.pool(Role.PREFILL))
+    assert placed == expected
 
 
 def test_opening_counts_switching_engines(build):

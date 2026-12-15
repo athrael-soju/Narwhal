@@ -21,7 +21,7 @@ from .lifecycle.readmission import validate_readmission
 from .lifecycle.records import ValidationOutcome
 from .lifecycle.recovery import RecoveryGroup, next_group
 from .release import release_peers
-from .standby import controls_fleet
+from .standby import controls_fleet, open_if_due
 from .transfer_refresh import refresh_consumers
 
 if TYPE_CHECKING:
@@ -425,6 +425,7 @@ async def monitor_once(router: NarwhalRouter, *, urgent: bool = False) -> Instan
     interval = router.cfg.monitor_interval_s
     flipped: Instance | None = None
 
+    open_if_due(router)
     with router.monitoring.stage("controller"):
         flipped = run_controller(router, urgent=urgent)
     for stage, body in (

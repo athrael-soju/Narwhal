@@ -40,6 +40,18 @@ def controls_fleet(router: NarwhalRouter) -> bool:
     return not router.standby and (lease is None or lease.valid())
 
 
+def open_if_due(router: NarwhalRouter) -> None:
+    """Move engines to the opening split once a router started without a handoff controls them."""
+    if (
+        router.opening_due
+        and controls_fleet(router)
+        and router.lifecycle.identities_ready
+        and not router.stopping
+    ):
+        router.opening_due = False
+        router.lifecycle.open_when_ready()
+
+
 def control_ready(router: NarwhalRouter) -> bool:
     """Whether the router controls the fleet and its monitoring loop is healthy."""
     return controls_fleet(router) and not router.monitoring_degraded
@@ -183,9 +195,6 @@ async def _renew_until_lost(router: NarwhalRouter, lease: RouterLease, interval_
         router.lease_lost = False
         router.failover_blocked = ""
         router.standby = False
-        if router.opening_due:
-            router.opening_due = False
-            router.lifecycle.open_when_ready()
         log.warning(
             "router fenced at epoch %d serves again at epoch %d: the lease store answers "
             "again, and no other router claimed the lease meanwhile",
@@ -455,6 +464,7 @@ async def _take_control(
 ) -> None:
     """Apply the handoff, check the engine identities and start serving as the primary."""
     router.taking_over = True
+    router.opening_due = False
     try:
         report = handoff_state.HandoffReport(applied=False, why="cold start")
         if doc is None and not getattr(lease, "cold_start", False):

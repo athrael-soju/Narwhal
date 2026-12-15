@@ -118,7 +118,7 @@ class NarwhalRouter:
         self.checked_engines: tuple[str, ...] = ()
         self.checked_exact = True
         self.roles_restored = False
-        # Opening split skipped because the router was fenced while it started.
+        # Router started without a handoff and has not yet moved engines to the opening split.
         self.opening_due = False
         self._clock = clock
         self.profiles = ProfileStore(cfg.profiles_path)

@@ -8,7 +8,6 @@ from typing import TYPE_CHECKING
 from ..profiling.calibration import verify_calibration
 from ..profiling.membership import engine_set_problem, generation_problems
 from ..runtime import state as handoff_state
-from ..runtime.standby import controls_fleet
 
 if TYPE_CHECKING:
     from .router.routing import NarwhalRouter
@@ -52,6 +51,7 @@ async def check_startup(router: NarwhalRouter, *, standby: bool) -> None:
         extra = engine_set_problem(router.profiles, router.membership.ids, "configured", exact=True)
         if extra:
             log.warning("standby profile store: %s", extra)
+    router.opening_due = not router.roles_restored
     router.checked_engines = tuple(router.membership.ids)
     router.checked_exact = exact or not extra
     failures = await generation_problems(
@@ -59,13 +59,3 @@ async def check_startup(router: NarwhalRouter, *, standby: bool) -> None:
     )
     if failures:
         raise RuntimeError("; ".join(failures))
-
-
-def open_roles(router: NarwhalRouter) -> None:
-    """Move engines to the opening split without a handoff, or once a fenced router serves again."""
-    if router.roles_restored:
-        return
-    if controls_fleet(router):
-        router.lifecycle.open_when_ready()
-    else:
-        router.opening_due = True

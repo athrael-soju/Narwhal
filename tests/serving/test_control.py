@@ -9,8 +9,9 @@ import pytest
 
 from narwhal.config import EngineContract
 from narwhal.profiling.store import ProfileStore
+from narwhal.runtime.standby import open_if_due
 from narwhal.serving.app import create_app
-from narwhal.serving.startup import check_startup, open_roles
+from narwhal.serving.startup import check_startup
 from narwhal.types import Role
 
 from .conftest import AUTH, TOKEN, FakeLease, profile
@@ -301,7 +302,7 @@ async def test_resumed_router_keeps_handoff_roles(build, connect, make_config):
     resumed = build(make_config(FOUR, opening_prefill=3, resume=True))
 
     await check_startup(resumed.state.router, standby=False)
-    open_roles(resumed.state.router)
+    open_if_due(resumed.state.router)
 
     assert prefill_engines(resumed) == opened
 
@@ -310,7 +311,7 @@ async def test_resumed_router_without_handoff_opens(build, make_config):
     app = build(make_config(FOUR, opening_prefill=3, resume=True))
 
     await check_startup(app.state.router, standby=False)
-    open_roles(app.state.router)
+    open_if_due(app.state.router)
 
     assert len(prefill_engines(app)) == 3
 
@@ -319,6 +320,6 @@ async def test_standby_keeps_fleet_file_roles(build, make_config):
     app = build(make_config(FOUR, opening_prefill=3))
     app.state.router.standby = True
 
-    open_roles(app.state.router)
+    open_if_due(app.state.router)
 
     assert prefill_engines(app) == ["p0"]

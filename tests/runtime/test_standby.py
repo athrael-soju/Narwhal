@@ -14,19 +14,20 @@ import pytest
 from narwhal.runtime import standby as standby_module
 from narwhal.runtime import state
 from narwhal.runtime.lease import FileLease, LeaseRecord
+from narwhal.runtime.monitoring import monitor_once
 from narwhal.runtime.standby import (
     LEASE_LOST_EXIT,
     control_ready,
     controls_fleet,
     lease_renew_loop,
     lease_role,
+    open_if_due,
     ready,
     refusals_retried,
     standby_loop,
 )
 from narwhal.runtime.witness import Gate, StateFile
 from narwhal.runtime.witness_lease import WitnessLease
-from narwhal.serving.startup import open_roles
 from narwhal.types import Role
 
 PRIMARY = "http://router-a:8000"
@@ -333,9 +334,10 @@ async def test_warm_takeover_keeps_handoff_roles(
 ):
     write_profiles(["p0", "d0", "d1"])
     standby = make_router(opening_prefill=2)
-    standby.standby = True
+    standby.standby = standby.opening_due = True
 
     await shadow(standby, lease, Primary(READY, handoff), token)
+    await monitor_once(standby)
 
     assert (standby.standby, standby.failover_blocked) == (False, "")
     assert standby.scheduler.roles.flips == []
@@ -408,22 +410,41 @@ class _BlipLease:
 
 
 @pytest.mark.anyio
-async def test_router_fenced_while_starting_opens_when_it_serves_again(make_router, write_profiles):
+async def test_router_fenced_at_start_opens_once_it_serves(make_router, write_profiles):
     write_profiles(["p0", "d0", "d1"])
     router = make_router(opening_prefill=2)
-    fenced_flips = []
-
-    def start_fenced() -> None:
-        open_roles(router)
-        fenced_flips.extend(router.scheduler.roles.flips)
-
-    router.lease = _BlipLease(router, start_fenced)
+    router.opening_due = True
+    router.lease = _BlipLease(router, lambda: open_if_due(router))
 
     await lease_renew_loop(router, 0.0)
+    assert router.scheduler.roles.flips == []
+    # The lease set stopping only to end the renewal loop.
+    router.stopping = False
+    await monitor_once(router)
+    await monitor_once(router)
 
-    assert fenced_flips == []
     assert [flip.by for flip in router.scheduler.roles.flips] == ["opening"]
     assert len(router.monitor.pool(Role.PREFILL)) == 2
+
+
+@pytest.mark.parametrize(
+    "hold",
+    [
+        lambda router: setattr(router, "standby", True),
+        lambda router: setattr(router, "stopping", True),
+        lambda router: setattr(router.lifecycle, "identities_ready", False),
+    ],
+    ids=["standby", "stopping", "identities-pending"],
+)
+def test_due_opening_waits_for_a_serving_router(make_router, write_profiles, hold):
+    write_profiles(["p0", "d0", "d1"])
+    router = make_router(opening_prefill=2)
+    router.opening_due = True
+    hold(router)
+
+    open_if_due(router)
+
+    assert (router.opening_due, router.scheduler.roles.flips) == (True, [])
 
 
 @pytest.mark.anyio

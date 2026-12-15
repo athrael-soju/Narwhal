@@ -38,6 +38,7 @@ from ..runtime.standby import (
     control_ready,
     controls_fleet,
     lease_role,
+    open_if_due,
     ready,
 )
 from ..runtime.transfer_refresh import refresh_idle_consumers
@@ -66,7 +67,7 @@ from .records import (
 from .router.routing import NarwhalRouter
 from .saturation import measure_loop_lag
 from .schemas import HealthOut, ModelsOut, StateOut
-from .startup import check_startup, open_roles
+from .startup import check_startup
 
 log = logging.getLogger("narwhal.app")
 
@@ -177,7 +178,7 @@ def create_app(
         if controls_fleet(router):
             await check_process_identities(router)
             await refresh_idle_consumers(router)
-            open_roles(router)
+            open_if_due(router)
         loop = asyncio.create_task(monitor_loop(router))
         lag = asyncio.create_task(measure_loop_lag(router))
         follow = asyncio.create_task(residency_loop(router))

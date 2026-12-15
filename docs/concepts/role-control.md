@@ -30,16 +30,16 @@ An engine with `pin` set in the fleet file keeps its role.
 
 A router that starts or takes over without a [state handoff](../reference/files/router-state.md#state-handoff) moves decode engines to prefill once, toward an opening split:
 
-- With `controller.opening_prefill` above 0, the router opens at that many prefill engines.
-- Otherwise the router prices requests of 256 output tokens with the profiles and TPOT target at the shortest, geometric mean and longest prompt every profile measured, or at 1,024 tokens if a profile lacks a range. It opens at the split with the smallest worst shortfall from each prompt's best split.
+- With `controller.opening_prefill` above 0, it sets the prefill count.
+- Otherwise the router prices requests of 256 output tokens with the profiles and TPOT target at the shortest, geometric mean and longest prompt every profile measured, or at 1,024 tokens if a profile lacks a range, and opens at the split with the smallest worst shortfall from each prompt's best split.
 
-The router counts unavailable engines, stays within `min_prefill` and `min_decode`, waits for any restart wave, and moves engines first from the URL host with the fewest prefill engines. On Kubernetes, each engine URL has its own host. When unavailable engines or a [guard](#guards-on-the-move) leave the split short, the role controller adjusts it later. In advisory mode, the router records only the first move.
+The router counts unavailable engines in the split, stays within `min_prefill` and `min_decode`, waits for any restart wave, and moves engines first from the URL host with the fewest prefill engines. On Kubernetes, engine URL hosts all differ, so moves follow fleet-file order. The role controller later adjusts a split left short by unavailable engines or a [guard](#guards-on-the-move). In advisory mode, the router records only the first move.
 
 The router keeps the fleet file's roles when:
 
 - The opening split has no more prefill engines than the fleet file.
 - Engines share a device, or no available decode engine is unpinned.
-- `opening_prefill` is `0` and an engine lacks a profile, the profiles' ranges don't overlap, a profile doesn't cover a reference request, or the profiled engines can't meet the TPOT target.
+- `opening_prefill` is `0` and an engine lacks a profile, measured ranges don't overlap, a profile doesn't cover a reference request, or the engines can't meet the TPOT target.
 
 ## Evaluation timing
 
