@@ -20,7 +20,7 @@ def _accept_turns(extra: bool) -> list[int]:
     made: list[int] = []
 
     def busy() -> None:
-        # Each turn holds the loop for 5 ms. Under load a router turn takes 25 to 30 ms.
+        # A 5 ms turn stands in for a loaded router turn of 25 to 30 ms.
         turns.append(len(turns))
         end = time.perf_counter() + 0.005
         while time.perf_counter() < end:

@@ -1,4 +1,4 @@
-"""Tests for the exit status and the open file limit of `narwhal-serve`."""
+"""Tests for the exit status, the open file limit and the listeners of `narwhal-serve`."""
 
 from __future__ import annotations
 
@@ -174,7 +174,7 @@ async def _no_content(scope, receive, send) -> None:
 
 
 def _server() -> cli.YieldingServer:
-    """Router server on a free loopback port, with a lifespan that its startup starts."""
+    """Router server on a free loopback port, with the lifespan that `serve` would create."""
     config = uvicorn.Config(
         _no_content, host="127.0.0.1", port=0, lifespan="on", log_level="warning"
     )
@@ -191,6 +191,14 @@ async def _refused(port: int) -> bool:
         return True
     writer.close()
     return False
+
+
+async def _get(port: int) -> bytes:
+    reader, writer = await asyncio.open_connection("127.0.0.1", port)
+    writer.write(b"GET / HTTP/1.1\r\nHost: router\r\nConnection: close\r\n\r\n")
+    status = await reader.readline()
+    writer.close()
+    return status
 
 
 def _uvloop() -> asyncio.AbstractEventLoop:
@@ -223,15 +231,9 @@ async def test_router_server_listens_from_extra_listeners():
     assert len(server.servers) == ACCEPT_LISTENERS
     assert len(ports) == 1
     assert all(status.startswith(b"HTTP/1.1 204") for status in statuses)
+    # The extra listeners share uvicorn's state, so that shutdown also drains their connections.
+    assert server.server_state.total_requests == 4 * ACCEPT_LISTENERS
     assert await _refused(port)
-
-
-async def _get(port: int) -> bytes:
-    reader, writer = await asyncio.open_connection("127.0.0.1", port)
-    writer.write(b"GET / HTTP/1.1\r\nHost: router\r\nConnection: close\r\n\r\n")
-    status = await reader.readline()
-    writer.close()
-    return status
 
 
 @pytest.mark.anyio
@@ -242,7 +244,12 @@ async def test_failed_extra_listener_stops_startup(monkeypatch):
         ports.append(servers[0].sockets[0].getsockname()[1])
         raise OSError(errno.EMFILE, "Too many open files")
 
+    errors: list[str] = []
     monkeypatch.setattr(cli, "add_listeners", fail)
+    # uvicorn's loggers don't propagate, so caplog doesn't see them.
+    monkeypatch.setattr(
+        cli.server_log, "error", lambda message, *args: errors.append(message % args)
+    )
     LIFESPAN.clear()
     server = _server()
 
@@ -251,4 +258,7 @@ async def test_failed_extra_listener_stops_startup(monkeypatch):
 
     assert stopped.value.code == STARTUP_FAILURE
     assert LIFESPAN == ["lifespan.shutdown"]
+    assert errors == [
+        "add listeners on the router's listening socket: [Errno 24] Too many open files"
+    ]
     assert await _refused(ports[0])
