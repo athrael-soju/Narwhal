@@ -428,6 +428,22 @@ async def test_router_fenced_at_start_opens_once_it_serves(make_router, write_pr
     assert len(router.monitor.pool(Role.PREFILL)) == 1
 
 
+@pytest.mark.anyio
+async def test_failed_opening_counts_as_a_controller_failure(make_router, write_profiles):
+    write_profiles(["p0", "d0", "d1"])
+    router = make_router(opening_prefill=2)
+    router.opening_due = True
+
+    def fail() -> None:
+        raise RuntimeError("opening failed")
+
+    router.lifecycle.open_when_ready = fail
+
+    await monitor_once(router)
+
+    assert router.monitoring.stages["controller"].last_class == "RuntimeError"
+
+
 @pytest.mark.parametrize(
     "hold",
     [

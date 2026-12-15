@@ -425,8 +425,8 @@ async def monitor_once(router: NarwhalRouter, *, urgent: bool = False) -> Instan
     interval = router.cfg.monitor_interval_s
     flipped: Instance | None = None
 
-    open_if_due(router)
     with router.monitoring.stage("controller"):
+        open_if_due(router)
         flipped = run_controller(router, urgent=urgent)
     for stage, body in (
         ("health", router.scheduler.health_pass),
