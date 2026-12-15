@@ -25,7 +25,7 @@ from narwhal.serving.lifecycle import RequestLifecycle
 from narwhal.serving.policy import ServingPolicy
 from narwhal.types import Phase, Request, Role
 
-from .conftest import DESCRIPTOR, MODEL, chunk, hold, sse
+from .conftest import AUTH, DESCRIPTOR, MODEL, chunk, hold, sse
 
 pytestmark = pytest.mark.anyio
 
@@ -1861,9 +1861,7 @@ def _next_turn() -> Generator[None, None, None]:
     yield
 
 
-async def test_first_token_reaches_the_client_in_the_next_loop_turn(
-    build, connect, make_config, engines, monkeypatch
-):
+async def test_first_token_sent_next_turn(build, connect, make_config, engines, monkeypatch):
     app = build(make_config())
     turns, at = 0, {}
 
@@ -1921,7 +1919,7 @@ class _Client:
         return await self.messages.get()
 
 
-async def test_disconnect_before_the_response_cancels_serving():
+async def test_disconnect_cancels_serving():
     client, cancelled = _Client(), asyncio.Event()
 
     async def serve(*_, **__) -> None:
@@ -1939,7 +1937,7 @@ async def test_disconnect_before_the_response_cancels_serving():
     assert cancelled.is_set()
 
 
-async def test_response_receives_the_disconnect_after_the_hand_off():
+async def test_response_reads_disconnect_after_hand_off():
     client = _Client()
 
     async def serve(*_, **__) -> str:
@@ -1956,7 +1954,7 @@ async def test_response_receives_the_disconnect_after_the_hand_off():
     assert client.messages.get_nowait()["type"] == "http.disconnect"
 
 
-async def test_disconnect_in_the_turn_serving_ends_is_a_disconnect():
+async def test_disconnect_as_serving_ends():
     client = _Client()
 
     async def serve(*_, **__) -> str:
@@ -1966,3 +1964,56 @@ async def test_disconnect_in_the_turn_serving_ends_is_a_disconnect():
 
     with pytest.raises(ClientDisconnect):
         await serve_connected(SimpleNamespace(serve=serve), client, {}, {})
+
+
+async def test_outer_cancel_with_disconnect_stays_a_cancel():
+    client, outer = _Client(), None
+
+    async def receive() -> dict:
+        outer.cancel()
+        return {"type": "http.disconnect"}
+
+    async def serve(*_, **__) -> None:
+        await asyncio.Event().wait()
+
+    client.receive = receive
+    outer = asyncio.create_task(serve_connected(SimpleNamespace(serve=serve), client, {}, {}))
+
+    with pytest.raises(asyncio.CancelledError):
+        await outer
+
+
+async def test_head_send_error_is_a_disconnect(build, connect, make_config, engines, journal):
+    app = build(make_config())
+    await connect(app)
+    engines.queue("d0", (200, [sse(chunk("a", 1), chunk("b", 1))]))
+    body = json.dumps({**PROMPT, "stream": True}).encode()
+    headers = [(b"content-type", b"application/json")]
+    headers += [(k.lower().encode(), v.encode()) for k, v in AUTH.items()]
+    scope = {
+        "type": "http",
+        "asgi": {"version": "3.0", "spec_version": "2.3"},
+        "http_version": "1.1",
+        "method": "POST",
+        "scheme": "http",
+        "path": "/v1/completions",
+        "raw_path": b"/v1/completions",
+        "query_string": b"",
+        "root_path": "",
+        "headers": headers,
+        "client": ("127.0.0.1", 1),
+        "server": ("router", 80),
+    }
+    messages = [{"type": "http.request", "body": body, "more_body": False}]
+
+    async def receive() -> Message:
+        return messages.pop(0) if messages else await asyncio.Event().wait()
+
+    async def send(message: Message) -> None:
+        if message["type"] == "http.response.start":
+            raise OSError("client gone")
+
+    await app(scope, receive, send)
+
+    [row] = journal()
+    assert row["terminal"] == "cancelled"
