@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from urllib.parse import urlsplit
+
 import pytest
 
 from narwhal.scheduling.opening import open_split, opening_target, profiled_prefill
@@ -102,17 +104,23 @@ def test_one_engine_keeps_its_role(build):
     assert opening_target(build("P"), 1) is None
 
 
-def test_shared_device_keeps_roles(build):
+@pytest.mark.parametrize("mix", [(1, 3), (2, 2)], ids=["measured-mix", "unmeasured-mix"])
+def test_shared_device_keeps_roles(build, mix):
     scheduler = build("PDDD", profile_fields=SHARED_DEVICE)
     scheduler.profiles.bind_role_mix(
         dict.fromkeys(scheduler.monitor.instances, "gpu0"),
-        lambda group: (1, 3),
+        lambda group: mix,
         lambda iid: scheduler.monitor.instances[iid].role,
     )
 
-    assert scheduler.profiles.get("d1") is not None
     assert opening_target(scheduler, 0) is None
     assert opening_target(scheduler, 2) is None
+
+
+def test_pinned_decode_engines_keep_roles(build):
+    scheduler = build("PDDD", pinned={"d1", "d2", "d3"})
+
+    assert opening_target(scheduler, 3) is None
 
 
 def test_opening_moves_decode_engines_to_prefill(build):
@@ -129,7 +137,8 @@ def test_opening_spreads_prefill_across_hosts(build):
         inst.url = f"http://{'ab'[n // 4]}:{8000 + n}"
 
     assert open_split(scheduler, 4) == 4
-    assert sorted(i.url[7] for i in scheduler.monitor.pool(Role.PREFILL)) == ["a", "a", "b", "b"]
+    hosts = sorted(urlsplit(i.url).hostname for i in scheduler.monitor.pool(Role.PREFILL))
+    assert hosts == ["a", "a", "b", "b"]
 
 
 def test_opening_counts_switching_engines(build):

@@ -60,9 +60,11 @@ def opening_target(scheduler: GlobalScheduler, configured: int) -> tuple[int, st
     """Prefill engine count the live engines open at and its source, or None to keep their roles."""
     instances = _live(scheduler)
     engines = len(instances)
-    profiles = [scheduler.profiles.get(inst.iid) for inst in instances]
-    if engines < 2 or any(profile is not None and profile.colocated_group for profile in profiles):
+    if engines < 2 or _donor(scheduler) is None:
         return None
+    if any(profile.colocated_group for profile in scheduler.profiles.all_profiles()):
+        return None
+    profiles = [scheduler.profiles.get(inst.iid) for inst in instances]
     low = max(scheduler.min_prefill, len(_live(scheduler, Role.PREFILL)))
     high = engines - scheduler.min_decode
     if low > high:
@@ -92,9 +94,7 @@ def open_split(scheduler: GlobalScheduler, prefill: int) -> int:
     for _ in scheduler.monitor.instances:
         if len(_live(scheduler, Role.PREFILL)) >= prefill:
             break
-        moved = scheduler.roles.flip(
-            Role.PREFILL, "opening", candidate=_donor(scheduler), bypass_dwell=True
-        )
+        moved = scheduler.roles.flip(Role.PREFILL, "opening", candidate=_donor(scheduler))
         if moved is None:
             break
     return len(_live(scheduler, Role.PREFILL))
