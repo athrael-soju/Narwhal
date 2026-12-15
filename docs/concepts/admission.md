@@ -61,11 +61,11 @@ The router projects the time to first token of the request on the chosen prefill
 projected TTFT = time since arrival + max(prefill price, decode wait) + mean handoff delay of the decode engines
 ```
 
-The prefill price and the decode wait come from [Placement](placement.md#projected-first-token), which uses the same projection. The router measures handoff delay from the end of prefill to the first decoded token, excluding three cases from the mean:
+Prefill price and decode wait use the same projection as [Placement](placement.md#projected-first-token). The router measures handoff delay from the end of prefill to the first decoded token, excluding three skewed cases from the mean:
 
-- Handoffs during which the decode engine ran prefill lent to other requests, because the decode wait already accounts for that prefill and the engine can transfer KV while it runs.
-- Handoffs on a leg with a projected slot wait whose first token arrives after the calibrated [first-token limit](kv-handoff.md#first-token-limit), because the decode checks account for that slot wait separately.
-- An engine's first handoff after joining the fleet or switching to decode, along with any handoff that overlaps it, because that initial handoff can take several seconds longer than later ones.
+- Handoffs where the decode engine ran lent prefill for other requests. The decode wait already accounts for that prefill, and the engine can transfer KV while it runs.
+- Handoffs on a leg with a projected slot wait whose first token arrives past the calibrated [first-token limit](kv-handoff.md#first-token-limit). The decode checks account for that slot wait separately.
+- An engine's first handoff after joining the fleet or switching to decode, plus any overlapping handoffs, because that first transfer can take several seconds longer than steady-state handoffs.
 
 The router refuses the request when the projection exceeds the budget:
 
@@ -89,7 +89,7 @@ The router then projects the decode slots of the fleet: when each resident strea
 
 A `slot_wait` refusal is also a signal for the role controller. See [Role control](role-control.md#decode-slot-wait).
 
-When the router admits an attempt with a projected slot wait on a sequential connector, it extends the decode leg's first-token limit. It adds the time remaining until the projected seat time plus slot headroom, capped at the request's TTFT deadline. See [First token limit](kv-handoff.md#first-token-limit). An admitted request can still fail if an engine returns an error or a decode leg misses its first-token limit. See [Retries](#retries) for which failures the router retries.
+On a sequential connector, when admission expects a request to wait for a decode slot, the router extends the decode leg's first-token limit so it does not time out during that wait. The extension runs until the projected slot opens (plus slot headroom), capped at the request's TTFT deadline. See [First token limit](kv-handoff.md#first-token-limit). Admitted requests can still fail if an engine errors or misses its first-token limit. See [Retries](#retries) for which failures the router retries.
 
 ### Refusal response
 
@@ -128,7 +128,7 @@ On a retry, the router places both legs again and skips engines involved in earl
 
 If no engine is left for a leg, the router returns HTTP 503 `backend_unavailable`.
 
-In `predictive` mode, a retry skips the TTFT check and runs only the decode checks. Any seat wait the router adds to the retry's first-token limit is still capped at the request's TTFT deadline. If the retry starts its decode leg after that deadline, the router applies only the calibrated limit.
+In `predictive` mode, a retry skips the TTFT check and runs only the decode checks. Even so, any seat-wait extension on the retry stays capped at the request's original TTFT deadline. If the retry starts its decode leg after that deadline, the router enforces only the calibrated limit.
 
 ### Retry budget
 

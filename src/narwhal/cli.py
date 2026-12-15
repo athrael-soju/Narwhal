@@ -403,12 +403,12 @@ class YieldingServer(uvicorn.Server):
         self.drain_s = drain_s
 
     async def startup(self, sockets: list[socket.socket] | None = None) -> None:
-        """Start serving with duplicated socket listeners to accept connection bursts under load."""
+        """Start serving with duplicated socket listeners so a busy event loop handles bursts."""
         await super().startup(sockets=sockets)
 
         def protocol() -> asyncio.Protocol:
-            # Match uvicorn's own listener protocol. Uvicorn types http_protocol_class as a bare
-            # asyncio.Protocol, so passing keyword arguments requires the same type ignore.
+            # Build the same protocol uvicorn uses. Uvicorn types http_protocol_class as a bare
+            # asyncio.Protocol, so passing kwargs requires the same type ignore.
             return self.config.http_protocol_class(  # type: ignore[call-arg]
                 config=self.config, server_state=self.server_state, app_state=self.lifespan.state
             )

@@ -381,9 +381,9 @@ class InstanceMonitor:
                 and not self._lent_overlap(iid, prev, now)
                 and now <= self._calibrated.get(rid, float("inf"))
             ):
-                # Exclude handoffs overlapping lent prefill: admission accounts for that prefill in
-                # the decode wait, and the engine can transfer KV during it. Also exclude first
-                # tokens past the calibrated limit, since the slot wait covers that delay.
+                # Skip handoff samples skewed by lent prefill (already priced in decode_wait, and
+                # KV transfers can overlap it) or by a decode slot wait (first token past the
+                # calibrated limit).
                 self._handoffs[iid].add(now - prev)
         if rid not in self._decode_started and iid in self._missed_first_token:
             self._missed_first_token.discard(iid)
@@ -489,7 +489,7 @@ class InstanceMonitor:
     def leg_started(
         self, iid: str, rid: str, limit_s: float | None, *, calibrated_s: float | None = None
     ) -> None:
-        """Record a decode leg's first-token deadline and optional calibrated limit on an engine."""
+        """Track a decode leg's first-token deadline and optional calibrated limit."""
         if limit_s is not None and 0 < limit_s < float("inf") and rid not in self._decode_started:
             now = self._clock()
             self._first_token_due[rid] = (iid, now + limit_s)
@@ -500,7 +500,7 @@ class InstanceMonitor:
         """Seconds left before the earliest calibrated first-token deadline on an engine."""
         now = self._clock()
         # A leg past its deadline has failed or is about to; the stall check covers its engine.
-        # Exclude any seat-wait extension from slack so lent prefill stays bounded by the
+        # Ignore seat-wait extensions when computing slack so lent prefill stays within the
         # calibrated limit.
         return min(
             (

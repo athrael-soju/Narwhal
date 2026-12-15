@@ -1626,8 +1626,8 @@ class StateOut(BaseModel):
     thresholds: ThresholdsOut = Field(description="Role control thresholds from the configuration")
     slo: SLOOut = Field(description="TTFT and TPOT targets and their origin")
     first_token_timeout_s: float = Field(
-        description="Seconds a decode leg has to return its first token before the router adds "
-        "lent prefill time or a projected seat wait, `engine.first_token_timeout_s`"
+        description="Base timeout in seconds for a decode leg's first token, excluding lent "
+        "prefill and projected seat wait extensions, `engine.first_token_timeout_s`"
     )
     first_token_calibration: FirstTokenCalibrationOut = Field(
         description="First-token deadline calibration and its status on each engine"

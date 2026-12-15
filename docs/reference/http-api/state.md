@@ -63,7 +63,7 @@ Current router and scheduler state.
 | `load` | object | Observed load of the prefill and the decode role. |
 | `thresholds` | object | Role control thresholds from the configuration. |
 | `slo` | object | TTFT and TPOT targets and their origin. |
-| `first_token_timeout_s` | number | Seconds a decode leg has to return its first token before the router adds lent prefill time or a projected seat wait, `engine.first_token_timeout_s`. |
+| `first_token_timeout_s` | number | Base timeout in seconds for a decode leg's first token, excluding lent prefill and projected seat wait extensions, `engine.first_token_timeout_s`. |
 | `first_token_calibration` | object | First-token deadline calibration and its status on each engine. |
 | `resident` | map of objects | Legs resident on each engine in each phase, by engine ID. |
 | `pinned` | list of strings | Engines that keep their role because `pin` is set. |

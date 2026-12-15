@@ -15,7 +15,7 @@ PENDING = 48
 
 
 def _accept_turns(extra: bool) -> list[int]:
-    """Event loop turn index when each PENDING queued connection is accepted on a busy uvloop."""
+    """Event loop turn index when each queued connection is accepted on a busy uvloop."""
     turns: list[int] = []
     made: list[int] = []
 

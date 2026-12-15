@@ -1,4 +1,4 @@
-"""Extra router socket listeners and address bind checks for the router and engines."""
+"""Duplicated router socket listeners and address bind checks."""
 
 from __future__ import annotations
 
@@ -10,11 +10,11 @@ from ssl import SSLContext
 
 import uvicorn
 
-# The libuv bundled with uvloop accepts one connection per listener per event loop turn.
-# Under load, a router loop turn takes 25 to 30 ms, so a single listener would stall bursts
-# of new connections for seconds before the router reads them.
+# uvloop's bundled libuv accepts only one connection per listener per event loop turn.
+# Under load, router loop turns take 25 to 30 ms, so a single listener stalls connection
+# bursts for seconds before the router can read them.
 ACCEPT_LISTENERS = 16
-"""Number of listeners attached to each router listening socket, each on a duplicated fd."""
+"""Total listeners per router socket, each backed by a duplicated file descriptor."""
 
 
 async def add_listeners(
@@ -25,7 +25,7 @@ async def add_listeners(
     ssl: SSLContext | None = None,
     count: int = ACCEPT_LISTENERS,
 ) -> list[asyncio.Server]:
-    """Start listeners on duplicated file descriptors until `count` listeners serve each socket."""
+    """Duplicate each server socket so `count` total listeners accept connections on it."""
     loop = asyncio.get_running_loop()
     added: list[asyncio.Server] = []
     socks = [sock for server in servers for sock in server.sockets for _ in range(count - 1)]

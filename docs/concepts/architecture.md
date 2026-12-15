@@ -106,7 +106,7 @@ The router is one process with one event loop. The first four parts below serve 
 
 Every price comes from the engine profiles, which the deployment measures before the router starts. See [Profiles and cost models](profiles.md).
 
-The router's HTTP server attaches 16 listeners to each listening socket, each using a duplicated file descriptor. With uvloop, each listener accepts at most one new connection per event loop turn. Under sustained overload across eight engines, each turn takes 25 to 30 ms. A single listener would accept only about 35 new connections per second.
+The router's HTTP server duplicates each listening socket across 16 file descriptors and runs a listener on each. On uvloop, each listener accepts only one new connection per event loop turn. Because a loop turn takes 25 to 30 ms under sustained overload across eight engines, a single listener would accept only about 35 new connections per second.
 
 ## Monitoring loop
 

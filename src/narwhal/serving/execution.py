@@ -146,9 +146,9 @@ def _failed_leg(state: RequestLifecycle, inst: Instance, exc: Exception, *, deco
 
 
 def leg_seat_wait_s(router: NarwhalRouter, state: RequestLifecycle) -> float:
-    """Remaining projected decode seat wait, in seconds, when the decode leg dispatches."""
-    # Concurrent legs wait for a decode seat before prefill ends, when their first-token limit
-    # starts.
+    """Remaining projected decode seat wait, in seconds, at decode leg dispatch."""
+    # Concurrent legs finish waiting for a decode seat before prefill ends, so their
+    # first-token clock starts after the wait.
     if router.engines.kv.concurrent or state.decode_seat_at is None:
         return 0.0
     return max(0.0, state.decode_seat_at - router._clock())
@@ -157,7 +157,7 @@ def leg_seat_wait_s(router: NarwhalRouter, state: RequestLifecycle) -> float:
 def _note_late_first_token(
     state: RequestLifecycle, late_after_s: float | None, began: float, now: float
 ) -> None:
-    """Record a controller risk event when the first token arrives past the calibrated limit."""
+    """Record a controller risk event when a first token arrives past the calibrated limit."""
     if late_after_s is not None and now - began > late_after_s:
         state.router.controller.safety.note_risk_event("first_token_timeout")
 
