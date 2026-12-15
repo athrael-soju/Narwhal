@@ -8,9 +8,9 @@ import contextlib
 import json
 import re
 import time
-from collections.abc import Generator
-from types import SimpleNamespace, coroutine
+from types import SimpleNamespace
 
+import anyio.lowlevel
 import pytest
 from starlette.requests import ClientDisconnect
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
@@ -1855,12 +1855,6 @@ async def test_media_io_kwargs_rejected(client, engines):
     assert engines.requests == []
 
 
-@coroutine
-def _next_turn() -> Generator[None, None, None]:
-    """Give up the event loop for one turn."""
-    yield
-
-
 async def test_first_token_sent_next_turn(build, connect, make_config, engines, monkeypatch):
     app = build(make_config())
     turns, at = 0, {}
@@ -1869,7 +1863,7 @@ async def test_first_token_sent_next_turn(build, connect, make_config, engines, 
         nonlocal turns
         while True:
             turns += 1
-            await _next_turn()
+            await anyio.lowlevel.checkpoint()
 
     monitor = app.state.router.monitor
     output_token = monitor.output_token
@@ -1881,7 +1875,7 @@ async def test_first_token_sent_next_turn(build, connect, make_config, engines, 
     monkeypatch.setattr(monitor, "output_token", first_output)
 
     class FirstBody:
-        """Records the loop turn of the first body write."""
+        """Middleware that records the loop turn of the first body write."""
 
         def __init__(self, app: ASGIApp) -> None:
             self.app = app
@@ -1944,13 +1938,13 @@ async def test_response_reads_disconnect_after_hand_off():
 
     async def serve(*_, **__) -> str:
         for _ in range(3):
-            await _next_turn()
+            await anyio.lowlevel.checkpoint()
         return "response"
 
     response = await serve_connected(SimpleNamespace(serve=serve), client, {}, {})
     client.messages.put_nowait({"type": "http.disconnect"})
     for _ in range(3):
-        await _next_turn()
+        await anyio.lowlevel.checkpoint()
 
     assert response == "response"
     assert client.messages.get_nowait()["type"] == "http.disconnect"
@@ -1968,7 +1962,7 @@ async def test_disconnect_as_serving_ends():
         await serve_connected(SimpleNamespace(serve=serve), client, {}, {})
 
 
-async def test_outer_cancel_with_disconnect_stays_a_cancel():
+async def test_outer_cancel_with_disconnect_stays_cancelled():
     client, outer = _Client(), None
 
     async def receive() -> dict:
@@ -2021,7 +2015,7 @@ async def test_head_send_error_is_a_disconnect(build, connect, make_config, engi
     assert row["terminal"] == "cancelled"
 
 
-async def test_watcher_error_reaches_the_caller():
+async def test_watcher_error_reaches_caller():
     client = _Client()
 
     async def receive() -> dict:
@@ -2036,7 +2030,7 @@ async def test_watcher_error_reaches_the_caller():
         await serve_connected(SimpleNamespace(serve=serve), client, {}, {})
 
 
-async def test_cancel_swallowed_by_serving_stays_a_cancel():
+async def test_cancel_swallowed_by_serving_stays_cancelled():
     client, started = _Client(), asyncio.Event()
 
     async def serve(*_, **__) -> str:
@@ -2051,3 +2045,38 @@ async def test_cancel_swallowed_by_serving_stays_a_cancel():
 
     with pytest.raises(asyncio.CancelledError):
         await outer
+
+
+async def test_cancel_counts_from_the_call():
+    client, results = _Client(), []
+
+    async def serve(*_, **__) -> str:
+        return "response"
+
+    async def call() -> None:
+        task = asyncio.current_task()
+        task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await asyncio.Event().wait()
+        results.append(await serve_connected(SimpleNamespace(serve=serve), client, {}, {}))
+
+    await asyncio.create_task(call())
+
+    assert results == ["response"]
+
+
+async def test_disconnect_counts_cancels_from_the_call():
+    client = _Client()
+
+    async def serve(*_, **__) -> None:
+        await asyncio.Event().wait()
+
+    async def call() -> None:
+        asyncio.current_task().cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await asyncio.Event().wait()
+        client.messages.put_nowait({"type": "http.disconnect"})
+        await serve_connected(SimpleNamespace(serve=serve), client, {}, {})
+
+    with pytest.raises(ClientDisconnect):
+        await asyncio.create_task(call())
