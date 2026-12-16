@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 
 import pytest
 
@@ -133,6 +134,48 @@ def test_selected_launch_refuses_a_document_without_the_role(document, match):
 def test_load_launches_refuses_a_missing_launch_file(tmp_path):
     with pytest.raises(ValueError, match="NARWHAL_LAUNCH_CONFIG"):
         load_launches(tmp_path / "missing.json", ["engine-1"], {"engine-1": {}})
+
+
+def loaded(path, runtimes):
+    """Launch records of one engine for each runtime change, loaded from a launch config."""
+    entries = {}
+    for number, changes in enumerate(runtimes, start=1):
+        entry = launch_entry([str(number)])
+        entry["runtime"].update(changes)
+        entries[f"engine-{number}"] = entry
+    path.write_text(json.dumps(launch_document(**entries)))
+    return load_launches(path, list(entries), {role: {} for role in entries})
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "first"),
+    [("kv_cache_dtype", "fp8", "auto"), ("model_dtype", "float16", "bfloat16")],
+)
+def test_load_launches_refuses_mixed_dtypes(tmp_path, field, value, first):
+    listed = f"{first} (engine-1, engine-3), {value} (engine-2)"
+
+    with pytest.raises(
+        ValueError, match=rf"^runtime\.{field} differs between engines: {re.escape(listed)}\."
+    ):
+        loaded(tmp_path / "launch.json", [{}, {field: value}, {}])
+
+
+def test_load_launches_refuses_mixed_backends(tmp_path):
+    trtllm = {
+        "backend": "trtllm",
+        "connector": "ucx",
+        "expected_packages": {"tensorrt_llm": "1.4.0"},
+        "extra_args": [],
+    }
+
+    with pytest.raises(ValueError, match=r"^runtime\.backend differs between engines"):
+        loaded(tmp_path / "launch.json", [{}, trtllm])
+
+
+def test_load_launches_counts_missing_backend_as_vllm(tmp_path):
+    launches = loaded(tmp_path / "launch.json", [{"backend": "vllm"}, {"backend": None}])
+
+    assert list(launches) == ["engine-1", "engine-2"]
 
 
 def selected(**entries):

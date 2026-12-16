@@ -21,6 +21,7 @@ from ..pipeline.graph import INPUT
 from ..pipeline.runner.contract import Input
 from . import feasibility
 
+QUANTIZATION_FILE = "hf_quant_config.json"
 ESTIMATE_FIELDS = {
     "NARWHAL_TTFT_S": "spec.slo.ttftS",
     "NARWHAL_CALIBRATION_INPUT_TOKENS": "spec.calibration.inputTokens",
@@ -58,7 +59,30 @@ def workstation_config(argument: str) -> dict[str, Any]:
         raise ValueError(f"--model {argument}: {path} is not JSON: {error}") from None
     if not isinstance(config, dict):
         raise ValueError(f"--model {argument}: {path} holds no model configuration")
-    return config
+    return with_quantization(config, quantization_beside(path))
+
+
+def quantization_beside(path: Path) -> str:
+    """Text of the hf_quant_config.json beside a config.json, or an empty string."""
+    try:
+        return path.with_name(QUANTIZATION_FILE).read_text(errors="replace")
+    except OSError:
+        return ""
+
+
+def with_quantization(config: dict[str, Any], text: str) -> dict[str, Any]:
+    """Model configuration with the quantization block of an hf_quant_config.json text merged in."""
+    try:
+        block = json.loads(text)["quantization"]
+    except (ValueError, TypeError, KeyError):
+        return config
+    own = config.get("quantization_config") or {}
+    if not isinstance(block, dict) or not isinstance(own, dict):
+        return config
+    # TensorRT-LLM prefers this file to the quantization_config of config.json, and vLLM and
+    # SGLang read it only when config.json lacks one, so either file can declare the KV cache.
+    merged = block | {key: value for key, value in own.items() if value is not None}
+    return {**config, "quantization_config": merged}
 
 
 def estimate(
@@ -75,8 +99,9 @@ def estimate(
     """Estimate the first-token budget against the TTFT target and record a gate that fails."""
     if config is None:
         return Estimated(None, [missing])
+    width = feasibility.kv_width(env)
     try:
-        shape = feasibility.ModelShape.of(dict(config))
+        shape = feasibility.ModelShape.of(dict(config), width)
     except feasibility.MissingField as error:
         return Estimated(None, [f"no first-token budget estimate: {source} has no {error.field}"])
     settings = feasibility.settings(env)
@@ -93,6 +118,14 @@ def estimate(
             settings = dataclasses.replace(settings, measured=measured)
     found = feasibility.estimate(shape, settings, name)
     basis_notes = [basis] if basis else []
+    if feasibility.kv_cache_dtype(env) == "auto" and feasibility.declares_eight_bit_kv(config):
+        basis_notes.insert(
+            0,
+            f"narwhal prices KV at the {width}-byte model width while the spec.engines.launch "
+            "entry NARWHAL_KV_CACHE_DTYPE is auto, and may overestimate TTFT for the "
+            "checkpoint's 8-bit KV cache. To launch and price an 8-bit cache, set "
+            "NARWHAL_KV_CACHE_DTYPE to an 8-bit type that the engine backend accepts",
+        )
     if shape.states_left_out:
         basis_notes.insert(
             0,

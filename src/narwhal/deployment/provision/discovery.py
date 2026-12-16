@@ -21,7 +21,7 @@ from narwhal.files import write_private
 from ...types import RoleModel
 from ..launch_engine import checkpoint as checkpoint_manifest
 from ..launch_engine.accelerators import HCA_COUNTERS_MISSING, hca_counter_errors
-from ..launch_engine.backend import ModelFormats, engine_backend
+from ..launch_engine.backend import EngineLauncher, ModelFormats, engine_backend
 from ..pipeline.commands import Shell
 from ..spec import router_settings, topology
 from ..spec.hosts import SSH, Host, load_hosts, parallel
@@ -311,6 +311,14 @@ def nvlink_peers(gpus: list[dict], selected: list[dict]) -> dict[str, list[str]]
     }
 
 
+def check_fleet_settings(env: Mapping[str, str], engine: EngineLauncher) -> None:
+    """Refuse a per-engine entry of a launch input that the backend reads once for the fleet."""
+    for key in env:
+        match = re.fullmatch(r"NARWHAL_NODE_[0-9]+_(.+)", key)
+        if match and match[1] in engine.fleet_settings:
+            raise ValueError(f"set NARWHAL_{match[1]} once for the fleet, not {key}")
+
+
 def build_records(
     hosts: list[Host], env: Mapping[str, str], observations: dict, out: Path
 ) -> tuple[dict, dict, dict, dict[str, str]]:
@@ -326,10 +334,7 @@ def build_records(
     backend.connector(connector)
     engine = backend.engine_launcher()
     pin = backend.role_switcher(connector).model is RoleModel.FIXED
-    for key in env:
-        match = re.fullmatch(r"NARWHAL_NODE_[0-9]+_(.+)", key)
-        if match and match[1] in engine.fleet_settings:
-            raise ValueError(f"set NARWHAL_{match[1]} once for the fleet, not {key}")
+    check_fleet_settings(env, engine)
     for host in hosts:
         roles = [r for r in host.roles if r.startswith("engine-")]
         allocated: set[str] = set()

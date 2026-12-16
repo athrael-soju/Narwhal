@@ -142,9 +142,16 @@ budget       = deadline + prefill + router overhead
 
 The estimate splits the KV of a prompt into three parts:
 
-- **`kv_bytes_per_token`**: Full-attention layers store KV for every token. A compressed layer with compression ratio R stores one entry per R tokens. If the model sets `index_head_dim`, the estimator also counts the index keys. In a layer that retains every token, each token adds `index_head_dim` bytes of FP8 keys plus a 4-byte scale per 128 dimensions. In a compressed layer with ratio 4, each group of four tokens adds `index_head_dim` values at the model's element width.
+- **`kv_bytes_per_token`**: Full-attention layers store KV for every token. A compressed layer with compression ratio R stores one entry per R tokens. If the model sets `index_head_dim`, the estimator also counts the index keys. In a layer that retains every token, each token adds `index_head_dim` bytes of FP8 keys plus a 4-byte scale per 128 dimensions. In a compressed layer with ratio 4, each group of four tokens adds `index_head_dim` values at the element width of the checkpoint's `torch_dtype`.
 - **`window_bytes`**: For each window layer, the estimator counts the tokens the layer retains, up to the prompt length. The limit is `sliding_window` for sliding-window and compressed layers and `attention_chunk_size` for chunked-attention layers. When configured, a sliding-window layer uses `swa_num_key_value_heads` KV heads, each with dimension `swa_head_dim`.
 - **`kv_fixed_bytes`**: The state of each linear-attention or Mamba layer, which does not grow with the prompt.
+
+The command prices each key and value element at 1 byte when the `spec.engines.launch` entry `NARWHAL_KV_CACHE_DTYPE` is `fp8` or `fp8_e4m3`. When the entry is `auto`, the command prices each element at 2 bytes, the width of the `bfloat16` and `float16` model dtypes that the launchers accept, even for a checkpoint whose `torch_dtype` is an 8-bit type. The command prices index keys and `kv_fixed_bytes` the same way under every `NARWHAL_KV_CACHE_DTYPE` value. An engine can still keep an 8-bit KV cache under `auto` for a checkpoint with either of these fields in the `quantization_config` of its `config.json`, or in the `quantization` block of an `hf_quant_config.json` beside it:
+
+- `kv_cache_quant_algo` is `FP8`.
+- `kv_cache_scheme` is `static`, or has a `num_bits` of 8.
+
+For such a checkpoint, the command notes that the estimate can be high.
 
 The estimate reads the layer layout from these `config.json` fields:
 

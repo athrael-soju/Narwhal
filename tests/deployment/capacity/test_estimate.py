@@ -10,6 +10,7 @@ import pytest
 
 from narwhal import command_results
 from narwhal.deployment.capacity.estimate import estimate, priced, workstation_config
+from narwhal.deployment.capacity.feasibility import declares_eight_bit_kv
 from narwhal.deployment.pipeline import run_record
 from narwhal.deployment.pipeline.deploy_graph import DEPLOY_GRAPH
 from narwhal.deployment.pipeline.runner.contract import Input
@@ -54,6 +55,47 @@ def test_an_estimate_of_an_unread_layout_notes_what_it_counts(fields, note):
     found = run("2", CONFIG | fields)
 
     assert found.notes[1] == note
+
+
+# A long prompt over TCP, where most of the first-token budget is the KV transfer.
+LONG_TCP = {
+    "NARWHAL_TRANSFER_TRANSPORT": "ucx_tcp",
+    "NARWHAL_TENSOR_PARALLEL_SIZE": "8",
+    "NARWHAL_CALIBRATION_INPUT_TOKENS": "8192",
+    "NARWHAL_TTFT_S": "1.45",
+}
+
+
+@pytest.mark.parametrize(
+    ("launch", "verdict"),
+    [({}, "exceeds"), ({"NARWHAL_KV_CACHE_DTYPE": "fp8"}, "fits")],
+    ids=["auto", "fp8"],
+)
+def test_fp8_kv_cache_fits_target_auto_exceeds(tmp_path, launch, verdict):
+    arguments = argparse.Namespace(run=tmp_path)
+
+    found = estimate(arguments, ENV | LONG_TCP | launch, CONFIG, "no model")
+
+    assert found.data["verdict"] == verdict
+
+
+@pytest.mark.parametrize(
+    "quantization",
+    [{"kv_cache_quant_algo": "FP8"}, {"kv_cache_scheme": {"num_bits": 8, "type": "float"}}],
+    ids=["quant-algo", "scheme"],
+)
+def test_auto_kv_cache_notes_checkpoint_8_bit_cache(quantization):
+    config = CONFIG | {"quantization_config": quantization}
+    env = ENV | {"NARWHAL_TTFT_S": "2", "NARWHAL_KV_CACHE_DTYPE": "fp8"}
+
+    found = run("2", config)
+    priced = estimate(argparse.Namespace(run=None), env, config, "no model")
+
+    assert found.notes[1].startswith(
+        "narwhal prices KV at the 2-byte model width while the spec.engines.launch entry "
+        "NARWHAL_KV_CACHE_DTYPE is auto"
+    )
+    assert len(priced.notes) == 1
 
 
 def test_a_close_estimate_warns_on_stderr(capsys):
@@ -369,3 +411,88 @@ def test_an_estimate_off_one_host_tcp_ignores_the_calibration_of_its_run(
     without = estimate(argparse.Namespace(run=empty), env, CONFIG, "no model", inputs=INPUTS)
 
     assert with_run.data == without.data
+
+
+@pytest.mark.parametrize(
+    ("text", "declared"),
+    [
+        (json.dumps({"quantization": {"quant_algo": "FP8", "kv_cache_quant_algo": "FP8"}}), True),
+        ("{}", False),
+        ("[]", False),
+        ("not JSON", False),
+    ],
+    ids=["fp8-kv-cache", "no-quantization-block", "not-an-object", "not-json"],
+)
+def test_workstation_config_reads_quantization_file_beside_it(tmp_path, text, declared):
+    (tmp_path / "config.json").write_text(json.dumps(CONFIG))
+    (tmp_path / "hf_quant_config.json").write_text(text)
+
+    assert declares_eight_bit_kv(workstation_config(str(tmp_path))) is declared
+
+
+@pytest.mark.parametrize(
+    "write",
+    [
+        lambda path: path.mkdir(),
+        lambda path: path.write_bytes(b"\xff\xfe{}"),
+        lambda path: path.write_text(json.dumps({"quantization": None})),
+    ],
+    ids=["directory", "not-utf-8", "null-block"],
+)
+def test_workstation_config_ignores_unusable_quantization_file(tmp_path, write):
+    config = CONFIG | {"quantization_config": {"kv_cache_scheme": {"num_bits": 8}}}
+    (tmp_path / "config.json").write_text(json.dumps(config))
+    write(tmp_path / "hf_quant_config.json")
+
+    assert workstation_config(str(tmp_path)) == config
+
+
+@pytest.mark.parametrize(
+    ("own", "beside"),
+    [
+        ({"kv_cache_scheme": {"num_bits": 8}}, {"quant_algo": "FP8", "kv_cache_quant_algo": None}),
+        ({"quant_method": "modelopt"}, {"quant_algo": "FP8", "kv_cache_quant_algo": "FP8"}),
+        (None, {"quant_algo": "FP8", "kv_cache_quant_algo": "FP8"}),
+    ],
+    ids=["config-json", "quantization-file", "null-config-json"],
+)
+def test_workstation_config_reads_kv_cache_from_either_file(tmp_path, own, beside):
+    (tmp_path / "config.json").write_text(json.dumps(CONFIG | {"quantization_config": own}))
+    (tmp_path / "hf_quant_config.json").write_text(json.dumps({"quantization": beside}))
+
+    assert declares_eight_bit_kv(workstation_config(str(tmp_path)))
+
+
+@pytest.mark.parametrize(
+    ("config", "beside"),
+    [
+        (
+            CONFIG | {"quantization_config": {"kv_cache_quant_algo": None}},
+            {"kv_cache_quant_algo": "FP8"},
+        ),
+        (
+            CONFIG | {"quantization_config": {"kv_cache_quant_algo": "FP8"}},
+            {"kv_cache_quant_algo": None},
+        ),
+        (
+            {"text_config": CONFIG, "quantization_config": {"kv_cache_scheme": {"num_bits": 8}}},
+            {"quant_algo": "FP8"},
+        ),
+    ],
+    ids=["null-in-config-json", "null-in-quantization-file", "multimodal"],
+)
+def test_workstation_config_keeps_8_bit_kv_cache_from_either_file(tmp_path, config, beside):
+    (tmp_path / "config.json").write_text(json.dumps(config))
+    (tmp_path / "hf_quant_config.json").write_text(json.dumps({"quantization": beside}))
+
+    assert declares_eight_bit_kv(workstation_config(str(tmp_path)))
+
+
+def test_workstation_config_keeps_non_object_quantization_config(tmp_path):
+    config = CONFIG | {"quantization_config": "fp8"}
+    (tmp_path / "config.json").write_text(json.dumps(config))
+    (tmp_path / "hf_quant_config.json").write_text(
+        json.dumps({"quantization": {"kv_cache_quant_algo": "FP8"}})
+    )
+
+    assert workstation_config(str(tmp_path)) == config

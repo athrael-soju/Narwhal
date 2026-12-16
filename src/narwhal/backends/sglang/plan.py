@@ -23,6 +23,7 @@ _CUDA_BUILD = re.compile(CUDA_BUILD_SUFFIX)
 PAGE_SIZE = 1
 ATTENTION_BACKEND = "triton"
 MAX_RUNNING_REQUESTS = 256
+KV_CACHE_DTYPES = ("auto", "fp8_e4m3")
 BOOTSTRAP_TIMEOUT_S = 30
 VALUE_OPTIONS = {
     "--mem-fraction-static",
@@ -101,7 +102,7 @@ def validate_runtime(runtime: dict) -> None:
             f"runtime.expected_packages requires pinned sglang and {TRANSFER_PACKAGES[name]} "
             "versions"
         )
-    check_versions_and_dtype(runtime)
+    check_versions_and_dtype(runtime, KV_CACHE_DTYPES)
     check_media_support(runtime)
     if "role" in runtime:
         raise ValueError(f"runtime.role is set by the router for {name} engines")
