@@ -10,6 +10,7 @@ from urllib.parse import urlsplit
 
 from narwhal.files import write_private
 
+from ....observability.stack.make_targets import GPU_UUID
 from ... import balancer, remote
 from ...pipeline import supervision
 from ...pipeline.commands import RemoteError
@@ -55,7 +56,9 @@ def engine_gpu_options(discovered: Path, env: Mapping[str, str], roles: Iterable
         ids = launches[role]["gpu_ids"]
         observed = ssh_target.read_json(discovered / "discovery" / f"{role}.json")["gpus"]
         uuids = [gpu.get("uuid") for gpu in observed if gpu["id"] in ids or gpu.get("uuid") in ids]
-        if not uuids or not all(uuids):
+        if not uuids or not all(
+            isinstance(uuid, str) and GPU_UUID.fullmatch(uuid) for uuid in uuids
+        ):
             raise ValueError(
                 f"{role}: discovery lacks an NVIDIA GPU UUID for a GPU of this engine. Unset "
                 "spec.ssh.monitoring.gpuExporterPort in a fleet with an engine that lacks NVIDIA "

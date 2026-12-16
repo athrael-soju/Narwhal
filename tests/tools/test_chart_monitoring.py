@@ -398,7 +398,7 @@ def test_the_cluster_gpu_monitor_scrapes_at_the_stack_interval(tmp_path):
 
 
 @pytest.mark.slow
-def test_the_cluster_monitors_need_the_gpu_job_of_the_stack(tmp_path):
+def test_cluster_monitors_need_stack_gpu_job(tmp_path):
     chart = tmp_path / "chart"
     shutil.copytree(CHART, chart)
     config = chart / "files/observability/prometheus.yml"

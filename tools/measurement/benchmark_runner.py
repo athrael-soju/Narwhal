@@ -171,8 +171,11 @@ def load_plan(path: Path) -> dict:
             raise ValueError(
                 "set evidence.gpu_metrics to a map from each engine name in "
                 "evidence.engine_metrics_urls to {url: an HTTP metrics URL, gpus: the engine's "
-                "GPU UUIDs}"
+                "GPU UUIDs in lowercase}"
             )
+        listed = [gpu for item in exporters.values() for gpu in item["gpus"]]
+        if len(listed) != len(set(listed)):
+            raise ValueError("evidence.gpu_metrics lists a GPU UUID under more than one engine")
         identity = evidence.get("identity")
         required = (
             "narwhal_revision",

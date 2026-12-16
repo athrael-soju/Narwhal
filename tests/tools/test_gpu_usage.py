@@ -61,7 +61,7 @@ def test_readings_keep_only_the_wanted_gpus(wanted):
 
 
 @pytest.mark.parametrize("pod", ["", ',namespace="",pod=""'], ids=["no-pod", "empty-pod"])
-def test_readings_skip_the_pod_series_of_a_shared_gpu(pod):
+def test_readings_skip_shared_gpu_pod_series(pod):
     device = f'gpu="0",UUID="{A}"'
     text = (
         f"DCGM_FI_DEV_GPU_UTIL_RATIO{{{device}{pod}}} 0.4\n"

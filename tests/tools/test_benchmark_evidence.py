@@ -10,7 +10,11 @@ import httpx
 import pytest
 
 from tools.measurement import benchmark_evidence
-from tools.measurement.benchmark_evidence import EvidenceCollector, measured_requests
+from tools.measurement.benchmark_evidence import (
+    EvidenceCollector,
+    gpu_evidence,
+    measured_requests,
+)
 
 UUID = "GPU-00000000-0000-0000-0000-000000000000"
 OTHER = "GPU-00000000-0000-0000-0000-000000000001"
@@ -53,6 +57,13 @@ def test_measured_requests_count_qualified_requests_and_span(tmp_path, slo, qual
     write_records(path, [*MEASURED, record(100.0, 1.0, 20.0, warmup=True)])
 
     assert measured_requests(path, slo) == (qualified, (11.0, 13.0))
+
+
+def test_measured_requests_skip_blank_lines(tmp_path):
+    path = tmp_path / "records.jsonl"
+    path.write_text("\n".join([json.dumps(MEASURED[0]), "", json.dumps(MEASURED[1])]) + "\n")
+
+    assert measured_requests(path, SLO) == (2, (11.0, 13.0))
 
 
 @pytest.mark.parametrize(
@@ -342,7 +353,7 @@ def test_evidence_reads_a_shared_exporter_once_for_each_sample(collect):
     assert (gpu["span_s"], gpu["engines"]["n2"]["busy_share"]) == (4.0, 1.0)
 
 
-def test_evidence_of_disjoint_exporter_reads_spans_all_samples(collect):
+def test_disjoint_exporter_reads_span_all_samples(collect):
     exporters = {
         "n1": {"url": "http://gpus-first:9400/metrics", "gpus": [UUID]},
         "n2": {"url": "http://gpus-last:9400/metrics", "gpus": [OTHER]},
@@ -402,3 +413,23 @@ def test_measured_requests_refuse_a_truncated_record(tmp_path):
 
     with pytest.raises(ValueError, match=r"records\.jsonl:2:"):
         measured_requests(path, SLO)
+
+
+def test_disjoint_exporter_windows_span_every_read():
+    exporters = {
+        "n1": {"url": "http://a:9400/metrics", "gpus": [UUID]},
+        "n2": {"url": "http://b:9400/metrics", "gpus": [OTHER]},
+    }
+    samples = [
+        {name: f'DCGM_FI_DEV_GPU_UTIL_RATIO{{UUID="{gpu}"}} 0.5\n', "read_at": {name: at}}
+        for name, gpu, at in [
+            ("gpu:0", UUID, 10.0),
+            ("gpu:0", UUID, 11.0),
+            ("gpu:1", OTHER, 13.0),
+            ("gpu:1", OTHER, 14.0),
+        ]
+    ]
+
+    gpu = gpu_evidence(samples, exporters, None, None)
+
+    assert (gpu["span_s"], gpu["span_source"]) == (4.0, "samples")

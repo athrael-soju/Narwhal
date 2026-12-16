@@ -9,7 +9,7 @@ import pytest
 from tools.measurement.attainment import score
 
 
-def test_score_names_the_line_of_a_record_it_cannot_read(tmp_path):
+def test_score_names_unreadable_record_line(tmp_path):
     path = tmp_path / "records.jsonl"
     row = {
         "metadata": {"x_request_id": "r", "benchmark_phase": "profiling"},

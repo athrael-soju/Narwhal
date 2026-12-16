@@ -15,7 +15,7 @@ GPU = "GPU-00000000-0000-0000-0000-00000000000{}"
 
 @pytest.fixture
 def discovered(tmp_path):
-    """Discover output of two engines that share one host with four GPUs."""
+    """Launch configuration and discovery output of two engines sharing one host with four GPUs."""
     (tmp_path / "config").mkdir()
     (tmp_path / "discovery").mkdir()
     launches = {"engine-1": {"gpu_ids": ["0", "1"]}, "engine-2": {"gpu_ids": [GPU.format(3)]}}
@@ -63,14 +63,21 @@ def test_each_engine_gpu_is_scraped_on_the_configured_port(discovered):
     assert options[1] == f"n2={GPU.format(3)}@http://10.0.1.5:9500"
 
 
-def test_a_fleet_without_the_exporter_port_scrapes_no_gpu(discovered):
-    assert engine_gpu_options(discovered, stage_env(discovered, port=""), ["engine-1"]) == []
+@pytest.mark.parametrize("port", [{}, {"NARWHAL_GPU_EXPORTER_PORT": ""}], ids=["unset", "empty"])
+def test_a_fleet_without_the_exporter_port_scrapes_no_gpu(discovered, port):
+    env = stage_env(discovered, port="") | port
+
+    assert engine_gpu_options(discovered, env, ["engine-1"]) == []
 
 
 @pytest.mark.parametrize(
     "gpus",
-    [[{"id": str(n), "name": "AMD Instinct MI300X"} for n in range(4)], []],
-    ids=["no-uuid", "no-gpu"],
+    [
+        [{"id": str(n), "name": "AMD Instinct MI300X"} for n in range(4)],
+        [{"id": str(n), "uuid": "MIG-1"} for n in range(4)],
+        [],
+    ],
+    ids=["no-uuid", "other-uuid", "no-gpu"],
 )
 def test_an_engine_without_nvidia_gpus_refuses_the_exporter_port(discovered, gpus):
     (discovered / "discovery" / "engine-1.json").write_text(json.dumps({"gpus": gpus}))

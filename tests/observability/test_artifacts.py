@@ -269,3 +269,44 @@ def test_the_engine_table_reads_each_gpu_column_as_its_panel_does(panel):
     [query] = _element_queries(panel)
 
     assert any(row.startswith(f"({query}) and on(iid)") for row in _element_queries("panel-7"))
+
+
+GPU_SERIES = {
+    "DCGM_FI_DEV_GPU_UTIL_RATIO": [("a", "n1", 0.5), ("c", "n2", 0.1)],
+    "DCGM_FI_DEV_GPU_UTIL": [("a", "n1", 50), ("b", "n1", 100), ("c", "n2", 10)],
+    "DCGM_FI_DEV_BOARD_POWER_WATTS": [("a", "n1", 300), ("c", "n2", 100)],
+    "DCGM_FI_DEV_POWER_USAGE": [("a", "n1", 300), ("b", "n1", 500), ("c", "n2", 100)],
+    "DCGM_FI_DEV_FB_USED_BYTES": [("a", "n1", 2 * 2**30), ("c", "n2", 2**29)],
+    "DCGM_FI_DEV_FB_USED": [("a", "n1", 2048), ("b", "n1", 1024), ("c", "n2", 512)],
+}
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize(
+    ("panel", "value"),
+    [("panel-115", 0.75), ("panel-116", 3 * 2**30), ("panel-117", 800)],
+    ids=["busy-mean", "memory-total", "power-total"],
+)
+def test_gpu_panels_count_each_gpu_once(tmp_path, promtool, panel, value):
+    [query] = _element_queries(panel)
+    series = [
+        {"series": f'{name}{{job="gpus",UUID="GPU-{uuid}",iid="{iid}"}}', "values": f"{v}x4"}
+        for name, rows in GPU_SERIES.items()
+        for uuid, iid, v in rows
+    ]
+    case = {
+        "interval": "15s",
+        "input_series": series,
+        "promql_expr_test": [
+            {
+                "expr": query.replace("$iid", "n1"),
+                "eval_time": "30s",
+                "exp_samples": [{"labels": '{iid="n1"}', "value": value}],
+            }
+        ],
+    }
+    (tmp_path / "test.yml").write_text(yaml.safe_dump({"rule_files": [], "tests": [case]}))
+
+    checked = promtool("test", "rules", "test.yml", folder=tmp_path)
+
+    assert checked.returncode == 0, checked.stdout.decode() + checked.stderr.decode()

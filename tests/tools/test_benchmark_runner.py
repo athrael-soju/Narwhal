@@ -318,6 +318,21 @@ def test_evidence_refuses_gpu_exporters_that_miss_an_engine(tmp_path, benchmark_
         benchmark_runner.load_plan(path)
 
 
+def test_evidence_refuses_a_gpu_under_two_engines(tmp_path, benchmark_identity):
+    path, _ = plan_file(tmp_path)
+    urls = EVIDENCE["engine_metrics_urls"] | {"n2": "http://10.0.1.2:8001/metrics"}
+    exporters = {"n1": {"url": EXPORTER, "gpus": [GPU]}, "n2": {"url": EXPORTER, "gpus": [GPU]}}
+    evidence = EVIDENCE | {
+        "identity": benchmark_identity,
+        "engine_metrics_urls": urls,
+        "gpu_metrics": exporters,
+    }
+    path.write_text(json.dumps(json.loads(path.read_text()) | {"evidence": evidence}))
+
+    with pytest.raises(ValueError, match="more than one engine"):
+        benchmark_runner.load_plan(path)
+
+
 @pytest.mark.parametrize(
     "exporters", [{"n1": {"url": EXPORTER, "gpus": [GPU]}}, {}], ids=["exporter", "none"]
 )

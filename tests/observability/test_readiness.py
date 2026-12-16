@@ -272,8 +272,8 @@ def test_wait_collection_warns_about_a_gpu_without_readings(
 
 @pytest.mark.parametrize(
     "body",
-    [{}, {"data": {}}, {"data": {"result": [None, {"metric": None}]}}],
-    ids=["no-data", "no-result", "not-a-series"],
+    [{}, {"data": {}}, {"data": ["result"]}, {"data": {"result": [None, {"metric": None}]}}],
+    ids=["no-data", "no-result", "data-list", "not-a-series"],
 )
 def test_wait_collection_warns_about_an_unreadable_gpu_series_answer(
     collect, fake_get, collection, body
@@ -311,10 +311,11 @@ def test_wait_collection_waits_for_every_gpu_target(collect, fake_get, collectio
         collect(GPU_CONTRACT, fake_get(collection))
 
 
-def test_wait_collection_names_a_failed_gpu_series_query(collect, fake_get, collection):
-    routes = gpu_routes(collection) | {GPU_QUERY: (503, {"status": "error"})}
+@pytest.mark.parametrize("status", [400, 503])
+def test_wait_collection_names_a_failed_gpu_series_query(collect, fake_get, collection, status):
+    routes = gpu_routes(collection) | {GPU_QUERY: (status, {"status": "error"})}
 
-    with pytest.raises(StartupError, match="GPU series query returned HTTP 503"):
+    with pytest.raises(StartupError, match=f"GPU series query returned HTTP {status}"):
         collect(GPU_CONTRACT, fake_get(routes))
 
 
