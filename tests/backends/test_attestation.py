@@ -363,7 +363,8 @@ def test_sglang_evidence_records_the_server_contract_and_bootstrap(sglang_contex
         ({"chosen": False}, 8),
         ({"chosen": True, "log": ""}, 8),
         ({"log": ""}, 8),
-        ({"requested": None, "log": "max_running_requests=6\n"}, 6),
+        ({"chosen": False, "log": "max_running_requests=9\n"}, 8),
+        ({"requested": None, "log": "max_running_requests=6\nmax_running_requests=5\n"}, 5),
     ],
     ids=[
         "default-lowered",
@@ -371,6 +372,7 @@ def test_sglang_evidence_records_the_server_contract_and_bootstrap(sglang_contex
         "default-kept",
         "chosen-unlogged",
         "older-plan",
+        "default-capped",
         "unflagged",
     ],
 )
