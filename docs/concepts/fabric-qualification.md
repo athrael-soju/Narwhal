@@ -63,7 +63,9 @@ The budget applies to one directed host edge and covers every tensor-parallel ra
 
 ## Directed edges and samples
 
-An edge is an ordered pair of engine hosts. The two directions of a link are separate edges, because each direction is measured and qualified on its own. Edges join two different hosts, so `fabric-edge` measures nothing when every engine runs on one host. Preflight checks the transfers between engines of one host, and `narwhal-check --calibrate-first-token` measures the first-token latency of requests split between them. With `ucx_tcp` on one SSH host, a later `narwhal deploy plan` or `narwhal deploy run` can price these transfers from that calibration in its [first-token budget estimate](profiles.md#first-token-budget-estimate). See [Running preflight and calibration](../measure/preflight.md).
+An edge is an ordered pair of engine hosts. The two directions of a link are separate edges, because each direction is measured and qualified on its own. Edges join two different hosts, so `fabric-edge` measures nothing when every engine runs on one host.
+
+Preflight checks the transfers between engines of one host, and `narwhal-check --calibrate-first-token` measures the first-token latency of requests split between them. With `ucx_tcp` on one SSH host, `narwhal deploy plan` and `narwhal deploy run` can price these transfers from that calibration in their [first-token budget estimate](profiles.md#first-token-budget-estimate). See [Running preflight and calibration](../measure/preflight.md).
 
 Each edge has one sample for every pair of a source endpoint and a destination endpoint. An endpoint is the fabric address, the interface and the transport of an engine. For `ucx_rdma`, which uses remote direct memory access (RDMA), an endpoint also has the RDMA device, port, global identifier (GID) index and RDMA over Converged Ethernet (RoCE) mode. Engines of one host that share an endpoint share its samples. Both endpoints of a sample must use the same transport, and the TCP engines behind one endpoint must have one tensor-parallel size.
 

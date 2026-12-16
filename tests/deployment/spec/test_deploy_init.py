@@ -402,14 +402,14 @@ def test_model_refuses_an_argument_that_names_no_checkpoint(argument, cause):
             "ucx_tcp",
             {},
             8192,
-            "Init caps it at 8192 over ucx_tcp between hosts, where the KV connector",
+            "Init caps the context at 8192 over ucx_tcp between hosts, where the KV connector",
         ),
         (
             CONFIG,
             "ucx_tcp",
             {"one_machine": True},
             8192,
-            "Init caps it at 8192 over ucx_tcp on one SSH host where its probe does not show",
+            "Init caps the context at 8192 over ucx_tcp on one SSH host where its probe does",
         ),
         (CONFIG, "ucx_tcp", {"one_machine": True, "nvlink": True}, 16384, "with NVLink"),
         (CONFIG, "ucx_tcp", {"nvlink": True}, 8192, "between hosts"),
@@ -424,6 +424,15 @@ def test_context_length_caps_the_model_context_where_the_kv_leaves_the_gpus(
 
     assert found == context
     assert source in where
+
+
+@pytest.mark.parametrize("declared", [4096, 8192], ids=["below-cap", "at-cap"])
+def test_context_length_keeps_a_ucx_tcp_context_at_or_below_the_cap(declared):
+    config = {"max_position_embeddings": declared}
+
+    found = deploy_init.context_length(config, "cfg", "ucx_tcp")
+
+    assert found == (declared, f"cfg: max_position_embeddings {declared}")
 
 
 @pytest.mark.parametrize(

@@ -134,14 +134,14 @@ def calibration(
         if secret is None or record["target"] != "ssh" or not current(entry, secret, inputs):
             return None
         path = f"{entry['directory']}/host/first-token-calibration.json"
-        contents = {
-            output["path"]: unchanged(directory, secret, output) for output in entry["outputs"]
-        }
-        content = contents.get(path)
-        if content is None or None in contents.values():
+        checked = [
+            (output["path"], unchanged(directory, secret, output)) for output in entry["outputs"]
+        ]
+        content = dict(checked).get(path)
+        if content is None or any(found is None for _, found in checked):
             return None
         document = json.loads(content)
-    except (OSError, ValueError, KeyError, run_record.ContractVersionError):
+    except (OSError, ValueError, KeyError):
         return None
     if not isinstance(document, dict) or not isinstance(document.get("engine_urls"), dict):
         return None
@@ -178,7 +178,7 @@ def unchanged(directory: Path, secret: bytes, output: Mapping[str, Any]) -> byte
 
 
 def current(entry: Any, secret: bytes, inputs: Mapping[str, Input]) -> bool:
-    """Whether a passed calibrate entry still matches the stage definition and the run inputs."""
+    """Whether a calibrate entry passed and still matches the stage definition and run inputs."""
     if not isinstance(entry, dict) or entry.get("status") != run_record.PASSED:
         return False
     if entry.get("definition") != DEPLOY_GRAPH.definition("calibrate"):

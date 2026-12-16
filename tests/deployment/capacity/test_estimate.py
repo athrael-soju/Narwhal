@@ -106,8 +106,9 @@ def test_an_unpriceable_configuration_returns_only_a_note(config, note):
         ({}, "KV over ucx_rdma"),
         (ONE_HOST_ENV, "KV between the GPUs of one host"),
         (ONE_HOST_ENV | {"NARWHAL_TRANSFER_TRANSPORT": "ucx_rdma"}, "KV over ucx_rdma"),
+        (ENV | {"NARWHAL_TRANSFER_TRANSPORT": "ucx_tcp"}, "KV over ucx_tcp"),
     ],
-    ids=["two-hosts", "one-host", "one-host-rdma"],
+    ids=["two-hosts", "one-host", "one-host-rdma", "two-hosts-tcp"],
 )
 def test_priced_names_the_gpu_count_and_transfer_path(env, kv):
     found = priced(ENV | env | {"NARWHAL_TENSOR_PARALLEL_SIZE": "4"}, "from the fleet")
@@ -273,6 +274,21 @@ def linked(directory):
     path.symlink_to("copy.json")
 
 
+def unstaged(directory):
+    """Drop every stage entry from the run record of a run directory."""
+    record = run_record.read(directory)
+    record["stages"] = {}
+    run_record.write(directory, record)
+
+
+def doubled(directory):
+    """List a stale copy of a recorded calibrate output before the current one."""
+    record = run_record.read(directory)
+    outputs = record["stages"]["calibrate"]["outputs"]
+    outputs.insert(0, {**outputs[-1], "size": outputs[-1]["size"] + 1})
+    run_record.write(directory, record)
+
+
 def emptied(directory):
     """Replace the calibration file of a run directory with an empty directory."""
     path = directory / CALIBRATION_FILE
@@ -293,7 +309,9 @@ def piped(directory):
         pytest.param({"status": "running", "ended_at": None}, "ssh", INPUTS, None, id="running"),
         pytest.param({"definition": DIGEST}, "ssh", INPUTS, None, id="other-definition"),
         *(
-            pytest.param({}, "ssh", INPUTS | {name: Input.value(0, "test")}, None, id=name)
+            pytest.param(
+                {}, "ssh", INPUTS | {name: Input.value(0, "test")}, None, id=name.replace("_", "-")
+            )
             for name in sorted(INPUTS)
         ),
         pytest.param({}, "ssh", INPUTS, appended, id="edited-file"),
@@ -301,6 +319,11 @@ def piped(directory):
         pytest.param({}, "ssh", INPUTS, linked, id="symlink"),
         pytest.param({}, "ssh", INPUTS, piped, id="pipe"),
         pytest.param({}, "ssh", INPUTS, emptied, id="directory"),
+        pytest.param({}, "ssh", INPUTS, doubled, id="stale-duplicate"),
+        pytest.param({}, "ssh", INPUTS, unstaged, id="no-calibrate-stage"),
+        pytest.param(
+            {}, "ssh", INPUTS, lambda run: (run / "run.salt").chmod(0o644), id="open-salt"
+        ),
         pytest.param(
             {}, "ssh", INPUTS, lambda run: (run / FLEET_FILE).write_text("[]"), id="other-output"
         ),

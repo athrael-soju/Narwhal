@@ -411,7 +411,7 @@ class Settings:
         return TRANSFER[self.transport]
 
     def kv_path(self) -> str:
-        """Phrase that says how the KV of a prompt reaches the decode engine."""
+        """How the KV of a prompt reaches the decode engine, as a phrase."""
         if self.transport == "ucx_tcp" and self.path == ONE_HOST:
             if self.measured is not None:
                 return (
@@ -489,6 +489,8 @@ def calibrated(
     slope = (
         max(0.0, sum((x - mean_x) * (y - mean_y) for x, y in points) / spread) if spread else 0.0
     )
+    if not math.isfinite(slope):
+        return None
     fixed = max(y - slope * x for x, y in points)
     return Measured(max(0.0, fixed), 1 / slope if slope else math.inf, max(worst))
 

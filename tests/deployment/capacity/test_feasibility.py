@@ -481,7 +481,7 @@ ONE_HOST_ENV = ENV | {"NARWHAL_NODE_2_SSH": "a"}
 
 
 def calibration(*groups: tuple[int, int, float]) -> dict:
-    """Calibration document with one group for each target length, sized input and candidate."""
+    """Calibration with a group per target length, longest input and candidate deadline."""
     return {
         "groups": [
             {
@@ -563,9 +563,10 @@ def test_calibrated_term_without_a_rise_is_the_largest_first_token_time(document
         calibration((256, 256, 0.6), (2048, None, 0.7)),
         calibration((256, 256, 0.6), (None, 2048, 0.7)),
         calibration((256, 256, 0.6), (2048, 2048, float("nan"))),
+        calibration((256, 256, 0.6), (2048, 2048, 1e308)),
         {"groups": [None]},
     ],
-    ids=["one-length", "short", "unsized", "untargeted", "no-candidate", "malformed"],
+    ids=["one-length", "short", "unsized", "untargeted", "no-candidate", "overflow", "malformed"],
 )
 def test_calibrated_term_refuses_a_calibration_it_cannot_price_from(document):
     assert calibrated(ModelShape.of(CONFIG), document, (512, 2048)) is None
@@ -599,6 +600,12 @@ def test_one_host_estimate_prices_the_measured_term_up_to_its_longest_length():
             "moves between the GPUs of one host before the first token, with the delay and rate "
             "that narwhal fits to the run's first-token calibration",
             id="one-host-measured",
+        ),
+        pytest.param(
+            ONE_HOST_ENV | {"NARWHAL_TRANSFER_TRANSPORT": "ucx_rdma"},
+            False,
+            "crosses ucx_rdma before the first token",
+            id="one-host-rdma",
         ),
         pytest.param(
             ENV | {"NARWHAL_TRANSFER_TRANSPORT": "ucx_tcp"},
