@@ -75,9 +75,11 @@ def test_a_fleet_without_the_exporter_port_scrapes_no_gpu(discovered, port):
     [
         [{"id": str(n), "name": "AMD Instinct MI300X"} for n in range(4)],
         [{"id": str(n), "uuid": "MIG-1"} for n in range(4)],
+        [{"id": str(n), "uuid": GPU.format("A")} for n in range(4)],
+        [{"id": "0", "uuid": GPU.format(0)}, {"id": "1"}],
         [],
     ],
-    ids=["no-uuid", "other-uuid", "no-gpu"],
+    ids=["no-uuid", "other-uuid", "capitals", "one-uuid", "no-gpu"],
 )
 def test_an_engine_without_nvidia_gpus_refuses_the_exporter_port(discovered, gpus):
     (discovered / "discovery" / "engine-1.json").write_text(json.dumps({"gpus": gpus}))

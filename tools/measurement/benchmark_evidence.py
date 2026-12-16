@@ -122,7 +122,7 @@ def anonymize_timeline(
 def measured_requests(
     path: Path, slo: dict | None
 ) -> tuple[int | None, tuple[float, float] | None]:
-    """Count of the measured AIPerf records in a file that meet the SLO, and their request span."""
+    """Count of measured AIPerf records within the SLO, and the request span of all of them."""
     qualified = 0
     starts: list[float] = []
     ends: list[float] = []
@@ -170,7 +170,8 @@ def gpu_evidence(
     if not firsts:
         return None
     # The collector reads the exporters one after another in each sample, so without request
-    # times the span covers the time in which every exporter answered.
+    # times the span covers the time in which every exporter answered, or every read when the
+    # exporters answered in disjoint windows.
     start, end = span or (max(firsts.values()), min(lasts.values()))
     if start > end:
         start, end = min(firsts.values()), max(lasts.values())

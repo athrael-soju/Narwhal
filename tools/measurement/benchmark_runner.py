@@ -175,7 +175,7 @@ def load_plan(path: Path) -> dict:
             )
         listed = [gpu for item in exporters.values() for gpu in item["gpus"]]
         if len(listed) != len(set(listed)):
-            raise ValueError("evidence.gpu_metrics lists a GPU UUID under more than one engine")
+            raise ValueError("evidence.gpu_metrics lists a GPU UUID more than once")
         identity = evidence.get("identity")
         required = (
             "narwhal_revision",
