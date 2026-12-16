@@ -424,6 +424,20 @@ def test_an_evaluation_restores_the_prefill_floor_first(fleet):
     assert controller.within_floors(4) is False
 
 
+def test_later_departure_move_with_ejected_engine_moves(fleet, offer, clock):
+    controller = fleet("PPDDD")
+    controller.scheduler.eject("d4", "drift")
+    offer(controller, 30, 1000, 10)
+    controller.reactive.departure = Departure(1, clock() - 30.0, moved=True)
+
+    moved = controller.step()
+
+    assert moved.role is Role.PREFILL
+    live = controller.scheduler.live_instances
+    assert (len(live(Role.PREFILL)), len(live(Role.DECODE))) == (3, 1)
+    assert last_decision(controller)["eligibility_rule"] == "source_shrink"
+
+
 @pytest.fixture
 def queued(fleet, offer, request_for, clock):
     """Reactive controller with three long prompts waiting for prefill."""

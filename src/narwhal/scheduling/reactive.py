@@ -928,15 +928,24 @@ class _Choice:
         decode = self.snapshot.current_prefill + self.snapshot.current_decode - prefill
         utilization = self.controller.utilization
         return (
-            self.short_demand.prefill_engines / (prefill * utilization),
-            self.short_demand.decode_engines / (decode * utilization),
+            self.short_demand.prefill_engines / (prefill * utilization)
+            if prefill > 0
+            else float("inf"),
+            self.short_demand.decode_engines / (decode * utilization)
+            if decode > 0
+            else float("inf"),
         )
 
     def onward_move(self, row: Evaluation) -> bool:
         """Whether recent demand alone favors one more move past a later departure move."""
         nearer = row[0].prefill
         further = 2 * nearer - self.current_p
-        if not (self.later_departure_move(row) and self.controller.within_floors(further)):
+        live = self.snapshot.current_prefill + self.snapshot.current_decode
+        if not (
+            self.later_departure_move(row)
+            and 0 < further < live
+            and self.controller.within_floors(further)
+        ):
             return False
         ttft_ratio, tpot_ratio = self.demand_ratios(further)
         losing = tpot_ratio if further > nearer else ttft_ratio
