@@ -430,6 +430,30 @@ def test_surge_releases_held_reverse_on_incomplete_demand(queued, clock):
     assert last_decision(queued)["demand_complete"] is False
 
 
+def test_one_recent_arrival_holds_reverse_on_incomplete_demand(queued, clock):
+    queued.saw_arrival(3000, wanted_len=0, at=clock() - 2.0)
+    queued.reactive.departure = Departure(-1, clock() - 30.0, moved=True)
+
+    assert queued.step() is None
+    decision = last_decision(queued)
+    assert decision["reason"] == "departure toward decode holds the reverse move"
+    assert decision["demand_complete"] is False
+
+
+@pytest.mark.parametrize(("input_len", "role"), [(1000, None), (2000, Role.PREFILL)])
+def test_two_recent_prompts_need_window_ttft_above_shrink(fleet, clock, input_len, role):
+    controller = fleet("PDDD")
+    for n in range(10):
+        controller.saw_arrival(100, wanted_len=100, at=clock() - 10.0 + n * 0.8)
+    for _ in range(2):
+        controller.saw_arrival(input_len, wanted_len=100, at=clock() - 0.5)
+    controller.reactive.departure = Departure(-1, clock() - 30.0, moved=True)
+
+    moved = controller.step()
+
+    assert (moved.role if moved else None) is role
+
+
 def test_a_projected_ttft_risk_lapses_when_the_queue_drains(queued, clock):
     queued.note_prefill_risk(queued.monitor.waiting["q2"])
     queued.monitor.waiting.clear()
