@@ -14,6 +14,8 @@ from narwhal.profiling.probe.cli import main
 from narwhal.profiling.probe.instance import KeptPrefill
 from narwhal.profiling.store import ProfileStore
 
+from .conftest import write_limits
+
 SWEEP = [
     "--prefill-lens",
     "100,400,1600",
@@ -262,9 +264,7 @@ def test_a_role_switching_backend_refuses_an_unsafe_sweep(
 
 
 def test_a_sweep_records_the_sequence_limit_it_applied(sweep, tmp_path):
-    limits = tmp_path / "limits.json"
-    document = {"schema": "narwhal.profiling-limits", "schema_version": 1}
-    limits.write_text(json.dumps(document | {"engines": {"e0": 2, "e1": 2}}))
+    limits = write_limits(tmp_path, {"e0": 2, "e1": 2})
 
     assert sweep("--limits", str(limits)) == 0
     assert evidence(tmp_path)["e0"]["max_num_seqs"] == 2
@@ -286,9 +286,7 @@ def attest_sequences(monkeypatch, limit: int | None) -> None:
     ("listed", "launched"), [(4, 2), (2, 4), (2, None)], ids=["launch", "file", "unattested"]
 )
 def test_a_sweep_takes_the_lower_sequence_limit(sweep, tmp_path, monkeypatch, listed, launched):
-    limits = tmp_path / "limits.json"
-    document = {"schema": "narwhal.profiling-limits", "schema_version": 1}
-    limits.write_text(json.dumps(document | {"engines": {"e0": listed, "e1": listed}}))
+    limits = write_limits(tmp_path, {"e0": listed, "e1": listed})
     attest_sequences(monkeypatch, launched)
 
     assert sweep("--limits", str(limits)) == 0
