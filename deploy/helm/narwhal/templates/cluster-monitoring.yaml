@@ -140,7 +140,8 @@ spec:
         - targetLabel: job
           replacement: gpus
         # The exporter labels each GPU series with the namespace, pod and container that use the
-        # GPU, so Prometheus drops the target labels of those names.
+        # GPU, so Prometheus drops the target labels of those names, and endpoint, which the
+        # bundled Prometheus omits.
         - action: labeldrop
           regex: container|endpoint|namespace|pod
         {{- include "narwhal.relabelings" (dict "configs" (index $jobs "gpus").relabel_configs "fleet" $fleet) | fromJsonArray | toYaml | nindent 8 }}

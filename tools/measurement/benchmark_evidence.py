@@ -169,8 +169,8 @@ def gpu_evidence(
                 timelines.setdefault((iid, gpu), []).append((read_at[name], reading))
     if not firsts:
         return None
-    # The collector reads the exporters one after another in each sample, so without client
-    # records the span covers the time in which every exporter answered.
+    # The collector reads the exporters one after another in each sample, so without request
+    # times the span covers the time in which every exporter answered.
     start, end = span or (max(firsts.values()), min(lasts.values()))
     if start > end:
         start, end = min(firsts.values()), max(lasts.values())

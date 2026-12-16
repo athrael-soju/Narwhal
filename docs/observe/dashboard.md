@@ -22,7 +22,7 @@ For the metrics behind the panels, see [Traffic metrics](../reference/telemetry/
 | **Data source** | The Prometheus data source that the panels query. |
 | **Fleet** | One value of the `fleet` label. Every query matches it. |
 | **Router** | The routers whose series the panels read, all by default. |
-| **Engine detail** | The engines in the **Engines** row, all by default. |
+| **Engine detail** | The engines in the **Engines** and **GPUs** rows, all by default. |
 
 ### Set the time range
 
