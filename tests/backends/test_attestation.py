@@ -121,7 +121,7 @@ def test_vllm_evidence_records_the_contract_from_the_live_captures(vllm_attempt)
 
 
 @pytest.mark.parametrize("dtype", ["fp8", "fp8_e4m3"])
-def test_vllm_evidence_attests_the_kv_cache_dtype_of_the_launch(vllm_attempt, runtime, dtype):
+def test_vllm_evidence_attests_launch_kv_cache_dtype(vllm_attempt, runtime, dtype):
     _, args, _ = served("vllm", runtime("vllm", kv_cache_dtype=dtype))
 
     evidence = launcher("vllm").attestation_evidence(vllm_attempt(launch=args))
@@ -419,7 +419,7 @@ def test_trtllm_evidence_records_the_configuration_contract(tmp_path):
     assert (contract["connector"], contract["speculative_config"]) == ("UCX", '{"a": 2, "b": 1}')
 
 
-def test_trtllm_evidence_attests_the_kv_cache_dtype_of_the_launch(tmp_path, runtime):
+def test_trtllm_evidence_attests_launch_kv_cache_dtype(tmp_path, runtime):
     record, args, transfer = served("trtllm", runtime("trtllm", kv_cache_dtype="fp8"))
     files, _ = launcher("trtllm").config_files(record, "/hook")
     plan = {"config_files": files, "args": args, "connector": transfer}

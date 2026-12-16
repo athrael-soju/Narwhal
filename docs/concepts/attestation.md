@@ -111,6 +111,6 @@ When the attestation of an engine in service passes, the router compares the bin
 
 ## The engine contract
 
-The `finalize-fleet` command reads the sidecar of every engine in a router fleet file and verifies each reply against the live engine. It fails when two sidecars report different contracts or different model digests, and names the contract fields or digests that differ. Otherwise it saves a copy of the fleet file beside it and writes the shared contract as `engine_contract`. When the file already has a contract, `finalize-fleet` checks it against the sidecars and writes nothing. For the command, see [Module commands](../reference/cli/modules.md).
+The `finalize-fleet` command reads the sidecar of every engine in a router fleet file and verifies each reply against the live engine. It fails when two sidecars report different contracts or different model digests, and names the contract fields that differ or the first model digest that differs. Otherwise it saves a copy of the fleet file beside it and writes the shared contract as `engine_contract`. When the file already has a contract, `finalize-fleet` checks it against the sidecars and writes nothing. For the command, see [Module commands](../reference/cli/modules.md).
 
 Each backend attests a subset of the contract fields. For the rules that the router applies to the contract of a fleet file, see [Router fleet file](../reference/configuration/router-fleet-file.md).

@@ -44,6 +44,7 @@ class EngineLauncher(ABC):
     launch_varying_flags: ClassVar[frozenset[str]]
     live_probe: ClassVar[LiveProbe]
     fleet_settings: ClassVar[frozenset[str]] = frozenset({"KV_CACHE_DTYPE"})
+    kv_cache_dtypes: ClassVar[tuple[str, ...]]
     intra_host_environment: ClassVar[Mapping[str, str]] = {}
     attestation: ClassVar[ModuleType]
     dev: ClassVar[ModuleType]

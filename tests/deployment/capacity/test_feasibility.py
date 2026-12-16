@@ -11,6 +11,7 @@ from narwhal.deployment.capacity.feasibility import (
     PREFILL_FLOPS_PER_GPU,
     MissingField,
     ModelShape,
+    declares_eight_bit_kv,
     estimate,
     kv_width,
     named,
@@ -405,20 +406,51 @@ def test_the_first_token_term_adds_the_fixed_bytes_to_the_bytes_of_each_token():
         pytest.param({"NARWHAL_KV_CACHE_DTYPE": "fp8_e4m3"}, 1, id="fp8-e4m3"),
     ],
 )
-def test_kv_width_reads_the_kv_cache_dtype_of_the_launch_entries(launch, width):
+def test_kv_width_reads_launch_kv_cache_dtype(launch, width):
     assert kv_width(ENV | launch) == width
 
 
 @pytest.mark.parametrize(
     "fields",
-    [{}, LATENT, {"sliding_window": 16, "sliding_window_pattern": 2}],
-    ids=["full-attention", "latent", "sliding-window"],
+    [
+        {},
+        LATENT,
+        {"sliding_window": 16, "sliding_window_pattern": 2},
+        {"swa_num_key_value_heads": 4},
+    ],
+    ids=["full-attention", "latent", "sliding-window", "unread-layout"],
 )
 def test_an_fp8_kv_cache_halves_the_kv_bytes_of_a_prompt(fields):
     auto = ModelShape.of(SMALL | fields, kv_width(ENV))
     fp8 = ModelShape.of(SMALL | fields, kv_width(ENV | {"NARWHAL_KV_CACHE_DTYPE": "fp8"}))
 
     assert fp8.kv_bytes(1000) == auto.kv_bytes(1000) / 2
+
+
+def test_fp8_kv_cache_keeps_index_keys_at_model_width():
+    fields = {"sliding_window": 8, "index_head_dim": 16, "compress_ratios": [0, 4, 128, 4]}
+
+    shape = ModelShape.of(SMALL | fields, 1)
+
+    # Entries of 64 * 1 bytes and bfloat16 index keys of 16 * 2 bytes in the layers of ratio 4.
+    assert (shape.kv_bytes_per_token, shape.windows) == (
+        2 * (64 + 32) / 4 + 64 / 128,
+        ((8, 64),) * 4,
+    )
+
+
+@pytest.mark.parametrize(
+    ("quantization", "declared"),
+    [
+        ({"kv_cache_quant_algo": "fp8"}, True),
+        ({"kv_cache_scheme": {"num_bits": 4, "type": "float"}}, False),
+        ({"quant_method": "fp8", "kv_cache_scheme": "static"}, True),
+        ("fp8", False),
+    ],
+    ids=["lower-case-algo", "four-bit-scheme", "static-scheme", "not-a-mapping"],
+)
+def test_declares_eight_bit_kv(quantization, declared):
+    assert declares_eight_bit_kv({"quantization_config": quantization}) is declared
 
 
 def test_model_shape_names_the_field_a_configuration_lacks():

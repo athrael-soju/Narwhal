@@ -9,6 +9,7 @@ import pytest
 
 from narwhal import command_results
 from narwhal.deployment.capacity.estimate import estimate, priced, workstation_config
+from narwhal.deployment.capacity.feasibility import declares_eight_bit_kv
 from tests.deployment.capacity.test_feasibility import CONFIG, ENV
 
 
@@ -64,7 +65,7 @@ LONG_TCP = {
     [({}, "exceeds"), ({"NARWHAL_KV_CACHE_DTYPE": "fp8"}, "fits")],
     ids=["auto", "fp8"],
 )
-def test_an_fp8_kv_cache_fits_a_target_that_a_two_byte_cache_exceeds(tmp_path, launch, verdict):
+def test_fp8_kv_cache_fits_target_auto_exceeds(tmp_path, launch, verdict):
     arguments = argparse.Namespace(run=tmp_path)
 
     found = estimate(arguments, ENV | LONG_TCP | launch, CONFIG, "no model")
@@ -77,7 +78,7 @@ def test_an_fp8_kv_cache_fits_a_target_that_a_two_byte_cache_exceeds(tmp_path, l
     [{"kv_cache_quant_algo": "FP8"}, {"kv_cache_scheme": {"num_bits": 8, "type": "float"}}],
     ids=["quant-algo", "scheme"],
 )
-def test_an_auto_kv_cache_notes_the_8_bit_cache_a_checkpoint_declares(quantization):
+def test_auto_kv_cache_notes_checkpoint_8_bit_cache(quantization):
     config = CONFIG | {"quantization_config": quantization}
     env = ENV | {"NARWHAL_TTFT_S": "2", "NARWHAL_KV_CACHE_DTYPE": "fp8"}
 
@@ -160,3 +161,20 @@ def test_workstation_config_refuses_an_unreadable_configuration(tmp_path, conten
 
     with pytest.raises(ValueError, match=f"--model {tmp_path}: .*{match}"):
         workstation_config(str(tmp_path))
+
+
+@pytest.mark.parametrize(
+    ("text", "declared"),
+    [
+        (json.dumps({"quantization": {"quant_algo": "FP8", "kv_cache_quant_algo": "FP8"}}), True),
+        ("{}", False),
+        ("[]", False),
+        ("not JSON", False),
+    ],
+    ids=["fp8-kv-cache", "no-quantization-block", "not-an-object", "not-json"],
+)
+def test_workstation_config_reads_the_quantization_file_beside_it(tmp_path, text, declared):
+    (tmp_path / "config.json").write_text(json.dumps(CONFIG))
+    (tmp_path / "hf_quant_config.json").write_text(text)
+
+    assert declares_eight_bit_kv(workstation_config(str(tmp_path))) is declared

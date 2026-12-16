@@ -69,8 +69,10 @@ def test_finalize_fleet_names_the_contract_fields_that_differ(tmp_path, monkeypa
     decode = {"engine-3.invalid", "engine-4.invalid", "engine-5.invalid"}
 
     def sidecar(request):
-        kv_cache = "fp8" if request.url.host in decode else "auto"
-        return httpx.Response(200, json={"contract": contract | {"kv_cache_dtype": kv_cache}})
+        changes = {"model_dtype": "float16", "kv_cache_dtype": "fp8"}
+        return httpx.Response(
+            200, json={"contract": contract | (changes if request.url.host in decode else {})}
+        )
 
     async def identity(*args, **options):
         return None
@@ -85,6 +87,7 @@ def test_finalize_fleet_names_the_contract_fields_that_differ(tmp_path, monkeypa
         cli.main(["finalize-fleet", "--fleet", str(tmp_path / "fleet.json")])
 
     assert excinfo.value.code == 1
-    assert "kv_cache_dtype differs: 'auto' (e0, e1, e2), 'fp8' (e3, e4, e5)" in (
-        capsys.readouterr().err
-    )
+    assert (
+        "model_dtype differs: 'float32' (e0, e1, e2), 'float16' (e3, e4, e5). "
+        "kv_cache_dtype differs: 'auto' (e0, e1, e2), 'fp8' (e3, e4, e5)"
+    ) in capsys.readouterr().err

@@ -14,13 +14,13 @@ For the order of the stages on each target, see the [Deployment stages reference
 
 ## `run` stops before the first stage
 
-`run` checks the Docker daemon, the ports and the clock of each host before it starts a stage. It prints one line for each problem and exits with status 1:
+`run` checks the Docker daemon, the ports and the clock of each host before it starts a stage. It also checks the model dtype and the KV cache dtype that `discover` would refuse. It prints one line for each problem and exits with status 1:
 
 ```text
 narwhal: deploy run: <host>: <problem>
 ```
 
-These checks belong to no stage. The run record gains no failed stage and no `Evidence` directory, and `narwhal deploy status` does not report them. Read the problems from the lines on stderr.
+The line of a dtype problem has no `<host>` part. These checks belong to no stage. The run record gains no failed stage and no `Evidence` directory, and `narwhal deploy status` does not report them. Read the problems from the lines on stderr.
 
 | Problem starts with | Action |
 | --- | --- |
@@ -29,6 +29,7 @@ These checks belong to no stage. The run record gains no failed stage and no `Ev
 | `the model directory <path>` | Stage the checkpoint in that directory, or name a checkpoint source in the fleet file. |
 | `the engine image <image>, which <roles> run, is not on this host` | Pull or load the image on the host, or set an image the host has. |
 | `this host's clock runs at least <seconds>s` | Synchronize the clocks of the router hosts and the witness host. |
+| `discover would refuse` | Change the fleet file or the checkpoint as the message says. |
 | `<role>'s UCX TCP port range` | Set the range in the message to one that overlaps no other engine's range on the host and lies outside the host's `net.ipv4.ip_local_port_range`. |
 
 For what each host needs, see [SSH host preparation](../deploy/ssh-hosts.md).

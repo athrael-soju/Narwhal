@@ -43,6 +43,7 @@ class VllmLauncher(
     environment_prefixes = policy.ENV_PREFIXES
     managed_environment = frozenset(policy.MANAGED_ENV)
     launch_settings = policy.SETTINGS
+    kv_cache_dtypes = policy.KV_CACHE_DTYPES
     check_summary = "Runtime identity, package pins, connector import and tokenizer passed."
     prefix_cache_name = "Prefix caching"
     launch_varying_flags = attestation.LAUNCH_VARYING_FLAGS

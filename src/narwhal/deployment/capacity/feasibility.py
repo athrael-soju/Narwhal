@@ -14,8 +14,8 @@ from ...profiling.fitting import MAX_PREFILL_FIT_MAPE
 from ...profiling.store import ProfileStore
 from ..launch_engine.plan import (
     DEFAULT_KV_CACHE_DTYPE,
-    DEFAULT_MODEL_DTYPE,
     MAX_DISCOVERED_CONTEXT,
+    MODEL_DTYPES,
     model_context_length,
 )
 from ..spec import topology
@@ -34,6 +34,7 @@ CONFIGURED, DERIVED = "configured", "derived"
 SLO_EVIDENCE = "slo-targets.json"
 _DTYPE_BYTES = {"float32": 4, "float": 4, "bfloat16": 2, "float16": 2, "half": 2}
 EIGHT_BIT_KV_CACHE_DTYPES = ("fp8", "fp8_e4m3")
+MODEL_WIDTH = max(_DTYPE_BYTES[dtype] for dtype in MODEL_DTYPES)
 _FULL, _WINDOW, _CHUNK, _STATE, _NO_CACHE = "full", "window", "chunk", "state", "none"
 _LISTS = ("layer_types", "layers_block_type", "hybrid_override_pattern")
 # Values of layer_types and layers_block_type, and the characters of hybrid_override_pattern.
@@ -291,9 +292,7 @@ class ModelShape:
     states_left_out: bool = False
 
     @classmethod
-    def of(
-        cls, config: Mapping[str, Any], kv_width: int = _DTYPE_BYTES[DEFAULT_MODEL_DTYPE]
-    ) -> ModelShape:
+    def of(cls, config: Mapping[str, Any], kv_width: int = MODEL_WIDTH) -> ModelShape:
         """Model shape read from a config.json, with KV elements of kv_width bytes."""
         text = config.get("text_config", config)
 
@@ -548,23 +547,22 @@ def kv_cache_dtype(env: Mapping[str, str]) -> str:
 
 
 def kv_width(env: Mapping[str, str]) -> int:
-    """Bytes of one KV cache element under the launch entries of the engines."""
-    if kv_cache_dtype(env) in EIGHT_BIT_KV_CACHE_DTYPES:
-        return 1
-    # Index 0 selects the fleet-wide value.
-    dtypes = {_value(env, n, "MODEL_DTYPE") or DEFAULT_MODEL_DTYPE for n in engines(env) or [0]}
-    return max(_DTYPE_BYTES.get(dtype, 2) for dtype in dtypes)
+    """Bytes of one KV cache element under the KV cache dtype of the engines."""
+    return 1 if kv_cache_dtype(env) in EIGHT_BIT_KV_CACHE_DTYPES else MODEL_WIDTH
 
 
 def declares_eight_bit_kv(config: Mapping[str, Any]) -> bool:
-    """Whether the quantization_config of a config.json declares an 8-bit KV cache."""
+    """Whether a config.json has an 8-bit KV cache in its quantization_config."""
     quantization = config.get("quantization_config")
     if not isinstance(quantization, Mapping):
         return False
     algorithm = quantization.get("kv_cache_quant_algo")
     scheme = quantization.get("kv_cache_scheme")
-    return (isinstance(algorithm, str) and algorithm.upper() == "FP8") or (
-        isinstance(scheme, Mapping) and scheme.get("num_bits") == 8
+    return (
+        (isinstance(algorithm, str) and algorithm.upper() == "FP8")
+        # AutoFP8 checkpoints mark their FP8 KV cache with the scheme "static".
+        or scheme == "static"
+        or (isinstance(scheme, Mapping) and scheme.get("num_bits") == 8)
     )
 
 

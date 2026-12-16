@@ -13,6 +13,7 @@ from typing import Any
 from ... import command_results as results
 from . import feasibility
 
+QUANTIZATION_FILE = "hf_quant_config.json"
 ESTIMATE_FIELDS = {
     "NARWHAL_TTFT_S": "spec.slo.ttftS",
     "NARWHAL_CALIBRATION_INPUT_TOKENS": "spec.calibration.inputTokens",
@@ -50,7 +51,24 @@ def workstation_config(argument: str) -> dict[str, Any]:
         raise ValueError(f"--model {argument}: {path} is not JSON: {error}") from None
     if not isinstance(config, dict):
         raise ValueError(f"--model {argument}: {path} holds no model configuration")
-    return config
+    return with_quantization(config, quantization_beside(path))
+
+
+def quantization_beside(path: Path) -> str:
+    """Text of the hf_quant_config.json beside a config.json, or an empty string."""
+    try:
+        return path.with_name(QUANTIZATION_FILE).read_text()
+    except OSError:
+        return ""
+
+
+def with_quantization(config: dict[str, Any], text: str) -> dict[str, Any]:
+    """Model configuration with the quantization block of an hf_quant_config.json text."""
+    try:
+        block = json.loads(text)["quantization"]
+    except (ValueError, TypeError, KeyError):
+        return config
+    return {**config, "quantization_config": block}
 
 
 def estimate(
@@ -77,8 +95,8 @@ def estimate(
         basis_notes.insert(
             0,
             f"narwhal prices KV at the {width}-byte model width while the spec.engines.launch "
-            "entry NARWHAL_KV_CACHE_DTYPE is auto, and may overestimate TTFT for the 8-bit KV "
-            f"cache declared in {source}. To launch and price an 8-bit cache, set "
+            "entry NARWHAL_KV_CACHE_DTYPE is auto, and may overestimate TTFT for the "
+            "checkpoint's 8-bit KV cache. To launch and price an 8-bit cache, set "
             "NARWHAL_KV_CACHE_DTYPE to the 8-bit type that the engine backend accepts",
         )
     if shape.states_left_out:

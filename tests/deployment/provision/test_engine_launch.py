@@ -151,7 +151,7 @@ def loaded(path, runtimes):
     ("field", "value", "first"),
     [("kv_cache_dtype", "fp8", "auto"), ("model_dtype", "float16", "bfloat16")],
 )
-def test_load_launches_refuses_engines_whose_runtimes_differ(tmp_path, field, value, first):
+def test_load_launches_refuses_mixed_dtypes(tmp_path, field, value, first):
     listed = f"{first} (engine-1, engine-3), {value} (engine-2)"
 
     with pytest.raises(
@@ -160,12 +160,22 @@ def test_load_launches_refuses_engines_whose_runtimes_differ(tmp_path, field, va
         loaded(tmp_path / "launch.json", [{}, {field: value}, {}])
 
 
-def test_load_launches_accepts_engines_that_share_an_fp8_kv_cache(tmp_path):
-    fp8 = {"kv_cache_dtype": "fp8"}
+def test_load_launches_refuses_mixed_backends(tmp_path):
+    trtllm = {
+        "backend": "trtllm",
+        "connector": "ucx",
+        "expected_packages": {"tensorrt_llm": "1.4.0"},
+        "extra_args": [],
+    }
 
-    launches = loaded(tmp_path / "launch.json", [fp8, fp8 | {"backend": None}])
+    with pytest.raises(ValueError, match=r"^runtime\.backend differs between engines"):
+        loaded(tmp_path / "launch.json", [{}, trtllm])
 
-    assert [record["runtime"]["kv_cache_dtype"] for record in launches.values()] == ["fp8"] * 2
+
+def test_load_launches_counts_a_missing_backend_as_vllm(tmp_path):
+    launches = loaded(tmp_path / "launch.json", [{"backend": "vllm"}, {"backend": None}])
+
+    assert list(launches) == ["engine-1", "engine-2"]
 
 
 def selected(**entries):

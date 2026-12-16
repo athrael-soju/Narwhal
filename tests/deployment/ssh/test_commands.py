@@ -11,6 +11,7 @@ from narwhal import command
 from narwhal.deployment import cli as deploy_cli
 from narwhal.deployment.pipeline import run_record
 from narwhal.deployment.ssh import commands as ssh_commands
+from tests.deployment.capacity.test_feasibility import CONFIG as PRICED
 
 A, B, C = "deploy@host-a", "deploy@host-b", "deploy@host-c"
 RELEASE = ("--release-manifest", "manifest.json", "--skip-signature-check")
@@ -172,6 +173,76 @@ def test_plan_refuses_a_model_dtype_the_engines_do_not_load(fleet_file, deploy, 
 
     assert (status, result["status"]) == (1, "failed_gate")
     assert any("dtype float32" in message for message in messages(result))
+
+
+def launched(fleet_file, *entries):
+    """Fleet file with spec.engines.launch entries of names and values."""
+    items = "".join(f"      - name: {name}\n        value: {value}\n" for name, value in entries)
+    text = fleet_file.read_text()
+    fleet_file.write_text(text.replace("\n  slo:", f"\n    launch:\n{items}  slo:", 1))
+
+
+@pytest.mark.parametrize(
+    ("entries", "refusal"),
+    [
+        (
+            [("NARWHAL_KV_CACHE_DTYPE", "fp8_e4m3"), ("NARWHAL_ENGINE_BACKEND", "trtllm")],
+            "discover would refuse the KV cache dtype fp8_e4m3, which TensorRT-LLM engines do "
+            "not launch: set the spec.engines.launch entry NARWHAL_KV_CACHE_DTYPE to one of "
+            "auto, fp8",
+        ),
+        (
+            [("NARWHAL_NODE_2_KV_CACHE_DTYPE", "fp8")],
+            "discover would refuse the fleet: set the spec.engines.launch entry "
+            "NARWHAL_KV_CACHE_DTYPE once for the fleet, not the spec.engines.launch entry "
+            "NARWHAL_NODE_2_KV_CACHE_DTYPE",
+        ),
+    ],
+    ids=["backend-type", "per-engine"],
+)
+def test_plan_refuses_a_kv_cache_dtype_discover_refuses(
+    fleet_file, deploy, checked, entries, refusal
+):
+    launched(fleet_file, *entries)
+    checked()
+
+    status, result = deploy("plan", "--fleet", str(fleet_file), *RELEASE)
+
+    assert (status, result["status"]) == (1, "failed_gate")
+    assert refusal in messages(result)
+
+
+QUANTIZED = json.dumps({"quantization": {"quant_algo": "FP8", "kv_cache_quant_algo": "FP8"}})
+TARGETS = '  slo:\n    ttftS: "30"\n    tpotS: "1"\n'
+
+
+def test_plan_reads_the_quantization_file_beside_the_host_config(fleet_file, deploy, checked, fp):
+    fleet_file.write_text(fleet_file.read_text().replace("  slo:\n", TARGETS, 1))
+    checked(config=f"{json.dumps(PRICED)}\n{QUANTIZED}\n")
+
+    status, result = deploy("plan", "--fleet", str(fleet_file), *RELEASE)
+
+    assert status == 0
+    assert any("/srv/models/served-model/hf_quant_config.json" in call[-1] for call in fp.calls)
+    assert any("checkpoint's 8-bit KV cache" in note for note in result["data"]["notes"])
+
+
+def test_plan_reads_the_quantization_file_beside_a_fetched_config(
+    fleet_file, tmp_path, deploy, checked
+):
+    model = tmp_path / "model"
+    model.mkdir()
+    (model / "config.json").write_text(json.dumps(PRICED))
+    (model / "hf_quant_config.json").write_text(QUANTIZED)
+    text = fleet_file.read_text().replace("  slo:\n", TARGETS, 1)
+    fetch = f'      fetch:\n        source: "{model}"\n'
+    fleet_file.write_text(text.replace("    model:\n", f"    model:\n{fetch}", 1))
+    checked(config=None)
+
+    status, result = deploy("plan", "--fleet", str(fleet_file), *RELEASE)
+
+    assert status == 0
+    assert any("checkpoint's 8-bit KV cache" in note for note in result["data"]["notes"])
 
 
 def test_plan_estimates_from_the_model_option_without_reading_the_host(
