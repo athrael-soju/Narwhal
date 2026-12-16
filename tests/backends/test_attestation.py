@@ -321,14 +321,16 @@ def container_context(tmp_path, server, plan):
 def sglang_context(tmp_path):
     """Function that writes the SGLang captures and returns their attestation context."""
 
-    def write(server=SGLANG_INFO, log="max_running_requests=8\n"):
+    def write(server=SGLANG_INFO, log="max_running_requests=8\n", chosen=None, requested="8"):
         transfer = {
             "transfer_backend": "mooncake",
             "role_switch": True,
             "decode_cuda_graph_memory_gb": 2,
+            **({} if chosen is None else {"max_running_requests_set": chosen}),
         }
         args = ["--page-size", "1", "--decode-attention-backend", "flashinfer"]
-        plan = {"connector": transfer, "args": [*args, "--max-running-requests", "8"]}
+        cap = [] if requested is None else ["--max-running-requests", requested]
+        plan = {"connector": transfer, "args": [*args, *cap]}
         context = container_context(tmp_path, server, plan)
         (context.attempt / "startup.log").write_text(log)
         env = "NARWHAL_SGLANG_BOOTSTRAP_HOST=10.0.0.1\nNARWHAL_SGLANG_BOOTSTRAP_PORT=8998\n"
@@ -349,7 +351,35 @@ def test_sglang_evidence_records_the_server_contract_and_bootstrap(sglang_contex
         "bootstrap": {"bootstrap_host": "10.0.0.1", "bootstrap_port": 8998},
         "role_switch": True,
         "decode_cuda_graph_memory_gb": 2,
+        "max_running_requests": 8,
     }
+
+
+@pytest.mark.parametrize(
+    ("change", "served"),
+    [
+        ({"chosen": False, "log": "max_running_requests=6\n"}, 6),
+        ({"chosen": False, "log": "max_running_requests=6\nmax_running_requests=5\n"}, 5),
+        ({"chosen": False}, 8),
+        ({"chosen": True, "log": ""}, 8),
+        ({"log": ""}, 8),
+        ({"chosen": False, "log": "max_running_requests=9\n"}, 8),
+        ({"requested": None, "log": "max_running_requests=6\nmax_running_requests=5\n"}, 5),
+    ],
+    ids=[
+        "default-lowered",
+        "default-lowest",
+        "default-kept",
+        "chosen-unlogged",
+        "older-plan",
+        "default-capped",
+        "unflagged",
+    ],
+)
+def test_sglang_evidence_records_the_served_request_limit(sglang_context, change, served):
+    evidence = launcher("sglang").attestation_evidence(sglang_context(**change))
+
+    assert evidence.launch["max_running_requests"] == served
 
 
 @pytest.mark.parametrize(
@@ -362,6 +392,11 @@ def test_sglang_evidence_records_the_server_contract_and_bootstrap(sglang_contex
         ),
         ({"server": {**SGLANG_INFO, "decode_attention_backend": "triton"}}, "decode attention"),
         ({"log": "max_running_requests=6\n"}, "serves at most 6"),
+        ({"chosen": True, "log": "max_running_requests=6\n"}, "serves at most 6"),
+        (
+            {"chosen": True, "log": "max_running_requests=8\nmax_running_requests=6\n"},
+            "serves at most 6",
+        ),
     ],
 )
 def test_sglang_evidence_rejects_a_live_engine_that_differs_from_the_plan(
@@ -369,6 +404,17 @@ def test_sglang_evidence_rejects_a_live_engine_that_differs_from_the_plan(
 ):
     with pytest.raises(ValueError, match=problem):
         launcher("sglang").attestation_evidence(sglang_context(**change))
+
+
+def test_sglang_evidence_leaves_out_an_unflagged_and_unlogged_limit(sglang_context):
+    evidence = launcher("sglang").attestation_evidence(sglang_context(requested=None, log=""))
+
+    assert "max_running_requests" not in evidence.launch
+
+
+def test_sglang_evidence_needs_the_logged_limit_when_unset(sglang_context):
+    with pytest.raises(ValueError, match="didn't log a max_running_requests line"):
+        launcher("sglang").attestation_evidence(sglang_context(chosen=False, log=""))
 
 
 TRTLLM_CONFIG = {

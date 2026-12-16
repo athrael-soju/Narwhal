@@ -27,7 +27,7 @@ from narwhal.profiling.probe.engine import (
     make_prompt,
     prefix_cache_hits,
 )
-from narwhal.profiling.probe.fleet import pool_size
+from narwhal.profiling.probe.fleet import attested_limits, pool_size
 from narwhal.profiling.probe.instance import queue_samples
 from narwhal.profiling.probe.pairing import PairedTransport
 from narwhal.profiling.probe.prefill import probe_prefill, probe_prefill_queue
@@ -506,3 +506,11 @@ async def test_paired_transport_sends_each_leg_to_its_engine():
     assert legs["e0"]["bootstrap_room"] == legs["e1"]["bootstrap_room"]
     assert legs["e1"]["stream"] is True
     assert [request.url.host for request in sent[2:]] == ["e0", "e0"]
+
+
+def test_attested_limits_bound_every_listed_engine():
+    launches = {iid: {"args": ["--max-num-seqs", "2"]} for iid in ("e0", "e1")}
+
+    limits = attested_limits({"e0": 4, "e1": 4}, launches, VLLM.identity)
+
+    assert limits == {"e0": 2, "e1": 2}
