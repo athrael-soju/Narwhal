@@ -108,7 +108,7 @@ def test_vllm_serve_passes_the_cache_event_configuration(runtime, fields, kv_eve
     assert json.loads(value(args, "--kv-events-config")) == config
 
 
-def test_sglang_serve_keeps_1000_cache_event_batches_for_replay(runtime):
+def test_sglang_serve_sets_buffer_steps_to_1000(runtime):
     args, _ = serve("sglang", runtime("sglang"), kv_events=EVENTS)
 
     assert json.loads(value(args, "--kv-events-config")) == {
@@ -125,7 +125,7 @@ def test_sglang_serve_keeps_1000_cache_event_batches_for_replay(runtime):
         pytest.param("sglang", {"publisher": "zmq", **EVENTS}, id="sglang"),
     ],
 )
-def test_attested_launch_leaves_out_kv_events_config(runtime, name, earlier_config):
+def test_attested_launch_leaves_out_kv_events_config_value(runtime, name, earlier_config):
     args, _ = serve(name, runtime(name), kv_events=EVENTS)
     index = args.index("--kv-events-config") + 1
     earlier = [*args[:index], json.dumps(earlier_config), *args[index + 1 :]]
