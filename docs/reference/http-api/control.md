@@ -257,14 +257,14 @@ Engine builds document: accepted builds, the build of each member and the reques
 | --- | --- | --- |
 | `schema` | `narwhal.engine-builds` | Contract name, `narwhal.engine-builds`. |
 | `schema_version` | `1` | Contract version of the document. |
-| `current` | object or null | Current build. Null without a complete `engine_contract` in the fleet file. |
+| `current` | object or null | Current build. Null without an `engine_contract` in the fleet file. |
 | `next` | object or null | Next build. Null until a request accepts one, and after its promotion or withdrawal. |
 | `engines` | map of `current` or `next` | Engine build that each member last attested, by engine ID. |
 | `error` | string | Reason the request failed. Empty on success. |
 
 #### `current`
 
-Engine contract that the members run unless bound to the next build.
+Current engine build and its contract fingerprint.
 
 | Field | Type | Description |
 | --- | --- | --- |

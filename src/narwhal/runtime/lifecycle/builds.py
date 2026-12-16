@@ -101,7 +101,7 @@ def promote_build(router: NarwhalRouter) -> None:
 
 
 def withdraw_build(router: NarwhalRouter) -> None:
-    """Drop the next build once no member runs it."""
+    """Withdraw the next build while every member runs the current build."""
     builds = router.builds
     if builds.next is None:
         raise LifecycleError("no next build is accepted")

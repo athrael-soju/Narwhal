@@ -76,11 +76,7 @@ async def validate_readmission(
     candidates: Sequence[EngineSpec] = (),
     profiles: ProfileStore | None = None,
 ) -> ValidationOutcome:
-    """Run the readmission checks on engines and return what each passed and failed.
-
-    Candidates are engines outside the membership that join: one alone, or a prefill and a
-    decode engine of the next build that join as a pair.
-    """
+    """Run the readmission checks on members or joining candidates and return each result."""
     gates = _Readmission(router, engines, wave, transport, tuple(candidates), profiles)
     return await gates.run()
 

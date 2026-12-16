@@ -64,8 +64,7 @@ async def read_generation(
 ) -> GenerationEvidence:
     """Generation evidence read from a running engine, attested when the fleet has a contract.
 
-    With signed, the read fails when the fleet's attestation key file is missing. With an
-    alternate contract, an engine that attests that contract passes as well.
+    With signed, the read fails when the fleet's attestation key file is missing.
     """
     contract = cfg.engine_contract
     if timeout_s is None:

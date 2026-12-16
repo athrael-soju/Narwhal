@@ -387,8 +387,7 @@ async def attest_identity(
 
     With a nonce, the payload must also carry a signature over that nonce and the engine's
     attestation URL under the fleet's attestation key. An engine that guards its version
-    receives the engine key only after every check of the payload passes. With an alternate
-    contract, a payload that attests that contract passes as well.
+    receives the engine key only after every check of the payload passes.
     """
     contract = cfg.engine_contract
     if contract is None:
@@ -833,7 +832,7 @@ def _contract_failures(
 
 
 def attested_contract(payload: Any) -> EngineContract | None:
-    """Engine contract that an attestation payload attests, or None when it has no valid one."""
+    """Engine contract in an attestation payload, or None when the payload lacks a valid one."""
     try:
         return read_contract(payload.get("contract") if isinstance(payload, dict) else None)
     except ValueError:

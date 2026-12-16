@@ -520,10 +520,7 @@ class GlobalScheduler:
     def prefill_pool(
         self, request: Request, instances: list[Instance]
     ) -> tuple[list[Instance], set[str]]:
-        """Prefill candidates for a request, and the decode engines among them that lend.
-
-        While two builds are accepted, a candidate's build must have a live decode engine.
-        """
+        """Prefill candidates for a request, and the decode engines among them that lend."""
         pool = self.role_pool(Role.PREFILL, instances)
         if self.builds is not None:
             pool = self.decodable(pool)

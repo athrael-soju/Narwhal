@@ -76,7 +76,7 @@ class EngineBuilds:
         return self.next if build == NEXT else self.current
 
     def record(self, iid: str, contract: EngineContract | None) -> bool:
-        """Record the build of an engine from its attested contract, and return whether it moved."""
+        """Record the build that an engine attests, and return whether the build changed."""
         runs_next = self.next is not None and contract == self.next
         if runs_next == (iid in self.on_next):
             return False

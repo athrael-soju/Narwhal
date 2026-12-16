@@ -234,6 +234,6 @@ For ejections, holds and probes, see [Engine health](../../concepts/engine-healt
 | `build_promoted` | `fingerprint` |
 | `build_withdrawn` | `fingerprint` |
 
-In the `build_*` actions, `fingerprint` is the contract fingerprint of the next build and `engines` lists the engines bound to it. See [Engine builds](../../concepts/engine-lifecycle.md#engine-builds).
+In the `build_*` actions, `fingerprint` is the contract fingerprint of the next build, and `engines` is the list of engines bound to it. See [Engine builds](../../concepts/engine-lifecycle.md#engine-builds).
 
 The router keeps the last 200 lifecycle events in memory and serves them in the `events` field of the lifecycle document. See [Router state files](router-state.md#lifecycle-document).

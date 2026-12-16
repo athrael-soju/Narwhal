@@ -1182,7 +1182,7 @@ class EngineBuildIn(BaseModel):
 
 
 class CurrentBuildOut(BaseModel):
-    """Engine contract that the members run unless bound to the next build."""
+    """Current engine build and its contract fingerprint."""
 
     fingerprint: str = Field(
         description="Fingerprint of the contract: 16 hexadecimal digits of its SHA-256 digest"
@@ -1206,7 +1206,7 @@ class EngineBuildsOut(BaseModel):
     )
     schema_version: Literal[1] = Field(description="Contract version of the document")
     current: CurrentBuildOut | None = Field(
-        description="Current build. Null without a complete `engine_contract` in the fleet file"
+        description="Current build. Null without an `engine_contract` in the fleet file"
     )
     next: NextBuildOut | None = Field(
         description="Next build. Null until a request accepts one, and after its promotion or "
