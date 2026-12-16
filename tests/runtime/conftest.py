@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -17,6 +18,8 @@ from narwhal.runtime.witness import Gate, StateFile, Witness, respond
 from narwhal.serving.router.routing import NarwhalRouter
 from narwhal.types import Role
 
+from ..conftest import CONTRACT
+
 # 64 hex digits, the shortest hex control token.
 TOKEN = "ab" * 32
 DECODE_FIT = {
@@ -27,25 +30,6 @@ DECODE_FIT = {
     "decode_fit_mape": 0.05,
     "decode_cv_mape": 0.05,
 }
-CONTRACT = EngineContract(
-    engine_version="0.1",
-    image_digest="sha256:" + "a" * 64,
-    transfer_version="1",
-    connector_version=1,
-    model_architecture="TestForCausalLM",
-    model_dtype="bfloat16",
-    kv_heads=8,
-    head_size=128,
-    hidden_layers=32,
-    attention_backend="FLASH_ATTN",
-    kv_cache_dtype="auto",
-    cross_layers_blocks=False,
-    hybrid_kv_cache_manager=False,
-    connector="nixl",
-    kv_role="kv_both",
-    transfer_mode="push",
-    speculative_config="none",
-)
 ENGINES = (("p0", Role.PREFILL), ("d0", Role.DECODE), ("d1", Role.DECODE))
 
 
@@ -138,6 +122,12 @@ def router(make_router) -> NarwhalRouter:
 def contract() -> EngineContract:
     """Complete engine contract."""
     return CONTRACT
+
+
+@pytest.fixture
+def upgrade(contract) -> EngineContract:
+    """Next build of the complete engine contract, with a newer engine version."""
+    return dataclasses.replace(contract, engine_version="0.2")
 
 
 @pytest.fixture

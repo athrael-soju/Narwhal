@@ -6,29 +6,10 @@ import dataclasses
 
 import pytest
 
-from narwhal.config import EngineContract
+from ..conftest import CONTRACT
 
 pytestmark = pytest.mark.anyio
 
-CONTRACT = EngineContract(
-    engine_version="0.1",
-    image_digest="sha256:" + "a" * 64,
-    transfer_version="1",
-    connector_version=1,
-    model_architecture="TestForCausalLM",
-    model_dtype="bfloat16",
-    kv_heads=8,
-    head_size=128,
-    hidden_layers=32,
-    attention_backend="FLASH_ATTN",
-    kv_cache_dtype="auto",
-    cross_layers_blocks=False,
-    hybrid_kv_cache_manager=False,
-    connector="NixlConnector",
-    kv_role="kv_both",
-    transfer_mode="push",
-    speculative_config="none",
-)
 UPGRADE = dataclasses.replace(CONTRACT, engine_version="0.2")
 
 

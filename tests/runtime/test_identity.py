@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import dataclasses
 import errno
 import json
 from pathlib import Path
@@ -133,8 +132,7 @@ async def test_a_signed_attestation_over_the_router_nonce_passes(attested_router
     assert attested.identity.process_start_time_seconds == STARTED
 
 
-async def test_bound_engine_attests_next_build(attested_router, serve, contract):
-    upgrade = dataclasses.replace(contract, engine_version="0.2")
+async def test_bound_engine_attests_next_build(attested_router, serve, upgrade):
     router = attested_router(serve(signed, upgrade))
     router.builds.accept(upgrade, ["d0"])
 

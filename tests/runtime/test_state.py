@@ -336,10 +336,9 @@ def test_persist_survives_an_unwritable_state_path(make_router, tmp_path):
 
 
 @pytest.fixture
-def upgrading(make_router, contract):
+def upgrading(make_router, contract, upgrade):
     """Router with a next build that d1 runs, and process identities for its engines."""
     router = make_router(engine_contract=contract)
-    upgrade = dataclasses.replace(contract, engine_version="0.2")
     router.builds.accept(upgrade, ["d1"])
     router.builds.record("d1", upgrade)
     router.lifecycle.process_starts.update(dict.fromkeys(router.membership.ids, 1.0))

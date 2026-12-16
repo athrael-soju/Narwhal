@@ -9,28 +9,7 @@ import pytest
 from narwhal.engines.attestation import make_attestation, verify_attestation
 from narwhal.engines.builds import NEXT, EngineBuilds, build_problem
 
-LAYOUT = {
-    "transfer_version": "1",
-    "connector_version": 1,
-    "model_architecture": "TestForCausalLM",
-    "model_dtype": "bfloat16",
-    "kv_heads": 8,
-    "head_size": 128,
-    "hidden_layers": 32,
-    "attention_backend": "FLASH_ATTN",
-    "kv_cache_dtype": "auto",
-    "cross_layers_blocks": False,
-    "hybrid_kv_cache_manager": False,
-    "kv_role": "kv_both",
-    "transfer_mode": "push",
-    "speculative_config": "none",
-}
-
-
-@pytest.fixture
-def complete(contract):
-    """Test contract with every field set."""
-    return dataclasses.replace(contract, **LAYOUT)
+from ..conftest import CONTRACT
 
 
 @pytest.fixture
@@ -49,16 +28,16 @@ def upgrade(contract):
     ],
     ids=["cache-geometry", "model", "same", "unset"],
 )
-def test_build_problem_names_field(complete, change, match):
-    proposed = dataclasses.replace(complete, **change)
+def test_build_problem_names_field(change, match):
+    proposed = dataclasses.replace(CONTRACT, **change)
 
-    assert match in build_problem(complete, proposed, None)
+    assert match in build_problem(CONTRACT, proposed, None)
 
 
-def test_build_problem_allows_engine_version(complete):
-    proposed = dataclasses.replace(complete, engine_version="1.3.0", attention_backend="FLASHINFER")
+def test_build_problem_allows_engine_version():
+    proposed = dataclasses.replace(CONTRACT, engine_version="1.3.0", attention_backend="FLASHINFER")
 
-    assert build_problem(complete, proposed, None) == ""
+    assert build_problem(CONTRACT, proposed, None) == ""
 
 
 def test_builds_round_trip_handoff(contract, upgrade):

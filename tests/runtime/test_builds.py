@@ -27,12 +27,6 @@ def spec(iid: str, role: Role) -> EngineSpec:
 
 
 @pytest.fixture
-def upgrade(contract):
-    """Next build of the test contract with a newer engine version."""
-    return dataclasses.replace(contract, engine_version="0.2")
-
-
-@pytest.fixture
 def pairing(contract_router, upgrade, write_profiles, monkeypatch):
     """Router that accepts the next build for p9, d9 and d7, and the fabric probes it runs."""
     router = contract_router
