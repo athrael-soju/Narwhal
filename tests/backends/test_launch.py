@@ -125,7 +125,7 @@ def test_sglang_serve_sets_buffer_steps_to_1000(runtime):
         pytest.param("sglang", {"publisher": "zmq", **EVENTS}, id="sglang"),
     ],
 )
-def test_attested_launch_leaves_out_kv_events_config_value(runtime, name, earlier_config):
+def test_planned_launch_leaves_out_kv_events_config_value(runtime, name, earlier_config):
     args, _ = serve(name, runtime(name), kv_events=EVENTS)
     index = args.index("--kv-events-config") + 1
     earlier = [*args[:index], json.dumps(earlier_config), *args[index + 1 :]]
