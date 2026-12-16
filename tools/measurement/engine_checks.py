@@ -108,10 +108,10 @@ class Engines:
             queues: dict[str, float | None] = {}
             for index, url in enumerate(self.pages, 1):
                 try:
-                    # A read waits until the deadline, and at least 0.1 s, so a hung engine can't
-                    # hold the wait long past it. Until a read of this poll fails or finds a gauge
-                    # missing, a read may take the settle time instead, so a slow engine still
-                    # returns its gauges.
+                    # Near or past the deadline, the runner still gives a read the settle time, at
+                    # least 0.1 s, so a slow engine returns its gauges. Once a read of this poll
+                    # fails or finds a gauge missing, the runner gives later reads 0.1 s, so hung
+                    # engines can't hold the wait long past the deadline.
                     left = timeout - (time.monotonic() - start)
                     floor = 0.1 if None in queues.values() else max(self.settle_s, 0.1)
                     response = client.get(url, timeout=min(READ_S, max(left, floor)))

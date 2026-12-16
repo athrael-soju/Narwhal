@@ -442,7 +442,7 @@ def test_frontend_drain_of_slow_busy_pages_times_out(serve, monkeypatch):
     assert record["last"] == {"e1": 1.0, "e2": 1.0}
 
 
-def test_engine_drain_of_slow_busy_engine_times_out(serve):
+def test_idle_wait_on_slow_busy_engine_times_out(serve):
     def page(_: Request) -> PlainTextResponse:
         threading.Event().wait(0.03)
         return PlainTextResponse(BUSY)
