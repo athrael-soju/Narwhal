@@ -16,7 +16,7 @@ Narwhal splits its engines between two roles. Prefill engines process incoming p
 An evaluation ends in one of three ways:
 
 - It moves one engine to an adjacent split with a better [score](#split-score).
-- It keeps the current split, because the demand is too low to act on, no adjacent split passes the [rules that admit a move](#rules-that-admit-a-move), or a proposed move lacks [confirmations](#confirmations). The controller records `held` with the reason.
+- It keeps the current split, because the demand is too low to act on, every adjacent split fails the [rules that admit a move](#rules-that-admit-a-move), or a proposed move lacks [confirmations](#confirmations). The controller records `held` with the reason.
 - It admits a move that a [guard](#guards-on-the-move) blocks, such as the cooldown, the dwell time or a pin. The controller records `blocked`.
 
 The backend decides how a role changes:
@@ -95,11 +95,11 @@ For example, take four engines at two prefill and two decode, `controller.reacti
 | 1:3 | 0.3 / (1 * 0.8) = 0.38 | 2.0 / (3 * 0.8) = 0.83 | 0.83 |
 | 3:1 | 0.3 / (3 * 0.8) = 0.13 | 2.0 / (1 * 0.8) = 2.50 | 2.50 |
 
-At 2:2, decode uses more than its target. The controller proposes 1:3, which lowers the objective by 0.42, and the [rules](#rules-that-admit-a-move) must still admit the move.
+At 2:2, decode uses more than its target. The controller proposes 1:3, which lowers the objective by 0.42, subject to the [rules that admit a move](#rules-that-admit-a-move).
 
 ## Rules that admit a move
 
-A regular evaluation admits a move to an adjacent split when the move passes all these checks:
+A regular evaluation admits a move to an adjacent split that passes all these checks:
 
 - The split keeps `controller.min_prefill` and `controller.min_decode`.
 - The decode profiles cover the work of the split.
@@ -114,18 +114,18 @@ The controller records in `eligibility_rule` the first rule whose condition is m
 | --- | --- |
 | `projected_ttft_recovery` | An urgent evaluation responds to a request that is projected to miss `slo.ttft_s`. |
 | `early_decode_recovery` | An urgent evaluation responds to a request that was refused for decode slot wait. |
-| `mixed_pressure` | For a move to prefill, the observed prefill load is at or above `controller.thresholds.expand` and the decode ratio after the move is above `controller.thresholds.shrink`. For a move to decode, no departure leads, the decode ratio is at or above `expand` and the TTFT ratio after the move is above `shrink`. |
+| `mixed_pressure` | For a move to prefill, the observed prefill load is at or above `controller.thresholds.expand` and the decode ratio after the move is above `controller.thresholds.shrink`. For a move to decode outside a leading departure, the decode ratio is at or above `expand` and the TTFT ratio after the move is above `shrink`. |
 | `settled_departure` | The move is the first move of a [departure](#recent-demand). Later moves of the same departure record `source_shrink`. |
 | `steady_demand` | The projected ratio of the role that loses the engine is above `shrink` and at most `expand`, the demand evidence is closed, and recent demand has matched the window demand for `controller.reactive.evidence_span_s`. |
 | `source_shrink` | No other rule applies. |
 
-The pressure limit of the role that loses the engine is a projected ratio of at most `shrink`, or `expand` for the later moves of a departure. The controller lifts the limit for the rule `mixed_pressure`, the rule `steady_demand`, a prefill surge and a decode surge. A `mixed_pressure` move needs a profile for every available engine and an objective that improves by more than zero.
+The pressure limit of the role that loses the engine is a projected ratio of at most `shrink`, or `expand` for the later moves of a departure. The controller lifts the limit for the rules `mixed_pressure` and `steady_demand`, and in a surge. A `mixed_pressure` move needs a profile for every available engine and an objective that improves by more than zero.
 
-A prefill surge happens when the recent TTFT ratio, or outside a departure the window one, rises above `controller.thresholds.expand`, and the `risk` gate is not active from a decode leg missing its calibrated first-token limit. During a prefill surge, the controller can move an engine to prefill when the resulting decode ratio is at most `expand`. In a decode surge, with the window or recent decode ratio above `expand`, the controller can move an engine to decode when the resulting TTFT ratio is at most `expand`.
+A prefill surge happens when the TTFT ratio on recent demand, or outside a departure on window demand, exceeds `controller.thresholds.expand`, and the `risk` gate is not active from a decode leg missing its calibrated first-token limit. A decode surge happens when the window or recent decode ratio exceeds `expand`. In either surge, the controller can move an engine to the role under pressure while the resulting ratio of the role that loses it is at most `expand`. For a `settled_departure` move, a surge lifts the limit from one confirmation period after the departure starts.
 
 ### Recent demand
 
-Beside the window, the controller prices demand over a shorter confirmation period:
+The controller also prices demand over a shorter confirmation period:
 
 ```text
 confirmation period = controller.reactive.step_s * max(controller.reactive.confirmations, controller.thresholds.sustained_intervals)
@@ -133,7 +133,15 @@ confirmation period = controller.reactive.step_s * max(controller.reactive.confi
 
 Two demand estimates match when they differ by at most `controller.reactive.demand_rise_tolerance` of the larger one.
 
-A split is settled while no adjacent split improves the objective by the movement margin. When the split has been settled for `controller.reactive.evidence_span_s`, and recent demand then stops matching the window demand and favors an adjacent split by the margin, the controller starts a departure in that direction. A departure that reverses every reactive move of the last `window_s + evidence_span_s` needs one confirmation period less of settled time. While a departure leads, the controller scores its first move on recent demand, and its later moves from one confirmation period into the departure, or at once if the departure reverses. After the first move, the controller blocks the reverse move while the departure leads, with a reason such as `departure toward decode holds the reverse move`. A prefill surge overrides the block. A departure stops leading when, for `controller.reactive.step_s`, recent demand favors the reverse direction or matches the window demand again. A departure ends before its first move when recent demand stops favoring its direction, and at the latest `controller.reactive.window_s` after it started.
+A split is settled while every adjacent split improves the objective by less than the movement margin. When the split has been settled for `controller.reactive.evidence_span_s`, and recent demand then stops matching the window demand and favors an adjacent split by the margin, the controller starts a departure in that direction. A departure that reverses every reactive move of the last `window_s + evidence_span_s` needs one confirmation period less of settled time.
+
+While a departure leads, the controller:
+
+- Scores its first move on recent demand.
+- Scores its later moves on recent demand from one confirmation period after the start, or at once if the departure reverses.
+- After the first move, blocks the reverse move with a reason such as `departure toward decode holds the reverse move`. A prefill surge overrides the block.
+
+A departure stops leading when, for `controller.reactive.step_s`, recent demand favors the reverse direction or matches the window demand again. A departure ends before its first move when recent demand stops favoring its direction, and at the latest `controller.reactive.window_s` after it started.
 
 ### Confirmations
 
@@ -202,7 +210,7 @@ The `below_floor` and `decode_floor` state objects report each floor. The router
 
 ## Urgent recovery
 
-In both urgent evaluations, the controller records `held` when an available engine has no profile.
+In both urgent evaluations, the controller records `held` when an available engine lacks a profile.
 
 ### Projected TTFT
 
@@ -225,7 +233,7 @@ After such a move, the controller projects again and schedules another urgent ev
 The evaluation admits the move when all of these are true:
 
 - The worse of the TPOT ratio and the decode wait ratio is lower after the move.
-- The TTFT ratio after the move is at most `controller.thresholds.shrink`, or, while no departure leads, the objective improves.
+- The TTFT ratio after the move is at most `controller.thresholds.shrink`, or, outside a leading departure, the objective improves.
 - The split keeps the role floors and the decode profiles cover its work.
 - No engine moved to prefill within the last confirmation period.
 

@@ -99,8 +99,10 @@ def test_unscheduled_step_without_urgency_returns_early(decode_heavy, clock):
     )
     controller.step()
     clock.advance(1.0)
+    decisions = controller.scheduler.roles.control_snapshot()["decisions"]
 
     assert controller.step(urgent=True, scheduled=False) is None
+    assert controller.scheduler.roles.control_snapshot()["decisions"] == decisions
     assert controller.step().iid == "p0"
 
 
@@ -195,20 +197,55 @@ def test_long_prompt_burst_end_releases_prefill_engine(phases, after):
     assert [heading for _, heading in moves] == [1, 1, -1]
 
 
-def test_short_prompt_burst_keeps_long_prompt_split(phases):
-    phases(300, *LONG)
+@pytest.mark.parametrize(
+    ("steady", "burst", "seconds"),
+    [(LONG, (7, 300, 300), 30), (CHAT, (5, 300, 800), 20), (LONG, REASONING, 20)],
+    ids=["short-prompts", "mixed", "reasoning"],
+)
+def test_burst_keeps_split(phases, steady, burst, seconds):
+    phases(300, *steady)
 
-    moves = phases(30, 7, 300, 300) + phases(200, *LONG)
+    moves = phases(seconds, *burst) + phases(200, *steady)
 
     assert moves == []
 
 
-def test_burst_departure_makes_no_move_after_burst_ends(phases):
+def test_arrival_gap_keeps_departure_leading(phases, clock):
+    phases(300, *CHAT)
+    resumed = clock() + 45.0
+
+    moves = phases(20, *LONG) + phases(25, 0, 0, 0) + phases(120, *LONG)
+
+    assert [heading for _, heading in moves] == [1, 1, 1]
+    assert moves[-1][0] - resumed <= 60.0
+
+
+def test_burst_departure_stops_when_burst_ends(phases, clock):
     phases(300, *DOCUMENTS)
+    started = clock()
 
     moves = phases(30, 4, 700, 1000) + phases(200, *DOCUMENTS)
 
-    assert [heading for _, heading in moves] == [-1, 1]
+    assert [(heading, at - started <= 30.0) for at, heading in moves] == [(-1, True), (1, False)]
+
+
+def test_later_departure_move_waits_confirmation_period(phases):
+    phases(300, *CHAT)
+    phases(300, *LONG)
+
+    moves = phases(60, *REASONING)
+
+    assert [at - moves[0][0] for at, _ in moves] == [0.0, 15.0]
+
+
+def test_decode_pressure_below_expand_keeps_prefill_engine(fleet, offer):
+    controller = fleet("PPPD")
+    offer(controller, 30, 400, 300)
+
+    assert controller.step() is None
+    decision = last_decision(controller)
+    assert (decision["prefill"], decision["projected_ttft_ratio"]) == (2, 0.75)
+    assert decision["reason"] == "projected prefill pressure blocks consolidation"
 
 
 def test_advisory_control_records_the_move_without_making_it(fleet, offer):

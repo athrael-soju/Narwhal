@@ -747,7 +747,8 @@ class ReactivePolicy:
             )
         departure = self.departure
         breaks_lead = (
-            departure is not None
+            short is not None
+            and departure is not None
             and departure.moved
             and departure.leading
             and (heading == -departure.heading or not shifted)
@@ -885,6 +886,16 @@ class _Choice:
         """Whether a move to decode answers a decode surge that prefill can afford."""
         return self.decode_surge and row[0].prefill < self.current_p and row[1] <= self.th.expand
 
+    def surge_lifts_limit(self, row: Evaluation) -> bool:
+        """Whether a surge lifts the pressure limit, from a confirmation period into a departure."""
+        if (
+            self.rule(row) == "settled_departure"
+            and self.departure is not None
+            and self.now - self.departure.started_at < self.confirmation_s
+        ):
+            return False
+        return self.surge_move(row) or self.decode_surge_move(row)
+
     def later_departure_move(self, row: Evaluation) -> bool:
         """Whether a candidate is a later departure move with its source ratio at most expand."""
         return (
@@ -954,8 +965,7 @@ class _Choice:
             row[1] <= self.th.shrink
             or row[5]
             or self.rule(row) == "steady_demand"
-            or self.surge_move(row)
-            or self.decode_surge_move(row)
+            or self.surge_lifts_limit(row)
             or self.later_departure_move(row)
         )
 

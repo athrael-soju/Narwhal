@@ -286,10 +286,10 @@ class ThresholdsOut(BaseModel):
     sustained_intervals: int = Field(
         description="Consecutive evaluations that a regular move needs, unless "
         "`controller.reactive.confirmations` is larger, "
-        "`controller.thresholds.sustained_intervals`. Urgent recoveries, `settled_departure` "
-        "and a `source_shrink` move with complete demand from a role at most `shrink` to a "
-        "role at `expand` or above need one. It is also the length of the panic streak, in "
-        "controller calls"
+        "`controller.thresholds.sustained_intervals`. Urgent recoveries need one, as do a "
+        "`settled_departure` move from a role at most `shrink` and a `source_shrink` move "
+        "with complete demand from a role at most `shrink` to a role at `expand` or above. "
+        "It is also the length of the panic streak, in controller calls"
     )
     dwell_s: float = Field(
         description="Seconds an engine keeps its role after a change or a join, "
