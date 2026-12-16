@@ -681,7 +681,8 @@ CONTROL = Page(
                 ("No control token", "401"),
                 (
                     "The fleet file lacks a complete `engine_contract` or sets "
-                    "`engine_restart_policy: whole_wave`, the router has a standby peer "
+                    "`engine_restart_policy: whole_wave`, the router runs with a lease "
+                    "(`--lease-path`, `--kubernetes-lease` or `--lease-url`) or a standby peer "
                     "(`--standby-of`), the router accepts another next build, or the contract or "
                     "engine list breaks a rule of this route",
                     "409",

@@ -141,7 +141,7 @@ The router counts joins and leaves by outcome and exports the generation and eac
 
 ## Engine builds
 
-An engine build is the engine contract that an engine attests. The router starts with one build, the current build, which is the `engine_contract` of the fleet file. To replace engines while the fleet serves, an operator accepts a next build with `PUT /narwhal/engine-builds` and binds it to the IDs of the engines that may run it. The next build may differ from the current build in any contract field except the model and cache-geometry fields, so the engines of both builds serve one model with one KV block layout. The router refuses a next build under the `whole_wave` policy, while it accepts another next build, and when it runs with a standby peer (`--standby-of`).
+An engine build is the engine contract that an engine attests. The router starts with one build, the current build, which is the `engine_contract` of the fleet file. To replace engines while the fleet serves, an operator accepts a next build with `PUT /narwhal/engine-builds` and binds it to the IDs of the engines that may run it. The next build may differ from the current build in any contract field except the model and cache-geometry fields, so the engines of both builds serve one model with one KV block layout. The router refuses a next build under the `whole_wave` policy, while it accepts another next build, and when it runs as a router of a pair: with a lease (`--lease-path`, `--kubernetes-lease` or `--lease-url`) or a standby peer (`--standby-of`).
 
 While the router accepts two builds:
 

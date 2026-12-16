@@ -57,9 +57,10 @@ def engines_problem(engines: list[str]) -> str:
 def accept_build(router: NarwhalRouter, contract: EngineContract, engines: list[str]) -> None:
     """Accept a next build bound to the named engines, or raise the reason it is refused."""
     cfg, builds = router.cfg, router.builds
-    if router.standby_peer:
+    if router.standby_peer or router.lease is not None:
         raise LifecycleError(
-            "accepting an engine build requires a router without a standby peer (--standby-of)"
+            "accepting an engine build requires a router without a lease (--lease-path, "
+            "--kubernetes-lease or --lease-url) or a standby peer (--standby-of)"
         )
     if cfg.engine_restart_policy == "whole_wave":
         raise LifecycleError("engine_restart_policy whole_wave changes engines only as one wave")

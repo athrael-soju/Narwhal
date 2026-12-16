@@ -310,7 +310,7 @@ The router checks `contract` under the rules of the fleet file's `engine_contrac
 | --- | :---: |
 | The router accepted the build | 200 |
 | No control token | 401 |
-| The fleet file lacks a complete `engine_contract` or sets `engine_restart_policy: whole_wave`, the router has a standby peer (`--standby-of`), the router accepts another next build, or the contract or engine list breaks a rule of this route | 409 |
+| The fleet file lacks a complete `engine_contract` or sets `engine_restart_policy: whole_wave`, the router runs with a lease (`--lease-path`, `--kubernetes-lease` or `--lease-url`) or a standby peer (`--standby-of`), the router accepts another next build, or the contract or engine list breaks a rule of this route | 409 |
 | The body does not match the request fields, or its contract or engine IDs are invalid | 422 |
 | The router does not control the fleet | 503 |
 

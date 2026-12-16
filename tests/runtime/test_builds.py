@@ -107,10 +107,15 @@ def test_accept_build_names_unset_field(contract_router, contract):
     assert contract_router.builds.next is None
 
 
-def test_accept_build_refuses_router_with_standby_peer(contract_router, upgrade):
-    contract_router.standby_peer = "http://peer:8000"
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [("standby_peer", "http://peer:8000"), ("lease", object())],
+    ids=["standby-peer", "lease"],
+)
+def test_accept_build_refuses_router_pair(contract_router, upgrade, name, value):
+    setattr(contract_router, name, value)
 
-    with pytest.raises(LifecycleError, match="without a standby peer"):
+    with pytest.raises(LifecycleError, match=r"without a lease .* or a standby peer"):
         accept_build(contract_router, upgrade, ["d1"])
 
     assert contract_router.builds.next is None
