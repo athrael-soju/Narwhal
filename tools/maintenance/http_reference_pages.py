@@ -75,6 +75,8 @@ UNAUTHENTICATED = ("No control token", "401", "`unauthenticated`")
 AUTHENTICATION = "[Authentication](control.md#authentication)"
 LIFECYCLE_DOCUMENT = "[lifecycle document](../files/router-state.md#lifecycle-document)"
 MEMBERSHIP_ERRORS = "Every response carries the membership document. A refusal sets `error`."
+BUILDS_DOCUMENT = "[engine builds document](../files/router-state.md#engine-builds-document)"
+BUILD_ERRORS = f"Every response carries the {BUILDS_DOCUMENT}. A refusal sets `error`."
 
 COMPLETIONS = Page(
     path="reference/http-api/completions.md",
@@ -482,13 +484,14 @@ CONTROL = Page(
     path="reference/http-api/control.md",
     title="Control routes",
     description=(
-        "The lifecycle, membership, scrape target and handoff routes of the router, with their "
-        "authentication, request fields, response fields and status codes."
+        "The lifecycle, membership, engine build, scrape target and handoff routes of the "
+        "router, with their authentication, request fields, response fields and status codes."
     ),
     intro=(
-        "The control routes drain and readmit engines, add and remove engines, and publish the "
-        "scrape targets and the state handoff of the router. For the tasks, see [Draining and "
-        "readmitting engines](../../operate/drain.md) and [Adding and removing "
+        "The control routes drain and readmit engines, add and remove engines, accept the "
+        "next engine build, and publish the scrape targets and the state handoff of the "
+        "router. For the tasks, see [Draining and readmitting "
+        "engines](../../operate/drain.md) and [Adding and removing "
         "engines](../../operate/membership.md).\n\nEvery route on this page requires the control "
         "token: see [Authentication](#authentication). The `GET` routes return HTTP 503 with an "
         "`error` object of type and code `standby`, a `reason` and `Retry-After: 1` when the "
@@ -608,6 +611,11 @@ CONTROL = Page(
             "the engine passed and failed.",
             "An engine entry sent over HTTP cannot reference environment variables with "
             "`${...}`.\n\n"
+            "For a body that is a list of two engine entries, one `prefill` and one `decode`, "
+            "the router joins both engines as a pair of the next engine build, or neither. Both "
+            "engines must be bound to the accepted next build. `pair` then holds the result of "
+            "each engine in request order, and `join` is null. See [Engine builds]"
+            "(../../concepts/engine-lifecycle.md#engine-builds).\n\n"
             + table(
                 STATUS,
                 ("The engine joined", "200"),
@@ -646,6 +654,81 @@ CONTROL = Page(
                 ),
             ),
             group="Membership",
+        ),
+        Route(
+            "GET",
+            "/narwhal/engine-builds",
+            f"Returns the {BUILDS_DOCUMENT}: the current engine build, the accepted next build "
+            "with the engines bound to it, and the build that each member last attested.",
+            table(
+                CONTROL_STATUS,
+                ("The router controls the fleet", "200", ""),
+                UNAUTHENTICATED,
+                NOT_CONTROLLING,
+            ),
+            group="Engine builds",
+        ),
+        Route(
+            "PUT",
+            "/narwhal/engine-builds",
+            "Accepts a next engine build next to the current one, bound to the listed engines. "
+            "Only a bound engine may attest the next build. " + BUILD_ERRORS,
+            "The router checks `contract` under the rules of the fleet file's `engine_contract` "
+            "and requires every field that the backend attests. Any field may differ from the "
+            "current build except the model and cache-geometry fields: `model_architecture`, "
+            "`model_dtype`, `kv_heads`, `head_size`, `hidden_layers` and `kv_cache_dtype`. The "
+            "router names the field in its refusal, and accepts one next build at a time. For a "
+            "repeated request with the same contract, the router replaces the bound engines and "
+            "refuses to unbind an engine that runs the next build.\n\n"
+            + table(
+                STATUS,
+                ("The router accepted the build", "200"),
+                ("No control token", "401"),
+                (
+                    "The fleet file lacks a complete `engine_contract` or sets "
+                    "`engine_restart_policy: whole_wave`, the router accepts another next build, "
+                    "or the contract or engine list breaks a rule of this route",
+                    "409",
+                ),
+                (
+                    "The body does not match the request fields, or its contract or engine IDs "
+                    "are invalid",
+                    "422",
+                ),
+                ("The router does not control the fleet", "503"),
+            ),
+            group="Engine builds",
+        ),
+        Route(
+            "POST",
+            "/narwhal/engine-builds/promote",
+            "Makes the next engine build the current one once every member runs it. From then "
+            "on, the router attests every engine against the promoted contract. " + BUILD_ERRORS,
+            table(
+                STATUS,
+                ("The router promoted the build", "200"),
+                ("No control token", "401"),
+                ("The router accepts only the current build, or a member runs it", "409"),
+                ("The router does not control the fleet", "503"),
+            ),
+            group="Engine builds",
+        ),
+        Route(
+            "DELETE",
+            "/narwhal/engine-builds",
+            "Withdraws the next engine build while every member runs the current build. "
+            + BUILD_ERRORS,
+            table(
+                STATUS,
+                ("The router withdrew the build", "200"),
+                ("No control token", "401"),
+                (
+                    "The router accepts only the current build, or a member runs the next build",
+                    "409",
+                ),
+                ("The router does not control the fleet", "503"),
+            ),
+            group="Engine builds",
         ),
         Route(
             "GET",

@@ -298,6 +298,7 @@ Membership generation and counts of join and leave outcomes.
 | `generation` | integer | Membership generation. It starts at 0, each join or leave adds 1, and the state handoff carries it to the next router. |
 | `joins` | map of integers | Join requests that this router process handled, counted by outcome: `joined` or `refused`. |
 | `leaves` | map of integers | Leave requests that this router process handled, counted by outcome: `left`, `refused` or `cancelled`. |
+| `builds` | map of `current` or `next` | Engine build that each member last attested, by engine ID: `current` or `next`. |
 
 #### `admission`
 
