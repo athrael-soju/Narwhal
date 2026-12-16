@@ -185,7 +185,7 @@ The launcher owns these variables for every backend and refuses them in `environ
 | `max_sequences` | The engine's own | At least 1 | `--max-num-seqs` |
 | `tokenizer` | The engine's own | Path | `--tokenizer` |
 | `prefix_caching` | On | `true` or `false` | `--enable-prefix-caching` or `--no-enable-prefix-caching` |
-| `kv_events` | On | `true` or `false` | `--kv-events-config`, with `buffer_steps` set to `1000` |
+| `kv_events` | On | `true` or `false` | `--kv-events-config`, with `buffer_steps` set to `1000` when `true` |
 | `media_domains` | Empty | Array of lowercase host names | `--allowed-media-domains` |
 | `kv_lease_s` | `30` | Integer, at least 6 | `kv_lease_duration` of the NIXL connector |
 | `gguf_plugin_python_sha256`, `gguf_plugin_extension_sha256` | Absent | 64 hexadecimal digits each, both or neither | Pins of the GGUF plugin |

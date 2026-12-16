@@ -7,7 +7,6 @@ import json
 import pytest
 
 from narwhal.backends import load
-from narwhal.backends.vllm.attestation import LAUNCH_VARYING_FLAGS
 from narwhal.deployment.attestation_contract.document import launch_args
 
 SERVE = {"model": "/model", "served_name": "m", "host": "0.0.0.0", "port": 8000}
@@ -113,8 +112,9 @@ def test_vllm_launch_record_leaves_out_the_cache_event_configuration(runtime):
     args, _ = serve("vllm", runtime("vllm"), kv_events=EVENTS)
     index = args.index("--kv-events-config") + 1
     earlier = [*args[:index], json.dumps({"enable_kv_cache_events": True}), *args[index + 1 :]]
+    flags = load("vllm").engine_launcher().launch_varying_flags
 
-    assert launch_args(args, LAUNCH_VARYING_FLAGS) == launch_args(earlier, LAUNCH_VARYING_FLAGS)
+    assert launch_args(args, flags) == launch_args(earlier, flags)
 
 
 def test_vllm_limits_media_hosts(runtime):
