@@ -64,10 +64,11 @@ def test_prefill_on_decode_changes_profiling_digest(env, on, facts):
     assert {name for name in after if after[name].digest != before[name].digest} == facts
 
 
-def test_the_gpu_exporter_port_changes_the_monitoring_digest(env):
+@pytest.mark.parametrize("port", ["1", "65535"], ids=["lowest", "highest"])
+def test_the_gpu_exporter_port_changes_the_monitoring_digest(env, port):
     before = inputs(env)
 
-    after = inputs({**env, "NARWHAL_GPU_EXPORTER_PORT": "9400"})
+    after = inputs({**env, "NARWHAL_GPU_EXPORTER_PORT": port})
 
     assert {name for name in after if after[name].digest != before[name].digest} == {"monitoring"}
 
@@ -118,7 +119,7 @@ def test_a_stage_time_limit_changes_no_input_digest(env):
         ({"NARWHAL_GRAFANA_BIND_ADDRESS": "host:3000"}, "NARWHAL_GRAFANA_BIND_ADDRESS"),
         ({"NARWHAL_PROMETHEUS_LISTEN_ADDRESS": "nowhere"}, "NARWHAL_PROMETHEUS_LISTEN_ADDRESS"),
         ({"NARWHAL_TARGETS_URL": "https://t:1"}, "NARWHAL_TARGETS_URL"),
-        ({"NARWHAL_GPU_EXPORTER_PORT": "70000"}, "NARWHAL_GPU_EXPORTER_PORT"),
+        ({"NARWHAL_GPU_EXPORTER_PORT": "65536"}, "NARWHAL_GPU_EXPORTER_PORT"),
         ({"NARWHAL_GPU_EXPORTER_PORT": "0"}, "NARWHAL_GPU_EXPORTER_PORT"),
         ({"NARWHAL_GPU_EXPORTER_PORT": "dcgm"}, "NARWHAL_GPU_EXPORTER_PORT"),
         ({"NARWHAL_ROUTER_URL": "http://192.0.2.10"}, "NARWHAL_ROUTER_URL"),

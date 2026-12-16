@@ -382,3 +382,55 @@ def test_the_cluster_gpu_monitor_replaces_the_default_exporter_labels(tmp_path):
     assert objects["PodMonitor", "narwhal-gpus"]["spec"]["selector"] == {
         "matchLabels": EXPORTER_LABELS
     }
+
+
+@pytest.mark.slow
+def test_the_cluster_monitors_leave_out_the_gpu_monitor_by_default(tmp_path):
+    assert ("PodMonitor", "narwhal-gpus") not in render(chart_check.cluster_monitoring(), tmp_path)
+
+
+@pytest.mark.slow
+def test_the_cluster_gpu_monitor_scrapes_at_the_stack_interval(tmp_path):
+    objects = render(chart_check.cluster_gpu_metrics(), tmp_path)
+
+    [endpoint] = objects["PodMonitor", "narwhal-gpus"]["spec"]["podMetricsEndpoints"]
+    assert endpoint["interval"] == "5s"
+
+
+@pytest.mark.slow
+def test_the_cluster_monitors_need_the_gpu_job_of_the_stack(tmp_path):
+    chart = tmp_path / "chart"
+    shutil.copytree(CHART, chart)
+    config = chart / "files/observability/prometheus.yml"
+    document = yaml.safe_load(config.read_text())
+    document["scrape_configs"] = [
+        job for job in document["scrape_configs"] if job["job_name"] != "gpus"
+    ]
+    config.write_text(yaml.safe_dump(document))
+    values = tmp_path / "values.json"
+    values.write_text(json.dumps(chart_check.cluster_monitoring()))
+
+    rendered = subprocess.run(
+        [helm(), "template", "narwhal", str(chart), "--namespace", "example", "-f", str(values)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert "prometheus.yml lacks the job gpus" in rendered.stderr
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize(
+    "setting",
+    [{"podLabels": {"app/name/x": "dcgm"}}, {"interval": "5s"}],
+    ids=["label-name", "unknown"],
+)
+def test_the_chart_refuses_an_unusable_gpu_setting(tmp_path, setting):
+    values = chart_check.gpu_metrics()
+    values["monitoring"]["gpuMetrics"] |= setting
+
+    with pytest.raises(subprocess.CalledProcessError) as excinfo:
+        render(values, tmp_path)
+
+    assert "don't meet the specifications of the schema" in excinfo.value.stderr

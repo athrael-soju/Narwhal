@@ -196,9 +196,14 @@ def test_usage_without_power_or_counter_has_unknown_energy():
     assert (usage["energy_j"], usage["energy_source"]) == (None, None)
 
 
-def test_usage_skips_a_field_the_exporter_left_out():
+@pytest.mark.parametrize(
+    "first",
+    [{"utilization": 1.0, "power_w": 100.0}, {"utilization": 1.0}],
+    ids=["first-with-power", "first-without-power"],
+)
+def test_usage_skips_a_field_the_exporter_left_out(first):
     timeline = [
-        (0.0, {"utilization": 1.0, "power_w": 100.0}),
+        (0.0, first),
         (1.0, {"power_w": 100.0, "energy_j": 5.0}),
         (2.0, {"utilization": 1.0}),
     ]
@@ -213,6 +218,12 @@ def test_usage_sums_each_engine():
 
     engine = usage["engines"]["n2"]
     assert (engine["gpus"], engine["busy_share"], engine["energy_j"]) == (2, 0.0, 800.0)
+
+
+def test_usage_lists_the_gpus_by_engine():
+    usage = gpu_usage({("n2", B): IDLE, ("n1", A): RAMP}, 10.0, 14.0)
+
+    assert [gpu["engine"] for gpu in usage["per_gpu"]] == ["n1", "n2"]
 
 
 def test_usage_sums_all_engines():

@@ -57,8 +57,14 @@ def test_measured_requests_count_qualified_requests_and_span(tmp_path, slo, qual
 
 @pytest.mark.parametrize(
     "row",
-    [{"note": "not a record"}, [], MEASURED[0] | {"metrics": []}, MEASURED[0] | {"error": "x"}],
-    ids=["no-metadata", "not-an-object", "metrics-list", "error-text"],
+    [
+        {"note": "not a record"},
+        [],
+        MEASURED[0] | {"metadata": []},
+        MEASURED[0] | {"metrics": []},
+        MEASURED[0] | {"error": "x"},
+    ],
+    ids=["no-metadata", "not-an-object", "metadata-list", "metrics-list", "error-text"],
 )
 def test_measured_requests_refuse_a_row_that_is_not_a_record(tmp_path, row):
     path = tmp_path / "records.jsonl"
@@ -328,6 +334,14 @@ def test_evidence_counts_each_sample_once(collect, two_engines):
     assert evidence["gpu"]["samples"] == 2
 
 
+def test_evidence_reads_a_shared_exporter_once_for_each_sample(collect):
+    exporters = EXPORTERS | {"n2": EXPORTERS["n1"] | {"gpus": [OTHER]}}
+
+    gpu = collect(exporters, SLO)[0]["gpu"]
+
+    assert (gpu["span_s"], gpu["engines"]["n2"]["busy_share"]) == (4.0, 1.0)
+
+
 def test_evidence_of_disjoint_exporter_reads_spans_all_samples(collect):
     exporters = {
         "n1": {"url": "http://gpus-first:9400/metrics", "gpus": [UUID]},
@@ -337,6 +351,17 @@ def test_evidence_of_disjoint_exporter_reads_spans_all_samples(collect):
     gpu = collect(exporters, SLO)[0]["gpu"]
 
     assert (gpu["span_s"], gpu["span_source"]) == (4.0, "samples")
+
+
+def test_evidence_of_an_exporter_read_once_spans_no_time(collect, monkeypatch):
+    clock = iter([10.0, 14.0, 14.5])
+    clocks = SimpleNamespace(time=lambda: next(clock), monotonic=time.monotonic)
+    monkeypatch.setattr(benchmark_evidence, "time", clocks)
+    exporters = EXPORTERS | {"n2": {"url": "http://gpus-last:9400/metrics", "gpus": [OTHER]}}
+
+    gpu = collect(exporters, SLO)[0]["gpu"]
+
+    assert (gpu["span_s"], gpu["span_source"]) == (0.0, "samples")
 
 
 def test_evidence_of_one_gpu_read_leaves_energy_unknown(collect):

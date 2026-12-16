@@ -57,6 +57,12 @@ def test_an_ipv6_engine_host_is_bracketed(discovered):
     assert options[1] == f"n2={GPU.format(3)}@http://[fd00::5]:9400"
 
 
+def test_each_engine_gpu_is_scraped_on_the_configured_port(discovered):
+    options = engine_gpu_options(discovered, stage_env(discovered, port="9500"), ["engine-2"])
+
+    assert options[1] == f"n2={GPU.format(3)}@http://10.0.1.5:9500"
+
+
 def test_a_fleet_without_the_exporter_port_scrapes_no_gpu(discovered):
     assert engine_gpu_options(discovered, stage_env(discovered, port=""), ["engine-1"]) == []
 
