@@ -40,7 +40,15 @@ The attestation sidecar of an engine subscribes to the cache events of that engi
 - A removed-blocks event removes identities.
 - A cleared event empties the index.
 
-Each event batch has a sequence number. When the sidecar starts or sees a gap, it asks the engine to replay the missing batches. A vLLM engine keeps its last 1,000 batches for replay. The index is `known` only while it has applied every batch since the cache was last empty. It becomes unknown, with a `reason`, when a batch is missing or unreadable, when two cache groups report different block sizes, or when the index exceeds its size limits. It stays unknown until the engine clears its cache. While the sidecar replays missed batches, its snapshot also reports the index as unknown.
+Each event batch has a sequence number. When the sidecar starts or sees a gap, it asks the engine to replay the missing batches. A vLLM engine keeps its last 1,000 batches for replay.
+
+The index is `known` only while it has applied every batch since the cache was last empty. It becomes unknown, with a `reason`, when:
+
+- A batch is missing or unreadable, such as a batch that a restarted sidecar can't replay.
+- Two cache groups report different block sizes.
+- The index exceeds its size limits.
+
+It stays unknown until the engine clears its cache. While the sidecar replays missed batches, its snapshot also reports the index as unknown.
 
 An unknown index reports no cached blocks. The router then prices prefill on that engine as cold.
 
