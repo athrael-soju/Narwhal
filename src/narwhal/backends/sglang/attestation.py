@@ -75,13 +75,13 @@ def request_cap(args: list[str], startup_log: str, *, chosen: bool) -> int | Non
             return int(requested)
         raise ValueError(
             "narwhal can't find the max_running_requests line in the startup log, so it can't "
-            "tell how many running requests the engine serves. Set NARWHAL_MAX_SEQUENCES to "
-            "choose the limit."
+            "record the engine's running request limit. Set NARWHAL_MAX_SEQUENCES to choose the "
+            "limit."
         )
     if chosen and served != {int(requested)}:
         raise ValueError(
             f"The engine serves at most {min(served)} running requests, below its "
-            f"--max-running-requests {requested}. Lower --max-running-requests to "
+            f"--max-running-requests {requested}. Lower NARWHAL_MAX_SEQUENCES to "
             f"{min(served)}, or give SGLang more GPU memory for its KV cache."
         )
     return min(*served, int(requested))

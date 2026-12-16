@@ -217,7 +217,7 @@ A model file must be a `.gguf` file, and `expected_packages` must then include `
 | `prefix_caching` | On | `true` or `false` | `--disable-radix-cache` when `false` |
 | `kv_events` | On | `true` or `false` | `--kv-events-config` |
 
-SGLang can cap running requests below `max_sequences`. See [Sequence limit](../../concepts/attestation.md#sequence-limit).
+SGLang can lower its running request limit. See [Sequence limit](../../concepts/attestation.md#sequence-limit).
 
 | `extra_args` | Options |
 | --- | --- |

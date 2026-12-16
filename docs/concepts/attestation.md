@@ -46,8 +46,8 @@ The router and `narwhal-check` read the sequence limit of an engine from its att
 
 SGLang can lower its running request limit below `--max-running-requests` to fit its KV cache in GPU memory. SGLang derives the limit from free GPU memory and can derive a different one at each launch.
 
-- When `runtime.max_sequences` is unset (the `NARWHAL_MAX_SEQUENCES` entry of `spec.engines.launch`), `capture` records the `max_running_requests` value from SGLang's startup log in the `launch` section. Without that line, `capture` fails. The router, `narwhal-check` and `narwhal-profile --limits` use the lower of the flag and the recorded limit. When the recorded limit changes, the router ejects the engine with the reason `profile_generation` until `narwhal deploy run` profiles it again.
-- When you set `NARWHAL_MAX_SEQUENCES` and SGLang logs a lower limit, `capture` fails. To keep the limit fixed, set `NARWHAL_MAX_SEQUENCES` to the `max_running_requests` value in SGLang's startup log.
+- When `runtime.max_sequences` is unset (the `NARWHAL_MAX_SEQUENCES` entry of `spec.engines.launch`), `capture` reads the `max_running_requests` value from SGLang's startup log and records the lowest one in the `launch` section. `capture` fails when SGLang doesn't log that value. The router, `narwhal-check` and `narwhal-profile --limits` use the lower of the flag and the recorded limit. When the recorded limit changes, the router ejects the engine with the reason `profile_generation` until `narwhal deploy run` profiles it again.
+- When you set `NARWHAL_MAX_SEQUENCES` and SGLang logs a lower limit, `capture` fails. Lower `NARWHAL_MAX_SEQUENCES` to the `max_running_requests` value in SGLang's startup log, or give SGLang more GPU memory for its KV cache.
 
 ## The sidecar
 
