@@ -226,7 +226,8 @@ def build_parser() -> argparse.ArgumentParser:
         "--decode-concurrency",
         default=",".join(str(n) for n in DECODE_CONCURRENCY),
         help="comma-separated counts of simultaneous decode streams. The sweep needs at least "
-        "two distinct counts within the --limits value of each engine (default: %(default)s)",
+        "two distinct counts within the --limits value of each engine, or within its attested "
+        "sequence limit when that is lower (default: %(default)s)",
     )
     ap.add_argument(
         "--decode-input-lens",
