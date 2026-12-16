@@ -50,7 +50,7 @@ class SglangIdentity(HostStartReader):
         return server_version(await server_info(client, base, headers))
 
     def sequence_limit(self, attestation: Any) -> int | None:
-        """Running request limit of the engine, the lower of its flag and the limit it serves."""
+        """Lower of the engine's `--max-running-requests` and the limit it serves."""
         flag = super().sequence_limit(attestation)
         served = attested_launch(attestation).get("max_running_requests")
         if type(served) is not int or served < 1:

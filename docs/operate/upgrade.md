@@ -41,7 +41,7 @@ For the fields, see [NarwhalFleet](../reference/configuration/narwhalfleet.md).
 
 ### Preview deployment changes
 
-Run `narwhal deploy plan` to see which stages will rerun. On SSH hosts, a release upgrade reruns `images` and later stages, while `profile` and `calibrate` reuse existing measurements when the profiling method, calibration method, engine image, and launch settings stay the same. Upgrading from 0.54.0 or earlier always reruns both stages. If your fleet file overrides `spec.calibration.samples`, `narwhal deploy` keeps that value instead of switching to the default of 10, so lower it if you want faster calibration.
+Run `narwhal deploy plan` to see which stages will rerun. On SSH hosts, a release upgrade reruns `images` and later stages, while `profile` and `calibrate` reuse existing measurements when the profiling method, calibration method, engine image, and launch settings stay the same. Upgrading from 0.54.0 or earlier always reruns both stages. Upgrading a fleet of SGLang engines from 0.58.0 or earlier also reruns both stages. If your fleet file overrides `spec.calibration.samples`, `narwhal deploy` keeps that value instead of switching to the default of 10, so lower it if you want faster calibration.
 
 ```bash
 narwhal deploy plan
