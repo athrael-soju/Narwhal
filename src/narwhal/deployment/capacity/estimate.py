@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import dataclasses
+import hashlib
 import json
 import sys
 from collections.abc import Mapping
@@ -13,6 +14,9 @@ from typing import Any
 from ... import command_results as results
 from ...profiling import calibration as first_token
 from ..pipeline import run_record
+from ..pipeline.deploy_graph import DEPLOY_GRAPH
+from ..pipeline.graph import INPUT
+from ..pipeline.runner.contract import Input
 from . import feasibility
 
 ESTIMATE_FIELDS = {
@@ -64,6 +68,7 @@ def estimate(
     basis: str = "",
     action: str = "plan",
     source: str = "the model's config.json",
+    inputs: Mapping[str, Input] | None = None,
 ) -> Estimated:
     """Estimate the first-token budget against the TTFT target and record a gate that fails."""
     if config is None:
@@ -74,8 +79,13 @@ def estimate(
         return Estimated(None, [f"no first-token budget estimate: {source} has no {error.field}"])
     settings = feasibility.settings(env)
     run = getattr(args, "run", None)
-    if settings.path == feasibility.ONE_HOST and isinstance(run, Path):
-        document = calibration(run, env)
+    if (
+        settings.transport == "ucx_tcp"
+        and settings.path == feasibility.ONE_HOST
+        and isinstance(run, Path)
+        and inputs is not None
+    ):
+        document = calibration(run, env, inputs)
         if document is not None:
             measured = feasibility.calibrated(shape, document, settings.lengths)
             settings = dataclasses.replace(settings, measured=measured)
@@ -110,14 +120,23 @@ def estimate(
     return Estimated(found.data(), [found.message, *basis_notes])
 
 
-def calibration(run: Path, env: Mapping[str, str]) -> dict[str, Any] | None:
-    """Complete first-token calibration of a run's engines, or None if the run lacks one."""
+def calibration(
+    run: Path, env: Mapping[str, str], inputs: Mapping[str, Input]
+) -> dict[str, Any] | None:
+    """First-token calibration that the run would reuse for its engines, or None."""
     try:
-        entry = run_record.read(run.resolve())["stages"].get("calibrate")
-        if not isinstance(entry, dict) or entry.get("status") != run_record.PASSED:
+        directory = run.resolve()
+        secret = run_record.find_salt(directory)
+        entry = run_record.read(directory)["stages"].get("calibrate")
+        if secret is None or not current(entry, secret, inputs):
             return None
-        path = run.resolve() / entry["directory"] / "host" / "first-token-calibration.json"
-        document = json.loads(path.read_text())
+        path = f"{entry['directory']}/host/first-token-calibration.json"
+        recorded = [output for output in entry["outputs"] if output["path"] == path]
+        content = (directory / path).read_bytes()
+        digest = run_record.keyed(secret, "sha256:" + hashlib.sha256(content).hexdigest())
+        if [output["hmac_sha256"] for output in recorded] != [digest]:
+            return None
+        document = json.loads(content)
     except (OSError, ValueError, KeyError, TypeError, run_record.ContractVersionError):
         return None
     if not isinstance(document, dict) or not isinstance(document.get("engine_urls"), dict):
@@ -135,6 +154,22 @@ def calibration(run: Path, env: Mapping[str, str]) -> dict[str, Any] | None:
     return document
 
 
+def current(entry: Any, secret: bytes, inputs: Mapping[str, Input]) -> bool:
+    """Whether a passed calibrate entry still matches the stage definition and the run inputs."""
+    if not isinstance(entry, dict) or entry.get("status") != run_record.PASSED:
+        return False
+    if entry.get("definition") != DEPLOY_GRAPH.definition("calibrate"):
+        return False
+    named = {fact.name for fact, _ in DEPLOY_GRAPH.reruns_of("calibrate") if fact.kind == INPUT}
+    recorded = entry["input_digests"]
+    return bool(named) and all(
+        name in inputs
+        and name in recorded
+        and recorded[name] == run_record.keyed(secret, inputs[name].digest)
+        for name in named
+    )
+
+
 UNDERIVED = (
     "if you do not set engine GPU counts or spec.engines.gpusPerEngine, "
     "narwhal defaults to 1 GPU per engine and may overestimate TTFT"
@@ -148,5 +183,6 @@ def priced(env: Mapping[str, str], source: str) -> str:
     one_host = found.transport == "ucx_tcp" and found.path == feasibility.ONE_HOST
     kv = "KV between the GPUs of one host" if one_host else f"KV over {found.transport}"
     return (
-        f"the estimate prices the topology {source}: {gpus} on the engine with the fewest, and {kv}"
+        f"narwhal prices the topology {source} in the estimate: {gpus} on the engine with the "
+        f"fewest, and {kv}"
     )

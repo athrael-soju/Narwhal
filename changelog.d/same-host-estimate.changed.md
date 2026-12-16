@@ -1,1 +1,1 @@
-On one SSH host, `narwhal deploy plan` and `narwhal deploy run` now price the KV transfer of the first-token budget estimate from the run's last complete first-token calibration, and use 3 GB/s only until one exists.
+With `ucx_tcp` on one SSH host, `narwhal deploy plan` and `narwhal deploy run` now price the KV transfer in the first-token budget estimate from the run's first-token calibration when the run would reuse that calibration and it reaches the longest length in `spec.calibration.inputTokens`, and use 3 GB/s otherwise.

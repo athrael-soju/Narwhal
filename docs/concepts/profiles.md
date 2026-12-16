@@ -193,7 +193,13 @@ The estimate assumes a prefill rate of 100 TFLOPS for each GPU of the engine wit
 | `ucx_tcp` | 0.3 s | 1.6 GB/s |
 | `ucx_tcp`, every engine on one SSH host | 0.05 s | 3 GB/s |
 
-On one SSH host, the command prices the transfer from the run's last complete [first-token calibration](#first-token-calibration) instead, when that calibration covers the same engines and reaches the longest length in `spec.calibration.inputTokens`. For each calibrated length, the command takes the largest candidate deadline over the engine pairs. The command then fits a fixed delay and a rate whose deadline is at least that candidate at every calibrated length, and reports a longest fitting length of at most the longest calibrated length.
+With `ucx_tcp` on one SSH host, the command prices the transfer from the run's [first-token calibration](#first-token-calibration) instead when all of these are true:
+
+- The `calibrate` stage passed, and the run would reuse it: the stage definition, the fleet values that rerun it and its calibration file are unchanged.
+- The calibration is complete and covers the same engines and model.
+- The calibration has at least two lengths, and the longest reaches the longest length in `spec.calibration.inputTokens`.
+
+The command takes the largest candidate deadline over the engine pairs at each calibrated length. It then fits one fixed delay and rate whose deadline covers every one of those candidates. The longest fitting length that the command reports is at most the longest calibrated length. After a change that the run finds only once it starts, such as a new release, the command prices the old calibration until the `calibrate` stage runs again.
 
 The command compares the budget with `spec.slo.ttftS`:
 

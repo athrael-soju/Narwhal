@@ -561,7 +561,11 @@ class _Checked:
 
 
 def _host_checks(
-    args: argparse.Namespace, env: dict[str, str], model: str | None, action: str
+    args: argparse.Namespace,
+    env: dict[str, str],
+    model: str | None,
+    action: str,
+    inputs: Mapping[str, Any],
 ) -> _Checked:
     """Check the Docker daemon, ports and clock of each host and estimate the first-token budget."""
     missing = "no first-token budget estimate: give --model with the model's config.json"
@@ -574,7 +578,7 @@ def _host_checks(
         config, source = _fetched_config(env)
     if config is not None and not derives:
         estimated = estimate(
-            args, env, config, missing, estimate_field, action=action, source=source
+            args, env, config, missing, estimate_field, action=action, source=source, inputs=inputs
         )
         if estimated.code is not None:
             return _Checked({}, estimated)
@@ -645,7 +649,9 @@ def _host_checks(
     if refusal := _dtype_refusal(env, config):
         refused.append(refusal)
     if estimated is None:
-        estimated = estimate(args, priced, config, missing, estimate_field, basis, action, source)
+        estimated = estimate(
+            args, priced, config, missing, estimate_field, basis, action, source, inputs
+        )
     return _Checked(problems, estimated, refused, unchecked)
 
 
@@ -670,7 +676,7 @@ def _plan(args: argparse.Namespace, env: dict[str, str]) -> int:
     if inputs is None:
         return 2
     _check_reuse_from(args)
-    checked = _host_checks(args, env, args.model, "plan")
+    checked = _host_checks(args, env, args.model, "plan", inputs)
     problems, estimated = checked.problems, checked.estimated
     refused, unchecked = checked.refused, checked.unchecked
     if estimated.code is not None:
@@ -923,7 +929,7 @@ def _run(args: argparse.Namespace, env: dict[str, str]) -> int:
     if args.target == "ssh":
         shown = _console(args)
         with progress.working(shown, "Checking each host's Docker daemon and ports"):
-            checked = _host_checks(args, env, None, "run")
+            checked = _host_checks(args, env, None, "run", inputs)
         stops = bool(checked.estimated.code is not None or checked.problems or checked.refused)
         results.set_data({"estimate": checked.estimated.data})
         if checked.estimated.code is not None:

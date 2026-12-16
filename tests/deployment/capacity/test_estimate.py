@@ -8,10 +8,14 @@ import json
 import pytest
 
 from narwhal import command_results
-from narwhal.deployment.capacity import estimate as estimate_module
 from narwhal.deployment.capacity.estimate import estimate, priced, workstation_config
+from narwhal.deployment.pipeline import run_record
+from narwhal.deployment.pipeline.deploy_graph import DEPLOY_GRAPH
+from narwhal.deployment.pipeline.runner.contract import Input
+from narwhal.files import regular_file_digest
 from narwhal.profiling.calibration import SCHEMA
-from tests.deployment.capacity.test_feasibility import CONFIG, ENV, ONE_HOST, calibration
+from tests.deployment.capacity.test_feasibility import CONFIG, ENV, ONE_HOST_ENV, calibration
+from tests.deployment.pipeline.test_run_record import DIGEST, KEYED, stage_entry
 
 
 def run(ttft, config=CONFIG, basis=""):
@@ -96,10 +100,19 @@ def test_an_unpriceable_configuration_returns_only_a_note(config, note):
     assert note in found.notes[0]
 
 
-def test_priced_names_the_gpu_count_and_transport():
-    assert "4 GPUs on the engine with the fewest, and KV over ucx_rdma" in priced(
-        ENV | {"NARWHAL_TENSOR_PARALLEL_SIZE": "4"}, "from the fleet"
-    )
+@pytest.mark.parametrize(
+    ("env", "kv"),
+    [
+        ({}, "KV over ucx_rdma"),
+        (ONE_HOST_ENV, "KV between the GPUs of one host"),
+        (ONE_HOST_ENV | {"NARWHAL_TRANSFER_TRANSPORT": "ucx_rdma"}, "KV over ucx_rdma"),
+    ],
+    ids=["two-hosts", "one-host", "one-host-rdma"],
+)
+def test_priced_names_the_gpu_count_and_transfer_path(env, kv):
+    found = priced(ENV | env | {"NARWHAL_TENSOR_PARALLEL_SIZE": "4"}, "from the fleet")
+
+    assert f"4 GPUs on the engine with the fewest, and {kv}" in found
 
 
 @pytest.mark.parametrize("named", ["directory", "file"])
@@ -124,57 +137,148 @@ def test_workstation_config_refuses_an_unreadable_configuration(tmp_path, conten
 
 
 ATTEMPT = "stages/calibrate/attempt-1"
+MODEL = {"NARWHAL_ENGINE_MODEL_NAME": "test-model"}
+INPUTS = {
+    name: Input.value(name, "test")
+    for name in ("calibration", "calibration_method", "destinations", "discovery")
+}
+
+
+def record(entry):
+    """Run record body whose only stage is the given calibrate entry."""
+    return {
+        "run_id": "a" * 32,
+        "target": "ssh",
+        "narwhal_version": "1.0.0",
+        "revision": "rev-1",
+        "graph_sha256": DIGEST,
+        "created_at": 1.0,
+        "updated_at": 2.0,
+        "lock": None,
+        "stale_locks": [],
+        "inputs": {"config": {"digest": KEYED, "source": "fleet.yaml"}},
+        "until": None,
+        "stages": {"calibrate": entry},
+    }
 
 
 @pytest.fixture
-def calibrated_run(tmp_path, monkeypatch):
+def calibrated_run(tmp_path):
     """Function that writes a run directory whose calibrate stage left a calibration."""
 
-    def write(stage="passed", fields=None):
-        record = {"stages": {"calibrate": {"status": stage, "directory": ATTEMPT}}}
-        monkeypatch.setattr(estimate_module.run_record, "read", lambda directory: record)
+    def write(fields=None, entry=None):
+        secret = run_record.salt(tmp_path)
         document = {
             "schema": SCHEMA,
             "schema_version": 1,
             "status": "complete",
+            "model": "test-model",
             "engine_urls": {"n1": "http://a:8001", "n2": "http://a:8002"},
             **calibration((512, 512, 0.55), (2048, 2048, 0.56)),
             **(fields or {}),
         }
-        host = tmp_path / ATTEMPT / "host"
-        host.mkdir(parents=True)
-        (host / "first-token-calibration.json").write_text(json.dumps(document))
+        path = tmp_path / ATTEMPT / "host" / "first-token-calibration.json"
+        path.parent.mkdir(parents=True)
+        path.write_text(json.dumps(document))
+        path.chmod(0o600)
+        output = {
+            "path": f"{ATTEMPT}/host/first-token-calibration.json",
+            "hmac_sha256": run_record.keyed(secret, "sha256:" + regular_file_digest(path)),
+            "size": path.stat().st_size,
+            "mode": "0600",
+        }
+        digests = {name: run_record.keyed(secret, found.digest) for name, found in INPUTS.items()}
+        recorded = stage_entry() | {
+            "stage": "calibrate",
+            "directory": ATTEMPT,
+            "definition": DEPLOY_GRAPH.definition("calibrate"),
+            "input_digests": digests | {"binding[engine-1]": DIGEST},
+            "outputs": [output],
+            "products": {},
+            **(entry or {}),
+        }
+        run_record.write(tmp_path, record(recorded))
         return tmp_path
 
     return write
 
 
-def one_host(directory):
-    """Verdict of the one-host estimate at a TTFT target that the measured term fits."""
+def one_host(directory, env=None, inputs=INPUTS):
+    """First-token deadline of the one-host estimate of a run directory."""
     arguments = argparse.Namespace(run=directory)
-    env = ONE_HOST | {"NARWHAL_TTFT_S": "0.9"}
-    return estimate(arguments, env, CONFIG, "no model").data["verdict"]
+    env = ONE_HOST_ENV | {"NARWHAL_TTFT_S": "0.9"} | (env or {})
+    return estimate(arguments, env, CONFIG, "no model", inputs=inputs).data["deadline_s"]
 
 
-def test_a_one_host_estimate_prices_the_calibration_of_its_run(calibrated_run):
-    assert one_host(calibrated_run()) == "fits"
+# The worst candidate deadline at the longest length, and the 3 GB/s constant's deadline.
+MEASURED, CONSTANT = 0.56, pytest.approx(0.6673, abs=1e-4)
+
+
+@pytest.mark.parametrize("env", [{}, MODEL], ids=["unnamed-model", "same-model"])
+def test_a_one_host_estimate_prices_the_calibration_of_its_run(calibrated_run, env):
+    assert one_host(calibrated_run(), env) == pytest.approx(MEASURED)
 
 
 @pytest.mark.parametrize(
-    ("stage", "fields"),
+    ("fields", "env"),
     [
-        ("failed", {}),
-        ("passed", {"status": "incomplete"}),
-        ("passed", {"engine_urls": {"n1": "http://a:8001"}}),
-        ("passed", {"schema_version": 2}),
+        ({"status": "incomplete"}, {}),
+        ({"engine_urls": {"n1": "http://a:8001"}}, {}),
+        ({"schema": "other"}, {}),
+        ({"schema_version": 2}, {}),
+        ({"model": "other-model"}, MODEL),
+        ({"engine_urls": None}, {}),
     ],
-    ids=["stage-failed", "incomplete", "other-engines", "other-schema"],
+    ids=[
+        "incomplete",
+        "other-engines",
+        "other-schema",
+        "other-schema-version",
+        "other-model",
+        "malformed",
+    ],
 )
 def test_a_one_host_estimate_keeps_the_constant_without_a_matching_calibration(
-    calibrated_run, stage, fields
+    calibrated_run, fields, env
 ):
-    assert one_host(calibrated_run(stage, fields)) == "close"
+    assert one_host(calibrated_run(fields), env) == CONSTANT
+
+
+@pytest.mark.parametrize(
+    ("entry", "inputs", "edited"),
+    [
+        ({"status": "running", "ended_at": None}, INPUTS, False),
+        ({"definition": DIGEST}, INPUTS, False),
+        ({}, INPUTS | {"discovery": Input.value("other", "test")}, False),
+        ({}, INPUTS, True),
+        ({}, None, False),
+    ],
+    ids=["stage-running", "other-definition", "changed-input", "edited-file", "no-inputs"],
+)
+def test_a_one_host_estimate_keeps_the_constant_where_the_run_would_recalibrate(
+    calibrated_run, entry, inputs, edited
+):
+    directory = calibrated_run(entry=entry)
+    if edited:
+        path = directory / ATTEMPT / "host" / "first-token-calibration.json"
+        path.write_text(path.read_text() + " ")
+
+    assert one_host(directory, inputs=inputs) == CONSTANT
 
 
 def test_a_one_host_estimate_without_a_run_record_keeps_the_constant(tmp_path):
-    assert one_host(tmp_path) == "close"
+    assert one_host(tmp_path) == CONSTANT
+
+
+def test_a_one_host_rdma_estimate_ignores_the_calibration_of_its_run(
+    calibrated_run, tmp_path_factory
+):
+    env = ONE_HOST_ENV | {"NARWHAL_TRANSFER_TRANSPORT": "ucx_rdma", "NARWHAL_TTFT_S": "60"}
+    empty = tmp_path_factory.mktemp("empty")
+
+    with_run = estimate(
+        argparse.Namespace(run=calibrated_run()), env, CONFIG, "no model", inputs=INPUTS
+    )
+    without = estimate(argparse.Namespace(run=empty), env, CONFIG, "no model", inputs=INPUTS)
+
+    assert with_run.data == without.data

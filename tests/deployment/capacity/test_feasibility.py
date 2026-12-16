@@ -20,7 +20,7 @@ from narwhal.deployment.capacity.feasibility import (
     slo_targets,
     terms,
 )
-from narwhal.profiling.calibration import CANDIDATE_PAD_S, P99_FACTOR
+from narwhal.profiling.calibration import CANDIDATE_PAD_S, MIN_OUTPUT_TOKENS, P99_FACTOR
 from narwhal.profiling.model import nominal_profile
 from narwhal.profiling.store import ProfileStore
 
@@ -477,7 +477,7 @@ def test_the_longest_fit_is_the_last_length_whose_estimate_fits():
     assert estimate(shape, replace(found, lengths=(fit + 1,))).terms.total_s > 0.8
 
 
-ONE_HOST = ENV | {"NARWHAL_NODE_2_SSH": "a"}
+ONE_HOST_ENV = ENV | {"NARWHAL_NODE_2_SSH": "a"}
 
 
 def calibration(*groups: tuple[int, int, float]) -> dict:
@@ -518,6 +518,15 @@ def test_calibrated_term_reaches_every_candidate_deadline_and_touches_the_worst(
     assert all(gap >= -1e-12 for gap in gaps)
 
 
+def test_calibrated_term_keeps_its_fixed_delay_at_or_above_zero():
+    measured = calibrated(
+        ModelShape.of(CONFIG), calibration((256, 256, 0.5), (2048, 2048, 0.9)), (2048,)
+    )
+
+    assert measured is not None
+    assert measured.fixed_s == 0
+
+
 def test_calibrated_term_without_a_rise_is_the_largest_first_token_time():
     measured = calibrated(
         ModelShape.of(CONFIG), calibration((256, 256, 0.74), (2048, 2048, 0.62)), (2048,)
@@ -545,7 +554,7 @@ def test_calibrated_term_refuses_a_calibration_it_cannot_price_from(document):
 
 def test_one_host_estimate_prices_the_measured_term_up_to_its_longest_length():
     shape = ModelShape.of(CONFIG)
-    found = settings(ONE_HOST | {"NARWHAL_TTFT_S": "60"})
+    found = settings(ONE_HOST_ENV | {"NARWHAL_TTFT_S": "60"})
     measured = calibrated(shape, calibration((256, 256, 0.6), (4096, 4096, 0.7)), found.lengths)
 
     with_term = replace(found, measured=measured)
@@ -553,19 +562,24 @@ def test_one_host_estimate_prices_the_measured_term_up_to_its_longest_length():
     assert found.transfer() == ONE_HOST_TCP
     assert with_term.transfer() == (measured.fixed_s, measured.bytes_per_s)
     assert longest_fit(shape, with_term) == 4096
-    assert longest_fit(shape, found) == shape.context - 2
+    assert longest_fit(shape, found) == shape.context - MIN_OUTPUT_TOKENS
 
 
 @pytest.mark.parametrize(
     ("env", "measured", "path"),
     [
         pytest.param(
-            ONE_HOST, False, "moves between the GPUs of one host at 3 GB/s", id="one-host"
+            ONE_HOST_ENV,
+            False,
+            "moves between the GPUs of one host, at 3 GB/s without a usable first-token "
+            "calibration,",
+            id="one-host",
         ),
         pytest.param(
-            ONE_HOST,
+            ONE_HOST_ENV,
             True,
-            "moves between the GPUs of one host at the rate that first-token calibration measured",
+            "moves between the GPUs of one host, at the rate measured by the run's first-token "
+            "calibration,",
             id="one-host-measured",
         ),
         pytest.param(

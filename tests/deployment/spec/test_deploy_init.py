@@ -402,17 +402,17 @@ def test_model_refuses_an_argument_that_names_no_checkpoint(argument, cause):
             "ucx_tcp",
             {},
             8192,
-            "at most 8192 over ucx_tcp, where the KV of a long prompt crosses TCP",
+            "At most 8192 over ucx_tcp between hosts, where UCX sends the KV of a long prompt",
         ),
         (
             CONFIG,
             "ucx_tcp",
             {"one_machine": True},
             8192,
-            "at most 8192 on one machine where init's probe does not show NVLink",
+            "At most 8192 over ucx_tcp on one SSH host where init's probe does not show NVLink",
         ),
         (CONFIG, "ucx_tcp", {"one_machine": True, "nvlink": True}, 16384, "over NVLink"),
-        (CONFIG, "ucx_tcp", {"nvlink": True}, 8192, "crosses TCP"),
+        (CONFIG, "ucx_tcp", {"nvlink": True}, 8192, "between hosts"),
         (None, "ucx_rdma", {}, 16384, "give --model to read the model's own"),
     ],
     ids=["model", "launch-cap", "two-hosts", "one-host", "one-host-nvlink", "nvlink-hosts", "none"],
@@ -426,16 +426,28 @@ def test_context_length_caps_the_model_context_where_the_kv_leaves_the_gpus(
     assert source in where
 
 
-def test_ssh_init_keeps_the_model_context_on_one_host_with_nvlink(init, host, observation):
-    host("deploy@a", observation("10.0.0.1", gpus=4, model=CONFIG, nvlink=True))
+@pytest.mark.parametrize(
+    ("hosts", "nvlink", "context", "source"),
+    [
+        (["deploy@a"], True, "16384", "over NVLink"),
+        (["deploy@a"], False, str(deploy_init.TCP_CONTEXT), "does not show NVLink"),
+        (["deploy@a", "deploy@b"], True, str(deploy_init.TCP_CONTEXT), "between hosts"),
+    ],
+    ids=["one-host-nvlink", "one-host", "two-hosts-nvlink"],
+)
+def test_ssh_init_keeps_the_model_context_only_on_one_host_with_nvlink(
+    init, host, observation, hosts, nvlink, context, source
+):
+    for number, name in enumerate(hosts, 1):
+        host(name, observation(f"10.0.0.{number}", gpus=4, model=CONFIG, nvlink=nvlink))
 
-    written = init(["deploy@a"])
+    written = init(hosts)
 
     env = fleet_spec.load(written.out, target="ssh").env
-    assert env["NARWHAL_CONTEXT_LENGTH"] == "16384"
+    assert env["NARWHAL_CONTEXT_LENGTH"] == context
     assert "NARWHAL_TRANSFER_TRANSPORT" not in env
     sources = [row["source"] for row in written.data()["values"] if "CONTEXT" in row["name"]]
-    assert any("over NVLink" in source for source in sources)
+    assert any(source in found for found in sources)
 
 
 @pytest.mark.parametrize(

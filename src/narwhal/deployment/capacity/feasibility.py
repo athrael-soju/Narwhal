@@ -415,12 +415,12 @@ class Settings:
         if self.transport == "ucx_tcp" and self.path == ONE_HOST:
             if self.measured is not None:
                 return (
-                    "moves between the GPUs of one host at the rate that first-token "
-                    "calibration measured"
+                    "moves between the GPUs of one host, at the rate measured by the run's "
+                    "first-token calibration,"
                 )
             return (
-                f"moves between the GPUs of one host at {ONE_HOST_TCP[1] / 1e9:g} GB/s until "
-                "first-token calibration measures the host's rate"
+                f"moves between the GPUs of one host, at {ONE_HOST_TCP[1] / 1e9:g} GB/s without a "
+                "usable first-token calibration,"
             )
         return f"crosses {self.transport}"
 
@@ -464,7 +464,7 @@ def terms(shape: ModelShape, settings: Settings, tokens: int) -> Terms:
 def calibrated(
     shape: ModelShape, document: Mapping[str, Any], lengths: tuple[int, ...]
 ) -> Measured | None:
-    """Transfer term at or above a calibration's candidate deadlines, or None if unusable."""
+    """Transfer term whose deadline covers a calibration's candidate deadlines, or None."""
     worst: dict[int, tuple[int, float]] = {}
     for row in document.get("groups") or []:
         if not isinstance(row, dict):
@@ -477,7 +477,8 @@ def calibrated(
         worst[target] = (max(found[0], tokens), max(found[1], candidate))
     if len(worst) < 2 or max(worst) < max(lengths):
         return None
-    # Each point is the first-token time whose estimate equals the group's candidate deadline.
+    # Each point pairs a length's KV bytes with the first-token time whose deadline, before the
+    # margin, equals the length's largest candidate deadline.
     points = [
         (shape.kv_bytes(tokens), (candidate - CANDIDATE_PAD_S) / P99_FACTOR)
         for tokens, candidate in worst.values()

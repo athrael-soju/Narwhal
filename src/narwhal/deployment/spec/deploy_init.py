@@ -156,20 +156,20 @@ def context_length(
         return context, where
     if one_machine and nvlink:
         where += (
-            "; over ucx_tcp on one machine, UCX moves the KV between the engines' GPUs over NVLink"
+            ". Over ucx_tcp on one SSH host, UCX moves the KV between the engines' GPUs over NVLink"
         )
     else:
         context = TCP_CONTEXT
         if one_machine:
             where += (
-                f"; at most {TCP_CONTEXT} on one machine where init's probe does not show "
-                "NVLink between the engines' GPUs, so UCX can stage the KV of a long prompt "
-                "through host memory before its first token"
+                f". At most {TCP_CONTEXT} over ucx_tcp on one SSH host where init's probe does "
+                "not show NVLink between the engines' GPUs, because UCX can stage the KV of a long "
+                "prompt through host memory before its first token"
             )
         else:
             where += (
-                f"; at most {TCP_CONTEXT} over ucx_tcp, where the KV of a long prompt crosses "
-                "TCP before its first token"
+                f". At most {TCP_CONTEXT} over ucx_tcp between hosts, where UCX sends the KV of a "
+                "long prompt over TCP before its first token"
             )
     return context, where
 

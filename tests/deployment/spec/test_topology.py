@@ -336,11 +336,7 @@ SINGLES = [topology.Engine(n, 0, n, (str(n),)) for n in (0, 1)]
     [
         ([_linked(MESH)], PAIRS, True),
         ([_linked({**MESH, "1": ["0", "2"]})], PAIRS, False),
-        (
-            [_linked({**MESH, "1": ["0"]})],
-            [topology.Engine(n, 0, n, (str(n),)) for n in (0, 1)],
-            True,
-        ),
+        ([_linked({**MESH, "1": ["0"]})], SINGLES, True),
         ([_linked(MESH), _linked(MESH)], [PAIRS[0], topology.Engine(2, 1, 0, ("2", "3"))], False),
         ([Machine("a", "a", ["0", "1", "2", "3"])], PAIRS, False),
     ],
