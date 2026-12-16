@@ -100,12 +100,12 @@ class Deployment:
     def step(
         self, context: object, host: object, role: str, operation: str, command: str, **_: object
     ) -> str:
-        """Record a command and return no output."""
+        """Record a command and return empty output."""
         self.commands.append(command)
         return ""
 
     def ssh(self, context: object, env: object) -> SimpleNamespace:
-        """Shell that lists no container."""
+        """Shell whose container list is empty."""
         return SimpleNamespace(run=lambda *args: "")
 
     def announce(self, message: str) -> None:

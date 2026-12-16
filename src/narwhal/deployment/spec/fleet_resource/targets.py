@@ -237,9 +237,9 @@ SSH = object_field(
                     pattern=PRINTABLE,
                 ),
                 "gpuExporterPort": integer_field(
-                    "The port of the NVIDIA DCGM exporter that you run on each engine host. "
-                    "When set, Prometheus scrapes each engine GPU from the exporter on its "
-                    "host",
+                    "The port of the NVIDIA Data Center GPU Manager (DCGM) exporter that you run "
+                    "on each engine host. When set, Prometheus scrapes each engine GPU from the "
+                    "exporter on its host",
                     1,
                     65535,
                 ),

@@ -102,7 +102,7 @@ python -m narwhal.observability.stack.start.cli [-h] [--ready-timeout READY_TIME
 | `--targets-url` | string | `NARWHAL_TARGETS_URL`, else the router | Origin that Prometheus reads the engine targets from. A router pair requires the origin of the load balancer that reaches the primary. |
 | `--sidecar-url` | string, repeatable | `NARWHAL_SIDECAR_URLS`, with commas between the origins | Attestation sidecar origin that Prometheus scrapes. Repeat the option for each engine. |
 | `--witness-url` | string | `NARWHAL_WITNESS_URL` | narwhal-witness origin that Prometheus scrapes for the lease of a router pair. |
-| `--engine-gpu` | string, repeatable | `NARWHAL_ENGINE_GPUS`, with commas between the entries | Engine GPU that Prometheus scrapes from the DCGM exporter on its host, as IID=UUID@ORIGIN: the engine ID, the GPU UUID and the exporter's origin. Repeat the option for each GPU of each engine. |
+| `--engine-gpu` | string, repeatable | `NARWHAL_ENGINE_GPUS`, with commas between the entries | Engine GPU that Prometheus scrapes from the NVIDIA Data Center GPU Manager (DCGM) exporter on its host, as IID=UUID@ORIGIN: the engine ID, the GPU UUID and the exporter's origin. Repeat the option for each GPU of each engine. |
 | `--fleet-name` | string | `default` | Value of the fleet label on every scraped series. |
 | `--alertmanager-url` | string | `NARWHAL_ALERTMANAGER_URL` | URL of the Alertmanager that Prometheus sends alerts to. Without it, alerts show only in Prometheus. |
 

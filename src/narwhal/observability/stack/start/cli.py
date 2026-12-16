@@ -104,7 +104,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--engine-gpu",
         action="append",
-        help="engine GPU that Prometheus scrapes from the DCGM exporter on its host, as "
+        help="engine GPU that Prometheus scrapes from the NVIDIA Data Center GPU Manager (DCGM) "
+        "exporter on its host, as "
         "IID=UUID@ORIGIN: the engine ID, the GPU UUID and the exporter's origin. Repeat the "
         "option for each GPU of each engine (default: "
         f"{ENGINE_GPUS_ENV}, with commas between the entries)",
