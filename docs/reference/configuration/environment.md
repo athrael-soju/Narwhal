@@ -49,7 +49,7 @@ Some settings accept the name of an environment variable, and the command reads 
 
 ### Monitoring stack
 
-`python -m narwhal.observability.stack.start.cli` reads these variables. For the command, see [Module commands](../cli/modules.md). On SSH hosts, `narwhal deploy` sets `NARWHAL_FLEET_NAME`, `NARWHAL_ALERTMANAGER_URL`, `NARWHAL_PROMETHEUS_LISTEN_ADDRESS` and `NARWHAL_GRAFANA_BIND_ADDRESS` from `spec.ssh.monitoring`, and passes the router, sidecar and witness URLs as options. See [SSH target](#ssh-target).
+`python -m narwhal.observability.stack.start.cli` reads these variables. For the command, see [Module commands](../cli/modules.md). On SSH hosts, `narwhal deploy` sets `NARWHAL_FLEET_NAME`, `NARWHAL_ALERTMANAGER_URL`, `NARWHAL_PROMETHEUS_LISTEN_ADDRESS` and `NARWHAL_GRAFANA_BIND_ADDRESS` from `spec.ssh.monitoring`, and passes the router, sidecar and witness URLs and the engine GPUs as options. See [SSH target](#ssh-target).
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
@@ -62,6 +62,7 @@ Some settings accept the name of an environment variable, and the command reads 
 | `NARWHAL_PROMETHEUS_LISTEN_ADDRESS` | `127.0.0.1:9090` | Listen address of Prometheus. |
 | `NARWHAL_GRAFANA_BIND_ADDRESS` | `127.0.0.1` | Bind address of Grafana, without a port. |
 | `NARWHAL_TOOL_METRICS_URL` | Unset | Metrics listener of a Narwhal tool, added as a scrape target. |
+| `NARWHAL_ENGINE_GPUS` | Unset | Default of `--engine-gpu`: engine GPUs that Prometheus scrapes from the DCGM exporter on their hosts, as `IID=UUID@ORIGIN` with commas between them. |
 
 The command sets `NARWHAL_PROMETHEUS_URL`, `NARWHAL_GRAFANA_URL`, `NARWHAL_GRAFANA_ANONYMOUS`, `NARWHAL_RENDERER_ADDRESS`, `NARWHAL_RENDERER_TOKEN` and `NARWHAL_PROMETHEUS_CONFIG_DIGEST` for the Compose file of the stack.
 
@@ -193,6 +194,7 @@ When the fleet sets no port for an engine, `narwhal deploy` assigns engine `<n>`
 | `NARWHAL_GRAFANA_BIND_ADDRESS` | `spec.ssh.monitoring.grafanaBindAddress` |
 | `NARWHAL_PROMETHEUS_LISTEN_ADDRESS` | `spec.ssh.monitoring.prometheusListenAddress` |
 | `NARWHAL_TARGETS_URL` | `spec.ssh.monitoring.targetsUrl` |
+| `NARWHAL_GPU_EXPORTER_PORT` | `spec.ssh.monitoring.gpuExporterPort` |
 | `NARWHAL_HOSTS` | `hosts.local.json` in the `--config` directory |
 | `NARWHAL_FLEET` | `fleet.json` in the `--config` directory |
 | `NARWHAL_LAUNCH_CONFIG` | `engine-launch.local.json` in the `--config` directory |
