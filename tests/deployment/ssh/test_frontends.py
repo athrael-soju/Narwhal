@@ -63,5 +63,5 @@ def test_gpus_without_a_uuid_refuse_the_exporter_port(discovered):
     rocm = [{"id": str(n), "name": "AMD Instinct MI300X"} for n in range(4)]
     (discovered / "discovery" / "engine-1.json").write_text(json.dumps({"gpus": rocm}))
 
-    with pytest.raises(ValueError, match="engine-1: NARWHAL_GPU_EXPORTER_PORT needs NVIDIA GPUs"):
+    with pytest.raises(ValueError, match="engine-1: discovery lacks an NVIDIA GPU UUID"):
         engine_gpu_options(discovered, stage_env(discovered), ["engine-1"])

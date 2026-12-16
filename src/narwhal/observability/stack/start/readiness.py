@@ -244,7 +244,7 @@ def _verify_targets(
 
 
 def _gpu_warnings(base: str, contract: TargetContract, active: list, get: HttpGet) -> list[str]:
-    """Warnings for engine GPU targets that are down or report no utilization series."""
+    """Warnings for engine GPU targets that are down or lack a utilization series."""
     if not contract.gpus:
         return []
     rows = {
@@ -281,7 +281,7 @@ def _gpu_warnings(base: str, contract: TargetContract, active: list, get: HttpGe
             )
         elif uuid not in reported:
             warnings.append(
-                f"the DCGM exporter on {gpu.exporter} reports no utilization for GPU {uuid} of "
+                f"the DCGM exporter on {gpu.exporter} omits the utilization of GPU {uuid} of "
                 f"engine {gpu.iid}"
             )
     return warnings

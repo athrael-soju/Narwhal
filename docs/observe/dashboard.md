@@ -75,7 +75,7 @@ The table shows what each engine does now. It has one row for each engine, 8 eng
 | **KV cache** | The engine's KV cache use, on a scale to 100%. |
 | **Prefix hits** | The share of prompt tokens that the engine served from its prefix cache. |
 | **Tokens/s** | Prompt tokens per second on a prefill engine, and output tokens per second on a decode engine. |
-| **GPU busy**, **GPU power** | The mean utilization of the engine's GPUs and their total power draw, from the NVIDIA DCGM exporter. N/A when Prometheus scrapes no exporter for the engine. |
+| **GPU busy**, **GPU power** | The mean utilization of the engine's GPUs and their total power draw, from the NVIDIA DCGM exporter. N/A until Prometheus scrapes an exporter for the engine. |
 
 **State** ranks the states in this order and shows the first that applies: Restarting, Unreachable, Blocked, Validating, Ejected, Leaving, Draining, Quarantined, Verifying, Probation, Preflight, Profiling, Calibrating, Probing, Backlogged, Switching and Serving. Restarting is an engine that is unreachable during a drain. Leaving is an engine that a removal drains before it leaves the membership. Preflight, Profiling and Calibrating come from a Narwhal tool that reports the engine, as in [Scrape the measurement tools](monitoring.md#scrape-the-measurement-tools). Probing is an engine that serves requests from a client other than a router or a reporting tool. Backlogged is an engine with waiting requests. Switching is an engine that still finishes requests of its previous role. For the health states, see [Engine health](../concepts/engine-health.md).
 
@@ -137,7 +137,7 @@ The row is collapsed when the dashboard opens. Its panels plot each engine's GPU
 
 - **GPU busy**: How busy are the engine's GPUs? The panel plots their mean utilization.
 - **GPU memory**: How much GPU memory does the engine hold? The panel plots the memory in use on its GPUs.
-- **GPU power**: How much power does the engine draw? The panel plots the total of its GPUs.
+- **GPU power**: How much power does the engine draw? The panel plots the total power draw of its GPUs.
 
 ## Read the Router pair row
 

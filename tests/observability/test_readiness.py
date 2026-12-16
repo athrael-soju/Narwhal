@@ -257,7 +257,7 @@ def test_wait_collection_returns_no_warning_for_a_reporting_gpu(collect, fake_ge
     ("health", "reported", "warning"),
     [
         ("down", (GPU,), f"GPU target e0 {GPU} on 10.0.1.1:9400 reports down"),
-        ("up", (), f"reports no utilization for GPU {GPU} of engine e0"),
+        ("up", (), f"omits the utilization of GPU {GPU} of engine e0"),
     ],
     ids=["down", "no-series"],
 )

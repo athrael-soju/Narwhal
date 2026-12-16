@@ -691,7 +691,7 @@
           "properties": {
             "enabled": {
               "type": "boolean",
-              "description": "Scrape the GPUs of the engine pods from the NVIDIA DCGM exporter pods of the cluster"
+              "description": "Scrape the engine pods' GPUs from the cluster's NVIDIA DCGM exporter pods"
             },
             "namespace": {
               "type": "string",

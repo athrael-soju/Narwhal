@@ -123,9 +123,9 @@ monitoring:
     enabled: false
     label: grafana_dashboard
     labelValue: "1"
-  # Scrape the GPUs of the engine pods from the NVIDIA DCGM exporter that the GPU Operator runs.
-  # The exporter labels each GPU series with the pod that uses the GPU. The bundled Prometheus
-  # then reads pods in the exporter's namespace through a Role there.
+  # Scrape the engine pods' GPUs from the NVIDIA DCGM exporter that the GPU Operator runs. The
+  # exporter labels each GPU series with the pod that uses the GPU. The bundled Prometheus reads
+  # the pods in the exporter's namespace through a Role there.
   gpuMetrics:
     enabled: false
     namespace: gpu-operator

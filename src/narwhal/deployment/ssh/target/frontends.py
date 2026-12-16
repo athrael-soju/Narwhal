@@ -57,8 +57,8 @@ def engine_gpu_options(discovered: Path, env: Mapping[str, str], roles: Iterable
         uuids = [gpu.get("uuid") for gpu in observed if gpu["id"] in ids or gpu.get("uuid") in ids]
         if not uuids or not all(uuids):
             raise ValueError(
-                f"{role}: {GPU_EXPORTER_PORT_ENV} needs NVIDIA GPUs, and discovery found no GPU "
-                "UUID for this engine"
+                f"{role}: discovery lacks an NVIDIA GPU UUID for a GPU of this engine. Unset "
+                f"{GPU_EXPORTER_PORT_ENV} for engines without NVIDIA GPUs"
             )
         host = urlsplit(env[f"NARWHAL_NODE_{node}_URL"]).hostname or ""
         exporter = f"http://{f'[{host}]' if ':' in host else host}:{port}"

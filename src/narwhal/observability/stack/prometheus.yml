@@ -44,8 +44,8 @@ scrape_configs:
     file_sd_configs:
       - files: ["/etc/prometheus/targets/tools.json"]
     relabel_configs: *fleet
-  # Empty unless NARWHAL_ENGINE_GPUS is set. Each target is one engine GPU on its host's DCGM
-  # exporter, and keeps only the series of that GPU.
+  # One target for each engine GPU from --engine-gpu or NARWHAL_ENGINE_GPUS, on the DCGM exporter
+  # of the engine's host. Prometheus keeps only the series of the target's GPU.
   - job_name: gpus
     file_sd_configs:
       - files: ["/etc/prometheus/targets/gpus.json"]

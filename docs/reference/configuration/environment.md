@@ -62,7 +62,7 @@ Some settings accept the name of an environment variable, and the command reads 
 | `NARWHAL_PROMETHEUS_LISTEN_ADDRESS` | `127.0.0.1:9090` | Listen address of Prometheus. |
 | `NARWHAL_GRAFANA_BIND_ADDRESS` | `127.0.0.1` | Bind address of Grafana, without a port. |
 | `NARWHAL_TOOL_METRICS_URL` | Unset | Metrics listener of a Narwhal tool, added as a scrape target. |
-| `NARWHAL_ENGINE_GPUS` | Unset | Default of `--engine-gpu`: engine GPUs that Prometheus scrapes from the DCGM exporter on their hosts, as `IID=UUID@ORIGIN` with commas between them. |
+| `NARWHAL_ENGINE_GPUS` | Unset | Default of `--engine-gpu`: engine GPUs that Prometheus scrapes from the DCGM exporter on their hosts, as `IID=UUID@ORIGIN` with commas between them. IID is the engine ID, such as `n1`, UUID the GPU UUID that `nvidia-smi -L` prints, and ORIGIN the exporter's `http://HOST:PORT`. |
 
 The command sets `NARWHAL_PROMETHEUS_URL`, `NARWHAL_GRAFANA_URL`, `NARWHAL_GRAFANA_ANONYMOUS`, `NARWHAL_RENDERER_ADDRESS`, `NARWHAL_RENDERER_TOKEN` and `NARWHAL_PROMETHEUS_CONFIG_DIGEST` for the Compose file of the stack.
 

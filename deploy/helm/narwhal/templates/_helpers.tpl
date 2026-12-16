@@ -67,7 +67,7 @@ app.kubernetes.io/version: {{ .root.Chart.AppVersion | quote }}
 {{- $dashboard -}}
 {{- end -}}
 
-{{/* Input: {"gpus", "selector", "namespace", "fleet"}. The scrape job of the DCGM exporter pods, which keeps the series of the engine pods in the namespace and names each by its engine ID. */}}
+{{/* Input: {"gpus", "selector", "namespace", "fleet"}. Scrape job for the DCGM exporter pods. Prometheus keeps the series of the engine pods in `namespace` and labels each with its engine ID. */}}
 {{- define "narwhal.gpuJob" -}}
   - job_name: gpus-kubernetes
     kubernetes_sd_configs:

@@ -117,14 +117,14 @@ def cluster_monitoring() -> dict:
 
 
 def gpu_metrics() -> dict:
-    """Return `values()` with the GPUs of the engines scraped from the DCGM exporter pods."""
+    """`values()` with the engine GPUs scraped from the DCGM exporter pods."""
     document = values()
     document["monitoring"]["gpuMetrics"] = {"enabled": True}
     return document
 
 
 def cluster_gpu_metrics() -> dict:
-    """Return `cluster_monitoring()` with a PodMonitor for the DCGM exporter pods."""
+    """`cluster_monitoring()` with a PodMonitor for the DCGM exporter pods."""
     document = cluster_monitoring()
     document["monitoring"]["gpuMetrics"] = {"enabled": True}
     return document

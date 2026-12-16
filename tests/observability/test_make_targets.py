@@ -138,7 +138,10 @@ def test_engine_gpus_name_each_gpu_with_its_engine_and_exporter():
         ("n1=0@http://10.0.0.5:9400", "IID=UUID@ORIGIN"),
         (f"n1={GPU_A}", "IID=UUID@ORIGIN"),
         (f"n1={GPU_A}@http://10.0.0.5:9400/metrics", "HTTP origin"),
-        (f"n1={GPU_A}@http://10.0.0.5:9400,n2={GPU_A}@http://10.0.0.6:9400", "repeat a GPU"),
+        (
+            f"n1={GPU_A}@http://10.0.0.5:9400,n2={GPU_A}@http://10.0.0.6:9400",
+            f"{GPU_A} appear more than once",
+        ),
     ],
     ids=["no-engine", "index", "no-exporter", "path", "repeated"],
 )

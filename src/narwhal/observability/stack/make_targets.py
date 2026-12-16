@@ -118,12 +118,12 @@ def engine_gpus(values: Sequence[str]) -> tuple[EngineGpu, ...]:
         if not iid or not GPU_UUID.fullmatch(uuid) or not origin:
             raise ValueError(
                 f"engine GPU {entry!r} needs IID=UUID@ORIGIN, such as "
-                "n1=GPU-8f1c2d3e-0000-0000-0000-000000000000@http://10.0.0.5:9400"
+                "n1=GPU-8f1c2d3e-0000-0000-0000-000000000000@http://192.0.2.10:9400"
             )
         found.append(EngineGpu(iid, uuid, metrics_authority(origin)))
     uuids = [gpu.uuid for gpu in found]
-    if len(set(uuids)) != len(uuids):
-        raise ValueError(f"engine GPUs {', '.join(uuids)} repeat a GPU")
+    if repeated := sorted({uuid for uuid in uuids if uuids.count(uuid) > 1}):
+        raise ValueError(f"engine GPUs {', '.join(repeated)} appear more than once")
     return tuple(found)
 
 

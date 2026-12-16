@@ -23,7 +23,7 @@
 {{- end }}
 {{- range list "narwhal-router" "engines" "sidecars" "gpus" }}
 {{- if not (hasKey $jobs .) }}
-{{- fail (printf "src/narwhal/observability/stack/prometheus.yml has no job %s, which the alert rules read" .) }}
+{{- fail (printf "src/narwhal/observability/stack/prometheus.yml lacks the job %s, which this template reads" .) }}
 {{- end }}
 {{- end }}
 {{- $interval := $config.global.scrape_interval }}
@@ -140,7 +140,7 @@ spec:
         - targetLabel: job
           replacement: gpus
         # The exporter labels each GPU series with the namespace, pod and container that use the
-        # GPU, so the target keeps none of its own.
+        # GPU, so Prometheus drops the target labels of those names.
         - action: labeldrop
           regex: container|endpoint|namespace|pod
         {{- include "narwhal.relabelings" (dict "configs" (index $jobs "gpus").relabel_configs "fleet" $fleet) | fromJsonArray | toYaml | nindent 8 }}

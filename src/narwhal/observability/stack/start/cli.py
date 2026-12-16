@@ -56,7 +56,7 @@ def start(
     launched = wait_ready(services, stack, get=get, timeout_s=timeout_s)
     prometheus = next(service for service in services if service.name == "prometheus")
     for warning in wait_collection(prometheus, contract, token, get=get, timeout_s=timeout_s):
-        print(f"warning: {warning}", file=sys.stderr)
+        print(f"warning: {warning}")
     for service in services:
         container = launched[service.name]
         print(
@@ -105,7 +105,8 @@ def build_parser() -> argparse.ArgumentParser:
         "--engine-gpu",
         action="append",
         help="engine GPU that Prometheus scrapes from the DCGM exporter on its host, as "
-        "IID=UUID@ORIGIN. Repeat the option for each GPU of each engine (default: "
+        "IID=UUID@ORIGIN: the engine ID, the GPU UUID and the exporter's origin. Repeat the "
+        "option for each GPU of each engine (default: "
         f"{ENGINE_GPUS_ENV}, with commas between the entries)",
     )
     parser.add_argument(

@@ -15,6 +15,7 @@ from narwhal.observability.stack.make_targets import (
     TARGETS_URL_ENV,
     WITNESS_URL_ENV,
 )
+from narwhal.observability.stack.start import cli
 from narwhal.observability.stack.start.cli import main, start
 from narwhal.observability.tools import METRICS_URL_ENV
 
@@ -45,6 +46,22 @@ def test_start_stages_the_targets_launches_the_stack_and_reports_each_service(
     out = capsys.readouterr().out
     assert "Prometheus ready at http://127.0.0.1:9090" in out
     assert "Grafana ready at http://127.0.0.1:3000" in out
+
+
+def test_start_prints_each_collection_warning_with_its_output(
+    stack, fake_get, healthy_services, collection, single_router, capsys, monkeypatch
+):
+    monkeypatch.setattr(cli, "wait_collection", lambda *args, **kwargs: ["engine e0 is down"])
+
+    start(
+        {"NARWHAL_ROUTER_TOKEN": TOKEN},
+        stack,
+        single_router,
+        get=fake_get(healthy_services | collection),
+        target_writer=lambda contract, tools, token: None,
+    )
+
+    assert "warning: engine e0 is down" in capsys.readouterr().out
 
 
 @pytest.fixture
