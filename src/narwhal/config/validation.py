@@ -280,6 +280,12 @@ def _check_pool_minimums(config: FleetConfig, problems: list[str]) -> None:
         problems.append("controller.min_decode must be an integer")
     elif config.min_decode < 1:
         problems.append(f"controller.min_decode must be at least 1, got {config.min_decode}")
+    if not isinstance(config.opening_prefill, int) or isinstance(config.opening_prefill, bool):
+        problems.append("controller.opening_prefill must be an integer")
+    elif config.opening_prefill < 0:
+        problems.append(
+            f"controller.opening_prefill must be nonnegative, got {config.opening_prefill}"
+        )
     if (
         isinstance(config.min_prefill, int)
         and not isinstance(config.min_prefill, bool)

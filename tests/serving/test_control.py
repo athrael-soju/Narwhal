@@ -8,10 +8,13 @@ import json
 import pytest
 
 from narwhal.config import EngineContract
+from narwhal.profiling.store import ProfileStore
+from narwhal.runtime.standby import open_if_due
 from narwhal.serving.app import create_app
 from narwhal.serving.startup import check_startup
+from narwhal.types import Role
 
-from .conftest import AUTH, TOKEN, FakeLease
+from .conftest import AUTH, TOKEN, FakeLease, profile
 
 pytestmark = pytest.mark.anyio
 
@@ -243,3 +246,81 @@ async def test_a_lifecycle_action_on_a_standby_answers_503(client, router, actio
 
     assert response.status_code == 503
     assert response.json()["error"] == "this router does not control the fleet"
+
+
+FOUR = (("p0", Role.PREFILL), ("d0", Role.DECODE), ("d1", Role.DECODE), ("d2", Role.DECODE))
+
+
+def prefill_engines(app):
+    """Sorted prefill engines of a router application."""
+    return sorted(
+        iid for iid, inst in app.state.router.monitor.instances.items() if inst.role is Role.PREFILL
+    )
+
+
+def journal_events(tmp_path, app, event):
+    """Journal rows of one event type, once the journal is written."""
+    app.state.router.journal.flush()
+    rows = [json.loads(line) for line in (tmp_path / "journal.jsonl").read_text().splitlines()]
+    return [row for row in rows if row.get("event") == event]
+
+
+async def test_router_opens_at_configured_split(build, connect, make_config, tmp_path):
+    app = build(make_config(FOUR, opening_prefill=3))
+    await connect(app)
+
+    async with app.router.lifespan_context(app):
+        opened = prefill_engines(app)
+
+    assert len(opened) == 3
+    decisions = journal_events(tmp_path, app, "controller_decision")
+    assert [row["reason"] for row in decisions if row["applied"]] == ["opening split"] * 2
+
+
+async def test_router_opens_at_profiled_split(build, connect, make_config, tmp_path):
+    cfg = make_config(FOUR)
+    # At 1 ms of prefill per prompt token, the router opens two of the four engines at prefill.
+    store = ProfileStore(cfg.profiles_path, load=False)
+    for iid, _ in FOUR:
+        store.put(dataclasses.replace(profile(iid), ttft_b=0.001))
+    app = build(cfg)
+    await connect(app)
+
+    async with app.router.lifespan_context(app):
+        opened = prefill_engines(app)
+
+    assert len(opened) == 2
+    decisions = journal_events(tmp_path, app, "controller_decision")
+    assert [row["reason"] for row in decisions if row["applied"]] == ["opening split"]
+
+
+async def test_resumed_router_keeps_handoff_roles(build, connect, make_config):
+    first = build(make_config(FOUR, opening_prefill=2))
+    await connect(first)
+    async with first.router.lifespan_context(first):
+        opened = prefill_engines(first)
+    resumed = build(make_config(FOUR, opening_prefill=3, resume=True))
+
+    await check_startup(resumed.state.router, standby=False)
+    open_if_due(resumed.state.router)
+
+    assert prefill_engines(resumed) == opened
+
+
+async def test_resumed_router_without_handoff_opens(build, make_config):
+    app = build(make_config(FOUR, opening_prefill=3, resume=True))
+
+    await check_startup(app.state.router, standby=False)
+    open_if_due(app.state.router)
+
+    assert len(prefill_engines(app)) == 3
+
+
+async def test_standby_keeps_fleet_file_roles(build, make_config):
+    app = build(make_config(FOUR, opening_prefill=3))
+    await check_startup(app.state.router, standby=True)
+    app.state.router.standby = True
+
+    open_if_due(app.state.router)
+
+    assert prefill_engines(app) == ["p0"]

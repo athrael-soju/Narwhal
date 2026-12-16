@@ -366,6 +366,7 @@ _CONTROLLER_KEYS = {
     "advisory",
     "min_prefill",
     "min_decode",
+    "opening_prefill",
     "flip_history",
     "thresholds",
     "reactive",
@@ -574,6 +575,7 @@ _EARLY_FLEET_FIELDS: tuple[tuple[str, str, Reader], ...] = (
 _FLEET_FIELDS: tuple[tuple[str, str, Reader], ...] = (
     ("monitor_interval_s", "controller", _read_float),
     ("monitor_failure_limit", "controller", _read_int),
+    ("opening_prefill", "controller", _read_int),
     ("admission", "serving", _read_str),
     ("admission_margin", "serving", _read_float),
     ("reactive_window_s", "controller.reactive", _read_float),

@@ -27,11 +27,14 @@ Set `spec.slo.ttftS` and `spec.slo.tpotS` together or not at all. Without them, 
 | `controller.advisory` | `controller.advisory` | `false` | `true` or `false` | Advise role changes without applying them. |
 | `controller.minPrefill` | `controller.min_prefill` | `1` | 1 or greater | Minimum number of prefill engines. |
 | `controller.minDecode` | `controller.min_decode` | `1` | 1 or greater | Minimum number of decode engines. |
+| `controller.openingPrefill` | `controller.opening_prefill` | `0` | 0 or greater | Number of prefill engines in the opening split, or 0 to derive it from the profiles. |
 | `controller.monitorIntervalS` | `controller.monitor_interval_s` | `1.0` | Greater than 0 | Seconds between controller ticks. |
 | `controller.monitorFailureLimit` | `controller.monitor_failure_limit` | `5` | 1 or greater | Consecutive failed ticks before the controller reports itself unhealthy. |
 | `controller.flipHistory` | `controller.flip_history` | `1000` | 1 or greater | Maximum number of role changes kept in history. |
 
 `min_prefill` plus `min_decode` must not exceed the number of engines, except in a fleet of one engine.
+
+A router that starts or takes over without a state handoff moves decode engines to prefill once, toward `opening_prefill` prefill engines and within the role minimums. At `0`, the router derives the count from the profiles and the TPOT target. See [Opening split](../../concepts/role-control.md#opening-split).
 
 ## Thresholds
 

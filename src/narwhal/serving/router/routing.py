@@ -117,6 +117,9 @@ class NarwhalRouter:
         self.first_token_calibration = CalibrationCheck("uncalibrated")
         self.checked_engines: tuple[str, ...] = ()
         self.checked_exact = True
+        self.roles_restored = False
+        # Router started without a handoff and has not yet moved engines to the opening split.
+        self.opening_due = False
         self._clock = clock
         self.profiles = ProfileStore(cfg.profiles_path)
         self.membership = Membership.initial(cfg.engines)

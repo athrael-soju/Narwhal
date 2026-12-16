@@ -114,7 +114,7 @@ The monitoring loop runs one pass every `controller.monitor_interval_s`. Only th
 
 | Stage | Work |
 | --- | --- |
-| `controller` | Restores a role that is below its minimum and runs one role evaluation when one is due. |
+| `controller` | Moves engines to a due [opening split](role-control.md#opening-split), restores a role that is below its minimum and runs one role evaluation when one is due. |
 | `health` | Scores the decode timing of each engine against its profile. |
 | `drains` | Records when the work that a role change left on an engine has finished. |
 | `rollover` | Closes the measurement interval of the token timings. |

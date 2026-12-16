@@ -37,6 +37,7 @@
   "controller": {
     "min_prefill": 1,
     "min_decode": 1,
+    "opening_prefill": 0,
     "thresholds": {
       "expand": 1.0,
       "shrink": 0.5

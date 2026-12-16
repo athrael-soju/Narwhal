@@ -214,6 +214,7 @@ class FleetConfig:
     resume: bool = False
     min_prefill: int = 1
     min_decode: int = 1
+    opening_prefill: int = 0
     backend: str = DEFAULT_BACKEND
     connector: str = ""
     dialect: str = ""

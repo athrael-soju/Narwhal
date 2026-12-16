@@ -7,7 +7,7 @@ metadata:
     "app.kubernetes.io/name": "narwhal"
     "app.kubernetes.io/part-of": "narwhal"
   annotations:
-    "narwhal-inference.com/schema-sha256": "a6723d29272b1337e3da6dfe68b6ad8a7ccd6e890c78ca64ae6e26e52461688c"
+    "narwhal-inference.com/schema-sha256": "a0587eab0774979fc2831ad663299356b8d18751f0425031de0cd9e2150475ec"
 spec:
   group: "narwhal-inference.com"
   names:
@@ -588,6 +588,11 @@ spec:
                     minDecode:
                       type: "integer"
                       description: "Minimum number of decode engines. Default 1"
+                      minimum: 0
+                      maximum: 2147483647
+                    openingPrefill:
+                      type: "integer"
+                      description: "Number of prefill engines in the opening split, or 0 to derive it from the profiles. Default 0"
                       minimum: 0
                       maximum: 2147483647
                     monitorIntervalS:

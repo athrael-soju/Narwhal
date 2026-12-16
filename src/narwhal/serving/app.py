@@ -38,6 +38,7 @@ from ..runtime.standby import (
     control_ready,
     controls_fleet,
     lease_role,
+    open_if_due,
     ready,
 )
 from ..runtime.transfer_refresh import refresh_idle_consumers
@@ -177,6 +178,7 @@ def create_app(
         if controls_fleet(router):
             await check_process_identities(router)
             await refresh_idle_consumers(router)
+            open_if_due(router)
         loop = asyncio.create_task(monitor_loop(router))
         lag = asyncio.create_task(measure_loop_lag(router))
         follow = asyncio.create_task(residency_loop(router))

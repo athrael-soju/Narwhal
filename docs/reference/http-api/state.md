@@ -111,7 +111,7 @@ One role controller decision with the measurements behind it.
 | `at` | number | Router monotonic clock reading at the decision, in seconds. |
 | `prefill` | integer | Prefill engines of the split that the decision proposes. A hold reports the best-scoring adjacent split, or the current count when it scored none. An urgent evaluation held before scoring reports the current count plus or minus 1. |
 | `decode` | integer | Decode engines of the split that the decision proposes. A hold reports the best-scoring adjacent split, or the current count when it scored none. An urgent evaluation held before scoring reports the current count plus or minus 1. |
-| `by` | string | Caller: `reactive` for an evaluation, `decode_floor` or `floor_recovery` for a role floor restoration. |
+| `by` | string | Caller: `reactive` for an evaluation, `decode_floor` or `floor_recovery` for a role floor restoration, `opening` for the opening split. |
 | `reason` | string | Reason the controller moved, held or blocked, such as `waiting for sustained demand`. |
 | `result` | string | `applied`, `held`, `blocked` or `advisory`. |
 | `applied` | boolean | Whether `result` is `applied`, so an engine changed role. |
@@ -541,7 +541,7 @@ One role change of an engine.
 | `at` | number | Router monotonic clock reading at the role change, in seconds. |
 | `iid` | string | Engine ID. |
 | `to` | string | New role: `prefill` or `decode`. |
-| `by` | string | Caller: `reactive`, `decode_floor` or `floor_recovery`. |
+| `by` | string | Caller: `reactive`, `decode_floor`, `floor_recovery` or `opening`. |
 | `prefill_inflight` | integer | Prefill requests on the engine at the change. |
 | `decode_inflight` | integer | Decode requests on the engine at the change. |
 | `drained_s` | number or null | Seconds until the work of the old role on the engine finished. Null until it does. |

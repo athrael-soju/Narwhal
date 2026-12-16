@@ -57,6 +57,12 @@ SETTINGS: tuple[Setting, ...] = (
     _s("controller.advisory", "bool", False, "Advise role changes without applying them"),
     _s("controller.min_prefill", "int", 1, "Minimum number of prefill engines"),
     _s("controller.min_decode", "int", 1, "Minimum number of decode engines"),
+    _s(
+        "controller.opening_prefill",
+        "int",
+        0,
+        "Number of prefill engines in the opening split, or 0 to derive it from the profiles",
+    ),
     _s("controller.monitor_interval_s", "decimal", "1.0", "Seconds between controller ticks"),
     _s(
         "controller.monitor_failure_limit",

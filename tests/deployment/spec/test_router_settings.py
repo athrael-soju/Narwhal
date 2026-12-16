@@ -165,6 +165,21 @@ def test_problems_compares_the_role_minimums_with_the_number_of_engines(hosts, f
     assert bool(router_settings.problems(env | hosts)) is bool(problem)
 
 
+def test_opening_prefill_reaches_the_fleet_file():
+    env = router_settings.env({"controller": {"openingPrefill": 4}})
+
+    assert router_settings.read(env) == {"controller": {"opening_prefill": 4}}
+    assert router_settings.problems(env) == []
+
+
+def test_problems_refuses_negative_opening_prefill():
+    env = router_settings.env({"controller": {"openingPrefill": -1}})
+
+    assert router_settings.problems(env) == [
+        "spec.controller.openingPrefill must be nonnegative, got -1"
+    ]
+
+
 def test_problems_reports_a_malformed_variable():
     assert router_settings.problems({ENV: json.dumps({"other": {}})})[0].startswith(ENV)
 

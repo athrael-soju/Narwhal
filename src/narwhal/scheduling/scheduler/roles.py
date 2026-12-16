@@ -291,6 +291,7 @@ class RoleChanges:
             "decode_floor": "restore min_decode",
             "floor_recovery": "restore min_prefill",
             "reactive": "post-move objective improved",
+            "opening": "opening split",
         }.get(by, by)
         if self.scheduler.advisory:
             self.record_decision(

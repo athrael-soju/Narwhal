@@ -84,7 +84,8 @@ def test_role_change_counters_start_at_zero_for_every_caller_and_target(router_s
     assert values(samples, "narwhal_flips_total", {"by": "reactive", "to": "decode"}) == [3]
     assert values(samples, "narwhal_flips_total", {"by": "manual", "to": "prefill"}) == [1]
     assert values(samples, "narwhal_flips_total", {"by": "decode_floor", "to": "decode"}) == [0]
-    assert len(values(samples, "narwhal_flips_total")) == 5
+    assert values(samples, "narwhal_flips_total", {"by": "opening", "to": "prefill"}) == [0]
+    assert len(values(samples, "narwhal_flips_total")) == 6
 
 
 DECISION_NUMBERS = ("projected_ttft_ratio", "projected_tpot_ratio", "prefill_work", "decode_work")

@@ -44,6 +44,7 @@ def document(config: FleetConfig) -> dict[str, Any]:
             "advisory": config.advisory,
             "min_prefill": config.min_prefill,
             "min_decode": config.min_decode,
+            "opening_prefill": config.opening_prefill,
             "flip_history": config.flip_history,
             "thresholds": {
                 "expand": config.thresholds.expand,
