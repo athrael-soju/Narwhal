@@ -384,12 +384,11 @@ class GlobalScheduler:
         return False
 
     def pool_load(self, role: Role) -> float:
-        """Mean load of the live engines that do the work of a role."""
+        """Mean load of the live engines in a role, including lenders for the prefill role."""
         doing = [
             instance
             for instance in self.live_instances()
-            if instance.role is role
-            or (instance.prefill if role is Role.PREFILL else instance.decode)
+            if instance.role is role or (role is Role.PREFILL and instance.prefill)
         ]
         phase_load = self.prefill_load if role is Role.PREFILL else self.decode_load
         engines = (

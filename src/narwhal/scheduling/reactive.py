@@ -109,7 +109,9 @@ class ReactivePolicy:
         )
         if not decode_urgent:
             controller.scheduler.roles.observe_control_load(*observed_load)
-        if now - controller._last_step < controller.step_s and urgent is None:
+        if urgent is None and (
+            not advance_cadence or now - controller._last_step < controller.step_s
+        ):
             return None
         if advance_cadence:
             controller._last_step = now
@@ -216,6 +218,21 @@ class ReactivePolicy:
                 controller, now, current, adjacent, demand, short, confirmation_s=confirmation_s
             )
         departure = self.departure
+        # From two arrivals the controller reads a rate, and from one only the size of a prompt.
+        surge_view = (
+            self._short_view(
+                controller,
+                now,
+                current_p,
+                confirmation_s,
+                observed_load,
+                estimates,
+                correction,
+                min_arrivals=2,
+            )
+            if short is None and departure is not None and urgent is None
+            else short
+        )
         short_current = short.current if short is not None else current
         short_demand = short.demand if short is not None else demand
 
@@ -230,6 +247,7 @@ class ReactivePolicy:
             for candidate in adjacent
             if departure is not None
             and departure.moved
+            and departure.leading
             and candidate.prefill - current_p == -departure.heading
         }
         horizons: dict[str, object] = {
@@ -255,9 +273,14 @@ class ReactivePolicy:
         )
         prefill_surge = (
             prefill_relief
-            and max(current.ttft_ratio, short_current.ttft_ratio) > th.expand
-            and (departure is None or departure.heading < 0)
+            and (
+                (surge_view.current.ttft_ratio if surge_view is not None else 0.0)
+                if departure is not None
+                else max(current.ttft_ratio, short_current.ttft_ratio)
+            )
+            > th.expand
         )
+        decode_surge = decode_need > th.expand
         reverses_prefill_move = decode_ready and any(
             flip.to is Role.PREFILL and now - flip.at < confirmation_s
             for flip in controller.scheduler.roles.flips
@@ -285,6 +308,7 @@ class ReactivePolicy:
             steady=steady,
             prefill_relief=prefill_relief,
             prefill_surge=prefill_surge,
+            decode_surge=decode_surge,
             urgent_rule=urgent_rule,
             urgent_ready=urgent_ready,
             decode_ready=decode_ready,
@@ -519,7 +543,7 @@ class ReactivePolicy:
             1
             if choice.urgent_ready
             or choice.decode_ready
-            or eligibility_rule == "settled_departure"
+            or (eligibility_rule == "settled_departure" and chosen[1] <= th.shrink)
             or (
                 not recovery
                 and eligibility_rule == "source_shrink"
@@ -642,10 +666,12 @@ class ReactivePolicy:
         observed_load: tuple[float, float],
         estimates: OutputEstimates,
         correction: float,
+        *,
+        min_arrivals: int | None = None,
     ) -> ShortView | None:
         """Short-horizon demand and scores, or None with too few recent arrivals."""
         arrivals = controller.demand.arrival_count(now - short_s)
-        if arrivals < controller.min_arrivals:
+        if arrivals < (controller.min_arrivals if min_arrivals is None else min_arrivals):
             return None
         prefill, decode = controller.demand.estimate(
             now,
@@ -738,7 +764,8 @@ class ReactivePolicy:
             )
         departure = self.departure
         breaks_lead = (
-            departure is not None
+            short is not None
+            and departure is not None
             and departure.moved
             and departure.leading
             and (heading == -departure.heading or not shifted)
@@ -823,6 +850,7 @@ class _Choice:
     steady: bool
     prefill_relief: bool
     prefill_surge: bool
+    decode_surge: bool
     urgent_rule: str
     urgent_ready: bool
     decode_ready: bool
@@ -854,7 +882,7 @@ class _Choice:
             and (
                 not departure.moved
                 or departure.reverses
-                or self.now - departure.started_at >= self.controller.safety.evidence_span_s
+                or self.now - departure.started_at >= self.confirmation_s
             )
             and p - current_p == departure.heading
             and p in window_rows
@@ -870,6 +898,29 @@ class _Choice:
     def surge_move(self, row: Evaluation) -> bool:
         """Whether a move to prefill answers a prefill surge that decode can afford."""
         return self.prefill_surge and row[0].prefill > self.current_p and row[1] <= self.th.expand
+
+    def decode_surge_move(self, row: Evaluation) -> bool:
+        """Whether a move to decode, in a decode surge, keeps the prefill ratio at most expand."""
+        return self.decode_surge and row[0].prefill < self.current_p and row[1] <= self.th.expand
+
+    def surge_lifts_limit(self, row: Evaluation) -> bool:
+        """Whether the limit lifts for a surge row, after confirmation_s for settled_departure."""
+        if (
+            self.rule(row) == "settled_departure"
+            and self.departure is not None
+            and self.now - self.departure.started_at < self.confirmation_s
+        ):
+            return False
+        return self.surge_move(row) or self.decode_surge_move(row)
+
+    def later_departure_move(self, row: Evaluation) -> bool:
+        """Whether a candidate is a later departure move with its source ratio at most expand."""
+        return (
+            self.departure is not None
+            and self.departure.moved
+            and row[0].prefill in self.departure_moves
+            and row[1] <= self.th.expand
+        )
 
     def evaluate(self, candidate: SplitScore, base: SplitScore) -> Evaluation:
         """Guard results and improvement of a candidate split against a base score."""
@@ -896,7 +947,7 @@ class _Choice:
                     and (self.recovery_prefill >= th.expand or self.urgent_ready)
                 )
                 or (
-                    self.departure is None
+                    (self.departure is None or not self.departure.leading)
                     and candidate.prefill < current_p
                     and (
                         candidate.ttft_ratio > th.shrink
@@ -931,7 +982,8 @@ class _Choice:
             row[1] <= self.th.shrink
             or row[5]
             or self.rule(row) == "steady_demand"
-            or self.surge_move(row)
+            or self.surge_lifts_limit(row)
+            or self.later_departure_move(row)
         )
 
     def reverses_early_decode(self, row: Evaluation) -> bool:
