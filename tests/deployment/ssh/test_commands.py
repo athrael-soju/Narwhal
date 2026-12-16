@@ -211,7 +211,7 @@ def launched(fleet_file, *entries):
     ],
     ids=["backend-type", "per-engine", "no-launcher"],
 )
-def test_plan_refuses_kv_cache_dtype_discover_refuses(
+def test_plan_refuses_launch_entries_discover_refuses(
     fleet_file, deploy, checked, entries, refusal
 ):
     launched(fleet_file, *entries)
