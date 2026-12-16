@@ -140,6 +140,7 @@ def test_promote_build_makes_next_build_current(contract_router, upgrade, bind_m
 
     assert router.cfg.engine_contract == upgrade
     assert (router.builds.current, router.builds.next) == (upgrade, None)
+    assert router.scheduler.builds is None
     assert router.lifecycle.events[-1]["action"] == "build_promoted"
 
 
