@@ -928,16 +928,12 @@ class _Choice:
         decode = self.snapshot.current_prefill + self.snapshot.current_decode - prefill
         utilization = self.controller.utilization
         return (
-            self.short_demand.prefill_engines / (prefill * utilization)
-            if prefill > 0
-            else float("inf"),
-            self.short_demand.decode_engines / (decode * utilization)
-            if decode > 0
-            else float("inf"),
+            self.short_demand.prefill_engines / (prefill * utilization),
+            self.short_demand.decode_engines / (decode * utilization),
         )
 
     def onward_move(self, row: Evaluation) -> bool:
-        """Whether the split past a later departure move scores lower on recent demand alone."""
+        """Whether the controller makes a later departure move after one evaluation."""
         nearer = row[0].prefill
         further = 2 * nearer - self.current_p
         live = self.snapshot.current_prefill + self.snapshot.current_decode
@@ -946,7 +942,7 @@ class _Choice:
             departure is not None
             and self.later_departure_move(row)
             and self.now - departure.started_at >= self.confirmation_s + self.controller.step_s
-            and 0 < further < live
+            and further < live
             and self.controller.within_floors(further)
         ):
             return False

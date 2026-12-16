@@ -154,7 +154,7 @@ Until then, the decision is `held` with the reason `waiting for sustained demand
 
 - The rule is `projected_ttft_recovery` or `early_decode_recovery`, or `settled_departure` with the losing role at most `shrink`.
 - The rule is `source_shrink` with complete demand, the losing role is at most `controller.thresholds.shrink`, and the gaining role is at or above `controller.thresholds.expand`.
-- The move is a later departure move from one confirmation period plus `controller.reactive.step_s` in, and on recent demand alone the controller scores the split past its target lower than the target by `controller.reactive.movement_margin`, with a losing role at most `expand`.
+- The move is a later departure move from one confirmation period plus `controller.reactive.step_s` in, and on recent demand alone the controller scores the split past its target at least `controller.reactive.movement_margin` below the target, with the losing role at most `expand`.
 
 ## Demand evidence
 

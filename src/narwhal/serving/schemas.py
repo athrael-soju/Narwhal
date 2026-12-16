@@ -289,9 +289,10 @@ class ThresholdsOut(BaseModel):
         "`controller.thresholds.sustained_intervals`. Urgent recoveries need one, as do a "
         "`settled_departure` move from a role at most `shrink`, a `source_shrink` move "
         "with complete demand from a role at most `shrink` to a role at `expand` or above, "
-        "and a later departure move from one confirmation period plus `step_s` in, when the "
-        "controller scores the next split in that direction lower on recent demand alone by "
-        "`controller.reactive.movement_margin`, with the losing role at most `expand`. It is "
+        "and a later departure move from one confirmation period plus "
+        "`controller.reactive.step_s` in, when the controller scores the split past the "
+        "move's target at least `controller.reactive.movement_margin` lower on recent demand "
+        "alone, with the losing role there at most `expand`. It is "
         "also the length of the panic streak, in controller calls"
     )
     dwell_s: float = Field(

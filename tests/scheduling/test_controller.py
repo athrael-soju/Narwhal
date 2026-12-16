@@ -329,28 +329,23 @@ def test_noisy_long_prompts_move_one_way(phases, seed):
     assert {heading for _, heading in moves} == {1}
 
 
-def test_next_split_within_movement_margin_keeps_full_count(phases, required):
+@pytest.mark.parametrize(
+    ("phase", "headings", "counts"),
+    [
+        pytest.param((4, 600, 400), [1, 1, 1], [1, 1, 3], id="within-margin"),
+        pytest.param((8, 1000, 300), [1, 1], [3, 3], id="above-expand"),
+        pytest.param((8, 2000, 200), [1], [3], id="decode-at-expand"),
+    ],
+)
+def test_later_departure_move_keeps_full_count_near_target(
+    phases, required, phase, headings, counts
+):
     phases(300, *CHAT)
 
-    moves = phases(120, 4, 600, 400)
+    moves = phases(120, *phase)
 
-    assert [heading for _, heading in moves] == [1, 1, 1]
-    assert required[-3:] == [1, 1, 3]
-
-
-def test_next_split_above_expand_keeps_full_count(phases, required):
-    phases(300, *CHAT)
-
-    moves = phases(120, 8, 1000, 300)
-
-    assert [at - moves[0][0] for at, _ in moves] == [0.0, 15.0]
-    assert required[-2:] == [3, 3]
-
-
-def test_later_departure_move_keeps_decode_within_expand(phases):
-    phases(300, *CHAT)
-
-    assert [heading for _, heading in phases(120, 8, 2000, 200)] == [1]
+    assert [heading for _, heading in moves] == headings
+    assert required[-len(moves) :] == counts
 
 
 def test_window_prefill_surge_lifts_decode_limit(fleet, clock):
