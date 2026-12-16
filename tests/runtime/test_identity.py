@@ -171,6 +171,18 @@ async def test_wave_readmission_fails_engine_without_peer_of_its_build(rollout):
     assert handoffs == []
 
 
+async def test_wave_readmission_plans_pairs_within_recorded_builds(rollout):
+    router, transport, handoffs = rollout(("p0", "d0"), ("p0", "d0"))
+
+    outcome = await validate_readmission(router, ["p0", "d1"], wave=True, transport=transport)
+
+    assert outcome.failures == {
+        "p0": ["fabric validation requires an eligible peer"],
+        "d1": ["fabric validation requires an eligible peer"],
+    }
+    assert handoffs == []
+
+
 async def test_wave_readmission_checks_calibration_after_attestation(
     rollout, contract, upgrade, tmp_path
 ):
