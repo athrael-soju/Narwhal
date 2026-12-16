@@ -13,18 +13,23 @@ from narwhal.config import EngineSpec
 from narwhal.engines.attestation import AttestationDocument, EngineIdentity, make_attestation
 from narwhal.engines.attestation import sign_attestation as sign
 from narwhal.engines.wire import LocalFailure
+from narwhal.profiling.calibration import CalibrationCheck
+from narwhal.profiling.membership import EngineSetEvidence
 from narwhal.profiling.model import Profile
 from narwhal.profiling.store import ProfileStore
-from narwhal.runtime.lifecycle import identity, readmission
+from narwhal.runtime.lifecycle import identity, join, readmission
 from narwhal.runtime.lifecycle.identity import (
     allow_profile_recovery,
     attest_member,
     capture_process_identities,
     check_process_identities,
 )
+from narwhal.runtime.lifecycle.join import join_pair
 from narwhal.runtime.lifecycle.readmission import _Readmission
+from narwhal.runtime.lifecycle.records import ValidationOutcome
 from narwhal.serving.lifecycle_api import _drain
 from narwhal.serving.schemas import DrainIn
+from narwhal.types import Role
 
 from ..conftest import ATTESTATION_KEY, out_of_descriptors
 from .conftest import DECODE_FIT, ENGINES
@@ -166,6 +171,40 @@ async def test_readmission_learns_build_past_stale_trusted_start(attested_router
     assert router.builds.build("d0") == "next"
     assert gates._plan()
     assert gates.pairs == [("p0", "d0")]
+
+
+@pytest.mark.parametrize("upgraded", [True, False], ids=["next-build", "current-build"])
+async def test_pair_join_reads_signed_attestation_of_build(
+    attested_router, serve, contract, upgrade, monkeypatch, upgraded
+):
+    transport = serve(signed, upgrade if upgraded else contract)
+    router = attested_router(transport)
+    router.builds.accept(upgrade, ["p9", "d9"])
+    pair = tuple(
+        EngineSpec(iid, f"http://{iid}:8000", role, attestation_url=sidecar_url(iid))
+        for iid, role in (("p9", Role.PREFILL), ("d9", Role.DECODE))
+    )
+
+    async def evidence(cfg, engines, **options):
+        return EngineSetEvidence(router.profiles, CalibrationCheck("uncalibrated"), ())
+
+    async def validated(router, engines, **options):
+        return ValidationOutcome(starts=dict.fromkeys(engines, STARTED))
+
+    monkeypatch.setattr(join, "check_engine_set", evidence)
+    monkeypatch.setattr(join, "validate_readmission", validated)
+
+    outcomes = await join_pair(router, pair, transport=transport)
+
+    assert [outcome.joined for outcome in outcomes] == [upgraded] * 2
+    if upgraded:
+        assert router.scheduler.builds == {
+            **dict.fromkeys(["p0", "d0", "d1"], "current"),
+            "p9": "next",
+            "d9": "next",
+        }
+    else:
+        assert outcomes[1].failures == ["d9 runs the current build, not the next one"]
 
 
 @pytest.mark.parametrize("signer", sorted(SIGNERS))
