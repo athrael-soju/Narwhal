@@ -528,7 +528,7 @@ class ReactivePolicy:
             1
             if choice.urgent_ready
             or choice.decode_ready
-            or eligibility_rule == "settled_departure"
+            or (eligibility_rule == "settled_departure" and chosen[1] <= th.shrink)
             or (
                 not recovery
                 and eligibility_rule == "source_shrink"
@@ -885,6 +885,15 @@ class _Choice:
         """Whether a move to decode answers a decode surge that prefill can afford."""
         return self.decode_surge and row[0].prefill < self.current_p and row[1] <= self.th.expand
 
+    def later_departure_move(self, row: Evaluation) -> bool:
+        """Whether a candidate is a later departure move with its source ratio at most expand."""
+        return (
+            self.departure is not None
+            and self.departure.moved
+            and row[0].prefill in self.departure_moves
+            and row[1] <= self.th.expand
+        )
+
     def evaluate(self, candidate: SplitScore, base: SplitScore) -> Evaluation:
         """Guard results and improvement of a candidate split against a base score."""
         current_p, th = self.current_p, self.th
@@ -947,6 +956,7 @@ class _Choice:
             or self.rule(row) == "steady_demand"
             or self.surge_move(row)
             or self.decode_surge_move(row)
+            or self.later_departure_move(row)
         )
 
     def reverses_early_decode(self, row: Evaluation) -> bool:

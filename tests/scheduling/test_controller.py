@@ -92,7 +92,7 @@ def test_the_next_evaluation_waits_for_step_s(prefill_heavy, clock):
     assert prefill_heavy.scheduler.roles.control_snapshot()["decisions"] == decisions
 
 
-def test_an_unscheduled_evaluation_without_urgency_counts_no_confirmation(decode_heavy, clock):
+def test_unscheduled_step_without_urgency_returns_early(decode_heavy, clock):
     controller = decode_heavy(
         controller={"confirmations": 2},
         thresholds=Thresholds(cooldown_s=0.0, sustained_intervals=1, expand=100.0),
@@ -104,9 +104,7 @@ def test_an_unscheduled_evaluation_without_urgency_counts_no_confirmation(decode
     assert controller.step().iid == "p0"
 
 
-def test_a_new_prefill_engine_with_stalled_streams_keeps_its_role(
-    prefill_heavy, request_for, clock
-):
+def test_new_prefill_engine_with_stalled_streams_keeps_role(prefill_heavy, request_for, clock):
     monitor = prefill_heavy.monitor
     for iid in ("d1", "d2", "d3"):
         monitor.dispatched(iid, request_for(f"r-{iid}", 100, "decode"))
@@ -123,7 +121,7 @@ def test_a_new_prefill_engine_with_stalled_streams_keeps_its_role(
     prefill_heavy.step()
 
     assert monitor.instances[moved.iid].role is Role.PREFILL
-    assert last_decision(prefill_heavy)["eligibility_rule"] != "mixed_pressure"
+    assert last_decision(prefill_heavy)["observed_decode_ratio"] < 1.0
 
 
 @pytest.fixture
@@ -131,7 +129,12 @@ def phases(build, controller_for, clock):
     """Replay of arrival phases through a controller of eight engines, returning its moves."""
     scheduler = build("PDDDDDDD", thresholds=Thresholds(cooldown_s=10.0, sustained_intervals=3))
     controller = controller_for(
-        scheduler, confirmations=2, step_s=5.0, window_s=120.0, evidence_span_s=60.0
+        scheduler,
+        confirmations=2,
+        step_s=5.0,
+        window_s=120.0,
+        evidence_span_s=60.0,
+        evidence_max_span_s=120.0,
     )
 
     def run(seconds: int, rate: int, input_len: int, wanted_len: int) -> list[tuple[float, int]]:
@@ -151,6 +154,7 @@ def phases(build, controller_for, clock):
 CHAT = (8, 100, 1000)
 LONG = (3, 1000, 500)
 DOCUMENTS = (5, 1200, 150)
+REASONING = (6, 200, 800)
 
 
 @pytest.mark.parametrize(
@@ -159,7 +163,7 @@ DOCUMENTS = (5, 1200, 150)
         ((), LONG, [1, 1, 1]),
         ((LONG,), (4, 400, 1000), [-1, -1]),
         ((LONG,), (5, 300, 800), [-1]),
-        ((LONG,), (6, 200, 800), [-1]),
+        ((LONG,), REASONING, [-1, -1]),
         ((DOCUMENTS,), CHAT, [-1] * 5),
     ],
     ids=["chat-to-long", "long-to-code", "long-to-mixed", "long-to-reasoning", "documents-to-chat"],
@@ -169,26 +173,42 @@ def test_phase_change_settles_within_60_s(phases, clock, earlier, phase, heading
         phases(300, *before)
     shifted = clock()
 
-    moves = phases(120, *phase)
+    moves = phases(300, *phase)
 
     assert [heading for _, heading in moves] == headings
     assert moves[-1][0] - shifted <= 60.0
 
 
-def test_phase_change_holds_a_split_that_both_roles_need(phases):
+def test_phase_change_holds_split_both_roles_need(phases):
     phases(300, *CHAT)
     phases(300, *LONG)
 
     assert phases(120, 4, 700, 1000) == []
 
 
-def test_long_prompt_burst_end_releases_a_prefill_engine(phases):
+@pytest.mark.parametrize("after", [CHAT, REASONING], ids=["chat", "reasoning"])
+def test_long_prompt_burst_end_releases_prefill_engine(phases, after):
     phases(300, *CHAT)
-    phases(40, *LONG)
 
-    moves = phases(30, *CHAT)
+    moves = phases(40, *LONG) + phases(120, *after)
 
-    assert [heading for _, heading in moves] == [-1]
+    assert [heading for _, heading in moves] == [1, 1, -1]
+
+
+def test_short_prompt_burst_keeps_long_prompt_split(phases):
+    phases(300, *LONG)
+
+    moves = phases(30, 7, 300, 300) + phases(200, *LONG)
+
+    assert moves == []
+
+
+def test_burst_departure_makes_no_move_after_burst_ends(phases):
+    phases(300, *DOCUMENTS)
+
+    moves = phases(30, 4, 700, 1000) + phases(200, *DOCUMENTS)
+
+    assert [heading for _, heading in moves] == [-1, 1]
 
 
 def test_advisory_control_records_the_move_without_making_it(fleet, offer):

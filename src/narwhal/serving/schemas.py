@@ -261,7 +261,7 @@ class LoadOut(BaseModel):
         "fraction of `slo.ttft_s`"
     )
     decode: float = Field(
-        description="Mean decode load of the available engines that do decode work. An "
+        description="Mean decode load of the available engines in the decode role. An "
         "engine's load is its observed token interval minus its idle interval, over "
         "`slo.tpot_s` minus the idle interval. The idle interval is that of the profile at no "
         "load times the engine's decode correction. Without a profile, or when the idle "

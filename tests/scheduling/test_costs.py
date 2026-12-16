@@ -339,16 +339,18 @@ def test_prefill_load_is_the_larger_of_resident_and_interval_price_over_ttft(
     assert scheduler.prefill_load(monitor.instances["p1"]) == 0.0
 
 
-def test_pool_load_averages_the_engines_doing_a_phase(build, request_for):
-    scheduler = build("PPD")
-    scheduler.monitor.dispatched("p0", request_for("r1", 990))
+@pytest.mark.parametrize(("roles", "iid"), [("PPD", "p0"), ("PD", "d1")], ids=["prefill", "lender"])
+def test_pool_load_averages_the_engines_doing_a_phase(build, request_for, roles, iid):
+    scheduler = build(roles)
+    scheduler.monitor.dispatched(iid, request_for("r1", 990))
 
-    assert scheduler.pool_load(scheduler.monitor.instances["p0"].role) == pytest.approx(0.5)
+    assert scheduler.pool_load(Role.PREFILL) == pytest.approx(0.5)
 
 
 def test_decode_pool_load_counts_decode_engines_only(build, request_for, clock):
     scheduler = build("PD")
     monitor = scheduler.monitor
+    monitor.dispatched("p0", request_for("r0", 1000))
     for iid, rid in (("p0", "r1"), ("d1", "r2")):
         monitor.dispatched(iid, request_for(rid, 100, "decode"))
         monitor.first_token(iid, rid)
