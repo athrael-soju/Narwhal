@@ -135,7 +135,12 @@ class Model:
 
 
 def context_length(
-    config: Mapping[str, Any] | None, source: str, transport: str
+    config: Mapping[str, Any] | None,
+    source: str,
+    transport: str,
+    *,
+    one_machine: bool = False,
+    nvlink: bool = False,
 ) -> tuple[int, str]:
     """Context length written by init and the text that says where it comes from."""
     if config is not None:
@@ -147,12 +152,26 @@ def context_length(
     else:
         context = MAX_DISCOVERED_CONTEXT
         where = "the longest context the launch discovers; give --model to read the model's own"
-    if transport == TCP and context > TCP_CONTEXT:
-        context = TCP_CONTEXT
+    if transport != TCP or context <= TCP_CONTEXT:
+        return context, where
+    if one_machine and nvlink:
         where += (
-            f"; at most {TCP_CONTEXT} over ucx_tcp, where the KV of a long prompt crosses TCP "
-            "before its first token"
+            f". Init keeps the context above {TCP_CONTEXT} over ucx_tcp because every engine runs "
+            "on one SSH host with NVLink between their GPUs"
         )
+    else:
+        context = TCP_CONTEXT
+        if one_machine:
+            where += (
+                f". Init caps the context at {TCP_CONTEXT} over ucx_tcp on one SSH host where its "
+                "probe does not show NVLink between the engines' GPUs, because the KV connector "
+                "can stage the KV of a long prompt through host memory before its first token"
+            )
+        else:
+            where += (
+                f". Init caps the context at {TCP_CONTEXT} over ucx_tcp between hosts, where the "
+                "KV connector sends the KV of a long prompt over TCP before its first token"
+            )
     return context, where
 
 
@@ -356,7 +375,13 @@ def _derive(
     reason = "--transport"
     if transport is None:
         transport, reason = topology.transport({}, machines, engines, lacking=lacking)
-    context, source = context_length(config, config_source, transport)
+    context, source = context_length(
+        config,
+        config_source,
+        transport,
+        one_machine=len({engine.machine for engine in engines}) == 1,
+        nvlink=topology.nvlink_mesh(machines, engines),
+    )
     derived = Derivation(machines, engines, why, transport, context, source, backend, model, notes)
     derived.transport_source = reason
     found = unloadable_dtype(config) if config is not None else None

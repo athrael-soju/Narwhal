@@ -10,6 +10,8 @@ import pytest
 from narwhal import command
 from narwhal.deployment import cli as deploy_cli
 from narwhal.deployment.pipeline import run_record
+from narwhal.deployment.pipeline.deploy_graph import DEPLOY_GRAPH
+from narwhal.deployment.pipeline.graph import INPUT
 from narwhal.deployment.ssh import commands as ssh_commands
 
 A, B, C = "deploy@host-a", "deploy@host-b", "deploy@host-c"
@@ -186,6 +188,35 @@ def test_plan_estimates_from_the_model_option_without_reading_the_host(
 
     assert status == 0
     assert any(str(model / "config.json") in note for note in result["data"]["notes"])
+
+
+@pytest.mark.parametrize("action", ["plan", "run"])
+@pytest.mark.parametrize("named", [True, False], ids=["named", "derived"])
+def test_plan_and_run_estimate_with_the_inputs_the_runner_receives(
+    fleet_file, deploy, checked, monkeypatch, action, named
+):
+    if not named:
+        checked(config=None)
+    monkeypatch.setattr(ssh_commands.feasibility, "named", lambda env: named)
+    given = []
+    monkeypatch.setattr(
+        ssh_commands,
+        "estimate",
+        lambda *args, **options: (
+            given.append(options.get("inputs", args[-1])) or ssh_commands.Estimated(None, [], 1)
+        ),
+    )
+    monkeypatch.setattr(ssh_commands, "_fetched_config", lambda env: (json.loads(CONFIG), "cfg"))
+
+    status, _ = deploy(action, "--fleet", str(fleet_file), *RELEASE)
+
+    assert status == 1
+    assert given
+    named_inputs = {
+        fact.name for fact, _ in DEPLOY_GRAPH.reruns_of("calibrate") if fact.kind == INPUT
+    }
+    for inputs in given:
+        assert named_inputs <= set(inputs)
 
 
 def test_plan_notes_a_router_on_a_public_address(fleet_file, deploy, checked):

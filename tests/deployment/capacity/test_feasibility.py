@@ -8,16 +8,19 @@ import pytest
 
 from narwhal.deployment.capacity.feasibility import (
     HEADROOM,
+    ONE_HOST_TCP,
     PREFILL_FLOPS_PER_GPU,
     MissingField,
     ModelShape,
+    calibrated,
     estimate,
+    longest_fit,
     named,
     settings,
     slo_targets,
     terms,
 )
-from narwhal.profiling.calibration import CANDIDATE_PAD_S, P99_FACTOR
+from narwhal.profiling.calibration import CANDIDATE_PAD_S, MIN_OUTPUT_TOKENS, P99_FACTOR
 from narwhal.profiling.model import nominal_profile
 from narwhal.profiling.store import ProfileStore
 
@@ -472,6 +475,156 @@ def test_the_longest_fit_is_the_last_length_whose_estimate_fits():
 
     assert estimate(shape, replace(found, lengths=(fit,))).verdict == "fits"
     assert estimate(shape, replace(found, lengths=(fit + 1,))).terms.total_s > 0.8
+
+
+ONE_HOST_ENV = ENV | {"NARWHAL_NODE_2_SSH": "a"}
+
+
+def calibration(*groups: tuple[int, int, float]) -> dict:
+    """Calibration with a group per target length, longest input and candidate deadline."""
+    return {
+        "groups": [
+            {
+                "target_input_tokens": target,
+                "actual_input_tokens_max": tokens,
+                "candidate_deadline_s": candidate,
+            }
+            for target, tokens, candidate in groups
+        ]
+    }
+
+
+def test_calibrated_term_reaches_every_candidate_deadline_and_touches_the_worst():
+    shape = ModelShape.of(CONFIG)
+    document = calibration(
+        (256, 256, 0.62),
+        (256, 256, 0.58),
+        (1024, 1030, 0.60),
+        (2048, 2040, 0.71),
+        (2048, 2047, 0.66),
+    )
+
+    measured = calibrated(shape, document, (512, 2048))
+
+    assert measured is not None
+    assert measured.tokens == 2048
+    gaps = [
+        P99_FACTOR * (measured.fixed_s + shape.kv_bytes(tokens) / measured.bytes_per_s)
+        + CANDIDATE_PAD_S
+        - candidate
+        for _, tokens, candidate in [(256, 256, 0.62), (1024, 1030, 0.60), (2048, 2047, 0.71)]
+    ]
+    assert min(gaps) == pytest.approx(0, abs=1e-12)
+    assert all(gap >= -1e-12 for gap in gaps)
+
+
+def test_calibrated_term_pairs_each_length_with_its_longest_input():
+    shape = ModelShape.of(CONFIG)
+    document = calibration((256, 256, 0.6), (2048, 2047, 0.9), (2048, 2040, 0.6))
+
+    measured = calibrated(shape, document, (2048,))
+
+    assert measured is not None
+    for tokens, candidate in [(256, 0.6), (2047, 0.9)]:
+        priced = measured.fixed_s + shape.kv_bytes(tokens) / measured.bytes_per_s
+        assert P99_FACTOR * priced + CANDIDATE_PAD_S == pytest.approx(candidate)
+
+
+def test_calibrated_term_keeps_its_fixed_delay_at_or_above_zero():
+    measured = calibrated(
+        ModelShape.of(CONFIG), calibration((256, 256, 0.5), (2048, 2048, 0.9)), (2048,)
+    )
+
+    assert measured is not None
+    assert measured.fixed_s == 0
+
+
+@pytest.mark.parametrize(
+    "document",
+    [
+        calibration((256, 256, 0.74), (2048, 2048, 0.62)),
+        calibration((256, 2048, 0.74), (2048, 2048, 0.62)),
+    ],
+    ids=["falling", "same-input"],
+)
+def test_calibrated_term_without_a_rise_is_the_largest_first_token_time(document):
+    measured = calibrated(ModelShape.of(CONFIG), document, (2048,))
+
+    assert measured is not None
+    assert measured.fixed_s == pytest.approx((0.74 - CANDIDATE_PAD_S) / P99_FACTOR)
+    assert measured.bytes_per_s == float("inf")
+
+
+@pytest.mark.parametrize(
+    "document",
+    [
+        calibration((2048, 2048, 0.7)),
+        calibration((256, 256, 0.6), (1024, 1024, 0.7)),
+        calibration((256, 256, 0.6), (2048, None, 0.7)),
+        calibration((256, 256, 0.6), (None, 2048, 0.7)),
+        calibration((256, 256, 0.6), (2048, 2048, float("nan"))),
+        calibration((256, 256, 0.6), (2048, 2048, 1e308)),
+        {"groups": [None]},
+    ],
+    ids=["one-length", "short", "unsized", "untargeted", "no-candidate", "overflow", "malformed"],
+)
+def test_calibrated_term_refuses_a_calibration_it_cannot_price_from(document):
+    assert calibrated(ModelShape.of(CONFIG), document, (512, 2048)) is None
+
+
+def test_one_host_estimate_prices_the_measured_term_up_to_its_longest_length():
+    shape = ModelShape.of(CONFIG)
+    found = settings(ONE_HOST_ENV | {"NARWHAL_TTFT_S": "60"})
+    measured = calibrated(shape, calibration((256, 256, 0.6), (4096, 4096, 0.7)), found.lengths)
+
+    with_term = replace(found, measured=measured)
+
+    assert found.transfer() == ONE_HOST_TCP
+    assert with_term.transfer() == (measured.fixed_s, measured.bytes_per_s)
+    assert longest_fit(shape, with_term) == 4096
+    assert longest_fit(shape, found) == shape.context - MIN_OUTPUT_TOKENS
+
+
+@pytest.mark.parametrize(
+    ("env", "measured", "path"),
+    [
+        pytest.param(
+            ONE_HOST_ENV,
+            False,
+            "moves between the GPUs of one host before the first token, at the default 3 GB/s",
+            id="one-host",
+        ),
+        pytest.param(
+            ONE_HOST_ENV,
+            True,
+            "moves between the GPUs of one host before the first token, with the delay and rate "
+            "that narwhal fits to the run's first-token calibration",
+            id="one-host-measured",
+        ),
+        pytest.param(
+            ONE_HOST_ENV | {"NARWHAL_TRANSFER_TRANSPORT": "ucx_rdma"},
+            False,
+            "crosses ucx_rdma before the first token",
+            id="one-host-rdma",
+        ),
+        pytest.param(
+            ENV | {"NARWHAL_TRANSFER_TRANSPORT": "ucx_tcp"},
+            False,
+            "crosses ucx_tcp before the first token",
+            id="network",
+        ),
+    ],
+)
+def test_a_deadline_that_does_not_fit_names_the_kv_path(env, measured, path):
+    shape = ModelShape.of(CONFIG)
+    found = settings(env | {"NARWHAL_TENSOR_PARALLEL_SIZE": "8", "NARWHAL_TTFT_S": "0.5"})
+    if measured:
+        document = calibration((256, 256, 0.9), (2048, 2048, 1.2))
+        found = replace(found, measured=calibrated(shape, document, found.lengths))
+
+    message = estimate(shape, found).message
+
+    assert f"the KV of 2048 tokens {path}" in message
 
 
 def test_estimate_without_a_target_derives_it_with_the_headroom():

@@ -195,12 +195,20 @@ def observed(
     hca: bool = False,
     fabric: str = "",
     model: dict[str, Any] | None = None,
+    nvlink: bool = False,
 ) -> Document:
-    """Probe observation of a host with GPUs, a default route and, on request, an HCA."""
+    """Probe observation of a host with GPUs, a default route and, on request, an HCA or NVLink."""
     interfaces = [{"ifname": "eth0", "addr_info": [{"local": address, "scope": "global"}]}]
     found: Document = {
         "hostname": address,
-        "gpus": [{"id": str(n), "name": product} for n in range(gpus)],
+        "gpus": [
+            {
+                "id": str(n),
+                "name": product,
+                **({"nvlink": [str(m) for m in range(gpus) if m != n]} if nvlink else {}),
+            }
+            for n in range(gpus)
+        ],
         "gpu_error": None,
         "gpu_devices": gpus > 0,
         "interfaces": interfaces,
