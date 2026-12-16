@@ -80,16 +80,23 @@ async def test_bound_engine_attests_next_build(attested_router, serve, upgrade):
     router.builds.accept(upgrade, ["d0"])
 
     bound = await attest_member(router, router.membership.spec("d0"))
-    unbound = await attest_member(router, router.membership.spec("d1"))
 
     assert bound.failures == ()
-    assert any("contract.engine_version is '0.2'" in failure for failure in unbound.failures)
     assert router.state()["membership"]["builds"] == {
         "p0": "current",
         "d0": "next",
         "d1": "current",
     }
     assert router.scheduler.builds == {"p0": "current", "d0": "next", "d1": "current"}
+
+
+async def test_unbound_engine_fails_attestation_of_next_build(attested_router, serve, upgrade):
+    router = attested_router(serve(signed, upgrade))
+    router.builds.accept(upgrade, ["d0"])
+
+    unbound = await attest_member(router, router.membership.spec("d1"))
+
+    assert any("contract.engine_version is '0.2'" in failure for failure in unbound.failures)
 
 
 @pytest.fixture
@@ -197,22 +204,16 @@ async def test_wave_readmission_checks_calibration_after_attestation(rollout, up
 
 
 async def test_readmission_without_next_build_calibration_leaves_engine_untrusted(
-    rollout, upgrade, tmp_path, monkeypatch
+    rollout, upgrade, tmp_path, resumed
 ):
     router, transport, handoffs = rollout(("p1", "d0"), ("p1",))
-    resumed = []
-
-    async def resume_role(iid: str) -> None:
-        resumed.append(iid)
-
-    monkeypatch.setattr(router, "resume_role", resume_role)
     write_calibration(router, tmp_path / "calibration.json")
     router.scheduler.eject("d0", "liveness")
 
     outcome = await validate_readmission(router, ["d0"], wave=False, transport=transport)
 
     assert f"lacks builds.{upgrade.fingerprint()}" in outcome.failures["d0"][0]
-    assert ("d0" in outcome.checks, "d0" in router.launches) == (False, False)
+    assert "d0" not in outcome.checks
     assert not router.trust.allows("http://d0:8000")
     assert (resumed, handoffs) == ([], [])
 

@@ -112,7 +112,14 @@ def test_withdraw_build_emits_accept_and_withdraw_events(contract_router, upgrad
     events = [event for event in router.lifecycle.events if event["action"].startswith("build")]
     assert [event["action"] for event in events] == ["build_accepted", "build_withdrawn"]
     assert events[0]["engines"] == ["d1"]
-    assert router.scheduler.builds is None
+
+
+def test_withdraw_build_drops_scheduler_builds(contract_router, upgrade):
+    accept_build(contract_router, upgrade, ["d1"])
+
+    withdraw_build(contract_router)
+
+    assert contract_router.scheduler.builds is None
 
 
 def test_promote_build_makes_next_build_current(contract_router, upgrade, bind_members):

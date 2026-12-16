@@ -297,7 +297,13 @@ def build_transport(serve, upgrade) -> Callable[[Collection[str]], httpx.MockTra
 
 
 @pytest.fixture
-def fake_checks(monkeypatch) -> Callable[..., list[tuple[str, str]]]:
+def resumed() -> list[str]:
+    """Engines whose roles the fake checks resumed."""
+    return []
+
+
+@pytest.fixture
+def fake_checks(monkeypatch, resumed) -> Callable[..., list[tuple[str, str]]]:
     """Function that passes a router's health, role and profile checks and records its handoffs."""
 
     def patch(
@@ -309,7 +315,7 @@ def fake_checks(monkeypatch) -> Callable[..., list[tuple[str, str]]]:
             return True
 
         async def resume_role(iid: str) -> None:
-            return None
+            resumed.append(iid)
 
         async def start_handoff(url: str, *args: Any, **kwargs: Any) -> str:
             return url
