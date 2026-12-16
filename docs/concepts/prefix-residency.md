@@ -40,7 +40,7 @@ The attestation sidecar of an engine subscribes to the cache events of that engi
 - A removed-blocks event removes identities.
 - A cleared event empties the index.
 
-Each event batch has a sequence number. When the sidecar starts or sees a gap, it asks the engine to replay the missing batches. A vLLM engine keeps its last 1,000 batches for replay.
+Each event batch has a sequence number. When the sidecar starts or sees a gap, it asks the engine to replay the missing batches. A vLLM or SGLang engine keeps its last 1,000 batches for replay.
 
 The index is `known` only while the sidecar has applied every batch since the cache was last empty. It becomes unknown, with a `reason`, when:
 
