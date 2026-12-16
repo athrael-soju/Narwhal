@@ -45,10 +45,10 @@ Each event batch has a sequence number. When the sidecar starts or sees a gap, i
 The index is `known` only while the sidecar has applied every batch since the cache was last empty. It becomes unknown, with a `reason`, when:
 
 - A batch is missing or unreadable, such as a batch that the engine dropped from its replay buffer before a restarted sidecar asked for it.
-- Two cache groups report different block sizes.
+- The engine reports different block sizes for two cache groups.
 - The index exceeds its size limits.
 
-The index stays unknown until the engine clears its cache. While the sidecar applies replayed batches, it also reports the index as unknown in its snapshot.
+The index stays unknown until the engine clears its cache. While the sidecar requests and applies missed batches, it also reports the index as unknown in its snapshot.
 
 An unknown index reports no cached blocks. The router then prices prefill on that engine as cold.
 
