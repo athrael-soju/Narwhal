@@ -108,6 +108,44 @@ def value(env: Mapping[str, str], node: int, field: str, default: str = "") -> s
     return env.get(f"NARWHAL_NODE_{node}_{field}", env.get(f"NARWHAL_{field}", default))
 
 
+def _joined(items: Sequence[str], conjunction: str = " and ") -> str:
+    return items[0] if len(items) == 1 else ", ".join(items[:-1]) + conjunction + items[-1]
+
+
+def size_problems(env: Mapping[str, str], numbers: Sequence[int]) -> list[str]:
+    """Problems of engines set to different GPU counts or tensor-parallel sizes."""
+    try:
+        shared = topology.gpus_per_engine(env)
+    except ValueError as error:
+        return [str(error)]
+    groups: dict[str, list[str]] = {}
+    counts, sizes = set(), set()
+    for n in numbers:
+        ids = [part for part in value(env, n, "GPU_IDS").split(",") if part.strip()]
+        count = len(ids) or shared
+        tp = value(env, n, "TENSOR_PARALLEL_SIZE")
+        size = int(tp) if tp.isdecimal() else count
+        if size is None:
+            continue
+        counts |= {count} - {None}
+        sizes.add(size)
+        shape = f"tensor-parallel size {size}"
+        if count is not None:
+            shape = f"{count} {'GPU' if count == 1 else 'GPUs'} at {shape}"
+        groups.setdefault(shape, []).append(f"engine-{n}")
+    if len(counts) < 2 and len(sizes) < 2:
+        return []
+    found = [
+        f"{_joined(names)} {'have' if len(names) > 1 else 'has'} {shape}"
+        for shape, names in groups.items()
+    ]
+    return [
+        f"{_joined(found, ', and ')}: Narwhal deploys engines of one size, so give every engine "
+        "the same number of GPU IDs in NARWHAL_NODE_<n>_GPU_IDS and the same "
+        "NARWHAL_TENSOR_PARALLEL_SIZE"
+    ]
+
+
 def rdma_ports(env: Mapping[str, str], node: int) -> list[str]:
     """HCA ports of an engine that transfers KV over RDMA."""
     if value(env, node, "TRANSFER_TRANSPORT", "ucx_tcp") != "ucx_rdma":

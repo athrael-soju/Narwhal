@@ -112,6 +112,7 @@ def test_a_stage_time_limit_changes_no_input_digest(env):
         ({"NARWHAL_TARGETS_URL": "https://t:1"}, "NARWHAL_TARGETS_URL"),
         ({"NARWHAL_ROUTER_URL": "http://192.0.2.10"}, "NARWHAL_ROUTER_URL"),
         ({"NARWHAL_FABRIC_PROMPT_TOKENS": "many"}, "NARWHAL_FABRIC_PROMPT_TOKENS"),
+        ({"NARWHAL_GPUS_PER_ENGINE": "0"}, "spec.engines.gpusPerEngine must be a whole number"),
         ({"NARWHAL_STAGE_ROUTER_START_TIMEOUT_SECONDS": "20"}, "spec.serving.gracefulTimeoutS"),
         (
             {"NARWHAL_MODEL_SOURCE": "/srv/source", "NARWHAL_NODE_2_MODEL_TREE_SHA256": "e" * 64},
@@ -131,6 +132,53 @@ def test_inputs_refuse_a_missing_or_malformed_input_by_name(env, settings, named
 
     with pytest.raises(InputError, match=named):
         inputs(env)
+
+
+@pytest.mark.parametrize(
+    ("settings", "named"),
+    [
+        (
+            {"NARWHAL_NODE_1_GPU_IDS": "0,1", "NARWHAL_NODE_2_GPU_IDS": "0,1,2,3"},
+            "engine-1 has 2 GPUs at tensor-parallel size 2, and engine-2 has 4 GPUs at "
+            "tensor-parallel size 4: Narwhal deploys engines of one size",
+        ),
+        (
+            {
+                "NARWHAL_TENSOR_PARALLEL_SIZE": "2",
+                "NARWHAL_NODE_1_GPU_IDS": "0,1",
+                "NARWHAL_NODE_2_GPU_IDS": "0,1,2,3",
+            },
+            "engine-1 has 2 GPUs at tensor-parallel size 2, and engine-2 has 4 GPUs at "
+            "tensor-parallel size 2",
+        ),
+        (
+            {"NARWHAL_TENSOR_PARALLEL_SIZE": "2", "NARWHAL_NODE_2_TENSOR_PARALLEL_SIZE": "4"},
+            "engine-1 has tensor-parallel size 2, and engine-2 has tensor-parallel size 4",
+        ),
+        (
+            {"NARWHAL_GPUS_PER_ENGINE": "2", "NARWHAL_NODE_1_TENSOR_PARALLEL_SIZE": "1"},
+            "engine-1 has 2 GPUs at tensor-parallel size 1, and engine-2 has 2 GPUs at "
+            "tensor-parallel size 2",
+        ),
+    ],
+    ids=["gpus", "gpus-at-one-size", "sizes", "size-of-shared-gpus"],
+)
+def test_inputs_refuse_engines_of_different_sizes(env, settings, named):
+    with pytest.raises(InputError, match=named):
+        inputs(env | settings)
+
+
+@pytest.mark.parametrize(
+    "settings",
+    [
+        {"NARWHAL_NODE_1_GPU_IDS": "0,1", "NARWHAL_NODE_2_GPU_IDS": "2,3"},
+        {"NARWHAL_NODE_1_GPU_IDS": "0,1"},
+        {"NARWHAL_GPUS_PER_ENGINE": "2", "NARWHAL_TENSOR_PARALLEL_SIZE": "2"},
+    ],
+    ids=["same-gpus", "one-engine-named", "shared"],
+)
+def test_inputs_accept_engines_of_one_size_or_unknown_size(env, settings):
+    inputs(env | settings)
 
 
 def test_inputs_name_every_problem_at_once(env):

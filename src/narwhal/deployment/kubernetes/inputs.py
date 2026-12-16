@@ -459,6 +459,7 @@ def inputs(env: Mapping[str, str], *, policy: VolumePolicy | None = None) -> dic
         )
     problems.extend(port_problems(env, nodes))
     problems.extend(transport_problems(env, nodes))
+    problems.extend(discovery.size_problems(env, [node_number(role) for role in nodes]))
     if not env.get(MODEL_VOLUME):
         problems.append(f"set {MODEL_VOLUME}; the engine pods read it")
     if not env.get(STATE_CLAIM):

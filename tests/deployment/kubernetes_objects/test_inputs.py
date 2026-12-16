@@ -139,8 +139,12 @@ def test_inputs_records_the_tree_digest_of_a_fetched_model(env):
         ({"NARWHAL_NODE_2_KUBERNETES_NODE": "GPU_B"}, "NARWHAL_NODE_2_KUBERNETES_NODE"),
         ({"NARWHAL_NODE_2_URL": None}, "NARWHAL_NODE_2_URL"),
         ({"NARWHAL_TRANSFER_TRANSPORT": "ucx_rdma"}, "NARWHAL_KUBERNETES_RDMA_RESOURCE"),
+        (
+            {"NARWHAL_TENSOR_PARALLEL_SIZE": "1", "NARWHAL_NODE_2_TENSOR_PARALLEL_SIZE": "2"},
+            "engine-2 has tensor-parallel size 2: Narwhal deploys engines of one size",
+        ),
     ],
-    ids=["count-and-nodes", "one-node", "gap", "node-name", "url", "rdma-resource"],
+    ids=["count-and-nodes", "one-node", "gap", "node-name", "url", "rdma-resource", "sizes"],
 )
 def test_inputs_names_each_problem_of_named_engine_nodes(placed, change, cause):
     assert any(cause in problem for problem in problems({**placed, **change}))

@@ -426,6 +426,17 @@ def inputs(env: Mapping[str, str], trial: capacity.Snapshot | None = None) -> di
                     f"{role}: the capacity trial needs prefix caching off; set "
                     f"NARWHAL_PREFIX_CACHING or NARWHAL_NODE_{node}_PREFIX_CACHING to false"
                 )
+    problems.extend(
+        discovery.size_problems(
+            env,
+            [
+                node_number(role)
+                for host in hosts
+                for role in host.roles
+                if role.startswith("engine-")
+            ],
+        )
+    )
     try:
         backend = engine_backend(env.get("NARWHAL_ENGINE_BACKEND"))
     except ValueError as error:

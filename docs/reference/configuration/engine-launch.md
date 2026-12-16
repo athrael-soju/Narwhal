@@ -5,13 +5,13 @@ type: reference
 
 # Engine launch settings
 
-The launch settings of an engine have two forms. The entries of `spec.engines.launch` in a [NarwhalFleet](narwhalfleet.md) are the operator's inputs. The `narwhal.engine-launch` document is the result: one launch entry for each engine, from which `narwhal-engine` builds the command line and the environment of the engine. Both are listed below. For the other fields of `spec.engines`, see [Engines and model](engines.md). For what each backend supports, see [Engine backends](../backends.md).
+The launch settings of an engine have two forms. The entries of `spec.engines.launch` in a [NarwhalFleet](narwhalfleet.md) are the operator's inputs. The `narwhal.engine-launch` document is the result: one launch entry for each engine, from which `narwhal-engine` builds the engine's command line and environment. For the other fields of `spec.engines`, see [Engines and model](engines.md). For what each backend supports, see [Engine backends](../backends.md).
 
 Launch settings apply to the vLLM, SGLang and TensorRT-LLM backends. The llama.cpp backend has no launcher.
 
 ## Launch inputs
 
-Each entry of `spec.engines.launch` has a `name` and a `value`, and both are strings.
+Each entry of `spec.engines.launch` has a string `name` and a string `value`.
 
 | Field | Values | Meaning |
 | --- | --- | --- |
@@ -82,7 +82,7 @@ The launch entry of each engine in the generated document then has the value as 
 | `TRANSFER_DEVICES` | `[]`. The verbs device of the HCA for `ucx_rdma`, when discovery finds one | All | JSON array that becomes `transfer.devices`. |
 | `MODEL_CONFIG_SHA256` | Unset | All | SHA-256 that `config.json` of the checkpoint must have. Discovery fails when the digest differs. |
 
-The number of IDs in a `GPU_IDS` entry must equal `spec.engines.gpusPerEngine` when the fleet sets that field. The GPUs of one engine must be the same product, and the engines of a host must not share a GPU.
+The number of IDs in a `GPU_IDS` entry must equal `spec.engines.gpusPerEngine` when the fleet sets that field. The GPUs of one engine must be the same product, and the engines of a host must not share a GPU. The engines of a fleet need equal GPU counts and tensor-parallel sizes. `narwhal deploy plan` refuses entries that differ, and names each engine with its size.
 
 Discovery adds some engine arguments by itself. It adds the flag that trusts remote code when the model or tokenizer configuration uses custom code. For a GGUF model on vLLM it adds `--load-format gguf` and `--hf-config-path /model`. For SGLang 0.5.23 and later it adds `--decode-attention-backend flashinfer`. For a model with convolution or state-space layers, vLLM gets `VLLM_SSM_CONV_STATE_LAYOUT=DS` in `runtime.environment`. On SGLang before 0.5.23, the same model gets `--mamba-radix-cache-strategy no_buffer` and `--disable-overlap-schedule` unless prefix caching is off.
 
@@ -95,7 +95,7 @@ For the variable that each fleet field sets, see [Environment variables](environ
 
 ## The `narwhal.engine-launch` document
 
-On SSH hosts, the `discover` stage writes the document to `engine-launch.local.json` in the `--config` directory. The file `config/engine-launch.example.json` in the repository is a template for a document that is written by hand. For that path, see [Running a router with existing engines](../../deploy/manual.md).
+On SSH hosts, the `discover` stage writes the document to `engine-launch.local.json` in the `--config` directory. The repository file `config/engine-launch.example.json` is a template for a hand-written document. For that path, see [Running a router with existing engines](../../deploy/manual.md).
 
 | Field | Values | Meaning |
 | --- | --- | --- |
