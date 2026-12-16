@@ -9,10 +9,12 @@ The prefill leg of a request produces the KV cache of the prompt on the prefill 
 
 ## Two legs
 
-The router serves each request with two engine calls:
+The router serves a request with two engine calls:
 
 - **Prefill leg**: The router sends the request body to the prefill engine with `max_tokens` set to 1 and `stream` set to false. The engine processes the prompt, which fills its KV cache. The router discards the token that the engine returns.
 - **Decode leg**: The router sends the original prompt to the decode engine with `stream` set to true. The decode engine takes the KV cache from the prefill engine and generates the whole output.
+
+On TensorRT-LLM, the router serves a request with an output limit of 1 in one call to the prefill engine instead. See [Sequential connectors](#sequential-connectors).
 
 The KV connector adds the request fields that coordinate the KV transfer between the two engines. `engine.connector` in the router fleet file sets it, and every engine of a fleet uses the same one. The KV cache moves between the engines and never passes through the router.
 
@@ -31,7 +33,7 @@ With a sequential connector, the decode leg can run on the engine that ran the p
 
 The prefill leg finishes before the router places the decode leg. The prefill response must include the connector's handoff parameters. A response without them fails the attempt with the failure class `kv_handoff`. See [Engine health](engine-health.md).
 
-With the TensorRT-LLM connectors, an output limit below 2 tokens returns HTTP 400, because the decode leg returns at least 2 tokens.
+With the TensorRT-LLM connectors, the decode leg returns at least 2 tokens. For a request with an output limit of 1 (`max_completion_tokens`, or `max_tokens` if that is absent), the router sends the whole request to the prefill engine as one streamed call without handoff fields. The router prices the request on that engine alone and skips the [decode checks](admission.md#decode-checks). If the first token misses `serving.prefill_timeout_s`, the router counts a `timeout` failure against that engine. The router sets `single_leg` to true in the request's journal row.
 
 ### Concurrent connector
 

@@ -64,6 +64,7 @@ class Request:
     cache_placement: dict[str, Any] | None = None
     demand_arrival: Any = None
     borrowed: bool = False
+    single_leg: bool = False
 
     @property
     def length(self) -> int:

@@ -260,7 +260,8 @@ def decode_occupancy(
         )
         for done, r in zip(prefill_ends, queue, strict=True):
             prefilled[r.rid] = done
-            prefilling.append((done, r))
+            if not r.single_leg:
+                prefilling.append((done, r))
 
     def leg(r: Request, token_s: float) -> DecodeSpan:
         _, last, kv = decode_span(r, prefilled.get(r.rid, 0.0), token_s, estimate)

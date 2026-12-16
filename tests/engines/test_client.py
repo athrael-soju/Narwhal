@@ -263,6 +263,31 @@ async def test_a_failed_decode_raises_an_engine_error(make_client, engine, raw, 
 
 
 @pytest.mark.parametrize(
+    "raw",
+    [
+        pytest.param(b"", id="unanswered"),
+        pytest.param(http(400, "bad prompt"), id="refused"),
+        pytest.param(http(200, chunks=[], end=False), id="no-first-token"),
+        pytest.param(http(200, chunks=[sse(token())], end=False), id="silent"),
+        pytest.param(http(200, chunks=[sse(token())]), id="no-done"),
+        pytest.param(http(200, chunks=[sse("[DONE]")]), id="empty"),
+        pytest.param(
+            http(200, chunks=[sse(token(), {"error": {"code": 429, "message": "busy"}})]),
+            id="sse-error",
+        ),
+    ],
+)
+async def test_a_failed_decode_names_its_leg(make_client, engine, raw):
+    engine.reply(raw)
+    client = make_client(read_timeout_s=0.02)
+
+    with pytest.raises(EngineError) as raised:
+        await events(client.decode(URL, "/v1/completions", {}, {}, None, 0.05, leg_label="prefill"))
+
+    assert raised.value.leg == "prefill"
+
+
+@pytest.mark.parametrize(
     ("chunks", "detail"),
     [
         pytest.param([], "no frames at all", id="silent"),
