@@ -191,23 +191,42 @@ async def test_verify_calibration_requires_generation_evidence(cfg, document):
     assert "no process-generation evidence" in check.problems[-1]
 
 
-@pytest.mark.anyio
-async def test_verify_calibration_reads_next_build_evidence(tmp_path, engines):
-    upgrade = dataclasses.replace(COMPLETE_CONTRACT, engine_version="next")
+UPGRADE = dataclasses.replace(COMPLETE_CONTRACT, engine_version="next")
+
+
+@pytest.fixture
+def upgrading(tmp_path, engines):
+    """Fleet of four engines whose e2 and e3 run a next build, its builds and the calibrations."""
     path = tmp_path / "calibration.json"
     cfg = fleet_config(tmp_path, "e0", "e1", "e2", "e3", first_token_calibration_path=path)
+    builds = EngineBuilds.of_fleet(cfg.engine_contract)
+    builds.accept(UPGRADE, ["e2", "e3"])
+    for iid in ("e2", "e3"):
+        builds.record(iid, UPGRADE)
     document = calibration_document(fleet_config(tmp_path, "e0", "e1"), engines)
-    nested = calibration_document(fleet_config(tmp_path, "e2", "e3"), engines)
-    builds = EngineBuilds(None, upgrade, ("e2", "e3"), {"e2", "e3"})
-    write(cfg, document)
+    part = calibration_document(fleet_config(tmp_path, "e2", "e3"), engines)
+    part["contract_fingerprint"] = UPGRADE.fingerprint()
+    return cfg, builds, document, part
 
-    rejected = await verify_calibration(cfg, transport=engines.transport, builds=builds)
-    write(cfg, document | {"next_build": nested | {"contract_fingerprint": upgrade.fingerprint()}})
+
+@pytest.mark.parametrize(
+    ("key", "status", "labelled"),
+    [
+        (UPGRADE.fingerprint(), "measured", ["e0", "e1", "e2", "e3"]),
+        (COMPLETE_CONTRACT.fingerprint(), "rejected", []),
+    ],
+    ids=["next-build", "other-build"],
+)
+@pytest.mark.anyio
+async def test_verify_calibration_reads_build_part_by_fingerprint(
+    upgrading, engines, key, status, labelled
+):
+    cfg, builds, document, part = upgrading
+    write(cfg, document | {"builds": {key: part}})
+
     check = await verify_calibration(cfg, transport=engines.transport, builds=builds)
 
-    assert rejected.status == "rejected"
-    assert check.status == "measured"
-    assert check.engines == dict.fromkeys(["e0", "e1", "e2", "e3"], "measured")
+    assert (check.status, sorted(check.engines)) == (status, labelled)
 
 
 def test_a_check_at_new_process_starts_reuses_the_calibration():

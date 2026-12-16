@@ -149,7 +149,7 @@ While the router accepts two builds:
 - The router pairs prefill and decode engines within one build. A decode leg goes only to a decode engine of its prefill engine's build, and decode admission counts the seats of that build alone.
 - The router places requests on the engines of a build only once that build has a live engine in each role. A lone engine of the next build stays out of placement.
 - Roles hold. The role controller, the decode floor and the opening split leave every engine in its role.
-- The router accepts the profile and calibration evidence of the next build for its engines. The calibration file holds that evidence in `next_build`. See [Profile and calibration files](../reference/files/profiles.md).
+- The router accepts the profile and calibration evidence of the next build for its engines. The calibration file holds that evidence in `builds`, under the contract fingerprint of the next build. See [Profile and calibration files](../reference/files/profiles.md).
 
 The first engines of the next build join as a pair. For a `POST /narwhal/engine-builds/pair` request with the entry of a bound prefill engine in `prefill` and of a bound decode engine in `decode`, the router attests both against the next build and checks their profiles and calibration. The router then probes the KV handoff from the prefill engine to the decode engine and adds both engines in one generation, or neither. A later engine of the next build joins alone, and the router probes peers of its own build in its readmission checks.
 

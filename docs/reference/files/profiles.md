@@ -155,7 +155,7 @@ Each entry of `engines` has these fields:
 | `groups` | list | One summary for each producer, consumer and prompt length. |
 | `unmeasured_groups` | list | Groups that were not measured, each a list of producer, consumer and prompt length. |
 | `attempts` | list | Every attempt. |
-| `next_build` | object | Optional. Calibration document of the engines of the accepted next build, with the fields of this table and the contract fingerprint of the next build. |
+| `builds` | object | Optional. Calibration document of another engine build, by the contract fingerprint of that build. Each document has the top-level fields, and its `contract_fingerprint` equals its key. |
 
 Each entry of `groups` has `producer`, `consumer`, `target_input_tokens`, `actual_input_tokens_min`, `actual_input_tokens_max`, `completed`, `failed` and `captured_at_unix`. A group with a completed attempt also has `p99_seconds`, `maximum_seconds` and `candidate_deadline_s`:
 
@@ -169,7 +169,7 @@ Each entry of `attempts` has `producer`, `consumer`, `target_input_tokens`, `req
 
 A reader accepts the file when it is `complete`, its model, contract fingerprint and engine URLs match the fleet, it covers every directed pair at every prompt length, its group values match its attempts, and `engine.first_token_timeout_s` is above `candidate_deadline_s`. The router and `narwhal-check` also require the process generation of each running engine to equal its entry in `generations`.
 
-While the router accepts a next engine build, it checks the engines of each build against the part of the file whose `contract_fingerprint` matches that build: the file itself for the current build and `next_build` for the next build. Each part covers the pairs within its build, and the router takes the larger candidate deadline of the two parts. See [Engine builds](../../concepts/engine-lifecycle.md#engine-builds).
+While the router accepts a next engine build, the router checks the engines of each build against the calibration document of that build: the top level when its `contract_fingerprint` is the fingerprint of the build, and otherwise the entry of `builds` under that fingerprint. Each document covers the pairs within its build, and the router takes the larger candidate deadline of the two. See [Engine builds](../../concepts/engine-lifecycle.md#engine-builds).
 
 ## `profiling-limits.json`
 

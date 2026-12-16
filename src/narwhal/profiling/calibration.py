@@ -26,8 +26,8 @@ METHOD_VERSION = 1
 
 SCHEMA = "narwhal.first-token-calibration"
 RECALIBRATE = "recalibrate with narwhal-check --calibrate-first-token"
-# Key of the nested calibration document that holds the evidence of another engine build.
-NEXT_BUILD = "next_build"
+# Key of the map from a contract fingerprint to the calibration document of that engine build.
+BUILDS = "builds"
 EngineLabel = Literal["measured", "reused"]
 
 
@@ -69,10 +69,7 @@ def evidence_problems(
     engines: Sequence[EngineSpec] | None = None,
     contract: EngineContract | None = None,
 ) -> list[str]:
-    """Problems that stop a calibration document from covering the engines of the fleet.
-
-    A contract other than the fleet's is the contract of the engines' build.
-    """
+    """Problems that stop a calibration document from covering engines under a contract."""
     engines = cfg.engines if engines is None else engines
     contract = cfg.engine_contract if contract is None else contract
     problems: list[str] = []
@@ -233,21 +230,16 @@ def evidence_problems(
     return problems
 
 
-def build_evidence(document: dict[str, Any], contract: EngineContract | None) -> dict[str, Any]:
-    """Part of a calibration document that holds the evidence of the engines of a contract.
-
-    The document is its own part unless only its `next_build` document has the contract's
-    fingerprint.
-    """
+def build_evidence(
+    document: dict[str, Any], contract: EngineContract | None
+) -> dict[str, Any] | None:
+    """Calibration document of a contract: the top level or its `builds` entry, or None."""
     fingerprint = contract.fingerprint() if contract else None
-    nested = document.get(NEXT_BUILD)
-    if (
-        document.get("contract_fingerprint") != fingerprint
-        and isinstance(nested, dict)
-        and nested.get("contract_fingerprint") == fingerprint
-    ):
-        return nested
-    return document
+    if document.get("contract_fingerprint") == fingerprint:
+        return document
+    parts = document.get(BUILDS)
+    part = parts.get(fingerprint) if isinstance(parts, dict) and fingerprint else None
+    return part if isinstance(part, dict) else None
 
 
 def _build_groups(
@@ -343,6 +335,8 @@ async def verify_calibration(
     parts: list[tuple[dict[str, Any], list[EngineSpec]]] = []
     for contract, members in _build_groups(cfg, engines, builds):
         part = build_evidence(document, contract)
+        if part is None:
+            part = document
         problems.extend(evidence_problems(cfg, part, engines=members, contract=contract))
         if not isinstance(part.get("generations"), dict):
             problems.append("first-token calibration has no process-generation evidence")
