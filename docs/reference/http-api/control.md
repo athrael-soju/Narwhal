@@ -126,7 +126,7 @@ Membership document: generation, engines and the result of the request.
 | `leaving` | list of strings | Engines that leave the membership once drained, sorted. |
 | `error` | string | Reason the request failed. Empty on success. |
 | `join` | object or null | Result of a join request. Null on the other requests, and on a join rejected with HTTP 422 for its body or with HTTP 503 before the router checked the entry. |
-| `pair` | list of objects or null | Result of each engine of a pair join: the prefill engine, then the decode engine. Null on the other requests, and on a pair join rejected with HTTP 422 for its body or with HTTP 503 before the router checked the entries. |
+| `pair` | list of objects or null | Result of each engine of a pair join: the prefill engine, then the decode engine. Null on the other requests, and on a pair join rejected with HTTP 422 for an entry or with HTTP 503 before the router checked the entries. |
 
 #### `engines[]`
 
@@ -289,7 +289,7 @@ Engine contract of the next build and the engines bound to it.
 
 ## `PUT /narwhal/engine-builds`
 
-Accepts a next engine build next to the current one, bound to the listed engines. Only a bound engine may attest the next build. Every response carries the [engine builds document](../files/router-state.md#engine-builds-document), with `error` set on a refusal.
+Accepts a next engine build next to the current one, bound to the listed engines. Only a bound engine may attest the next build. HTTP 401 carries the `unauthenticated` error object, and a body that does not match the request fields gets HTTP 422 with FastAPI's `{"detail": [...]}`. Every other response carries the [engine builds document](../files/router-state.md#engine-builds-document), with `error` set on a refusal.
 
 ### Request body
 
@@ -304,7 +304,7 @@ Next engine build and the engines that may attest it.
 
 The response has the fields of `GET /narwhal/engine-builds`.
 
-The router checks `contract` under the rules of the fleet file's `engine_contract` and requires every field that the backend attests. Any field may differ from the current build except the model and cache-geometry fields: `model_architecture`, `model_dtype`, `kv_heads`, `head_size`, `hidden_layers` and `kv_cache_dtype`. The router refuses a contract equal to the current build, names the field in its refusal, and accepts one next build at a time. For a repeated request with the same contract, the router replaces the bound engines and refuses to unbind an engine that runs the next build.
+The router checks `contract` under the rules of the fleet file's `engine_contract` and requires every field that the backend attests. Any field may differ from the current build except the model and cache-geometry fields: `model_architecture`, `model_dtype`, `kv_heads`, `head_size`, `hidden_layers` and `kv_cache_dtype`. The router names the changed field in its refusal, refuses a contract equal to the current build, and accepts one next build at a time. For a repeated request with the same contract, the router replaces the bound engines and refuses to unbind an engine that runs the next build.
 
 | Outcome | Status |
 | --- | :---: |
@@ -326,7 +326,7 @@ The response has the fields of `GET /narwhal/engine-builds`.
 | --- | :---: |
 | The router promoted the build | 200 |
 | No control token | 401 |
-| The router accepts only the current build, a member runs the current build, or the calibration file lacks the document of the next build, or that document fails a check for a member | 409 |
+| The router accepts only the current build, a member runs the current build, the calibration file is unreadable or lacks the document of the next build, or that document fails a check for a member | 409 |
 | The router does not control the fleet | 503 |
 
 ## `DELETE /narwhal/engine-builds`
@@ -346,7 +346,7 @@ The response has the fields of `GET /narwhal/engine-builds`.
 
 ## `POST /narwhal/engine-builds/pair`
 
-Validates a prefill and a decode engine of the next engine build and adds both to the fleet in one generation, or neither. Every response carries the membership document. A refusal sets `error`. `pair` reports the checks that each engine passed and failed: the prefill engine, then the decode engine.
+Validates a prefill and a decode engine of the next engine build and adds both to the fleet in one generation, or neither. HTTP 401 carries the `unauthenticated` error object, and a body that does not match the request fields gets HTTP 422 with FastAPI's `{"detail": [...]}`. Every other response carries the membership document, with `error` set on a refusal. The router reports the checks that each engine passed and failed in `pair`, the prefill engine first.
 
 ### Request body
 

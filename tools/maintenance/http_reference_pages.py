@@ -77,6 +77,10 @@ LIFECYCLE_DOCUMENT = "[lifecycle document](../files/router-state.md#lifecycle-do
 MEMBERSHIP_ERRORS = "Every response carries the membership document. A refusal sets `error`."
 BUILDS_DOCUMENT = "[engine builds document](../files/router-state.md#engine-builds-document)"
 BUILD_ERRORS = f"Every response carries the {BUILDS_DOCUMENT}, with `error` set on a refusal."
+BODY_REFUSALS = (
+    "HTTP 401 carries the `unauthenticated` error object, and a body that does not match the "
+    'request fields gets HTTP 422 with FastAPI\'s `{"detail": [...]}`.'
+)
 
 COMPLETIONS = Page(
     path="reference/http-api/completions.md",
@@ -667,13 +671,16 @@ CONTROL = Page(
             "PUT",
             "/narwhal/engine-builds",
             "Accepts a next engine build next to the current one, bound to the listed engines. "
-            "Only a bound engine may attest the next build. " + BUILD_ERRORS,
+            "Only a bound engine may attest the next build. "
+            + BODY_REFUSALS
+            + f" Every other response carries the {BUILDS_DOCUMENT}, with `error` set on a "
+            "refusal.",
             "The router checks `contract` under the rules of the fleet file's `engine_contract` "
             "and requires every field that the backend attests. Any field may differ from the "
             "current build except the model and cache-geometry fields: `model_architecture`, "
             "`model_dtype`, `kv_heads`, `head_size`, `hidden_layers` and `kv_cache_dtype`. The "
-            "router refuses a contract equal to the current build, names the field in its "
-            "refusal, and accepts one next build at a time. For a "
+            "router names the changed field in its refusal, refuses a contract equal to the "
+            "current build, and accepts one next build at a time. For a "
             "repeated request with the same contract, the router replaces the bound engines and "
             "refuses to unbind an engine that runs the next build.\n\n"
             + table(
@@ -708,8 +715,8 @@ CONTROL = Page(
                 ("No control token", "401"),
                 (
                     "The router accepts only the current build, a member runs the current build, "
-                    "or the calibration file lacks the document of the next build, or that "
-                    "document fails a check for a member",
+                    "the calibration file is unreadable or lacks the document of the next build, "
+                    "or that document fails a check for a member",
                     "409",
                 ),
                 ("The router does not control the fleet", "503"),
@@ -737,9 +744,11 @@ CONTROL = Page(
             "POST",
             "/narwhal/engine-builds/pair",
             "Validates a prefill and a decode engine of the next engine build and adds both to "
-            "the fleet in one generation, or neither. " + MEMBERSHIP_ERRORS + " `pair` reports "
-            "the checks that each engine passed and failed: the prefill engine, then the decode "
-            "engine.",
+            "the fleet in one generation, or neither. "
+            + BODY_REFUSALS
+            + " Every other response carries the membership document, with `error` set on a "
+            "refusal. The router reports the checks that each engine passed and failed in "
+            "`pair`, the prefill engine first.",
             "Each entry is an engine entry of the router fleet file, without environment "
             "variable references. Both engines must be bound to the accepted next build and "
             "attest it. The router runs the join checks on both engines and a fabric check from "

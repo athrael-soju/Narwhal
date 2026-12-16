@@ -37,7 +37,7 @@ def fixed_change(current: EngineContract, proposed: EngineContract) -> str:
 def build_problem(
     current: EngineContract, proposed: EngineContract, attested: Collection[str] | None
 ) -> str:
-    """Reason a contract cannot become the next build, naming the field, or an empty string."""
+    """Reason a contract cannot become the next build, or an empty string."""
     if missing := proposed.missing(attested):
         return f"the next build leaves contract field(s) unset: {', '.join(missing)}"
     if change := fixed_change(current, proposed):
