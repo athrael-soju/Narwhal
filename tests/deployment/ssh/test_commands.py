@@ -220,7 +220,7 @@ QUANTIZED = json.dumps({"quantization": {"quant_algo": "FP8", "kv_cache_quant_al
 TARGETS = '  slo:\n    ttftS: "30"\n    tpotS: "1"\n'
 
 
-def test_plan_reads_the_quantization_file_beside_the_host_config(fleet_file, deploy, checked, fp):
+def test_plan_reads_quantization_file_beside_host_config(fleet_file, deploy, checked, fp):
     fleet_file.write_text(fleet_file.read_text().replace("  slo:\n", TARGETS, 1))
     checked(config=f"{json.dumps(PRICED)}\0{QUANTIZED}\n")
 
@@ -249,7 +249,7 @@ def test_plan_reads_the_quantization_file_beside_a_fetched_config(
     assert any("checkpoint's 8-bit KV cache" in note for note in result["data"]["notes"])
 
 
-def test_plan_reads_the_host_config_when_the_fetched_one_is_no_object(
+def test_plan_reads_host_config_when_fetched_config_is_list(
     fleet_file, tmp_path, deploy, checked, fp
 ):
     model = tmp_path / "model"
@@ -308,7 +308,7 @@ def host_read(tmp_path, monkeypatch):
     ],
     ids=["no-quantization-file", "fp8-kv-cache", "directory", "not-json"],
 )
-def test_host_config_reads_the_quantization_file_through_a_shell(host_read, files, declared):
+def test_host_config_reads_quantization_file_through_shell(host_read, files, declared):
     config, missing = host_read(files)
 
     assert (config["num_hidden_layers"], missing) == (2, "")
@@ -316,7 +316,7 @@ def test_host_config_reads_the_quantization_file_through_a_shell(host_read, file
 
 
 @pytest.mark.parametrize("own", [None, ""], ids=["missing", "empty"])
-def test_host_config_needs_the_config_file_itself(host_read, own):
+def test_host_config_requires_config_json(host_read, own):
     files = {"hf_quant_config.json": QUANTIZED}
     config, missing = host_read(files if own is None else {"config.json": own, **files})
 
@@ -807,7 +807,7 @@ def test_down_removes_an_engine_container_the_run_never_recorded(
     ]
 
 
-def test_plan_ignores_a_quantization_file_not_in_utf_8(fleet_file, tmp_path, deploy, checked):
+def test_plan_ignores_non_utf_8_quantization_file(fleet_file, tmp_path, deploy, checked):
     model = tmp_path / "model"
     model.mkdir()
     (model / "config.json").write_text(json.dumps(PRICED))
@@ -820,7 +820,7 @@ def test_plan_ignores_a_quantization_file_not_in_utf_8(fleet_file, tmp_path, dep
     assert status == 0, result["errors"]
 
 
-def test_plan_refuses_an_empty_kv_cache_dtype(fleet_file, deploy, checked):
+def test_plan_refuses_empty_kv_cache_dtype(fleet_file, deploy, checked):
     launched(fleet_file, ("NARWHAL_KV_CACHE_DTYPE", '""'))
     checked()
 

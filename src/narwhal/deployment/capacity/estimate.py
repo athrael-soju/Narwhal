@@ -68,10 +68,11 @@ def with_quantization(config: dict[str, Any], text: str) -> dict[str, Any]:
         block = json.loads(text)["quantization"]
     except (ValueError, TypeError, KeyError):
         return config
-    own = config.get("quantization_config", {})
+    own = config.get("quantization_config") or {}
     if not isinstance(block, dict) or not isinstance(own, dict):
         return config
-    # TensorRT-LLM reads the KV cache type from this file, and vLLM and SGLang from config.json.
+    # TensorRT-LLM reads this file before config.json, and vLLM and SGLang read it only when
+    # config.json lacks a quantization_config.
     merged = block | {key: value for key, value in own.items() if value is not None}
     return {**config, "quantization_config": merged}
 

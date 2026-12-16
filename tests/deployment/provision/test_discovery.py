@@ -389,7 +389,7 @@ def test_the_probe_refuses_an_image_without_the_shell_of_the_credential_loader(
     assert ("has no /bin/sh with cat" in found.stderr) is refused
 
 
-def test_check_fleet_settings_refuses_the_entry_of_an_engine_past_the_ninth():
+def test_check_fleet_settings_refuses_two_digit_engine_entry():
     env = {"NARWHAL_NODE_10_KV_CACHE_DTYPE": "fp8"}
 
     with pytest.raises(ValueError, match=r"not NARWHAL_NODE_10_KV_CACHE_DTYPE$"):
