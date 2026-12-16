@@ -949,9 +949,8 @@ class _Choice:
             return False
         ttft_ratio, tpot_ratio = self.demand_ratios(further)
         losing = tpot_ratio if further > nearer else ttft_ratio
-        return max(ttft_ratio, tpot_ratio) < max(self.demand_ratios(nearer)) and (
-            losing <= self.th.expand
-        )
+        gain = max(self.demand_ratios(nearer)) - max(ttft_ratio, tpot_ratio)
+        return gain >= self.controller.movement_margin and losing <= self.th.expand
 
     def evaluate(self, candidate: SplitScore, base: SplitScore) -> Evaluation:
         """Guard results and improvement of a candidate split against a base score."""

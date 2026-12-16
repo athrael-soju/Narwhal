@@ -130,7 +130,13 @@ def test_new_prefill_engine_with_stalled_streams_keeps_role(prefill_heavy, reque
 
 
 @pytest.fixture
-def phases(build, controller_for, clock):
+def required() -> list[int]:
+    """Confirmations that each move of the phases replay required."""
+    return []
+
+
+@pytest.fixture
+def phases(build, controller_for, clock, required):
     """Replay of arrival phases through a controller of eight engines, returning its moves."""
     scheduler = build("PDDDDDDD", thresholds=Thresholds(cooldown_s=10.0, sustained_intervals=3))
     controller = controller_for(
@@ -153,6 +159,7 @@ def phases(build, controller_for, clock):
             scheduler.monitor.roll_interval()
             if (moved := controller.step()) is not None:
                 moves.append((clock(), 1 if moved.role is Role.PREFILL else -1))
+                required.append(last_decision(controller)["required_confirmations"])
         return moves
 
     return run
@@ -310,6 +317,15 @@ def test_noisy_long_prompts_move_one_way(phases, seed):
 
     assert moves
     assert {heading for _, heading in moves} == {1}
+
+
+def test_move_into_settled_split_needs_full_count(phases, required):
+    phases(300, *CHAT)
+
+    moves = phases(120, 4, 600, 400)
+
+    assert [heading for _, heading in moves] == [1, 1, 1]
+    assert required[-3:] == [1, 1, 3]
 
 
 def test_later_departure_move_keeps_decode_within_expand(phases):
