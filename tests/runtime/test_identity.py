@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import errno
 import json
 from pathlib import Path
@@ -79,10 +80,11 @@ def engine_requests() -> list[httpx.Request]:
 def serve(contract, engine_requests):
     """Make a transport for engines whose sidecars sign their attestation with a signer."""
     sources = dict.fromkeys(contract.fields(), "launch")
-    document = AttestationDocument(contract, sources, {"args": []})
-    payload = make_attestation(document, EngineIdentity(contract.engine_version, STARTED))
 
-    def make(signer) -> httpx.MockTransport:
+    def make(signer, built=contract) -> httpx.MockTransport:
+        document = AttestationDocument(built, sources, {"args": []})
+        payload = make_attestation(document, EngineIdentity(built.engine_version, STARTED))
+
         def handle(request: httpx.Request) -> httpx.Response:
             engine_requests.append(request)
             if request.url.path == "/v1/attestation":
@@ -91,7 +93,7 @@ def serve(contract, engine_requests):
                     200, json=signer(payload, request.url.params.get("nonce"), url)
                 )
             if request.url.path == "/version":
-                return httpx.Response(200, json={"version": contract.engine_version})
+                return httpx.Response(200, json={"version": built.engine_version})
             if request.url.path == "/metrics":
                 return httpx.Response(200, text=f"process_start_time_seconds {STARTED}\n")
             return httpx.Response(404)
@@ -129,6 +131,24 @@ async def test_a_signed_attestation_over_the_router_nonce_passes(attested_router
 
     assert attested.failures == ()
     assert attested.identity.process_start_time_seconds == STARTED
+
+
+async def test_bound_engine_attests_next_build(attested_router, serve, contract):
+    upgrade = dataclasses.replace(contract, engine_version="0.2")
+    router = attested_router(serve(signed, upgrade))
+    router.builds.accept(upgrade, ["d0"])
+
+    bound = await attest_member(router, router.membership.spec("d0"))
+    unbound = await attest_member(router, router.membership.spec("d1"))
+
+    assert bound.failures == ()
+    assert any("contract.engine_version is '0.2'" in failure for failure in unbound.failures)
+    assert router.state()["membership"]["builds"] == {
+        "p0": "current",
+        "d0": "next",
+        "d1": "current",
+    }
+    assert router.scheduler.builds == {"p0": "current", "d0": "next", "d1": "current"}
 
 
 @pytest.mark.parametrize("signer", sorted(SIGNERS))
@@ -375,7 +395,7 @@ def validation(attested_router, monkeypatch):
         monkeypatch.setattr(router.engines, "healthy", healthy)
         for spec in router.membership:
             router.trust.grant(spec.url, STARTED)
-        gates = _Readmission(router, ["d0"], False, transport, None, None)
+        gates = _Readmission(router, ["d0"], False, transport, (), None)
         gates.participants = [router.membership.spec("d0"), router.membership.spec("p0")]
         return gates
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import dataclasses
 import hashlib
 import hmac
 import json
@@ -127,6 +128,7 @@ def test_apply_refuses_a_membership_that_differs_from_its_engine_list(doc, repla
         pytest.param(("demand_risk",), {"kind": "k", "events": {"e": -1}}, "events", id="events"),
         pytest.param(("membership", "generation"), -1, "generation", id="generation"),
         pytest.param(("membership",), {"generation": 1}, "membership", id="membership-engines"),
+        pytest.param(("builds",), {"current": None}, "handoff builds", id="builds"),
     ],
 )
 def test_validate_names_the_field_a_handoff_breaks(doc, path, value, match):
@@ -331,3 +333,46 @@ def test_persist_survives_an_unwritable_state_path(make_router, tmp_path):
     state.persist(router)
 
     assert (tmp_path / "blocked").is_file()
+
+
+@pytest.fixture
+def upgrading(make_router, contract):
+    """Router with a next build that d1 runs, and process identities for its engines."""
+    router = make_router(engine_contract=contract)
+    upgrade = dataclasses.replace(contract, engine_version="0.2")
+    router.builds.accept(upgrade, ["d1"])
+    router.builds.record("d1", upgrade)
+    router.lifecycle.process_starts.update(dict.fromkeys(router.membership.ids, 1.0))
+    return router
+
+
+def test_apply_restores_accepted_builds(upgrading, make_router, contract):
+    replacement = make_router(engine_contract=contract)
+
+    report = state.apply(replacement, json.loads(json.dumps(state.snapshot(upgrading))))
+
+    assert report.applied
+    assert replacement.builds == upgrading.builds
+    assert replacement.scheduler.builds == {"p0": "current", "d0": "current", "d1": "next"}
+
+
+def test_apply_keeps_promoted_build(upgrading, make_router, contract):
+    upgrading.builds.bound = ("p0", "d0", "d1")
+    upgrading.builds.on_next |= {"p0", "d0"}
+    upgrading.cfg.engine_contract = upgrading.builds.promote()
+    replacement = make_router(engine_contract=contract)
+
+    assert state.apply(replacement, state.snapshot(upgrading)).applied
+
+    assert replacement.cfg.engine_contract == upgrading.cfg.engine_contract
+    assert replacement.scheduler.builds is None
+
+
+def test_apply_keeps_changed_fleet_file_contract(upgrading, make_router, contract):
+    changed = dataclasses.replace(contract, engine_version="0.3")
+    replacement = make_router(engine_contract=changed)
+
+    assert state.apply(replacement, state.snapshot(upgrading)).applied
+
+    assert replacement.cfg.engine_contract == changed
+    assert replacement.builds.next is None

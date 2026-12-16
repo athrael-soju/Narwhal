@@ -341,7 +341,7 @@ async def test_a_recovery_leaves_the_roles_of_engines_that_an_operator_readmits(
 def test_a_wave_validation_contacts_only_its_own_engines(ejected_router):
     router = ejected_router()
     validation = _Readmission(
-        router, ["d0", "d1"], wave=True, transport=None, candidate=None, profiles=None
+        router, ["d0", "d1"], wave=True, transport=None, candidates=(), profiles=None
     )
 
     assert validation._plan()

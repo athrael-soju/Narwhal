@@ -44,11 +44,12 @@ class Membership:
         """Engine entries by id."""
         return dict(self._by_id)
 
-    def joined(self, spec: EngineSpec) -> Membership:
-        """Next generation with an engine added."""
-        if spec.iid in self._by_id:
-            raise ValueError(f"engine {spec.iid!r} is already a member")
-        return Membership(self.generation + 1, (*self.specs, spec))
+    def joined(self, *specs: EngineSpec) -> Membership:
+        """Next generation with engines added."""
+        for spec in specs:
+            if spec.iid in self._by_id:
+                raise ValueError(f"engine {spec.iid!r} is already a member")
+        return Membership(self.generation + 1, (*self.specs, *specs))
 
     def left(self, iid: str) -> Membership:
         """Next generation with an engine removed."""

@@ -21,6 +21,9 @@ pytestmark = pytest.mark.anyio
 CONTROL_ROUTES = [
     ("POST", "/narwhal/engines"),
     ("DELETE", "/narwhal/engines/d0"),
+    ("PUT", "/narwhal/engine-builds"),
+    ("POST", "/narwhal/engine-builds/promote"),
+    ("DELETE", "/narwhal/engine-builds"),
     ("POST", "/narwhal/lifecycle/drain"),
     ("POST", "/narwhal/lifecycle/readmit"),
     ("POST", "/narwhal/unknown"),
@@ -174,6 +177,26 @@ async def test_a_join_refused_by_a_precondition_answers_409(client, router):
     assert body["join"]["failures"] == []
     assert body["error"]
     assert len(router.membership) == 2
+
+
+async def test_pair_join_without_next_build_answers_409(client, router):
+    prefill = {"iid": "p9", "url": "http://p9:8000", "role": "prefill"}
+    pair = [{**prefill, "attestation_url": "http://p9:8010/v1/attestation"}, JOIN]
+
+    response = await client.post("/narwhal/engines", headers=AUTH, json=pair)
+
+    assert response.status_code == 409
+    body = response.json()
+    assert (body["join"], [row["iid"] for row in body["pair"]]) == (None, ["p9", "d1"])
+    assert body["error"] == "a pair join needs an accepted next build"
+    assert len(router.membership) == 2
+
+
+async def test_join_of_three_entries_answers_422(client):
+    response = await client.post("/narwhal/engines", headers=AUTH, json=[JOIN] * 3)
+
+    assert response.status_code == 422
+    assert "list of two" in response.json()["error"]
 
 
 @pytest.mark.parametrize(

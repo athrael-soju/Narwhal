@@ -31,6 +31,7 @@ DOCUMENTED = [
     ("witness", "narwhal.witness-lease", 1),
     ("lifecycle", "narwhal.lifecycle", 1),
     ("membership", "narwhal.membership", 1),
+    ("engine_builds", "narwhal.engine-builds", 1),
     ("journal", "narwhal.journal", 1),
     ("state", "narwhal.state", 1),
     ("metrics", "narwhal.metrics", 4),

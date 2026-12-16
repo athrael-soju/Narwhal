@@ -993,6 +993,11 @@ class MembershipStateOut(BaseModel):
         description="Leave requests that this router process handled, counted by outcome: "
         "`left`, `refused` or `cancelled`",
     )
+    builds: dict[str, Literal["current", "next"]] = Field(
+        default_factory=dict,
+        description="Engine build that each member last attested, by engine ID: `current` or "
+        "`next`",
+    )
 
 
 class HAOut(BaseModel):
@@ -1136,10 +1141,68 @@ class MembershipOut(BaseModel):
     error: str = Field(default="", description="Reason the request failed. Empty on success")
     join: JoinOut | None = Field(
         default=None,
-        description="Result of a join request. Null on the other requests, and on a join "
-        "rejected with HTTP 422 for its body or with HTTP 503 before the router checked the "
-        "entry",
+        description="Result of a join request. Null on the other requests, on a pair join, and "
+        "on a join rejected with HTTP 422 for its body or with HTTP 503 before the router "
+        "checked the entry",
     )
+    pair: list[JoinOut] | None = Field(
+        default=None,
+        description="Result of each engine of a pair join, in request order. Null on the other "
+        "requests, and on a pair join rejected with HTTP 422 for its body or with HTTP 503 "
+        "before the router checked the entries",
+    )
+
+
+class EngineBuildIn(BaseModel):
+    """Next engine build and the engines that may attest it."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    contract: dict[str, Any] = Field(
+        description="Engine contract of the next build, with every field of the fleet file's "
+        "`engine_contract`. The model and cache-geometry fields must match the current build"
+    )
+    engines: list[str] = Field(
+        description="Engine IDs that may attest the next build. For a repeated request with "
+        "the same contract, the router replaces the list"
+    )
+
+
+class CurrentBuildOut(BaseModel):
+    """Engine contract that the members run unless bound to the next build."""
+
+    fingerprint: str = Field(
+        description="Fingerprint of the contract: 16 hexadecimal digits of its SHA-256 digest"
+    )
+    contract: dict[str, Any] = Field(description="Engine contract fields")
+
+
+class NextBuildOut(CurrentBuildOut):
+    """Engine contract of the next build and the engines bound to it."""
+
+    engines: list[str] = Field(description="Engine IDs that may attest the next build")
+
+
+class EngineBuildsOut(BaseModel):
+    """Engine builds document: accepted builds, the build of each member and the request result."""
+
+    model_config = ConfigDict(serialize_by_alias=True)
+
+    schema_id: Literal["narwhal.engine-builds"] = Field(
+        alias="schema", description="Contract name, `narwhal.engine-builds`"
+    )
+    schema_version: Literal[1] = Field(description="Contract version of the document")
+    current: CurrentBuildOut | None = Field(
+        description="Current build. Null without a complete `engine_contract` in the fleet file"
+    )
+    next: NextBuildOut | None = Field(
+        description="Next build. Null until a request accepts one, and after its promotion or "
+        "withdrawal"
+    )
+    engines: dict[str, Literal["current", "next"]] = Field(
+        description="Engine build that each member last attested, by engine ID"
+    )
+    error: str = Field(default="", description="Reason the request failed. Empty on success")
 
 
 class ReadmitIn(BaseModel):

@@ -48,7 +48,8 @@ async def attest_member(
     """Attested identity of an engine, with its trust revoked when attestation fails.
 
     A given payload comes with the nonce it was read with; without one, the router reads the
-    attestation over a new nonce.
+    attestation over a new nonce. An engine bound to the next build may attest either build,
+    and the router records the build that it attests.
     """
     transport = router.lifecycle_transport if transport is None else transport
     router.attested_specs[endpoint(spec.url)] = spec
@@ -67,10 +68,13 @@ async def attest_member(
         trusted_start=router.trust.start(spec.url),
         identify=fetch_spec_identity if identify is None else identify,
         nonce=nonce,
+        alternate=router.builds.alternate(spec.iid),
     )
     start = attested.identity.process_start_time_seconds
     if attested.failures or not router.trust.observe(spec.url, start):
         router.trust.revoke(spec.url)
+    if not attested.failures:
+        router.record_build(spec.iid, attested.payload)
     return attested
 
 
