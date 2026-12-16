@@ -274,7 +274,8 @@ class _Readmission:
 
     def _wave_paired(self) -> bool:
         """Whether each engine of a wave has a peer of the build that it attested."""
-        if not self.wave or len(self.router.membership) == 1:
+        router = self.router
+        if not self.wave or router.builds.next is None or len(router.membership) == 1:
             return True
         self.pairs = self._wave_pairs()
         paired = {iid for pair in self.pairs for iid in pair}

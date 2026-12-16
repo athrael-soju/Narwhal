@@ -33,8 +33,8 @@ async def check_startup(router: NarwhalRouter, *, standby: bool) -> None:
     )
     if calibration.engines and calibration.status == "uncalibrated":
         log.warning(
-            "first-token calibration %s lacks the next engine build of %s; calibrate them and "
-            "add the document to its builds",
+            "first-token calibration %s lacks the next engine build of %s: calibrate those "
+            "engines and add their document to builds",
             calibration.path,
             ", ".join(iid for iid, label in calibration.engines.items() if label == "uncalibrated"),
         )
