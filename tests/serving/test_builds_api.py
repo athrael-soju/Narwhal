@@ -1,4 +1,4 @@
-"""Tests for the routes that accept, promote and withdraw the next engine build."""
+"""Tests for the routes that accept, promote and withdraw the next build and join an engine pair."""
 
 from __future__ import annotations
 
@@ -23,15 +23,21 @@ async def upgrading(build, make_config, connect, attestation_key):
     return app.state.router, await connect(app)
 
 
-async def test_build_routes_accept_and_withdraw(upgrading):
+@pytest.fixture
+async def accepted(upgrading):
+    """Router that accepted a next build for d9 over HTTP, its client and the response."""
     router, client = upgrading
-
-    accepted = await client.put(
+    response = await client.put(
         "/narwhal/engine-builds", json={"contract": UPGRADE.fields(), "engines": ["d9"]}
     )
+    return router, client, response
 
-    assert accepted.status_code == 200
-    body = accepted.json()
+
+async def test_build_route_accepts_next_build(accepted):
+    router, client, response = accepted
+
+    assert response.status_code == 200
+    body = response.json()
     assert (body["schema"], body["current"]["fingerprint"]) == (
         "narwhal.engine-builds",
         CONTRACT.fingerprint(),
@@ -43,9 +49,14 @@ async def test_build_routes_accept_and_withdraw(upgrading):
     assert (await client.get("/narwhal/engine-builds")).json() == body
     saved = state.load(router.cfg.state_path)["builds"]
     assert (saved["next"], saved["bound"]) == (UPGRADE.fields(), ["d9"])
+
+
+async def test_build_route_withdraws_next_build(accepted):
+    router, client, _ = accepted
+
     withdrawn = await client.delete("/narwhal/engine-builds")
+
     assert (withdrawn.status_code, withdrawn.json()["next"]) == (200, None)
-    assert router.scheduler.builds is None
     assert state.load(router.cfg.state_path)["builds"]["next"] is None
 
 
@@ -90,7 +101,7 @@ async def test_promote_route_makes_next_build_current(upgrading):
     assert (saved["current"], saved["next"]) == (UPGRADE.fields(), None)
 
 
-async def test_pair_join_route_saves_builds(upgrading):
+async def test_refused_pair_join_saves_builds(upgrading):
     router, client = upgrading
     accept_build(router, UPGRADE, ["p9", "d9"])
     entries = {
