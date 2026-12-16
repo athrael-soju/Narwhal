@@ -141,18 +141,14 @@ def test_an_sglang_chat_frame_that_ends_the_answer_counts_as_output(reason, bear
     assert sse_token_bearing(event, SglangDialect(), "/v1/chat/completions") is bearing
 
 
-def test_aborted_sglang_chunk_with_logprobs_is_not_output():
-    choice = {"delta": {}, "logprobs": {"content": [{}]}, "finish_reason": "abort"}
+@pytest.mark.parametrize(
+    ("reason", "bearing"), [(None, True), ("abort", False)], ids=["open", "abort"]
+)
+def test_empty_sglang_chunk_with_logprobs_counts_as_output(reason, bearing):
+    choice = {"delta": {"content": None}, "logprobs": {"content": [{}]}, "finish_reason": reason}
+    event = SseEvent("", {"choices": [choice]})
 
-    assert not sse_token_bearing(
-        SseEvent("", {"choices": [choice]}), SglangDialect(), "/v1/chat/completions"
-    )
-
-
-def test_empty_sglang_chunk_with_logprobs_counts_as_output():
-    event = SseEvent("", {"choices": [{"delta": {"content": None}, "logprobs": {"content": [{}]}}]})
-
-    assert sse_token_bearing(event, SglangDialect(), "/v1/chat/completions")
+    assert sse_token_bearing(event, SglangDialect(), "/v1/chat/completions") is bearing
 
 
 def test_sse_token_count_counts_the_choices_with_text():

@@ -127,42 +127,35 @@ ROLE = {"choices": [{"index": 0, "delta": {"role": "assistant"}}]}
 USAGE = {"choices": [], "usage": {"prompt_tokens": 1, "completion_tokens": 80, "total_tokens": 81}}
 
 
+HELD = {"choices": [{"index": 0, "delta": {"content": None}}]}
+EMPTY = {"choices": [{"index": 0, "text": "", "finish_reason": None}]}
+LAST = {"choices": [{"index": 0, "text": "Oslo", "finish_reason": "length"}]}
+
+
+@pytest.mark.parametrize(
+    ("path", "body", "chunks"),
+    [
+        ("/v1/chat/completions", TOOL_CHAT, [ROLE, *[HELD] * 80, tool_call("tool_calls")]),
+        ("/v1/completions", PROMPT, [*[EMPTY] * 80, LAST]),
+    ],
+    ids=["chat", "completion"],
+)
 @pytest.mark.parametrize("stream", [False, True], ids=["buffered", "streamed"])
-async def test_trtllm_held_back_chunks_count_as_output(
-    build, connect, make_config, engines, journal, stream
+async def test_trtllm_chunks_without_text_count_as_output(
+    build, connect, make_config, engines, journal, path, body, chunks, stream
 ):
-    held = [{"choices": [{"index": 0, "delta": {"content": None}}]}] * 80
     params = {"ctx_request_id": 11, "first_gen_tokens": [5]}
     prefilled = {"choices": [{"index": 0, "disaggregated_params": params}], "prompt_token_ids": [1]}
     engines.queue("p0", (200, prefilled))
-    engines.queue("d0", (200, sse(ROLE, *held, tool_call("tool_calls"), USAGE)))
+    engines.queue("d0", (200, sse(*chunks, USAGE)))
     client = await connect(build(make_config(backend="trtllm", connector="ucx")))
 
-    response = await client.post("/v1/chat/completions", json={**TOOL_CHAT, "stream": stream})
+    response = await client.post(path, json={**body, "stream": stream})
 
     assert response.status_code == 200
     assert "Oslo" in response.text
     [row] = journal()
     assert (row["terminal"], row["attempts"], row["output_len"]) == ("completed", 1, 80)
-
-
-async def test_trtllm_completion_chunks_without_text_count_as_output(
-    build, connect, make_config, engines, journal
-):
-    empty = [{"choices": [{"index": 0, "text": "", "finish_reason": None}]}] * 80
-    last = {"choices": [{"index": 0, "text": "Oslo", "finish_reason": "length"}]}
-    params = {"ctx_request_id": 11, "first_gen_tokens": [5]}
-    prefilled = {"choices": [{"index": 0, "disaggregated_params": params}], "prompt_token_ids": [1]}
-    engines.queue("p0", (200, prefilled))
-    engines.queue("d0", (200, sse(*empty, last, USAGE)))
-    client = await connect(build(make_config(backend="trtllm", connector="ucx")))
-
-    response = await client.post("/v1/completions", json={**PROMPT, "stream": True})
-
-    assert response.status_code == 200
-    assert "Oslo" in response.text
-    [row] = journal()
-    assert (row["terminal"], row["attempts"]) == ("completed", 1)
 
 
 async def test_sglang_tool_call_uses_engine_token_count(
@@ -178,9 +171,6 @@ async def test_sglang_tool_call_uses_engine_token_count(
     assert decode["stream_options"] == {"include_usage": True}
     [row] = journal()
     assert (row["output_len"], row["token_accounting"]) == (80, "reported")
-
-
-HELD = {"choices": [{"index": 0, "delta": {"content": None}}]}
 
 
 @pytest.mark.parametrize(
