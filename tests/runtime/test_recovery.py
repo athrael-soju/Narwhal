@@ -14,6 +14,7 @@ from narwhal.config.model import SharedDeviceAllocation
 from narwhal.profiling.model import Profile
 from narwhal.profiling.store import ProfileStore
 from narwhal.runtime import monitoring
+from narwhal.runtime.lifecycle.builds import accept_build
 from narwhal.runtime.lifecycle.manager import RECOVERY_RETRY_S
 from narwhal.runtime.lifecycle.readmission import _Readmission
 from narwhal.runtime.lifecycle.records import ValidationOutcome
@@ -251,6 +252,31 @@ async def test_a_recovering_sglang_engine_takes_the_role_of_the_engine_that_is_d
     instances = router.monitor.instances
     assert {instances[iid].role for iid in ("d0", "d1")} == {Role.PREFILL, Role.DECODE}
     assert all(instances[iid].role is Role.DECODE for iid in pinned)
+
+
+@pytest.mark.anyio
+async def test_recovery_holds_roles_while_two_builds_accepted(ejected_router, fleet, upgrade):
+    router = ejected_router(**SGLANG)
+    router.builds.accept(upgrade, ["d1"])
+    router.sync_builds()
+    fleet.silent.add("p0")
+
+    assert await readmit(router, 0.0) == []
+
+    assert {router.monitor.instances[iid].role for iid in ("d0", "d1")} == {Role.DECODE}
+    assert fleet.validated == []
+
+
+@pytest.mark.anyio
+async def test_recovery_pairs_engines_of_one_build(ejected_router, fleet, upgrade):
+    router = ejected_router()
+    accept_build(router, upgrade, ["d1"])
+    router.record_build("d1", {"contract": upgrade.fields()})
+    fleet.silent.add("d0")
+
+    assert await readmit(router, 0.0) == []
+
+    assert fleet.validated == []
 
 
 @pytest.mark.anyio
