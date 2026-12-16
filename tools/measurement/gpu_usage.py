@@ -2,15 +2,15 @@
 
 from __future__ import annotations
 
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass
 from itertools import pairwise
 from typing import Any
 
 from narwhal.observability.metrics import families
 
-# dcgm-exporter 4.9.0 renamed its default fields and changed their units. Each reading lists the
-# current name first and an earlier name with the factor that converts it.
+# dcgm-exporter 4.9.0 renamed its default fields and changed their units. For each reading, the
+# current name comes first, then the earlier one, each with the factor that converts it.
 READINGS = {
     "utilization": (("DCGM_FI_DEV_GPU_UTIL_RATIO", 1.0), ("DCGM_FI_DEV_GPU_UTIL", 0.01)),
     "power_w": (("DCGM_FI_DEV_BOARD_POWER_WATTS", 1.0), ("DCGM_FI_DEV_POWER_USAGE", 1.0)),
@@ -21,17 +21,20 @@ READINGS = {
 }
 
 Reading = dict[str, float]
+Timeline = Sequence[tuple[float, Reading]]
 
 
 @dataclass(frozen=True)
 class GpuUsage:
-    """Time, busy time and energy of one GPU over a benchmark point."""
+    """Time, busy time and energy of one engine GPU within the measured span of a point."""
 
+    engine: str
     gpu: str
     window_s: float
     busy_s: float
     energy_j: float | None
     energy_source: str | None
+    readings: int
 
 
 def gpu_readings(document: str, gpus: Collection[str] = ()) -> dict[str, Reading]:
@@ -53,40 +56,40 @@ def gpu_readings(document: str, gpus: Collection[str] = ()) -> dict[str, Reading
     return found
 
 
-def _combined(sources: set[str | None]) -> str | None:
+def _combined(sources: Iterable[str | None]) -> str | None:
     """Source of a sum of energies: the one source, `mixed`, or None when a part is unknown."""
-    if not sources or None in sources:
+    found = set(sources)
+    if not found or None in found:
         return None
-    return sources.pop() if len(sources) == 1 else "mixed"
+    return found.pop() if len(found) == 1 else "mixed"
 
 
-def _usage(gpu: str, timeline: Sequence[tuple[float, Reading]]) -> GpuUsage:
-    utilization = [(at, r["utilization"]) for at, r in timeline if "utilization" in r]
-    busy = sum((t1 - t0) * (u0 + u1) / 2 for (t0, u0), (t1, u1) in pairwise(utilization))
-    energy = 0.0
-    sources: set[str | None] = set()
+def _usage(engine: str, gpu: str, timeline: Timeline, start: float, end: float) -> GpuUsage:
+    """Usage of one GPU from its readings in time order, within a span."""
+    busy = energy = 0.0
+    sources: list[str | None] = []
     for (t0, r0), (t1, r1) in pairwise(timeline):
+        inside = max(0.0, min(t1, end) - max(t0, start))
+        if not inside or t1 <= t0:
+            continue
+        share = inside / (t1 - t0)
+        if "utilization" in r0 and "utilization" in r1:
+            busy += inside * (r0["utilization"] + r1["utilization"]) / 2
         if "energy_j" in r0 and r1.get("energy_j", -1.0) >= r0["energy_j"]:
-            energy += r1["energy_j"] - r0["energy_j"]
-            sources.add("counter")
+            energy += share * (r1["energy_j"] - r0["energy_j"])
+            sources.append("counter")
         elif "power_w" in r0 and "power_w" in r1:
-            energy += (t1 - t0) * (r0["power_w"] + r1["power_w"]) / 2
-            sources.add("power")
+            energy += inside * (r0["power_w"] + r1["power_w"]) / 2
+            sources.append("power")
         else:
-            sources.add(None)
+            sources.append(None)
+    window = max(0.0, min(timeline[-1][0], end) - max(timeline[0][0], start))
     source = _combined(sources)
-    return GpuUsage(gpu, timeline[-1][0] - timeline[0][0], busy, energy if source else None, source)
+    return GpuUsage(engine, gpu, window, busy, energy if source else None, source, len(timeline))
 
 
-def gpu_usage(samples: Sequence[tuple[float, Mapping[str, Reading]]]) -> dict[str, Any] | None:
-    """GPU-seconds allocated and busy, and joules used, over timed readings of every GPU."""
-    timelines: dict[str, list[tuple[float, Reading]]] = {}
-    for at, readings in sorted(samples, key=lambda item: item[0]):
-        for gpu, reading in readings.items():
-            timelines.setdefault(gpu, []).append((at, reading))
-    if not timelines:
-        return None
-    usages = [_usage(gpu, timeline) for gpu, timeline in sorted(timelines.items())]
+def _summary(usages: Sequence[GpuUsage]) -> dict[str, Any]:
+    """GPU count, allocated and busy GPU-seconds, and energy of a group of GPUs."""
     allocated = sum(usage.window_s for usage in usages)
     busy = sum(usage.busy_s for usage in usages)
     energies = [usage.energy_j for usage in usages]
@@ -96,6 +99,26 @@ def gpu_usage(samples: Sequence[tuple[float, Mapping[str, Reading]]]) -> dict[st
         "busy_gpu_s": busy,
         "busy_share": busy / allocated if allocated else None,
         "energy_j": None if None in energies else sum(e for e in energies if e is not None),
-        "energy_source": _combined({usage.energy_source for usage in usages}),
+        "energy_source": _combined(usage.energy_source for usage in usages),
+    }
+
+
+def gpu_usage(
+    timelines: Mapping[tuple[str, str], Timeline], start: float, end: float
+) -> dict[str, Any] | None:
+    """GPU-seconds allocated and busy, and joules used, by engine and in all, between two times."""
+    usages = [
+        _usage(engine, gpu, sorted(timeline, key=lambda item: item[0]), start, end)
+        for (engine, gpu), timeline in sorted(timelines.items())
+        if timeline
+    ]
+    if not usages:
+        return None
+    engines = sorted({usage.engine for usage in usages})
+    return _summary(usages) | {
+        "engines": {
+            engine: _summary([usage for usage in usages if usage.engine == engine])
+            for engine in engines
+        },
         "per_gpu": [asdict(usage) for usage in usages],
     }

@@ -7,6 +7,7 @@ import json
 import os
 import threading
 import time
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -16,7 +17,7 @@ import httpx
 from narwhal.deployment.ssh.reconcile import reconcile
 from narwhal.files import digest as file_digest
 from narwhal.observability.journal import rotated_path
-from tools.measurement.attainment import within_slo
+from tools.measurement.attainment import DEFAULT_RECORDS, measured_records, within_slo
 from tools.measurement.gpu_usage import gpu_readings, gpu_usage
 from tools.measurement.rows import client_row
 
@@ -88,15 +89,11 @@ def read_journal(path: Path, start: dict, end: dict) -> tuple[list[dict], list[d
     return rows, diagnostics
 
 
-def anonymize_timeline(timeline: list[dict]) -> list[dict]:
+def anonymize_timeline(
+    timeline: list[dict], label: Callable[[str], str] | None = None
+) -> list[dict]:
     """Role timeline with engine IDs replaced by numbered labels."""
-    identities: dict[str, str] = {}
-
-    def label(iid: str) -> str:
-        if iid not in identities:
-            identities[iid] = f"engine-{len(identities) + 1}"
-        return identities[iid]
-
+    label = label or engine_labels()
     safe = []
     for item in timeline:
         if item.get("pools"):
@@ -122,50 +119,89 @@ def anonymize_timeline(timeline: list[dict]) -> list[dict]:
     return safe
 
 
-def qualified_requests(client_text: str, slo: dict) -> int:
-    """Measured requests in client records that completed within the TTFT and TPOT targets."""
-    count = 0
-    for line in client_text.splitlines():
-        try:
-            row = json.loads(line)
-        except ValueError:
-            continue
-        if not isinstance(row, dict) or not isinstance(row.get("metadata"), dict):
-            continue
-        if row["metadata"].get("benchmark_phase") == "warmup":
-            continue
-        count += within_slo(row, slo["ttft_s"], slo["tpot_s"])
-    return count
+def measured_requests(
+    path: Path, slo: dict | None
+) -> tuple[int | None, tuple[float, float] | None]:
+    """Number of measured AIPerf records in a file within the SLO, and their wall-clock span."""
+    qualified = 0
+    starts: list[float] = []
+    ends: list[float] = []
+    for _, row in measured_records(path):
+        if slo is not None:
+            qualified += within_slo(row, slo["ttft_s"], slo["tpot_s"])
+        start = row["metadata"].get("request_start_ns")
+        end = row["metadata"].get("request_end_ns")
+        if isinstance(start, int) and isinstance(end, int):
+            starts.append(start / 1e9)
+            ends.append(end / 1e9)
+    return (qualified if slo is not None else None), ((min(starts), max(ends)) if starts else None)
 
 
-def gpu_evidence(samples: list[dict], exporters: list[dict], qualified: int | None) -> dict | None:
-    """GPU usage of a point from its exporter samples, with energy per qualified request."""
-    timeline = []
+def gpu_urls(exporters: dict) -> list[str]:
+    """Metrics URLs of the GPU exporters of the engines, each once."""
+    return sorted({exporter["url"] for exporter in exporters.values()})
+
+
+def gpu_evidence(
+    samples: list[dict],
+    exporters: dict,
+    span: tuple[float, float] | None,
+    qualified: int | None,
+) -> dict | None:
+    """GPU usage of each engine over the measured span, with energy per qualified request."""
+    urls = gpu_urls(exporters)
+    timelines: dict[tuple[str, str], list[tuple[float, dict[str, float]]]] = {}
+    reads = []
     for item in samples:
-        readings: dict[str, dict[str, float]] = {}
-        for number, exporter in enumerate(exporters):
-            text = item.get(f"gpu:{number}")
-            if isinstance(text, str):
-                found = gpu_readings(text, exporter.get("gpus") or ())
-                readings |= {f"{number}:{gpu}": reading for gpu, reading in found.items()}
-        timeline.append((item["monotonic"], readings))
-    usage = gpu_usage(timeline)
+        read_at = item.get("read_at", {})
+        reads += [at for name, at in read_at.items() if name.startswith("gpu:")]
+        for iid, exporter in exporters.items():
+            name = f"gpu:{urls.index(exporter['url'])}"
+            text = item.get(name)
+            if not isinstance(text, str) or name not in read_at:
+                continue
+            for gpu, reading in gpu_readings(text, exporter.get("gpus") or ()).items():
+                timelines.setdefault((iid, gpu), []).append((read_at[name], reading))
+    if not reads:
+        return None
+    start, end = span or (min(reads), max(reads))
+    usage = gpu_usage(timelines, start, end)
     if usage is None:
         return None
     energy = usage["energy_j"]
-    usage["qualified_requests"] = qualified
-    usage["energy_per_qualified_request_j"] = (
-        energy / qualified if energy is not None and qualified else None
-    )
-    return usage
+    return usage | {
+        "span_s": end - start,
+        "span_source": "requests" if span else "samples",
+        "samples": len(samples),
+        "qualified_requests": qualified,
+        "energy_per_qualified_request_j": (
+            energy / qualified if energy is not None and qualified else None
+        ),
+    }
 
 
-def anonymize_gpus(usage: dict | None) -> dict | None:
-    """GPU usage with each GPU named by its position instead of its exporter and UUID."""
+def engine_labels() -> Callable[[str], str]:
+    """Labeler that names each engine ID by the order in which it first sees it."""
+    identities: dict[str, str] = {}
+
+    def label(iid: str) -> str:
+        if iid not in identities:
+            identities[iid] = f"engine-{len(identities) + 1}"
+        return identities[iid]
+
+    return label
+
+
+def anonymize_gpus(usage: dict | None, label: Callable[[str], str]) -> dict | None:
+    """GPU usage with engines named by a labeler and GPUs by their position."""
     if usage is None:
         return None
-    per_gpu = [item | {"gpu": f"gpu-{n}"} for n, item in enumerate(usage["per_gpu"], 1)]
-    return usage | {"per_gpu": per_gpu}
+    per_gpu = [
+        item | {"engine": label(item["engine"]), "gpu": f"gpu-{n}"}
+        for n, item in enumerate(usage["per_gpu"], 1)
+    ]
+    engines = {label(iid): value for iid, value in usage["engines"].items()}
+    return usage | {"engines": engines, "per_gpu": per_gpu}
 
 
 class EvidenceCollector:
@@ -205,8 +241,8 @@ class EvidenceCollector:
                     for iid, url in self.config["engine_metrics_urls"].items()
                 ),
                 *(
-                    (f"gpu:{number}", exporter["url"], False)
-                    for number, exporter in enumerate(self.config.get("gpu_metrics") or [])
+                    (f"gpu:{number}", url, False)
+                    for number, url in enumerate(gpu_urls(self.config.get("gpu_metrics") or {}))
                 ),
             ]:
                 try:
@@ -218,6 +254,8 @@ class EvidenceCollector:
                     )
                     response.raise_for_status()
                     item[name] = response.json() if json_body else response.text
+                    if name.startswith("gpu:"):
+                        item.setdefault("read_at", {})[name] = time.time()
                 except (httpx.HTTPError, ValueError) as error:
                     item["errors"][name] = str(error)
         if "state_after" in item:
@@ -225,6 +263,27 @@ class EvidenceCollector:
         elif "state_after" in item["errors"]:
             item["journal_run_after"] = None
         self.samples.append(item)
+
+    def gpu_usage(self, diagnostics: list[dict]) -> dict | None:
+        """GPU usage of the point, over the span of its measured client records when known."""
+        exporters = self.config.get("gpu_metrics") or {}
+        if not exporters:
+            return None
+        records = Path(
+            (self.slo or {})
+            .get("client_records", DEFAULT_RECORDS)
+            .replace("{point_dir}", str(self.directory))
+            .replace("{point_id}", self.point["id"])
+        )
+        qualified, span = None, None
+        try:
+            if records.exists():
+                qualified, span = measured_requests(records, self.slo)
+        except ValueError as error:
+            diagnostics.append(
+                {"kind": "gpu_records_error", "point": self.point["id"], "error": str(error)}
+            )
+        return gpu_evidence(self.samples, exporters, span, qualified)
 
     def start(self) -> None:
         """Mark the journal position, digest the input files and start sampling."""
@@ -257,13 +316,10 @@ class EvidenceCollector:
         )
         client_rows = []
         client_files = {}
-        qualified = None
         if client_path.exists():
             client_text, client_files["records"] = retain_client_file(
                 client_path, self.directory, "client-records.snapshot.jsonl"
             )
-            if self.slo is not None:
-                qualified = qualified_requests(client_text, self.slo)
             for number, line in enumerate(client_text.splitlines(), 1):
                 try:
                     client_rows.append(client_row(json.loads(line)))
@@ -313,7 +369,7 @@ class EvidenceCollector:
                     {"kind": "input_changed", "point": self.point["id"], "input": name}
                 )
         result["workload"] = self.point["workload"]
-        result["gpu"] = gpu_evidence(self.samples, self.config.get("gpu_metrics") or [], qualified)
+        result["gpu"] = self.gpu_usage(result["diagnostics"])
         private_json(self.directory / "evidence.json", result)
         private_json(self.directory / "samples.json", self.samples)
         private_json(self.directory / "journal-rows.json", rows)
@@ -347,6 +403,7 @@ class EvidenceCollector:
                     "attainment",
                 )
             }
+        label = engine_labels()
         shareable = {
             "point": self.point["id"],
             "identity": safe_identity,
@@ -359,8 +416,8 @@ class EvidenceCollector:
             "performance": performance,
             "journal": result["journal"],
             "counter_deltas_by_run": result["counter_deltas_by_run"],
-            "role_timeline": anonymize_timeline(result["role_timeline"]),
-            "gpu": anonymize_gpus(result["gpu"]),
+            "role_timeline": anonymize_timeline(result["role_timeline"], label),
+            "gpu": anonymize_gpus(result["gpu"], label),
             "diagnostics": [
                 item
                 | {
