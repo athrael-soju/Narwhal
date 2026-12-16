@@ -275,6 +275,7 @@ EVIDENCE = {
         {"n1": EXPORTER},
         {"n1": {"gpus": [GPU]}},
         {"n1": {"url": EXPORTER, "gpus": {GPU: 0}}},
+        {"n1": {"url": EXPORTER, "gpus": [0]}},
     ],
     ids=[
         "unknown-engine",
@@ -288,6 +289,7 @@ EVIDENCE = {
         "not-an-object",
         "no-url",
         "gpu-map",
+        "gpu-number",
     ],
 )
 def test_evidence_refuses_an_unusable_gpu_exporter(tmp_path, exporters, benchmark_identity):

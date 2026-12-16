@@ -81,6 +81,15 @@ def test_readings_skip_a_series_without_a_gpu():
     assert gpu_readings("DCGM_FI_DEV_GPU_UTIL_RATIO 0.4\n") == {}
 
 
+@pytest.mark.parametrize(
+    ("labels", "key"), [('gpu="0"', "0"), (f'UUID="{A}"', A)], ids=["index", "uuid"]
+)
+def test_readings_key_a_series_by_its_one_gpu_label(labels, key):
+    readings = gpu_readings(f"DCGM_FI_DEV_GPU_UTIL_RATIO{{{labels}}} 0.4\n")
+
+    assert readings == {key: {"utilization": 0.4}}
+
+
 def test_readings_prefer_the_current_exporter_name():
     labels = f'gpu="0",UUID="{A}"'
     text = (
@@ -129,7 +138,17 @@ def test_usage_ignores_readings_before_the_span():
 
     usage = gpu_usage({("n1", A): [reset, *RAMP]}, 12.0, 14.0)
 
-    assert (usage["busy_gpu_s"], usage["energy_j"]) == (2.0, 1400.0)
+    assert (usage["busy_gpu_s"], usage["energy_j"], usage["energy_source"]) == (
+        2.0,
+        1400.0,
+        "counter",
+    )
+
+
+def test_usage_skips_two_readings_at_one_time():
+    usage = gpu_usage({("n1", A): [RAMP[0], *RAMP]}, 10.0, 14.0)
+
+    assert (usage["busy_gpu_s"], usage["energy_j"]) == (3.0, 2300.0)
 
 
 def test_usage_outside_the_span_allocates_nothing():

@@ -270,6 +270,37 @@ def test_wait_collection_warns_about_a_gpu_without_readings(
     assert warning in found
 
 
+@pytest.mark.parametrize(
+    "body",
+    [{}, {"data": {}}, {"data": {"result": [None, {"metric": None}]}}],
+    ids=["no-data", "no-result", "not-a-series"],
+)
+def test_wait_collection_warns_about_an_unreadable_gpu_series_answer(
+    collect, fake_get, collection, body
+):
+    [found] = collect(GPU_CONTRACT, fake_get(gpu_routes(collection) | {GPU_QUERY: (200, body)}))
+
+    assert "omits the utilization" in found
+
+
+def test_wait_collection_skips_a_gpu_target_without_labels(collect, fake_get, collection):
+    routes = gpu_routes(collection)
+    rows = routes[TARGETS][1]["data"]["activeTargets"]
+    routes[TARGETS] = active(*rows, {"scrapePool": "gpus", "health": "up", "labels": None})
+
+    assert collect(GPU_CONTRACT, fake_get(routes)) == []
+
+
+def test_wait_collection_skips_the_gpu_query_without_gpus(
+    collect, fake_get, collection, single_router
+):
+    get = fake_get(collection)
+
+    collect(single_router, get)
+
+    assert GPU_QUERY not in get.urls
+
+
 def test_wait_collection_waits_for_the_first_gpu_scrape(collect, fake_get, collection):
     with pytest.raises(StartupError, match=f"yet to scrape GPU targets {GPU}"):
         collect(GPU_CONTRACT, fake_get(gpu_routes(collection, "unknown")))

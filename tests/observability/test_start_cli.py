@@ -99,7 +99,7 @@ def test_an_argument_error_exits_with_status_2(environment, capsys, argv, cause)
     ],
     ids=["https-router", "fleet-name", "pair-without-targets", "gpu-index"],
 )
-def test_an_invalid_deployment_fails_with_status_1(environment, capsys, argv, cause):
+def test_an_invalid_deployment_fails_with_status_1(environment, fp, capsys, argv, cause):
     assert main(argv) == 1
     assert cause in capsys.readouterr().err
 
@@ -111,7 +111,7 @@ def test_the_router_url_variable_supplies_the_router(environment, monkeypatch, f
     assert TARGETS_URL_ENV in capsys.readouterr().err
 
 
-def test_the_engine_gpus_variable_supplies_the_gpus(environment, monkeypatch, capsys):
+def test_the_engine_gpus_variable_supplies_the_gpus(environment, monkeypatch, fp, capsys):
     monkeypatch.setenv(ENGINE_GPUS_ENV, "n1=0@http://10.0.1.1:9400")
 
     assert main(["--router-url", R]) == 1

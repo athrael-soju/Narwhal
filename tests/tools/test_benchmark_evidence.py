@@ -55,9 +55,14 @@ def test_measured_requests_count_qualified_requests_and_span(tmp_path, slo, qual
     assert measured_requests(path, slo) == (qualified, (11.0, 13.0))
 
 
-def test_measured_requests_refuse_a_row_that_is_not_a_record(tmp_path):
+@pytest.mark.parametrize(
+    "row",
+    [{"note": "not a record"}, [], MEASURED[0] | {"metrics": []}, MEASURED[0] | {"error": "x"}],
+    ids=["no-metadata", "not-an-object", "metrics-list", "error-text"],
+)
+def test_measured_requests_refuse_a_row_that_is_not_a_record(tmp_path, row):
     path = tmp_path / "records.jsonl"
-    write_records(path, [MEASURED[0], {"note": "not a record"}])
+    write_records(path, [MEASURED[0], row])
 
     with pytest.raises(ValueError, match=r"records\.jsonl:2: not an AIPerf record"):
         measured_requests(path, SLO)
