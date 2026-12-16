@@ -218,8 +218,8 @@ Each entry of `engines` has these fields:
 | `engines` | list | One fleet-file engine entry for each member. |
 | `leaving` | list of strings | Engines whose drain removes them, sorted. |
 | `error` | string | Error of the request. |
-| `join` | object or null | Result of a join request: `iid`, `joined`, `checks` and `failures`. Null on other requests and on a pair join. |
-| `pair` | list or null | Result of each engine of a pair join, in request order, with the fields of `join`. Null on other requests. |
+| `join` | object or null | Result of a join request: `iid`, `joined`, `checks` and `failures`. Null on other requests. |
+| `pair` | list or null | Result of each engine of a pair join, with the fields of `join`: the prefill engine, then the decode engine. Null on other requests. |
 
 For joins and leaves, see [Engine lifecycle and membership](../../concepts/engine-lifecycle.md).
 

@@ -14,7 +14,7 @@ from ..config.loading import read_engine_spec
 from ..config.serialization import engine_row
 from ..contracts import MEMBERSHIP, versioned
 from ..runtime import state as handoff_state
-from ..runtime.lifecycle.join import JoinOutcome, join_engine, join_pair, spec_problem
+from ..runtime.lifecycle.join import JoinOutcome, join_engine, spec_problem
 from ..runtime.lifecycle.leave import begin_leave
 from ..runtime.lifecycle.records import LifecycleError
 from ..runtime.standby import controls_fleet
@@ -75,17 +75,17 @@ def _reply(
     *,
     error: str = "",
     join: JoinOutcome | None = None,
-    pair: list[JoinOutcome] | None = None,
 ) -> Response:
     return JSONResponse(
         status_code=status_code,
-        content=membership_document(router, error=error, join=join, pair=pair),
+        content=membership_document(router, error=error, join=join),
     )
 
 
-def _candidate(body: object, label: str = "engine") -> EngineSpec | str:
+def candidate_spec(body: object, label: str = "engine") -> EngineSpec | str:
+    """Engine entry of a joining engine read from a request body, or the problem with it."""
     if not isinstance(body, dict):
-        return "the request body must be one engine entry object or a list of two"
+        return "the request body must be one engine entry object"
     if "${" in json.dumps(body):
         return "engine entries sent over HTTP cannot reference environment variables"
     try:
@@ -93,21 +93,6 @@ def _candidate(body: object, label: str = "engine") -> EngineSpec | str:
     except ValueError as exc:
         return str(exc)
     return spec_problem(spec) or spec
-
-
-def _candidates(body: object) -> tuple[EngineSpec, ...] | str:
-    if not isinstance(body, list):
-        found = _candidate(body)
-        return found if isinstance(found, str) else (found,)
-    if len(body) != 2:
-        return "the request body must be one engine entry object or a list of two"
-    specs = []
-    for index, entry in enumerate(body):
-        found = _candidate(entry, f"engines[{index}]")
-        if isinstance(found, str):
-            return found
-        specs.append(found)
-    return tuple(specs)
 
 
 def add_engine_routes(
@@ -152,24 +137,18 @@ def add_engine_routes(
             body = await request.json()
         except ValueError:
             return _reply(router, 422, error="the request body must be JSON")
-        candidates = _candidates(body)
-        if isinstance(candidates, str):
-            return _reply(router, 422, error=candidates)
-        transport = router.lifecycle_transport
+        candidate = candidate_spec(body)
+        if isinstance(candidate, str):
+            return _reply(router, 422, error=candidate)
         async with router.lifecycle.lock:
             if not controls_fleet(router):
                 return _reply(router, 503, error=NOT_CONTROLLING)
-            if len(candidates) == 2:
-                pair = await join_pair(router, (candidates[0], candidates[1]), transport=transport)
-            else:
-                pair = [await join_engine(router, candidates[0], transport=transport)]
+            outcome = await join_engine(router, candidate, transport=router.lifecycle_transport)
             handoff_state.persist(router)
-        join, rows = (pair[0], None) if len(pair) == 1 else (None, pair)
-        if all(outcome.joined for outcome in pair):
-            return _reply(router, 200, join=join, pair=rows)
+        if outcome.joined:
+            return _reply(router, 200, join=outcome)
         status = 503 if not controls_fleet(router) else 409
-        error = "; ".join(dict.fromkeys(outcome.error for outcome in pair if outcome.error))
-        return _reply(router, status, error=error, join=join, pair=rows)
+        return _reply(router, status, error=outcome.error, join=outcome)
 
     @app.delete(
         "/narwhal/engines/{iid}",

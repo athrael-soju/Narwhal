@@ -611,11 +611,6 @@ CONTROL = Page(
             "the engine passed and failed.",
             "An engine entry sent over HTTP cannot reference environment variables with "
             "`${...}`.\n\n"
-            "For a body that is a list of two engine entries, one `prefill` and one `decode`, "
-            "the router joins both engines as a pair of the next engine build, or neither. Both "
-            "engines must be bound to the accepted next build. `pair` then holds the result of "
-            "each engine in request order, and `join` is null. See [Engine builds]"
-            "(../../concepts/engine-lifecycle.md#engine-builds).\n\n"
             + table(
                 STATUS,
                 ("The engine joined", "200"),
@@ -727,6 +722,36 @@ CONTROL = Page(
                     "409",
                 ),
                 ("The router does not control the fleet", "503"),
+            ),
+            group="Engine builds",
+        ),
+        Route(
+            "POST",
+            "/narwhal/engine-builds/pair",
+            "Validates a prefill and a decode engine of the next engine build and adds both to "
+            "the fleet in one generation, or neither. " + MEMBERSHIP_ERRORS + " `pair` reports "
+            "the checks that each engine passed and failed: the prefill engine, then the decode "
+            "engine.",
+            "Each entry is an engine entry of the router fleet file, without environment "
+            "variable references. Both engines must be bound to the accepted next build and "
+            "attest it. The router runs the join checks on both engines and a fabric check from "
+            "the prefill engine to the decode engine. See [Engine "
+            "builds](../../concepts/engine-lifecycle.md#engine-builds).\n\n"
+            + table(
+                STATUS,
+                ("Both engines joined", "200"),
+                ("No control token", "401"),
+                (
+                    "The router refused the pair, or an engine failed a check. See [Engine "
+                    "builds](../../concepts/engine-lifecycle.md#engine-builds)",
+                    "409",
+                ),
+                (
+                    "The body does not match the request fields, an entry is not a valid "
+                    "engine entry, or an entry sets the other role",
+                    "422",
+                ),
+                ("The router does not control the fleet, or lost control during the join", "503"),
             ),
             group="Engine builds",
         ),

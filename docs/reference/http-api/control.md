@@ -21,6 +21,7 @@ Every route on this page requires the control token: see [Authentication](#authe
 | Engine builds | `PUT /narwhal/engine-builds` | Accept the next engine build. |
 | Engine builds | `POST /narwhal/engine-builds/promote` | Make the next engine build the current one. |
 | Engine builds | `DELETE /narwhal/engine-builds` | Withdraw the next engine build. |
+| Engine builds | `POST /narwhal/engine-builds/pair` | Validate a prefill and a decode engine of the next build and add both. |
 | Monitoring | `GET /narwhal/targets` | Engine scrape targets for Prometheus HTTP discovery. |
 | Router pair | `GET /narwhal/handoff` | The live control-plane handoff document. |
 
@@ -124,8 +125,8 @@ Membership document: generation, engines and the result of the request.
 | `engines` | list of objects | Fleet file engine entry of each member. |
 | `leaving` | list of strings | Engines that leave the membership once drained, sorted. |
 | `error` | string | Reason the request failed. Empty on success. |
-| `join` | object or null | Result of a join request. Null on the other requests, on a pair join, and on a join rejected with HTTP 422 for its body or with HTTP 503 before the router checked the entry. |
-| `pair` | list of objects or null | Result of each engine of a pair join, in request order. Null on the other requests, and on a pair join rejected with HTTP 422 for its body or with HTTP 503 before the router checked the entries. |
+| `join` | object or null | Result of a join request. Null on the other requests, and on a join rejected with HTTP 422 for its body or with HTTP 503 before the router checked the entry. |
+| `pair` | list of objects or null | Result of each engine of a pair join: the prefill engine, then the decode engine. Null on the other requests, and on a pair join rejected with HTTP 422 for its body or with HTTP 503 before the router checked the entries. |
 
 #### `engines[]`
 
@@ -212,8 +213,6 @@ GPU share of an engine that runs on a shared device.
 The response has the fields of `GET /narwhal/engines`.
 
 An engine entry sent over HTTP cannot reference environment variables with `${...}`.
-
-For a body that is a list of two engine entries, one `prefill` and one `decode`, the router joins both engines as a pair of the next engine build, or neither. Both engines must be bound to the accepted next build. `pair` then holds the result of each engine in request order, and `join` is null. See [Engine builds](../../concepts/engine-lifecycle.md#engine-builds).
 
 | Outcome | Status |
 | --- | :---: |
@@ -344,6 +343,81 @@ The response has the fields of `GET /narwhal/engine-builds`.
 | No control token | 401 |
 | The router accepts only the current build, or a member runs the next build | 409 |
 | The router does not control the fleet | 503 |
+
+## `POST /narwhal/engine-builds/pair`
+
+Validates a prefill and a decode engine of the next engine build and adds both to the fleet in one generation, or neither. Every response carries the membership document. A refusal sets `error`. `pair` reports the checks that each engine passed and failed: the prefill engine, then the decode engine.
+
+### Request body
+
+Prefill and decode engines of the next engine build that join as a pair.
+
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `prefill` | object | | Engine entry of the prefill engine. The router sets its `role` to `prefill`. Required. |
+| `decode` | object | | Engine entry of the decode engine. The router sets its `role` to `decode`. Required. |
+
+#### `prefill`
+
+Engine entry to add to the fleet.
+
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `iid` | string | | Engine ID, unique in the fleet. Required. |
+| `url` | string | | Base URL of the engine's OpenAI-compatible server. Required. |
+| `role` | `prefill` or `decode` | `"decode"` | Initial role of the engine. |
+| `pin` | boolean | `false` | Whether the engine keeps its initial role. |
+| `attestation_url` | string | `""` | Attestation endpoint of the engine's sidecar. A join requires it. |
+| `shared_device` | object or null | | Share of one GPU that the engine uses in a group of engines on that GPU. The router refuses a join that sets it. |
+
+#### `prefill.shared_device`
+
+GPU share of an engine that runs on a shared device.
+
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `group` | string | | Name of the group of engines that share the GPU. Required. |
+| `gpu_uuid` | string | | UUID of the shared GPU. Required. |
+| `device_allowance` | number | | Fraction of the GPU's memory that the group may take, above 0 and at most 1. Required. |
+| `gpu_memory_utilization` | number | | Fraction of the GPU's memory that this engine takes, above 0 and at most 1. Required. |
+
+#### `decode`
+
+Engine entry to add to the fleet.
+
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `iid` | string | | Engine ID, unique in the fleet. Required. |
+| `url` | string | | Base URL of the engine's OpenAI-compatible server. Required. |
+| `role` | `prefill` or `decode` | `"decode"` | Initial role of the engine. |
+| `pin` | boolean | `false` | Whether the engine keeps its initial role. |
+| `attestation_url` | string | `""` | Attestation endpoint of the engine's sidecar. A join requires it. |
+| `shared_device` | object or null | | Share of one GPU that the engine uses in a group of engines on that GPU. The router refuses a join that sets it. |
+
+#### `decode.shared_device`
+
+GPU share of an engine that runs on a shared device.
+
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `group` | string | | Name of the group of engines that share the GPU. Required. |
+| `gpu_uuid` | string | | UUID of the shared GPU. Required. |
+| `device_allowance` | number | | Fraction of the GPU's memory that the group may take, above 0 and at most 1. Required. |
+| `gpu_memory_utilization` | number | | Fraction of the GPU's memory that this engine takes, above 0 and at most 1. Required. |
+
+### Response
+
+The response has the fields of `GET /narwhal/engines`.
+
+Each entry is an engine entry of the router fleet file, without environment variable references. Both engines must be bound to the accepted next build and attest it. The router runs the join checks on both engines and a fabric check from the prefill engine to the decode engine. See [Engine builds](../../concepts/engine-lifecycle.md#engine-builds).
+
+| Outcome | Status |
+| --- | :---: |
+| Both engines joined | 200 |
+| No control token | 401 |
+| The router refused the pair, or an engine failed a check. See [Engine builds](../../concepts/engine-lifecycle.md#engine-builds) | 409 |
+| The body does not match the request fields, an entry is not a valid engine entry, or an entry sets the other role | 422 |
+| The router does not control the fleet, or lost control during the join | 503 |
 
 ## `GET /narwhal/targets`
 

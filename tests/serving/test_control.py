@@ -24,6 +24,7 @@ CONTROL_ROUTES = [
     ("PUT", "/narwhal/engine-builds"),
     ("POST", "/narwhal/engine-builds/promote"),
     ("DELETE", "/narwhal/engine-builds"),
+    ("POST", "/narwhal/engine-builds/pair"),
     ("POST", "/narwhal/lifecycle/drain"),
     ("POST", "/narwhal/lifecycle/readmit"),
     ("POST", "/narwhal/unknown"),
@@ -179,11 +180,13 @@ async def test_a_join_refused_by_a_precondition_answers_409(client, router):
     assert len(router.membership) == 2
 
 
-async def test_pair_join_without_next_build_answers_409(client, router):
-    prefill = {"iid": "p9", "url": "http://p9:8000", "role": "prefill"}
-    pair = [{**prefill, "attestation_url": "http://p9:8010/v1/attestation"}, JOIN]
+PREFILL = {"iid": "p9", "url": "http://p9:8000", "attestation_url": "http://p9:8010/v1/attestation"}
 
-    response = await client.post("/narwhal/engines", headers=AUTH, json=pair)
+
+async def test_pair_join_without_next_build_answers_409(client, router):
+    pair = {"prefill": PREFILL, "decode": JOIN}
+
+    response = await client.post("/narwhal/engine-builds/pair", headers=AUTH, json=pair)
 
     assert response.status_code == 409
     body = response.json()
@@ -192,11 +195,29 @@ async def test_pair_join_without_next_build_answers_409(client, router):
     assert len(router.membership) == 2
 
 
-async def test_join_of_three_entries_answers_422(client):
-    response = await client.post("/narwhal/engines", headers=AUTH, json=[JOIN] * 3)
+@pytest.mark.parametrize(
+    ("prefill", "match"),
+    [
+        ({**PREFILL, "role": "decode"}, "prefill.role is decode"),
+        ({**PREFILL, "url": "${ENGINE_URL}"}, "environment"),
+    ],
+    ids=["other-role", "variable"],
+)
+async def test_pair_join_with_invalid_entry_answers_422(client, router, prefill, match):
+    pair = {"prefill": prefill, "decode": JOIN}
+
+    response = await client.post("/narwhal/engine-builds/pair", headers=AUTH, json=pair)
 
     assert response.status_code == 422
-    assert "list of two" in response.json()["error"]
+    assert match in response.json()["error"]
+    assert response.json()["pair"] is None
+
+
+async def test_join_of_two_entries_answers_422(client):
+    response = await client.post("/narwhal/engines", headers=AUTH, json=[PREFILL, JOIN])
+
+    assert response.status_code == 422
+    assert response.json()["error"] == "the request body must be one engine entry object"
 
 
 @pytest.mark.parametrize(
