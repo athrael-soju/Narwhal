@@ -172,24 +172,36 @@ REASONING = (6, 200, 800)
 
 
 @pytest.mark.parametrize(
-    ("earlier", "phase", "headings"),
+    ("earlier", "phase", "pass_s", "headings", "counts"),
     [
-        ((), LONG, [1, 1, 1]),
-        ((LONG,), (4, 400, 1000), [-1, -1]),
-        ((LONG,), (5, 300, 800), [-1]),
-        ((LONG,), REASONING, [-1, -1]),
-        ((DOCUMENTS,), CHAT, [-1] * 5),
+        ((), LONG, 1.0, [1, 1, 1], [3, 1, 3]),
+        ((LONG,), (4, 400, 1000), 1.0, [-1, -1], [3, 3]),
+        ((LONG,), (5, 300, 800), 1.0, [-1], [3]),
+        ((LONG,), REASONING, 1.0, [-1, -1], [3, 3]),
+        ((DOCUMENTS,), CHAT, 1.0, [-1] * 5, [1, 1, 1, 1, 3]),
+        # With 0.999 s passes, the controller evaluates on every sixth pass, as under monitor lag.
+        ((), (4, 1200, 300), 0.999, [1, 1, 1, 1], [1, 1, 1, 3]),
     ],
-    ids=["chat-to-long", "long-to-code", "long-to-mixed", "long-to-reasoning", "documents-to-chat"],
+    ids=[
+        "chat-to-long",
+        "long-to-code",
+        "long-to-mixed",
+        "long-to-reasoning",
+        "documents-to-chat",
+        "chat-to-long-documents-slipped",
+    ],
 )
-def test_phase_change_settles_within_60_s(phases, clock, earlier, phase, headings):
+def test_phase_change_settles_within_60_s(
+    phases, clock, required, earlier, phase, pass_s, headings, counts
+):
     for before in (CHAT, *earlier):
-        phases(300, *before)
+        phases(300, *before, pass_s=pass_s)
     shifted = clock()
 
-    moves = phases(300, *phase)
+    moves = phases(300, *phase, pass_s=pass_s)
 
     assert [heading for _, heading in moves] == headings
+    assert required[-len(moves) :] == counts
     assert moves[-1][0] - shifted <= 60.0
 
 
@@ -303,17 +315,6 @@ def test_move_into_favored_split_waits_confirmation_period(phases, required):
     assert required[-3:] == [1, 1, 3]
 
 
-def test_four_moves_settle_within_60_s_when_evaluations_slip(phases, clock):
-    # Passes 0.999 s apart put each regular evaluation on the sixth pass, as monitor lag can.
-    phases(300, *CHAT, pass_s=0.999)
-    shifted = clock()
-
-    moves = phases(300, 4, 1200, 300, pass_s=0.999)
-
-    assert [heading for _, heading in moves] == [1, 1, 1, 1]
-    assert moves[-1][0] - shifted <= 60.0
-
-
 @pytest.mark.parametrize("seed", [5, 9, 10])
 def test_noisy_long_prompts_move_one_way(phases, seed):
     rng = random.Random(seed)
@@ -328,13 +329,22 @@ def test_noisy_long_prompts_move_one_way(phases, seed):
     assert {heading for _, heading in moves} == {1}
 
 
-def test_move_into_settled_split_needs_full_count(phases, required):
+def test_next_split_within_movement_margin_keeps_full_count(phases, required):
     phases(300, *CHAT)
 
     moves = phases(120, 4, 600, 400)
 
     assert [heading for _, heading in moves] == [1, 1, 1]
     assert required[-3:] == [1, 1, 3]
+
+
+def test_next_split_above_expand_keeps_full_count(phases, required):
+    phases(300, *CHAT)
+
+    moves = phases(120, 8, 1000, 300)
+
+    assert [at - moves[0][0] for at, _ in moves] == [0.0, 15.0]
+    assert required[-2:] == [3, 3]
 
 
 def test_later_departure_move_keeps_decode_within_expand(phases):
