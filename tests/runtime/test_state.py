@@ -11,6 +11,7 @@ import json
 import pytest
 
 from narwhal.runtime import state
+from narwhal.runtime.lifecycle.builds import accept_build, promote_build
 from narwhal.types import Role
 
 
@@ -355,15 +356,48 @@ def test_apply_restores_accepted_builds(upgrading, make_router, contract):
     assert replacement.scheduler.builds == {"p0": "current", "d0": "current", "d1": "next"}
 
 
+def promote(router) -> None:
+    """Bind every member to the next build, record that each runs it, and promote it."""
+    upgrade = router.builds.next
+    accept_build(router, upgrade, list(router.membership.ids))
+    for iid in router.membership.ids:
+        router.builds.record(iid, upgrade)
+    promote_build(router)
+
+
 def test_apply_keeps_promoted_build(upgrading, make_router, contract):
-    upgrading.builds.bound = ("p0", "d0", "d1")
-    upgrading.builds.on_next |= {"p0", "d0"}
-    upgrading.cfg.engine_contract = upgrading.builds.promote()
+    promote(upgrading)
     replacement = make_router(engine_contract=contract)
 
     assert state.apply(replacement, state.snapshot(upgrading)).applied
 
     assert replacement.cfg.engine_contract == upgrading.cfg.engine_contract
+    assert replacement.scheduler.builds is None
+
+
+def test_apply_keeps_next_build_after_fleet_file_edit(upgrading, make_router, upgrade):
+    promote(upgrading)
+    second = dataclasses.replace(upgrade, engine_version="0.3")
+    accept_build(upgrading, second, ["d1"])
+    upgrading.builds.record("d1", second)
+    edited = make_router(engine_contract=upgrade)
+
+    assert state.apply(edited, state.snapshot(upgrading)).applied
+
+    assert (edited.builds.current, edited.builds.next) == (upgrade, second)
+    assert edited.builds.origin == upgrade.fingerprint()
+    assert edited.scheduler.builds == {"p0": "current", "d0": "current", "d1": "next"}
+
+
+@pytest.mark.parametrize("build", ["current", "next"])
+def test_apply_drops_builds_with_another_cache_geometry(upgrading, make_router, contract, build):
+    doc = copy.deepcopy(state.snapshot(upgrading))
+    doc["builds"][build]["kv_heads"] = 4
+    replacement = make_router(engine_contract=contract)
+
+    assert state.apply(replacement, doc).applied
+
+    assert (replacement.builds.current, replacement.builds.next) == (contract, None)
     assert replacement.scheduler.builds is None
 
 

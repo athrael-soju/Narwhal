@@ -47,7 +47,7 @@ The router writes the handoff at the end of every monitoring pass, after a role 
 | `counters` | object | Request totals: `offered`, `unsized_offered`, `served`, `slo_met`, `expired`, `invalid_requests`, `failed`, `refused`, `rejected`, `cancelled` and `unserved`. |
 | `outcome_reasons` | object | Count of each reason, by outcome. |
 | `lifecycle` | object | Lifecycle state. See the next table. |
-| `builds` | object | Accepted engine builds. See [`builds`](#builds). Absent from the handoff of an earlier release. |
+| `builds` | object | Accepted engine builds. See [`builds`](#builds). A router reads a missing field as the builds of its own fleet file. |
 | `demand_risk` | object or null | Latest demand risk event: `kind`, its age `age_s` in seconds and the count of each event kind in `events`. Null when none occurred. |
 
 `lifecycle` has these fields:
@@ -71,7 +71,7 @@ The router writes the handoff at the end of every monitoring pass, after a role 
 | `on_next` | list of strings | Bound engines whose latest attestation matched the next build, sorted. |
 | `origin` | string or null | Fingerprint of the `engine_contract` in the fleet file of the router that wrote the handoff. |
 
-A router adopts the saved builds, and makes the saved `current` its engine contract, when its own fleet file sets the contract with the fingerprint in `origin`. After an edit of `engine_contract` in the fleet file, the router keeps the edited contract and drops the saved builds.
+A router adopts the saved builds, and makes the saved `current` its engine contract, when the `engine_contract` of its fleet file has the fingerprint in `origin` or equals `current`. With another `engine_contract`, or when `current` or `next` differs from it in a model or cache-geometry field, the router drops the saved builds and keeps the contract of its fleet file.
 
 ### Drain record
 

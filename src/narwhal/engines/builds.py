@@ -22,12 +22,8 @@ FIXED_FIELDS = (
 )
 
 
-def build_problem(
-    current: EngineContract, proposed: EngineContract, attested: Collection[str] | None
-) -> str:
-    """Reason a contract cannot become the next build, naming the field, or an empty string."""
-    if missing := proposed.missing(attested):
-        return f"the next build leaves contract field(s) unset: {', '.join(missing)}"
+def fixed_change(current: EngineContract, proposed: EngineContract) -> str:
+    """Model or cache-geometry field that differs from the current build, named, or empty."""
     for name in FIXED_FIELDS:
         kept, changed = getattr(current, name), getattr(proposed, name)
         if kept != changed:
@@ -35,6 +31,17 @@ def build_problem(
                 f"contract.{name} is {changed!r}, and the next build must keep the current "
                 f"build's {kept!r}"
             )
+    return ""
+
+
+def build_problem(
+    current: EngineContract, proposed: EngineContract, attested: Collection[str] | None
+) -> str:
+    """Reason a contract cannot become the next build, naming the field, or an empty string."""
+    if missing := proposed.missing(attested):
+        return f"the next build leaves contract field(s) unset: {', '.join(missing)}"
+    if change := fixed_change(current, proposed):
+        return change
     if proposed == current:
         return "the next build matches the current build"
     return ""

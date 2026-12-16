@@ -23,7 +23,7 @@ from typing import TYPE_CHECKING, Any
 from ..config.loading import read_engine_spec
 from ..config.serialization import engine_row
 from ..contracts import CONTRACTS, HANDOFF, current, validate_document, versioned
-from ..engines.builds import EngineBuilds
+from ..engines.builds import EngineBuilds, fixed_change
 from ..profiling.membership import engine_set_problem
 from ..profiling.store import ProfileStore
 from ..types import Role
@@ -482,13 +482,20 @@ def _restore_reasons(router: NarwhalRouter, saved: Any) -> None:
 
 
 def _adopt_builds(router: NarwhalRouter, raw: Any) -> None:
-    """Adopt saved engine builds when the fleet file keeps the engine contract they started from."""
+    """Adopt saved engine builds whose origin or current build is the fleet file's contract."""
     if raw is None:
         return
     saved = EngineBuilds.restore(raw)
-    if saved.origin != router.builds.origin:
+    origin = router.builds.origin
+    if origin not in (saved.origin, saved.current and saved.current.fingerprint()):
         log.info("handoff engine builds dropped: the fleet file sets another engine_contract")
         return
+    fleet = router.cfg.engine_contract
+    for build in (saved.current, saved.next):
+        if fleet is not None and build is not None and (change := fixed_change(fleet, build)):
+            log.info("handoff engine builds dropped: %s", change)
+            return
+    saved.origin = origin
     router.builds = saved
     router.cfg.engine_contract = saved.current
     router.sync_builds()
