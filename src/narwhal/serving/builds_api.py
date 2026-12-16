@@ -96,7 +96,7 @@ def add_build_routes(
     @app.put("/narwhal/engine-builds", summary="Accept the next engine build", **changed)
     async def accept(body: EngineBuildIn) -> Response:
         try:
-            contract = read_contract(body.contract)
+            contract = read_contract(body.contract, "contract")
         except ValueError as exc:
             return _reply(router, 422, str(exc))
         if problem := engines_problem(body.engines):

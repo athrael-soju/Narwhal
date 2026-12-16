@@ -47,7 +47,7 @@ async def test_build_routes_accept_and_withdraw(upgrading):
     ("contract", "bound", "status", "match"),
     [
         ({**UPGRADE.fields(), "kv_heads": 4}, ["d9"], 409, "contract.kv_heads is 4"),
-        ({**UPGRADE.fields(), "mystery": 1}, ["d9"], 422, "mystery"),
+        ({**UPGRADE.fields(), "mystery": 1}, ["d9"], 422, "unknown contract field(s): mystery"),
         (UPGRADE.fields(), ["d9", "d9"], 422, "twice"),
     ],
     ids=["cache-geometry", "unknown-field", "repeated-engine"],
@@ -64,16 +64,22 @@ async def test_build_route_names_refusal(upgrading, contract, bound, status, mat
     assert router.builds.next is None
 
 
-async def test_promote_route_names_engines_on_current_build(upgrading):
-    _, client = upgrading
+async def test_promote_route_makes_next_build_current(upgrading):
+    router, client = upgrading
     await client.put(
-        "/narwhal/engine-builds", json={"contract": UPGRADE.fields(), "engines": ["d9"]}
+        "/narwhal/engine-builds", json={"contract": UPGRADE.fields(), "engines": ["p0", "d0"]}
     )
+    for iid in ("p0", "d0"):
+        router.builds.record(iid, UPGRADE)
 
     response = await client.post("/narwhal/engine-builds/promote")
 
-    assert response.status_code == 409
-    assert "p0, d0 run the current build" in response.json()["error"]
+    assert response.status_code == 200
+    assert (response.json()["current"]["fingerprint"], response.json()["next"]) == (
+        UPGRADE.fingerprint(),
+        None,
+    )
+    assert router.cfg.engine_contract == UPGRADE
 
 
 async def test_build_change_on_standby_answers_503(upgrading):

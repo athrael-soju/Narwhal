@@ -172,14 +172,14 @@ class AttestationDocument:
         return cls(contract=contract, sources=sources, launch=launch)
 
 
-def read_contract(raw: Any) -> EngineContract:
+def read_contract(raw: Any, label: str = "attestation contract") -> EngineContract:
     """Engine contract read from its fields, checked for type and completeness."""
     if not isinstance(raw, dict):
-        raise ValueError("attestation contract must be an object")
+        raise ValueError(f"{label} must be an object")
     defaults = EngineContract().fields()
     unknown = sorted(set(raw) - set(defaults))
     if unknown:
-        raise ValueError(f"unknown attestation contract field(s): {', '.join(unknown)}")
+        raise ValueError(f"unknown {label} field(s): {', '.join(unknown)}")
 
     bool_fields = (*CONTRACT_LAYOUT_FLAGS, "enforce_handshake_compat")
     for name in bool_fields:
