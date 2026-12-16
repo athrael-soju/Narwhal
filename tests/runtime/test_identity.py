@@ -251,16 +251,26 @@ async def test_readmission_fails_pair_across_builds(rollout):
     assert handoffs == []
 
 
-async def test_wave_readmission_pairs_engines_of_one_build(attested_router, serve, upgrade):
-    router = attested_router(serve(signed, upgrade), backend="sglang", connector="mooncake")
-    router.builds.accept(upgrade, ["p0", "d0"])
-    for iid in ("p0", "d0"):
-        router.builds.record(iid, upgrade)
-    gates = _Readmission(router, ["p0", "d0", "d1"], True, None, (), None)
+async def test_wave_readmission_pairs_engines_of_one_build(rollout):
+    router, transport, handoffs = rollout(("p0", "d0"), ("p0",))
 
-    assert gates._plan()
+    outcome = await validate_readmission(
+        router, ["p0", "d0", "d1", "p1"], wave=True, transport=transport
+    )
 
-    assert {frozenset(pair) for pair in gates.pairs} == {frozenset({"p0", "d0"})}
+    assert outcome.passed
+    assert handoffs == [("p0", "d0"), ("p1", "d1")]
+
+
+async def test_wave_readmission_fails_engine_without_peer_of_its_build(rollout):
+    router, transport, handoffs = rollout(("p0", "d0"), ("p0",))
+
+    outcome = await validate_readmission(router, ["d0", "d1", "p1"], wave=True, transport=transport)
+
+    assert outcome.failures == {
+        "d0": ["fabric validation requires a peer of its build in the wave"]
+    }
+    assert handoffs == []
 
 
 def measured(tmp_path: Path, builds: dict[str, EngineContract]) -> None:

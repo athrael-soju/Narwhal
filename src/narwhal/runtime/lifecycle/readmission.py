@@ -133,7 +133,7 @@ class _Readmission:
                 raise
             for iid in self.engines:
                 outcome.fail_local(iid, f"validation could not start: {exc}")
-        if outcome.failures or not self._next_build_covered():
+        if outcome.failures or not self._next_build_covered() or not self._wave_paired():
             return outcome
         body = {
             "model": self.cfg.model,
@@ -222,11 +222,7 @@ class _Readmission:
         builds = router.builds
         if self.wave:
             self.participants = targets
-            self.pairs = [
-                (source, target)
-                for source, target in validation_pairs(self.participants)
-                if builds.build(source) == builds.build(target)
-            ]
+            self.pairs = self._wave_pairs()
         elif len(candidates) == 2:
             producer, consumer = sorted(candidates, key=lambda spec: spec.role is not Role.PREFILL)
             self.participants = targets
@@ -267,6 +263,25 @@ class _Readmission:
         elif len(participant_ids) < 2 or not self.pairs:
             return self._fail_all("fabric validation requires an eligible peer")
         return True
+
+    def _wave_pairs(self) -> list[tuple[str, str]]:
+        """Fabric check pairs among the engines of a wave, within each build."""
+        builds = self.router.builds
+        groups: dict[str, list[EngineSpec]] = {}
+        for spec in self.participants:
+            groups.setdefault(builds.build(spec.iid), []).append(spec)
+        return [pair for group in groups.values() for pair in validation_pairs(group)]
+
+    def _wave_paired(self) -> bool:
+        """Whether each engine of a wave has a peer of the build that it attested."""
+        if not self.wave or len(self.router.membership) == 1:
+            return True
+        self.pairs = self._wave_pairs()
+        paired = {iid for pair in self.pairs for iid in pair}
+        for iid in self.engines:
+            if iid not in paired:
+                self.outcome.fail(iid, "fabric validation requires a peer of its build in the wave")
+        return paired.issuperset(self.engines)
 
     async def _attest(
         self, client: httpx.AsyncClient, spec: EngineSpec, loaded: dict[str, dict[str, Any]]
