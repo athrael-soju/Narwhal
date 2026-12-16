@@ -5,6 +5,7 @@ from __future__ import annotations
 import dataclasses
 import json
 
+import httpx
 import pytest
 
 from narwhal.config import EngineSpec
@@ -13,9 +14,11 @@ from narwhal.profiling.membership import EngineSetEvidence
 from narwhal.runtime.lifecycle import join
 from narwhal.runtime.lifecycle.builds import accept_build, promote_build, withdraw_build
 from narwhal.runtime.lifecycle.join import join_engine, join_pair
-from narwhal.runtime.lifecycle.readmission import _Readmission
+from narwhal.runtime.lifecycle.readmission import _Readmission, validate_readmission
 from narwhal.runtime.lifecycle.records import LifecycleError
 from narwhal.types import Role
+
+from ..conftest import fleet_calibration
 
 pytestmark = pytest.mark.anyio
 
@@ -36,14 +39,20 @@ class Pairing:
         self.checks: list[tuple[str, str]] = []
         self.broken: set[tuple[str, str]] = set()
 
-    def calibrate(self, path, *parts) -> None:
-        """Write a calibration file with the documents of the given contracts in builds."""
-        current = self.router.cfg.engine_contract.fingerprint()
-        builds = {
-            part.fingerprint(): {"contract_fingerprint": part.fingerprint()} for part in parts
-        }
-        path.write_text(json.dumps({"contract_fingerprint": current, "builds": builds}))
-        self.router.cfg.first_token_calibration_path = path
+    def calibrate(self, path, *covered: str) -> None:
+        """Write a calibration file whose next-build document covers the named engines."""
+        cfg, upgrade = self.router.cfg, self.router.builds.next
+        document = {"contract_fingerprint": cfg.engine_contract.fingerprint()}
+        if covered:
+            engines = [spec(iid, Role.DECODE) for iid in covered]
+            starts = dict.fromkeys(covered, 2000.0)
+            part = fleet_calibration(
+                dataclasses.replace(cfg, engines=engines), starts, dict.fromkeys(covered, "")
+            )
+            document["builds"] = {upgrade.fingerprint(): part}
+            part["contract_fingerprint"] = upgrade.fingerprint()
+        path.write_text(json.dumps(document))
+        cfg.first_token_calibration_path = path
 
 
 @pytest.fixture
@@ -61,7 +70,10 @@ def pairing(contract_router, contract, upgrade, write_profiles, monkeypatch) -> 
     async def evidence(cfg, engines, **options):
         return EngineSetEvidence(router.profiles, CalibrationCheck("uncalibrated"), ())
 
-    async def checked(self, client, spec, loaded=None):
+    async def attest(self, client, spec, loaded):
+        router.record_build(spec.iid, {"contract": fake.contracts.get(spec.iid, contract).fields()})
+
+    async def checked(self, client, spec):
         self.outcome.starts[spec.iid] = 2000.0
 
     async def handoff(self, source, target, body):
@@ -79,7 +91,7 @@ def pairing(contract_router, contract, upgrade, write_profiles, monkeypatch) -> 
 
     monkeypatch.setattr(join, "_attestation_problem", attested)
     monkeypatch.setattr(join, "check_engine_set", evidence)
-    monkeypatch.setattr(_Readmission, "_attest", checked)
+    monkeypatch.setattr(_Readmission, "_attest", attest)
     monkeypatch.setattr(_Readmission, "_check_target", checked)
     monkeypatch.setattr(_Readmission, "_compare_models", lambda self, loaded: None)
     monkeypatch.setattr(_Readmission, "_handoff", handoff)
@@ -113,7 +125,7 @@ def test_accept_build_refuses_whole_wave_policy(make_router, contract, upgrade):
     assert router.builds.next is None
 
 
-def test_accept_build_keeps_engine_on_next_build_bound_until_it_leaves(contract_router, upgrade):
+def test_accept_build_keeps_running_engine_bound(contract_router, upgrade):
     router = contract_router
     accept_build(router, upgrade, ["d1"])
     router.builds.record("d1", upgrade)
@@ -156,11 +168,9 @@ def test_withdraw_build_emits_accept_and_withdraw_events(contract_router, upgrad
     assert router.scheduler.builds is None
 
 
-def test_promote_build_makes_next_build_current(contract_router, upgrade):
+def test_promote_build_makes_next_build_current(contract_router, upgrade, bind_members):
     router = contract_router
-    accept_build(router, upgrade, list(router.membership.ids))
-    for iid in router.membership.ids:
-        router.builds.record(iid, upgrade)
+    bind_members(router)
 
     promote_build(router)
 
@@ -170,6 +180,14 @@ def test_promote_build_makes_next_build_current(contract_router, upgrade):
 
 
 PAIR = (spec("p9", Role.PREFILL), spec("d9", Role.DECODE))
+
+
+def refuse(request: httpx.Request) -> httpx.Response:
+    """Refuse a connection to an engine or a sidecar."""
+    raise httpx.ConnectError("refused", request=request)
+
+
+refused = httpx.MockTransport(refuse)
 
 
 async def test_pair_join_checks_pair_together(pairing):
@@ -189,14 +207,20 @@ async def test_pair_join_checks_pair_together(pairing):
     }
 
 
-async def test_pair_join_refuses_unbound_engine(pairing):
+@pytest.mark.parametrize(
+    ("second", "refusal"),
+    [
+        (spec("d8", Role.DECODE), "engine d8 is not bound to the next build"),
+        (spec("d9", Role.PREFILL), "a pair join needs one prefill engine and one decode engine"),
+    ],
+    ids=["unbound", "two-prefill"],
+)
+async def test_pair_join_refuses_pair(pairing, second, refusal):
     router = pairing.router
 
-    outcomes = await join_pair(router, (spec("p9", Role.PREFILL), spec("d8", Role.DECODE)))
+    outcomes = await join_pair(router, (spec("p9", Role.PREFILL), second))
 
-    assert [outcome.refused for outcome in outcomes] == [
-        "engine d8 is not bound to the next build"
-    ] * 2
+    assert [outcome.refused for outcome in outcomes] == [refusal] * 2
     assert (router.membership.generation, pairing.checks) == (0, [])
 
 
@@ -213,7 +237,7 @@ async def test_pair_join_refuses_engine_attesting_current_build(pairing, contrac
     assert (router.membership.generation, pairing.checks) == (0, [])
 
 
-async def test_pair_join_rolls_back_both_engines_after_failed_test_handoff(pairing):
+async def test_pair_join_rolls_back_on_failed_handoff(pairing):
     router = pairing.router
     pairing.broken.add(("p9", "d9"))
 
@@ -247,16 +271,19 @@ async def test_pair_join_refuses_next_build_without_calibration(pairing, upgrade
     assert (router.membership.generation, pairing.checks) == (0, [])
 
 
-def test_promote_build_refuses_next_build_without_calibration(contract_router, upgrade, tmp_path):
-    router = contract_router
-    accept_build(router, upgrade, list(router.membership.ids))
-    for iid in router.membership.ids:
-        router.builds.record(iid, upgrade)
-    path = tmp_path / "calibration.json"
-    path.write_text(json.dumps({"contract_fingerprint": router.cfg.engine_contract.fingerprint()}))
-    router.cfg.first_token_calibration_path = path
+@pytest.mark.parametrize(
+    ("covered", "problem"),
+    [((), "lacks builds"), (("p0", "d0"), "has no samples for d1")],
+    ids=["missing", "partial"],
+)
+def test_promote_build_needs_calibration_of_each_member(
+    pairing, upgrade, bind_members, tmp_path, covered, problem
+):
+    router = pairing.router
+    bind_members(router)
+    pairing.calibrate(tmp_path / "calibration.json", *covered)
 
-    with pytest.raises(LifecycleError, match=f"builds.{upgrade.fingerprint()}"):
+    with pytest.raises(LifecycleError, match=problem):
         promote_build(router)
 
     assert router.builds.next == upgrade
@@ -265,7 +292,7 @@ def test_promote_build_refuses_next_build_without_calibration(contract_router, u
 async def test_readmission_of_next_build_engine_needs_its_calibration(pairing, upgrade, tmp_path):
     router = pairing.router
     path = tmp_path / "calibration.json"
-    pairing.calibrate(path, upgrade)
+    pairing.calibrate(path, "p9", "d9")
     await join_pair(router, PAIR)
     pairing.calibrate(path)
     for iid in ("d0", "d9"):
@@ -278,3 +305,22 @@ async def test_readmission_of_next_build_engine_needs_its_calibration(pairing, u
     assert current.passed
     assert f"builds.{upgrade.fingerprint()}" in upgraded.failures["d9"][0]
     assert f"builds.{upgrade.fingerprint()}" in joined.failures[0]
+
+
+@pytest.mark.parametrize(
+    ("engines", "wave"), [(["d0"], False), (["p0", "d0", "d1"], True)], ids=["single", "wave"]
+)
+async def test_readmission_needs_calibration_of_restarted_engine(
+    pairing, upgrade, tmp_path, engines, wave
+):
+    router = pairing.router
+    pairing.calibrate(tmp_path / "calibration.json", "p9", "d9")
+    await join_pair(router, PAIR)
+    accept_build(router, upgrade, ["p9", "d9", "d7", "d0"])
+    pairing.contracts["d0"] = upgrade
+    router.scheduler.eject("d0", "liveness")
+
+    outcome = await validate_readmission(router, engines, wave=wave, transport=refused)
+
+    assert list(outcome.failures) == ["d0"]
+    assert "has no samples for d0" in outcome.failures["d0"][0]

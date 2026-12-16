@@ -706,7 +706,8 @@ CONTROL = Page(
                 ("No control token", "401"),
                 (
                     "The router accepts only the current build, a member runs the current build, "
-                    "or the calibration file lacks the document of the next build",
+                    "or the calibration document of the next build is missing or fails a check "
+                    "for a member",
                     "409",
                 ),
                 ("The router does not control the fleet", "503"),

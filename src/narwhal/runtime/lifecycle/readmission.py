@@ -114,7 +114,7 @@ class _Readmission:
         if not self._policy_allows():
             return outcome
         await self._learn_build()
-        if not self._next_build_calibrated() or not self._plan():
+        if not self._next_build_covered() or not self._plan():
             return outcome
         for spec in self.targets:
             self.router.trust.revoke(spec.url)
@@ -133,7 +133,7 @@ class _Readmission:
                 raise
             for iid in self.engines:
                 outcome.fail_local(iid, f"validation could not start: {exc}")
-        if outcome.failures:
+        if outcome.failures or not self._next_build_covered():
             return outcome
         body = {
             "model": self.cfg.model,
@@ -197,15 +197,19 @@ class _Readmission:
                 with contextlib.suppress(*READ_ERRORS):
                     await attest_member(router, spec, transport=self.transport)
 
-    def _next_build_calibrated(self) -> bool:
+    def _next_build_covered(self) -> bool:
+        """Whether the calibration covers the next build, failing each target on that build."""
         builds = self.router.builds
-        if self.wave or builds.next is None:
+        if builds.next is None:
             return True
-        if all(builds.build(iid) != NEXT for iid in self.engines):
+        upgraded = [iid for iid in self.engines if builds.build(iid) == NEXT]
+        if not upgraded:
             return True
-        if problem := next_build_problem(self.cfg, builds.next):
-            return self._fail_all(problem)
-        return True
+        specs = builds.running([*self.router.membership.specs, *self.candidates], NEXT)
+        problem = next_build_problem(self.cfg, builds.next, specs)
+        for iid in upgraded if problem else ():
+            self.outcome.fail(iid, problem)
+        return not problem
 
     def _plan(self) -> bool:
         router, engines, candidates = self.router, self.engines, self.candidates

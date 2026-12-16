@@ -92,7 +92,7 @@ def promote_build(router: NarwhalRouter) -> None:
         raise LifecycleError(
             f"every member must run the next build; {', '.join(behind)} run the current build"
         )
-    if problem := next_build_problem(router.cfg, builds.next):
+    if problem := next_build_problem(router.cfg, builds.next, router.membership.specs):
         raise LifecycleError(problem)
     contract = builds.promote()
     router.cfg.engine_contract = contract

@@ -31,7 +31,14 @@ async def check_startup(router: NarwhalRouter, *, standby: bool) -> None:
     calibration = await verify_calibration(
         cfg, engines=router.membership.specs, transport=transport, builds=router.builds
     )
-    if calibration.status == "uncalibrated":
+    if calibration.engines and calibration.status == "uncalibrated":
+        log.warning(
+            "first-token calibration %s lacks the next engine build of %s; calibrate them and "
+            "add the document to its builds",
+            calibration.path,
+            ", ".join(iid for iid, label in calibration.engines.items() if label == "uncalibrated"),
+        )
+    elif calibration.status == "uncalibrated":
         log.warning(
             "first-token deadline is uncalibrated; run narwhal-check "
             "--calibrate-first-token and set engine.first_token_calibration_path"

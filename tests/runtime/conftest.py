@@ -1,4 +1,4 @@
-"""Fixtures for the runtime tests: clocks, routers, the engine contract and the witness."""
+"""Fixtures for the runtime tests: clocks, routers, engine contracts and builds, and a witness."""
 
 from __future__ import annotations
 
@@ -14,6 +14,7 @@ from narwhal.config import SLO, EngineContract, EngineSpec, FleetConfig
 from narwhal.observability.journal import RunJournal
 from narwhal.profiling.model import Profile
 from narwhal.profiling.store import ProfileStore
+from narwhal.runtime.lifecycle.builds import accept_build
 from narwhal.runtime.witness import Gate, StateFile, Witness, respond
 from narwhal.serving.router.routing import NarwhalRouter
 from narwhal.types import Role
@@ -128,6 +129,18 @@ def contract() -> EngineContract:
 def upgrade(contract) -> EngineContract:
     """Next build of the complete engine contract, with a newer engine version."""
     return dataclasses.replace(contract, engine_version="0.2")
+
+
+@pytest.fixture
+def bind_members(upgrade) -> Callable[..., None]:
+    """Function that binds every member to a next build and records that each runs it."""
+
+    def bind(router: NarwhalRouter, build: EngineContract = upgrade) -> None:
+        accept_build(router, build, list(router.membership.ids))
+        for iid in router.membership.ids:
+            router.builds.record(iid, build)
+
+    return bind
 
 
 @pytest.fixture

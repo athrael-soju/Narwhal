@@ -194,41 +194,62 @@ async def test_verify_calibration_requires_generation_evidence(cfg, document):
 UPGRADE = dataclasses.replace(COMPLETE_CONTRACT, engine_version="next")
 
 
+def attested_document(tmp_path, engines, contract, *iids: str) -> dict[str, Any]:
+    """Calibration document of engines that attest a contract."""
+    document = calibration_document(fleet_config(tmp_path, *iids), engines)
+    document["contract_fingerprint"] = contract.fingerprint()
+    document["generations"] = {iid: engines[iid].attestation["attestation_digest"] for iid in iids}
+    return document
+
+
 @pytest.fixture
 def upgrading(tmp_path, engines):
     """Fleet of four engines whose e2 and e3 run a next build, its builds and the calibrations."""
     path = tmp_path / "calibration.json"
-    cfg = fleet_config(tmp_path, "e0", "e1", "e2", "e3", first_token_calibration_path=path)
+    cfg = fleet_config(
+        tmp_path,
+        "e0",
+        "e1",
+        "e2",
+        "e3",
+        engine_contract=COMPLETE_CONTRACT,
+        first_token_calibration_path=path,
+    )
     builds = EngineBuilds.of_fleet(cfg.engine_contract)
     builds.accept(UPGRADE, ["e2", "e3"])
+    for iid in ("e0", "e1"):
+        engines.attest(iid)
     for iid in ("e2", "e3"):
+        engines.attest(iid, engine_version="next")
         builds.record(iid, UPGRADE)
-    document = calibration_document(fleet_config(tmp_path, "e0", "e1"), engines)
-    part = calibration_document(fleet_config(tmp_path, "e2", "e3"), engines)
-    part["contract_fingerprint"] = UPGRADE.fingerprint()
+    document = attested_document(tmp_path, engines, COMPLETE_CONTRACT, "e0", "e1")
+    part = attested_document(tmp_path, engines, UPGRADE, "e2", "e3")
     return cfg, builds, document, part
 
 
 @pytest.mark.parametrize(
-    ("key", "status", "labelled"),
+    ("key", "status", "upgraded"),
     [
-        (UPGRADE.fingerprint(), "measured", ["e0", "e1", "e2", "e3"]),
-        (COMPLETE_CONTRACT.fingerprint(), "measured", ["e0", "e1"]),
-        (None, "measured", ["e0", "e1"]),
+        (UPGRADE.fingerprint(), "measured", ("measured", "reused")),
+        (COMPLETE_CONTRACT.fingerprint(), "uncalibrated", ("uncalibrated", "uncalibrated")),
+        (None, "uncalibrated", ("uncalibrated", "uncalibrated")),
     ],
     ids=["next-build", "other-build", "missing"],
 )
 @pytest.mark.anyio
 async def test_verify_calibration_reads_build_part_by_fingerprint(
-    upgrading, engines, key, status, labelled
+    upgrading, engines, key, status, upgraded
 ):
     cfg, builds, document, part = upgrading
     write(cfg, document | ({"builds": {key: part}} if key else {}))
 
     check = await verify_calibration(cfg, transport=engines.transport, builds=builds)
+    restarted = check.at_starts(dict.fromkeys(["e0", "e2"], 1.0))
 
-    assert (check.status, sorted(check.engines)) == (status, labelled)
-    assert sorted(check.at_starts(dict.fromkeys(["e0", "e2"], 1.0)).engines) == labelled
+    assert check.status == status
+    expected = dict.fromkeys(["e0", "e1"], "measured") | dict.fromkeys(["e2", "e3"], upgraded[0])
+    assert check.engines == expected
+    assert (restarted.engines["e0"], restarted.engines["e2"]) == ("reused", upgraded[1])
 
 
 def test_a_check_at_new_process_starts_reuses_the_calibration():

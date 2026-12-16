@@ -6,7 +6,7 @@ from collections.abc import Collection, Iterable
 from dataclasses import dataclass, field
 from typing import Any
 
-from ..config import EngineContract
+from ..config import EngineContract, EngineSpec
 from .attestation import read_contract
 
 CURRENT = "current"
@@ -74,6 +74,10 @@ class EngineBuilds:
     def contract(self, build: str) -> EngineContract | None:
         """Contract of a build."""
         return self.next if build == NEXT else self.current
+
+    def running(self, specs: Iterable[EngineSpec], build: str) -> list[EngineSpec]:
+        """Engine entries of the engines whose latest attestation matched a build."""
+        return [spec for spec in specs if self.build(spec.iid) == build]
 
     def record(self, iid: str, contract: EngineContract | None) -> bool:
         """Record the build that an engine attests, and return whether the build changed."""

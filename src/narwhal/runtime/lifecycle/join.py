@@ -114,7 +114,8 @@ def pair_refusal(router: NarwhalRouter, specs: tuple[EngineSpec, EngineSpec]) ->
             return f"engine {spec.iid} is not bound to the next build"
         if refusal := join_refusal(router, spec):
             return f"{spec.iid}: {refusal}"
-    return next_build_problem(router.cfg, builds.next)
+    upgraded = [*builds.running(router.membership.specs, NEXT), *specs]
+    return next_build_problem(router.cfg, builds.next, upgraded)
 
 
 def _refusal(router: NarwhalRouter, specs: tuple[EngineSpec, ...]) -> str:
@@ -305,7 +306,7 @@ async def _validate_and_join(
             outcome.fail(first, "validation recorded no process identity")
         return False
     router.profiles.adopt(evidence.profiles)
-    if evidence.calibration.status != "uncalibrated":
+    if evidence.calibration.path is not None:
         router.first_token_calibration = evidence.calibration
     router.apply_membership(proposed)
     for spec in specs:

@@ -28,7 +28,7 @@ SCHEMA = "narwhal.first-token-calibration"
 RECALIBRATE = "recalibrate with narwhal-check --calibrate-first-token"
 # Key of the map from a contract fingerprint to the calibration document of that engine build.
 BUILDS = "builds"
-EngineLabel = Literal["measured", "reused"]
+EngineLabel = Literal["measured", "reused", "uncalibrated"]
 
 
 def group_key(row: Any) -> tuple[str, str, int] | None:
@@ -253,19 +253,25 @@ def _read_document(path: Path) -> dict[str, Any] | str:
     return document
 
 
-def next_build_problem(cfg: FleetConfig, contract: EngineContract) -> str:
-    """Problem when the calibration file lacks the document of a next build, or an empty string."""
+def next_build_problem(
+    cfg: FleetConfig, contract: EngineContract, engines: Sequence[EngineSpec]
+) -> str:
+    """Problem with the calibration document of a next build for its engines, or an empty string."""
     path = cfg.first_token_calibration_path
     if path is None:
         return ""
     document = _read_document(path)
     if isinstance(document, str):
         return document
-    if build_evidence(document, contract) is None:
+    fingerprint = contract.fingerprint()
+    part = build_evidence(document, contract)
+    if part is None:
         return (
-            f"first-token calibration {path} lacks builds.{contract.fingerprint()}, the "
-            "calibration of the next engine build"
+            f"first-token calibration {path} lacks builds.{fingerprint}, the calibration of the "
+            "next engine build"
         )
+    if problems := evidence_problems(cfg, part, engines=engines, contract=contract):
+        return f"{path} builds.{fingerprint}: {'; '.join(problems)}"
     return ""
 
 
@@ -290,7 +296,10 @@ def _labels(calibrated: Mapping[str, float], live: Mapping[str, float]) -> dict[
 
 
 def _status(engines: Mapping[str, EngineLabel]) -> EngineLabel:
-    return "reused" if "reused" in engines.values() else "measured"
+    labels = engines.values()
+    if "uncalibrated" in labels:
+        return "uncalibrated"
+    return "reused" if "reused" in labels else "measured"
 
 
 @dataclass(frozen=True)
@@ -354,10 +363,15 @@ async def verify_calibration(
         return CalibrationCheck("rejected", (document,), path)
     problems: list[str] = []
     parts: list[tuple[dict[str, Any], list[EngineSpec]]] = []
+    uncovered: dict[str, EngineLabel] = {}
     for build, contract, members in _build_groups(cfg, engines, builds):
         part = build_evidence(document, contract)
         if part is None and build == NEXT:
-            # The pair join, promotion and next-build readmissions refuse this gap on their own.
+            # The router refuses a pair join, a promotion and a next-build join or readmission
+            # until this document covers every engine of the next build.
+            for spec in members:
+                if live is None or spec.iid in live:
+                    uncovered[spec.iid] = "uncalibrated"
             continue
         if part is None:
             part = document
@@ -391,13 +405,13 @@ async def verify_calibration(
     if problems:
         return CalibrationCheck("rejected", tuple(problems), path)
     if not parts:
-        return CalibrationCheck("uncalibrated", path=path)
+        return CalibrationCheck("uncalibrated", path=path, engines=uncovered)
     calibrated: dict[str, float] = {}
     for part, _ in parts:
         calibrated.update(part["process_starts"])
     for part, members in parts:
         calibrated.update({spec.iid: part["process_starts"][spec.iid] for spec in members})
-    labels = _labels(calibrated, starts)
+    labels = {**_labels(calibrated, starts), **uncovered}
     return CalibrationCheck(
         _status(labels),
         path=path,

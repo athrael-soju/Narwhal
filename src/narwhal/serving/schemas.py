@@ -1600,17 +1600,20 @@ class FirstTokenCalibrationOut(BaseModel):
 
     status: Literal["measured", "reused", "uncalibrated"] = Field(
         description="`measured` when every engine runs the calibrated process, `reused` when an"
-        " engine restarted since the capture, `uncalibrated` without a calibration"
+        " engine restarted since the capture, `uncalibrated` without a calibration or while the"
+        " calibration file lacks the document of the next engine build that an engine runs"
     )
     captured_at_unix: float | None = Field(
-        description="Unix time of the calibration capture. Null when uncalibrated"
+        description="Unix time of the calibration capture. Null when every engine is uncalibrated"
     )
     candidate_deadline_s: float | None = Field(
         description="Largest candidate first-token deadline of the calibration, in seconds. "
-        "Null when uncalibrated"
+        "Null when every engine is uncalibrated"
     )
-    engines: dict[str, Literal["measured", "reused"]] = Field(
-        description="`measured` or `reused` for each engine, by engine ID"
+    engines: dict[str, Literal["measured", "reused", "uncalibrated"]] = Field(
+        description="`measured`, `reused` or `uncalibrated` for each engine, by engine ID. "
+        "`uncalibrated` marks an engine of the next engine build while the calibration file "
+        "lacks the document of that build"
     )
 
 

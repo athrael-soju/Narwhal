@@ -356,17 +356,9 @@ def test_apply_restores_accepted_builds(upgrading, make_router, contract):
     assert replacement.scheduler.builds == {"p0": "current", "d0": "current", "d1": "next"}
 
 
-def promote(router) -> None:
-    """Bind every member to the next build, record that each runs it, and promote it."""
-    upgrade = router.builds.next
-    accept_build(router, upgrade, list(router.membership.ids))
-    for iid in router.membership.ids:
-        router.builds.record(iid, upgrade)
-    promote_build(router)
-
-
-def test_apply_keeps_promoted_build(upgrading, make_router, contract):
-    promote(upgrading)
+def test_apply_keeps_promoted_build(upgrading, make_router, contract, bind_members):
+    bind_members(upgrading)
+    promote_build(upgrading)
     replacement = make_router(engine_contract=contract)
 
     assert state.apply(replacement, state.snapshot(upgrading)).applied
@@ -375,8 +367,11 @@ def test_apply_keeps_promoted_build(upgrading, make_router, contract):
     assert replacement.scheduler.builds is None
 
 
-def test_apply_keeps_next_build_after_fleet_file_edit(upgrading, make_router, upgrade):
-    promote(upgrading)
+def test_apply_keeps_next_build_after_fleet_file_edit(
+    upgrading, make_router, upgrade, bind_members
+):
+    bind_members(upgrading)
+    promote_build(upgrading)
     second = dataclasses.replace(upgrade, engine_version="0.3")
     accept_build(upgrading, second, ["d1"])
     upgrading.builds.record("d1", second)

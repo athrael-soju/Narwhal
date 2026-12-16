@@ -11,7 +11,7 @@ import os
 import shutil
 import subprocess
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from importlib.metadata import version
 from pathlib import Path
 from typing import Any
@@ -22,8 +22,10 @@ from prometheus_client.parser import text_string_to_metric_families
 from pytest_subprocess.fake_process import FakeProcess
 from pytest_subprocess.process_dispatcher import ProcessDispatcher
 
-from narwhal.config import EngineContract
+from narwhal.config import EngineContract, FleetConfig
+from narwhal.engines.validation import validation_pairs
 from narwhal.observability.stack.start.services import PROMETHEUS_IMAGE
+from narwhal.profiling.calibration import SCHEMA, candidate_deadline
 
 SLOW_TIMEOUT_S = 30
 SERIES = Path(__file__).parent / "data" / "metric_series.json"
@@ -245,3 +247,51 @@ def distribution(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Callable[[s
         return site
 
     return install
+
+
+def fleet_calibration(
+    cfg: FleetConfig,
+    starts: Mapping[str, float],
+    generations: Mapping[str, str],
+    samples: int = 100,
+    lengths: tuple[int, ...] = (100,),
+) -> dict[str, Any]:
+    """Complete calibration document of a fleet, with the process start and generation of each."""
+    timings = [0.1 + index / 1000 for index in range(samples)]
+    p99, maximum, candidate = candidate_deadline(timings)
+    groups: list[dict[str, Any]] = []
+    attempts: list[dict[str, Any]] = []
+    for producer, consumer in validation_pairs(cfg.engines, mesh=True):
+        for length in lengths:
+            key = {"producer": producer, "consumer": consumer, "target_input_tokens": length}
+            groups.append(
+                key
+                | {"completed": samples, "failed": 0, "p99_seconds": p99}
+                | {"maximum_seconds": maximum, "candidate_deadline_s": candidate}
+            )
+            attempts.extend(
+                key
+                | {"attempt": index, "round": 1, "status": "completed"}
+                | {"first_token_seconds": seconds, "actual_input_tokens": length}
+                for index, seconds in enumerate(timings, 1)
+            )
+    iids = [spec.iid for spec in cfg.engines]
+    return {
+        "schema": SCHEMA,
+        "schema_version": 1,
+        "status": "complete",
+        "changed_generations": [],
+        "generation_errors": [],
+        "model": cfg.model,
+        "contract_fingerprint": None,
+        "engine_urls": {spec.iid: spec.url for spec in cfg.engines},
+        "captured_at_unix": 1.7e9,
+        "duration_s": 10.0,
+        "process_starts": {iid: starts[iid] for iid in iids},
+        "generations": {iid: generations[iid] for iid in iids},
+        "input_tokens": list(lengths),
+        "samples_per_group": samples,
+        "groups": groups,
+        "attempts": attempts,
+        "candidate_deadline_s": candidate,
+    }
