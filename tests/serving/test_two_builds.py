@@ -7,7 +7,7 @@ import asyncio
 import pytest
 
 from narwhal.serving.policy import ServingPolicy
-from narwhal.types import Role
+from narwhal.types import Phase, Request, Role
 
 from ..conftest import CONTRACT
 
@@ -67,3 +67,22 @@ async def test_retry_skips_build_whose_decode_engine_failed(
     assert response.status_code == 200
     [row] = journal()
     assert (row["attempts"], row["prefill_iid"], row["decode_iid"]) == (2, "p2", "d1")
+
+
+async def test_decode_seat_check_counts_build_of_prefill_engine(
+    build, connect, make_config, journal
+):
+    fleet = [("p0", Role.PREFILL), ("p1", Role.PREFILL), ("d0", Role.DECODE), ("d1", Role.DECODE)]
+    app = build(make_config(fleet, pin=True, admission="predictive"))
+    router = app.state.router
+    two_builds(router, ["p1", "d1"])
+    router.scheduler.eject("p0", "liveness")
+    router.sequence_limits["d1"] = 1
+    resident = Request("r0", 100, Phase.DECODE, prefill_instance="p1", wanted_len=4000)
+    router.monitor.dispatched("d1", resident)
+    client = await connect(app)
+
+    response = await client.post("/v1/completions", json=PROMPT)
+
+    assert response.status_code == 429
+    assert journal()[0]["attempt_failures"][0]["reason"] == "slot_wait"

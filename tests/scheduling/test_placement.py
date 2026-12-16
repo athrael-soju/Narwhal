@@ -476,6 +476,20 @@ def test_stalled_decode_engine_does_not_lend(lending, request_for):
     assert lending.schedule(request).iid == "d2"
 
 
+def test_only_decode_engine_of_build_does_not_lend(build, request_for):
+    scheduler = build("PPDDD", prefill_on_decode=True, profile_fields=LENDER)
+    scheduler.builds = {"p0": "current", "d2": "current", "d3": "current"}
+    scheduler.builds |= {"p1": "next", "d4": "next"}
+    request = request_for("r1", 100)
+
+    lends = {
+        iid: scheduler.borrows(request, scheduler.monitor.instances[iid])
+        for iid in ("d2", "d3", "d4")
+    }
+
+    assert lends == {"d2": True, "d3": True, "d4": False}
+
+
 def test_probation_decode_engine_does_not_lend(build, request_for, clock):
     health = DriftTracker(clock=clock, window_s=1.0, min_samples=1, probation_windows=1)
     health.penalty_s = 0.0

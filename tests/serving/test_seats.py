@@ -8,10 +8,10 @@ import dataclasses
 import pytest
 
 from narwhal.profiling.store import ProfileStore
-from narwhal.serving.execution import _seated_decode_engines
 from narwhal.serving.seats import prefill_seats
-from narwhal.types import Phase, Request, Role
+from narwhal.types import Role
 
+from ..conftest import CONTRACT
 from .conftest import MODEL, profile
 
 pytestmark = pytest.mark.anyio
@@ -60,13 +60,29 @@ def test_prefill_seats_follow_queue_price(build, make_config, queue, seats):
     assert prefill_seats(router, "p0") == seats
 
 
-def test_full_decode_engine_of_build_waits_for_its_seat(build, make_config):
+async def test_full_decode_engine_of_build_waits_for_its_seat(
+    build, make_config, connect, engines, journal
+):
     four = (("p0", Role.PREFILL), ("p1", Role.PREFILL), ("d0", Role.DECODE), ("d1", Role.DECODE))
-    router = build(make_config(four, pin=True)).state.router
-    router.scheduler.builds = {"p0": "current", "p1": "next", "d0": "current", "d1": "next"}
+    app = build(make_config(four, pin=True))
+    router = app.state.router
+    router.builds.accept(CONTRACT, ["p1", "d1"])
+    for iid in ("p1", "d1"):
+        router.builds.record(iid, CONTRACT)
+    router.sync_builds()
+    router.scheduler.eject("p1", "liveness")
     router.sequence_limits["d0"] = 1
-    router.monitor.dispatched("d0", Request("r0", 100, Phase.DECODE, prefill_instance="p0"))
+    client = await connect(app)
+    finish = asyncio.Event()
+    engines.queue("d0", finish)
+    body = {"model": MODEL, "prompt": "hi", "max_tokens": 4}
 
-    leg = Request("r1", 100, Phase.DECODE, prefill_instance="p0")
+    first = asyncio.create_task(client.post("/v1/completions", json=body))
+    await engines.arrived(2)
+    second = asyncio.create_task(client.post("/v1/completions", json=body))
+    await asyncio.wait_for(engines.arrived(4), 2)
+    finish.set()
+    replies = await asyncio.gather(first, second)
 
-    assert _seated_decode_engines(router, leg, set()) == set()
+    assert [reply.status_code for reply in replies] == [200, 200]
+    assert [row["decode_iid"] for row in journal()] == ["d0", "d0"]

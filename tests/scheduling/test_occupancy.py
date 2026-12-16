@@ -128,12 +128,13 @@ def test_decode_occupancy_counts_one_build(build, request_for):
     scheduler.builds = {"p0": "current", "p1": "next", "d2": "current", "d3": "next"}
     scheduler.monitor.dispatched("d2", request_for("r0", 100, "decode", wanted_len=100))
     scheduler.monitor.dispatched("p0", request_for("r1", 990, wanted_len=50))
+    scheduler.monitor.waiting["w0"] = request_for("w0", 100, "decode", prefill_instance="p1")
 
     current = decode_occupancy(scheduler, 100, build="current")
     upcoming = decode_occupancy(scheduler, 100, build="next")
 
     assert (current.slots, len(current.residents), len(current.queued)) == (64, 1, 1)
-    assert (upcoming.slots, upcoming.residents, upcoming.queued) == (64, (), ())
+    assert (upcoming.slots, upcoming.residents, len(upcoming.queued)) == (64, (), 1)
 
 
 def test_a_single_leg_prefill_projects_no_handoff(build, request_for):
