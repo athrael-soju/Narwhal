@@ -122,7 +122,7 @@ def anonymize_timeline(
 def measured_requests(
     path: Path, slo: dict | None
 ) -> tuple[int | None, tuple[float, float] | None]:
-    """Count of measured AIPerf records in a file that meet the SLO, and the span of all records."""
+    """Count of the measured AIPerf records in a file that meet the SLO, and their request span."""
     qualified = 0
     starts: list[float] = []
     ends: list[float] = []
@@ -214,7 +214,7 @@ def anonymize_gpus(usage: dict | None, label: Callable[[str], str]) -> dict | No
 
 
 class EvidenceCollector:
-    """Background sampler of router and engine state during one benchmark point."""
+    """Background sampler of router, engine and GPU exporter state during one benchmark point."""
 
     def __init__(
         self,
@@ -238,7 +238,7 @@ class EvidenceCollector:
         self.thread: threading.Thread | None = None
 
     def sample(self) -> None:
-        """Record one sample of router state, router metrics and engine metrics."""
+        """Record one sample of router state and of router, engine and GPU exporter metrics."""
         item: dict[str, Any] = {"at": stamp(), "monotonic": time.monotonic(), "errors": {}}
         with httpx.Client(timeout=5, trust_env=False) as client:
             for name, url, json_body in [

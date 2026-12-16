@@ -245,7 +245,7 @@ The tool listens only while its operation runs, so the target is down between op
 
 ## Scrape the engine GPUs
 
-Prometheus can scrape the utilization, memory and power of each engine's GPUs from the NVIDIA Data Center GPU Manager (DCGM) exporter. The dashboard shows them in the **Engines** and **GPUs** rows, and reads the current and earlier exporter metric names.
+Prometheus can scrape the utilization, memory and power of each engine's GPUs from the NVIDIA Data Center GPU Manager (DCGM) exporter. The dashboard shows all three in the **GPUs** row, and utilization and power in the **Engines** row, under the current or earlier exporter metric names.
 
 The exporter collects every 30 seconds by default. Set its collect interval to 1 second, with `-c 1000` or the `DCGM_EXPORTER_INTERVAL` variable, so the panels follow changes in load.
 
@@ -272,12 +272,12 @@ The `monitoring` stage gives the `gpus` scrape job one target for each GPU of ea
 
 ### On Kubernetes
 
-On a cluster where the NVIDIA GPU Operator runs the DCGM exporter, the Helm user needs to read pods and create a Role and RoleBinding in the exporter's namespace.
+With the chart's Prometheus, on a cluster where the NVIDIA GPU Operator runs the DCGM exporter, the Helm user needs to read pods and create a Role and RoleBinding in the exporter's namespace.
 
 !!! warning
 
     With `monitoring.gpuMetrics.enabled` and the chart's Prometheus, anyone who can create a pod or a workload such as a Deployment in the fleet's namespace, or open a shell in the Prometheus pod, can read the pods in the exporter's namespace.
 
-Set `monitoring.gpuMetrics.enabled`. Prometheus then keeps the exporter's series of the fleet's engine pods, and the dashboard plots them in the **GPUs** row. The defaults match the GPU Operator: the namespace `gpu-operator`, the pod label `app: nvidia-dcgm-exporter` and the port name `metrics`. To select the exporter pods by other labels, set them in `monitoring.gpuMetrics.podLabels`. To set the collect interval, add `DCGM_EXPORTER_INTERVAL` with the value `1000` to `spec.dcgmExporter.env` in the GPU Operator's ClusterPolicy.
+Set `monitoring.gpuMetrics.enabled`. Prometheus then keeps the exporter's series of the fleet's engine pods. The defaults match the GPU Operator: the namespace `gpu-operator`, the pod label `app: nvidia-dcgm-exporter` and the port name `metrics`. To select the exporter pods by other labels, set them in `monitoring.gpuMetrics.podLabels`. To set the collect interval, add `DCGM_EXPORTER_INTERVAL` with the value `1000` to `spec.dcgmExporter.env` in the GPU Operator's ClusterPolicy.
 
-With `monitoring.serviceMonitors.enabled`, the chart renders a `PodMonitor` for the exporter pods in place of the scrape job and Role, and the cluster's Prometheus needs to read the exporter's pods.
+With `monitoring.serviceMonitors.enabled`, the chart renders a `PodMonitor` for the exporter pods in place of the scrape job and Role, and the cluster's Prometheus needs to read those pods.
