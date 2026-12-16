@@ -138,8 +138,8 @@ A split is settled while every adjacent split improves the objective by less tha
 While a departure leads, the controller:
 
 - Scores its first move on recent demand.
-- Scores its later moves on recent demand from one confirmation period after the start, or at once if the departure reverses.
-- After the first move, blocks the reverse move outside a prefill surge, with a reason such as `departure toward decode holds the reverse move`.
+- Scores its later moves on recent demand one confirmation period in, or at once if the departure reverses.
+- After the first move, blocks the reverse move, except to prefill in a prefill surge, with a reason such as `departure toward decode holds the reverse move`.
 
 A departure ends `controller.reactive.window_s` after it starts, or earlier if recent demand stops favoring its direction before the first move. After the first move, the departure stops leading when, for `controller.reactive.step_s`, recent demand favors the reverse direction or matches the window demand. With fewer than `controller.reactive.min_arrivals` recent arrivals, the departure keeps leading.
 

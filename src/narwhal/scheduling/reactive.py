@@ -259,7 +259,7 @@ class ReactivePolicy:
         prefill_surge = (
             prefill_relief
             and (
-                short_current.ttft_ratio
+                (short.current.ttft_ratio if short is not None else 0.0)
                 if departure is not None
                 else max(current.ttft_ratio, short_current.ttft_ratio)
             )

@@ -220,6 +220,15 @@ def test_arrival_gap_keeps_departure_leading(phases, clock):
     assert moves[-1][0] - resumed <= 60.0
 
 
+def test_arrival_gap_keeps_decode_departure_leading(phases):
+    phases(300, *DOCUMENTS)
+
+    moves = phases(20, *REASONING) + phases(25, 0, 0, 0) + phases(120, *REASONING)
+
+    assert moves
+    assert {heading for _, heading in moves} == {-1}
+
+
 def test_burst_departure_stops_when_burst_ends(phases, clock):
     phases(300, *DOCUMENTS)
     started = clock()
