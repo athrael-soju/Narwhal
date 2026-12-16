@@ -248,9 +248,8 @@ def _stranded(state: RequestLifecycle) -> set[str]:
     builds = scheduler.builds
     if builds is None:
         return set()
-    out = scheduler.ejected.keys() | scheduler.draining | state.failed_engines["decode"]
-    pool = router.monitor.pool(Role.DECODE)
-    served = {builds.get(inst.iid) for inst in pool if inst.iid not in out}
+    pool = scheduler.live_instances(Role.DECODE, exclude=state.failed_engines["decode"])
+    served = {builds.get(inst.iid) for inst in pool}
     return {iid for iid in router.monitor.instances if builds.get(iid) not in served}
 
 

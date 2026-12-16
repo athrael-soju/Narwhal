@@ -17,11 +17,18 @@ pytestmark = pytest.mark.anyio
 PROMPT = {"prompt": "hi", "max_tokens": 4}
 
 
+HOLDS = {
+    "ejected": lambda scheduler: scheduler.eject("d0", "liveness"),
+    "quarantined": lambda scheduler: scheduler.quarantine("d0", 60.0),
+}
+
+
+@pytest.mark.parametrize("hold", sorted(HOLDS))
 @pytest.mark.parametrize(
     "queue", [{}, {"queue_capacity": 4, "queue_timeout_s": 5.0}], ids=["no-queue", "queue"]
 )
 async def test_decode_leg_retries_on_build_with_decode_engine(
-    build, connect, make_config, engines, journal, two_builds, queue
+    build, connect, make_config, engines, journal, two_builds, queue, hold
 ):
     fleet = [("p0", Role.PREFILL), ("p1", Role.PREFILL), ("d0", Role.DECODE), ("d1", Role.DECODE)]
     serving = ServingPolicy(retry_base_s=0.001, retry_cap_s=0.001, **queue)
@@ -34,7 +41,7 @@ async def test_decode_leg_retries_on_build_with_decode_engine(
 
     sent = asyncio.create_task(client.post("/v1/completions", json=PROMPT))
     await engines.arrived(1)
-    router.scheduler.eject("d0", "liveness")
+    HOLDS[hold](router.scheduler)
     held.set()
     response = await asyncio.wait_for(sent, 5)
 
