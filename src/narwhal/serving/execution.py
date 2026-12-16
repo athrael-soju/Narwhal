@@ -450,6 +450,7 @@ async def _prepare_once(
     handoff = HandoffLegs(router.engines.kv, router.launches.get(prefill.iid, {}))
     if req.single_leg:
         state.begin_attempt()
+        state.phase = "prefill"
         state.prefill_iid = state.decode_iid = prefill.iid
         state.prefill_role = prefill_role
         router.monitor.prefill_sent(prefill.iid, req.rid)
