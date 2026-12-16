@@ -1,4 +1,4 @@
-"""Runner of ordered external benchmark clients against a router or aggregated engines."""
+"""Runner of ordered external benchmark clients against a router, engines or a frontend."""
 
 from __future__ import annotations
 
@@ -21,8 +21,9 @@ from urllib.parse import urlsplit
 import httpx
 
 DESCRIPTION = (
-    "Run the external benchmark client of each plan point in order against a Narwhal router or "
-    "against aggregated engines, and stop at the first point that does not complete."
+    "Run the external benchmark client of each plan point in order against a Narwhal router, "
+    "aggregated engines, or the frontend of another serving framework, and stop at the first point "
+    "that does not complete."
 )
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
@@ -38,7 +39,7 @@ from tools.measurement.attainment import (
     trace_rate,
 )
 from tools.measurement.benchmark_evidence import EvidenceCollector
-from tools.measurement.engine_checks import Engines
+from tools.measurement.engine_checks import KEEPALIVE, Engines
 
 
 def now() -> str:
@@ -265,9 +266,6 @@ def wait_for_drain(
 
 
 CLIENT_GRACE_S = 10.0
-# Shorter than the 5 s keep-alive of the engine and router servers, so no request reuses a
-# connection that the server is closing.
-KEEPALIVE = httpx.Limits(keepalive_expiry=4.0)
 
 
 def stop_client(process: subprocess.Popen) -> None:
@@ -480,8 +478,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--base",
         required=True,
-        help="URL of the router, of the load balancer of a router pair, or of the load balancer "
-        "in front of the --engine engines",
+        help="URL of the router, a router pair's load balancer, the load balancer in front of the "
+        "--engine engines, or the frontend of the --engine-metrics engines",
     )
     parser.add_argument(
         "--engine",
@@ -493,10 +491,20 @@ def main(argv: list[str] | None = None) -> int:
         "for its queues to empty, instead of the router checks",
     )
     parser.add_argument(
+        "--engine-metrics",
+        action="append",
+        metavar="URL",
+        help="metrics URL of one engine that another serving framework, such as NVIDIA Dynamo or "
+        "llm-d, runs behind the --base frontend, repeated for each engine. List every prefill and "
+        "decode engine. The runner checks that the frontend lists only --model and waits for each "
+        "engine's queues to stay empty for a second, instead of the router checks",
+    )
+    parser.add_argument(
         "--backend",
         choices=backends.names(),
-        help="engine backend of the --engine engines, which sets their metrics path and queue "
-        f"gauges (default: {backends.DEFAULT_BACKEND})",
+        help="engine backend of the --engine or --engine-metrics engines "
+        f"(default: {backends.DEFAULT_BACKEND}). The runner reads this backend's queue gauges "
+        "and appends its metrics path to each --engine URL. --engine-metrics needs vllm",
     )
     parser.add_argument(
         "--state-base",
@@ -504,7 +512,9 @@ def main(argv: list[str] | None = None) -> int:
         "it (default: --base)",
     )
     parser.add_argument(
-        "--model", required=True, help="model ID that the router or every engine must serve"
+        "--model",
+        required=True,
+        help="model ID that the router, the frontend or every --engine engine must serve",
     )
     parser.add_argument(
         "--plan",
@@ -523,16 +533,29 @@ def main(argv: list[str] | None = None) -> int:
         "with its own --router-token-env",
     )
     args = parser.parse_args(argv)
-    urls = [("--base", args.base), ("--state-base", args.state_base)]
+    urls = [("--base", args.base)]
+    urls += [("--state-base", args.state_base)] if args.state_base is not None else []
     urls += [("--engine", url) for url in args.engines or []]
-    if args.engines and (args.state_base or args.router_token_env):
-        parser.error("--state-base and --router-token-env need a Narwhal router, not --engine")
-    if args.backend and not args.engines:
-        parser.error("--backend requires --engine")
-    if len({same_url(url) for url in args.engines or []}) != len(args.engines or []):
-        parser.error("each --engine URL must be different")
+    urls += [("--engine-metrics", url) for url in args.engine_metrics or []]
+    engine_urls = args.engines or args.engine_metrics or []
+    if args.engines and args.engine_metrics:
+        parser.error("--engine and --engine-metrics are mutually exclusive")
+    if engine_urls and (args.state_base or args.router_token_env):
+        parser.error(
+            "--state-base and --router-token-env need a Narwhal router, not --engine or "
+            "--engine-metrics"
+        )
+    if args.backend and not engine_urls:
+        parser.error("--backend requires --engine or --engine-metrics")
+    if args.engine_metrics and args.backend not in (None, "vllm"):
+        parser.error(
+            "--engine-metrics needs --backend vllm, because vLLM counts the requests between "
+            "prefill and decode in its queue gauges"
+        )
+    if len({same_url(url) for url in engine_urls}) != len(engine_urls):
+        parser.error("each --engine or --engine-metrics URL must be different")
     for option, value in urls:
-        url = urlsplit(value or "http://unset")
+        url = urlsplit(value)
         if (
             url.scheme not in ("http", "https")
             or not url.netloc
@@ -544,16 +567,24 @@ def main(argv: list[str] | None = None) -> int:
             parser.error(
                 f"{option} must be an HTTP URL without embedded credentials, query, or fragment"
             )
+        if option == "--engine-metrics" and url.path in ("", "/"):
+            parser.error(
+                "--engine-metrics must be a URL with the path of the metrics page, such as /metrics"
+            )
     if not args.model:
         parser.error("--model must be nonempty")
     signal.signal(signal.SIGTERM, interrupt)
     try:
         plan = load_plan(args.plan)
-        if args.engines and plan.get("evidence"):
-            raise ValueError("evidence reads a router journal, so it can't run with --engine")
+        if engine_urls and plan.get("evidence"):
+            raise ValueError(
+                "the runner reads evidence from a router journal and can't collect it with "
+                "--engine or --engine-metrics"
+            )
         backend = args.backend or backends.DEFAULT_BACKEND
-        engines = Engines(args.engines, backend) if args.engines else None
         base = args.base.rstrip("/")
+        frontend = base if args.engine_metrics else None
+        engines = Engines(engine_urls, backend, frontend) if engine_urls else None
         state_base = args.state_base.rstrip("/") if args.state_base else base
         out = args.out.resolve()
         for point in plan["points"]:
@@ -576,8 +607,10 @@ def main(argv: list[str] | None = None) -> int:
                 "schema": 1,
                 "started_at": now(),
                 "router": None if engines else base,
-                "load_balancer": base if engines else None,
+                "load_balancer": base if args.engines else None,
+                "frontend": frontend,
                 "engines": args.engines,
+                "engine_metrics": args.engine_metrics,
                 "backend": backend if engines else None,
                 "state_base": None if engines else state_base,
                 "expected_model": args.model,

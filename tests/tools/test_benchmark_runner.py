@@ -1,4 +1,4 @@
-"""Tests for benchmark runs through a Narwhal router and across aggregated engines."""
+"""Tests for benchmark runs through a Narwhal router, aggregated engines or a framework frontend."""
 
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, PlainTextResponse, Response
 from starlette.routing import Route
 
-from tools.measurement import benchmark_runner
+from tools.measurement import benchmark_runner, engine_checks
 from tools.measurement.engine_checks import Engines, queue_series, queued
 
 MODEL = "m"
@@ -38,6 +38,10 @@ IDLE_STATE = {
 }
 IDLE = "vllm:num_requests_running 0.0\nvllm:num_requests_waiting 0.0\n"
 BUSY = 'vllm:num_requests_running{model_name="m"} 1.0\nvllm:num_requests_waiting 0.0\n'
+DYNAMO_BUSY = (
+    'vllm:num_requests_running{dynamo_component="prefill",model_name="m"} 1.0\n'
+    'vllm:num_requests_waiting{dynamo_component="prefill",model_name="m"} 0.0\n'
+)
 
 
 class Server:
@@ -61,7 +65,9 @@ class Server:
 
 
 def fake_server(
-    router: bool = False, metrics: Callable[[], Response] | None = None
+    router: bool = False,
+    metrics: Callable[[], Response] | None = None,
+    models: Callable[[], Response] | None = None,
 ) -> tuple[Starlette, list[str]]:
     """Fake engine, or fake router, and the list of models its completions received."""
     seen: list[str] = []
@@ -72,7 +78,9 @@ def fake_server(
 
     routes = [
         Route("/v1/chat/completions", completion, methods=["POST"]),
-        Route("/v1/models", lambda _: JSONResponse({"data": [{"id": MODEL}]})),
+        Route(
+            "/v1/models", lambda _: models() if models else JSONResponse({"data": [{"id": MODEL}]})
+        ),
         Route("/metrics", lambda _: metrics() if metrics else PlainTextResponse(IDLE)),
     ]
     if router:
@@ -83,6 +91,12 @@ def fake_server(
     return Starlette(routes=routes), seen
 
 
+def status_server(*pages: str) -> Starlette:
+    """Fake engine status server whose metrics route returns the given pages, then an idle page."""
+    queue = iter(pages)
+    return Starlette(routes=[Route("/metrics", lambda _: PlainTextResponse(next(queue, IDLE)))])
+
+
 @pytest.fixture
 def serve() -> Iterator[Callable[[Starlette], str]]:
     """Starter of local HTTP servers for fake engines and routers, stopped after the test."""
@@ -90,6 +104,8 @@ def serve() -> Iterator[Callable[[Starlette], str]]:
 
     def start(app: Starlette) -> str:
         servers.append(Server(app))
+        # A first response can take longer than the short drain timeouts of some tests.
+        httpx.get(servers[-1].base, trust_env=False)
         return servers[-1].base
 
     yield start
@@ -137,17 +153,23 @@ def test_engine_run(tmp_path, serve):
     balancer, seen = fake_server()
     plan, statuses = plan_file(tmp_path)
     engines = [serve(fake_server()[0]), serve(fake_server()[0])]
-    argv = ["--base", serve(balancer), "--engine", engines[0], "--engine", engines[1]]
+    base = serve(balancer)
+    argv = ["--base", base, "--engine", engines[0], "--engine", engines[1]]
     out = tmp_path / "out"
     argv += ["--model", MODEL, "--plan", str(plan), "--out", str(out)]
     assert benchmark_runner.main(argv) == 0
     record = result(out)
     assert record["condition"] == "completed"
-    assert [e["models"] for e in record["readiness"]["engines"]] == [[MODEL], [MODEL]]
+    assert record["readiness"]["engines"] == [
+        {"engine": engine, "status": 200, "models": [MODEL]} for engine in ("e1", "e2")
+    ]
     assert record["drain"]["condition"] == "idle"
     assert record["drain"]["started_at"] <= record["drain"]["finished_at"]
     assert len(seen) == 4
     assert json.loads(statuses.read_text()) == [200] * 4
+    manifest = json.loads((out / "manifest.json").read_text())
+    keys = ("router", "load_balancer", "frontend", "engine_metrics")
+    assert [manifest[key] for key in keys] == [None, base, None, None]
 
 
 def test_wrong_engine_model_blocks_run(tmp_path, serve):
@@ -197,12 +219,16 @@ def test_engines_refuse_router_options(tmp_path, capsys, option, message):
     assert message in capsys.readouterr().err
 
 
-def test_engines_refuse_evidence(tmp_path, capsys, monkeypatch):
+@pytest.mark.parametrize(
+    ("flag", "backend"), [("--engine", "sglang"), ("--engine-metrics", "vllm")]
+)
+def test_engines_refuse_evidence(tmp_path, capsys, monkeypatch, flag, backend):
     plan = {"schema": 1, "points": [], "evidence": {"journal_path": "j"}}
     monkeypatch.setattr(benchmark_runner, "load_plan", lambda _: plan)
-    argv = ["--base", "http://127.0.0.1:3", "--engine", "http://127.0.0.1:1", "--model", MODEL]
+    argv = ["--base", "http://127.0.0.1:3", flag, "http://127.0.0.1:1/metrics", "--model", MODEL]
+    argv += ["--backend", backend]
     assert benchmark_runner.main([*argv, "--plan", "p", "--out", str(tmp_path / "out")]) == 1
-    assert "evidence reads a router journal" in capsys.readouterr().err
+    assert "the runner reads evidence from a router journal" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize(
@@ -219,11 +245,11 @@ def test_queued(page, expected):
     assert queued(page, ("vllm:num_requests_running", "vllm:num_requests_waiting")) == expected
 
 
-def test_idle_wait_needs_every_engine(serve):
-    idle, _ = fake_server()
-    busy, _ = fake_server(metrics=lambda: PlainTextResponse(BUSY))
-    with httpx.Client() as client:
-        engines = Engines([serve(idle), serve(busy)], "vllm")
+def test_idle_wait_needs_every_engine():
+    pages = {"idle": IDLE, "busy": BUSY}
+    transport = httpx.MockTransport(lambda r: httpx.Response(200, text=pages[r.url.host]))
+    with httpx.Client(transport=transport) as client:
+        engines = Engines(["http://idle", "http://busy"], "vllm")
         record = engines.wait_idle(client, timeout=0.05, poll_s=0.01)
     assert record["condition"] == "timeout"
     assert record["last"] == {"e1": 0.0, "e2": 1.0}
@@ -381,3 +407,243 @@ def test_router_run_gives_the_evidence_collector_the_attainment_slo(
 
     assert benchmark_runner.main([*argv, "--out", str(tmp_path / "out")]) == 0
     assert slos == [slo]
+
+
+def test_frontend_run(tmp_path, serve, monkeypatch):
+    monkeypatch.setattr(engine_checks, "SETTLE_S", 0.05)
+    frontend, seen = fake_server()
+    plan, statuses = plan_file(tmp_path)
+    base = serve(frontend)
+    pages = [serve(status_server(DYNAMO_BUSY)) + "/metrics", serve(status_server()) + "/metrics"]
+    argv = ["--base", base + "/", "--engine-metrics", pages[0], "--engine-metrics", pages[1]]
+    out = tmp_path / "out"
+    argv += ["--backend", "vllm", "--model", MODEL, "--plan", str(plan), "--out", str(out)]
+    assert benchmark_runner.main(argv) == 0
+    record = result(out)
+    assert record["condition"] == "completed"
+    assert record["readiness"]["frontend"] == {"status": 200, "models": [MODEL]}
+    assert record["initial_drain"]["polls"] == 3
+    assert record["drain"]["last"] == {"e1": 0.0, "e2": 0.0}
+    assert len(seen) == 4
+    assert json.loads(statuses.read_text()) == [200] * 4
+    manifest = json.loads((out / "manifest.json").read_text())
+    keys = ("router", "load_balancer", "frontend", "state_base", "backend")
+    assert [manifest[key] for key in keys] == [None, None, base, None, "vllm"]
+    assert manifest["engine_metrics"] == pages
+
+
+@pytest.mark.parametrize(("flag", "path"), [("--engine", ""), ("--engine-metrics", "/metrics")])
+@pytest.mark.parametrize(
+    ("status", "body", "condition"),
+    [
+        (200, {"data": []}, "model_mismatch"),
+        (200, {"data": [{"id": MODEL}, {"id": "other"}]}, "model_mismatch"),
+        (503, {"error": {"message": "not ready"}}, "models_unavailable"),
+        (200, {"data": [MODEL]}, "probe_error"),
+    ],
+)
+def test_model_list_blocks_run(tmp_path, serve, flag, path, status, body, condition):
+    app, seen = fake_server(models=lambda: JSONResponse(body, status_code=status))
+    plan, _ = plan_file(tmp_path)
+    url = serve(app)
+    argv = ["--base", url, flag, url + path, flag, serve(fake_server()[0]) + path]
+    argv += ["--model", MODEL, "--plan", str(plan), "--out", str(tmp_path / "out")]
+    assert benchmark_runner.main(argv) == 1
+    assert result(tmp_path / "out")["condition"] == condition
+    assert seen == []
+
+
+@pytest.mark.parametrize(
+    ("option", "message"),
+    [
+        (["--engine", "http://127.0.0.1:2"], "are mutually exclusive"),
+        (["--state-base", "http://127.0.0.1:2"], "need a Narwhal router"),
+        (["--router-token-env", "TOKEN"], "need a Narwhal router"),
+        (["--engine-metrics", "HTTP://127.0.0.1:1/metrics/"], "must be different"),
+        (["--engine-metrics", "http://127.0.0.1:2/metrics?a=1"], "without embedded credentials"),
+        (["--engine-metrics", ""], "without embedded credentials"),
+        (["--engine-metrics", "http://127.0.0.1:2"], "path of the metrics page"),
+        (["--engine-metrics", "http://127.0.0.1:2/"], "path of the metrics page"),
+        (["--backend", "sglang"], "needs --backend vllm"),
+    ],
+)
+def test_engine_metrics_refuse_options(tmp_path, capsys, option, message):
+    argv = ["--base", "http://127.0.0.1:3", "--engine-metrics", "http://127.0.0.1:1/metrics"]
+    with pytest.raises(SystemExit):
+        benchmark_runner.main(
+            [*argv, *option, "--model", MODEL, "--plan", "p", "--out", str(tmp_path)]
+        )
+    assert message in capsys.readouterr().err
+
+
+def test_metrics_path_kept(serve, monkeypatch):
+    monkeypatch.setattr(engine_checks, "SETTLE_S", 0.0)
+    app = Starlette(routes=[Route("/system/metrics", lambda _: PlainTextResponse(IDLE))])
+    url = serve(app) + "/system/metrics"
+    with httpx.Client() as client:
+        engines = Engines([url], "vllm", frontend="http://127.0.0.1:1")
+        record = engines.wait_idle(client, timeout=5, poll_s=0.01)
+    assert record["condition"] == "idle"
+
+
+def test_frontend_drain_settles(serve, monkeypatch):
+    monkeypatch.setattr(engine_checks, "SETTLE_S", 0.05)
+    url = serve(status_server(IDLE, BUSY)) + "/metrics"
+    with httpx.Client() as client:
+        engines = Engines([url], "vllm", frontend="http://127.0.0.1:1")
+        record = engines.wait_idle(client, timeout=5, poll_s=0.03)
+    assert record["condition"] == "idle"
+    assert record["polls"] > 3
+
+
+def test_engine_metrics_read_without_api_key(serve, monkeypatch):
+    monkeypatch.setattr(engine_checks, "SETTLE_S", 0.0)
+    with socket.create_server(("127.0.0.1", 0)) as closed:
+        monkeypatch.setenv("ALL_PROXY", f"http://127.0.0.1:{closed.getsockname()[1]}")
+    monkeypatch.delenv("NO_PROXY", raising=False)
+    monkeypatch.delenv("no_proxy", raising=False)
+    seen = []
+
+    def page(request: Request) -> PlainTextResponse:
+        seen.append(request.headers.get("authorization"))
+        return PlainTextResponse(IDLE)
+
+    url = serve(Starlette(routes=[Route("/metrics", page)])) + "/metrics"
+    with httpx.Client(headers={"authorization": "Bearer key"}) as client:
+        Engines([url], "vllm", frontend="http://127.0.0.1:1").wait_idle(client, timeout=5)
+    assert seen == [None]
+
+
+def test_frontend_drain_settles_past_deadline(serve, monkeypatch):
+    monkeypatch.setattr(engine_checks, "SETTLE_S", 0.5)
+    url = serve(status_server(BUSY, BUSY)) + "/metrics"
+    with httpx.Client() as client:
+        engines = Engines([url], "vllm", frontend="http://127.0.0.1:1")
+        record = engines.wait_idle(client, timeout=0.55, poll_s=0.2)
+
+    assert record["condition"] == "idle"
+
+
+def test_frontend_drain_settles_past_deadline_on_slow_page(serve, monkeypatch):
+    monkeypatch.setattr(engine_checks, "SETTLE_S", 0.8)
+
+    def page(_: Request) -> PlainTextResponse:
+        threading.Event().wait(0.15)
+        return PlainTextResponse(IDLE)
+
+    url = serve(Starlette(routes=[Route("/metrics", page)])) + "/metrics"
+    with httpx.Client() as client:
+        engines = Engines([url], "vllm", frontend="http://127.0.0.1:1")
+        record = engines.wait_idle(client, timeout=0.4, poll_s=0.02)
+
+    assert record["condition"] == "idle"
+
+
+def test_frontend_drain_idle_after_deadline_times_out(serve, monkeypatch):
+    monkeypatch.setattr(engine_checks, "SETTLE_S", 0.05)
+    url = serve(status_server(BUSY)) + "/metrics"
+    with httpx.Client() as client:
+        engines = Engines([url], "vllm", frontend="http://127.0.0.1:1")
+        record = engines.wait_idle(client, timeout=0.2, poll_s=0.4)
+
+    assert record["condition"] == "timeout"
+
+
+def test_frontend_drain_waits_a_second(serve):
+    url = serve(status_server()) + "/metrics"
+    with httpx.Client() as client:
+        engines = Engines([url], "vllm", frontend="http://127.0.0.1:1")
+        record = engines.wait_idle(client, timeout=5, poll_s=0.05)
+
+    assert record["condition"] == "idle"
+    assert record["elapsed_s"] >= 1.0
+
+
+def test_frontend_drain_of_slow_busy_pages_times_out(serve, monkeypatch):
+    monkeypatch.setattr(engine_checks, "SETTLE_S", 0.5)
+
+    def page(_: Request) -> PlainTextResponse:
+        threading.Event().wait(0.3)
+        return PlainTextResponse(BUSY)
+
+    base = serve(Starlette(routes=[Route("/{engine}", page)]))
+    with httpx.Client() as client:
+        engines = Engines([f"{base}/{i}" for i in range(2)], "vllm", frontend="http://127.0.0.1:1")
+        record = engines.wait_idle(client, timeout=0.3, poll_s=0.02)
+
+    assert record["condition"] == "timeout"
+    assert record["last"] == {"e1": 1.0, "e2": 1.0}
+
+
+def test_idle_wait_on_slow_busy_engine_times_out(serve):
+    def page(_: Request) -> PlainTextResponse:
+        threading.Event().wait(0.03)
+        return PlainTextResponse(BUSY)
+
+    url = serve(Starlette(routes=[Route("/metrics", page)]))
+    with httpx.Client() as client:
+        record = Engines([url], "vllm").wait_idle(client, timeout=0.01, poll_s=0.01)
+
+    assert record["condition"] == "timeout"
+    assert record["last"] == {"e1": 1.0}
+
+
+def test_hung_pages_hold_drain_one_settle(serve, monkeypatch):
+    monkeypatch.setattr(engine_checks, "SETTLE_S", 0.5)
+    release = threading.Event()
+    reads: list[str] = []
+
+    def page(request: Request) -> PlainTextResponse:
+        reads.append(request.url.path)
+        if request.url.path != "/1" and reads.count(request.url.path) > 1:
+            release.wait(5)
+        return PlainTextResponse(IDLE)
+
+    base = serve(Starlette(routes=[Route("/{engine}", page)]))
+    with httpx.Client() as client:
+        engines = Engines([f"{base}/{i}" for i in range(4)], "vllm", frontend="http://127.0.0.1:1")
+        record = engines.wait_idle(client, timeout=0.3, poll_s=0.02)
+    release.set()
+
+    assert record["condition"] == "metrics_missing"
+    assert record["last"] == {"e1": None, "e2": 0.0, "e3": None, "e4": None}
+    assert record["elapsed_s"] < 1.0
+
+
+def test_hung_read_retried_before_deadline(serve, monkeypatch):
+    monkeypatch.setattr(engine_checks, "READ_S", 0.3)
+    release = threading.Event()
+    reads: list[int] = []
+
+    def page(_: Request) -> PlainTextResponse:
+        reads.append(1)
+        if len(reads) == 1:
+            release.wait(5)
+        threading.Event().wait(0.15)
+        return PlainTextResponse(IDLE)
+
+    url = serve(Starlette(routes=[Route("/metrics", page)]))
+    with httpx.Client() as client:
+        record = Engines([url], "vllm").wait_idle(client, timeout=2, poll_s=0.01)
+    release.set()
+
+    assert record["condition"] == "idle"
+    assert record["polls"] == 2
+
+
+def test_non_finite_gauge_as_text():
+    page = "vllm:num_requests_running NaN\nvllm:num_requests_waiting 0.0\n"
+    transport = httpx.MockTransport(lambda _: httpx.Response(200, text=page))
+    with httpx.Client(transport=transport) as client:
+        record = Engines(["http://e1"], "vllm").wait_idle(client, timeout=0.05, poll_s=0.01)
+    assert record["condition"] == "timeout"
+    assert record["last"] == {"e1": "nan"}
+    json.dumps(record, allow_nan=False)
+
+
+@pytest.mark.parametrize("option", [["--base", ""], ["--state-base", ""], ["--engine", ""]])
+def test_empty_url_is_refused(tmp_path, capsys, option):
+    argv = ["--base", "http://127.0.0.1:3", *option, "--model", MODEL, "--plan", "p"]
+    with pytest.raises(SystemExit):
+        benchmark_runner.main([*argv, "--out", str(tmp_path)])
+    assert "must be an HTTP URL" in capsys.readouterr().err
