@@ -21,7 +21,7 @@
 {{- range $config.scrape_configs }}
 {{- $_ := set $jobs .job_name . }}
 {{- end }}
-{{- range list "narwhal-router" "engines" "sidecars" }}
+{{- range list "narwhal-router" "engines" "sidecars" "gpus" }}
 {{- if not (hasKey $jobs .) }}
 {{- fail (printf "src/narwhal/observability/stack/prometheus.yml has no job %s, which the alert rules read" .) }}
 {{- end }}
@@ -117,6 +117,48 @@ spec:
     - targetLabel: job
       replacement: engines
     {{- include "narwhal.relabelings" (dict "configs" $engines.relabel_configs "fleet" $fleet) | fromJsonArray | toYaml | nindent 4 }}
+{{- with .gpuMetrics }}
+{{- if .enabled }}
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: {{ $.Release.Name }}-gpus
+  labels:
+    {{- toYaml $labels | nindent 4 }}
+spec:
+  namespaceSelector:
+    matchNames: [{{ .namespace | quote }}]
+  selector:
+    matchLabels:
+      {{- toYaml .podLabels | nindent 6 }}
+  podMetricsEndpoints:
+    - port: {{ .port | quote }}
+      path: /metrics
+      interval: {{ $interval }}
+      relabelings:
+        - targetLabel: job
+          replacement: gpus
+        # The exporter labels each GPU series with the namespace, pod and container that use the
+        # GPU, so the target keeps none of its own.
+        - action: labeldrop
+          regex: container|endpoint|namespace|pod
+        {{- include "narwhal.relabelings" (dict "configs" (index $jobs "gpus").relabel_configs "fleet" $fleet) | fromJsonArray | toYaml | nindent 8 }}
+      metricRelabelings:
+        # A Prometheus with enforcedNamespaceLabel gives the target a namespace label and renames
+        # the exporter's to exported_namespace.
+        - sourceLabels: [exported_namespace]
+          regex: "(.+)"
+          targetLabel: namespace
+        - action: keep
+          sourceLabels: [namespace, pod]
+          regex: {{ printf "%s;engine-([0-9]+)" $namespace | quote }}
+        - sourceLabels: [pod]
+          regex: "engine-([0-9]+)"
+          targetLabel: iid
+          replacement: "n${1}"
+{{- end }}
+{{- end }}
 ---
 apiVersion: monitoring.coreos.com/v1
 kind: PrometheusRule

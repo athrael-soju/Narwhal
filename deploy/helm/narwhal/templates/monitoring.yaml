@@ -18,6 +18,15 @@
 {{- $config = replace "<<alertmanager_scheme>>" $alertmanager.scheme $config }}
 {{- $config = replace "<<alertmanager_path>>" ($alertmanager.path | trimSuffix "/" | default "/" | toJson) $config }}
 {{- $config = replace "<<alertmanagers>>" (ternary (quote $alertmanager.host) "" (ne .alertmanagerUrl "")) $config }}
+{{- $gpus := .gpuMetrics | default (dict) }}
+{{- if $gpus.enabled }}
+{{- $selector := list }}
+{{- range $key, $value := $gpus.podLabels }}
+{{- $selector = append $selector (printf "%s=%s" $key $value) }}
+{{- end }}
+{{- $job := include "narwhal.gpuJob" (dict "gpus" $gpus "selector" (join "," $selector) "namespace" $.Release.Namespace "fleet" (.fleet | default $.Release.Name)) }}
+{{- $config = printf "%s  %s\n" $config $job }}
+{{- end }}
 {{- /* Keep in step with the target files that src/narwhal/observability/stack/artifacts.py stages. */}}
 {{- $routerTargets := printf "[\n  {\n    \"targets\": [\n      \"%s\",\n      \"%s\"\n    ]\n  }\n]\n" (index $routers 0) (index $routers 1) }}
 {{- $prometheus := dict
@@ -26,6 +35,7 @@
   "router.json" $routerTargets
   "witness.json" "[]\n"
   "tools.json" "[]\n"
+  "gpus.json" "[]\n"
 }}
 ---
 apiVersion: v1
@@ -62,7 +72,13 @@ spec:
         {{ include "narwhal.group" $root }}/config-sha256: {{ toJson $prometheus | sha256sum }}
     spec:
       enableServiceLinks: false
+      {{- if $gpus.enabled }}
+      # Prometheus lists the DCGM exporter pods through the Role in the exporter's namespace.
+      serviceAccountName: prometheus
+      automountServiceAccountToken: true
+      {{- else }}
       automountServiceAccountToken: false
+      {{- end }}
       securityContext:
         runAsNonRoot: true
         runAsUser: 65534
@@ -131,6 +147,7 @@ spec:
                     - {key: router.json, path: targets/router.json}
                     - {key: witness.json, path: targets/witness.json}
                     - {key: tools.json, path: targets/tools.json}
+                    - {key: gpus.json, path: targets/gpus.json}
               - configMap:
                   name: {{ include "narwhal.fleet.sidecarTargets" $root }}
                   optional: true
@@ -151,6 +168,45 @@ spec:
           {{- else }}
           emptyDir: {}
           {{- end }}
+{{- if $gpus.enabled }}
+{{- $access := printf "%s-%s-prometheus" $.Release.Namespace $.Release.Name }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: prometheus
+  labels:
+    {{- include "narwhal.labels" (dict "root" $root "component" "prometheus") | nindent 4 }}
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $access }}
+  namespace: {{ $gpus.namespace }}
+  labels:
+    {{- include "narwhal.labels" (dict "root" $root "component" "prometheus") | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $access }}
+  namespace: {{ $gpus.namespace }}
+  labels:
+    {{- include "narwhal.labels" (dict "root" $root "component" "prometheus") | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $access }}
+subjects:
+  - kind: ServiceAccount
+    name: prometheus
+    namespace: {{ $.Release.Namespace }}
+{{- end }}
 {{- with .prometheus.storage }}
 ---
 apiVersion: v1

@@ -114,3 +114,122 @@ def test_the_chart_accepts_the_units_of_kubernetes(tmp_path):
     with pytest.raises(subprocess.CalledProcessError) as refused:
         render(values, tmp_path)
     assert "/state/size" in refused.value.stderr
+
+
+ENGINE_GPU_RULES = [
+    {"source_labels": ["namespace", "pod"], "regex": "example;engine-([0-9]+)", "action": "keep"},
+    {
+        "source_labels": ["pod"],
+        "regex": "engine-([0-9]+)",
+        "target_label": "iid",
+        "replacement": "n${1}",
+    },
+]
+
+
+@pytest.mark.slow
+def test_the_chart_prometheus_keeps_the_gpu_series_of_the_engine_pods(tmp_path):
+    objects = render(chart_check.gpu_metrics(), tmp_path)
+
+    config = yaml.safe_load(objects["ConfigMap", "prometheus"]["data"]["prometheus.yml"])
+    jobs = {job["job_name"]: job for job in config["scrape_configs"]}
+    [discovery] = jobs["gpus-kubernetes"]["kubernetes_sd_configs"]
+    assert discovery["namespaces"] == {"names": ["gpu-operator"]}
+    assert discovery["selectors"] == [{"role": "pod", "label": "app=nvidia-dcgm-exporter"}]
+    assert jobs["gpus-kubernetes"]["metric_relabel_configs"] == ENGINE_GPU_RULES
+
+
+@pytest.mark.slow
+def test_the_chart_prometheus_configuration_with_gpu_metrics_passes_promtool(tmp_path, promtool):
+    objects = render(chart_check.gpu_metrics(), tmp_path)
+    config = objects["ConfigMap", "prometheus"]["data"]["prometheus.yml"]
+    (tmp_path / "prometheus.yml").write_text(config)
+
+    checked = promtool("check", "config", "--syntax-only", "prometheus.yml", folder=tmp_path)
+
+    assert checked.returncode == 0, checked.stdout + checked.stderr
+
+
+@pytest.mark.slow
+def test_the_chart_prometheus_reads_only_the_pods_of_the_exporter_namespace(tmp_path):
+    objects = render(chart_check.gpu_metrics(), tmp_path)
+
+    role = objects["Role", "example-narwhal-prometheus"]
+    binding = objects["RoleBinding", "example-narwhal-prometheus"]
+    spec = objects["Deployment", "prometheus"]["spec"]["template"]["spec"]
+    assert role["metadata"]["namespace"] == "gpu-operator"
+    assert role["rules"] == [
+        {"apiGroups": [""], "resources": ["pods"], "verbs": ["get", "list", "watch"]}
+    ]
+    assert binding["subjects"] == [
+        {"kind": "ServiceAccount", "name": "prometheus", "namespace": "example"}
+    ]
+    assert (spec["serviceAccountName"], spec["automountServiceAccountToken"]) == (
+        "prometheus",
+        True,
+    )
+
+
+@pytest.mark.slow
+def test_the_chart_prometheus_mounts_no_token_without_gpu_metrics(tmp_path):
+    objects = render(chart_check.values(), tmp_path)
+
+    spec = objects["Deployment", "prometheus"]["spec"]["template"]["spec"]
+    assert spec["automountServiceAccountToken"] is False
+    assert ("ServiceAccount", "prometheus") not in objects
+    assert ("Role", "example-narwhal-prometheus") not in objects
+
+
+@pytest.mark.slow
+def test_the_cluster_gpu_monitor_keeps_the_gpu_series_of_the_engine_pods(tmp_path):
+    objects = render(chart_check.cluster_gpu_metrics(), tmp_path)
+
+    spec = objects["PodMonitor", "narwhal-gpus"]["spec"]
+    [endpoint] = spec["podMetricsEndpoints"]
+    assert spec["namespaceSelector"] == {"matchNames": ["gpu-operator"]}
+    assert spec["selector"] == {"matchLabels": {"app": "nvidia-dcgm-exporter"}}
+    assert endpoint["metricRelabelings"][-2:] == [
+        {
+            "action": "keep",
+            "sourceLabels": ["namespace", "pod"],
+            "regex": "example;engine-([0-9]+)",
+        },
+        {
+            "sourceLabels": ["pod"],
+            "regex": "engine-([0-9]+)",
+            "targetLabel": "iid",
+            "replacement": "n${1}",
+        },
+    ]
+
+
+@pytest.mark.slow
+def test_the_cluster_gpu_monitor_reads_the_exporter_namespace_label(tmp_path):
+    objects = render(chart_check.cluster_gpu_metrics(), tmp_path)
+
+    [endpoint] = objects["PodMonitor", "narwhal-gpus"]["spec"]["podMetricsEndpoints"]
+    assert endpoint["metricRelabelings"][0] == {
+        "sourceLabels": ["exported_namespace"],
+        "regex": "(.+)",
+        "targetLabel": "namespace",
+    }
+
+
+@pytest.mark.slow
+def test_the_chart_prometheus_mounts_every_target_file_it_reads(tmp_path):
+    objects = render(chart_check.values(), tmp_path)
+
+    config = yaml.safe_load(objects["ConfigMap", "prometheus"]["data"]["prometheus.yml"])
+    read = {
+        path
+        for job in config["scrape_configs"]
+        for discovery in job.get("file_sd_configs", [])
+        for path in discovery["files"]
+    }
+    volume = objects["Deployment", "prometheus"]["spec"]["template"]["spec"]["volumes"][0]
+    mounted = {
+        f"/etc/prometheus/{item['path']}"
+        for source in volume["projected"]["sources"]
+        for item in next(iter(source.values()))["items"]
+    }
+    assert read <= mounted
