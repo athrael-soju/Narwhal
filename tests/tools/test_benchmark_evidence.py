@@ -288,6 +288,17 @@ def two_engines(collect, monkeypatch):
     return EXPORTERS | {"n2": {"url": "http://gpus-b:9400/metrics", "gpus": [OTHER]}}
 
 
+def test_evidence_spans_the_time_in_which_every_exporter_answered(collect, monkeypatch):
+    clock = iter([10.0, 10.5, 14.0, 14.5])
+    clocks = SimpleNamespace(time=lambda: next(clock), monotonic=time.monotonic)
+    monkeypatch.setattr(benchmark_evidence, "time", clocks)
+    exporters = EXPORTERS | {"n2": {"url": "http://gpus-b:9400/metrics", "gpus": [OTHER]}}
+
+    gpu = collect(exporters, SLO)[0]["gpu"]
+
+    assert (gpu["span_s"], gpu["energy_source"]) == (3.5, "mixed")
+
+
 def test_evidence_reads_each_engine_from_its_own_exporter(collect, two_engines):
     evidence, _ = collect(two_engines, SLO)
 

@@ -153,10 +153,14 @@ def gpu_evidence(
     timelines: dict[tuple[str, str], list[tuple[float, dict[str, float]]]] = {
         (iid, gpu): [] for iid, exporter in exporters.items() for gpu in exporter["gpus"]
     }
-    reads = []
+    firsts: dict[str, float] = {}
+    lasts: dict[str, float] = {}
     for item in samples:
         read_at = item.get("read_at", {})
-        reads += [at for name, at in read_at.items() if name.startswith("gpu:")]
+        for name, at in read_at.items():
+            if name.startswith("gpu:"):
+                firsts.setdefault(name, at)
+                lasts[name] = at
         for iid, exporter in exporters.items():
             name = f"gpu:{urls.index(exporter['url'])}"
             text = item.get(name)
@@ -164,9 +168,13 @@ def gpu_evidence(
                 continue
             for gpu, reading in gpu_readings(text, exporter["gpus"]).items():
                 timelines.setdefault((iid, gpu), []).append((read_at[name], reading))
-    if not reads:
+    if not firsts:
         return None
-    start, end = span or (min(reads), max(reads))
+    # Each sample reads the exporters one after another, so the span without client records
+    # covers the time in which every exporter answered.
+    start, end = span or (max(firsts.values()), min(lasts.values()))
+    if start > end:
+        start, end = min(firsts.values()), max(lasts.values())
     usage = gpu_usage(timelines, start, end)
     if usage is None:
         return None

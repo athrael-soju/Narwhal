@@ -155,18 +155,22 @@ def load_plan(path: Path) -> dict:
                 "evidence.engine_metrics_urls requires engine names and HTTP metrics URLs"
             )
         exporters = evidence.get("gpu_metrics", {})
-        if not isinstance(exporters, dict) or any(
-            key not in urls
-            or not isinstance(item, dict)
-            or not isinstance(item.get("url"), str)
-            or not item["url"].startswith(("http://", "https://"))
-            or not isinstance(item.get("gpus"), list)
-            or not item["gpus"]
-            or not all(isinstance(gpu, str) and GPU_UUID.fullmatch(gpu) for gpu in item["gpus"])
-            for key, item in exporters.items()
+        if (
+            not isinstance(exporters, dict)
+            or (exporters and set(exporters) != set(urls))
+            or any(
+                key not in urls
+                or not isinstance(item, dict)
+                or not isinstance(item.get("url"), str)
+                or not item["url"].startswith(("http://", "https://"))
+                or not isinstance(item.get("gpus"), list)
+                or not item["gpus"]
+                or not all(isinstance(gpu, str) and GPU_UUID.fullmatch(gpu) for gpu in item["gpus"])
+                for key, item in exporters.items()
+            )
         ):
             raise ValueError(
-                "set evidence.gpu_metrics to a map from engine names in "
+                "set evidence.gpu_metrics to a map from each engine name in "
                 "evidence.engine_metrics_urls to {url: an HTTP metrics URL, gpus: the engine's "
                 "GPU UUIDs}"
             )

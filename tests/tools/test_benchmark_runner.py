@@ -283,6 +283,21 @@ def test_evidence_refuses_an_unusable_gpu_exporter(tmp_path, exporters, benchmar
         benchmark_runner.load_plan(path)
 
 
+def test_evidence_refuses_gpu_exporters_that_miss_an_engine(tmp_path, benchmark_identity):
+    path, _ = plan_file(tmp_path)
+    urls = EVIDENCE["engine_metrics_urls"] | {"n2": "http://10.0.1.2:8001/metrics"}
+    exporters = {"n1": {"url": EXPORTER, "gpus": [GPU]}}
+    evidence = EVIDENCE | {
+        "identity": benchmark_identity,
+        "engine_metrics_urls": urls,
+        "gpu_metrics": exporters,
+    }
+    path.write_text(json.dumps(json.loads(path.read_text()) | {"evidence": evidence}))
+
+    with pytest.raises(ValueError, match=r"evidence\.gpu_metrics"):
+        benchmark_runner.load_plan(path)
+
+
 def test_evidence_accepts_a_gpu_exporter(tmp_path, benchmark_identity):
     path, _ = plan_file(tmp_path)
     exporters = {"n1": {"url": EXPORTER, "gpus": [GPU]}}
