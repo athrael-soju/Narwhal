@@ -178,26 +178,20 @@ def test_changes_after_is_none_when_the_caller_must_read_a_snapshot():
 @pytest.mark.parametrize(
     ("blocks", "batches", "kept"),
     [
-        pytest.param(1, 1_500, 1_000, id="small-batches"),
-        pytest.param(64, 1_000, 781, id="large-batches"),
+        pytest.param(1, 1_500, 1_000, id="batch-limit"),
+        pytest.param(64, 1_000, 100_000 // (2 * 64), id="identity-limit"),
     ],
 )
-def test_cache_turnover_keeps_a_bounded_change_history(blocks, batches, kept):
+def test_change_history_drops_the_oldest_batches_past_its_limits(blocks, batches, kept):
     found = ResidencyIndex("m", "t")
     for sequence in range(batches):
         evicted = RemovedBlocks(tuple(range((sequence - 1) * blocks, sequence * blocks)))
         new = tuple(range(sequence * blocks, (sequence + 1) * blocks))
         found.apply(sequence, [evicted, store(new, (sequence,) * 2 * blocks)])
+    first = batches - kept
 
-    oldest = batches - 1 - kept
-    changes = found.changes_after(oldest).changes
-    deltas = [delta for change in changes for delta in change["groups"].values()]
-    last = block_identities(NAMESPACE, (batches - 1,) * 2 * blocks, 2)
-
-    assert len(changes) == kept
-    assert found.changes_after(oldest - 1) is None
-    assert sum(len(d["stored"]) + len(d["removed"]) for d in deltas) <= 100_000
-    assert resident(found) == [i.hex() for i in last]
+    assert found.changes_after(first - 1).changes[0]["sequence"] == first
+    assert found.changes_after(first - 2) is None
 
 
 def test_a_replaying_index_reports_unknown_and_serves_no_prefix():

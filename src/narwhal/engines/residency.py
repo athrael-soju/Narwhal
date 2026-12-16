@@ -20,8 +20,8 @@ from .kv_events import (
 
 MAX_RESIDENT_BLOCKS = 1_000_000
 MAX_TRACKED_PAGES = 4_000_000
-# The router reads the changes every controller.monitor_interval_s, so it needs only the latest
-# seconds of history. Each retained identity holds about 50 bytes of sidecar memory.
+# Each retained identity holds about 50 bytes of sidecar memory, and a router that falls behind
+# the retained changes reads a snapshot.
 MAX_RETAINED_CHANGES = 1_000
 MAX_RETAINED_CHANGE_BLOCKS = 100_000
 FULL_KINDS = frozenset({None, "full_attention", "mla_attention", "sink_full_attention"})

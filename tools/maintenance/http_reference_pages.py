@@ -850,9 +850,9 @@ SIDECAR = Page(
             "`sequence`, `block_size`, `reason` and the list of `changes`. Each change has its "
             "`sequence`, whether it `cleared` the cache, and the identities `stored` and "
             "`removed` in each group. The sidecar keeps the changes of the latest "
-            f"{MAX_RETAINED_CHANGES:,} cache-event batches. When those changes list more than "
-            f"{MAX_RETAINED_CHANGE_BLOCKS:,} stored and removed identities in total, the sidecar "
-            "drops the oldest batches until they fit.",
+            f"{MAX_RETAINED_CHANGES:,} cache-event batches, up to "
+            f"{MAX_RETAINED_CHANGE_BLOCKS:,} stored and removed identities in total. Past that "
+            "total, the sidecar drops the oldest batches and always keeps the latest one.",
             table(
                 STATUS,
                 ("The changes were read", "200"),
