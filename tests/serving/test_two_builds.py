@@ -132,3 +132,20 @@ async def test_leg_waits_for_first_seat_of_its_build(
     await asyncio.gather(*sent)
 
     assert [len(engines.legs(iid)) for iid in ("d0", "d1", "d2")] == [1, 2, 0]
+
+
+@pytest.mark.parametrize("suspect", ["p1", "d1"])
+async def test_inference_probe_pairs_suspect_within_its_build(
+    build, connect, make_config, engines, two_builds, suspect
+):
+    fleet = [("p0", Role.PREFILL), ("p1", Role.PREFILL), ("d0", Role.DECODE), ("d1", Role.DECODE)]
+    app = build(make_config(fleet, backend="sglang", connector="mooncake"))
+    router = app.state.router
+    two_builds(router, ["p1", "d1"])
+    await connect(app)
+
+    router.verifier.start(suspect, "verify_inference")
+    await asyncio.gather(*router.verifier.tasks)
+
+    probed = {host for host, path, _ in engines.requests if path == "/v1/completions"}
+    assert probed == {"p1", "d1"}
