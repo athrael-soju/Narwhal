@@ -234,6 +234,9 @@ class RoleChanges:
                 details=decision_details,
             )
 
+        if self.scheduler.builds is not None:
+            blocked("roles hold while the router accepts two engine builds")
+            return None
         if waiting := self.scheduler.availability.switch_waits:
             blocked(f"role switch of {min(waiting)} waits for the router's own resources")
             return None

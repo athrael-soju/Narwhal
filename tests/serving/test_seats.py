@@ -8,8 +8,9 @@ import dataclasses
 import pytest
 
 from narwhal.profiling.store import ProfileStore
+from narwhal.serving.execution import _seated_decode_engines
 from narwhal.serving.seats import prefill_seats
-from narwhal.types import Role
+from narwhal.types import Phase, Request, Role
 
 from .conftest import MODEL, profile
 
@@ -57,3 +58,15 @@ def test_prefill_seats_follow_queue_price(build, make_config, queue, seats):
     router.input_lengths.add(1000)
 
     assert prefill_seats(router, "p0") == seats
+
+
+def test_full_decode_engine_of_build_waits_for_its_seat(build, make_config):
+    four = (("p0", Role.PREFILL), ("p1", Role.PREFILL), ("d0", Role.DECODE), ("d1", Role.DECODE))
+    router = build(make_config(four, pin=True)).state.router
+    router.scheduler.builds = {"p0": "current", "p1": "next", "d0": "current", "d1": "next"}
+    router.sequence_limits["d0"] = 1
+    router.monitor.dispatched("d0", Request("r0", 100, Phase.DECODE, prefill_instance="p0"))
+
+    leg = Request("r1", 100, Phase.DECODE, prefill_instance="p0")
+
+    assert _seated_decode_engines(router, leg, set()) == set()

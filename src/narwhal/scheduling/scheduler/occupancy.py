@@ -205,13 +205,18 @@ def decode_occupancy(
     seats: Mapping[str, int] | None = None,
     expected_output: Callable[[Request], int] | None = None,
     queue_unattested: bool = False,
+    build: str | None = None,
 ) -> DecodeOccupancy | None:
     """Projected occupancy of the live decode engines, or None when one has no request limit.
 
     With `queue_unattested`, legs past the request limit of an engine with no attested sequence
-    limit wait for a seat.
+    limit wait for a seat. With a build, while two builds are accepted, only the engines and
+    the requests of that build count.
     """
+    builds = scheduler.builds if build is not None else None
     engines = tuple(scheduler.live_instances(Role.DECODE))
+    if builds is not None:
+        engines = tuple(inst for inst in engines if builds.get(inst.iid) == build)
     if not engines:
         return None
     estimate = expected_output or (lambda r: r.wanted_len)
@@ -244,6 +249,8 @@ def decode_occupancy(
     prefilling: list[tuple[float, Request]] = []
     own_prefill: dict[str, float] = {}
     for inst in scheduler.monitor.instances.values():
+        if builds is not None and builds.get(inst.iid) != build:
+            continue
         prefill_profile = scheduler.profiles.get(inst.iid)
         queue: list[Request] = []
         for r in inst.prefill.values():
@@ -284,7 +291,12 @@ def decode_occupancy(
                 heapq.heapreplace(free, start + last)
             seat_waits.append((start, (0.0, last, kv), r))
     seat_waits.sort(key=lambda row: row[0])
-    waiting = [r for r in scheduler.monitor.waiting.values() if r.phase is Phase.DECODE]
+    waiting = [
+        r
+        for r in scheduler.monitor.waiting.values()
+        if r.phase is Phase.DECODE
+        and (builds is None or builds.get(r.prefill_instance or "") == build)
+    ]
     legs = {rid for inst in scheduler.monitor.instances.values() for rid in inst.decode}
     legs.update(r.rid for r in waiting)
     handoffs = [
@@ -378,6 +390,7 @@ def decode_check(
     expected_output: Callable[[Request], int] | None = None,
     post_seat_s: float = 0.0,
     slot_headroom_s: float = 0.0,
+    build: str | None = None,
 ) -> DecodeCheck:
     """Decode admission check of a request against slot wait, KV capacity and TPOT."""
     estimate = expected_output or (lambda r: r.wanted_len)
@@ -386,6 +399,7 @@ def decode_check(
         request.input_len,
         seats=seats,
         expected_output=estimate,
+        build=build,
     )
     if occupancy is None:
         return DecodeCheck(None)

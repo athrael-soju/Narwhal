@@ -181,9 +181,13 @@ async def _place(
     def lost_decode() -> None:
         scheduler = router.scheduler
         out = scheduler.ejected.keys() | scheduler.draining
-        if all(
-            inst.iid in out for inst in router.monitor.pool(Role.DECODE)
-        ) and scheduler.roles.busy_donors(Role.DECODE):
+        pool = router.monitor.pool(Role.DECODE)
+        if scheduler.builds is not None:
+            # Roles hold while two builds are accepted, so a role change cannot add a decode engine.
+            other = scheduler.other_builds(req.prefill_instance)
+            if all(inst.iid in out or inst.iid in other for inst in pool):
+                raise NoEngine("no schedulable engines of its build for the decode role")
+        elif all(inst.iid in out for inst in pool) and scheduler.roles.busy_donors(Role.DECODE):
             raise NoEngine("no schedulable engines for the decode role")
 
     hold = placement_hold(router, phase)
@@ -240,6 +244,10 @@ def _seated_decode_engines(router: NarwhalRouter, request: Request, exclude: set
 
     Engines that tie, as when no output length is known, are ordered by the legs past their seats.
     """
+    builds = router.scheduler.builds
+    build = None if builds is None else builds.get(request.prefill_instance or "")
+    if build is not None:
+        exclude = exclude | router.scheduler.other_builds(request.prefill_instance)
     pool = router.scheduler.live_instances(Role.DECODE, exclude=exclude)
     seats = {inst.iid: decode_seats(router, inst.iid) for inst in pool}
     full = {inst.iid for inst in pool if seats[inst.iid] and len(inst.decode) >= seats[inst.iid]}
@@ -251,6 +259,7 @@ def _seated_decode_engines(router: NarwhalRouter, request: Request, exclude: set
         seats=decode_seat_map(router),
         expected_output=router.controller.demand.output_estimator(),
         queue_unattested=True,
+        build=build,
     )
     if occupancy is None:
         return set()
@@ -312,6 +321,7 @@ def _decode_slot_check(
     own = (state.admission_price or {}).get("own_prefill_s")
     headroom = router.scheduler.slot_headroom.seconds(SLOT_HEADROOM_SHARE * router.cfg.slo.ttft_s)
     ready_s = router.scheduler.prefill_ready_s(req, prefill)
+    builds = router.scheduler.builds
     check = decode_check(
         router.scheduler,
         req,
@@ -322,6 +332,7 @@ def _decode_slot_check(
         expected_output=router.controller.demand.output_estimator(),
         post_seat_s=own if own is not None and router.engines.kv.concurrent else 0.0,
         slot_headroom_s=headroom,
+        build=None if builds is None else builds.get(prefill.iid),
     )
     if state.admission_price is not None:
         state.admission_price["slot_wait_s"] = check.slot_wait_s
