@@ -76,7 +76,7 @@ AUTHENTICATION = "[Authentication](control.md#authentication)"
 LIFECYCLE_DOCUMENT = "[lifecycle document](../files/router-state.md#lifecycle-document)"
 MEMBERSHIP_ERRORS = "Every response carries the membership document. A refusal sets `error`."
 BUILDS_DOCUMENT = "[engine builds document](../files/router-state.md#engine-builds-document)"
-BUILD_ERRORS = f"Every response carries the {BUILDS_DOCUMENT}. A refusal sets `error`."
+BUILD_ERRORS = f"Every response carries the {BUILDS_DOCUMENT}, with `error` set on a refusal."
 
 COMPLETIONS = Page(
     path="reference/http-api/completions.md",
@@ -672,7 +672,8 @@ CONTROL = Page(
             "and requires every field that the backend attests. Any field may differ from the "
             "current build except the model and cache-geometry fields: `model_architecture`, "
             "`model_dtype`, `kv_heads`, `head_size`, `hidden_layers` and `kv_cache_dtype`. The "
-            "router names the field in its refusal, and accepts one next build at a time. For a "
+            "router refuses a contract equal to the current build, names the field in its "
+            "refusal, and accepts one next build at a time. For a "
             "repeated request with the same contract, the router replaces the bound engines and "
             "refuses to unbind an engine that runs the next build.\n\n"
             + table(
@@ -681,10 +682,10 @@ CONTROL = Page(
                 ("No control token", "401"),
                 (
                     "The fleet file lacks a complete `engine_contract` or sets "
-                    "`engine_restart_policy: whole_wave`, the router runs with a lease "
-                    "(`--lease-path`, `--kubernetes-lease` or `--lease-url`) or a standby peer "
-                    "(`--standby-of`), the router accepts another next build, or the contract or "
-                    "engine list breaks a rule of this route",
+                    "`recovery.engine_restart_policy` to `whole_wave`, the router runs with a "
+                    "lease (`--lease-path`, `--kubernetes-lease` or `--lease-url`) or a standby "
+                    "peer (`--standby-of`), the router accepts another next build, or the "
+                    "contract or engine list breaks a rule of this route",
                     "409",
                 ),
                 (
@@ -707,8 +708,8 @@ CONTROL = Page(
                 ("No control token", "401"),
                 (
                     "The router accepts only the current build, a member runs the current build, "
-                    "or the calibration document of the next build is missing or fails a check "
-                    "for a member",
+                    "or the calibration file lacks the document of the next build, or that "
+                    "document fails a check for a member",
                     "409",
                 ),
                 ("The router does not control the fleet", "503"),

@@ -26,7 +26,7 @@ Every document on this page starts with `schema` and `schema_version`. For the v
 | Path | `recovery.state_path` of the [router fleet file](../configuration/router-fleet-file.md), `runs/state.json` by default |
 | Written by | The router |
 
-The router writes the handoff at the end of every monitoring pass, after a role change between passes, after each drain, readmission, join and leave request, and when it shuts down while its lease is valid. It writes a temporary file in the directory of the state path and atomically renames it to that path. A standby router writes the handoff that it receives from the primary to the same path.
+The router writes the handoff at the end of every monitoring pass, after a role change between passes, after each drain, readmission, join, leave and engine build request, and when it shuts down while its lease is valid. It writes a temporary file in the directory of the state path and atomically renames it to that path. A standby router writes the handoff that it receives from the primary to the same path.
 
 `narwhal-serve --resume`, or `recovery.resume` in the router fleet file, restores the membership, roles, ejections, lifecycle state, engine builds and counters from the file.
 

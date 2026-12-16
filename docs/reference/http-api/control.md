@@ -289,7 +289,7 @@ Engine contract of the next build and the engines bound to it.
 
 ## `PUT /narwhal/engine-builds`
 
-Accepts a next engine build next to the current one, bound to the listed engines. Only a bound engine may attest the next build. Every response carries the [engine builds document](../files/router-state.md#engine-builds-document). A refusal sets `error`.
+Accepts a next engine build next to the current one, bound to the listed engines. Only a bound engine may attest the next build. Every response carries the [engine builds document](../files/router-state.md#engine-builds-document), with `error` set on a refusal.
 
 ### Request body
 
@@ -304,19 +304,19 @@ Next engine build and the engines that may attest it.
 
 The response has the fields of `GET /narwhal/engine-builds`.
 
-The router checks `contract` under the rules of the fleet file's `engine_contract` and requires every field that the backend attests. Any field may differ from the current build except the model and cache-geometry fields: `model_architecture`, `model_dtype`, `kv_heads`, `head_size`, `hidden_layers` and `kv_cache_dtype`. The router names the field in its refusal, and accepts one next build at a time. For a repeated request with the same contract, the router replaces the bound engines and refuses to unbind an engine that runs the next build.
+The router checks `contract` under the rules of the fleet file's `engine_contract` and requires every field that the backend attests. Any field may differ from the current build except the model and cache-geometry fields: `model_architecture`, `model_dtype`, `kv_heads`, `head_size`, `hidden_layers` and `kv_cache_dtype`. The router refuses a contract equal to the current build, names the field in its refusal, and accepts one next build at a time. For a repeated request with the same contract, the router replaces the bound engines and refuses to unbind an engine that runs the next build.
 
 | Outcome | Status |
 | --- | :---: |
 | The router accepted the build | 200 |
 | No control token | 401 |
-| The fleet file lacks a complete `engine_contract` or sets `engine_restart_policy: whole_wave`, the router runs with a lease (`--lease-path`, `--kubernetes-lease` or `--lease-url`) or a standby peer (`--standby-of`), the router accepts another next build, or the contract or engine list breaks a rule of this route | 409 |
+| The fleet file lacks a complete `engine_contract` or sets `recovery.engine_restart_policy` to `whole_wave`, the router runs with a lease (`--lease-path`, `--kubernetes-lease` or `--lease-url`) or a standby peer (`--standby-of`), the router accepts another next build, or the contract or engine list breaks a rule of this route | 409 |
 | The body does not match the request fields, or its contract or engine IDs are invalid | 422 |
 | The router does not control the fleet | 503 |
 
 ## `POST /narwhal/engine-builds/promote`
 
-Makes the next engine build the current one if every member runs it. From then on, the router attests every engine against the promoted contract. Every response carries the [engine builds document](../files/router-state.md#engine-builds-document). A refusal sets `error`.
+Makes the next engine build the current one if every member runs it. From then on, the router attests every engine against the promoted contract. Every response carries the [engine builds document](../files/router-state.md#engine-builds-document), with `error` set on a refusal.
 
 ### Response
 
@@ -326,12 +326,12 @@ The response has the fields of `GET /narwhal/engine-builds`.
 | --- | :---: |
 | The router promoted the build | 200 |
 | No control token | 401 |
-| The router accepts only the current build, a member runs the current build, or the calibration document of the next build is missing or fails a check for a member | 409 |
+| The router accepts only the current build, a member runs the current build, or the calibration file lacks the document of the next build, or that document fails a check for a member | 409 |
 | The router does not control the fleet | 503 |
 
 ## `DELETE /narwhal/engine-builds`
 
-Withdraws the next engine build if every member runs the current build. Every response carries the [engine builds document](../files/router-state.md#engine-builds-document). A refusal sets `error`.
+Withdraws the next engine build if every member runs the current build. Every response carries the [engine builds document](../files/router-state.md#engine-builds-document), with `error` set on a refusal.
 
 ### Response
 

@@ -1620,7 +1620,8 @@ class FirstTokenCalibrationOut(BaseModel):
         " router labels an engine `uncalibrated`"
     )
     captured_at_unix: float | None = Field(
-        description="Unix time of the calibration capture. Null when every engine is uncalibrated"
+        description="Unix time of the earliest calibration capture. Null when every engine is "
+        "uncalibrated"
     )
     candidate_deadline_s: float | None = Field(
         description="Largest candidate first-token deadline of the calibration, in seconds. "
