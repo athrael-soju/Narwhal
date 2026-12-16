@@ -13,7 +13,7 @@ from typing import Any, Literal, TypeGuard
 import httpx
 
 from ..config import EngineContract, EngineSpec, FleetConfig
-from ..engines.builds import EngineBuilds
+from ..engines.builds import NEXT, EngineBuilds
 from ..engines.engine_key import EngineKey
 from ..engines.validation import validation_pairs
 from .generation import read_generation
@@ -242,18 +242,45 @@ def build_evidence(
     return part if isinstance(part, dict) else None
 
 
+def _read_document(path: Path) -> dict[str, Any] | str:
+    """Calibration document read from its file, or the problem with the file."""
+    try:
+        document = json.loads(path.read_text())
+    except (OSError, ValueError) as exc:
+        return f"first-token calibration {path} is unreadable: {exc}"
+    if not isinstance(document, dict):
+        return f"first-token calibration {path} must be a JSON object"
+    return document
+
+
+def next_build_problem(cfg: FleetConfig, contract: EngineContract) -> str:
+    """Problem when the calibration file lacks the document of a next build, or an empty string."""
+    path = cfg.first_token_calibration_path
+    if path is None:
+        return ""
+    document = _read_document(path)
+    if isinstance(document, str):
+        return document
+    if build_evidence(document, contract) is None:
+        return (
+            f"first-token calibration {path} lacks builds.{contract.fingerprint()}, the "
+            "calibration of the next engine build"
+        )
+    return ""
+
+
 def _build_groups(
     cfg: FleetConfig, engines: Sequence[EngineSpec], builds: EngineBuilds | None
-) -> list[tuple[EngineContract | None, list[EngineSpec]]]:
-    """Engines grouped by the contract of the build that each runs."""
+) -> list[tuple[str, EngineContract | None, list[EngineSpec]]]:
+    """Engines grouped by the build that each runs, with the contract of the build."""
     if builds is None or builds.next is None:
-        return [(cfg.engine_contract, list(engines))]
+        return [("current", cfg.engine_contract, list(engines))]
     groups: dict[str, list[EngineSpec]] = {}
     for spec in engines:
         groups.setdefault(builds.build(spec.iid), []).append(spec)
-    return [(builds.contract(build), members) for build, members in sorted(groups.items())] or [
-        (cfg.engine_contract, [])
-    ]
+    return [
+        (build, builds.contract(build), members) for build, members in sorted(groups.items())
+    ] or [("current", cfg.engine_contract, [])]
 
 
 def _labels(calibrated: Mapping[str, float], live: Mapping[str, float]) -> dict[str, EngineLabel]:
@@ -283,7 +310,8 @@ class CalibrationCheck:
         """Copy of the check that marks engines restarted since capture as reused."""
         if not self.engines:
             return self
-        engines = {**self.engines, **_labels(self.process_starts, starts)}
+        covered = {iid: start for iid, start in starts.items() if iid in self.process_starts}
+        engines = {**self.engines, **_labels(self.process_starts, covered)}
         return replace(self, status=_status(engines), engines=engines)
 
     def view(self) -> dict[str, Any]:
@@ -321,20 +349,16 @@ async def verify_calibration(
     path = cfg.first_token_calibration_path
     if path is None:
         return CalibrationCheck("uncalibrated")
-    try:
-        document = json.loads(path.read_text())
-    except (OSError, ValueError) as exc:
-        return CalibrationCheck(
-            "rejected", (f"first-token calibration {path} is unreadable: {exc}",), path
-        )
-    if not isinstance(document, dict):
-        return CalibrationCheck(
-            "rejected", (f"first-token calibration {path} must be a JSON object",), path
-        )
+    document = _read_document(path)
+    if isinstance(document, str):
+        return CalibrationCheck("rejected", (document,), path)
     problems: list[str] = []
     parts: list[tuple[dict[str, Any], list[EngineSpec]]] = []
-    for contract, members in _build_groups(cfg, engines, builds):
+    for build, contract, members in _build_groups(cfg, engines, builds):
         part = build_evidence(document, contract)
+        if part is None and build == NEXT:
+            # The pair join, promotion and next-build readmissions refuse this gap on their own.
+            continue
         if part is None:
             part = document
         problems.extend(evidence_problems(cfg, part, engines=members, contract=contract))
@@ -366,6 +390,8 @@ async def verify_calibration(
             starts[spec.iid] = current.process_start_time_seconds
     if problems:
         return CalibrationCheck("rejected", tuple(problems), path)
+    if not parts:
+        return CalibrationCheck("uncalibrated", path=path)
     calibrated: dict[str, float] = {}
     for part, _ in parts:
         calibrated.update(part["process_starts"])

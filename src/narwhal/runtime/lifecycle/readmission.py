@@ -18,10 +18,12 @@ from ...engines.attestation import (
     new_nonce,
     read_attestation,
 )
+from ...engines.builds import NEXT
 from ...engines.client import EngineError
 from ...engines.stream import sse_token_count
 from ...engines.validation import recovery_pairs, validation_pairs
 from ...engines.wire import LocalFailure, local_failure
+from ...profiling.calibration import next_build_problem
 from ...profiling.generation import binding_digest, profile_generation_problems
 from ...profiling.store import ProfileStore
 from ...types import Instance, Role
@@ -116,7 +118,7 @@ class _Readmission:
         if not self._policy_allows():
             return outcome
         await self._learn_build()
-        if not self._plan():
+        if not self._next_build_calibrated() or not self._plan():
             return outcome
         for spec in self.targets:
             self.router.trust.revoke(spec.url)
@@ -198,6 +200,16 @@ class _Readmission:
                 # _attest attests the engine again and reports its failures.
                 with contextlib.suppress(*READ_ERRORS):
                     await attest_member(router, spec, transport=self.transport)
+
+    def _next_build_calibrated(self) -> bool:
+        builds = self.router.builds
+        if self.wave or builds.next is None:
+            return True
+        if all(builds.build(iid) != NEXT for iid in self.engines):
+            return True
+        if problem := next_build_problem(self.cfg, builds.next):
+            return self._fail_all(problem)
+        return True
 
     def _plan(self) -> bool:
         router, engines, candidates = self.router, self.engines, self.candidates

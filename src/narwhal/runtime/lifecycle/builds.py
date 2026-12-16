@@ -8,6 +8,7 @@ from ...config import EngineContract
 from ...config.validation import contract_problems
 from ...contracts import ENGINE_BUILDS, versioned
 from ...engines.builds import NEXT, build_problem
+from ...profiling.calibration import next_build_problem
 from .join import IID
 from .records import LifecycleError
 
@@ -87,6 +88,8 @@ def promote_build(router: NarwhalRouter) -> None:
         raise LifecycleError(
             f"every member must run the next build; {', '.join(behind)} run the current build"
         )
+    if problem := next_build_problem(router.cfg, builds.next):
+        raise LifecycleError(problem)
     contract = builds.promote()
     router.cfg.engine_contract = contract
     router.sync_builds()

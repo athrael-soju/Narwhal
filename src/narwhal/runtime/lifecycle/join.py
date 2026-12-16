@@ -14,6 +14,7 @@ import httpx
 from ...config import EngineSpec
 from ...engines.attestation import normalize_url
 from ...engines.builds import NEXT
+from ...profiling.calibration import next_build_problem
 from ...profiling.generation import AttestationMismatch, read_generation
 from ...profiling.membership import check_engine_set
 from ...types import Role, RoleModel
@@ -113,7 +114,7 @@ def pair_refusal(router: NarwhalRouter, specs: tuple[EngineSpec, EngineSpec]) ->
             return f"engine {spec.iid} is not bound to the next build"
         if refusal := join_refusal(router, spec):
             return f"{spec.iid}: {refusal}"
-    return ""
+    return next_build_problem(router.cfg, builds.next)
 
 
 def _refusal(router: NarwhalRouter, specs: tuple[EngineSpec, ...]) -> str:

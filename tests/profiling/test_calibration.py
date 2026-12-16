@@ -213,20 +213,22 @@ def upgrading(tmp_path, engines):
     ("key", "status", "labelled"),
     [
         (UPGRADE.fingerprint(), "measured", ["e0", "e1", "e2", "e3"]),
-        (COMPLETE_CONTRACT.fingerprint(), "rejected", []),
+        (COMPLETE_CONTRACT.fingerprint(), "measured", ["e0", "e1"]),
+        (None, "measured", ["e0", "e1"]),
     ],
-    ids=["next-build", "other-build"],
+    ids=["next-build", "other-build", "missing"],
 )
 @pytest.mark.anyio
 async def test_verify_calibration_reads_build_part_by_fingerprint(
     upgrading, engines, key, status, labelled
 ):
     cfg, builds, document, part = upgrading
-    write(cfg, document | {"builds": {key: part}})
+    write(cfg, document | ({"builds": {key: part}} if key else {}))
 
     check = await verify_calibration(cfg, transport=engines.transport, builds=builds)
 
     assert (check.status, sorted(check.engines)) == (status, labelled)
+    assert sorted(check.at_starts(dict.fromkeys(["e0", "e2"], 1.0)).engines) == labelled
 
 
 def test_a_check_at_new_process_starts_reuses_the_calibration():
