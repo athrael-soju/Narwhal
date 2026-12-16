@@ -82,6 +82,7 @@ The hosts in `spec.ssh.hosts` that run the shared services of the fleet.
 | `ssh.monitoring.alertmanagerUrl` | | Printable text, at most 512 characters | The Alertmanager Prometheus sends alerts to, http(s)://HOST:PORT with an optional path. Without one, alerts show only on the Prometheus alerts page. |
 | `ssh.monitoring.grafanaBindAddress` | | Printable text, at most 64 characters | The address Grafana listens on, without a port: Grafana always listens on port 3000. The default is 127.0.0.1. |
 | `ssh.monitoring.prometheusListenAddress` | | Printable text, at most 64 characters | The address and port Prometheus listens on, ADDRESS:PORT, which the capacity trial queries. The default is 127.0.0.1:9090. |
+| `ssh.monitoring.gpuExporterPort` | | 1 to 65535 | The port of the NVIDIA Data Center GPU Manager (DCGM) exporter that you run on each engine host. When set, Prometheus scrapes each engine GPU from the exporter on its host. |
 | `ssh.monitoring.targetsUrl` | | Printable text, at most 256 characters | Origin written to `NARWHAL_TARGETS_URL` in the router role files, used only when you run the monitoring stack outside narwhal deploy. During deployment, Prometheus reads engine targets from the load balancer in a router pair, or from the router in a single-router fleet. |
 
 - `ssh`: a router pair needs `spec.ssh.loadBalancer`.

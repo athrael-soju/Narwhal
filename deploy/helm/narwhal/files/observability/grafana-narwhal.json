@@ -509,7 +509,7 @@
         "spec": {
           "id": 7,
           "title": "",
-          "description": "One row per engine, in engine ID order, 8 engines per page. State shows the most serious state, ranking Restarting (unreachable during a drain), Unreachable, Blocked, Validating, Ejected, Leaving (a removal drains the engine before it leaves the membership), Draining, Quarantined, Verifying, Probation, Preflight, Profiling, Calibrating (the Narwhal tool reports the engine), Probing (the engine serves requests from a client other than a router or a Narwhal tool that reports it), Backlogged (the engine has waiting requests), Switching (still finishing requests from its previous role) and Serving. Resident counts the router's requests on the engine and Running the requests the engine reports running. Their bars scale to the busiest engine; KV cache scales to 100%. Prefix hits is the share of prompt tokens served from the engine's prefix cache. Tokens/s counts prompt tokens on prefill engines and output tokens on decode engines. Select Engine detail to filter.",
+          "description": "One row per engine, in engine ID order, 8 engines per page. State shows the most serious state, ranking Restarting (unreachable during a drain), Unreachable, Blocked, Validating, Ejected, Leaving (a removal drains the engine before it leaves the membership), Draining, Quarantined, Verifying, Probation, Preflight, Profiling, Calibrating (the Narwhal tool reports the engine), Probing (the engine serves requests from a client other than a router or a Narwhal tool that reports it), Backlogged (the engine has waiting requests), Switching (still finishing requests from its previous role) and Serving. Resident counts the router's requests on the engine and Running the requests the engine reports running. Their bars scale to the busiest engine, and KV cache scales to 100%. Prefix hits is the share of prompt tokens served from the engine's prefix cache. Tokens/s counts prompt tokens on prefill engines and output tokens on decode engines. GPU busy is the mean utilization of the engine's GPUs, and GPU power their total draw, from the NVIDIA DCGM exporter. Both are N/A without one. Select Engine detail to filter.",
           "data": {
             "kind": "QueryGroup",
             "spec": {
@@ -665,6 +665,44 @@
                     },
                     "refId": "T"
                   }
+                },
+                {
+                  "kind": "PanelQuery",
+                  "spec": {
+                    "query": {
+                      "kind": "prometheus",
+                      "spec": {
+                        "expr": "(avg by(iid) (DCGM_FI_DEV_GPU_UTIL_RATIO{fleet=~\"$fleet\",job=\"gpus\",iid=~\"$iid\"} or DCGM_FI_DEV_GPU_UTIL{fleet=~\"$fleet\",job=\"gpus\",iid=~\"$iid\"} / 100)) and on(iid) (max by(iid) (narwhal_instance_role{fleet=~\"$fleet\",job=\"narwhal-router\",instance=~\"$router\",iid=~\"$iid\"} and on(job,instance) (((last_over_time(narwhal_router_ready{fleet=~\"$fleet\",job=\"narwhal-router\",instance=~\"$router\"}[15s]) == 1 and on(job,instance) (last_over_time(up{fleet=~\"$fleet\",job=\"narwhal-router\",instance=~\"$router\"}[15s]) == 1)) or on() ((last_over_time(narwhal_router_lease_epoch{fleet=~\"$fleet\",job=\"narwhal-router\",instance=~\"$router\"}[15s]) and on(job,instance) (last_over_time(up{fleet=~\"$fleet\",job=\"narwhal-router\",instance=~\"$router\"}[15s]) == 1)) == on() group_left() max((last_over_time(narwhal_router_lease_epoch{fleet=~\"$fleet\",job=\"narwhal-router\",instance=~\"$router\"}[15s]) and on(job,instance) (last_over_time(up{fleet=~\"$fleet\",job=\"narwhal-router\",instance=~\"$router\"}[15s]) == 1))))) or on() (last_over_time(up{fleet=~\"$fleet\",job=\"narwhal-router\",instance=~\"$router\"}[15s]) == 1))) or (max by(iid) (up{fleet=~\"$fleet\",job=\"engines\",iid=~\"$iid\"}) unless on() (last_over_time(up{fleet=~\"$fleet\",job=\"narwhal-router\",instance=~\"$router\"}[15s]) == 1)))",
+                        "instant": true,
+                        "legendFormat": "",
+                        "format": "table"
+                      }
+                    },
+                    "datasource": {
+                      "type": "prometheus",
+                      "uid": "${DS_PROMETHEUS}"
+                    },
+                    "refId": "G"
+                  }
+                },
+                {
+                  "kind": "PanelQuery",
+                  "spec": {
+                    "query": {
+                      "kind": "prometheus",
+                      "spec": {
+                        "expr": "(sum by(iid) (DCGM_FI_DEV_BOARD_POWER_WATTS{fleet=~\"$fleet\",job=\"gpus\",iid=~\"$iid\"} or DCGM_FI_DEV_POWER_USAGE{fleet=~\"$fleet\",job=\"gpus\",iid=~\"$iid\"})) and on(iid) (max by(iid) (narwhal_instance_role{fleet=~\"$fleet\",job=\"narwhal-router\",instance=~\"$router\",iid=~\"$iid\"} and on(job,instance) (((last_over_time(narwhal_router_ready{fleet=~\"$fleet\",job=\"narwhal-router\",instance=~\"$router\"}[15s]) == 1 and on(job,instance) (last_over_time(up{fleet=~\"$fleet\",job=\"narwhal-router\",instance=~\"$router\"}[15s]) == 1)) or on() ((last_over_time(narwhal_router_lease_epoch{fleet=~\"$fleet\",job=\"narwhal-router\",instance=~\"$router\"}[15s]) and on(job,instance) (last_over_time(up{fleet=~\"$fleet\",job=\"narwhal-router\",instance=~\"$router\"}[15s]) == 1)) == on() group_left() max((last_over_time(narwhal_router_lease_epoch{fleet=~\"$fleet\",job=\"narwhal-router\",instance=~\"$router\"}[15s]) and on(job,instance) (last_over_time(up{fleet=~\"$fleet\",job=\"narwhal-router\",instance=~\"$router\"}[15s]) == 1))))) or on() (last_over_time(up{fleet=~\"$fleet\",job=\"narwhal-router\",instance=~\"$router\"}[15s]) == 1))) or (max by(iid) (up{fleet=~\"$fleet\",job=\"engines\",iid=~\"$iid\"}) unless on() (last_over_time(up{fleet=~\"$fleet\",job=\"narwhal-router\",instance=~\"$router\"}[15s]) == 1)))",
+                        "instant": true,
+                        "legendFormat": "",
+                        "format": "table"
+                      }
+                    },
+                    "datasource": {
+                      "type": "prometheus",
+                      "uid": "${DS_PROMETHEUS}"
+                    },
+                    "refId": "W"
+                  }
                 }
               ],
               "transformations": [
@@ -703,7 +741,9 @@
                         "Value #F": 5,
                         "Value #H": 6,
                         "Value #P": 7,
-                        "Value #T": 8
+                        "Value #T": 8,
+                        "Value #G": 9,
+                        "Value #W": 10
                       },
                       "renameByName": {
                         "iid": "Engine",
@@ -714,7 +754,9 @@
                         "Value #F": "Running",
                         "Value #H": "KV cache",
                         "Value #P": "Prefix hits",
-                        "Value #T": "Tokens/s"
+                        "Value #T": "Tokens/s",
+                        "Value #G": "GPU busy",
+                        "Value #W": "GPU power"
                       }
                     }
                   }
@@ -1127,6 +1169,57 @@
                       "options": "Tokens/s"
                     },
                     "properties": [
+                      {
+                        "id": "custom.width",
+                        "value": 80
+                      }
+                    ]
+                  },
+                  {
+                    "matcher": {
+                      "id": "byName",
+                      "options": "GPU busy"
+                    },
+                    "properties": [
+                      {
+                        "id": "unit",
+                        "value": "percentunit"
+                      },
+                      {
+                        "id": "max",
+                        "value": 1
+                      },
+                      {
+                        "id": "color",
+                        "value": {
+                          "mode": "fixed",
+                          "fixedColor": "#8E9196"
+                        }
+                      },
+                      {
+                        "id": "custom.cellOptions",
+                        "value": {
+                          "type": "gauge",
+                          "mode": "basic",
+                          "valueDisplayMode": "text"
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "matcher": {
+                      "id": "byName",
+                      "options": "GPU power"
+                    },
+                    "properties": [
+                      {
+                        "id": "unit",
+                        "value": "watt"
+                      },
+                      {
+                        "id": "decimals",
+                        "value": 1
+                      },
                       {
                         "id": "custom.width",
                         "value": 80
@@ -5060,6 +5153,181 @@
             }
           }
         }
+      },
+      "panel-115": {
+        "kind": "Panel",
+        "spec": {
+          "id": 115,
+          "title": "GPU busy",
+          "description": "Mean utilization of each engine's GPUs, from the NVIDIA DCGM exporter.",
+          "data": {
+            "kind": "QueryGroup",
+            "spec": {
+              "queries": [
+                {
+                  "kind": "PanelQuery",
+                  "spec": {
+                    "query": {
+                      "kind": "prometheus",
+                      "spec": {
+                        "expr": "avg by(iid) (DCGM_FI_DEV_GPU_UTIL_RATIO{fleet=~\"$fleet\",job=\"gpus\",iid=~\"$iid\"} or DCGM_FI_DEV_GPU_UTIL{fleet=~\"$fleet\",job=\"gpus\",iid=~\"$iid\"} / 100)",
+                        "legendFormat": "{{iid}}"
+                      }
+                    },
+                    "datasource": {
+                      "type": "prometheus",
+                      "uid": "${DS_PROMETHEUS}"
+                    },
+                    "refId": "A"
+                  }
+                }
+              ],
+              "transformations": [],
+              "queryOptions": {}
+            }
+          },
+          "vizConfig": {
+            "kind": "timeseries",
+            "spec": {
+              "options": {
+                "tooltip": {
+                  "mode": "multi",
+                  "sort": "desc"
+                }
+              },
+              "fieldConfig": {
+                "defaults": {
+                  "unit": "percentunit",
+                  "min": 0,
+                  "custom": {
+                    "fillOpacity": 9,
+                    "gradientMode": "opacity",
+                    "lineWidth": 2,
+                    "showPoints": "never"
+                  },
+                  "max": 1
+                },
+                "overrides": []
+              }
+            }
+          }
+        }
+      },
+      "panel-116": {
+        "kind": "Panel",
+        "spec": {
+          "id": 116,
+          "title": "GPU memory",
+          "description": "Memory in use on each engine's GPUs, from the NVIDIA DCGM exporter.",
+          "data": {
+            "kind": "QueryGroup",
+            "spec": {
+              "queries": [
+                {
+                  "kind": "PanelQuery",
+                  "spec": {
+                    "query": {
+                      "kind": "prometheus",
+                      "spec": {
+                        "expr": "sum by(iid) (DCGM_FI_DEV_FB_USED_BYTES{fleet=~\"$fleet\",job=\"gpus\",iid=~\"$iid\"} or DCGM_FI_DEV_FB_USED{fleet=~\"$fleet\",job=\"gpus\",iid=~\"$iid\"} * 1048576)",
+                        "legendFormat": "{{iid}}"
+                      }
+                    },
+                    "datasource": {
+                      "type": "prometheus",
+                      "uid": "${DS_PROMETHEUS}"
+                    },
+                    "refId": "A"
+                  }
+                }
+              ],
+              "transformations": [],
+              "queryOptions": {}
+            }
+          },
+          "vizConfig": {
+            "kind": "timeseries",
+            "spec": {
+              "options": {
+                "tooltip": {
+                  "mode": "multi",
+                  "sort": "desc"
+                }
+              },
+              "fieldConfig": {
+                "defaults": {
+                  "unit": "bytes",
+                  "min": 0,
+                  "custom": {
+                    "fillOpacity": 9,
+                    "gradientMode": "opacity",
+                    "lineWidth": 2,
+                    "showPoints": "never"
+                  }
+                },
+                "overrides": []
+              }
+            }
+          }
+        }
+      },
+      "panel-117": {
+        "kind": "Panel",
+        "spec": {
+          "id": 117,
+          "title": "GPU power",
+          "description": "Power draw of each engine's GPUs, from the NVIDIA DCGM exporter.",
+          "data": {
+            "kind": "QueryGroup",
+            "spec": {
+              "queries": [
+                {
+                  "kind": "PanelQuery",
+                  "spec": {
+                    "query": {
+                      "kind": "prometheus",
+                      "spec": {
+                        "expr": "sum by(iid) (DCGM_FI_DEV_BOARD_POWER_WATTS{fleet=~\"$fleet\",job=\"gpus\",iid=~\"$iid\"} or DCGM_FI_DEV_POWER_USAGE{fleet=~\"$fleet\",job=\"gpus\",iid=~\"$iid\"})",
+                        "legendFormat": "{{iid}}"
+                      }
+                    },
+                    "datasource": {
+                      "type": "prometheus",
+                      "uid": "${DS_PROMETHEUS}"
+                    },
+                    "refId": "A"
+                  }
+                }
+              ],
+              "transformations": [],
+              "queryOptions": {}
+            }
+          },
+          "vizConfig": {
+            "kind": "timeseries",
+            "spec": {
+              "options": {
+                "tooltip": {
+                  "mode": "multi",
+                  "sort": "desc"
+                }
+              },
+              "fieldConfig": {
+                "defaults": {
+                  "unit": "watt",
+                  "min": 0,
+                  "custom": {
+                    "fillOpacity": 9,
+                    "gradientMode": "opacity",
+                    "lineWidth": 2,
+                    "showPoints": "never"
+                  }
+                },
+                "overrides": []
+              }
+            }
+          }
+        }
       }
     },
     "layout": {
@@ -5536,6 +5804,59 @@
                         "element": {
                           "kind": "ElementReference",
                           "name": "panel-53"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "kind": "RowsLayoutRow",
+            "spec": {
+              "title": "GPUs",
+              "collapse": true,
+              "layout": {
+                "kind": "GridLayout",
+                "spec": {
+                  "items": [
+                    {
+                      "kind": "GridLayoutItem",
+                      "spec": {
+                        "x": 0,
+                        "y": 0,
+                        "width": 8,
+                        "height": 8,
+                        "element": {
+                          "kind": "ElementReference",
+                          "name": "panel-115"
+                        }
+                      }
+                    },
+                    {
+                      "kind": "GridLayoutItem",
+                      "spec": {
+                        "x": 8,
+                        "y": 0,
+                        "width": 8,
+                        "height": 8,
+                        "element": {
+                          "kind": "ElementReference",
+                          "name": "panel-116"
+                        }
+                      }
+                    },
+                    {
+                      "kind": "GridLayoutItem",
+                      "spec": {
+                        "x": 16,
+                        "y": 0,
+                        "width": 8,
+                        "height": 8,
+                        "element": {
+                          "kind": "ElementReference",
+                          "name": "panel-117"
                         }
                       }
                     }
