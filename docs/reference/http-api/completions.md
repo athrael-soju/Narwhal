@@ -18,7 +18,7 @@ Serves a text completion request. The prompt is the `prompt` field. Without `str
 
 ## `POST /v1/chat/completions`
 
-Serves a chat completion request. The prompt is the `messages` array. Without `stream`, the response has `object` set to `chat.completion`, and its choice carries a `message` of role `assistant` with the output in `content` and any tool calls in `tool_calls`. Some backends refuse more body fields on this route: see [Backend fields](#backend-fields).
+Serves a chat completion request. The prompt is the `messages` array. Without `stream`, the response has `object` set to `chat.completion`, and its choice carries a `message` of role `assistant` with the output in `content` and any tool calls in `tool_calls`. For some backends, the router refuses more body fields on this route. See [Backend fields](#backend-fields).
 
 ## Request body
 
@@ -46,7 +46,7 @@ Media in a `data:` URL counts toward `serving.max_request_bytes` in base64, whic
 
 ## Backend fields
 
-The router sets the reserved fields in the requests that it sends to the engines, so a body that sets one gets HTTP 400 with `<field> is reserved for Narwhal`. A dotted name is a key of an object field. A body that sets a field of the third column gets HTTP 400 on the chat route.
+The router sets the reserved fields in the requests that it sends to the engines, so a body that sets one gets HTTP 400 with `<field> is reserved for Narwhal`. A dotted name is a key of an object field. The router answers HTTP 400 on the chat route to a body that sets a field in the Refused on `/v1/chat/completions` column.
 
 | Backend | Reserved fields | Refused on `/v1/chat/completions` |
 | --- | --- | --- |

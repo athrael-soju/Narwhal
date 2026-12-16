@@ -244,7 +244,9 @@ async def test_one_token_retries_on_another_prefill(build, connect, make_config,
     assert engines.legs("d0") == []
 
 
-async def test_one_token_needs_no_decode_engine(build, connect, make_config, engines, journal):
+async def test_one_token_runs_without_a_decode_engine(
+    build, connect, make_config, engines, journal
+):
     engines.queue("p0", (200, one_token()))
     client = await connect(build(make_config([("p0", Role.PREFILL)], pin=True, **TRTLLM)))
 

@@ -75,7 +75,7 @@ class PreparedAttempt:
 
 
 def single_leg(router: NarwhalRouter, body: dict[str, Any]) -> bool:
-    """Whether a request's output limit is too small to split, so its prefill engine serves it."""
+    """Whether a request's output limit is below the minimum of an unstaged sequential connector."""
     kv = router.engines.kv
     return 0 < output_cap(body) < kv.min_output_tokens and not kv.concurrent and not kv.staged
 

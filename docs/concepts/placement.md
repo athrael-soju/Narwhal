@@ -45,6 +45,8 @@ The scheduler compares a projected time to first token with `slo.ttft_s`:
 projected first token = time since arrival + max(prefill price, decode wait) + mean handoff delay
 ```
 
+When the prefill engine serves a request alone, the projection is the time since arrival plus the prefill price.
+
 The decode wait is the time until the decode engine with the least lent prefill finishes that prefill, leaving out the engine that would run the prefill. A decode leg waits behind the prefill that its engine runs for other requests. The wait is zero unless decode engines run prefill. The handoff delay leaves out that wait, so the projection counts it once. For the handoff delay, see [Admission](admission.md#ttft-check).
 
 The projection meets the budget when it is at most `slo.ttft_s * (1 + serving.admission_margin)`, the budget of [admission](admission.md#ttft-check). Among the engines whose projection meets the budget, the scheduler picks the one with the fewest resident decode tokens, then the lowest price. When a lending decode engine is among the candidates, it picks the earliest projected first token instead.
@@ -118,6 +120,8 @@ A decode engine can lend prefill to a request only when all of these hold:
 - Total KV tokens on the engine stay within the profile's limit, counting the new prompt and any prompts already prefilled for decode legs that have not yet pulled their KV.
 - Every active decode stream stays within `slo.tpot_s` under the slowdown, and the prefill takes at most the profiled share of the streams' remaining time.
 - Total lent prefill (including the new prompt) plus mean handoff delay cannot exceed 80% of any waiting decode leg's remaining slack before its calibrated [first-token limit](kv-handoff.md#first-token-limit). The 80% cap leaves headroom because lent prefill is priced from an idle curve while running alongside decode batches.
+
+For a request that the prefill engine serves alone, the scheduler drops the conditions on queued decode legs and free decode slots, and leaves the handoff delay out of the slack limit.
 
 ### Lender selection and queueing
 

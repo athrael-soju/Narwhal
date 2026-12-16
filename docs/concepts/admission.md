@@ -122,7 +122,7 @@ The backoff before attempt `n + 1` is a random time between zero and this bound:
 bound = min(serving.retry_cap_s, serving.retry_base_s * 2 ^ (n - 1))
 ```
 
-On a retry, the router places both legs again and skips engines involved in earlier failures:
+On a retry, the router places each leg of the attempt again and skips engines involved in earlier failures:
 
 - **Leg failure:** skip that engine for the same leg.
 - **Unreachable engine or dropped connection:** skip that engine for both legs.

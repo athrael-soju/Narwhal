@@ -158,7 +158,7 @@ def render(page: Page, openapi: Document) -> str:
 
 
 def reserved_fields() -> str:
-    """Table of the reserved and refused body fields of each shipped engine backend."""
+    """Markdown table of each shipped engine backend's reserved and refused body fields."""
     from narwhal.backends import load as load_backend
 
     with (ROOT / "pyproject.toml").open("rb") as file:
