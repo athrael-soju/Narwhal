@@ -415,14 +415,14 @@ class Settings:
         if self.transport == "ucx_tcp" and self.path == ONE_HOST:
             if self.measured is not None:
                 return (
-                    "moves between the GPUs of one host, at the rate measured by the run's "
-                    "first-token calibration,"
+                    "moves between the GPUs of one host before the first token, at the rate "
+                    "that narwhal fits to the run's first-token calibration"
                 )
             return (
-                f"moves between the GPUs of one host, at {ONE_HOST_TCP[1] / 1e9:g} GB/s without a "
-                "usable first-token calibration,"
+                "moves between the GPUs of one host before the first token, at the default "
+                f"{ONE_HOST_TCP[1] / 1e9:g} GB/s"
             )
-        return f"crosses {self.transport}"
+        return f"crosses {self.transport} before the first token"
 
 
 @dataclass(frozen=True)
@@ -544,7 +544,7 @@ def estimate(
         if found.deadline_s - settings.margin_s - CANDIDATE_PAD_S >= found.prefill_s:
             term = (
                 f"The first-token deadline does not fit: the KV of {found.tokens} tokens "
-                f"{settings.kv_path()} before the first token"
+                + settings.kv_path()
             )
         else:
             term = f"The prefill of {found.tokens} tokens does not fit"

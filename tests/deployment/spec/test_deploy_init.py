@@ -402,7 +402,7 @@ def test_model_refuses_an_argument_that_names_no_checkpoint(argument, cause):
             "ucx_tcp",
             {},
             8192,
-            "At most 8192 over ucx_tcp between hosts, where UCX sends the KV of a long prompt",
+            "At most 8192 over ucx_tcp between hosts, where the KV connector sends the KV",
         ),
         (
             CONFIG,
@@ -411,7 +411,7 @@ def test_model_refuses_an_argument_that_names_no_checkpoint(argument, cause):
             8192,
             "At most 8192 over ucx_tcp on one SSH host where init's probe does not show NVLink",
         ),
-        (CONFIG, "ucx_tcp", {"one_machine": True, "nvlink": True}, 16384, "over NVLink"),
+        (CONFIG, "ucx_tcp", {"one_machine": True, "nvlink": True}, 16384, "with NVLink"),
         (CONFIG, "ucx_tcp", {"nvlink": True}, 8192, "between hosts"),
         (None, "ucx_rdma", {}, 16384, "give --model to read the model's own"),
     ],
@@ -429,7 +429,7 @@ def test_context_length_caps_the_model_context_where_the_kv_leaves_the_gpus(
 @pytest.mark.parametrize(
     ("hosts", "nvlink", "context", "source"),
     [
-        (["deploy@a"], True, "16384", "over NVLink"),
+        (["deploy@a"], True, "16384", "with NVLink"),
         (["deploy@a"], False, str(deploy_init.TCP_CONTEXT), "does not show NVLink"),
         (["deploy@a", "deploy@b"], True, str(deploy_init.TCP_CONTEXT), "between hosts"),
     ],

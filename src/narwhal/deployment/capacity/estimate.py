@@ -6,6 +6,8 @@ import argparse
 import dataclasses
 import hashlib
 import json
+import os
+import stat
 import sys
 from collections.abc import Mapping
 from pathlib import Path
@@ -123,18 +125,18 @@ def estimate(
 def calibration(
     run: Path, env: Mapping[str, str], inputs: Mapping[str, Input]
 ) -> dict[str, Any] | None:
-    """First-token calibration that the run would reuse for its engines, or None."""
+    """First-token calibration that the runner would reuse for a run's engines, or None."""
     try:
         directory = run.resolve()
         secret = run_record.find_salt(directory)
-        entry = run_record.read(directory)["stages"].get("calibrate")
-        if secret is None or not current(entry, secret, inputs):
+        record = run_record.read(directory)
+        entry = record["stages"].get("calibrate")
+        if secret is None or record["target"] != "ssh" or not current(entry, secret, inputs):
             return None
         path = f"{entry['directory']}/host/first-token-calibration.json"
-        recorded = [output for output in entry["outputs"] if output["path"] == path]
-        content = (directory / path).read_bytes()
-        digest = run_record.keyed(secret, "sha256:" + hashlib.sha256(content).hexdigest())
-        if [output["hmac_sha256"] for output in recorded] != [digest]:
+        outputs = [output for output in entry["outputs"] if output["path"] == path]
+        content = unchanged(directory, secret, outputs[0]) if len(outputs) == 1 else None
+        if content is None:
             return None
         document = json.loads(content)
     except (OSError, ValueError, KeyError, TypeError, run_record.ContractVersionError):
@@ -152,6 +154,22 @@ def calibration(
     ):
         return None
     return document
+
+
+def unchanged(directory: Path, secret: bytes, output: Mapping[str, Any]) -> bytes | None:
+    """Content of a recorded stage output that still matches its record, or None."""
+    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+    with os.fdopen(os.open(directory / output["path"], flags), "rb") as stream:
+        info = os.fstat(stream.fileno())
+        if not stat.S_ISREG(info.st_mode):
+            return None
+        content = stream.read()
+    found = (
+        len(content),
+        f"{stat.S_IMODE(info.st_mode):04o}",
+        run_record.keyed(secret, "sha256:" + hashlib.sha256(content).hexdigest()),
+    )
+    return content if found == (output["size"], output["mode"], output["hmac_sha256"]) else None
 
 
 def current(entry: Any, secret: bytes, inputs: Mapping[str, Input]) -> bool:
@@ -183,6 +201,6 @@ def priced(env: Mapping[str, str], source: str) -> str:
     one_host = found.transport == "ucx_tcp" and found.path == feasibility.ONE_HOST
     kv = "KV between the GPUs of one host" if one_host else f"KV over {found.transport}"
     return (
-        f"narwhal prices the topology {source} in the estimate: {gpus} on the engine with the "
+        f"in the estimate, narwhal prices the topology {source}: {gpus} on the engine with the "
         f"fewest, and {kv}"
     )

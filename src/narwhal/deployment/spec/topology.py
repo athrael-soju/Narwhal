@@ -657,7 +657,7 @@ def no_hca(machine: Machine) -> str:
 
 
 def nvlink_mesh(machines: Sequence[Machine], engines: Sequence[Engine]) -> bool:
-    """Whether the engines share one machine whose probe shows NVLink between their GPUs."""
+    """Whether the engines share one machine with NVLink from each engine's GPUs to the others'."""
     used = {engine.machine for engine in engines}
     if len(used) != 1:
         return False

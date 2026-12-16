@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 
 import pytest
 
@@ -15,7 +16,6 @@ from narwhal.deployment.pipeline.runner.contract import Input
 from narwhal.files import regular_file_digest
 from narwhal.profiling.calibration import SCHEMA
 from tests.deployment.capacity.test_feasibility import CONFIG, ENV, ONE_HOST_ENV, calibration
-from tests.deployment.pipeline.test_run_record import DIGEST, KEYED, stage_entry
 
 
 def run(ttft, config=CONFIG, basis=""):
@@ -144,11 +144,21 @@ INPUTS = {
 }
 
 
-def record(entry):
+CALIBRATION_FILE = f"{ATTEMPT}/host/first-token-calibration.json"
+DIGEST = "sha256:" + "0" * 64
+
+
+def record(entry, target):
     """Run record body whose only stage is the given calibrate entry."""
+    lists = ("live_outputs", "processes", "jobs", "stale_jobs", "reasons")
+    stage = {name: [] for name in lists}
+    stage |= {"products": {}, "observed_at": {}, "job_uids": {}, "scope": "W", "instance": ""}
+    stage |= dict.fromkeys(("command", "failure", "invalidation", "reused"), None)
+    stage |= {"stage": "calibrate", "status": "passed", "attempt": 1}
+    stage |= {"started_at": 1.0, "ended_at": 2.0}
     return {
         "run_id": "a" * 32,
-        "target": "ssh",
+        "target": target,
         "narwhal_version": "1.0.0",
         "revision": "rev-1",
         "graph_sha256": DIGEST,
@@ -156,9 +166,9 @@ def record(entry):
         "updated_at": 2.0,
         "lock": None,
         "stale_locks": [],
-        "inputs": {"config": {"digest": KEYED, "source": "fleet.yaml"}},
+        "inputs": {},
         "until": None,
-        "stages": {"calibrate": entry},
+        "stages": {"calibrate": stage | entry},
     }
 
 
@@ -166,7 +176,7 @@ def record(entry):
 def calibrated_run(tmp_path):
     """Function that writes a run directory whose calibrate stage left a calibration."""
 
-    def write(fields=None, entry=None):
+    def write(fields=None, entry=None, target="ssh"):
         secret = run_record.salt(tmp_path)
         document = {
             "schema": SCHEMA,
@@ -177,27 +187,25 @@ def calibrated_run(tmp_path):
             **calibration((512, 512, 0.55), (2048, 2048, 0.56)),
             **(fields or {}),
         }
-        path = tmp_path / ATTEMPT / "host" / "first-token-calibration.json"
+        path = tmp_path / CALIBRATION_FILE
         path.parent.mkdir(parents=True)
         path.write_text(json.dumps(document))
         path.chmod(0o600)
         output = {
-            "path": f"{ATTEMPT}/host/first-token-calibration.json",
+            "path": CALIBRATION_FILE,
             "hmac_sha256": run_record.keyed(secret, "sha256:" + regular_file_digest(path)),
             "size": path.stat().st_size,
             "mode": "0600",
         }
         digests = {name: run_record.keyed(secret, found.digest) for name, found in INPUTS.items()}
-        recorded = stage_entry() | {
-            "stage": "calibrate",
+        recorded = {
             "directory": ATTEMPT,
             "definition": DEPLOY_GRAPH.definition("calibrate"),
             "input_digests": digests | {"binding[engine-1]": DIGEST},
             "outputs": [output],
-            "products": {},
             **(entry or {}),
         }
-        run_record.write(tmp_path, record(recorded))
+        run_record.write(tmp_path, record(recorded, target))
         return tmp_path
 
     return write
@@ -244,24 +252,44 @@ def test_a_one_host_estimate_keeps_the_constant_without_a_matching_calibration(
     assert one_host(calibrated_run(fields), env) == CONSTANT
 
 
+def appended(directory):
+    """Add a byte to the calibration file of a run directory."""
+    path = directory / CALIBRATION_FILE
+    path.write_text(path.read_text() + " ")
+
+
+def piped(directory):
+    """Replace the calibration file of a run directory with a named pipe."""
+    path = directory / CALIBRATION_FILE
+    path.unlink()
+    os.mkfifo(path, 0o600)
+
+
 @pytest.mark.parametrize(
-    ("entry", "inputs", "edited"),
+    ("entry", "target", "inputs", "change"),
     [
-        ({"status": "running", "ended_at": None}, INPUTS, False),
-        ({"definition": DIGEST}, INPUTS, False),
-        ({}, INPUTS | {"discovery": Input.value("other", "test")}, False),
-        ({}, INPUTS, True),
-        ({}, None, False),
+        pytest.param({"status": "running", "ended_at": None}, "ssh", INPUTS, None, id="running"),
+        pytest.param({"definition": DIGEST}, "ssh", INPUTS, None, id="other-definition"),
+        *(
+            pytest.param({}, "ssh", INPUTS | {name: Input.value(0, "test")}, None, id=name)
+            for name in sorted(INPUTS)
+        ),
+        pytest.param({}, "ssh", INPUTS, appended, id="edited-file"),
+        pytest.param({}, "ssh", INPUTS, piped, id="pipe"),
+        pytest.param(
+            {}, "ssh", INPUTS, lambda run: (run / CALIBRATION_FILE).chmod(0o644), id="other-mode"
+        ),
+        pytest.param({}, "ssh", INPUTS, lambda run: (run / "run.salt").unlink(), id="no-salt"),
+        pytest.param({}, "kubernetes", INPUTS, None, id="kubernetes-run"),
+        pytest.param({}, "ssh", None, None, id="no-inputs"),
     ],
-    ids=["stage-running", "other-definition", "changed-input", "edited-file", "no-inputs"],
 )
-def test_a_one_host_estimate_keeps_the_constant_where_the_run_would_recalibrate(
-    calibrated_run, entry, inputs, edited
+def test_a_one_host_estimate_keeps_the_constant_where_the_runner_would_recalibrate(
+    calibrated_run, entry, target, inputs, change
 ):
-    directory = calibrated_run(entry=entry)
-    if edited:
-        path = directory / ATTEMPT / "host" / "first-token-calibration.json"
-        path.write_text(path.read_text() + " ")
+    directory = calibrated_run(entry=entry, target=target)
+    if change is not None:
+        change(directory)
 
     assert one_host(directory, inputs=inputs) == CONSTANT
 
@@ -270,10 +298,18 @@ def test_a_one_host_estimate_without_a_run_record_keeps_the_constant(tmp_path):
     assert one_host(tmp_path) == CONSTANT
 
 
-def test_a_one_host_rdma_estimate_ignores_the_calibration_of_its_run(
-    calibrated_run, tmp_path_factory
+@pytest.mark.parametrize(
+    "env",
+    [
+        ONE_HOST_ENV | {"NARWHAL_TRANSFER_TRANSPORT": "ucx_rdma"},
+        ENV | {"NARWHAL_TRANSFER_TRANSPORT": "ucx_tcp"},
+    ],
+    ids=["one-host-rdma", "two-hosts-tcp"],
+)
+def test_an_estimate_off_one_host_tcp_ignores_the_calibration_of_its_run(
+    calibrated_run, tmp_path_factory, env
 ):
-    env = ONE_HOST_ENV | {"NARWHAL_TRANSFER_TRANSPORT": "ucx_rdma", "NARWHAL_TTFT_S": "60"}
+    env = env | {"NARWHAL_TTFT_S": "60"}
     empty = tmp_path_factory.mktemp("empty")
 
     with_run = estimate(

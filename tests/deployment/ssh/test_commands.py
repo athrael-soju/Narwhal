@@ -188,6 +188,32 @@ def test_plan_estimates_from_the_model_option_without_reading_the_host(
     assert any(str(model / "config.json") in note for note in result["data"]["notes"])
 
 
+@pytest.mark.parametrize("action", ["plan", "run"])
+@pytest.mark.parametrize("named", [True, False], ids=["named", "derived"])
+def test_plan_and_run_estimate_with_the_inputs_the_runner_receives(
+    fleet_file, deploy, checked, monkeypatch, action, named
+):
+    if not named:
+        checked(config=None)
+    monkeypatch.setattr(ssh_commands.feasibility, "named", lambda env: named)
+    given = []
+    monkeypatch.setattr(
+        ssh_commands,
+        "estimate",
+        lambda *args, **options: (
+            given.append(options.get("inputs", args[-1])) or ssh_commands.Estimated(None, [], 1)
+        ),
+    )
+    monkeypatch.setattr(ssh_commands, "_fetched_config", lambda env: (json.loads(CONFIG), "cfg"))
+
+    status, _ = deploy(action, "--fleet", str(fleet_file), *RELEASE)
+
+    assert status == 1
+    assert given
+    for inputs in given:
+        assert {"calibration", "calibration_method", "destinations", "discovery"} <= set(inputs)
+
+
 def test_plan_notes_a_router_on_a_public_address(fleet_file, deploy, checked):
     fleet_file.write_text(fleet_file.read_text().replace("192.0.2.10:8000", "8.8.8.8:8000"))
     checked(a={"addresses": "inet 8.8.8.8/24\n"})

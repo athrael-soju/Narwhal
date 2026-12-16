@@ -500,7 +500,7 @@ def test_calibrated_term_reaches_every_candidate_deadline_and_touches_the_worst(
         (256, 256, 0.62),
         (256, 256, 0.58),
         (1024, 1030, 0.60),
-        (2048, 2047, 0.71),
+        (2048, 2040, 0.71),
         (2048, 2047, 0.66),
     )
 
@@ -543,10 +543,11 @@ def test_calibrated_term_without_a_rise_is_the_largest_first_token_time():
         calibration((2048, 2048, 0.7)),
         calibration((256, 256, 0.6), (1024, 1024, 0.7)),
         calibration((256, 256, 0.6), (2048, None, 0.7)),
+        calibration((256, 256, 0.6), (None, 2048, 0.7)),
         calibration((256, 256, 0.6), (2048, 2048, float("nan"))),
         {"groups": [None]},
     ],
-    ids=["one-length", "short", "unsized", "no-candidate", "malformed"],
+    ids=["one-length", "short", "unsized", "untargeted", "no-candidate", "malformed"],
 )
 def test_calibrated_term_refuses_a_calibration_it_cannot_price_from(document):
     assert calibrated(ModelShape.of(CONFIG), document, (512, 2048)) is None
@@ -571,19 +572,21 @@ def test_one_host_estimate_prices_the_measured_term_up_to_its_longest_length():
         pytest.param(
             ONE_HOST_ENV,
             False,
-            "moves between the GPUs of one host, at 3 GB/s without a usable first-token "
-            "calibration,",
+            "moves between the GPUs of one host before the first token, at the default 3 GB/s",
             id="one-host",
         ),
         pytest.param(
             ONE_HOST_ENV,
             True,
-            "moves between the GPUs of one host, at the rate measured by the run's first-token "
-            "calibration,",
+            "moves between the GPUs of one host before the first token, at the rate that narwhal "
+            "fits to the run's first-token calibration",
             id="one-host-measured",
         ),
         pytest.param(
-            ENV | {"NARWHAL_TRANSFER_TRANSPORT": "ucx_tcp"}, False, "crosses ucx_tcp", id="network"
+            ENV | {"NARWHAL_TRANSFER_TRANSPORT": "ucx_tcp"},
+            False,
+            "crosses ucx_tcp before the first token",
+            id="network",
         ),
     ],
 )
