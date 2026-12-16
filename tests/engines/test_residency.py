@@ -179,7 +179,7 @@ def test_changes_after_is_none_when_the_caller_must_read_a_snapshot():
     ("blocks", "batches", "kept"),
     [
         pytest.param(1, 1_500, 1_000, id="batch-limit"),
-        pytest.param(64, 1_000, 100_000 // (2 * 64), id="identity-limit"),
+        pytest.param(100, 1_000, 100_000 // (2 * 100), id="identity-limit"),
     ],
 )
 def test_change_history_drops_oldest_batches_past_limits(blocks, batches, kept):
