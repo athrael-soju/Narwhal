@@ -162,7 +162,7 @@ class AttestationDocument:
         unknown = sorted(set(raw) - {"schema", "schema_version", "contract", "sources", "launch"})
         if unknown:
             raise ValueError(f"unknown attestation field(s): {', '.join(unknown)}")
-        contract = _read_contract(raw.get("contract"))
+        contract = read_contract(raw.get("contract"))
         if not isinstance(raw.get("sources"), dict):
             raise ValueError("attestation sources must be an object")
         sources = _read_sources(raw["sources"], contract)
@@ -172,7 +172,8 @@ class AttestationDocument:
         return cls(contract=contract, sources=sources, launch=launch)
 
 
-def _read_contract(raw: Any) -> EngineContract:
+def read_contract(raw: Any) -> EngineContract:
+    """Engine contract read from its fields, checked for type and completeness."""
     if not isinstance(raw, dict):
         raise ValueError("attestation contract must be an object")
     defaults = EngineContract().fields()
@@ -380,12 +381,14 @@ async def attest_identity(
     trusted_start: float | None = None,
     identify: IdentityRead | None = None,
     nonce: str | None = None,
+    alternate: EngineContract | None = None,
 ) -> AttestedIdentity:
     """Verify an attestation payload against the fleet contract and the live engine.
 
     With a nonce, the payload must also carry a signature over that nonce and the engine's
     attestation URL under the fleet's attestation key. An engine that guards its version
-    receives the engine key only after every check of the payload passes.
+    receives the engine key only after every check of the payload passes. With an alternate
+    contract, a payload that attests that contract passes as well.
     """
     contract = cfg.engine_contract
     if contract is None:
@@ -397,16 +400,15 @@ async def attest_identity(
     keyed = dict(cfg.engine_headers() if headers is None else headers)
     if not (reader.identity_needs_key and keyed):
         identity = await read(cfg, spec, timeout_s=timeout, transport=transport, headers={})
-        return AttestedIdentity(
-            identity, payload, tuple(signed + verify_attestation(payload, contract, identity))
-        )
+        failures = verify_attestation(payload, contract, identity, alternate=alternate)
+        return AttestedIdentity(identity, payload, tuple(signed + failures))
     if reader.reports_process_start or not spec.attestation_url:
         raise ValueError("an engine that guards its version must have a sidecar process start")
     start = await read_process_start(spec.attestation_url, timeout_s=timeout, transport=transport)
     engine = payload.get("engine") if isinstance(payload, dict) else None
     attested = engine.get("version") if isinstance(engine, dict) else None
     claimed = EngineIdentity(attested if isinstance(attested, str) else "", start)
-    failures = signed + verify_attestation(payload, contract, claimed)
+    failures = signed + verify_attestation(payload, contract, claimed, alternate=alternate)
     if trusted_start is not None and start != trusted_start:
         failures.append(
             f"engine process started at {start}, not at the {trusted_start} it was trusted for"
@@ -415,7 +417,9 @@ async def attest_identity(
         return AttestedIdentity(claimed, payload, tuple(failures))
     identity = await read(cfg, spec, timeout_s=timeout, transport=transport, headers=keyed)
     return AttestedIdentity(
-        identity, payload, tuple(verify_attestation(payload, contract, identity))
+        identity,
+        payload,
+        tuple(verify_attestation(payload, contract, identity, alternate=alternate)),
     )
 
 
@@ -429,6 +433,7 @@ async def attest_spec(
     trusted_start: float | None = None,
     identify: IdentityRead | None = None,
     signed: bool = False,
+    alternate: EngineContract | None = None,
 ) -> AttestedIdentity:
     """Read and verify the attestation of a configured engine.
 
@@ -456,6 +461,7 @@ async def attest_spec(
         trusted_start=trusted_start,
         identify=identify,
         nonce=nonce,
+        alternate=alternate,
     )
 
 
@@ -740,8 +746,10 @@ def verify_attestation(
     payload: Any,
     declared: EngineContract,
     live: EngineIdentity,
+    *,
+    alternate: EngineContract | None = None,
 ) -> list[str]:
-    """Failures of an attestation payload against the declared contract and the live engine."""
+    """Failures of an attestation payload against its accepted contracts and the live engine."""
     if not isinstance(payload, dict):
         return ["response is not an object"]
     failures: list[str] = []
@@ -781,10 +789,7 @@ def verify_attestation(
     except ValueError as exc:
         failures.append(str(exc))
         return failures
-    for name, expected in declared.fields().items():
-        observed = document.contract.fields()[name]
-        if observed != expected:
-            failures.append(f"contract.{name} is {observed!r}, expected {expected!r}")
+    failures.extend(_contract_failures(document.contract, declared, alternate))
 
     engine = payload.get("engine")
     if not isinstance(engine, dict):
@@ -806,8 +811,37 @@ def verify_attestation(
     return failures
 
 
+def _contract_failures(
+    observed: EngineContract, declared: EngineContract, alternate: EngineContract | None
+) -> list[str]:
+    """Fields that differ from the declared contract, or from the alternate when it differs less."""
+
+    def against(expected: EngineContract) -> list[str]:
+        seen = observed.fields()
+        return [
+            f"contract.{name} is {seen[name]!r}, expected {value!r}"
+            for name, value in expected.fields().items()
+            if seen[name] != value
+        ]
+
+    found = against(declared)
+    if found and alternate is not None:
+        other = against(alternate)
+        if len(other) < len(found):
+            return other
+    return found
+
+
+def attested_contract(payload: Any) -> EngineContract | None:
+    """Engine contract that an attestation payload attests, or None when it has no valid one."""
+    try:
+        return read_contract(payload.get("contract") if isinstance(payload, dict) else None)
+    except ValueError:
+        return None
+
+
 def _document_from_response(payload: dict[str, Any]) -> AttestationDocument:
-    contract = _read_contract(payload.get("contract"))
+    contract = read_contract(payload.get("contract"))
     return AttestationDocument(contract, _read_sources(payload.get("sources"), contract))
 
 

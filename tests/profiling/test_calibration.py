@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import dataclasses
 import json
 from typing import Any
 
 import pytest
 
+from narwhal.engines.builds import EngineBuilds
 from narwhal.profiling.calibration import (
     CalibrationCheck,
     candidate_deadline,
@@ -14,7 +16,7 @@ from narwhal.profiling.calibration import (
     verify_calibration,
 )
 
-from .conftest import calibration_document, fleet_config
+from .conftest import COMPLETE_CONTRACT, calibration_document, fleet_config
 
 DELETE = object()
 
@@ -187,6 +189,25 @@ async def test_verify_calibration_requires_generation_evidence(cfg, document):
 
     assert check.status == "rejected"
     assert "no process-generation evidence" in check.problems[-1]
+
+
+@pytest.mark.anyio
+async def test_verify_calibration_reads_next_build_evidence(tmp_path, engines):
+    upgrade = dataclasses.replace(COMPLETE_CONTRACT, engine_version="next")
+    path = tmp_path / "calibration.json"
+    cfg = fleet_config(tmp_path, "e0", "e1", "e2", "e3", first_token_calibration_path=path)
+    document = calibration_document(fleet_config(tmp_path, "e0", "e1"), engines)
+    nested = calibration_document(fleet_config(tmp_path, "e2", "e3"), engines)
+    builds = EngineBuilds(None, upgrade, ("e2", "e3"), {"e2", "e3"})
+    write(cfg, document)
+
+    rejected = await verify_calibration(cfg, transport=engines.transport, builds=builds)
+    write(cfg, document | {"next_build": nested | {"contract_fingerprint": upgrade.fingerprint()}})
+    check = await verify_calibration(cfg, transport=engines.transport, builds=builds)
+
+    assert rejected.status == "rejected"
+    assert check.status == "measured"
+    assert check.engines == dict.fromkeys(["e0", "e1", "e2", "e3"], "measured")
 
 
 def test_a_check_at_new_process_starts_reuses_the_calibration():
