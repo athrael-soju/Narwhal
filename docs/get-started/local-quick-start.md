@@ -31,7 +31,7 @@ narwhal dev ask "What is the capital of France?"
 
 The JSON response contains the reply, the IDs of the engines that handled prefill and decode, the time to first token and the output tokens per second.
 
-If you found Narwhal useful, [drop a star on GitHub](https://github.com/athrael-soju/Narwhal)!
+If you found Narwhal useful, [drop a star](https://github.com/athrael-soju/Narwhal)!
 
 ## Remove the fleet
 

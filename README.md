@@ -65,7 +65,7 @@ narwhal deploy down --target local --delete
 
 To run two vLLM engines on one NVIDIA GPU instead, install the packages listed under `runtime.expected_packages` in [`small-cuda-v1.json`](https://github.com/athrael-soju/Narwhal/blob/main/src/narwhal/dev/small-cuda-v1.json). Then run `narwhal deploy init --target local --template small-cuda-v1.json`, followed by `narwhal deploy run --target local`. For SGLang or TensorRT-LLM, use `small-cuda-sglang-v1.json` or `small-cuda-trtllm-v1.json` and install the packages listed there. See [Installed templates](https://docs.narwhal-inference.com/reference/configuration/local/#installed-templates).
 
-If you found Narwhal useful, [drop a star on GitHub](https://github.com/athrael-soju/Narwhal)!
+If you found Narwhal useful, [drop a star](https://github.com/athrael-soju/Narwhal)!
 
 <p align="center">
   <a href="https://docs.narwhal-inference.com/get-started/local-quick-start/"><img src="https://img.shields.io/badge/docs-Quick%20start-0f766e" alt="Quick start documentation"></a>
