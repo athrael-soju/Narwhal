@@ -518,6 +518,18 @@ def test_calibrated_term_reaches_every_candidate_deadline_and_touches_the_worst(
     assert all(gap >= -1e-12 for gap in gaps)
 
 
+def test_calibrated_term_pairs_each_length_with_its_longest_input():
+    shape = ModelShape.of(CONFIG)
+    document = calibration((256, 256, 0.6), (2048, 2047, 0.9), (2048, 2040, 0.6))
+
+    measured = calibrated(shape, document, (2048,))
+
+    assert measured is not None
+    for tokens, candidate in [(256, 0.6), (2047, 0.9)]:
+        priced = measured.fixed_s + shape.kv_bytes(tokens) / measured.bytes_per_s
+        assert P99_FACTOR * priced + CANDIDATE_PAD_S == pytest.approx(candidate)
+
+
 def test_calibrated_term_keeps_its_fixed_delay_at_or_above_zero():
     measured = calibrated(
         ModelShape.of(CONFIG), calibration((256, 256, 0.5), (2048, 2048, 0.9)), (2048,)
@@ -527,10 +539,16 @@ def test_calibrated_term_keeps_its_fixed_delay_at_or_above_zero():
     assert measured.fixed_s == 0
 
 
-def test_calibrated_term_without_a_rise_is_the_largest_first_token_time():
-    measured = calibrated(
-        ModelShape.of(CONFIG), calibration((256, 256, 0.74), (2048, 2048, 0.62)), (2048,)
-    )
+@pytest.mark.parametrize(
+    "document",
+    [
+        calibration((256, 256, 0.74), (2048, 2048, 0.62)),
+        calibration((256, 2048, 0.74), (2048, 2048, 0.62)),
+    ],
+    ids=["falling", "same-input"],
+)
+def test_calibrated_term_without_a_rise_is_the_largest_first_token_time(document):
+    measured = calibrated(ModelShape.of(CONFIG), document, (2048,))
 
     assert measured is not None
     assert measured.fixed_s == pytest.approx((0.74 - CANDIDATE_PAD_S) / P99_FACTOR)
@@ -578,8 +596,8 @@ def test_one_host_estimate_prices_the_measured_term_up_to_its_longest_length():
         pytest.param(
             ONE_HOST_ENV,
             True,
-            "moves between the GPUs of one host before the first token, at the rate that narwhal "
-            "fits to the run's first-token calibration",
+            "moves between the GPUs of one host before the first token, with the delay and rate "
+            "that narwhal fits to the run's first-token calibration",
             id="one-host-measured",
         ),
         pytest.param(

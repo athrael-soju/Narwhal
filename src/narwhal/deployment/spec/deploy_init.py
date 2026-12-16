@@ -163,14 +163,14 @@ def context_length(
         context = TCP_CONTEXT
         if one_machine:
             where += (
-                f". At most {TCP_CONTEXT} over ucx_tcp on one SSH host where init's probe does "
-                "not show NVLink between the engines' GPUs, because the KV connector can stage the "
-                "KV of a long prompt through host memory before its first token"
+                f". Init caps it at {TCP_CONTEXT} over ucx_tcp on one SSH host where its probe "
+                "does not show NVLink between the engines' GPUs, because the KV connector can "
+                "stage the KV of a long prompt through host memory before its first token"
             )
         else:
             where += (
-                f". At most {TCP_CONTEXT} over ucx_tcp between hosts, where the KV connector sends "
-                "the KV of a long prompt over TCP before its first token"
+                f". Init caps it at {TCP_CONTEXT} over ucx_tcp between hosts, where the KV "
+                "connector sends the KV of a long prompt over TCP before its first token"
             )
     return context, where
 

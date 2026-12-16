@@ -134,12 +134,14 @@ def calibration(
         if secret is None or record["target"] != "ssh" or not current(entry, secret, inputs):
             return None
         path = f"{entry['directory']}/host/first-token-calibration.json"
-        outputs = [output for output in entry["outputs"] if output["path"] == path]
-        content = unchanged(directory, secret, outputs[0]) if len(outputs) == 1 else None
-        if content is None:
+        contents = {
+            output["path"]: unchanged(directory, secret, output) for output in entry["outputs"]
+        }
+        content = contents.get(path)
+        if content is None or None in contents.values():
             return None
         document = json.loads(content)
-    except (OSError, ValueError, KeyError, TypeError, run_record.ContractVersionError):
+    except (OSError, ValueError, KeyError, run_record.ContractVersionError):
         return None
     if not isinstance(document, dict) or not isinstance(document.get("engine_urls"), dict):
         return None
@@ -158,12 +160,15 @@ def calibration(
 
 def unchanged(directory: Path, secret: bytes, output: Mapping[str, Any]) -> bytes | None:
     """Content of a recorded stage output that still matches its record, or None."""
-    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
-    with os.fdopen(os.open(directory / output["path"], flags), "rb") as stream:
-        info = os.fstat(stream.fileno())
+    descriptor = os.open(directory / output["path"], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    try:
+        info = os.fstat(descriptor)
         if not stat.S_ISREG(info.st_mode):
             return None
-        content = stream.read()
+        with open(descriptor, "rb", closefd=False) as stream:
+            content = stream.read()
+    finally:
+        os.close(descriptor)
     found = (
         len(content),
         f"{stat.S_IMODE(info.st_mode):04o}",

@@ -415,8 +415,8 @@ class Settings:
         if self.transport == "ucx_tcp" and self.path == ONE_HOST:
             if self.measured is not None:
                 return (
-                    "moves between the GPUs of one host before the first token, at the rate "
-                    "that narwhal fits to the run's first-token calibration"
+                    "moves between the GPUs of one host before the first token, with the delay "
+                    "and rate that narwhal fits to the run's first-token calibration"
                 )
             return (
                 "moves between the GPUs of one host before the first token, at the default "

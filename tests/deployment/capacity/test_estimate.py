@@ -145,6 +145,7 @@ INPUTS = {
 
 
 CALIBRATION_FILE = f"{ATTEMPT}/host/first-token-calibration.json"
+FLEET_FILE = f"{ATTEMPT}/host/fleet.json"
 DIGEST = "sha256:" + "0" * 64
 
 
@@ -187,22 +188,23 @@ def calibrated_run(tmp_path):
             **calibration((512, 512, 0.55), (2048, 2048, 0.56)),
             **(fields or {}),
         }
-        path = tmp_path / CALIBRATION_FILE
-        path.parent.mkdir(parents=True)
-        path.write_text(json.dumps(document))
-        path.chmod(0o600)
-        output = {
-            "path": CALIBRATION_FILE,
-            "hmac_sha256": run_record.keyed(secret, "sha256:" + regular_file_digest(path)),
-            "size": path.stat().st_size,
-            "mode": "0600",
-        }
+        (tmp_path / ATTEMPT / "host").mkdir(parents=True)
+        (tmp_path / CALIBRATION_FILE).write_text(json.dumps(document))
+        (tmp_path / FLEET_FILE).write_text("{}")
+        outputs = []
+        for name in (CALIBRATION_FILE, FLEET_FILE):
+            path = tmp_path / name
+            path.chmod(0o600)
+            digest = run_record.keyed(secret, "sha256:" + regular_file_digest(path))
+            outputs.append(
+                {"path": name, "hmac_sha256": digest, "size": path.stat().st_size, "mode": "0600"}
+            )
         digests = {name: run_record.keyed(secret, found.digest) for name, found in INPUTS.items()}
         recorded = {
             "directory": ATTEMPT,
             "definition": DEPLOY_GRAPH.definition("calibrate"),
             "input_digests": digests | {"binding[engine-1]": DIGEST},
-            "outputs": [output],
+            "outputs": outputs,
             **(entry or {}),
         }
         run_record.write(tmp_path, record(recorded, target))
@@ -258,6 +260,26 @@ def appended(directory):
     path.write_text(path.read_text() + " ")
 
 
+def rewritten(directory):
+    """Change a candidate deadline in the calibration file and keep its size."""
+    path = directory / CALIBRATION_FILE
+    path.write_text(path.read_text().replace("0.56", "0.96"))
+
+
+def linked(directory):
+    """Replace the calibration file of a run directory with a link to a copy."""
+    path = directory / CALIBRATION_FILE
+    path.rename(path.with_name("copy.json"))
+    path.symlink_to("copy.json")
+
+
+def emptied(directory):
+    """Replace the calibration file of a run directory with an empty directory."""
+    path = directory / CALIBRATION_FILE
+    path.unlink()
+    path.mkdir()
+
+
 def piped(directory):
     """Replace the calibration file of a run directory with a named pipe."""
     path = directory / CALIBRATION_FILE
@@ -275,7 +297,13 @@ def piped(directory):
             for name in sorted(INPUTS)
         ),
         pytest.param({}, "ssh", INPUTS, appended, id="edited-file"),
+        pytest.param({}, "ssh", INPUTS, rewritten, id="same-size-edit"),
+        pytest.param({}, "ssh", INPUTS, linked, id="symlink"),
         pytest.param({}, "ssh", INPUTS, piped, id="pipe"),
+        pytest.param({}, "ssh", INPUTS, emptied, id="directory"),
+        pytest.param(
+            {}, "ssh", INPUTS, lambda run: (run / FLEET_FILE).write_text("[]"), id="other-output"
+        ),
         pytest.param(
             {}, "ssh", INPUTS, lambda run: (run / CALIBRATION_FILE).chmod(0o644), id="other-mode"
         ),
