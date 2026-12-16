@@ -656,6 +656,23 @@ def no_hca(machine: Machine) -> str:
     return "" if machine.hca is not None else machine.hca_source or "no HCA port was inspected"
 
 
+def nvlink_mesh(machines: Sequence[Machine], engines: Sequence[Engine]) -> bool:
+    """Whether the engines share one machine whose probe shows NVLink between their GPUs."""
+    used = {engine.machine for engine in engines}
+    if len(used) != 1:
+        return False
+    gpus = {gpu["id"]: gpu for gpu in machines[used.pop()].observed.get("gpus") or []}
+    for engine in engines:
+        own = [gpus.get(gpu) for gpu in engine.gpu_ids]
+        if not own or any(gpu is None or "nvlink" not in gpu for gpu in own):
+            return False
+        reached = set.intersection(*(set(gpu["nvlink"]) for gpu in own if gpu is not None))
+        others = {gpu for other in engines if other is not engine for gpu in other.gpu_ids}
+        if not others <= reached:
+            return False
+    return True
+
+
 def transport(
     env: Mapping[str, str],
     machines: Sequence[Machine],

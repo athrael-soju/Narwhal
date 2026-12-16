@@ -8,8 +8,10 @@ import json
 import pytest
 
 from narwhal import command_results
+from narwhal.deployment.capacity import estimate as estimate_module
 from narwhal.deployment.capacity.estimate import estimate, priced, workstation_config
-from tests.deployment.capacity.test_feasibility import CONFIG, ENV
+from narwhal.profiling.calibration import SCHEMA
+from tests.deployment.capacity.test_feasibility import CONFIG, ENV, ONE_HOST, calibration
 
 
 def run(ttft, config=CONFIG, basis=""):
@@ -119,3 +121,60 @@ def test_workstation_config_refuses_an_unreadable_configuration(tmp_path, conten
 
     with pytest.raises(ValueError, match=f"--model {tmp_path}: .*{match}"):
         workstation_config(str(tmp_path))
+
+
+ATTEMPT = "stages/calibrate/attempt-1"
+
+
+@pytest.fixture
+def calibrated_run(tmp_path, monkeypatch):
+    """Function that writes a run directory whose calibrate stage left a calibration."""
+
+    def write(stage="passed", fields=None):
+        record = {"stages": {"calibrate": {"status": stage, "directory": ATTEMPT}}}
+        monkeypatch.setattr(estimate_module.run_record, "read", lambda directory: record)
+        document = {
+            "schema": SCHEMA,
+            "schema_version": 1,
+            "status": "complete",
+            "engine_urls": {"n1": "http://a:8001", "n2": "http://a:8002"},
+            **calibration((512, 512, 0.55), (2048, 2048, 0.56)),
+            **(fields or {}),
+        }
+        host = tmp_path / ATTEMPT / "host"
+        host.mkdir(parents=True)
+        (host / "first-token-calibration.json").write_text(json.dumps(document))
+        return tmp_path
+
+    return write
+
+
+def one_host(directory):
+    """Verdict of the one-host estimate at a TTFT target that the measured term fits."""
+    arguments = argparse.Namespace(run=directory)
+    env = ONE_HOST | {"NARWHAL_TTFT_S": "0.9"}
+    return estimate(arguments, env, CONFIG, "no model").data["verdict"]
+
+
+def test_a_one_host_estimate_prices_the_calibration_of_its_run(calibrated_run):
+    assert one_host(calibrated_run()) == "fits"
+
+
+@pytest.mark.parametrize(
+    ("stage", "fields"),
+    [
+        ("failed", {}),
+        ("passed", {"status": "incomplete"}),
+        ("passed", {"engine_urls": {"n1": "http://a:8001"}}),
+        ("passed", {"schema_version": 2}),
+    ],
+    ids=["stage-failed", "incomplete", "other-engines", "other-schema"],
+)
+def test_a_one_host_estimate_keeps_the_constant_without_a_matching_calibration(
+    calibrated_run, stage, fields
+):
+    assert one_host(calibrated_run(stage, fields)) == "close"
+
+
+def test_a_one_host_estimate_without_a_run_record_keeps_the_constant(tmp_path):
+    assert one_host(tmp_path) == "close"

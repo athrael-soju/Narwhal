@@ -655,7 +655,8 @@ def _init_options(action: argparse.ArgumentParser) -> None:
         choices=(deploy_init.TCP, deploy_init.RDMA),
         help="transport of the KV handoff, written as the launch entry "
         f"NARWHAL_TRANSFER_TRANSPORT. {deploy_init.TCP} caps the context at "
-        f"{deploy_init.TCP_CONTEXT} tokens. Applies with --target ssh (default: none written, "
+        f"{deploy_init.TCP_CONTEXT} tokens unless the engines share one machine whose GPUs "
+        "reach each other over NVLink. Applies with --target ssh (default: none written, "
         f"and discover derives {deploy_init.RDMA} when the engines span machines that each "
         f"have a host channel adapter (HCA), and {deploy_init.TCP} otherwise)",
     )

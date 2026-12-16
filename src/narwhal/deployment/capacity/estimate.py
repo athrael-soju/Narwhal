@@ -11,6 +11,8 @@ from pathlib import Path
 from typing import Any
 
 from ... import command_results as results
+from ...profiling import calibration as first_token
+from ..pipeline import run_record
 from . import feasibility
 
 ESTIMATE_FIELDS = {
@@ -70,7 +72,14 @@ def estimate(
         shape = feasibility.ModelShape.of(dict(config))
     except feasibility.MissingField as error:
         return Estimated(None, [f"no first-token budget estimate: {source} has no {error.field}"])
-    found = feasibility.estimate(shape, feasibility.settings(env), name)
+    settings = feasibility.settings(env)
+    run = getattr(args, "run", None)
+    if settings.path == feasibility.ONE_HOST and isinstance(run, Path):
+        document = calibration(run, env)
+        if document is not None:
+            measured = feasibility.calibrated(shape, document, settings.lengths)
+            settings = dataclasses.replace(settings, measured=measured)
+    found = feasibility.estimate(shape, settings, name)
     basis_notes = [basis] if basis else []
     if shape.states_left_out:
         basis_notes.insert(
@@ -101,6 +110,31 @@ def estimate(
     return Estimated(found.data(), [found.message, *basis_notes])
 
 
+def calibration(run: Path, env: Mapping[str, str]) -> dict[str, Any] | None:
+    """Complete first-token calibration of a run's engines, or None if the run lacks one."""
+    try:
+        entry = run_record.read(run.resolve())["stages"].get("calibrate")
+        if not isinstance(entry, dict) or entry.get("status") != run_record.PASSED:
+            return None
+        path = run.resolve() / entry["directory"] / "host" / "first-token-calibration.json"
+        document = json.loads(path.read_text())
+    except (OSError, ValueError, KeyError, TypeError, run_record.ContractVersionError):
+        return None
+    if not isinstance(document, dict) or not isinstance(document.get("engine_urls"), dict):
+        return None
+    engines = {f"n{number}" for number in feasibility.engines(env)}
+    model = env.get("NARWHAL_ENGINE_MODEL_NAME")
+    if (
+        document.get("schema") != first_token.SCHEMA
+        or document.get("schema_version") != 1
+        or document.get("status") != "complete"
+        or set(document["engine_urls"]) != engines
+        or (model is not None and document.get("model") != model)
+    ):
+        return None
+    return document
+
+
 UNDERIVED = (
     "if you do not set engine GPU counts or spec.engines.gpusPerEngine, "
     "narwhal defaults to 1 GPU per engine and may overestimate TTFT"
@@ -111,7 +145,8 @@ def priced(env: Mapping[str, str], source: str) -> str:
     """Note that names the GPU count and transport priced by the estimate."""
     found = feasibility.settings(env)
     gpus = f"{found.gpus} {'GPU' if found.gpus == 1 else 'GPUs'}"
+    one_host = found.transport == "ucx_tcp" and found.path == feasibility.ONE_HOST
+    kv = "KV between the GPUs of one host" if one_host else f"KV over {found.transport}"
     return (
-        f"the estimate prices the topology {source}: {gpus} on the engine with the fewest, "
-        f"and KV over {found.transport}"
+        f"the estimate prices the topology {source}: {gpus} on the engine with the fewest, and {kv}"
     )

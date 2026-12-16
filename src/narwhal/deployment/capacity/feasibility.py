@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from ...profiling.calibration import CANDIDATE_PAD_S, MIN_OUTPUT_TOKENS, P99_FACTOR
+from ...profiling.calibration import CANDIDATE_PAD_S, MIN_OUTPUT_TOKENS, P99_FACTOR, is_finite
 from ...profiling.fitting import MAX_PREFILL_FIT_MAPE
 from ...profiling.store import ProfileStore
 from ..launch_engine.plan import MAX_DISCOVERED_CONTEXT, model_context_length
@@ -380,6 +380,15 @@ class Terms:
 
 
 @dataclass(frozen=True)
+class Measured:
+    """KV transfer term of one host, fitted from a first-token calibration."""
+
+    fixed_s: float
+    bytes_per_s: float
+    tokens: int
+
+
+@dataclass(frozen=True)
 class Settings:
     """Deployment inputs priced by the estimate."""
 
@@ -391,12 +400,29 @@ class Settings:
     gpus: int
     context: int | None
     path: str = NETWORK
+    measured: Measured | None = None
 
     def transfer(self) -> tuple[float, float]:
         """Fixed delay and byte rate of the KV transfer path."""
         if self.transport == "ucx_tcp" and self.path == ONE_HOST:
+            if self.measured is not None:
+                return self.measured.fixed_s, self.measured.bytes_per_s
             return ONE_HOST_TCP
         return TRANSFER[self.transport]
+
+    def kv_path(self) -> str:
+        """Phrase that says how the KV of a prompt reaches the decode engine."""
+        if self.transport == "ucx_tcp" and self.path == ONE_HOST:
+            if self.measured is not None:
+                return (
+                    "moves between the GPUs of one host at the rate that first-token "
+                    "calibration measured"
+                )
+            return (
+                f"moves between the GPUs of one host at {ONE_HOST_TCP[1] / 1e9:g} GB/s until "
+                "first-token calibration measures the host's rate"
+            )
+        return f"crosses {self.transport}"
 
 
 @dataclass(frozen=True)
@@ -435,6 +461,37 @@ def terms(shape: ModelShape, settings: Settings, tokens: int) -> Terms:
     return Terms(tokens, deadline, shape.prefill_s(tokens, settings.gpus), settings.overhead_s)
 
 
+def calibrated(
+    shape: ModelShape, document: Mapping[str, Any], lengths: tuple[int, ...]
+) -> Measured | None:
+    """Transfer term at or above a calibration's candidate deadlines, or None if unusable."""
+    worst: dict[int, tuple[int, float]] = {}
+    for row in document.get("groups") or []:
+        if not isinstance(row, dict):
+            return None
+        target, tokens = row.get("target_input_tokens"), row.get("actual_input_tokens_max")
+        candidate = row.get("candidate_deadline_s")
+        if type(target) is not int or type(tokens) is not int or not is_finite(candidate):
+            return None
+        found = worst.get(target, (0, 0.0))
+        worst[target] = (max(found[0], tokens), max(found[1], candidate))
+    if len(worst) < 2 or max(worst) < max(lengths):
+        return None
+    # Each point is the first-token time whose estimate equals the group's candidate deadline.
+    points = [
+        (shape.kv_bytes(tokens), (candidate - CANDIDATE_PAD_S) / P99_FACTOR)
+        for tokens, candidate in worst.values()
+    ]
+    mean_x = sum(x for x, _ in points) / len(points)
+    mean_y = sum(y for _, y in points) / len(points)
+    spread = sum((x - mean_x) ** 2 for x, _ in points)
+    slope = (
+        max(0.0, sum((x - mean_x) * (y - mean_y) for x, y in points) / spread) if spread else 0.0
+    )
+    fixed = max(y - slope * x for x, y in points)
+    return Measured(max(0.0, fixed), 1 / slope if slope else math.inf, max(worst))
+
+
 def longest_fit(shape: ModelShape, settings: Settings) -> int | None:
     """Longest prompt length whose estimate fits the TTFT target."""
     target = settings.ttft_s
@@ -442,6 +499,8 @@ def longest_fit(shape: ModelShape, settings: Settings) -> int | None:
         return None
     context = min(settings.context or shape.context, shape.context)
     high = context - MIN_OUTPUT_TOKENS
+    if settings.measured is not None:
+        high = min(high, settings.measured.tokens)
 
     def fits(tokens: int) -> bool:
         return terms(shape, settings, tokens).total_s <= target
@@ -484,7 +543,7 @@ def estimate(
         if found.deadline_s - settings.margin_s - CANDIDATE_PAD_S >= found.prefill_s:
             term = (
                 f"The first-token deadline does not fit: the KV of {found.tokens} tokens "
-                f"crosses {settings.transport} before the first token"
+                f"{settings.kv_path()} before the first token"
             )
         else:
             term = f"The prefill of {found.tokens} tokens does not fit"
