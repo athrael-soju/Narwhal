@@ -409,7 +409,7 @@ Load of the prefill pool and of the decode pool.
 | Field | Type | Description |
 | --- | --- | --- |
 | `prefill` | number | Mean prefill load of the available engines that do prefill work, as a fraction of `slo.ttft_s`. |
-| `decode` | number | Mean decode load of the available engines that do decode work. An engine's load is its observed token interval minus its idle interval, over `slo.tpot_s` minus the idle interval. The idle interval is that of the profile at no load times the engine's decode correction. Without a profile, or when the idle interval reaches `slo.tpot_s`, the load is the observed interval over `slo.tpot_s`. |
+| `decode` | number | Mean decode load of the available engines in the decode role. An engine's load is its observed token interval minus its idle interval, over `slo.tpot_s` minus the idle interval. The idle interval is that of the profile at no load times the engine's decode correction. Without a profile, or when the idle interval reaches `slo.tpot_s`, the load is the observed interval over `slo.tpot_s`. |
 
 #### `thresholds`
 

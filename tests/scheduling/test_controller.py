@@ -92,6 +92,105 @@ def test_the_next_evaluation_waits_for_step_s(prefill_heavy, clock):
     assert prefill_heavy.scheduler.roles.control_snapshot()["decisions"] == decisions
 
 
+def test_an_unscheduled_evaluation_without_urgency_counts_no_confirmation(decode_heavy, clock):
+    controller = decode_heavy(
+        controller={"confirmations": 2},
+        thresholds=Thresholds(cooldown_s=0.0, sustained_intervals=1, expand=100.0),
+    )
+    controller.step()
+    clock.advance(1.0)
+
+    assert controller.step(urgent=True, scheduled=False) is None
+    assert controller.step().iid == "p0"
+
+
+def test_a_new_prefill_engine_with_stalled_streams_keeps_its_role(
+    prefill_heavy, request_for, clock
+):
+    monitor = prefill_heavy.monitor
+    for iid in ("d1", "d2", "d3"):
+        monitor.dispatched(iid, request_for(f"r-{iid}", 100, "decode"))
+        monitor.first_token("p0", f"r-{iid}")
+        monitor.output_token(iid, f"r-{iid}")
+    moved = prefill_heavy.step()
+    for tick in range(1, 81):
+        clock.advance(0.015)
+        for iid in {"d1", "d2", "d3"} - {moved.iid}:
+            monitor.output_token(iid, f"r-{iid}")
+        if tick == 60:
+            monitor.roll_interval()
+
+    prefill_heavy.step()
+
+    assert monitor.instances[moved.iid].role is Role.PREFILL
+    assert last_decision(prefill_heavy)["eligibility_rule"] != "mixed_pressure"
+
+
+@pytest.fixture
+def phases(build, controller_for, clock):
+    """Replay of arrival phases through a controller of eight engines, returning its moves."""
+    scheduler = build("PDDDDDDD", thresholds=Thresholds(cooldown_s=10.0, sustained_intervals=3))
+    controller = controller_for(
+        scheduler, confirmations=2, step_s=5.0, window_s=120.0, evidence_span_s=60.0
+    )
+
+    def run(seconds: int, rate: int, input_len: int, wanted_len: int) -> list[tuple[float, int]]:
+        moves = []
+        for _ in range(seconds):
+            for n in range(rate):
+                controller.saw_arrival(input_len, wanted_len=wanted_len, at=clock() + n / rate)
+            clock.advance(1.0)
+            scheduler.monitor.roll_interval()
+            if (moved := controller.step()) is not None:
+                moves.append((clock(), 1 if moved.role is Role.PREFILL else -1))
+        return moves
+
+    return run
+
+
+CHAT = (8, 100, 1000)
+LONG = (3, 1000, 500)
+DOCUMENTS = (5, 1200, 150)
+
+
+@pytest.mark.parametrize(
+    ("earlier", "phase", "headings"),
+    [
+        ((), LONG, [1, 1, 1]),
+        ((LONG,), (4, 400, 1000), [-1, -1]),
+        ((LONG,), (5, 300, 800), [-1]),
+        ((LONG,), (6, 200, 800), [-1]),
+        ((DOCUMENTS,), CHAT, [-1] * 5),
+    ],
+    ids=["chat-to-long", "long-to-code", "long-to-mixed", "long-to-reasoning", "documents-to-chat"],
+)
+def test_phase_change_settles_within_60_s(phases, clock, earlier, phase, headings):
+    for before in (CHAT, *earlier):
+        phases(300, *before)
+    shifted = clock()
+
+    moves = phases(120, *phase)
+
+    assert [heading for _, heading in moves] == headings
+    assert moves[-1][0] - shifted <= 60.0
+
+
+def test_phase_change_holds_a_split_that_both_roles_need(phases):
+    phases(300, *CHAT)
+    phases(300, *LONG)
+
+    assert phases(120, 4, 700, 1000) == []
+
+
+def test_long_prompt_burst_end_releases_a_prefill_engine(phases):
+    phases(300, *CHAT)
+    phases(40, *LONG)
+
+    moves = phases(30, *CHAT)
+
+    assert [heading for _, heading in moves] == [-1]
+
+
 def test_advisory_control_records_the_move_without_making_it(fleet, offer):
     controller = fleet("PDDD", advisory=True)
     offer(controller, 30, 1000, 10)

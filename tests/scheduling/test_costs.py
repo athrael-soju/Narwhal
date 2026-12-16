@@ -16,7 +16,7 @@ from narwhal.scheduling.prefill import (
     resident_prefill_seconds,
 )
 from narwhal.scheduling.scoring import queue_prefill
-from narwhal.types import Instance
+from narwhal.types import Instance, Role
 
 
 @pytest.mark.parametrize(
@@ -344,6 +344,20 @@ def test_pool_load_averages_the_engines_doing_a_phase(build, request_for):
     scheduler.monitor.dispatched("p0", request_for("r1", 990))
 
     assert scheduler.pool_load(scheduler.monitor.instances["p0"].role) == pytest.approx(0.5)
+
+
+def test_decode_pool_load_counts_decode_engines_only(build, request_for, clock):
+    scheduler = build("PD")
+    monitor = scheduler.monitor
+    for iid, rid in (("p0", "r1"), ("d1", "r2")):
+        monitor.dispatched(iid, request_for(rid, 100, "decode"))
+        monitor.first_token(iid, rid)
+        monitor.output_token(iid, rid)
+        clock.advance(0.5)
+    prefill, decode = (scheduler.monitor.instances[iid] for iid in ("p0", "d1"))
+
+    assert scheduler.pool_load(Role.DECODE) == scheduler.decode_load(decode)
+    assert scheduler.decode_load(decode) < scheduler.decode_load(prefill)
 
 
 def test_role_score_adds_queue_time_after_first_prompt(make_profile, request_for):
