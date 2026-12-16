@@ -25,7 +25,7 @@ WITNESS_URL_ENV = "NARWHAL_WITNESS_URL"
 ENGINE_GPUS_ENV = "NARWHAL_ENGINE_GPUS"
 DEFAULT_FLEET = "default"
 FLEET_NAME = re.compile(r"[a-z0-9][a-z0-9_.-]{0,62}")
-GPU_UUID = re.compile(r"GPU-[0-9a-fA-F-]{8,}")
+GPU_UUID = re.compile(r"GPU-[0-9a-f-]{8,}")
 
 
 @dataclass(frozen=True)
@@ -117,7 +117,8 @@ def engine_gpus(values: Sequence[str]) -> tuple[EngineGpu, ...]:
         uuid, _, origin = rest.partition("@")
         if not iid or not GPU_UUID.fullmatch(uuid) or not origin:
             raise ValueError(
-                f"engine GPU {entry!r} needs IID=UUID@ORIGIN, such as "
+                f"engine GPU {entry!r} needs IID=UUID@ORIGIN, with the UUID in lowercase as "
+                "nvidia-smi reports it, such as "
                 "n1=GPU-8f1c2d3e-0000-0000-0000-000000000000@http://192.0.2.10:9400"
             )
         found.append(EngineGpu(iid, uuid, metrics_authority(origin)))
