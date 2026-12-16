@@ -173,7 +173,7 @@ class AttestationDocument:
 
 
 def read_contract(raw: Any, label: str = "attestation contract") -> EngineContract:
-    """Engine contract read from its fields, checked for type and completeness."""
+    """Engine contract read from its fields, checked for unknown fields and field types."""
     if not isinstance(raw, dict):
         raise ValueError(f"{label} must be an object")
     defaults = EngineContract().fields()

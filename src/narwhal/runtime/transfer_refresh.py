@@ -24,7 +24,7 @@ class TransferRefresh:
 
 
 def stale_consumers(router: NarwhalRouter) -> dict[str, list[str]]:
-    """Decode engines with a stale handoff path, each with the prefill engines of its build."""
+    """Decode engines with a stale handoff path, each with the producers of its stale paths."""
     held = router.transfer_refresh.held
     live = router.scheduler.live_instances()
     if held is not None and held in router.monitor.instances:

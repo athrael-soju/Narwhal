@@ -429,7 +429,7 @@ class GlobalScheduler:
 
         These are its prefill engine, the engines with a stale handoff path from it, and the
         engines that missed a first-token deadline and still have a leg awaiting its first token.
-        While two builds are accepted, the engines of the other build are always excluded.
+        While the router accepts two builds, the set always holds the engines of the other build.
         """
         if request.phase is not Phase.DECODE:
             return set()

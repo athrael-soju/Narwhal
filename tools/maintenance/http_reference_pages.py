@@ -78,8 +78,8 @@ MEMBERSHIP_ERRORS = "Every response carries the membership document. A refusal s
 BUILDS_DOCUMENT = "[engine builds document](../files/router-state.md#engine-builds-document)"
 BUILD_ERRORS = f"Every response carries the {BUILDS_DOCUMENT}, with `error` set on a refusal."
 BODY_REFUSALS = (
-    "HTTP 401 carries the `unauthenticated` error object, and a body that does not match the "
-    'request fields gets HTTP 422 with FastAPI\'s `{"detail": [...]}`.'
+    "HTTP 401 carries the `unauthenticated` error object. The router answers a body that does not "
+    'match the request fields with HTTP 422 and a `{"detail": [...]}` body.'
 )
 
 COMPLETIONS = Page(
@@ -670,7 +670,7 @@ CONTROL = Page(
         Route(
             "PUT",
             "/narwhal/engine-builds",
-            "Accepts a next engine build next to the current one, bound to the listed engines. "
+            "Accepts a next engine build alongside the current one, bound to the listed engines. "
             "Only a bound engine may attest the next build. "
             + BODY_REFUSALS
             + f" Every other response carries the {BUILDS_DOCUMENT}, with `error` set on a "

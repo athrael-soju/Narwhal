@@ -1225,8 +1225,8 @@ class EngineBuildsOut(BaseModel):
         description="Current build. Null without an `engine_contract` in the fleet file"
     )
     next: NextBuildOut | None = Field(
-        description="Next build. Null until a request accepts one, and after its promotion or "
-        "withdrawal"
+        description="Next build. Null until the router accepts a next build, and after the router "
+        "promotes or withdraws it"
     )
     engines: dict[str, Literal["current", "next"]] = Field(
         description="Engine build that each member last attested, by engine ID"
