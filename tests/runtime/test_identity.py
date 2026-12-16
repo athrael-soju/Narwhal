@@ -91,8 +91,10 @@ def serve(contract, engine_requests):
                 return httpx.Response(
                     200, json=signer(payload, request.url.params.get("nonce"), url)
                 )
-            if request.url.path == "/version":
+            if request.url.path in ("/version", "/server_info"):
                 return httpx.Response(200, json={"version": built.engine_version})
+            if request.url.path == "/v1/process":
+                return httpx.Response(200, json={"process_start_time_seconds": STARTED})
             if request.url.path == "/metrics":
                 return httpx.Response(200, text=f"process_start_time_seconds {STARTED}\n")
             return httpx.Response(404)
@@ -107,7 +109,7 @@ def attested_router(make_router, contract, attestation_key, monkeypatch):
     """Make a router of attested engines with an engine key, over a transport."""
     monkeypatch.setenv("NARWHAL_TEST_ENGINE_KEY", "c3" * 32)
 
-    def make(transport: httpx.MockTransport):
+    def make(transport: httpx.MockTransport, **overrides):
         engines = [
             EngineSpec(iid, f"http://{iid}:8000", role=role, attestation_url=sidecar_url(iid))
             for iid, role in ENGINES
@@ -118,6 +120,7 @@ def attested_router(make_router, contract, attestation_key, monkeypatch):
             engine_contract=contract,
             attestation_key_path=attestation_key,
             engine_api_key_env="NARWHAL_TEST_ENGINE_KEY",
+            **overrides,
         )
 
     return make
@@ -147,6 +150,22 @@ async def test_bound_engine_attests_next_build(attested_router, serve, upgrade):
         "d1": "current",
     }
     assert router.scheduler.builds == {"p0": "current", "d0": "next", "d1": "current"}
+
+
+async def test_readmission_learns_build_past_stale_trusted_start(attested_router, serve, upgrade):
+    transport = serve(signed, upgrade)
+    router = attested_router(transport, backend="sglang", connector="mooncake")
+    router.builds.accept(upgrade, ["p0", "d0"])
+    router.builds.record("p0", upgrade)
+    router.scheduler.eject("d0", "process_identity")
+    router.trust.grant("http://d0:8000", STARTED - 60)
+    gates = _Readmission(router, ["d0"], False, transport, (), None)
+
+    await gates._learn_build()
+
+    assert router.builds.build("d0") == "next"
+    assert gates._plan()
+    assert gates.pairs == [("p0", "d0")]
 
 
 @pytest.mark.parametrize("signer", sorted(SIGNERS))

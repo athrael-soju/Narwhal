@@ -187,17 +187,17 @@ class _Readmission:
         return True
 
     async def _learn_build(self) -> None:
-        """Attest a member bound to the next build first, so its fabric peer runs its build."""
+        """Attest a bound member first, so the router picks fabric check peers of its build."""
         router = self.router
         if self.wave or self.candidates or router.builds.next is None:
             return
         for iid in self.engines:
             if iid in router.membership and router.builds.alternate(iid) is not None:
-                # The attestation that counts follows in _attest, which reports its failures.
+                spec = router.membership.spec(iid)
+                router.trust.revoke(spec.url)
+                # _attest attests the engine again and reports its failures.
                 with contextlib.suppress(*READ_ERRORS):
-                    await attest_member(
-                        router, router.membership.spec(iid), transport=self.transport
-                    )
+                    await attest_member(router, spec, transport=self.transport)
 
     def _plan(self) -> bool:
         router, engines, candidates = self.router, self.engines, self.candidates
