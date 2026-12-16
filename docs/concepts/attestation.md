@@ -40,6 +40,12 @@ The `launch` section records how the engine was started: the launch arguments wi
 
 `capture` publishes one attestation for each engine launch and refuses to capture an engine that already has one. For the commands, see [Module commands](../reference/cli/modules.md). To run them manually, see [Running a router with existing engines](../deploy/manual.md).
 
+### Sequence limit
+
+The router and `narwhal-check` read the sequence limit of an engine from its attested launch arguments: `--max-num-seqs` for vLLM, `--max-running-requests` for SGLang, `--max_batch_size` for TensorRT-LLM and `--parallel` for llama.cpp. For SGLang and TensorRT-LLM, `narwhal-profile` also keeps its sweep within that limit.
+
+SGLang can lower its running request limit below `--max-running-requests` to fit its KV cache in GPU memory. When `NARWHAL_MAX_SEQUENCES` is unset, `capture` records the limit from SGLang's startup log in the `launch` section, and the router, `narwhal-check` and `narwhal-profile` use the lower of the flag and that limit. SGLang derives the limit from free GPU memory and can derive a different one at the next launch, and the runner then profiles the engine again. To keep the limit fixed, set `NARWHAL_MAX_SEQUENCES` to the limit that SGLang serves. When you set it and SGLang serves fewer requests, `capture` fails.
+
 ## The sidecar
 
 At startup the sidecar loads the document and reads the identity of the engine. It exits when the engine's version differs from the `engine_version` of the document. Otherwise it binds to that identity for its lifetime.

@@ -12,7 +12,7 @@ import sys
 import tempfile
 import threading
 import time
-from collections.abc import Awaitable, Callable, MutableSequence
+from collections.abc import Awaitable, Callable, Mapping, MutableSequence
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
@@ -23,6 +23,7 @@ import httpx
 from ... import command_results as results
 from ...backends import load as load_backend
 from ...config import EngineSpec, FleetConfig
+from ...engines.attestation import EngineIdentityReader
 from ...engines.dialect import EngineDialect
 from ...engines.engine_key import EngineKey
 from ...engines.role_switch import RoleSwitcher, current_roles, restore_roles
@@ -438,6 +439,7 @@ async def run(
         cfg.engines,
         timeout_s=observation_timeout_s or cfg.health_timeout_s,
     )
+    limits = attested_limits(limits, launches, backend.identity)
     kept = _KeptRoles(
         cfg, switcher, [spec for spec in cfg.engines if spec.iid in used], launches, key
     )
@@ -599,6 +601,18 @@ def _noise(profile: Profile, max_fit_mape: float, max_cv_mape: float) -> bool:
         and fit <= REMEASURE_WITHIN * max_fit_mape
         and cv <= REMEASURE_WITHIN * max_cv_mape
     )
+
+
+def attested_limits(
+    limits: Mapping[str, int], launches: Mapping[str, dict], identity: EngineIdentityReader
+) -> dict[str, int]:
+    """Sequence limit of each engine, at most the limit in its attested launch."""
+    bounded = dict(limits)
+    for iid, launch in launches.items():
+        attested = identity.sequence_limit({"launch": launch})
+        if attested is not None:
+            bounded[iid] = min(bounded.get(iid, attested), attested)
+    return bounded
 
 
 @dataclass

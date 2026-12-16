@@ -64,24 +64,39 @@ def attestation_captures(context: CaptureContext) -> list[Capture]:
 _STARTUP_CAP = re.compile(r"\bmax_running_requests=(\d+)")
 
 
-def check_request_cap(args: list[str], startup_log: str) -> None:
-    """Check that the engine serves the running requests asked for at launch."""
+def request_cap(args: list[str], startup_log: str, *, chosen: bool) -> int | None:
+    """Running requests that the engine serves, checked against its launch arguments."""
     requested = option(args, "--max-running-requests")
     served = {int(value) for value in _STARTUP_CAP.findall(startup_log)}
-    if requested is not None and served and served != {int(requested)}:
+    if requested is None:
+        return min(served, default=None)
+    if not served:
+        if chosen:
+            return int(requested)
+        raise ValueError(
+            "narwhal can't find the max_running_requests line in the startup log, so it can't "
+            "tell how many running requests the engine serves. Set NARWHAL_MAX_SEQUENCES to "
+            "choose the limit."
+        )
+    if chosen and served != {int(requested)}:
         raise ValueError(
             f"The engine serves at most {min(served)} running requests, below its "
             f"--max-running-requests {requested}. Lower --max-running-requests to "
             f"{min(served)}, or raise the capacity the startup log names."
         )
+    return min(*served, int(requested))
 
 
 def attestation_evidence(context: AttestationContext) -> AttestationEvidence:
     """Contract fields of an SGLang engine with the capture that backs each."""
     run, plan = context.run, context.plan
-    check_request_cap(plan["args"], context.startup_log.read_text())
-    server_path, server = evidence.recorded_server(context)
     transfer = plan["connector"]
+    served = request_cap(
+        plan["args"],
+        context.startup_log.read_text(),
+        chosen=transfer.get("max_running_requests_set", True),
+    )
+    server_path, server = evidence.recorded_server(context)
     if server.get("disaggregation_transfer_backend") != transfer["transfer_backend"]:
         raise ValueError("Live transfer backend differs from the launch plan")
     if str(server.get("page_size")) != option(plan["args"], "--page-size"):
@@ -121,5 +136,6 @@ def attestation_evidence(context: AttestationContext) -> AttestationEvidence:
             if "decode_cuda_graph_memory_gb" in transfer
             else {}
         ),
+        **({"max_running_requests": served} if served is not None else {}),
     }
     return AttestationEvidence(server.get("version"), contract, sources, launch)

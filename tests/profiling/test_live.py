@@ -270,6 +270,25 @@ def test_a_sweep_records_the_sequence_limit_it_applied(sweep, tmp_path):
     assert evidence(tmp_path)["e0"]["max_num_seqs"] == 2
 
 
+@pytest.mark.parametrize(("listed", "launched"), [(4, 2), (2, 4)], ids=["launch", "file"])
+def test_a_sweep_stops_at_the_lower_of_the_file_and_attested_limits(
+    sweep, tmp_path, monkeypatch, listed, launched
+):
+    limits = tmp_path / "limits.json"
+    document = {"schema": "narwhal.profiling-limits", "schema_version": 1}
+    limits.write_text(json.dumps(document | {"engines": {"e0": listed, "e1": listed}}))
+    paired = fleet_probe.paired_transport
+
+    async def attested(*args, **kwargs):
+        pairing, _ = await paired(*args, **kwargs)
+        return pairing, {"e0": {"args": ["--max-num-seqs", str(launched)]}}
+
+    monkeypatch.setattr(fleet_probe, "paired_transport", attested)
+
+    assert sweep("--limits", str(limits)) == 0
+    assert evidence(tmp_path)["e0"]["max_num_seqs"] == 2
+
+
 def test_an_sglang_sweep_refuses_an_engine_the_router_still_serves(
     fleet_file, routed, monkeypatch, capsys
 ):

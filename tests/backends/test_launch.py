@@ -149,11 +149,19 @@ def test_sglang_serve_launches_every_engine_as_a_switchable_prefill_engine(runti
         "launch_role": "prefill",
         "role_switch": True,
         "decode_cuda_graph_memory_gb": 2.0,
+        "max_running_requests_set": False,
     }
     assert values(args, SGLANG_FLAGS) == SGLANG_FLAGS
     assert "--enable-pd-role-switch" in args
     assert "--disaggregation-decode-enable-radix-cache" in args
     assert launcher("sglang").memory_fraction(args) == "0.5"
+
+
+def test_sglang_serve_records_a_running_request_cap_that_the_operator_set(runtime):
+    args, transfer = serve("sglang", runtime("sglang", max_sequences=59))
+
+    assert transfer["max_running_requests_set"] is True
+    assert values(args, {"--max-running-requests": ""}) == {"--max-running-requests": "59"}
 
 
 def test_sglang_serve_with_prefix_caching_off_disables_both_radix_caches(runtime):

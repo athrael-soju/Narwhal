@@ -321,11 +321,12 @@ def container_context(tmp_path, server, plan):
 def sglang_context(tmp_path):
     """Function that writes the SGLang captures and returns their attestation context."""
 
-    def write(server=SGLANG_INFO, log="max_running_requests=8\n"):
+    def write(server=SGLANG_INFO, log="max_running_requests=8\n", chosen=None):
         transfer = {
             "transfer_backend": "mooncake",
             "role_switch": True,
             "decode_cuda_graph_memory_gb": 2,
+            **({} if chosen is None else {"max_running_requests_set": chosen}),
         }
         args = ["--page-size", "1", "--decode-attention-backend", "flashinfer"]
         plan = {"connector": transfer, "args": [*args, "--max-running-requests", "8"]}
@@ -349,7 +350,27 @@ def test_sglang_evidence_records_the_server_contract_and_bootstrap(sglang_contex
         "bootstrap": {"bootstrap_host": "10.0.0.1", "bootstrap_port": 8998},
         "role_switch": True,
         "decode_cuda_graph_memory_gb": 2,
+        "max_running_requests": 8,
     }
+
+
+@pytest.mark.parametrize(
+    ("change", "served"),
+    [
+        ({"chosen": False, "log": "max_running_requests=6\n"}, 6),
+        ({"chosen": False, "log": "max_running_requests=6\nmax_running_requests=5\n"}, 5),
+        ({"chosen": False}, 8),
+        ({"chosen": True, "log": ""}, 8),
+        ({"log": ""}, 8),
+    ],
+    ids=["default-lowered", "default-lowest", "default-kept", "chosen-unlogged", "older-plan"],
+)
+def test_sglang_evidence_records_the_running_requests_the_engine_serves(
+    sglang_context, change, served
+):
+    evidence = launcher("sglang").attestation_evidence(sglang_context(**change))
+
+    assert evidence.launch["max_running_requests"] == served
 
 
 @pytest.mark.parametrize(
@@ -362,6 +383,8 @@ def test_sglang_evidence_records_the_server_contract_and_bootstrap(sglang_contex
         ),
         ({"server": {**SGLANG_INFO, "decode_attention_backend": "triton"}}, "decode attention"),
         ({"log": "max_running_requests=6\n"}, "serves at most 6"),
+        ({"chosen": True, "log": "max_running_requests=6\n"}, "serves at most 6"),
+        ({"chosen": False, "log": ""}, "find the max_running_requests line"),
     ],
 )
 def test_sglang_evidence_rejects_a_live_engine_that_differs_from_the_plan(

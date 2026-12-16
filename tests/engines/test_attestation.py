@@ -9,6 +9,7 @@ from dataclasses import replace
 import httpx
 import pytest
 
+from narwhal.backends.sglang.identity import SglangIdentity
 from narwhal.backends.trtllm.identity import TrtllmIdentity
 from narwhal.backends.vllm.identity import VllmIdentity
 from narwhal.contracts import canonical_digest
@@ -186,6 +187,22 @@ def test_attested_option_reads_a_launch_flag_in_either_form(args, value):
 @pytest.mark.parametrize(("args", "limit"), [(["--max-num-seqs", "8"], 8), ([], None)])
 def test_a_reader_takes_the_sequence_limit_from_its_launch_flag(args, limit):
     assert VllmIdentity().sequence_limit({"launch": {"args": args}}) == limit
+
+
+@pytest.mark.parametrize(
+    ("launch", "limit"),
+    [
+        ({"args": ["--max-running-requests", "256"], "max_running_requests": 59}, 59),
+        ({"args": ["--max-running-requests", "8"], "max_running_requests": 59}, 8),
+        ({"args": ["--max-running-requests", "256"]}, 256),
+        ({"args": ["--max-running-requests", "256"], "max_running_requests": True}, 256),
+        ({"args": ["--max-running-requests", "256"], "max_running_requests": 0}, 256),
+        ({"args": [], "max_running_requests": 59}, 59),
+    ],
+    ids=["served-lower", "flag-lower", "unrecorded", "boolean", "zero", "no-flag"],
+)
+def test_sglang_takes_the_lower_of_its_flag_and_its_served_sequence_limit(launch, limit):
+    assert SglangIdentity().sequence_limit({"launch": launch}) == limit
 
 
 def test_model_disagreement_names_the_first_field_and_engines_that_differ():
