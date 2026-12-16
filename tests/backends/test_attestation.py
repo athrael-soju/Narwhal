@@ -365,9 +365,7 @@ def test_sglang_evidence_records_the_server_contract_and_bootstrap(sglang_contex
     ],
     ids=["default-lowered", "default-lowest", "default-kept", "chosen-unlogged", "older-plan"],
 )
-def test_sglang_evidence_records_the_running_requests_the_engine_serves(
-    sglang_context, change, served
-):
+def test_sglang_evidence_records_the_served_request_limit(sglang_context, change, served):
     evidence = launcher("sglang").attestation_evidence(sglang_context(**change))
 
     assert evidence.launch["max_running_requests"] == served

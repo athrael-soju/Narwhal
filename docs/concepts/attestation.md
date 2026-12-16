@@ -44,7 +44,10 @@ The `launch` section records how the engine was started: the launch arguments wi
 
 The router and `narwhal-check` read the sequence limit of an engine from its attested launch arguments: `--max-num-seqs` for vLLM, `--max-running-requests` for SGLang, `--max_batch_size` for TensorRT-LLM and `--parallel` for llama.cpp. For SGLang and TensorRT-LLM, `narwhal-profile --limits` also keeps its sweep within that limit.
 
-SGLang can lower its running request limit below `--max-running-requests` to fit its KV cache in GPU memory. When `runtime.max_sequences` is unset (the `NARWHAL_MAX_SEQUENCES` entry of `spec.engines.launch`), `capture` records the limit from SGLang's startup log in the `launch` section, and fails without a `max_running_requests` line in that log. The router, `narwhal-check` and `narwhal-profile --limits` use the lower of the flag and the recorded limit. SGLang derives the limit from free GPU memory and can derive a different one at the next launch. The router then ejects the engine with the reason `profile_generation` until `narwhal deploy run` profiles it again. To keep the limit fixed, set `NARWHAL_MAX_SEQUENCES` to the `max_running_requests` value in SGLang's startup log. When you set it and SGLang logs a lower limit, `capture` fails.
+SGLang can lower its running request limit below `--max-running-requests` to fit its KV cache in GPU memory. SGLang derives the limit from free GPU memory and can derive a different one at each launch.
+
+- When `runtime.max_sequences` is unset (the `NARWHAL_MAX_SEQUENCES` entry of `spec.engines.launch`), `capture` records the `max_running_requests` value from SGLang's startup log in the `launch` section. Without that line, `capture` fails. The router, `narwhal-check` and `narwhal-profile --limits` use the lower of the flag and the recorded limit. When the recorded limit changes, the router ejects the engine with the reason `profile_generation` until `narwhal deploy run` profiles it again.
+- When you set `NARWHAL_MAX_SEQUENCES` and SGLang logs a lower limit, `capture` fails. To keep the limit fixed, set `NARWHAL_MAX_SEQUENCES` to the `max_running_requests` value in SGLang's startup log.
 
 ## The sidecar
 

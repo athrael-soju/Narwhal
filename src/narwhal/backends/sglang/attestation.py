@@ -82,7 +82,7 @@ def request_cap(args: list[str], startup_log: str, *, chosen: bool) -> int | Non
         raise ValueError(
             f"The engine serves at most {min(served)} running requests, below its "
             f"--max-running-requests {requested}. Lower --max-running-requests to "
-            f"{min(served)}, or raise the capacity the startup log names."
+            f"{min(served)}, or give SGLang more GPU memory for its KV cache."
         )
     return min(*served, int(requested))
 
