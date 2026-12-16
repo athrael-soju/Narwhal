@@ -48,6 +48,7 @@ SECRET_WORDS = ("PASSWORD", "TOKEN", "SECRET", "API_KEY", "SSH")
 MAX_DISCOVERED_CONTEXT = 16384
 MODEL_DTYPES = ("bfloat16", "float16")
 DEFAULT_MODEL_DTYPE = "bfloat16"
+DEFAULT_KV_CACHE_DTYPE = "auto"
 MODEL_DTYPE_ADVICE = "set the spec.engines.launch entry NARWHAL_MODEL_DTYPE to bfloat16 or float16"
 HOOK_FILES = frozenset({"launch_engine.py", "launch.json", "sitecustomize.py"})
 
@@ -57,16 +58,18 @@ def validate_runtime(runtime: dict) -> None:
     launcher(runtime.get("backend")).validate_runtime(runtime)
 
 
-def check_versions_and_dtype(runtime: dict) -> None:
-    """Reject unresolved package versions and unsupported dtypes in a runtime record."""
+def check_versions_and_dtype(runtime: dict, kv_cache_dtypes: tuple[str, ...]) -> None:
+    """Reject unresolved package versions and dtypes outside those the backend launches."""
     packages = runtime.get("expected_packages", {})
     if any(not isinstance(v, str) or not v or "<" in v for v in packages.values()):
         raise ValueError("runtime.expected_packages requires resolved version strings")
-    if (
-        runtime.get("model_dtype") not in ("bfloat16", "float16")
-        or runtime.get("kv_cache_dtype") != "auto"
-    ):
-        raise ValueError("this launcher uses a two-byte model dtype with kv_cache_dtype=auto")
+    if runtime.get("model_dtype") not in MODEL_DTYPES:
+        raise ValueError("runtime.model_dtype must be bfloat16 or float16")
+    if runtime.get("kv_cache_dtype") not in kv_cache_dtypes:
+        raise ValueError(
+            f"runtime.kv_cache_dtype must be one of {', '.join(kv_cache_dtypes)}. Discovery "
+            "writes it from the spec.engines.launch entry NARWHAL_KV_CACHE_DTYPE"
+        )
 
 
 def check_media_support(runtime: dict) -> None:
@@ -197,7 +200,7 @@ def discovered_record(
         "connector": connector,
         "expected_packages": observed["packages"],
         "model_dtype": dtype,
-        "kv_cache_dtype": "auto",
+        "kv_cache_dtype": setting("KV_CACHE_DTYPE", DEFAULT_KV_CACHE_DTYPE),
         "context_length": context_length,
         **fields,
     }

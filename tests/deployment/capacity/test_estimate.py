@@ -50,6 +50,47 @@ def test_an_estimate_of_an_unread_layout_notes_what_it_counts(fields, note):
     assert found.notes[1] == note
 
 
+# A long prompt over TCP, where most of the first-token budget is the KV transfer.
+LONG_TCP = {
+    "NARWHAL_TRANSFER_TRANSPORT": "ucx_tcp",
+    "NARWHAL_TENSOR_PARALLEL_SIZE": "8",
+    "NARWHAL_CALIBRATION_INPUT_TOKENS": "8192",
+    "NARWHAL_TTFT_S": "1.45",
+}
+
+
+@pytest.mark.parametrize(
+    ("launch", "verdict"),
+    [({}, "exceeds"), ({"NARWHAL_KV_CACHE_DTYPE": "fp8"}, "fits")],
+    ids=["auto", "fp8"],
+)
+def test_an_fp8_kv_cache_fits_a_target_that_a_two_byte_cache_exceeds(tmp_path, launch, verdict):
+    arguments = argparse.Namespace(run=tmp_path)
+
+    found = estimate(arguments, ENV | LONG_TCP | launch, CONFIG, "no model")
+
+    assert found.data["verdict"] == verdict
+
+
+@pytest.mark.parametrize(
+    "quantization",
+    [{"kv_cache_quant_algo": "FP8"}, {"kv_cache_scheme": {"num_bits": 8, "type": "float"}}],
+    ids=["quant-algo", "scheme"],
+)
+def test_an_auto_kv_cache_notes_the_8_bit_cache_a_checkpoint_declares(quantization):
+    config = CONFIG | {"quantization_config": quantization}
+    env = ENV | {"NARWHAL_TTFT_S": "2", "NARWHAL_KV_CACHE_DTYPE": "fp8"}
+
+    found = run("2", config)
+    priced = estimate(argparse.Namespace(run=None), env, config, "no model")
+
+    assert found.notes[1].startswith(
+        "narwhal prices KV at the 2-byte model width while the spec.engines.launch entry "
+        "NARWHAL_KV_CACHE_DTYPE is auto"
+    )
+    assert len(priced.notes) == 1
+
+
 def test_a_close_estimate_warns_on_stderr(capsys):
     found = run("0.8")
 

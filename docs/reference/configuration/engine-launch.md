@@ -5,9 +5,9 @@ type: reference
 
 # Engine launch settings
 
-The launch settings of an engine have two forms. The entries of `spec.engines.launch` in a [NarwhalFleet](narwhalfleet.md) are the operator's inputs. The `narwhal.engine-launch` document is the result: one launch entry for each engine, from which `narwhal-engine` builds the command line and the environment of the engine. Both are listed below. For the other fields of `spec.engines`, see [Engines and model](engines.md). For what each backend supports, see [Engine backends](../backends.md).
+The launch settings of an engine have two forms. The entries of `spec.engines.launch` in a [NarwhalFleet](narwhalfleet.md) are the operator's inputs. The `narwhal.engine-launch` document is the result: one launch entry for each engine, from which `narwhal-engine` builds the command line and the environment of the engine. For the other fields of `spec.engines`, see [Engines and model](engines.md). For what each backend supports, see [Engine backends](../backends.md).
 
-Launch settings apply to the vLLM, SGLang and TensorRT-LLM backends. The llama.cpp backend has no launcher.
+Launch settings apply to the vLLM, SGLang and TensorRT-LLM launchers.
 
 ## Launch inputs
 
@@ -32,9 +32,9 @@ spec:
         value: "1"
 ```
 
-Discovery reads these inputs. A name in the form `NARWHAL_<input>` applies to every engine. A name in the form `NARWHAL_NODE_<n>_<input>` applies to engine `<n>`, counted from 1, and takes precedence.
+A name in the form `NARWHAL_<input>` applies to every engine. A name in the form `NARWHAL_NODE_<n>_<input>` applies to engine `<n>`, counted from 1, and takes precedence.
 
-Discovery writes each input into the launch document. This input sets the context length of every engine:
+Discovery reads each input and writes it into the launch document. For example, discovery writes this input:
 
 ```yaml
 spec:
@@ -44,7 +44,7 @@ spec:
         value: "8192"
 ```
 
-The launch entry of each engine in the generated document then has the value as a number, among its other fields:
+into the runtime of every engine as a number:
 
 ```json
 {
@@ -65,6 +65,7 @@ The launch entry of each engine in the generated document then has the value as 
 | `GPU_IDS` | The share of its machine's GPUs that discovery assigns the engine | All | Comma-separated GPU indices or UUIDs of the engine. |
 | `TENSOR_PARALLEL_SIZE` | The number of GPUs of the engine | All | Tensor parallel size. |
 | `MODEL_DTYPE` | The dtype of the checkpoint, or `bfloat16` when the checkpoint sets none | All | Model dtype: `bfloat16` or `float16`. |
+| `KV_CACHE_DTYPE` | `auto` | All | `auto`, `fp8` or `fp8_e4m3` on vLLM, `auto` or `fp8_e4m3` on SGLang, `auto` or `fp8` on TensorRT-LLM. Fleet-wide only. |
 | `CONTEXT_LENGTH` | `max_position_embeddings` of the checkpoint, at most 16384 | All | Context length in tokens. |
 | `MAX_SEQUENCES` | `64` for vLLM. Unset for SGLang and TensorRT-LLM | All | Value of `runtime.max_sequences`. |
 | `BLOCK_SIZE` | `128` | vLLM | Value of `runtime.block_size`. |
@@ -160,7 +161,7 @@ These fields are common to the three backends:
 | `connector` | See each backend | KV connector. |
 | `expected_packages` | Object of package names and version strings | Resolved package versions required in the engine image. Omit the local label (such as `2.13.0`) to match the same release with or without a local label (such as `2.13.0+cu130`). Include the local label to require an exact match. |
 | `model_dtype` | `bfloat16` or `float16` | Model dtype. |
-| `kv_cache_dtype` | `auto` | KV cache dtype. |
+| `kv_cache_dtype` | See [`KV_CACHE_DTYPE`](#launch-inputs) | KV cache dtype. |
 | `context_length` | Integer, at least 1 | Context length in tokens. |
 | `max_sequences` | Integer, at least 1 | Limit of concurrent sequences. |
 | `block_size` | Integer | Tokens in one KV cache block. |
@@ -169,6 +170,8 @@ These fields are common to the three backends:
 | `tokenizer` | Path | Tokenizer path. It must not start with `-`. |
 | `environment` | Object of names and string values | Environment variables of the engine process. |
 | `extra_args` | Array of strings | More engine arguments, from the allowed options of the backend. |
+
+Narwhal refuses a document whose engines differ in `backend`, `model_dtype` or `kv_cache_dtype`.
 
 `extra_args` must not contain a flag that one of the settings above sets. A name in `environment` consists of upper-case letters, digits and underscores, and each value fits on one line. The name must start with one of the prefixes of the backend or be `LD_LIBRARY_PATH` or `PYTHONPATH`. It must not be a variable that the launcher owns, and it must not contain `PASSWORD`, `TOKEN`, `SECRET`, `API_KEY` or `SSH`.
 

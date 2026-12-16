@@ -12,6 +12,7 @@ from narwhal.deployment.capacity.feasibility import (
     MissingField,
     ModelShape,
     estimate,
+    kv_width,
     named,
     settings,
     slo_targets,
@@ -42,7 +43,9 @@ ENV = {
     ("config", "kv_bytes"),
     [
         pytest.param(CONFIG, 2 * 32 * 8 * 128 * 2, id="grouped-query"),
-        pytest.param(CONFIG | {"torch_dtype": "float8_e4m3fn"}, 32 * 8 * 128 * 2, id="fp8"),
+        pytest.param(
+            CONFIG | {"torch_dtype": "float8_e4m3fn"}, 2 * 32 * 8 * 128 * 2, id="fp8-checkpoint"
+        ),
         pytest.param(
             CONFIG | {"kv_lora_rank": 512, "qk_rope_head_dim": 64}, 32 * 576 * 2, id="latent"
         ),
@@ -392,6 +395,30 @@ def test_the_first_token_term_adds_the_fixed_bytes_to_the_bytes_of_each_token():
 
     first_token = delay + (1000 * 2 * 512 + 2 * DELTA_NET_STATE) / rate
     assert deadline == pytest.approx(P99_FACTOR * first_token + CANDIDATE_PAD_S)
+
+
+@pytest.mark.parametrize(
+    ("launch", "width"),
+    [
+        pytest.param({}, 2, id="auto"),
+        pytest.param({"NARWHAL_KV_CACHE_DTYPE": "fp8"}, 1, id="fp8"),
+        pytest.param({"NARWHAL_KV_CACHE_DTYPE": "fp8_e4m3"}, 1, id="fp8-e4m3"),
+    ],
+)
+def test_kv_width_reads_the_kv_cache_dtype_of_the_launch_entries(launch, width):
+    assert kv_width(ENV | launch) == width
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [{}, LATENT, {"sliding_window": 16, "sliding_window_pattern": 2}],
+    ids=["full-attention", "latent", "sliding-window"],
+)
+def test_an_fp8_kv_cache_halves_the_kv_bytes_of_a_prompt(fields):
+    auto = ModelShape.of(SMALL | fields, kv_width(ENV))
+    fp8 = ModelShape.of(SMALL | fields, kv_width(ENV | {"NARWHAL_KV_CACHE_DTYPE": "fp8"}))
+
+    assert fp8.kv_bytes(1000) == auto.kv_bytes(1000) / 2
 
 
 def test_model_shape_names_the_field_a_configuration_lacks():

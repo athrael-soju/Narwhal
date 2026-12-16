@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 
 import pytest
 
@@ -133,6 +134,38 @@ def test_selected_launch_refuses_a_document_without_the_role(document, match):
 def test_load_launches_refuses_a_missing_launch_file(tmp_path):
     with pytest.raises(ValueError, match="NARWHAL_LAUNCH_CONFIG"):
         load_launches(tmp_path / "missing.json", ["engine-1"], {"engine-1": {}})
+
+
+def loaded(path, runtimes):
+    """Launch records of one engine for each runtime change, loaded from a launch config."""
+    entries = {}
+    for number, changes in enumerate(runtimes, start=1):
+        entry = launch_entry([str(number)])
+        entry["runtime"].update(changes)
+        entries[f"engine-{number}"] = entry
+    path.write_text(json.dumps(launch_document(**entries)))
+    return load_launches(path, list(entries), {role: {} for role in entries})
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "first"),
+    [("kv_cache_dtype", "fp8", "auto"), ("model_dtype", "float16", "bfloat16")],
+)
+def test_load_launches_refuses_engines_whose_runtimes_differ(tmp_path, field, value, first):
+    listed = f"{first} (engine-1, engine-3), {value} (engine-2)"
+
+    with pytest.raises(
+        ValueError, match=rf"^runtime\.{field} differs between engines: {re.escape(listed)}\."
+    ):
+        loaded(tmp_path / "launch.json", [{}, {field: value}, {}])
+
+
+def test_load_launches_accepts_engines_that_share_an_fp8_kv_cache(tmp_path):
+    fp8 = {"kv_cache_dtype": "fp8"}
+
+    launches = loaded(tmp_path / "launch.json", [fp8, fp8 | {"backend": None}])
+
+    assert [record["runtime"]["kv_cache_dtype"] for record in launches.values()] == ["fp8"] * 2
 
 
 def selected(**entries):

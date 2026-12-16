@@ -315,6 +315,14 @@ def test_build_records_refuses_inputs_that_contradict_the_inspection(
         build_records(derive_hosts(ENV), ENV | env, observed, tmp_path)
 
 
+@pytest.mark.parametrize("backend", ["vllm", "sglang", "trtllm"])
+def test_build_records_refuses_a_kv_cache_dtype_for_one_engine(tmp_path, backend):
+    env = ENV | {"NARWHAL_ENGINE_BACKEND": backend, "NARWHAL_NODE_2_KV_CACHE_DTYPE": "fp8"}
+
+    with pytest.raises(ValueError, match="set NARWHAL_KV_CACHE_DTYPE once for the fleet"):
+        build_records(derive_hosts(ENV), env, OBSERVED, tmp_path)
+
+
 def test_build_records_needs_gpu_ids_for_engines_that_share_a_host(tmp_path):
     env = ENV | {"NARWHAL_NODE_2_SSH": "user@a"}
     observed = {role: inspected("10.0.0.1", ("0", "1")) for role in OBSERVED}

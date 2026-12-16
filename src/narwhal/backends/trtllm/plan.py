@@ -28,6 +28,7 @@ MIN_KV_LEASE_S = 6
 MAX_BATCH_SIZE = 64
 MAX_NUM_TOKENS = 8192
 MEMORY_RESERVE_MIB = 8192
+KV_CACHE_DTYPES = ("auto", "fp8")
 VALUE_OPTIONS = {
     "--free_gpu_memory_fraction",
     "--max_num_tokens",
@@ -79,7 +80,7 @@ def validate_runtime(runtime: dict) -> None:
         raise ValueError(f"runtime.connector must be one of {', '.join(CONNECTORS)}")
     if not runtime.get("expected_packages", {}).get("tensorrt_llm"):
         raise ValueError("runtime.expected_packages requires a pinned tensorrt_llm version")
-    check_versions_and_dtype(runtime)
+    check_versions_and_dtype(runtime, KV_CACHE_DTYPES)
     check_media_support(runtime)
     if "block_size" in runtime and runtime["block_size"] not in (8, 16, 32, 64, 128):
         raise ValueError("runtime.block_size must be 8, 16, 32, 64 or 128")

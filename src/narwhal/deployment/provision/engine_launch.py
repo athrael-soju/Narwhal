@@ -8,8 +8,10 @@ import math
 import re
 from pathlib import Path
 
-from narwhal.deployment.launch_engine.backend import launcher
+from narwhal.deployment.launch_engine.backend import engine_backend, launcher
 from narwhal.deployment.launch_engine.plan import check_shared_memory, gpu_transport
+
+SHARED_RUNTIME = ("backend", "model_dtype", "kv_cache_dtype")
 
 
 def selected_launch(document: dict, role: str, env: dict[str, str]) -> dict:
@@ -159,7 +161,26 @@ def load_launches(path: Path, roles: list[str], envs: dict[str, dict[str, str]])
     if not path.is_file():
         raise ValueError("NARWHAL_LAUNCH_CONFIG must select the supplied per-engine launch file")
     document = json.loads(path.read_text())
-    return {role: selected_launch(document, role, envs[role]) for role in roles}
+    launches = {role: selected_launch(document, role, envs[role]) for role in roles}
+    check_shared_runtime(launches)
+    return launches
+
+
+def check_shared_runtime(launches: dict[str, dict]) -> None:
+    """Refuse engines whose runtime records differ in backend, model dtype or KV cache dtype."""
+    for field in SHARED_RUNTIME:
+        roles: dict[str, list[str]] = {}
+        for role, record in launches.items():
+            value = record["runtime"].get(field)
+            if field == "backend":
+                value = engine_backend(value).name
+            roles.setdefault(str(value), []).append(role)
+        if len(roles) > 1:
+            listed = ", ".join(f"{value} ({', '.join(names)})" for value, names in roles.items())
+            raise ValueError(
+                f"runtime.{field} differs between engines: {listed}. Give every engine the "
+                f"same {field}"
+            )
 
 
 def profiling_limits(launches: dict[str, dict], fleet: dict) -> dict:

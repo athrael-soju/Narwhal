@@ -66,12 +66,21 @@ def estimate(
     """Estimate the first-token budget against the TTFT target and record a gate that fails."""
     if config is None:
         return Estimated(None, [missing])
+    width = feasibility.kv_width(env)
     try:
-        shape = feasibility.ModelShape.of(dict(config))
+        shape = feasibility.ModelShape.of(dict(config), width)
     except feasibility.MissingField as error:
         return Estimated(None, [f"no first-token budget estimate: {source} has no {error.field}"])
     found = feasibility.estimate(shape, feasibility.settings(env), name)
     basis_notes = [basis] if basis else []
+    if feasibility.kv_cache_dtype(env) == "auto" and feasibility.declares_eight_bit_kv(config):
+        basis_notes.insert(
+            0,
+            f"narwhal prices KV at the {width}-byte model width while the spec.engines.launch "
+            "entry NARWHAL_KV_CACHE_DTYPE is auto, and may overestimate TTFT for the 8-bit KV "
+            f"cache declared in {source}. To launch and price an 8-bit cache, set "
+            "NARWHAL_KV_CACHE_DTYPE to the 8-bit type that the engine backend accepts",
+        )
     if shape.states_left_out:
         basis_notes.insert(
             0,
