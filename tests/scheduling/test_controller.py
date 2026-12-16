@@ -200,8 +200,8 @@ def test_long_prompt_burst_end_releases_prefill_engine(phases, after):
 
 @pytest.mark.parametrize(
     ("steady", "burst", "seconds"),
-    # With 220-token prompts, the TTFT ratio of moving from four prefill engines to three is 0.55,
-    # above the shrink threshold of 0.5.
+    # With 220-token prompts, the TTFT ratio after a move from four prefill engines to three
+    # is 0.55, above the shrink threshold of 0.5.
     [(LONG, (7, 300, 300), 30), (CHAT, (5, 300, 800), 20), (LONG, (6, 220, 800), 20)],
     ids=["short-prompts", "mixed", "reasoning"],
 )
