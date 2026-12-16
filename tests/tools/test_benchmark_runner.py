@@ -44,19 +44,28 @@ DYNAMO_BUSY = (
 )
 
 
+class _ReadyServer(uvicorn.Server):
+    def __init__(self, config: uvicorn.Config) -> None:
+        super().__init__(config)
+        self.ready = threading.Event()
+
+    async def startup(self, sockets: list[socket.socket] | None = None) -> None:
+        await super().startup(sockets=sockets)
+        self.ready.set()
+
+
 class Server:
     """Starlette app on a free local port, run in a background thread."""
 
     def __init__(self, app: Starlette):
-        # The socket listens before the thread starts, so a request made before the server is up
-        # waits in the backlog.
         listener = socket.create_server(("127.0.0.1", 0))
         self.base = f"http://127.0.0.1:{listener.getsockname()[1]}"
-        self._server = uvicorn.Server(uvicorn.Config(app, log_level="warning"))
+        self._server = _ReadyServer(uvicorn.Config(app, log_level="warning"))
         self._thread = threading.Thread(
             target=self._server.run, kwargs={"sockets": [listener]}, daemon=True
         )
         self._thread.start()
+        assert self._server.ready.wait(timeout=5.0)
 
     def stop(self) -> None:
         """Stop the server."""
