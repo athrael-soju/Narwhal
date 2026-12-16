@@ -230,9 +230,9 @@ def upgrading(tmp_path, engines):
 @pytest.mark.parametrize(
     ("key", "status", "upgraded"),
     [
-        (UPGRADE.fingerprint(), "measured", ("measured", "reused")),
-        (COMPLETE_CONTRACT.fingerprint(), "uncalibrated", ("uncalibrated", "uncalibrated")),
-        (None, "uncalibrated", ("uncalibrated", "uncalibrated")),
+        (UPGRADE.fingerprint(), "measured", "measured"),
+        (COMPLETE_CONTRACT.fingerprint(), "uncalibrated", "uncalibrated"),
+        (None, "uncalibrated", "uncalibrated"),
     ],
     ids=["next-build", "other-build", "missing"],
 )
@@ -244,12 +244,32 @@ async def test_verify_calibration_reads_build_part_by_fingerprint(
     write(cfg, document | ({"builds": {key: part}} if key else {}))
 
     check = await verify_calibration(cfg, transport=engines.transport, builds=builds)
-    restarted = check.at_starts(dict.fromkeys(["e0", "e2"], 1.0))
 
     assert check.status == status
-    expected = dict.fromkeys(["e0", "e1"], "measured") | dict.fromkeys(["e2", "e3"], upgraded[0])
+    expected = dict.fromkeys(["e0", "e1"], "measured") | dict.fromkeys(["e2", "e3"], upgraded)
     assert check.engines == expected
-    assert (restarted.engines["e0"], restarted.engines["e2"]) == ("reused", upgraded[1])
+
+
+@pytest.mark.parametrize(
+    ("covered", "label"),
+    [(("e2", "e3"), "reused"), (("e2",), "uncalibrated"), ((), "uncalibrated")],
+    ids=["whole-build", "partial", "missing"],
+)
+@pytest.mark.anyio
+async def test_restarted_engines_keep_next_build_labels(
+    upgrading, engines, tmp_path, covered, label
+):
+    cfg, builds, _, _ = upgrading
+    document = attested_document(tmp_path, engines, COMPLETE_CONTRACT, "e0", "e1", "e2", "e3")
+    if covered:
+        part = attested_document(tmp_path, engines, UPGRADE, *covered)
+        document["builds"] = {UPGRADE.fingerprint(): part}
+    write(cfg, document)
+    check = await verify_calibration(cfg, transport=engines.transport, builds=builds)
+
+    restarted = check.at_starts(dict.fromkeys(["e0", "e3"], 1.0))
+
+    assert (restarted.engines["e0"], restarted.engines["e3"]) == ("reused", label)
 
 
 @pytest.mark.anyio

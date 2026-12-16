@@ -410,11 +410,9 @@ async def verify_calibration(
         return CalibrationCheck("rejected", tuple(problems), path)
     if not parts:
         return CalibrationCheck("uncalibrated", path=path, engines=uncovered)
-    calibrated: dict[str, float] = {}
-    for part, _ in parts:
-        calibrated.update(part["process_starts"])
-    for part, members in parts:
-        calibrated.update({spec.iid: part["process_starts"][spec.iid] for spec in members})
+    calibrated = {
+        spec.iid: part["process_starts"][spec.iid] for part, members in parts for spec in members
+    }
     labels = {**_labels(calibrated, starts), **uncovered}
     return CalibrationCheck(
         _status(labels),
