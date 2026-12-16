@@ -361,7 +361,7 @@ def test_frontend_drain_settles(serve, monkeypatch):
     assert record["polls"] > 3
 
 
-def test_engine_metrics_pages_get_no_api_key(serve, monkeypatch):
+def test_engine_metrics_read_without_api_key(serve, monkeypatch):
     monkeypatch.setattr(engine_checks, "SETTLE_S", 0.0)
     with socket.create_server(("127.0.0.1", 0)) as closed:
         monkeypatch.setenv("ALL_PROXY", f"http://127.0.0.1:{closed.getsockname()[1]}")
@@ -388,6 +388,41 @@ def test_frontend_drain_settles_past_deadline(serve, monkeypatch):
         record = engines.wait_idle(client, timeout=0.2, poll_s=0.02)
 
     assert record["condition"] == "idle"
+
+
+def test_slow_page_settles_past_deadline(serve, monkeypatch):
+    monkeypatch.setattr(engine_checks, "SETTLE_S", 0.8)
+
+    def page(_: Request) -> PlainTextResponse:
+        threading.Event().wait(0.15)
+        return PlainTextResponse(IDLE)
+
+    url = serve(Starlette(routes=[Route("/metrics", page)])) + "/metrics"
+    with httpx.Client() as client:
+        engines = Engines([url], "vllm", frontend="http://127.0.0.1:1")
+        record = engines.wait_idle(client, timeout=0.4, poll_s=0.02)
+
+    assert record["condition"] == "idle"
+
+
+def test_frontend_drain_idle_after_deadline_times_out(serve, monkeypatch):
+    monkeypatch.setattr(engine_checks, "SETTLE_S", 0.05)
+    url = serve(status_server(BUSY)) + "/metrics"
+    with httpx.Client() as client:
+        engines = Engines([url], "vllm", frontend="http://127.0.0.1:1")
+        record = engines.wait_idle(client, timeout=0.2, poll_s=0.4)
+
+    assert record["condition"] == "timeout"
+
+
+def test_frontend_drain_waits_a_second(serve):
+    url = serve(status_server()) + "/metrics"
+    with httpx.Client() as client:
+        engines = Engines([url], "vllm", frontend="http://127.0.0.1:1")
+        record = engines.wait_idle(client, timeout=5, poll_s=0.05)
+
+    assert record["condition"] == "idle"
+    assert record["elapsed_s"] >= 1.0
 
 
 def test_non_finite_gauge_as_text():

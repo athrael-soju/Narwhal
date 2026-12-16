@@ -16,8 +16,8 @@ from narwhal.observability.metrics.families import samples
 QUEUES = ("running", "waiting")
 READ_S = 10.0
 SETTLE_S = 1.0
-# Shorter than the 5 s keep-alive of the engine and router servers, so no request reuses a
-# connection that the server is closing.
+# Shorter than the 5 s keep-alive of the engine and router servers, so the client closes an idle
+# connection before the server does.
 KEEPALIVE = httpx.Limits(keepalive_expiry=4.0)
 SERIES = re.compile(r"\(([\w:]+)\{@sel\}\)")
 
@@ -109,9 +109,12 @@ class Engines:
             for index, url in enumerate(self.pages, 1):
                 try:
                     # Each read waits at most until the deadline, so a hung engine can't hold the
-                    # wait past it.
+                    # wait past it. While every engine reads zero, a read may take the settle
+                    # time, so a slow page past the deadline still lets the engines settle.
                     left = timeout - (time.monotonic() - start)
-                    response = client.get(url, timeout=min(READ_S, max(left, 0.1)))
+                    settling = idle_since is not None and all(v == 0 for v in queues.values())
+                    floor = max(self.settle_s, 0.1) if settling else 0.1
+                    response = client.get(url, timeout=min(READ_S, max(left, floor)))
                     found = (
                         queued(response.text, self.series) if response.status_code == 200 else None
                     )

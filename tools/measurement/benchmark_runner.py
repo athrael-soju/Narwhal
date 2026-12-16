@@ -521,8 +521,8 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--backend requires --engine or --engine-metrics")
     if args.engine_metrics and args.backend not in (None, "vllm"):
         parser.error(
-            "--engine-metrics needs --backend vllm, whose queue gauges count the requests "
-            "between prefill and decode"
+            "--engine-metrics needs --backend vllm, because vLLM counts the requests between "
+            "prefill and decode in its queue gauges"
         )
     if len({same_url(url) for url in engine_urls}) != len(engine_urls):
         parser.error("each --engine or --engine-metrics URL must be different")
