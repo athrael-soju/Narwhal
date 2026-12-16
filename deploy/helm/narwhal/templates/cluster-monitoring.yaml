@@ -131,7 +131,7 @@ spec:
     matchNames: [{{ .namespace | quote }}]
   selector:
     matchLabels:
-      {{- toYaml .podLabels | nindent 6 }}
+      {{- include "narwhal.gpuPodLabels" . | nindent 6 }}
   podMetricsEndpoints:
     - port: {{ .port | quote }}
       path: /metrics

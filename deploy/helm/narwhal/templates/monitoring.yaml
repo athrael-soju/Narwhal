@@ -21,7 +21,7 @@
 {{- $gpus := .gpuMetrics | default (dict) }}
 {{- if $gpus.enabled }}
 {{- $selector := list }}
-{{- range $key, $value := $gpus.podLabels }}
+{{- range $key, $value := include "narwhal.gpuPodLabels" $gpus | fromYaml }}
 {{- $selector = append $selector (printf "%s=%s" $key $value) }}
 {{- end }}
 {{- $job := include "narwhal.gpuJob" (dict "gpus" $gpus "selector" (join "," $selector) "namespace" $.Release.Namespace "fleet" (.fleet | default $.Release.Name)) }}
