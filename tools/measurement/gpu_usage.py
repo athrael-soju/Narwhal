@@ -41,11 +41,21 @@ class GpuUsage:
 def gpu_readings(document: str, gpus: Collection[str] = ()) -> dict[str, Reading]:
     """Utilization, power and energy of each GPU in one exporter scrape, by GPU UUID or index."""
     found: dict[str, Reading] = {}
-    for sample in families.samples(document):
+    samples = list(families.samples(document))
+    # With Kubernetes virtual GPUs, the exporter adds a series for each pod that shares a GPU,
+    # next to the GPU's own series without a pod label.
+    devices = {
+        (sample.name, sample.labels.get("gpu"), sample.labels.get("UUID"))
+        for sample in samples
+        if not sample.labels.get("pod")
+    }
+    for sample in samples:
         index, uuid = sample.labels.get("gpu"), sample.labels.get("UUID")
         if index is None and uuid is None:
             continue
         if gpus and index not in gpus and uuid not in gpus:
+            continue
+        if sample.labels.get("pod") and (sample.name, index, uuid) in devices:
             continue
         for field, names in READINGS.items():
             for rank, (name, factor) in enumerate(names):
@@ -66,7 +76,7 @@ def _combined(sources: Iterable[str | None]) -> str | None:
 
 
 def _usage(engine: str, gpu: str, timeline: Timeline, start: float, end: float) -> GpuUsage:
-    """Usage of one GPU from its readings in time order, within a span."""
+    """Usage of one GPU from its readings, with energy only when they cover the whole span."""
     if not timeline:
         return GpuUsage(engine, gpu, 0.0, 0.0, 0.0, None, None, 0)
     measured = busy = energy = 0.0
@@ -88,7 +98,8 @@ def _usage(engine: str, gpu: str, timeline: Timeline, start: float, end: float) 
         else:
             sources.append(None)
     window = max(0.0, min(timeline[-1][0], end) - max(timeline[0][0], start))
-    source = _combined(sources)
+    covered = timeline[0][0] <= start and timeline[-1][0] >= end
+    source = _combined(sources) if covered else None
     energy_j = energy if source else None
     return GpuUsage(engine, gpu, window, measured, busy, energy_j, source, len(timeline))
 
