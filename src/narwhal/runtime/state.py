@@ -495,6 +495,12 @@ def _adopt_builds(router: NarwhalRouter, raw: Any) -> None:
         if fleet is not None and build is not None and (change := fixed_change(fleet, build)):
             log.info("handoff engine builds dropped: %s", change)
             return
+    if saved.next is not None and (router.standby_peer or router.lease is not None):
+        log.warning(
+            "handoff next engine build dropped: a router with a lease or a standby peer accepts "
+            "only the current build"
+        )
+        saved.withdraw()
     saved.origin = origin
     router.builds = saved
     router.cfg.engine_contract = saved.current

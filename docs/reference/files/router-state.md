@@ -71,7 +71,7 @@ The router writes the handoff at the end of every monitoring pass, after a role 
 | `on_next` | list of strings | Bound engines whose latest attestation matched the next build, sorted. |
 | `origin` | string or null | Fingerprint of the `engine_contract` in the fleet file of the router that wrote the handoff. |
 
-A router adopts the saved builds, and makes the saved `current` its engine contract, when the `engine_contract` of its fleet file has the fingerprint in `origin` or equals `current`. With another `engine_contract`, or when `current` or `next` differs from it in a model or cache-geometry field, the router drops the saved builds and keeps the contract of its fleet file.
+A router adopts the saved builds, and makes the saved `current` its engine contract, when the `engine_contract` of its fleet file has the fingerprint in `origin` or equals `current`. With another `engine_contract`, or when `current` or `next` differs from it in a model or cache-geometry field, the router drops the saved builds and keeps the contract of its fleet file. A router with a lease or a standby peer drops the saved `next` and its bound engines, and logs a warning.
 
 ### Drain record
 

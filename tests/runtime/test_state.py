@@ -355,6 +355,25 @@ def test_apply_restores_accepted_builds(upgrading, make_router, contract):
     assert replacement.scheduler.builds == {"p0": "current", "d0": "current", "d1": "next"}
 
 
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [("standby_peer", "http://peer:8000"), ("lease", object())],
+    ids=["standby-peer", "lease"],
+)
+def test_apply_drops_next_build_on_router_pair(
+    upgrading, make_router, contract, caplog, name, value
+):
+    replacement = make_router(engine_contract=contract)
+    setattr(replacement, name, value)
+
+    assert state.apply(replacement, state.snapshot(upgrading)).applied
+
+    assert (replacement.builds.current, replacement.builds.next) == (contract, None)
+    assert (replacement.builds.bound, replacement.builds.on_next) == ((), set())
+    assert replacement.scheduler.builds is None
+    assert "handoff next engine build dropped" in caplog.text
+
+
 def test_apply_keeps_promoted_build(upgrading, make_router, contract, bind_members):
     bind_members(upgrading)
     promote_build(upgrading)

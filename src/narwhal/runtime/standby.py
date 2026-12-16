@@ -273,7 +273,6 @@ async def _takeover_problem(router: NarwhalRouter, report: handoff_state.Handoff
             engines=router.membership.specs,
             live=live,
             transport=router.lifecycle_transport,
-            builds=router.builds,
         )
     except Exception as exc:
         return f"first-token calibration check failed: {type(exc).__name__}: {exc}"
