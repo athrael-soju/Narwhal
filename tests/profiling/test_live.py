@@ -271,7 +271,7 @@ def test_a_sweep_records_the_sequence_limit_it_applied(sweep, tmp_path):
 
 
 def attest_sequences(monkeypatch, limit: int | None) -> None:
-    """Make the sweep read attested launches of engines e1 and e0, with a sequence limit or none."""
+    """Make the sweep read attested launches of e0 and e1, with or without a sequence flag."""
     paired = fleet_probe.paired_transport
     args = [] if limit is None else ["--max-num-seqs", str(limit)]
 

@@ -103,7 +103,7 @@ Each entry of `engines` has these fields:
 | --- | --- | --- |
 | `max_model_len` | integer | Context limit of the engine. |
 | `sweep` | object | Sweep after it was bounded by the context limit and the sequence limit. |
-| `max_num_seqs`, `limits_path` | integer, string | Sequence limit of the sweep and the profiling limits file. For SGLang and TensorRT-LLM, the sweep's limit is at most the one in the engine's attested launch. Written when a limits file was used. |
+| `max_num_seqs`, `limits_path` | integer, string | Sequence limit that the sweep applied, and the path of the profiling limits file. For SGLang and TensorRT-LLM, the sweep's limit is at most the one in the engine's attested launch. Written when a limits file was used. |
 | `generation_evidence` | object | Process generation document of the measured engine. |
 | `peer` | string | Peer engine of a paired measurement. |
 | `prefill` | list | Prefill samples, each a pair of prompt length and seconds. |
