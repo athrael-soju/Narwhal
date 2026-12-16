@@ -94,7 +94,9 @@ def test_vllm_serve_passes_the_prefix_cache_switch_the_runtime_sets(runtime, fie
 @pytest.mark.parametrize(
     ("fields", "kv_events", "config"),
     [
-        pytest.param({}, EVENTS, {"enable_kv_cache_events": True, "publisher": "zmq", **EVENTS},
+        pytest.param({}, EVENTS,
+                     {"enable_kv_cache_events": True, "buffer_steps": 1000, "publisher": "zmq",
+                      **EVENTS},
                      id="published"),
         pytest.param({"kv_events": False}, None, {"enable_kv_cache_events": False}, id="off"),
     ],
