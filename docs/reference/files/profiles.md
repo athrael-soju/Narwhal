@@ -183,4 +183,4 @@ A reader accepts the file when it is `complete`, its model, contract fingerprint
 | `schema_version` | integer | `1`. |
 | `engines` | object | Sequence limit of each engine, a positive integer, by engine ID. The limit comes from the launch settings of the engine. |
 
-The file must name every engine of the fleet and no other. `narwhal-profile` bounds the decode concurrency of each engine's sweep by its limit. For SGLang and TensorRT-LLM, `narwhal-profile` first lowers that limit to the engine's attested sequence limit. See [Sequence limit](../../concepts/attestation.md#sequence-limit).
+The file must name every engine of the fleet and no other. `narwhal-profile` bounds the decode concurrency of each engine's sweep by its limit, or for SGLang and TensorRT-LLM by the lower of that limit and the engine's attested sequence limit. See [Sequence limit](../../concepts/attestation.md#sequence-limit).
