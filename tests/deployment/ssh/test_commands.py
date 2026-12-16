@@ -5,16 +5,19 @@ from __future__ import annotations
 import json
 import re
 import subprocess
+from functools import partial
 
 import pytest
 
 from narwhal import command
+from narwhal.backends import load
 from narwhal.deployment import cli as deploy_cli
 from narwhal.deployment.capacity.feasibility import declares_eight_bit_kv
 from narwhal.deployment.pipeline import run_record
 from narwhal.deployment.pipeline.commands import RemoteError
 from narwhal.deployment.spec.hosts import Host
 from narwhal.deployment.ssh import commands as ssh_commands
+from tests.backends.test_discovery import CONNECTORS, PACKAGES
 from tests.deployment.capacity.test_feasibility import CONFIG as PRICED
 
 A, B, C = "deploy@host-a", "deploy@host-b", "deploy@host-c"
@@ -315,7 +318,9 @@ def test_host_config_reads_quantization_file_through_shell(host_read, files, dec
     assert declares_eight_bit_kv(config) is declared
 
 
-@pytest.mark.parametrize("own", [None, ""], ids=["missing", "empty"])
+@pytest.mark.parametrize(
+    "own", [None, "", SHELL_CONFIG + " and text"], ids=["missing", "empty", "trailing-text"]
+)
 def test_host_config_requires_config_json(host_read, own):
     files = {"hf_quant_config.json": QUANTIZED}
     config, missing = host_read(files if own is None else {"config.json": own, **files})
@@ -827,3 +832,22 @@ def test_plan_refuses_empty_kv_cache_dtype(fleet_file, deploy, checked):
     status, result = deploy("plan", "--fleet", str(fleet_file), *RELEASE)
 
     assert (status, result["status"]) == (1, "failed_gate"), result
+
+
+@pytest.mark.parametrize("backend", ["vllm", "sglang", "trtllm"])
+@pytest.mark.parametrize("dtype", [None, "", "auto", "fp8", "fp8_e4m3", "FP8", " fp8"])
+def test_plan_and_discovery_refuse_same_kv_cache_dtypes(backend, dtype):
+    env = {"NARWHAL_ENGINE_BACKEND": backend, "NARWHAL_DECODE_CUDA_GRAPH_MEMORY_GB": "2"}
+    if dtype is not None:
+        env["NARWHAL_KV_CACHE_DTYPE"] = dtype
+    engine = load(backend).engine_launcher()
+    facts = {"packages": PACKAGES[backend], "image_environment": {}, "max_model_len": 32768}
+    setting = partial(ssh_commands.discovery.value, env, 1)
+    try:
+        engine.validate_runtime(engine.discovered_runtime(facts, setting, CONNECTORS[backend]))
+    except ValueError:
+        refused = True
+    else:
+        refused = False
+
+    assert bool(ssh_commands._kv_cache_refusal(env)) is refused

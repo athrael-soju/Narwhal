@@ -211,3 +211,38 @@ def test_workstation_config_reads_kv_cache_from_either_file(tmp_path, own, besid
     (tmp_path / "hf_quant_config.json").write_text(json.dumps({"quantization": beside}))
 
     assert declares_eight_bit_kv(workstation_config(str(tmp_path)))
+
+
+@pytest.mark.parametrize(
+    ("config", "beside"),
+    [
+        (
+            CONFIG | {"quantization_config": {"kv_cache_quant_algo": None}},
+            {"kv_cache_quant_algo": "FP8"},
+        ),
+        (
+            CONFIG | {"quantization_config": {"kv_cache_quant_algo": "FP8"}},
+            {"kv_cache_quant_algo": None},
+        ),
+        (
+            {"text_config": CONFIG, "quantization_config": {"kv_cache_scheme": {"num_bits": 8}}},
+            {"quant_algo": "FP8"},
+        ),
+    ],
+    ids=["null-in-config-json", "null-in-quantization-file", "multimodal"],
+)
+def test_workstation_config_keeps_8_bit_kv_cache_from_either_file(tmp_path, config, beside):
+    (tmp_path / "config.json").write_text(json.dumps(config))
+    (tmp_path / "hf_quant_config.json").write_text(json.dumps({"quantization": beside}))
+
+    assert declares_eight_bit_kv(workstation_config(str(tmp_path)))
+
+
+def test_workstation_config_keeps_non_object_quantization_config(tmp_path):
+    config = CONFIG | {"quantization_config": "fp8"}
+    (tmp_path / "config.json").write_text(json.dumps(config))
+    (tmp_path / "hf_quant_config.json").write_text(
+        json.dumps({"quantization": {"kv_cache_quant_algo": "FP8"}})
+    )
+
+    assert workstation_config(str(tmp_path)) == config
