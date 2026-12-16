@@ -47,6 +47,7 @@ The index is `known` only while the sidecar has applied every batch since the ca
 - A batch is missing or unreadable, such as a batch that the engine dropped from its replay buffer before a restarted sidecar asked for it.
 - The engine reports different block sizes for two cache groups.
 - The index exceeds its size limits.
+- The cache-event subscription fails, or the engine's replay is unavailable.
 
 The index stays unknown until the engine clears its cache. While the sidecar requests and applies missed batches, it also reports the index as unknown in its snapshot.
 
