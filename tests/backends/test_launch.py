@@ -157,7 +157,7 @@ def test_sglang_serve_launches_every_engine_as_a_switchable_prefill_engine(runti
     assert launcher("sglang").memory_fraction(args) == "0.5"
 
 
-def test_sglang_serve_records_a_running_request_cap_that_the_operator_set(runtime):
+def test_sglang_serve_records_an_operator_set_cap(runtime):
     args, transfer = serve("sglang", runtime("sglang", max_sequences=59))
 
     assert transfer["max_running_requests_set"] is True

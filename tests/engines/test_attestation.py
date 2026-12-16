@@ -202,7 +202,7 @@ def test_a_reader_takes_the_sequence_limit_from_its_launch_flag(args, limit):
     ],
     ids=["served-lower", "flag-lower", "unrecorded", "boolean", "zero", "no-flag", "one"],
 )
-def test_sglang_takes_the_lower_of_its_flag_and_its_served_sequence_limit(launch, limit):
+def test_sglang_takes_the_lower_sequence_limit(launch, limit):
     assert SglangIdentity().sequence_limit({"launch": launch}) == limit
 
 

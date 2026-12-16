@@ -270,18 +270,21 @@ def test_a_sweep_records_the_sequence_limit_it_applied(sweep, tmp_path):
     assert evidence(tmp_path)["e0"]["max_num_seqs"] == 2
 
 
-def attest_sequences(monkeypatch, limit: int) -> None:
-    """Make the sweep read an attested launch of engine e0 with a sequence limit."""
+def attest_sequences(monkeypatch, limit: int | None) -> None:
+    """Make the sweep read an attested launch of engine e0, with a sequence limit or none."""
     paired = fleet_probe.paired_transport
+    args = [] if limit is None else ["--max-num-seqs", str(limit)]
 
-    async def attested(*args, **kwargs):
-        pairing, _ = await paired(*args, **kwargs)
-        return pairing, {"e0": {"args": ["--max-num-seqs", str(limit)]}}
+    async def attested(*arguments, **kwargs):
+        pairing, _ = await paired(*arguments, **kwargs)
+        return pairing, {"e0": {"args": args}}
 
     monkeypatch.setattr(fleet_probe, "paired_transport", attested)
 
 
-@pytest.mark.parametrize(("listed", "launched"), [(4, 2), (2, 4)], ids=["launch", "file"])
+@pytest.mark.parametrize(
+    ("listed", "launched"), [(4, 2), (2, 4), (2, None)], ids=["launch", "file", "unattested"]
+)
 def test_a_sweep_takes_the_lower_sequence_limit(sweep, tmp_path, monkeypatch, listed, launched):
     limits = tmp_path / "limits.json"
     document = {"schema": "narwhal.profiling-limits", "schema_version": 1}
