@@ -153,6 +153,7 @@ def create_app(
     )
     router = NarwhalRouter(cfg, journal, max_concurrent=max_concurrent)
     router.lifecycle_transport = lifecycle_transport
+    router.standby_peer = standby_of
     router.lease = lease
     router.lease_epoch = 0
     router.lease_holder = ""

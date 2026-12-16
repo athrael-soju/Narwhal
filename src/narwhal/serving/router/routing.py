@@ -101,6 +101,7 @@ class NarwhalRouter:
                 f"{cfg.max_connections}: admission would outrun the dispatch pool"
             )
         self.standby = False
+        self.standby_peer: str | None = None
         self.stopping = False
         self.primary_seen = False
         self.taking_over = False

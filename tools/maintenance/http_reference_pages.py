@@ -681,8 +681,9 @@ CONTROL = Page(
                 ("No control token", "401"),
                 (
                     "The fleet file lacks a complete `engine_contract` or sets "
-                    "`engine_restart_policy: whole_wave`, the router accepts another next build, "
-                    "or the contract or engine list breaks a rule of this route",
+                    "`engine_restart_policy: whole_wave`, the router has a standby peer "
+                    "(`--standby-of`), the router accepts another next build, or the contract or "
+                    "engine list breaks a rule of this route",
                     "409",
                 ),
                 (
@@ -703,7 +704,11 @@ CONTROL = Page(
                 STATUS,
                 ("The router promoted the build", "200"),
                 ("No control token", "401"),
-                ("The router accepts only the current build, or a member runs it", "409"),
+                (
+                    "The router accepts only the current build, a member runs the current build, "
+                    "or the calibration file lacks the document of the next build",
+                    "409",
+                ),
                 ("The router does not control the fleet", "503"),
             ),
             group="Engine builds",

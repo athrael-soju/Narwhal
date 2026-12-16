@@ -103,6 +103,15 @@ def test_accept_build_names_refused_field(contract_router, contract, change, mat
     assert contract_router.builds.next is None
 
 
+def test_accept_build_refuses_router_with_standby_peer(contract_router, upgrade):
+    contract_router.standby_peer = "http://peer:8000"
+
+    with pytest.raises(LifecycleError, match="without a standby peer"):
+        accept_build(contract_router, upgrade, ["d1"])
+
+    assert contract_router.builds.next is None
+
+
 def test_build_changes_name_engines_and_emit_actions(contract_router, contract, upgrade):
     router = contract_router
     accept_build(router, upgrade, ["d1"])

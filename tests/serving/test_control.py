@@ -84,6 +84,17 @@ def test_create_app_refuses_an_engine_contract_without_an_attestation_key(make_c
         )
 
 
+def test_create_app_keeps_standby_peer(make_config, tmp_path):
+    app = create_app(
+        make_config(),
+        standby_of="http://peer:8000",
+        lease_path=tmp_path / "router.lease",
+        control_token=TOKEN,
+    )
+
+    assert app.state.router.standby_peer == "http://peer:8000"
+
+
 def test_create_app_refuses_more_admissions_than_dispatch_connections(make_config):
     with pytest.raises(ValueError, match="max_concurrent 9"):
         create_app(make_config(max_connections=8), max_concurrent=9, control_token=TOKEN)
