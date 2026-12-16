@@ -125,7 +125,7 @@ class _Readmission:
         if not self._policy_allows():
             return outcome
         await self._learn_build()
-        if not self._next_build_covered() or not self._plan():
+        if (not self.wave and not self._next_build_covered()) or not self._plan():
             return outcome
         for spec in self.targets:
             self.router.trust.revoke(spec.url)

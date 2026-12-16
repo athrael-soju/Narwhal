@@ -171,6 +171,49 @@ async def test_wave_readmission_fails_engine_without_peer_of_its_build(rollout):
     assert handoffs == []
 
 
+async def test_wave_readmission_checks_calibration_after_attestation(
+    rollout, contract, upgrade, tmp_path
+):
+    router, transport, handoffs = rollout(("p0", "d0"), ("p0", "d0"))
+    router.builds.accept(upgrade, ["p0", "d0", "d1"])
+    router.builds.record("d1", upgrade)
+    specs = router.membership.by_id()
+    document = calibrated(router.cfg, contract, router.membership.specs)
+    part = calibrated(router.cfg, upgrade, [specs["p0"], specs["d0"]])
+    document["builds"] = {upgrade.fingerprint(): part}
+    path = router.cfg.first_token_calibration_path = tmp_path / "calibration.json"
+    path.write_text(json.dumps(document))
+
+    outcome = await validate_readmission(
+        router, ["p0", "d0", "d1", "p1"], wave=True, transport=transport
+    )
+
+    assert (outcome.failures, router.builds.build("d1")) == ({}, "current")
+    assert handoffs == [("p0", "d0"), ("p1", "d1")]
+
+
+async def test_readmission_without_next_build_calibration_leaves_engine_untrusted(
+    rollout, contract, upgrade, tmp_path, monkeypatch
+):
+    router, transport, handoffs = rollout(("p1", "d0"), ("p1",))
+    resumed = []
+
+    async def resume_role(iid: str) -> None:
+        resumed.append(iid)
+
+    monkeypatch.setattr(router, "resume_role", resume_role)
+    path = router.cfg.first_token_calibration_path = tmp_path / "calibration.json"
+    path.write_text(json.dumps(calibrated(router.cfg, contract, router.membership.specs)))
+    router.scheduler.eject("d0", "liveness")
+
+    outcome = await validate_readmission(router, ["d0"], wave=False, transport=transport)
+
+    assert f"lacks builds.{upgrade.fingerprint()}" in outcome.failures["d0"][0]
+    assert ("d0" in outcome.checks, "d0" in router.launches) == (False, False)
+    assert not router.trust.allows("http://d0:8000")
+    assert (resumed, handoffs) == ([], [])
+
+
 D8 = EngineSpec("d8", "http://d8:8000", Role.DECODE, attestation_url=sidecar_url("d8"))
 
 
