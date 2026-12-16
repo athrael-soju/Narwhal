@@ -65,7 +65,7 @@ _STARTUP_CAP = re.compile(r"\bmax_running_requests=(\d+)")
 
 
 def request_cap(args: list[str], startup_log: str, *, chosen: bool) -> int | None:
-    """Running requests that the engine serves, checked against its launch arguments."""
+    """Running request limit that the engine serves, checked against its launch arguments."""
     requested = option(args, "--max-running-requests")
     served = {int(value) for value in _STARTUP_CAP.findall(startup_log)}
     if requested is None:
