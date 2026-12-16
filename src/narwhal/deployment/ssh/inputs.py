@@ -48,6 +48,7 @@ from ..spec.hosts import Host
 from ..spec.inputs import (
     CALIBRATION,
     FABRIC_TEST,
+    GPU_EXPORTER_PORT_ENV,
     MARGIN,
     MONITORING,
     PROFILE,
@@ -471,6 +472,9 @@ def inputs(env: Mapping[str, str], trial: capacity.Snapshot | None = None) -> di
             parse_prometheus_listener(env["NARWHAL_PROMETHEUS_LISTEN_ADDRESS"])
         except StartupError as error:
             problems.append(f"NARWHAL_PROMETHEUS_LISTEN_ADDRESS: {error}")
+    port = env.get(GPU_EXPORTER_PORT_ENV, "")
+    if port and not (port.isdecimal() and 1 <= int(port) <= 65535):
+        problems.append(f"set {GPU_EXPORTER_PORT_ENV} to a TCP port from 1 to 65535")
     if env.get(TARGETS_URL_ENV):
         try:
             metrics_authority(env[TARGETS_URL_ENV])

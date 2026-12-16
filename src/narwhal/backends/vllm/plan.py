@@ -64,6 +64,7 @@ ENV_PREFIXES = (
     "SAFETENSORS_",
 )
 GGUF_PLUGIN_PINS = ("gguf_plugin_python_sha256", "gguf_plugin_extension_sha256")
+KV_CACHE_DTYPES = ("auto", "fp8", "fp8_e4m3")
 KV_EVENTS_OFF = ("--kv-events-config", json.dumps({"enable_kv_cache_events": False}))
 SETTINGS = LaunchSettings(
     entrypoint=("-m", "vllm.entrypoints.openai.api_server"),
@@ -71,7 +72,7 @@ SETTINGS = LaunchSettings(
     tensor_parallel_flag="--tensor-parallel-size",
     kv_events_flag="--kv-events-config",
     remote_code_flag="--trust-remote-code",
-    kv_events_fields={"enable_kv_cache_events": True},
+    kv_events_fields={"enable_kv_cache_events": True, "buffer_steps": 1000},
     settings={
         "block_size": Setting(flag="--block-size", required=True),
         "context_length": Setting(flag="--max-model-len"),
@@ -90,7 +91,7 @@ def validate_runtime(runtime: dict) -> None:
     packages = runtime.get("expected_packages", {})
     if not packages.get("vllm") or not any(name in packages for name in ("nixl", "nixl-rocm")):
         raise ValueError("runtime.expected_packages requires pinned vLLM and NIXL versions")
-    check_versions_and_dtype(runtime)
+    check_versions_and_dtype(runtime, KV_CACHE_DTYPES)
     check_media_support(runtime)
     if type(runtime.get("block_size")) is not int or runtime["block_size"] < 1:
         raise ValueError("runtime.block_size must be positive")

@@ -223,6 +223,7 @@ def test_target_env_points_the_containers_at_the_model_state_and_first_router():
         ("NARWHAL_NODE_1_RDMA_GID_INDEX", "fabric_test"),
         ("NARWHAL_STAGE_TIMEOUT_SECONDS", None),
         ("NARWHAL_WITNESS_URL", None),
+        ("NARWHAL_GPU_EXPORTER_PORT", None),
         ("HOME", None),
     ],
 )

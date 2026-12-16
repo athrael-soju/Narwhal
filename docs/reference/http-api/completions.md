@@ -5,7 +5,7 @@ description: "The two completion routes of the router: body checks, streaming, r
 
 # Completion routes
 
-The router serves the OpenAI completion routes `POST /v1/completions` and `POST /v1/chat/completions`. Each request runs a prefill leg on a prefill engine and a decode leg on a decode engine. The two routes share the body checks, the streaming behavior and the [errors](#errors) below. They differ in the prompt field and in the response without `stream`. For the admission checks behind the 429 and 503 responses, see [Admission and retries](../../concepts/admission.md).
+The router serves the OpenAI completion routes `POST /v1/completions` and `POST /v1/chat/completions`. Each request runs a prefill leg on a prefill engine and a decode leg on a decode engine. On TensorRT-LLM, a request with an output limit of 1 runs as one call on its prefill engine. See [Sequential connectors](../../concepts/kv-handoff.md#sequential-connectors). The two routes share the body checks, the streaming behavior and the [errors](#errors) below. They differ in the prompt field and in the response without `stream`. For the admission checks behind the 429 and 503 responses, see [Admission and retries](../../concepts/admission.md).
 
 | Route | Summary |
 | --- | --- |
@@ -18,7 +18,7 @@ Serves a text completion request. The prompt is the `prompt` field. Without `str
 
 ## `POST /v1/chat/completions`
 
-Serves a chat completion request. The prompt is the `messages` array. Without `stream`, the response has `object` set to `chat.completion`, and its choice carries a `message` of role `assistant` with the output in `content` and any tool calls in `tool_calls`. Some backends refuse more body fields on this route: see [Backend fields and output limits](#backend-fields-and-output-limits).
+Serves a chat completion request. The prompt is the `messages` array. Without `stream`, the response has `object` set to `chat.completion`, and its choice carries a `message` of role `assistant` with the output in `content` and any tool calls in `tool_calls`. For some backends, the router refuses more body fields on this route. See [Backend fields](#backend-fields).
 
 ## Request body
 
@@ -36,7 +36,6 @@ The router checks these rules before it places a request, and returns HTTP 400 w
 - Inline audio, in an `audio_url` `data:` URL or an `input_audio` part, is WAV, FLAC, Ogg, or MP3 in base64. See [Media URLs](../../concepts/security.md#media-urls).
 - `media_io_kwargs` and `mm_processor_kwargs` are absent.
 - `n` and `best_of` are at most 1: the prefill leg runs with `max_tokens=1`, and the two legs would sample differently.
-- The output limit (`max_completion_tokens`, or `max_tokens` if omitted) is at least the backend's minimum output limit.
 - Without `stream`, `audio` is absent, `modalities` is absent or `["text"]`, and `tools` is an array of objects of type `function`.
 - The body sets no field that the backend reserves.
 - The backend supports the request. See [Request limits](../backends.md#request-limits).
@@ -45,16 +44,16 @@ The router returns HTTP 413 if the request body exceeds `serving.max_request_byt
 
 Media in a `data:` URL counts toward `serving.max_request_bytes` in base64, which takes 4 bytes for every 3 bytes of the file. With the default limit of 4 MiB (4,194,304 bytes), a request carries at most 3 MiB (3,145,728 bytes) of inline media, minus three-quarters of the remaining body size. To accept larger media, raise `serving.max_request_bytes`.
 
-## Backend fields and output limits
+## Backend fields
 
-The router sets the reserved fields in the requests that it sends to the engines, so a body that sets one gets HTTP 400 with `<field> is reserved for Narwhal`. A dotted name is a key of an object field. A body that sets a field of the third column gets HTTP 400 on the chat route. The last column is the smallest output token limit that the KV connector of the backend can serve.
+The router sets the reserved fields in the requests that it sends to the engines, and answers HTTP 400 with `<field> is reserved for Narwhal` to a body that sets one. A dotted name is a key of an object field. The router answers HTTP 400 on the chat route to a body that sets a field in the Refused on `/v1/chat/completions` column.
 
-| Backend | Reserved fields | Refused on `/v1/chat/completions` | Smallest output limit |
-| --- | --- | --- | :---: |
-| `llamacpp` | `id_slot`, `cache_prompt`, `n_predict` | None | 1 |
-| `sglang` | `rid`, `bootstrap_host`, `bootstrap_port`, `bootstrap_room` | `return_token_ids`, `return_prompt_token_ids`, `return_meta_info` | 1 |
-| `trtllm` | `disaggregated_params`, `prompt_token_ids` | None | 2 |
-| `vllm` | `vllm_xargs.kv_cache_report_mode`, `vllm_xargs.kv_transfer_params`, `vllm_xargs.ec_transfer_params` | None | 1 |
+| Backend | Reserved fields | Refused on `/v1/chat/completions` |
+| --- | --- | --- |
+| `llamacpp` | `id_slot`, `cache_prompt`, `n_predict` | None |
+| `sglang` | `rid`, `bootstrap_host`, `bootstrap_port`, `bootstrap_room` | `return_token_ids`, `return_prompt_token_ids`, `return_meta_info` |
+| `trtllm` | `disaggregated_params`, `prompt_token_ids` | None |
+| `vllm` | `vllm_xargs.kv_cache_report_mode`, `vllm_xargs.kv_transfer_params`, `vllm_xargs.ec_transfer_params` | None |
 
 ## Responses
 
@@ -71,7 +70,7 @@ Every response carries `x-request-id`, the request ID the router assigns, except
 
 Error responses use `{"error": {"message": ..., "type": ...}}`. Depending on the error, `error` may also include:
 
-- `param`: The invalid request field, or null for whole-body errors such as malformed JSON. Omitted when `n` or `best_of` exceeds 1, or when the output token limit is below the backend minimum.
+- `param`: The invalid request field, or null for whole-body errors such as malformed JSON. Omitted when `n` or `best_of` exceeds 1.
 - `code`: `model_not_found` for an unknown model, null on responses that include `param`, or the same value as `type` on HTTP 502, 503, and 504 responses (except `request_expired` and `queue_expired`, which omit `code`).
 - `reason`: Why the router is not ready on HTTP 503 responses. Omitted if the router was ready when it accepted the request, then had no available engine for placement.
 

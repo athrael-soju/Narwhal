@@ -320,6 +320,33 @@ def test_transport_follows_the_fleet_then_the_machines(machines):
     )
 
 
+def nvlinked(peers: dict[str, list[str]]) -> Machine:
+    """Machine whose probe lists the NVLink peers of each GPU."""
+    machine = Machine("a", "a", sorted(peers))
+    machine.observed = {"gpus": [{"id": gpu, "nvlink": linked} for gpu, linked in peers.items()]}
+    return machine
+
+
+MESH = {"0": ["1", "2", "3"], "1": ["0", "2", "3"], "2": ["0", "1", "3"], "3": ["0", "1", "2"]}
+PAIRS = [topology.Engine(1, 0, 0, ("0", "1")), topology.Engine(2, 0, 1, ("2", "3"))]
+SINGLES = [topology.Engine(n, 0, n, (str(n),)) for n in (0, 1)]
+
+
+@pytest.mark.parametrize(
+    ("found", "engines", "linked"),
+    [
+        ([nvlinked(MESH)], PAIRS, True),
+        ([nvlinked({**MESH, "1": ["0", "2"]})], PAIRS, False),
+        ([nvlinked({**MESH, "1": ["0"]})], SINGLES, True),
+        ([nvlinked(MESH), nvlinked(MESH)], [PAIRS[0], topology.Engine(2, 1, 0, ("2", "3"))], False),
+        ([Machine("a", "a", ["0", "1", "2", "3"])], PAIRS, False),
+    ],
+    ids=["mesh", "one-gpu-short", "only-pair-linked", "two-machines", "unprobed"],
+)
+def test_nvlink_mesh_needs_one_machine_and_nvlink_between_every_engine(found, engines, linked):
+    assert topology.nvlink_mesh(found, engines) is linked
+
+
 def test_derive_gives_each_engine_its_gpus_ports_and_hca_over_rdma(machines):
     found = machines(("a", "10.0.0.1", 2, True), ("b", "10.0.0.2", 2, True))
     engines, _ = topology.layout(found, node_loss=False)

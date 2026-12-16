@@ -116,6 +116,20 @@ def cluster_monitoring() -> dict:
     return document
 
 
+def gpu_metrics() -> dict:
+    """`values()` with the engine GPUs scraped from the DCGM exporter pods."""
+    document = values()
+    document["monitoring"]["gpuMetrics"] = {"enabled": True}
+    return document
+
+
+def cluster_gpu_metrics() -> dict:
+    """`cluster_monitoring()` with a PodMonitor for the DCGM exporter pods."""
+    document = cluster_monitoring()
+    document["monitoring"]["gpuMetrics"] = {"enabled": True}
+    return document
+
+
 def http_route() -> dict:
     """Return `values()` behind a Gateway through an HTTPRoute."""
     document = values()
@@ -139,6 +153,8 @@ RELEASES: dict[str, Callable[[], dict]] = {
     "values": values,
     "direct-values": direct_engines,
     "cluster-values": cluster_monitoring,
+    "gpu-values": gpu_metrics,
+    "cluster-gpu-values": cluster_gpu_metrics,
     "route-values": http_route,
     "pool-values": inference_pool,
 }

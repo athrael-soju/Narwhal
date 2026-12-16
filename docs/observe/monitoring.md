@@ -1,5 +1,5 @@
 ---
-description: Run Prometheus and Grafana for a fleet on SSH hosts, on Kubernetes or beside a manually started fleet, send alerts to Alertmanager and scrape the measurement tools.
+description: Run Prometheus and Grafana for a fleet on SSH hosts, on Kubernetes or beside a manually started fleet, send alerts to Alertmanager and scrape the measurement tools and engine GPUs.
 type: guide
 ---
 
@@ -50,7 +50,7 @@ With the tunnel open, list the scrape targets of Prometheus:
 curl -fsS http://127.0.0.1:9090/api/v1/targets
 ```
 
-Each entry of `activeTargets` gives its scrape job in `scrapePool` and its scrape status in `health`. The jobs are `narwhal-router`, `engines` and `sidecars`, with `narwhal-witness` for a router pair. `health` is `up` after a successful scrape, and a failed scrape records its error in `lastError`.
+Each entry of `activeTargets` gives its scrape job in `scrapePool` and its scrape status in `health`. The jobs are `narwhal-router`, `engines` and `sidecars`, with `narwhal-witness` for a router pair and `gpus` for [engine GPUs](#scrape-the-engine-gpus). `health` is `up` after a successful scrape, and a failed scrape records its error in `lastError`.
 
 ### Send alerts to an Alertmanager
 
@@ -136,7 +136,7 @@ helm upgrade --install narwhal oci://ghcr.io/athrael-soju/charts/narwhal --versi
 
 While no router is serving, the cluster's Prometheus reports the warning `PrometheusSDRefreshFailure` with `no such host` for the engines' `ScrapeConfig`. The warning clears about 10 minutes after HAProxy responds.
 
-The fleet's Prometheus scrapes only the fleet. Node GPU health, volume usage and Job outcomes come from the cluster's own monitoring, such as a GPU exporter, the kubelet volume statistics and kube-state-metrics.
+The fleet's Prometheus scrapes only the fleet and, with `monitoring.gpuMetrics.enabled`, its [engine GPUs](#scrape-the-engine-gpus). Node GPU health, volume usage and Job outcomes come from the cluster's own monitoring, such as a GPU exporter, the kubelet volume statistics and kube-state-metrics.
 
 For the complete monitoring value reference and the objects that each value renders, see [Helm chart values](../reference/configuration/helm-values.md).
 
@@ -210,6 +210,7 @@ These variables set the rest:
 | `NARWHAL_SIDECAR_URLS` | `--sidecar-url` | The attestation sidecar origins that Prometheus scrapes, with commas between them |
 | `NARWHAL_FLEET_NAME` | `--fleet-name` | The `fleet` label of every series, `default` when unset |
 | `NARWHAL_ALERTMANAGER_URL` | `--alertmanager-url` | The Alertmanager that Prometheus sends alerts to |
+| `NARWHAL_ENGINE_GPUS` | `--engine-gpu` | The [engine GPUs](#scrape-the-engine-gpus) that Prometheus scrapes, as `IID=UUID@ORIGIN` with commas between them |
 | `NARWHAL_PROMETHEUS_LISTEN_ADDRESS` | | The address and port of Prometheus, `127.0.0.1:9090` when unset |
 | `NARWHAL_GRAFANA_BIND_ADDRESS` | | The address of Grafana, `127.0.0.1` when unset |
 
@@ -241,3 +242,42 @@ narwhal-check --fleet fleet.json --metrics-url http://127.0.0.1:9108
 ```
 
 The tool listens only while its operation runs, so the target is down between operations. The shipped target-down alerts leave this job out. For the metrics, see [Deployment and process metrics](../reference/telemetry/process-metrics.md).
+
+## Scrape the engine GPUs
+
+Prometheus can scrape the utilization, memory and power of each engine's GPUs from the NVIDIA Data Center GPU Manager (DCGM) exporter. The dashboard shows all three in the **GPUs** row, and utilization and power in the **Engines** row, under the current or earlier exporter metric names.
+
+The exporter collects every 30 seconds by default. Set its collect interval to 1 second, with `-c 1000` or the `DCGM_EXPORTER_INTERVAL` variable, so the panels follow changes in load.
+
+### On SSH hosts
+
+Start the exporter on each engine host. Pin its image by digest, and publish its port only on the host address in each engine's URL, which the primary router host reaches:
+
+```bash
+docker run -d --name dcgm-exporter --restart unless-stopped --gpus all \
+  -p <engine address>:9400:9400 \
+  nvcr.io/nvidia/k8s/dcgm-exporter@sha256:<digest> -c 1000
+```
+
+Set the port in the fleet file and run `narwhal deploy run` again:
+
+```yaml
+spec:
+  ssh:
+    monitoring:
+      gpuExporterPort: 9400
+```
+
+The `monitoring` stage gives the `gpus` scrape job one target for each GPU of each engine, from the GPU UUIDs that `discover` recorded, and Prometheus keeps only the series of each target's GPU. The stage fails for an engine without an NVIDIA GPU UUID, and prints a warning for a GPU whose target is down or whose exporter omits its utilization.
+
+### On Kubernetes
+
+With the chart's Prometheus, on a cluster where the NVIDIA GPU Operator runs the DCGM exporter, the Helm user needs to read pods and create a Role and RoleBinding in the exporter's namespace.
+
+!!! warning
+
+    With `monitoring.gpuMetrics.enabled` and the chart's Prometheus, anyone who can create a pod or a workload such as a Deployment in the fleet's namespace, or open a shell in the Prometheus pod, can read the pods in the exporter's namespace.
+
+Set `monitoring.gpuMetrics.enabled`. Prometheus then keeps the exporter's series of the fleet's engine pods. The defaults match the GPU Operator: the namespace `gpu-operator`, the pod label `app: nvidia-dcgm-exporter` and the port name `metrics`. To select the exporter pods by other labels, set them in `monitoring.gpuMetrics.podLabels`. To set the collect interval, add `DCGM_EXPORTER_INTERVAL` with the value `1000` to `spec.dcgmExporter.env` in the GPU Operator's ClusterPolicy.
+
+With `monitoring.serviceMonitors.enabled`, the chart renders a `PodMonitor` for the exporter pods in place of the scrape job and Role, and the cluster's Prometheus needs to read those pods.

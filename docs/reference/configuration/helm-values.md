@@ -18,7 +18,7 @@ Every install renders the controller Deployment with its ServiceAccount, Roles, 
 | `images` | | Object | Images by registry digest, &lt;repository&gt;@sha256:&lt;hex&gt;. Required. |
 | `images.narwhal` | `""` | `<repository>@sha256:<hex>` | Narwhal image by registry digest, which the controller runs. Required. |
 | `images.host` | `""` | Empty, or `<repository>@sha256:<hex>` | narwhal-host image by registry digest, which the fabric Jobs run. |
-| `images.haproxy` | `"haproxy:3.4-alpine@sha256:ffa84b4c5b27c1d120340a90d2c1f4aa67c0fe4751903863d7253ef6249d4947"` | `<repository>@sha256:<hex>` | HAProxy image by registry digest, for a fleet that sets none. Required. |
+| `images.haproxy` | `"haproxy:3.4-alpine@sha256:6e95fb84d945cac83ce618e2223dee6ce2fca126f87c20e5186cd131c773d642"` | `<repository>@sha256:<hex>` | HAProxy image by registry digest, for a fleet that sets none. Required. |
 | `images.engines` | `{"vllm": "vllm/vllm-openai:v0.34.0@sha256:20fdb089454afbb324efa4110a2c025ff7b27cc1a086e07aa580b18df8ad1ce1", "sglang": "lmsysorg/sglang:v1.0.0@sha256:02dea624d027bf1ecd8bbab4638b7c8481f8bb90a882c5b187e609c6b7110c97", "trtllm": "nvcr.io/nvidia/tensorrt-llm/release:1.4.0rc5@sha256:f3b53b04cc781ddfe5c6918a95c6a1e1c85c22cbdc99dadd8949f8b10dee8c61"}` | Map; each `<repository>@sha256:<hex>` | Each backend's tested engine image by registry digest, for a fleet that sets no `spec.engines.image`. |
 | `releaseManifest` | `""` | Text, at most 1048576 characters | The release manifest a fleet's `spec.release` pins, as `--set-file` reads it. |
 
@@ -120,7 +120,7 @@ A non-empty `gateway.mode` renders an HTTPRoute. With `inferencePool`, it also r
 
 ## Monitoring
 
-`monitoring.enabled` renders the Prometheus and Grafana Deployments, Services and ConfigMaps, with a PersistentVolumeClaim for each `storage`. `monitoring.serviceMonitors.enabled` replaces Prometheus with a ServiceMonitor, PodMonitors, a ScrapeConfig and a PrometheusRule. `monitoring.dashboardConfigMap.enabled` replaces Grafana with a dashboard ConfigMap.
+`monitoring.enabled` renders the Prometheus and Grafana Deployments, Services and ConfigMaps, with a PersistentVolumeClaim for each `storage`. `monitoring.serviceMonitors.enabled` replaces Prometheus with a ServiceMonitor, PodMonitors, a ScrapeConfig and a PrometheusRule. `monitoring.dashboardConfigMap.enabled` replaces Grafana with a dashboard ConfigMap. With `monitoring.gpuMetrics.enabled`, the chart adds a scrape job for the pods of the NVIDIA Data Center GPU Manager (DCGM) exporter to its Prometheus, a ServiceAccount for Prometheus, and a Role and RoleBinding in the exporter's namespace. With `serviceMonitors.enabled`, the chart renders a PodMonitor for the exporter pods instead.
 
 | Value | Default | Values | Meaning |
 | --- | --- | --- | --- |
@@ -162,6 +162,11 @@ A non-empty `gateway.mode` renders an HTTPRoute. With `inferencePool`, it also r
 | `monitoring.dashboardConfigMap.enabled` | `false` | `true` or `false` | Render the dashboard ConfigMap in place of the chart's Grafana. |
 | `monitoring.dashboardConfigMap.label` | `"grafana_dashboard"` | Label key, at most 317 characters | The label the Grafana dashboard sidecar watches. |
 | `monitoring.dashboardConfigMap.labelValue` | `"1"` | Label value | The value of that label. |
+| `monitoring.gpuMetrics` | | Object | GPU utilization, memory and power of the engine pods, from the DCGM exporter that the GPU Operator runs. |
+| `monitoring.gpuMetrics.enabled` | `false` | `true` or `false` | Scrape the engine pods' GPUs from the cluster's NVIDIA DCGM exporter pods. |
+| `monitoring.gpuMetrics.namespace` | `"gpu-operator"` | DNS label, at most 63 characters | The namespace of the DCGM exporter pods. |
+| `monitoring.gpuMetrics.podLabels` | `{}` | Map; each label value | Labels that Prometheus selects the DCGM exporter pods by. When empty, the chart uses `app: nvidia-dcgm-exporter`, the label of the GPU Operator's exporter pods. |
+| `monitoring.gpuMetrics.port` | `"metrics"` | DNS label, at most 15 characters | The name of the container port that serves the exporter's metrics. |
 
 - `monitoring.enabled` requires `grafana`, and `prometheus.image` unless `serviceMonitors.enabled`, and `grafana.image` unless `dashboardConfigMap.enabled`.
 - `serviceMonitors.enabled` requires `dashboardConfigMap.enabled` and refuses `alertmanagerUrl`.

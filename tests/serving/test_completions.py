@@ -5,7 +5,9 @@ from __future__ import annotations
 import asyncio
 import base64
 import contextlib
+import dataclasses
 import json
+import math
 import re
 import time
 from types import SimpleNamespace
@@ -17,15 +19,28 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from narwhal.backends.vllm.dialect import VllmDialect
 from narwhal.engines.handoff import HandoffLegs
+from narwhal.profiling.store import ProfileStore
 from narwhal.serving import execution
 from narwhal.serving import response as response_module
 from narwhal.serving.handoff import first_token_limit
 from narwhal.serving.ingress import LIFECYCLE, serve_connected
 from narwhal.serving.lifecycle import RequestLifecycle
 from narwhal.serving.policy import ServingPolicy
-from narwhal.types import Phase, Request, Role
+from narwhal.types import LEG_INFERENCE_STATUS, LEG_STREAM, LEG_TIMEOUT, Phase, Request, Role
 
-from .conftest import AUTH, DESCRIPTOR, MODEL, chunk, hold, sse
+from .conftest import (
+    AUTH,
+    DESCRIPTOR,
+    HANG,
+    MODEL,
+    TRTLLM,
+    chunk,
+    hold,
+    one_token,
+    profile,
+    sse,
+    trtllm_predictive,
+)
 
 pytestmark = pytest.mark.anyio
 
@@ -127,23 +142,279 @@ ROLE = {"choices": [{"index": 0, "delta": {"role": "assistant"}}]}
 USAGE = {"choices": [], "usage": {"prompt_tokens": 1, "completion_tokens": 80, "total_tokens": 81}}
 
 
+HELD = {"choices": [{"index": 0, "delta": {"content": None}}]}
+EMPTY = {"choices": [{"index": 0, "text": "", "finish_reason": None}]}
+LAST = {"choices": [{"index": 0, "text": "Oslo", "finish_reason": "length"}]}
+
+
+@pytest.mark.parametrize(
+    ("path", "body", "chunks"),
+    [
+        ("/v1/chat/completions", TOOL_CHAT, [ROLE, *[HELD] * 80, tool_call("tool_calls")]),
+        ("/v1/completions", PROMPT, [*[EMPTY] * 80, LAST]),
+    ],
+    ids=["chat", "completion"],
+)
 @pytest.mark.parametrize("stream", [False, True], ids=["buffered", "streamed"])
-async def test_trtllm_held_back_chunks_count_as_output(
-    build, connect, make_config, engines, journal, stream
+async def test_trtllm_chunks_without_text_count_as_output(
+    build, connect, make_config, engines, journal, path, body, chunks, stream
 ):
-    held = [{"choices": [{"index": 0, "delta": {"content": None}}]}] * 80
     params = {"ctx_request_id": 11, "first_gen_tokens": [5]}
     prefilled = {"choices": [{"index": 0, "disaggregated_params": params}], "prompt_token_ids": [1]}
     engines.queue("p0", (200, prefilled))
-    engines.queue("d0", (200, sse(ROLE, *held, tool_call("tool_calls"), USAGE)))
+    engines.queue("d0", (200, sse(*chunks, USAGE)))
     client = await connect(build(make_config(backend="trtllm", connector="ucx")))
 
-    response = await client.post("/v1/chat/completions", json={**TOOL_CHAT, "stream": stream})
+    response = await client.post(path, json={**body, "stream": stream})
 
     assert response.status_code == 200
     assert "Oslo" in response.text
     [row] = journal()
     assert (row["terminal"], row["attempts"], row["output_len"]) == ("completed", 1, 80)
+
+
+@pytest.mark.parametrize("stream", [False, True], ids=["buffered", "streamed"])
+@pytest.mark.parametrize(
+    ("path", "body"),
+    [
+        ("/v1/completions", {"prompt": "hi", "max_tokens": 1}),
+        ("/v1/chat/completions", {**CHAT, "max_tokens": None, "max_completion_tokens": 1}),
+    ],
+    ids=["completions", "chat"],
+)
+async def test_trtllm_one_token_runs_on_prefill(
+    build, connect, make_config, engines, journal, path, body, stream
+):
+    engines.queue("p0", (200, one_token(path.endswith("/chat/completions"))))
+    app = build(make_config(**TRTLLM))
+    client = await connect(app)
+
+    response = await client.post(path, json={**body, "stream": stream})
+
+    assert response.status_code == 200
+    assert "A" in response.text
+    [leg] = engines.legs("p0")
+    assert leg["stream"] is True
+    assert "disaggregated_params" not in leg
+    assert engines.legs("d0") == []
+    [row] = journal()
+    assert (row["single_leg"], row["prefill_iid"], row["decode_iid"]) == (True, "p0", "p0")
+    assert (row["terminal"], row["output_len"], row["crossed"]) == ("completed", 1, False)
+    assert row["prefill_role"] == "prefill"
+    assert row["ttft_s"] == row["first_byte_s"]
+    assert row["upstream_seconds"]["prefill"] > 0
+    assert row["upstream_seconds"]["decode"] == 0
+    assert row["decode_attempts"] == 0
+    assert app.state.router.decode_attempts == 0
+
+
+async def test_vllm_one_token_splits(build, connect, engines, journal):
+    client = await connect(build())
+
+    response = await client.post("/v1/completions", json={**PROMPT, "max_tokens": 1})
+
+    assert response.status_code == 200
+    assert (len(engines.legs("p0")), len(engines.legs("d0"))) == (1, 1)
+    [row] = journal()
+    assert (row["single_leg"], row["crossed"]) == (False, True)
+
+
+async def test_one_token_retries_on_another_prefill(build, connect, make_config, engines, journal):
+    engines.queue("p0", (503, "busy"))
+    engines.queue("p1", (200, one_token()))
+    fleet = [("p0", Role.PREFILL), ("p1", Role.PREFILL), ("d0", Role.DECODE)]
+    client = await connect(build(make_config(fleet, serving=_serving(), **TRTLLM)))
+
+    response = await client.post("/v1/completions", json={**PROMPT, "max_tokens": 1})
+
+    assert response.status_code == 200
+    [row] = journal()
+    assert (row["attempts"], row["prefill_iid"], row["decode_iid"]) == (2, "p1", "p1")
+    assert engines.legs("d0") == []
+
+
+async def test_one_token_runs_without_a_decode_engine(
+    build, connect, make_config, engines, journal
+):
+    engines.queue("p0", (200, one_token()))
+    client = await connect(build(make_config([("p0", Role.PREFILL)], pin=True, **TRTLLM)))
+
+    response = await client.post("/v1/completions", json={**PROMPT, "max_tokens": 1})
+
+    assert response.status_code == 200
+    assert journal()[0]["single_leg"] is True
+
+
+async def test_one_token_timeout_is_a_prefill_timeout(
+    build, connect, make_config, engines, journal
+):
+    engines.queue("p0", HANG)
+    app = build(make_config(prefill_timeout_s=0.05, serving=_serving(max_attempts=1), **TRTLLM))
+    client = await connect(app)
+
+    response = await client.post("/v1/completions", json={**PROMPT, "max_tokens": 1})
+
+    assert response.status_code == 504
+    assert response.json()["error"]["type"] == "prefill"
+    failures = app.state.router.scheduler.availability.failures
+    assert (failures[LEG_TIMEOUT]["p0"], failures[LEG_STREAM]["p0"]) == (1, 0)
+    [row] = journal()
+    [failure] = row["attempt_failures"]
+    assert failure["prefill_iid"] == "p0"
+    assert failure["error_message"].startswith("prefill leg against http://p0")
+
+
+async def test_one_token_hold_is_a_prefill_failure(
+    build, connect, make_config, journal, monkeypatch
+):
+    app = build(make_config(serving=_serving(max_attempts=1), **TRTLLM))
+    client = await connect(app)
+    prepare = execution.prepare_attempt
+
+    async def held(*args):
+        prepared = await prepare(*args)
+        hold(app.state.router, "wave")
+        return prepared
+
+    monkeypatch.setattr(execution, "prepare_attempt", held)
+
+    await client.post("/v1/completions", json={**PROMPT, "max_tokens": 1})
+
+    [failure] = journal()[0]["attempt_failures"]
+    assert (failure["phase"], failure["reason"]) == ("prefill", "not_ready")
+
+
+async def test_one_token_engine_error_is_an_inference_failure(build, connect, make_config, engines):
+    engines.queue("p0", (503, "busy"))
+    app = build(make_config(serving=_serving(max_attempts=1), **TRTLLM))
+    client = await connect(app)
+
+    response = await client.post("/v1/completions", json={**PROMPT, "max_tokens": 1})
+
+    assert response.status_code == 502
+    failures = app.state.router.scheduler.availability.failures
+    assert (failures[LEG_INFERENCE_STATUS]["p0"], failures[LEG_TIMEOUT]["p0"]) == (1, 0)
+
+
+async def test_one_token_stream_failure_records_no_producer(build, connect, make_config, engines):
+    engines.queue("p0", (200, [sse(chunk("A", 5), done=False), HANG]))
+    fields = {"decode_read_timeout_s": 0.05, **TRTLLM}
+    app = build(make_config(serving=_serving(max_attempts=1), **fields))
+    client = await connect(app)
+
+    await client.post("/v1/completions", json={**PROMPT, "max_tokens": 1, "stream": True})
+
+    assert app.state.router.verifier.sources == {"p0": {""}}
+
+
+async def test_one_token_sends_a_prefill_request_id(
+    build, connect, make_config, engines, monkeypatch
+):
+    engines.queue("p0", (200, one_token()))
+    app = build(make_config(**TRTLLM))
+    sent = []
+    decode = app.state.router.engines.decode
+
+    def spy(*args, **kwargs):
+        sent.append(kwargs["request_id"])
+        return decode(*args, **kwargs)
+
+    monkeypatch.setattr(app.state.router.engines, "decode", spy)
+    client = await connect(app)
+
+    await client.post("/v1/completions", json={**PROMPT, "max_tokens": 1})
+
+    [request_id] = sent
+    assert request_id.endswith("-a1-prefill")
+
+
+@pytest.fixture
+async def borrowed_one_token(build, connect, make_config, engines):
+    """Router with a one-token request held on the decode engine that lends it prefill."""
+    cfg = make_config(
+        (("p0", Role.PREFILL), ("d0", Role.DECODE), ("d1", Role.DECODE)),
+        serving=ServingPolicy(prefill_on_decode=True),
+        **TRTLLM,
+    )
+    lends = dataclasses.replace(
+        profile("d0"), decode_prefill_slowdown=0.5, decode_prefill_max_share=0.9
+    )
+    ProfileStore(cfg.profiles_path).put(lends)
+    app = build(cfg)
+    router = app.state.router
+    router.monitor.dispatched("p0", Request("r0", 30_000, Phase.PREFILL))
+    release = asyncio.Event()
+    engines.queue("d0", (200, [release, one_token()]))
+    client = await connect(app)
+    sent = asyncio.create_task(client.post("/v1/completions", json={**PROMPT, "max_tokens": 1}))
+    await engines.arrived(1)
+    yield SimpleNamespace(router=router, lender="d0", release=release, sent=sent)
+    release.set()
+    assert (await sent).status_code == 200
+
+
+async def test_borrowed_one_token_starts_its_lent_window(borrowed_one_token):
+    monitor = borrowed_one_token.router.monitor
+    clock = monitor._clock
+    monitor._clock = lambda: clock() + 1.0
+
+    assert monitor.lent_prefill_s(borrowed_one_token.lender) == 0.0
+
+
+async def test_borrowed_one_token_keeps_the_lender_stalled(borrowed_one_token):
+    monitor, lender = borrowed_one_token.router.monitor, borrowed_one_token.lender
+    monitor.dispatched(lender, Request("w0", 10, Phase.DECODE, prefill_instance="p0"))
+    monitor.missed_first_token(lender)
+
+    borrowed_one_token.release.set()
+    await borrowed_one_token.sent
+
+    assert monitor.decode_stalled(lender)
+
+
+async def test_borrowed_one_token_journals_the_lender_role(borrowed_one_token, journal):
+    borrowed_one_token.release.set()
+    await borrowed_one_token.sent
+
+    [row] = journal()
+    assert (row["prefill_iid"], row["prefill_role"]) == (borrowed_one_token.lender, "decode")
+
+
+async def test_borrowed_one_token_sets_no_first_token_deadline(borrowed_one_token):
+    monitor = borrowed_one_token.router.monitor
+
+    assert monitor.first_token_slack(borrowed_one_token.lender) == math.inf
+
+
+async def test_one_token_waits_past_the_decode_first_token_limit(
+    build, connect, make_config, engines
+):
+    late = asyncio.Event()
+    asyncio.get_running_loop().call_later(0.2, late.set)
+    engines.queue("p0", (200, [late, one_token()]))
+    cfg = make_config(first_token_timeout_s=0.05, serving=_serving(max_attempts=1), **TRTLLM)
+    app = build(cfg)
+    client = await connect(app)
+
+    response = await client.post("/v1/completions", json={**PROMPT, "max_tokens": 1})
+
+    assert response.status_code == 200
+    assert response.json()["usage"]["completion_tokens"] == 1
+    assert _risk_events(app) == 0
+
+
+async def test_one_token_holds_a_prefill_seat(build, connect, make_config, engines):
+    release = asyncio.Event()
+    engines.queue("p0", (200, [release, one_token()]))
+    app = build(trtllm_predictive(make_config))
+    client = await connect(app)
+
+    sent = asyncio.create_task(client.post("/v1/completions", json={**PROMPT, "max_tokens": 1}))
+    await engines.arrived(1)
+
+    assert len(app.state.router.monitor.instances["p0"].prefill) == 1
+    release.set()
+    assert (await sent).status_code == 200
 
 
 async def test_sglang_tool_call_uses_engine_token_count(
@@ -159,9 +430,6 @@ async def test_sglang_tool_call_uses_engine_token_count(
     assert decode["stream_options"] == {"include_usage": True}
     [row] = journal()
     assert (row["output_len"], row["token_accounting"]) == (80, "reported")
-
-
-HELD = {"choices": [{"index": 0, "delta": {"content": None}}]}
 
 
 @pytest.mark.parametrize(
@@ -641,6 +909,15 @@ async def test_a_decode_without_a_first_token_in_time_answers_504(
     assert "no first token within" in journal()[0]["error"]
 
 
+async def test_a_failed_decode_journals_its_leg(build, connect, make_config, engines, journal):
+    engines.queue("d0", (500, "boom"))
+    client = await connect(build(make_config(serving=_serving(max_attempts=1))))
+
+    await client.post("/v1/completions", json=PROMPT)
+
+    assert "decode leg against http://d0" in journal()[0]["error"]
+
+
 @pytest.mark.parametrize(
     ("lent_tokens", "reply", "status"),
     [
@@ -771,14 +1048,32 @@ def test_decode_leg_adds_seat_wait_left(concurrent, seat_at, wait_s):
     assert execution.leg_seat_wait_s(router, state) == wait_s
 
 
+def _fake_clock(monkeypatch, router) -> list[float]:
+    now = [time.monotonic()]
+
+    def tick() -> float:
+        return now[0]
+
+    for target in (
+        router,
+        router.monitor,
+        router.scheduler,
+        router.admission_queue,
+        *router.dispatcher.queues.values(),
+    ):
+        monkeypatch.setattr(target, "_clock", tick)
+    return now
+
+
 async def test_router_queued_leg_adds_seat_wait_left(
     build, connect, make_config, engines, monkeypatch
 ):
     _priced_seat_waits(monkeypatch, 0.3, 0.3)
     serving = _serving(max_attempts=1, queue_capacity=4, queue_timeout_s=5.0)
-    app = build(make_config(serving=serving, admission="predictive", first_token_timeout_s=0.05))
+    app = build(make_config(serving=serving, admission="predictive", first_token_timeout_s=1.0))
     client = await connect(app)
     router = app.state.router
+    now = _fake_clock(monkeypatch, router)
     router.sequence_limits["d0"] = 1
     limits = []
     leg_started = router.monitor.leg_started
@@ -789,17 +1084,28 @@ async def test_router_queued_leg_adds_seat_wait_left(
             limits.append(limit_s) or leg_started(iid, rid, limit_s, **kwargs)
         ),
     )
+    queued = asyncio.Event()
+    place = router.dispatcher.place
+
+    async def watch_place(request, **kwargs):
+        if request.phase is Phase.DECODE and limits:
+            queued.set()
+        return await place(request, **kwargs)
+
+    monkeypatch.setattr(router.dispatcher, "place", watch_place)
     held = asyncio.Event()
-    asyncio.get_running_loop().call_later(0.2, held.set)
     engines.queue("d0", held)
 
     first = asyncio.create_task(client.post("/v1/completions", json=PROMPT))
     await engines.arrived(2)
-    second = await client.post("/v1/completions", json=PROMPT)
+    second = asyncio.create_task(client.post("/v1/completions", json=PROMPT))
+    await queued.wait()
+    now[0] += 0.2
+    held.set()
 
-    assert ((await first).status_code, second.status_code) == (200, 200)
-    assert limits[0] > 0.3
-    assert 0.05 <= limits[1] < limits[0] - 0.05
+    assert ((await first).status_code, (await second).status_code) == (200, 200)
+    assert limits[0] > 1.3
+    assert limits[0] - limits[1] == pytest.approx(0.2)
 
 
 async def test_retry_without_seat_wait_gets_calibrated_limit(
@@ -884,19 +1190,26 @@ def _risk_events(app) -> int:
 
 
 @pytest.mark.parametrize(
-    ("reply_s", "risks"), [(0.15, 1), (0.0, 0)], ids=["late-first-token", "on-time-first-token"]
+    ("delay_s", "risks"), [(1.5, 1), (0.5, 0)], ids=["late-first-token", "on-time-first-token"]
 )
 async def test_late_first_token_is_controller_risk(
-    build, connect, make_config, engines, monkeypatch, reply_s, risks
+    build, connect, make_config, engines, monkeypatch, delay_s, risks
 ):
-    _priced_seat_waits(monkeypatch, 0.3)
-    app = build(_predictive(make_config, max_attempts=1))
+    _priced_seat_waits(monkeypatch, 2.0)
+    cfg = make_config(
+        serving=_serving(max_attempts=1), admission="predictive", first_token_timeout_s=1.0
+    )
+    app = build(cfg)
     client = await connect(app)
-    late = asyncio.Event()
-    asyncio.get_running_loop().call_later(reply_s, late.set)
-    engines.queue("d0", late)
+    now = _fake_clock(monkeypatch, app.state.router)
+    gate = asyncio.Event()
+    engines.queue("d0", gate)
 
-    response = await client.post("/v1/completions", json=PROMPT)
+    sent = asyncio.create_task(client.post("/v1/completions", json=PROMPT))
+    await engines.arrived(2)
+    now[0] += delay_s
+    gate.set()
+    response = await sent
 
     assert response.status_code == 200
     assert _risk_events(app) == risks
@@ -906,30 +1219,52 @@ async def test_seat_time_counts_from_projected_prefill_end(
     build, connect, make_config, engines, monkeypatch
 ):
     _priced_seat_waits(monkeypatch, 0.2)
-    app = build(_predictive(make_config, max_attempts=1))
+    cfg = make_config(
+        serving=_serving(max_attempts=1), admission="predictive", first_token_timeout_s=1.0
+    )
+    app = build(cfg)
     client = await connect(app)
-    monkeypatch.setattr(app.state.router.scheduler, "prefill_ready_s", lambda *_: 0.3)
-    prefilled, decoded = asyncio.Event(), asyncio.Event()
-    loop = asyncio.get_running_loop()
-    loop.call_later(0.3, prefilled.set)
-    loop.call_later(0.4, decoded.set)
+    router = app.state.router
+    now = _fake_clock(monkeypatch, router)
+    monkeypatch.setattr(router.scheduler, "prefill_ready_s", lambda *_: 0.3)
+    limits = []
+    leg_started = router.monitor.leg_started
+    monkeypatch.setattr(
+        router.monitor,
+        "leg_started",
+        lambda iid, rid, limit_s, **kwargs: (
+            limits.append(limit_s) or leg_started(iid, rid, limit_s, **kwargs)
+        ),
+    )
+    prefilled = asyncio.Event()
     engines.queue("p0", prefilled)
-    engines.queue("d0", decoded)
 
-    response = await client.post("/v1/completions", json=PROMPT)
+    sent = asyncio.create_task(client.post("/v1/completions", json=PROMPT))
+    await engines.arrived(1)
+    now[0] += 0.3
+    prefilled.set()
+    response = await sent
 
     assert response.status_code == 200
+    assert limits == [pytest.approx(1.2)]
 
 
 async def test_lateness_counts_from_decode_call(build, connect, make_config, engines, monkeypatch):
-    _priced_seat_waits(monkeypatch, 0.3)
-    app = build(_predictive(make_config, max_attempts=1))
+    _priced_seat_waits(monkeypatch, 2.0)
+    cfg = make_config(
+        serving=_serving(max_attempts=1), admission="predictive", first_token_timeout_s=1.0
+    )
+    app = build(cfg)
     client = await connect(app)
+    now = _fake_clock(monkeypatch, app.state.router)
     prefilled = asyncio.Event()
-    asyncio.get_running_loop().call_later(0.15, prefilled.set)
     engines.queue("p0", prefilled)
 
-    response = await client.post("/v1/completions", json=PROMPT)
+    sent = asyncio.create_task(client.post("/v1/completions", json=PROMPT))
+    await engines.arrived(1)
+    now[0] += 1.5
+    prefilled.set()
+    response = await sent
 
     assert response.status_code == 200
     assert _risk_events(app) == 0
@@ -938,25 +1273,29 @@ async def test_lateness_counts_from_decode_call(build, connect, make_config, eng
 async def test_concurrent_leg_after_long_prefill_is_no_risk(
     build, connect, make_config, engines, monkeypatch
 ):
-    _priced_seat_waits(monkeypatch, 0.3)
+    _priced_seat_waits(monkeypatch, 2.0)
     fleet = {"backend": "sglang", "connector": "mooncake"}
     app = build(
         make_config(
             serving=_serving(max_attempts=1),
             admission="predictive",
-            first_token_timeout_s=0.1,
+            first_token_timeout_s=1.0,
             **fleet,
         )
     )
     client = await connect(app)
+    now = _fake_clock(monkeypatch, app.state.router)
     prefilled, decoded = asyncio.Event(), asyncio.Event()
-    loop = asyncio.get_running_loop()
-    loop.call_later(0.15, prefilled.set)
-    loop.call_later(0.2, decoded.set)
     engines.queue("p0", prefilled)
     engines.queue("d0", decoded)
 
-    response = await client.post("/v1/completions", json=PROMPT)
+    sent = asyncio.create_task(client.post("/v1/completions", json=PROMPT))
+    await engines.arrived(2)
+    now[0] += 1.5
+    prefilled.set()
+    now[0] += 0.5
+    decoded.set()
+    response = await sent
 
     assert response.status_code == 200
     assert _risk_events(app) == 0

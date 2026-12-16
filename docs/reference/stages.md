@@ -76,7 +76,7 @@ The default limit applies to each command a stage runs, on a host or on the work
 | `fabric_workload` | input | Fabric budget workload | The prompt tokens, handoffs per second, burst, transfer budget and headroom. | `transfer-measure` when the prompt tokens change; `fabric-budget` and `fabric-edge` |
 | `fabric_test` | input | Fabric test settings | The test port, and each engine's RDMA GID index and RoCE mode. | `fabric-edge` |
 | `router` | input | Router pair settings | Both routers' origins, the load balancer's origin, the witness's origin, and the HAProxy image. | `witness-start`, `router-start`, `load-balancer`, `monitoring` and `trial` |
-| `monitoring` | input | Monitoring settings | The Prometheus and Grafana listen addresses, the fleet name and the Alertmanager URL. | `monitoring` |
+| `monitoring` | input | Monitoring settings | The Prometheus and Grafana listen addresses, the fleet name, the Alertmanager URL and the GPU exporter port. | `monitoring` |
 | `role_settings` | input | Router or monitoring setting in the router role files | The primary router's origin, `spec.ssh.monitoring.targetsUrl`, the fleet name, the Alertmanager URL and the Prometheus and Grafana listen addresses. | `roles` |
 | `trial` | input | Trial workload, rates, request count or thresholds | The SHA-256 of the `--trial` file. | `trial` from a drained router |
 | `launch` | live | Launch directory whose recorded engine has stopped | The launch directory and the SHA-256 of its `launch.json`. | `engine-check` and `engine-start` for that engine |

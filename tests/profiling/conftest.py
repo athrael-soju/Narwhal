@@ -58,6 +58,15 @@ COMPLETE_CONTRACT = EngineContract(
 )
 
 
+def write_limits(tmp_path: Path, engines: dict[str, int]) -> Path:
+    """Write a profiling limits file."""
+    path = tmp_path / "limits.json"
+    path.write_text(
+        json.dumps({"schema": "narwhal.profiling-limits", "schema_version": 1, "engines": engines})
+    )
+    return path
+
+
 def measured(iid: str = "e0", **changes: Any) -> Row:
     """Row of a measured profile, with the given fields changed."""
     row: Row = {

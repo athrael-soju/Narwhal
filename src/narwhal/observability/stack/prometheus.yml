@@ -44,3 +44,15 @@ scrape_configs:
     file_sd_configs:
       - files: ["/etc/prometheus/targets/tools.json"]
     relabel_configs: *fleet
+  # One target for each engine GPU from --engine-gpu or NARWHAL_ENGINE_GPUS, on the DCGM exporter
+  # of the engine's host. Prometheus keeps only the series of the target's GPU.
+  - job_name: gpus
+    file_sd_configs:
+      - files: ["/etc/prometheus/targets/gpus.json"]
+    relabel_configs: *fleet
+    metric_relabel_configs:
+      - source_labels: [UUID]
+        target_label: engine_gpu
+        action: keepequal
+      - regex: engine_gpu
+        action: labeldrop

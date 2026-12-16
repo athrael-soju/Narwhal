@@ -2,7 +2,7 @@
 images:
   narwhal: ""
   host: ""
-  haproxy: "haproxy:3.4-alpine@sha256:ffa84b4c5b27c1d120340a90d2c1f4aa67c0fe4751903863d7253ef6249d4947"
+  haproxy: "haproxy:3.4-alpine@sha256:6e95fb84d945cac83ce618e2223dee6ce2fca126f87c20e5186cd131c773d642"
   # Used when the fleet names no spec.engines.image.
   engines:
     vllm: "vllm/vllm-openai:v0.34.0@sha256:20fdb089454afbb324efa4110a2c025ff7b27cc1a086e07aa580b18df8ad1ce1"
@@ -123,6 +123,14 @@ monitoring:
     enabled: false
     label: grafana_dashboard
     labelValue: "1"
+  # Scrape the engine pods' GPUs from the NVIDIA DCGM exporter that the GPU Operator runs. The
+  # exporter labels each GPU series with the pod that uses the GPU. The bundled Prometheus reads
+  # the pods in the exporter's namespace through a Role there.
+  gpuMetrics:
+    enabled: false
+    namespace: gpu-operator
+    podLabels: {}
+    port: metrics
   prometheus:
     image: "prom/prometheus:v3.16.0@sha256:e04987641b57704f408e31f6373ba4138ecf27cb4a165d24aabb6c38fddd0f06"
     # {"storageClassName", "size"} for a data claim; without it, data lives as long as the pod.

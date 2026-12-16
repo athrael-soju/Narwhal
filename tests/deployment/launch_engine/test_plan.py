@@ -185,7 +185,7 @@ def test_a_shared_device_plan_records_its_allocation(prepared):
         ({"environment.UCX_LOG_LEVEL": "a\nb"}, {}, "one line"),
         ({"runtime.expected_packages": {"vllm": "1"}}, {}, "expected_packages"),
         ({"runtime.expected_packages.nixl": "<1.0"}, {}, "expected_packages"),
-        ({"runtime.model_dtype": "float32"}, {}, "two-byte model dtype"),
+        ({"runtime.model_dtype": "float32"}, {}, "runtime.model_dtype"),
         ({"runtime.block_size": 0}, {}, "block_size"),
         ({"runtime.kv_lease_s": 5}, {}, "kv_lease_s"),
         ({"runtime.gguf_plugin_python_sha256": "0" * 64}, {}, "gguf_plugin"),

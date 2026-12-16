@@ -90,7 +90,11 @@ def test_load_carries_each_field_to_its_variable(ssh_load):
             "spec.engines.fabricInterface": "eth1",
             "spec.engines.model.file": "weights/model.gguf",
             "spec.engines.model.fileSha256": "b" * 64,
-            "spec.ssh.monitoring": {"fleetName": "prod", "targetsUrl": "http://t"},
+            "spec.ssh.monitoring": {
+                "fleetName": "prod",
+                "targetsUrl": "http://t",
+                "gpuExporterPort": 9400,
+            },
             "spec.ssh.jump": "bastion",
             "spec.timeouts": {"defaultSeconds": 600, "stages": {"engine-check": 60}},
             "spec.serving": {"maxConnections": 32, "prefillOnDecode": True},
@@ -107,6 +111,7 @@ def test_load_carries_each_field_to_its_variable(ssh_load):
     assert env["NARWHAL_FABRIC_INTERFACE"] == "eth1"
     assert env["NARWHAL_MODEL_PATH"] == "/models/test-model/weights/model.gguf"
     assert (env["NARWHAL_FLEET_NAME"], env["NARWHAL_TARGETS_URL"]) == ("prod", "http://t")
+    assert env["NARWHAL_GPU_EXPORTER_PORT"] == "9400"
     assert env["NARWHAL_SSH_JUMP"] == "bastion"
     assert env["NARWHAL_STAGE_TIMEOUT_SECONDS"] == "600"
     assert env["NARWHAL_STAGE_ENGINE_CHECK_TIMEOUT_SECONDS"] == "60"
@@ -167,6 +172,7 @@ def test_load_sets_the_launch_entries_of_the_fleet(ssh_load):
         ("NARWHAL_PROFILE_PREFILL_LENS", "spec.profiling.prefillLens"),
         ("NARWHAL_WITNESS_SSH", "witnessHost (which no stage reads as a launch input)"),
         ("NARWHAL_ALERTMANAGER_URL", "alertmanagerUrl (monitoring)"),
+        ("NARWHAL_GPU_EXPORTER_PORT", "spec.ssh.monitoring.gpuExporterPort"),
     ],
 )
 def test_load_refuses_a_launch_entry_that_another_field_sets(refused, name, owner):

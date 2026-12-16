@@ -387,21 +387,76 @@ def test_model_refuses_an_argument_that_names_no_checkpoint(argument, cause):
 
 
 @pytest.mark.parametrize(
-    ("config", "transport", "context", "source"),
+    ("config", "transport", "placement", "context", "source"),
     [
-        ({"max_position_embeddings": 4096}, "ucx_rdma", 4096, "cfg: max_position_embeddings 4096"),
-        ({"max_position_embeddings": 131072}, "ucx_rdma", 16384, "capped at 16384"),
-        ({"text_config": {"max_position_embeddings": 32768}}, "ucx_tcp", 8192, "at most 8192"),
-        (None, "ucx_rdma", 16384, "give --model to read the model's own"),
+        (
+            {"max_position_embeddings": 4096},
+            "ucx_rdma",
+            {},
+            4096,
+            "cfg: max_position_embeddings 4096",
+        ),
+        ({"max_position_embeddings": 131072}, "ucx_rdma", {}, 16384, "capped at 16384"),
+        (
+            {"text_config": {"max_position_embeddings": 32768}},
+            "ucx_tcp",
+            {},
+            8192,
+            "Init caps the context at 8192 over ucx_tcp between hosts, where the KV connector",
+        ),
+        (
+            CONFIG,
+            "ucx_tcp",
+            {"one_machine": True},
+            8192,
+            "Init caps the context at 8192 over ucx_tcp on one SSH host where its probe does",
+        ),
+        (CONFIG, "ucx_tcp", {"one_machine": True, "nvlink": True}, 16384, "with NVLink"),
+        (CONFIG, "ucx_tcp", {"nvlink": True}, 8192, "between hosts"),
+        (None, "ucx_rdma", {}, 16384, "give --model to read the model's own"),
     ],
+    ids=["model", "launch-cap", "two-hosts", "one-host", "one-host-nvlink", "nvlink-hosts", "none"],
 )
-def test_context_length_caps_the_model_context_for_the_launch_and_the_transport(
-    config, transport, context, source
+def test_context_length_caps_the_model_context_where_the_kv_leaves_the_gpus(
+    config, transport, placement, context, source
 ):
-    found, where = deploy_init.context_length(config, "cfg", transport)
+    found, where = deploy_init.context_length(config, "cfg", transport, **placement)
 
     assert found == context
     assert source in where
+
+
+@pytest.mark.parametrize("declared", [4096, 8192], ids=["below-cap", "at-cap"])
+def test_context_length_keeps_a_ucx_tcp_context_at_or_below_the_cap(declared):
+    config = {"max_position_embeddings": declared}
+
+    found = deploy_init.context_length(config, "cfg", "ucx_tcp")
+
+    assert found == (declared, f"cfg: max_position_embeddings {declared}")
+
+
+@pytest.mark.parametrize(
+    ("hosts", "nvlink", "context", "source"),
+    [
+        (["deploy@a"], True, "16384", "with NVLink"),
+        (["deploy@a"], False, str(deploy_init.TCP_CONTEXT), "does not show NVLink"),
+        (["deploy@a", "deploy@b"], True, str(deploy_init.TCP_CONTEXT), "between hosts"),
+    ],
+    ids=["one-host-nvlink", "one-host", "two-hosts-nvlink"],
+)
+def test_ssh_init_keeps_the_model_context_only_on_one_host_with_nvlink(
+    init, host, observation, hosts, nvlink, context, source
+):
+    for number, name in enumerate(hosts, 1):
+        host(name, observation(f"10.0.0.{number}", gpus=4, model=CONFIG, nvlink=nvlink))
+
+    written = init(hosts)
+
+    env = fleet_spec.load(written.out, target="ssh").env
+    assert env["NARWHAL_CONTEXT_LENGTH"] == context
+    assert "NARWHAL_TRANSFER_TRANSPORT" not in env
+    sources = [row["source"] for row in written.data()["values"] if "CONTEXT" in row["name"]]
+    assert any(source in found for found in sources)
 
 
 @pytest.mark.parametrize(
