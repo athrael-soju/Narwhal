@@ -453,9 +453,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--base",
         required=True,
-        help="URL of the router, of the load balancer of a router pair, of the load balancer "
-        "in front of the --engine engines, or of the frontend in front of the --engine-metrics "
-        "engines",
+        help="URL of the router, a router pair's load balancer, the load balancer in front of the "
+        "--engine engines, or the frontend of the --engine-metrics engines",
     )
     parser.add_argument(
         "--engine",
@@ -470,16 +469,17 @@ def main(argv: list[str] | None = None) -> int:
         "--engine-metrics",
         action="append",
         metavar="URL",
-        help="metrics URL of an engine behind the frontend of another serving framework at --base, "
-        "such as NVIDIA Dynamo or llm-d, repeated for each engine. List every prefill and decode "
-        "engine. The runner checks that --base lists only --model and waits for each engine's "
-        "queues to empty, instead of the router checks",
+        help="metrics URL of one engine that another serving framework, such as NVIDIA Dynamo or "
+        "llm-d, runs behind the --base frontend, repeated for each engine. List every prefill and "
+        "decode engine. The runner checks that the frontend lists only --model and waits for each "
+        "engine's queues to stay empty for a second, instead of the router checks",
     )
     parser.add_argument(
         "--backend",
         choices=backends.names(),
-        help="engine backend of the --engine or --engine-metrics engines, which sets their queue "
-        f"gauges and the metrics path of --engine engines (default: {backends.DEFAULT_BACKEND})",
+        help="engine backend of the --engine or --engine-metrics engines. The runner reads this "
+        "backend's queue gauges and appends its metrics path to each --engine URL. "
+        f"--engine-metrics needs vllm (default: {backends.DEFAULT_BACKEND})",
     )
     parser.add_argument(
         "--state-base",
@@ -508,12 +508,13 @@ def main(argv: list[str] | None = None) -> int:
         "with its own --router-token-env",
     )
     args = parser.parse_args(argv)
-    urls = [("--base", args.base), ("--state-base", args.state_base)]
+    urls = [("--base", args.base)]
+    urls += [("--state-base", args.state_base)] if args.state_base is not None else []
     urls += [("--engine", url) for url in args.engines or []]
     urls += [("--engine-metrics", url) for url in args.engine_metrics or []]
     engine_urls = args.engines or args.engine_metrics or []
     if args.engines and args.engine_metrics:
-        parser.error("--engine and --engine-metrics can't be used together")
+        parser.error("--engine and --engine-metrics are mutually exclusive")
     if engine_urls and (args.state_base or args.router_token_env):
         parser.error(
             "--state-base and --router-token-env need a Narwhal router, not --engine or "
@@ -521,10 +522,15 @@ def main(argv: list[str] | None = None) -> int:
         )
     if args.backend and not engine_urls:
         parser.error("--backend requires --engine or --engine-metrics")
+    if args.engine_metrics and args.backend not in (None, "vllm"):
+        parser.error(
+            "--engine-metrics needs --backend vllm, whose queue gauges count the requests "
+            "between prefill and decode"
+        )
     if len({same_url(url) for url in engine_urls}) != len(engine_urls):
         parser.error("each --engine or --engine-metrics URL must be different")
     for option, value in urls:
-        url = urlsplit(value or "http://unset")
+        url = urlsplit(value)
         if (
             url.scheme not in ("http", "https")
             or not url.netloc
@@ -536,6 +542,10 @@ def main(argv: list[str] | None = None) -> int:
             parser.error(
                 f"{option} must be an HTTP URL without embedded credentials, query, or fragment"
             )
+        if option == "--engine-metrics" and url.path in ("", "/"):
+            parser.error(
+                "--engine-metrics must name the path of the metrics page, such as /metrics"
+            )
     if not args.model:
         parser.error("--model must be nonempty")
     signal.signal(signal.SIGTERM, interrupt)
@@ -543,7 +553,8 @@ def main(argv: list[str] | None = None) -> int:
         plan = load_plan(args.plan)
         if engine_urls and plan.get("evidence"):
             raise ValueError(
-                "evidence reads a router journal, so it can't run with --engine or --engine-metrics"
+                "the runner reads evidence from a router journal, so a plan with evidence can't "
+                "run with --engine or --engine-metrics"
             )
         backend = args.backend or backends.DEFAULT_BACKEND
         base = args.base.rstrip("/")
