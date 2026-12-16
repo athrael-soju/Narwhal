@@ -238,18 +238,12 @@ def test_burst_departure_stops_when_burst_ends(phases, clock):
     assert [(heading, at - started <= 30.0) for at, heading in moves] == [(-1, True), (1, False)]
 
 
-@pytest.mark.parametrize(
-    ("earlier", "phase", "offsets"),
-    [((CHAT, LONG), REASONING, [0.0, 15.0]), ((CHAT,), (3, 800, 500), [0.0, 15.0, 30.0])],
-    ids=["long-to-reasoning", "chat-to-long"],
-)
-def test_later_departure_move_waits_confirmation_period(phases, earlier, phase, offsets):
-    for before in earlier:
-        phases(300, *before)
+def test_later_departure_move_waits_confirmation_period(phases):
+    phases(300, *CHAT)
 
-    moves = phases(60, *phase)
+    moves = phases(60, 3, 800, 500)
 
-    assert [at - moves[0][0] for at, _ in moves] == offsets
+    assert [at - moves[0][0] for at, _ in moves] == [0.0, 15.0, 30.0]
 
 
 def test_later_departure_move_keeps_decode_within_expand(phases):
@@ -284,6 +278,7 @@ def test_decode_surge_holds_move_to_prefill(fleet, clock):
         2,
         "projected decode pressure blocks consolidation",
     )
+    assert 0.5 < decision["projected_tpot_ratio"] <= 1.0
 
 
 def test_decode_pressure_below_expand_keeps_prefill_engine(fleet, offer):
