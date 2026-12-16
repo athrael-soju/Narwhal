@@ -8,12 +8,14 @@ import pytest
 
 from narwhal.observability.stack.make_targets import (
     ALERTMANAGER_ENV,
+    ENGINE_GPUS_ENV,
     FLEET_ENV,
     ROUTER_URL_ENV,
     SIDECAR_URLS_ENV,
     TARGETS_URL_ENV,
     WITNESS_URL_ENV,
 )
+from narwhal.observability.stack.start import cli
 from narwhal.observability.stack.start.cli import main, start
 from narwhal.observability.tools import METRICS_URL_ENV
 
@@ -21,7 +23,7 @@ COMPOSE_VERSION = ["docker", "compose", "version"]
 R = "http://10.0.0.1:8000"
 VARIABLES = (ROUTER_URL_ENV, TARGETS_URL_ENV, SIDECAR_URLS_ENV, WITNESS_URL_ENV, FLEET_ENV)
 VARIABLES += (ALERTMANAGER_ENV, METRICS_URL_ENV, "NARWHAL_PROMETHEUS_LISTEN_ADDRESS")
-VARIABLES += ("NARWHAL_GRAFANA_BIND_ADDRESS",)
+VARIABLES += ("NARWHAL_GRAFANA_BIND_ADDRESS", ENGINE_GPUS_ENV)
 TOKEN = "ab" * 32
 
 
@@ -44,6 +46,22 @@ def test_start_stages_the_targets_launches_the_stack_and_reports_each_service(
     out = capsys.readouterr().out
     assert "Prometheus ready at http://127.0.0.1:9090" in out
     assert "Grafana ready at http://127.0.0.1:3000" in out
+
+
+def test_start_prints_collection_warnings_to_stdout(
+    stack, fake_get, healthy_services, single_router, capsys, monkeypatch
+):
+    monkeypatch.setattr(cli, "wait_collection", lambda *args, **kwargs: ["engine e0 is down"])
+
+    start(
+        {"NARWHAL_ROUTER_TOKEN": TOKEN},
+        stack,
+        single_router,
+        get=fake_get(healthy_services),
+        target_writer=lambda contract, tools, token: None,
+    )
+
+    assert "warning: engine e0 is down" in capsys.readouterr().out
 
 
 @pytest.fixture
@@ -77,10 +95,11 @@ def test_an_argument_error_exits_with_status_2(environment, capsys, argv, cause)
         (["--router-url", "https://10.0.0.1:8000"], "requires http"),
         (["--router-url", R, "--fleet-name", "Prod"], FLEET_ENV),
         (["--router-url", f"{R},http://10.0.0.2:8000"], TARGETS_URL_ENV),
+        (["--router-url", R, "--engine-gpu", "n1=0@http://10.0.1.1:9400"], "IID=UUID@ORIGIN"),
     ],
-    ids=["https-router", "fleet-name", "pair-without-targets"],
+    ids=["https-router", "fleet-name", "pair-without-targets", "gpu-index"],
 )
-def test_an_invalid_deployment_fails_with_status_1(environment, capsys, argv, cause):
+def test_an_invalid_deployment_fails_with_status_1(environment, fp, capsys, argv, cause):
     assert main(argv) == 1
     assert cause in capsys.readouterr().err
 
@@ -90,6 +109,13 @@ def test_the_router_url_variable_supplies_the_router(environment, monkeypatch, f
 
     assert main([]) == 1
     assert TARGETS_URL_ENV in capsys.readouterr().err
+
+
+def test_the_engine_gpus_variable_supplies_the_gpus(environment, monkeypatch, fp, capsys):
+    monkeypatch.setenv(ENGINE_GPUS_ENV, "n1=0@http://10.0.1.1:9400")
+
+    assert main(["--router-url", R]) == 1
+    assert "IID=UUID@ORIGIN" in capsys.readouterr().err
 
 
 def test_a_stack_without_the_control_token_fails_with_status_1(

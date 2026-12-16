@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import json
-
 import pytest
 
 from narwhal.profiling.probe.sweep import (
@@ -14,6 +12,8 @@ from narwhal.profiling.probe.sweep import (
     sweep_record,
     warm_cases,
 )
+
+from .conftest import write_limits
 
 SWEEP = Sweep(
     prefill_lens=(100, 200, 300, 1000),
@@ -64,15 +64,6 @@ def test_warm_cases_keep_the_prompts_that_fit_the_context():
 def test_sweep_record_holds_a_warm_up_count_above_zero():
     assert "warmup_requests" not in sweep_record(SWEEP)
     assert sweep_record(Sweep(warmup_requests=2))["warmup_requests"] == 2
-
-
-def write_limits(tmp_path, engines):
-    """Write a profiling limits file."""
-    path = tmp_path / "limits.json"
-    path.write_text(
-        json.dumps({"schema": "narwhal.profiling-limits", "schema_version": 1, "engines": engines})
-    )
-    return path
 
 
 def test_load_sequence_limits_reads_every_fleet_engine(tmp_path):

@@ -29,6 +29,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from narwhal import backends
 from narwhal.deployment.load_trial import poll_drain
 from narwhal.files import digest as file_digest
+from narwhal.observability.stack.make_targets import GPU_UUID
 from tools.measurement.attainment import (
     DEFAULT_RECORDS,
     DEFAULT_SHARE,
@@ -153,6 +154,28 @@ def load_plan(path: Path) -> dict:
             raise ValueError(
                 "evidence.engine_metrics_urls requires engine names and HTTP metrics URLs"
             )
+        exporters = evidence.get("gpu_metrics", {})
+        if (
+            not isinstance(exporters, dict)
+            or (exporters and set(exporters) != set(urls))
+            or any(
+                not isinstance(item, dict)
+                or not isinstance(item.get("url"), str)
+                or not item["url"].startswith(("http://", "https://"))
+                or not isinstance(item.get("gpus"), list)
+                or not item["gpus"]
+                or not all(isinstance(gpu, str) and GPU_UUID.fullmatch(gpu) for gpu in item["gpus"])
+                for item in exporters.values()
+            )
+        ):
+            raise ValueError(
+                "set evidence.gpu_metrics to a map from each engine name in "
+                "evidence.engine_metrics_urls to {url: an HTTP metrics URL, gpus: the engine's "
+                "GPU UUIDs in lowercase}"
+            )
+        listed = [gpu for item in exporters.values() for gpu in item["gpus"]]
+        if len(listed) != len(set(listed)):
+            raise ValueError("evidence.gpu_metrics lists a GPU UUID more than once")
         identity = evidence.get("identity")
         required = (
             "narwhal_revision",
@@ -387,7 +410,12 @@ def run(
                 try:
                     if plan.get("evidence"):
                         collector = EvidenceCollector(
-                            plan["evidence"], state_base, point, directory, state_headers
+                            plan["evidence"],
+                            state_base,
+                            point,
+                            directory,
+                            state_headers,
+                            plan.get("attainment"),
                         )
                         collector.start()
                     record["client"] = run_client(command, directory, point["client_timeout_s"])

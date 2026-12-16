@@ -114,7 +114,7 @@ After the installation, the namespace and the cluster have these objects. The co
 - The NetworkPolicy `<release>-routers`, unless `networkPolicy.enabled` is `false`.
 - The PodDisruptionBudget `<release>-haproxy`, unless `haproxy.disruptionBudget.enabled` is `false`.
 - The PodDisruptionBudget `<release>-routers`, unless `routers.disruptionBudget.enabled` is `false`. The budget limits voluntary evictions to one router pod at a time.
-- Prometheus and Grafana, unless `monitoring.enabled` is `false`. See [Setting up monitoring](../observe/monitoring.md).
+- Prometheus and Grafana, unless `monitoring.enabled` is `false`. With `monitoring.gpuMetrics.enabled` and the chart's Prometheus, the chart also installs the ServiceAccount `prometheus` for Prometheus, and the Role and RoleBinding `<namespace>-<release>-prometheus` in the exporter's namespace. See [Setting up monitoring](../observe/monitoring.md).
 - The `HTTPRoute` `<release>` and, in the `inferencePool` mode, the `InferencePool` and the endpoint picker, when `gateway.mode` is set. See [Serving through a gateway](gateway.md).
 
 For what the controller does with these objects, see [Kubernetes controller](../concepts/kubernetes-controller.md). For the access rules, see [Security model](../concepts/security.md).

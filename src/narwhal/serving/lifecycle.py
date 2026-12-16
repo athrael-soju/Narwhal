@@ -389,6 +389,7 @@ class RequestLifecycle:
             "prefill_role": self.prefill_role,
             "decode_iid": self.decode_iid,
             "crossed": self.decode_iid is not None and self.decode_iid != self.prefill_iid,
+            "single_leg": req.single_leg,
             "cached_tokens": dict(req.cached_tokens),
             "cache_placement": req.cache_placement,
             "token_accounting": (

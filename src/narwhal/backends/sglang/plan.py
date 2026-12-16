@@ -157,6 +157,7 @@ def serve_args(
         "launch_role": role,
         "role_switch": True,
         "decode_cuda_graph_memory_gb": float(runtime["decode_cuda_graph_memory_gb"]),
+        "max_running_requests_set": "max_sequences" in runtime,
     }
     args = render(
         record,

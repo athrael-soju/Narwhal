@@ -16,7 +16,7 @@ from narwhal.serving.policy import ServingPolicy
 from narwhal.serving.records import refuse_request
 from narwhal.types import Phase, Request, Role
 
-from .conftest import MODEL, hold, profile
+from .conftest import MODEL, TRTLLM, hold, one_token, profile, trtllm_predictive
 
 pytestmark = pytest.mark.anyio
 
@@ -525,3 +525,80 @@ async def test_queued_prefill_starts_before_earliest_first_token(build, make_con
 
     # The lender prefills the 100-token prompt in 0.02 s, within the 2 s budget.
     assert start_by == pytest.approx(now + 2.0 - 0.02, abs=0.01)
+
+
+async def test_an_invalid_one_token_request_is_no_single_leg(build, connect, make_config, journal):
+    client = await connect(build(make_config(**TRTLLM)))
+
+    response = await client.post("/v1/completions", json={**PROMPT, "max_tokens": 1, "n": 2})
+
+    assert response.status_code == 400
+    assert journal()[0]["single_leg"] is False
+
+
+@pytest.mark.parametrize(("field", "value"), [("leg_order", "concurrent"), ("staged", True)])
+async def test_joined_legs_refuse_one_token(
+    build, connect, make_config, engines, monkeypatch, field, value
+):
+    app = build(make_config(**TRTLLM))
+    monkeypatch.setattr(app.state.router.engines.kv, field, value)
+    client = await connect(app)
+
+    response = await client.post("/v1/completions", json={**PROMPT, "max_tokens": 1})
+
+    assert response.status_code == 400
+    assert "the decode leg returns at least 2" in response.json()["error"]["message"]
+    assert engines.requests == []
+
+
+async def test_one_token_skips_the_decode_seat_check(
+    build, connect, make_config, engines, full_decode
+):
+    engines.queue("p0", (200, one_token()))
+    client = await connect(build(trtllm_predictive(make_config)))
+
+    response = await client.post("/v1/completions", json={**PROMPT, "max_tokens": 1})
+
+    assert response.status_code == 200
+
+
+async def test_one_token_prices_no_handoff(build, connect, make_config, engines, journal):
+    engines.queue("p0", (200, one_token()))
+    app = build(trtllm_predictive(make_config))
+    app.state.router.scheduler.handoff_s = lambda: 10.0
+    app.state.router.scheduler.decode_wait_s = lambda *_: 10.0
+    client = await connect(app)
+
+    response = await client.post("/v1/completions", json={**PROMPT, "max_tokens": 1})
+
+    assert response.status_code == 200
+    price = journal()[0]["admission_price"]
+    assert (price["handoff_s"], price["decode_wait_s"]) == (0.0, 0.0)
+
+
+def test_queued_one_token_skips_the_decode_seat_check(build, make_config, full_decode):
+    router = build(make_config(admission="predictive", **TRTLLM)).state.router
+    state = RequestLifecycle.offered(router, {})
+    state.request.input_len, state.request.single_leg = 10, True
+
+    assert price_waiting(state) is not None
+
+
+def test_queued_one_token_counts_its_wait(build, make_config):
+    router = build(make_config(admission="predictive", **TRTLLM)).state.router
+    state = RequestLifecycle.offered(router, {}, arrived=router._clock() - 5.0)
+    state.request.input_len, state.request.single_leg = 10, True
+
+    with pytest.raises(PlacementRefused):
+        price_waiting(state)
+
+
+async def test_one_token_refused_past_the_ttft_budget(build, connect, make_config, engines):
+    cfg = trtllm_predictive(make_config)
+    ProfileStore(cfg.profiles_path).put(dataclasses.replace(profile("p0"), ttft_c=3.0))
+    client = await connect(build(cfg))
+
+    response = await client.post("/v1/completions", json={**PROMPT, "max_tokens": 1})
+
+    assert response.status_code == 429
+    assert engines.requests == []

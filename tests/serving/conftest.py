@@ -20,7 +20,9 @@ from narwhal.engines.client import EngineClient, client_options
 from narwhal.observability.journal import RunJournal
 from narwhal.profiling.model import Profile
 from narwhal.profiling.store import ProfileStore
+from narwhal.serving import execution
 from narwhal.serving.app import create_app
+from narwhal.serving.policy import ServingPolicy
 from narwhal.types import Role
 
 MODEL = "test-model"
@@ -49,6 +51,23 @@ def sse(*events: Any, done: bool = True) -> bytes:
 def decoded(*texts: str, chat: bool = False) -> tuple[int, bytes]:
     """HTTP 200 decode reply that streams one token for each text."""
     return 200, sse(*(chunk(t, i, chat=chat) for i, t in enumerate(texts)))
+
+
+TRTLLM = {"backend": "trtllm", "connector": "ucx"}
+ONE_TOKEN = {
+    "choices": [],
+    "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
+}
+
+
+def one_token(chat: bool = False) -> bytes:
+    """SSE body with one token and its usage."""
+    return sse(chunk("A", 5, chat=chat, finish_reason="length"), ONE_TOKEN)
+
+
+def trtllm_predictive(make_config: Callable[..., FleetConfig]) -> FleetConfig:
+    """Fleet configuration on TensorRT-LLM with predictive admission and one attempt."""
+    return make_config(admission="predictive", serving=ServingPolicy(max_attempts=1), **TRTLLM)
 
 
 class Engines:
@@ -277,6 +296,13 @@ def warm_router(tmp_path_factory: pytest.TempPathFactory) -> None:
     tmp = tmp_path_factory.mktemp("warm")
     cfg = FleetConfig(model=MODEL, engines=[EngineSpec("e0", "http://e0:8000")], slo=SLO(2.0, 0.1))
     create_app(cfg, journal_path=tmp / "journal.jsonl", control_token=TOKEN)
+
+
+@pytest.fixture
+def full_decode(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Decode seat check that refuses every request for a slot wait."""
+    refusal = execution.DecodeCheck("slot_wait", 1.0)
+    monkeypatch.setattr(execution, "decode_check", lambda *_, **__: refusal)
 
 
 @pytest.fixture

@@ -1126,7 +1126,12 @@ PAGES: tuple[Page, ...] = (
                 "`monitoring.serviceMonitors.enabled` replaces Prometheus with a "
                 "ServiceMonitor, PodMonitors, a ScrapeConfig and a PrometheusRule. "
                 "`monitoring.dashboardConfigMap.enabled` replaces Grafana with a dashboard "
-                "ConfigMap.",
+                "ConfigMap. With `monitoring.gpuMetrics.enabled`, the chart adds a scrape job "
+                "for the pods of the NVIDIA Data Center GPU Manager (DCGM) exporter to its "
+                "Prometheus, a ServiceAccount for Prometheus, "
+                "and a Role and RoleBinding in the exporter's namespace. With "
+                "`serviceMonitors.enabled`, the chart renders a PodMonitor for the exporter pods "
+                "instead.",
                 after=_list(
                     "`monitoring.enabled` requires `grafana`, and `prometheus.image` unless "
                     "`serviceMonitors.enabled`, and `grafana.image` unless "

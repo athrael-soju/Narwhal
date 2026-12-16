@@ -5,7 +5,7 @@ type: concept
 
 # Placement
 
-The scheduler places each request twice: once for its prefill leg and once for its decode leg. For each leg it prices every candidate engine and picks among the engines whose price meets the budget. For the settings, see [Serving](../reference/configuration/serving.md) and [SLO and role control](../reference/configuration/role-control.md).
+The scheduler places a request once for each of its legs: the prefill leg and the decode leg. A request that the prefill engine serves alone has only the prefill leg. See [Sequential connectors](kv-handoff.md#sequential-connectors). For each leg, the scheduler prices every candidate engine and picks among the engines whose price meets the budget. For the settings, see [Serving](../reference/configuration/serving.md) and [SLO and role control](../reference/configuration/role-control.md).
 
 A price is the estimated cost of the request on one engine, in the unit of the leg's budget. A prefill price is in seconds, against `slo.ttft_s`. A decode price is in tokens, against the decode headroom of the engine.
 
@@ -44,6 +44,8 @@ The scheduler compares a projected time to first token with `slo.ttft_s`:
 ```text
 projected first token = time since arrival + max(prefill price, decode wait) + mean handoff delay
 ```
+
+When the prefill engine serves a request alone, the projection is the time since arrival plus the prefill price.
 
 The decode wait is the time until the decode engine with the least lent prefill finishes that prefill, leaving out the engine that would run the prefill. A decode leg waits behind the prefill that its engine runs for other requests. The wait is zero unless decode engines run prefill. The handoff delay leaves out that wait, so the projection counts it once. For the handoff delay, see [Admission](admission.md#ttft-check).
 
@@ -118,6 +120,8 @@ A decode engine can lend prefill to a request only when all of these hold:
 - Total KV tokens on the engine stay within the profile's limit, counting the new prompt and any prompts already prefilled for decode legs that have not yet pulled their KV.
 - Every active decode stream stays within `slo.tpot_s` under the slowdown, and the prefill takes at most the profiled share of the streams' remaining time.
 - Total lent prefill (including the new prompt) plus mean handoff delay cannot exceed 80% of any waiting decode leg's remaining slack before its calibrated [first-token limit](kv-handoff.md#first-token-limit). The 80% cap leaves headroom because lent prefill is priced from an idle curve while running alongside decode batches.
+
+For a request that the prefill engine serves alone, the scheduler drops the condition on a free decode slot.
 
 ### Lender selection and queueing
 

@@ -120,6 +120,7 @@ FIELDS: tuple[tuple[str, str], ...] = (
     ("NARWHAL_ALERTMANAGER_URL", "spec.ssh.monitoring.alertmanagerUrl"),
     ("NARWHAL_GRAFANA_BIND_ADDRESS", "spec.ssh.monitoring.grafanaBindAddress"),
     ("NARWHAL_PROMETHEUS_LISTEN_ADDRESS", "spec.ssh.monitoring.prometheusListenAddress"),
+    ("NARWHAL_GPU_EXPORTER_PORT", "spec.ssh.monitoring.gpuExporterPort"),
     ("NARWHAL_TARGETS_URL", "spec.ssh.monitoring.targetsUrl"),
     (ROUTER_TOKEN_ENV, "routerToken in the secrets file. On Kubernetes, spec.controlTokenSecret"),
     (API_KEY_ENV, "engineKey in the secrets file. On Kubernetes, spec.engines.apiKeySecret"),
@@ -575,6 +576,7 @@ def ssh_env(
         ("alertmanagerUrl", "NARWHAL_ALERTMANAGER_URL"),
         ("grafanaBindAddress", "NARWHAL_GRAFANA_BIND_ADDRESS"),
         ("prometheusListenAddress", "NARWHAL_PROMETHEUS_LISTEN_ADDRESS"),
+        ("gpuExporterPort", "NARWHAL_GPU_EXPORTER_PORT"),
         ("targetsUrl", "NARWHAL_TARGETS_URL"),
     ):
         _put(env, name, monitoring, key)

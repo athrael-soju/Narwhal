@@ -103,7 +103,7 @@ Each entry of `engines` has these fields:
 | --- | --- | --- |
 | `max_model_len` | integer | Context limit of the engine. |
 | `sweep` | object | Sweep after it was bounded by the context limit and the sequence limit. |
-| `max_num_seqs`, `limits_path` | integer, string | Sequence limit and the profiling limits file that gave it. Written when a limits file was used. |
+| `max_num_seqs`, `limits_path` | integer, string | Sequence limit that `narwhal-profile` applied, and the path of the profiling limits file. Written when a limits file was used. |
 | `generation_evidence` | object | Process generation document of the measured engine. |
 | `peer` | string | Peer engine of a paired measurement. |
 | `prefill` | list | Prefill samples, each a pair of prompt length and seconds. |
@@ -183,4 +183,4 @@ A reader accepts the file when it is `complete`, its model, contract fingerprint
 | `schema_version` | integer | `1`. |
 | `engines` | object | Sequence limit of each engine, a positive integer, by engine ID. The limit comes from the launch settings of the engine. |
 
-The file must name every engine of the fleet and no other. `narwhal-profile` bounds the decode concurrency of each engine's sweep by its limit.
+The file must name every engine of the fleet and no other. `narwhal-profile` bounds the decode concurrency of each engine's sweep by its limit, or for SGLang and TensorRT-LLM by the lower of that limit and the engine's attested sequence limit. See [Sequence limit](../../concepts/attestation.md#sequence-limit).

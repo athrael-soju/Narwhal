@@ -116,7 +116,7 @@ _PROBE_PROMPT = "breaker verification"
 
 
 def first_output_timeout(exc: BaseException) -> TypeGuard[EngineError]:
-    """Whether an error is a decode leg that produced no first token in time."""
+    """Whether an error is a first-token timeout of a streamed call."""
     return isinstance(exc, EngineError) and exc.detail.startswith(FIRST_OUTPUT_DETAIL)
 
 
@@ -726,14 +726,15 @@ class EngineClient:
         trailer: bool = False,
         prefill: asyncio.Future[Any] | None = None,
         lost: Callable[[], bool] | None = None,
+        leg_label: str = "decode",
     ) -> AsyncGenerator[list[SseEvent], None]:
-        """Stream the decode leg as batches of SSE events, within its first-token limit."""
+        """Stream a decode leg or a one-token call as batches of SSE events."""
         try:
             leg = self.kv.decode_body(
                 body, result=kv_params, rendezvous=rendezvous, url=url, endpoint=endpoint
             )
         except (ValueError, TypeError) as exc:
-            raise EngineError("decode", url, 502, f"invalid continuation: {exc}") from exc
+            raise EngineError(leg_label, url, 502, f"invalid continuation: {exc}") from exc
         loop = asyncio.get_running_loop()
         budget_s = first_token_timeout_s or 0.0
         waiting = prefill is not None and not prefill.done()
@@ -746,7 +747,7 @@ class EngineClient:
 
         def check_prefill(leg: asyncio.Future[Any]) -> None:
             if leg.cancelled() or leg.exception() is not None:
-                raise EngineError("decode", url, 502, PREFILL_FAILED_DETAIL)
+                raise EngineError(leg_label, url, 502, PREFILL_FAILED_DETAIL)
 
         def prefill_finished(leg: asyncio.Future[Any]) -> None:
             nonlocal waiting, deadline
@@ -794,7 +795,7 @@ class EngineClient:
                         return pending.result()
                     if lost is not None and lost():
                         detail = f"{STREAM_SILENCE_DETAIL} and was ejected as lost"
-                        raise EngineError("decode", url, 504, detail)
+                        raise EngineError(leg_label, url, 504, detail)
             finally:
                 if not pending.done():
                     pending.cancel()
@@ -819,7 +820,9 @@ class EngineClient:
                             ),
                         )
                 except TimeoutError as exc:
-                    raise EngineError("decode", url, 504, _first_token_detail(budget_s, 0)) from exc
+                    raise EngineError(
+                        leg_label, url, 504, _first_token_detail(budget_s, 0)
+                    ) from exc
             leg, headers = self._tag(leg, headers, request_id)
             headers = self._auth(headers, url)
             opening = stack.enter_async_context(
@@ -853,11 +856,11 @@ class EngineClient:
                             with suppress(asyncio.CancelledError, TimeoutError, httpx.HTTPError):
                                 await opened
             except TimeoutError as exc:
-                raise EngineError("decode", url, 504, _first_token_detail(budget_s, 0)) from exc
+                raise EngineError(leg_label, url, 504, _first_token_detail(budget_s, 0)) from exc
             if r.status_code != 200:
                 first = False
                 detail = (await r.aread()).decode("utf-8", "replace")
-                raise EngineError("decode", url, r.status_code, reply=detail)
+                raise EngineError(leg_label, url, r.status_code, reply=detail)
             batches = await stack.enter_async_context(aclosing(sse_batches(r.aiter_bytes())))
             metadata = 0
             ended: tuple[str, str] | None = None
@@ -875,7 +878,7 @@ class EngineClient:
                                 raise
                             if first:
                                 raise EngineError(
-                                    "decode",
+                                    leg_label,
                                     url,
                                     504,
                                     _first_token_detail(self._read_timeout or 0.0, metadata),
@@ -886,12 +889,12 @@ class EngineClient:
                                     f": nothing arrived "
                                     f"within the {self._read_timeout:g}s read timeout"
                                 )
-                            raise EngineError("decode", url, 504, detail) from exc
+                            raise EngineError(leg_label, url, 504, detail) from exc
                 except StopAsyncIteration:
-                    raise EngineError("decode", url, 502, STREAM_UNTERMINATED_DETAIL) from None
+                    raise EngineError(leg_label, url, 502, STREAM_UNTERMINATED_DETAIL) from None
                 except TimeoutError as exc:
                     raise EngineError(
-                        "decode",
+                        leg_label,
                         url,
                         504,
                         _first_token_detail(wait_s if waiting else budget_s, metadata),
@@ -903,7 +906,7 @@ class EngineClient:
                         if relayed:
                             yield relayed
                         status, detail = upstream_error
-                        raise EngineError("decode", url, status, reply=detail)
+                        raise EngineError(leg_label, url, status, reply=detail)
                     if event.done:
                         if first:
                             if relayed:
@@ -912,7 +915,7 @@ class EngineClient:
                             kind, message = ended or ("", "")
                             if kind:
                                 detail += f"; finish_reason {kind}"
-                            raise EngineError("decode", url, 502, detail, message)
+                            raise EngineError(leg_label, url, 502, detail, message)
                         relayed.append(event)
                         if trailer:
                             relayed.extend(batch[batch.index(event) + 1 :])
