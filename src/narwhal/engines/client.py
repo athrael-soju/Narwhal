@@ -116,7 +116,7 @@ _PROBE_PROMPT = "breaker verification"
 
 
 def first_output_timeout(exc: BaseException) -> TypeGuard[EngineError]:
-    """Whether an error is a decode leg that produced no first token in time."""
+    """Whether an error is a first-token timeout of a streamed call."""
     return isinstance(exc, EngineError) and exc.detail.startswith(FIRST_OUTPUT_DETAIL)
 
 

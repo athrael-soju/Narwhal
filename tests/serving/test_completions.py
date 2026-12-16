@@ -252,14 +252,19 @@ async def test_one_token_timeout_is_a_prefill_timeout(
     assert failure["error_message"].startswith("prefill leg against http://p0")
 
 
-async def test_a_held_one_token_call_fails_in_the_prefill_phase(
+async def test_one_token_hold_is_a_prefill_failure(
     build, connect, make_config, journal, monkeypatch
 ):
-    def hold(router, phase):
-        return "blocked" if phase is Phase.DECODE else ""
+    app = build(make_config(serving=_serving(max_attempts=1), **TRTLLM))
+    client = await connect(app)
+    prepare = execution.prepare_attempt
 
-    monkeypatch.setattr(execution, "placement_hold", hold)
-    client = await connect(build(make_config(serving=_serving(max_attempts=1), **TRTLLM)))
+    async def held(*args):
+        prepared = await prepare(*args)
+        hold(app.state.router, "wave")
+        return prepared
+
+    monkeypatch.setattr(execution, "prepare_attempt", held)
 
     await client.post("/v1/completions", json={**PROMPT, "max_tokens": 1})
 

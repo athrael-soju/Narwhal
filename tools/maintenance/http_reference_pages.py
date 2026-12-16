@@ -86,7 +86,10 @@ COMPLETIONS = Page(
     intro=(
         "The router serves the OpenAI completion routes `POST /v1/completions` and `POST "
         "/v1/chat/completions`. Each request runs a prefill leg on a prefill engine and a decode "
-        "leg on a decode engine. The two routes share the body checks, the streaming behavior "
+        "leg on a decode engine. On TensorRT-LLM, a request with an output limit of 1 runs as "
+        "one call on its prefill engine. See [Sequential connectors]"
+        "(../../concepts/kv-handoff.md#sequential-connectors). The two routes share the body "
+        "checks, the streaming behavior "
         "and the [errors](#errors) below. They differ in the prompt field and in the response "
         "without `stream`. For the admission checks behind the 429 and 503 responses, see "
         "[Admission and retries](../../concepts/admission.md)."
@@ -194,8 +197,7 @@ COMPLETIONS = Page(
             'Error responses use `{"error": {"message": ..., "type": ...}}`. Depending on the '
             "error, `error` may also include:\n\n"
             "- `param`: The invalid request field, or null for whole-body errors such as "
-            "malformed JSON. Omitted when `n` or `best_of` exceeds 1, or when the output token "
-            "limit is below the backend minimum.\n"
+            "malformed JSON. Omitted when `n` or `best_of` exceeds 1.\n"
             "- `code`: `model_not_found` for an unknown model, null on responses that include "
             "`param`, or the same value as `type` on HTTP 502, 503, and 504 responses (except "
             "`request_expired` and `queue_expired`, which omit `code`).\n"
