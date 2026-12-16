@@ -317,7 +317,7 @@ def test_build_records_refuses_inputs_that_contradict_the_inspection(
 
 
 @pytest.mark.parametrize("backend", ["vllm", "sglang", "trtllm"])
-def test_build_records_refuses_a_kv_cache_dtype_for_one_engine(tmp_path, backend):
+def test_build_records_refuses_per_engine_kv_cache_dtype(tmp_path, backend):
     env = ENV | {"NARWHAL_ENGINE_BACKEND": backend, "NARWHAL_NODE_2_KV_CACHE_DTYPE": "fp8"}
 
     with pytest.raises(ValueError, match="set NARWHAL_KV_CACHE_DTYPE once for the fleet"):

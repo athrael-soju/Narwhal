@@ -172,7 +172,7 @@ def test_load_launches_refuses_mixed_backends(tmp_path):
         loaded(tmp_path / "launch.json", [{}, trtllm])
 
 
-def test_load_launches_counts_a_missing_backend_as_vllm(tmp_path):
+def test_load_launches_counts_missing_backend_as_vllm(tmp_path):
     launches = loaded(tmp_path / "launch.json", [{"backend": "vllm"}, {"backend": None}])
 
     assert list(launches) == ["engine-1", "engine-2"]

@@ -44,7 +44,7 @@ spec:
         value: "8192"
 ```
 
-into the runtime of every engine as a number:
+into `runtime.context_length` of every engine as a number:
 
 ```json
 {
@@ -171,7 +171,7 @@ These fields are common to the three backends:
 | `environment` | Object of names and string values | Environment variables of the engine process. |
 | `extra_args` | Array of strings | More engine arguments, from the allowed options of the backend. |
 
-Narwhal refuses a document whose engines differ in `backend`, `model_dtype` or `kv_cache_dtype`.
+`narwhal deploy` refuses a document whose engines differ in `backend`, `model_dtype` or `kv_cache_dtype`.
 
 `extra_args` must not contain a flag that one of the settings above sets. A name in `environment` consists of upper-case letters, digits and underscores, and each value fits on one line. The name must start with one of the prefixes of the backend or be `LD_LIBRARY_PATH` or `PYTHONPATH`. It must not be a variable that the launcher owns, and it must not contain `PASSWORD`, `TOKEN`, `SECRET`, `API_KEY` or `SSH`.
 

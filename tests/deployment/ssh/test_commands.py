@@ -204,10 +204,14 @@ def launched(fleet_file, *entries):
             "NARWHAL_KV_CACHE_DTYPE once for the fleet, not the spec.engines.launch entry "
             "NARWHAL_NODE_2_KV_CACHE_DTYPE",
         ),
+        (
+            [("NARWHAL_ENGINE_BACKEND", "llamacpp")],
+            "discover would refuse the fleet: backend 'llamacpp' has no engine launcher",
+        ),
     ],
-    ids=["backend-type", "per-engine"],
+    ids=["backend-type", "per-engine", "no-launcher"],
 )
-def test_plan_refuses_a_kv_cache_dtype_discover_refuses(
+def test_plan_refuses_kv_cache_dtype_discover_refuses(
     fleet_file, deploy, checked, entries, refusal
 ):
     launched(fleet_file, *entries)
@@ -234,9 +238,7 @@ def test_plan_reads_quantization_file_beside_host_config(fleet_file, deploy, che
     assert any("checkpoint's 8-bit KV cache" in note for note in result["data"]["notes"])
 
 
-def test_plan_reads_the_quantization_file_beside_a_fetched_config(
-    fleet_file, tmp_path, deploy, checked
-):
+def test_plan_reads_quantization_file_beside_fetched_config(fleet_file, tmp_path, deploy, checked):
     model = tmp_path / "model"
     model.mkdir()
     (model / "config.json").write_text(json.dumps(PRICED))

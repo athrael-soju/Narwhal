@@ -499,8 +499,8 @@ def _dtype_refusal(env: Mapping[str, str], config: Mapping[str, Any] | None) -> 
 
 def _kv_cache_refusal(env: Mapping[str, str]) -> str:
     backend = engine_backend(env.get("NARWHAL_ENGINE_BACKEND"))
-    engine = backend.engine_launcher()
     try:
+        engine = backend.engine_launcher()
         discovery.check_fleet_settings(env, engine)
     except ValueError as error:
         return f"discover would refuse the fleet: {fleet_spec.terms(str(error))}"

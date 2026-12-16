@@ -62,7 +62,7 @@ def test_finalize_fleet_refuses_a_linked_fleet_file(tmp_path, capsys):
     assert "regular private file" in capsys.readouterr().err
 
 
-def test_finalize_fleet_names_the_contract_fields_that_differ(tmp_path, monkeypatch, capsys):
+def test_finalize_fleet_names_differing_contract_fields(tmp_path, monkeypatch, capsys):
     document = json.loads(FLEET.read_text())
     contract = document.pop("engine_contract")
     (tmp_path / "fleet.json").write_text(json.dumps(document))

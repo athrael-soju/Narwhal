@@ -47,7 +47,7 @@ def test_discovery_trusts_remote_code_that_the_checkpoint_ships(setting, name, f
 @pytest.mark.parametrize(
     ("name", "dtype"), [("vllm", "fp8"), ("sglang", "fp8_e4m3"), ("trtllm", "fp8")]
 )
-def test_discovery_reads_the_kv_cache_dtype(setting, name, dtype):
+def test_discovery_reads_kv_cache_dtype(setting, name, dtype):
     record = discover(name, setting, {**POLICY, "KV_CACHE_DTYPE": dtype})
 
     load(name).engine_launcher().validate_runtime(record)

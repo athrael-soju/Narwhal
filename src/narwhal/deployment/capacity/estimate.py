@@ -71,8 +71,8 @@ def with_quantization(config: dict[str, Any], text: str) -> dict[str, Any]:
     own = config.get("quantization_config") or {}
     if not isinstance(block, dict) or not isinstance(own, dict):
         return config
-    # TensorRT-LLM reads this file before config.json, and vLLM and SGLang read it only when
-    # config.json lacks a quantization_config.
+    # TensorRT-LLM prefers this file to the quantization_config of config.json, and vLLM and
+    # SGLang read it only when config.json lacks one, so either file can declare the KV cache.
     merged = block | {key: value for key, value in own.items() if value is not None}
     return {**config, "quantization_config": merged}
 

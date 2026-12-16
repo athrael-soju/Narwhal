@@ -173,7 +173,7 @@ def test_workstation_config_refuses_an_unreadable_configuration(tmp_path, conten
     ],
     ids=["fp8-kv-cache", "no-quantization-block", "not-an-object", "not-json"],
 )
-def test_workstation_config_reads_the_quantization_file_beside_it(tmp_path, text, declared):
+def test_workstation_config_reads_quantization_file_beside_it(tmp_path, text, declared):
     (tmp_path / "config.json").write_text(json.dumps(CONFIG))
     (tmp_path / "hf_quant_config.json").write_text(text)
 
