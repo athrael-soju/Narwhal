@@ -185,7 +185,7 @@ def gpu_evidence(
         "samples": len(samples),
         "qualified_requests": qualified,
         "energy_per_qualified_request_j": (
-            energy / qualified if energy is not None and qualified else None
+            energy / qualified if energy is not None and qualified and span else None
         ),
     }
 

@@ -238,7 +238,7 @@ With `monitoring.serviceMonitors.enabled`, the chart runs no Prometheus. It rend
 | `PodMonitor` `<release>-gpus` | With `monitoring.gpuMetrics.enabled`, the DCGM exporter pods in `monitoring.gpuMetrics.namespace`. Prometheus keeps the series of the fleet's engine pods |
 | `PrometheusRule` `<release>-alerts` | The rules of `prometheus-alerts.yml`, unchanged |
 
-The `ServiceMonitor` selects the routers by the labels `app.kubernetes.io/name: narwhal` and `app.kubernetes.io/component: router`, and by the Service and port names above. The `PodMonitor` selects the engine pods by `app.kubernetes.io/component: engine` and their container `attestation`. HAProxy serves no metrics of its own.
+The `ServiceMonitor` selects the routers by the labels `app.kubernetes.io/name: narwhal` and `app.kubernetes.io/component: router`, and by the Service and port names above. The `PodMonitor` `<release>-sidecars` selects the engine pods by `app.kubernetes.io/component: engine` and their container `attestation`. HAProxy serves no metrics of its own.
 
 Each target gets the job name, address and `fleet` label that the bundled Prometheus gives it, and the 5-second scrape interval of `prometheus.yml`, which the router rules need. The Prometheus Operator also adds a `namespace` label to the router and sidecar series. The engine series from the `ScrapeConfig` carry none.
 

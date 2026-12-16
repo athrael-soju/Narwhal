@@ -184,6 +184,17 @@ def test_evidence_without_attainment_leaves_qualified_requests_unknown(collect):
     assert (gpu["qualified_requests"], gpu["energy_per_qualified_request_j"]) == (None, None)
 
 
+def test_evidence_without_request_times_leaves_energy_per_request_unknown(collect, tmp_path):
+    rows = [record(100.0), record(200.0)]
+    for row in rows:
+        del row["metadata"]["request_start_ns"], row["metadata"]["request_end_ns"]
+    write_records(tmp_path / "aiperf" / "profile_export.jsonl", rows)
+
+    gpu = collect(EXPORTERS, SLO)[0]["gpu"]
+
+    assert (gpu["qualified_requests"], gpu["energy_per_qualified_request_j"]) == (2, None)
+
+
 def test_evidence_without_client_records_spans_the_samples(collect):
     evidence, _ = collect(EXPORTERS, SLO)
 
@@ -282,19 +293,14 @@ def test_shareable_evidence_names_a_failed_gpu_scrape(collect):
 @pytest.fixture
 def two_engines(collect, monkeypatch):
     """GPU exporters of two engines, with a clock for both reads of each sample."""
-    clock = iter([10.0, 10.0, 14.0, 14.0])
+    clock = iter([10.0, 10.5, 14.0, 14.5])
     clocks = SimpleNamespace(time=lambda: next(clock), monotonic=time.monotonic)
     monkeypatch.setattr(benchmark_evidence, "time", clocks)
     return EXPORTERS | {"n2": {"url": "http://gpus-b:9400/metrics", "gpus": [OTHER]}}
 
 
-def test_evidence_spans_the_time_in_which_every_exporter_answered(collect, monkeypatch):
-    clock = iter([10.0, 10.5, 14.0, 14.5])
-    clocks = SimpleNamespace(time=lambda: next(clock), monotonic=time.monotonic)
-    monkeypatch.setattr(benchmark_evidence, "time", clocks)
-    exporters = EXPORTERS | {"n2": {"url": "http://gpus-b:9400/metrics", "gpus": [OTHER]}}
-
-    gpu = collect(exporters, SLO)[0]["gpu"]
+def test_evidence_spans_the_reads_of_every_exporter(collect, two_engines):
+    gpu = collect(two_engines, SLO)[0]["gpu"]
 
     assert (gpu["span_s"], gpu["energy_source"]) == (3.5, "mixed")
 
@@ -310,6 +316,18 @@ def test_evidence_counts_each_sample_once(collect, two_engines):
     evidence, _ = collect(two_engines, SLO)
 
     assert evidence["gpu"]["samples"] == 2
+
+
+def test_evidence_of_disjoint_exporter_reads_spans_all_samples():
+    exporters = EXPORTERS | {"n2": {"url": "http://gpus-b:9400/metrics", "gpus": [OTHER]}}
+    urls = benchmark_evidence.gpu_urls(exporters)
+    samples = []
+    for iid, at in [("n1", 10.0), ("n1", 11.0), ("n2", 13.0), ("n2", 14.0)]:
+        name = f"gpu:{urls.index(exporters[iid]['url'])}"
+        text = f'DCGM_FI_DEV_GPU_UTIL_RATIO{{UUID="{exporters[iid]["gpus"][0]}"}} 1.0\n'
+        samples.append({"read_at": {name: at}, name: text})
+
+    assert benchmark_evidence.gpu_evidence(samples, exporters, None, None)["span_s"] == 4.0
 
 
 def test_shareable_evidence_names_engines_as_the_role_timeline_does(collect):

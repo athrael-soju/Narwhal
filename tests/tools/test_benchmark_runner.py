@@ -298,9 +298,11 @@ def test_evidence_refuses_gpu_exporters_that_miss_an_engine(tmp_path, benchmark_
         benchmark_runner.load_plan(path)
 
 
-def test_evidence_accepts_a_gpu_exporter(tmp_path, benchmark_identity):
+@pytest.mark.parametrize(
+    "exporters", [{"n1": {"url": EXPORTER, "gpus": [GPU]}}, {}], ids=["exporter", "none"]
+)
+def test_evidence_accepts_gpu_exporters(tmp_path, benchmark_identity, exporters):
     path, _ = plan_file(tmp_path)
-    exporters = {"n1": {"url": EXPORTER, "gpus": [GPU]}}
     evidence = EVIDENCE | {"identity": benchmark_identity, "gpu_metrics": exporters}
     path.write_text(json.dumps(json.loads(path.read_text()) | {"evidence": evidence}))
 

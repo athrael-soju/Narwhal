@@ -159,14 +159,13 @@ def load_plan(path: Path) -> dict:
             not isinstance(exporters, dict)
             or (exporters and set(exporters) != set(urls))
             or any(
-                key not in urls
-                or not isinstance(item, dict)
+                not isinstance(item, dict)
                 or not isinstance(item.get("url"), str)
                 or not item["url"].startswith(("http://", "https://"))
                 or not isinstance(item.get("gpus"), list)
                 or not item["gpus"]
                 or not all(isinstance(gpu, str) and GPU_UUID.fullmatch(gpu) for gpu in item["gpus"])
-                for key, item in exporters.items()
+                for item in exporters.values()
             )
         ):
             raise ValueError(
