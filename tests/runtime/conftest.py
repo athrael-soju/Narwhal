@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import dataclasses
+import json
 import time
 from collections.abc import Callable, Collection, Sequence
 from pathlib import Path
@@ -156,6 +157,11 @@ def sidecar_url(iid: str) -> str:
     return f"http://{iid}:8010/v1/attestation"
 
 
+def spec(iid: str, role: Role) -> EngineSpec:
+    """Engine entry of an engine of the test fleet with an attestation sidecar."""
+    return EngineSpec(iid, f"http://{iid}:8000", role, attestation_url=sidecar_url(iid))
+
+
 def engine_url(url: str) -> str:
     """URL of the engine whose sidecar has an attestation URL."""
     return url.replace(":8010/v1/attestation", ":8000")
@@ -195,6 +201,23 @@ def calibrated(cfg: FleetConfig, built: EngineContract, engines: Sequence[Engine
     )
     document["contract_fingerprint"] = built.fingerprint()
     return document
+
+
+def write_calibration(
+    router: NarwhalRouter,
+    path: Path,
+    next_engines: Collection[str] = (),
+    joining: Collection[str] = (),
+) -> None:
+    """Write the calibration file of a router's members and joining engines and its next build."""
+    cfg, builds = router.cfg, router.builds
+    members = [*router.membership.specs, *(spec(iid, Role.DECODE) for iid in joining)]
+    document = calibrated(cfg, builds.current, members)
+    if next_engines:
+        upgraded = [spec(iid, Role.DECODE) for iid in next_engines]
+        document["builds"] = {builds.next.fingerprint(): calibrated(cfg, builds.next, upgraded)}
+    path.write_text(json.dumps(document))
+    cfg.first_token_calibration_path = path
 
 
 @pytest.fixture

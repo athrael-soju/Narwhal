@@ -3,25 +3,18 @@
 from __future__ import annotations
 
 import dataclasses
-import json
 
 import pytest
 
-from narwhal.config import EngineSpec
 from narwhal.runtime.lifecycle.builds import accept_build, promote_build, withdraw_build
 from narwhal.runtime.lifecycle.join import join_engine, join_pair
 from narwhal.runtime.lifecycle.readmission import validate_readmission
 from narwhal.runtime.lifecycle.records import LifecycleError
 from narwhal.types import Role
 
-from .conftest import calibrated, measured, sidecar_url
+from .conftest import measured, spec, write_calibration
 
 pytestmark = pytest.mark.anyio
-
-
-def spec(iid: str, role: Role) -> EngineSpec:
-    """Engine entry of a joining engine with an attestation sidecar."""
-    return EngineSpec(iid, f"http://{iid}:8000", role, attestation_url=sidecar_url(iid))
 
 
 class Pairing:
@@ -33,16 +26,6 @@ class Pairing:
         self.serving = serving
         self.broken = broken
         self.checks = checks
-
-    def calibrate(self, path, *covered: str) -> None:
-        """Write a calibration file whose next-build document covers the named engines."""
-        cfg, builds = self.router.cfg, self.router.builds
-        document = calibrated(cfg, builds.current, cfg.engines)
-        if covered:
-            engines = [spec(iid, Role.DECODE) for iid in covered]
-            document["builds"] = {builds.next.fingerprint(): calibrated(cfg, builds.next, engines)}
-        path.write_text(json.dumps(document))
-        cfg.first_token_calibration_path = path
 
 
 @pytest.fixture
@@ -222,7 +205,7 @@ async def test_single_join_checks_peer_of_own_build(pairing):
 
 async def test_pair_join_refuses_next_build_without_calibration(pairing, upgrade, tmp_path):
     router = pairing.router
-    pairing.calibrate(tmp_path / "calibration.json")
+    write_calibration(router, tmp_path / "calibration.json")
 
     outcomes = await join_pair(router, PAIR, transport=pairing.transport)
 
@@ -240,7 +223,7 @@ def test_promote_build_needs_calibration_of_each_member(
 ):
     router = pairing.router
     bind_members(router)
-    pairing.calibrate(tmp_path / "calibration.json", *covered)
+    write_calibration(router, tmp_path / "calibration.json", covered)
 
     with pytest.raises(LifecycleError, match=problem):
         promote_build(router)
@@ -252,9 +235,9 @@ def test_promote_build_needs_calibration_of_each_member(
 async def uncalibrated(pairing, tmp_path) -> Pairing:
     """Pairing whose p9 and d9 joined before the calibration file lost the next build."""
     path = tmp_path / "calibration.json"
-    pairing.calibrate(path, "p9", "d9")
+    write_calibration(pairing.router, path, ["p9", "d9"])
     await join_pair(pairing.router, PAIR, transport=pairing.transport)
-    pairing.calibrate(path)
+    write_calibration(pairing.router, path)
     return pairing
 
 
@@ -286,7 +269,7 @@ async def test_readmission_needs_calibration_of_restarted_engine(
     pairing, upgrade, tmp_path, engines, wave
 ):
     router = pairing.router
-    pairing.calibrate(tmp_path / "calibration.json", "p9", "d9")
+    write_calibration(router, tmp_path / "calibration.json", ["p9", "d9"])
     await join_pair(router, PAIR, transport=pairing.transport)
     accept_build(router, upgrade, ["p9", "d9", "d7", "d0"])
     pairing.serving.add("d0")

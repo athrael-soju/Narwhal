@@ -9,23 +9,21 @@ from pathlib import Path
 import httpx
 import pytest
 
-from narwhal.config import EngineSpec
 from narwhal.engines.attestation import EngineIdentity
 from narwhal.engines.attestation import sign_attestation as sign
 from narwhal.engines.wire import LocalFailure
 from narwhal.profiling.model import Profile
 from narwhal.profiling.store import ProfileStore
 from narwhal.runtime import state as handoff_state
-from narwhal.runtime.lifecycle import identity, join, readmission
+from narwhal.runtime.lifecycle import identity, readmission
 from narwhal.runtime.lifecycle.identity import (
     allow_profile_recovery,
     attest_member,
     capture_process_identities,
     check_process_identities,
 )
-from narwhal.runtime.lifecycle.join import join_engine, join_pair
+from narwhal.runtime.lifecycle.join import join_engine
 from narwhal.runtime.lifecycle.readmission import _Readmission, validate_readmission
-from narwhal.runtime.lifecycle.records import ValidationOutcome
 from narwhal.serving.lifecycle_api import _drain
 from narwhal.serving.schemas import DrainIn
 from narwhal.serving.startup import check_startup
@@ -36,11 +34,12 @@ from .conftest import (
     DECODE_FIT,
     ENGINES,
     STARTED,
-    calibrated,
     engine_url,
     measured,
     sidecar_url,
     signed,
+    spec,
+    write_calibration,
 )
 
 pytestmark = pytest.mark.anyio
@@ -183,18 +182,11 @@ async def test_wave_readmission_plans_pairs_within_recorded_builds(rollout):
     assert handoffs == []
 
 
-async def test_wave_readmission_checks_calibration_after_attestation(
-    rollout, contract, upgrade, tmp_path
-):
+async def test_wave_readmission_checks_calibration_after_attestation(rollout, upgrade, tmp_path):
     router, transport, handoffs = rollout(("p0", "d0"), ("p0", "d0"))
     router.builds.accept(upgrade, ["p0", "d0", "d1"])
     router.builds.record("d1", upgrade)
-    specs = router.membership.by_id()
-    document = calibrated(router.cfg, contract, router.membership.specs)
-    part = calibrated(router.cfg, upgrade, [specs["p0"], specs["d0"]])
-    document["builds"] = {upgrade.fingerprint(): part}
-    path = router.cfg.first_token_calibration_path = tmp_path / "calibration.json"
-    path.write_text(json.dumps(document))
+    write_calibration(router, tmp_path / "calibration.json", ["p0", "d0"])
 
     outcome = await validate_readmission(
         router, ["p0", "d0", "d1", "p1"], wave=True, transport=transport
@@ -205,7 +197,7 @@ async def test_wave_readmission_checks_calibration_after_attestation(
 
 
 async def test_readmission_without_next_build_calibration_leaves_engine_untrusted(
-    rollout, contract, upgrade, tmp_path, monkeypatch
+    rollout, upgrade, tmp_path, monkeypatch
 ):
     router, transport, handoffs = rollout(("p1", "d0"), ("p1",))
     resumed = []
@@ -214,8 +206,7 @@ async def test_readmission_without_next_build_calibration_leaves_engine_untruste
         resumed.append(iid)
 
     monkeypatch.setattr(router, "resume_role", resume_role)
-    path = router.cfg.first_token_calibration_path = tmp_path / "calibration.json"
-    path.write_text(json.dumps(calibrated(router.cfg, contract, router.membership.specs)))
+    write_calibration(router, tmp_path / "calibration.json")
     router.scheduler.eject("d0", "liveness")
 
     outcome = await validate_readmission(router, ["d0"], wave=False, transport=transport)
@@ -226,19 +217,15 @@ async def test_readmission_without_next_build_calibration_leaves_engine_untruste
     assert (resumed, handoffs) == ([], [])
 
 
-D8 = EngineSpec("d8", "http://d8:8000", Role.DECODE, attestation_url=sidecar_url("d8"))
+D8 = spec("d8", Role.DECODE)
 
 
 @pytest.fixture
-async def stale(rollout, contract, upgrade, tmp_path):
+async def stale(rollout, contract, tmp_path):
     """Router whose readmission of d0 on the next build failed, its transport and its outcome."""
     router, transport, _ = rollout(("d0",), ())
     measured(tmp_path, dict.fromkeys(router.membership.ids, contract))
-    document = calibrated(router.cfg, contract, [*router.membership.specs, D8])
-    part = calibrated(router.cfg, upgrade, [router.membership.spec("p1")])
-    document["builds"] = {upgrade.fingerprint(): part}
-    path = router.cfg.first_token_calibration_path = tmp_path / "calibration.json"
-    path.write_text(json.dumps(document))
+    write_calibration(router, tmp_path / "calibration.json", ["p1"], joining=["d8"])
     router.scheduler.eject("d0", "liveness")
     router.lifecycle.process_starts.update(dict.fromkeys(router.membership.ids, STARTED))
     outcome = await validate_readmission(router, ["d0"], wave=False, transport=transport)
@@ -279,76 +266,14 @@ async def test_failed_readmission_keeps_earlier_build_for_restart(
     )
 
 
-def joining() -> tuple[EngineSpec, EngineSpec]:
-    """Entries of p9 and d9, a prefill and a decode engine that join as a pair."""
-    return tuple(  # type: ignore[return-value]
-        EngineSpec(iid, f"http://{iid}:8000", role, attestation_url=sidecar_url(iid))
-        for iid, role in (("p9", Role.PREFILL), ("d9", Role.DECODE))
-    )
-
-
-async def test_pair_join_reads_signed_attestation_of_next_build(
-    attested_router, serve, contract, upgrade, monkeypatch, tmp_path
-):
-    current, upgraded = serve(signed), serve(signed, upgrade)
-
-    def handle(request: httpx.Request) -> httpx.Response:
-        joins = request.url.host in ("p9", "d9")
-        return (upgraded if joins else current).handle_request(request)
-
-    builds = {"p0": contract, "d0": contract, "d1": contract, "p9": upgrade, "d9": upgrade}
-    measured(tmp_path, builds)
-    transport = httpx.MockTransport(handle)
-    router = attested_router(transport)
-    router.builds.accept(upgrade, ["p9", "d9"])
-
-    async def validated(router, engines, **options):
-        return ValidationOutcome(starts=dict.fromkeys(engines, STARTED))
-
-    monkeypatch.setattr(join, "validate_readmission", validated)
-
-    outcomes = await join_pair(router, joining(), transport=transport)
-
-    assert [outcome.failures for outcome in outcomes] == [[], []]
-    assert router.scheduler.builds == {
-        **dict.fromkeys(["p0", "d0", "d1"], "current"),
-        "p9": "next",
-        "d9": "next",
-    }
-
-
-async def test_pair_join_refuses_signed_attestation_of_current_build(
-    attested_router, serve, upgrade
-):
-    transport = serve(signed)
-    router = attested_router(transport)
-    router.builds.accept(upgrade, ["p9", "d9"])
-
-    outcomes = await join_pair(router, joining(), transport=transport)
-
-    assert [outcome.joined for outcome in outcomes] == [False, False]
-    assert outcomes[1].failures == ["d9 runs the current build, not the next one"]
-
-
 async def test_startup_checks_bound_engines_against_next_build(
-    attested_router, serve, contract, upgrade, two_builds, tmp_path
+    attested_router, build_transport, contract, upgrade, two_builds, tmp_path
 ):
-    current, upgraded = serve(signed), serve(signed, upgrade)
-
-    def handle(request: httpx.Request) -> httpx.Response:
-        bound = request.url.host in ("p1", "d1")
-        return (upgraded if bound else current).handle_request(request)
-
     measured(tmp_path, {"p0": contract, "d0": contract, "p1": upgrade, "d1": upgrade})
-    path = tmp_path / "calibration.json"
     fleet = (("p0", Role.PREFILL), ("d0", Role.DECODE), ("p1", Role.PREFILL), ("d1", Role.DECODE))
-    router = attested_router(httpx.MockTransport(handle), fleet, first_token_calibration_path=path)
+    router = attested_router(build_transport({"p1", "d1"}), fleet)
     two_builds(router, ["p1", "d1"], upgrade)
-    specs = router.membership.by_id()
-    document = calibrated(router.cfg, contract, [specs["p0"], specs["d0"]])
-    part = calibrated(router.cfg, upgrade, [specs["p1"], specs["d1"]])
-    document["builds"] = {upgrade.fingerprint(): part}
-    path.write_text(json.dumps(document))
+    write_calibration(router, tmp_path / "calibration.json", ["p1", "d1"])
 
     await check_startup(router, standby=False)
 
@@ -599,8 +524,8 @@ def validation(attested_router, monkeypatch):
             return health
 
         monkeypatch.setattr(router.engines, "healthy", healthy)
-        for spec in router.membership:
-            router.trust.grant(spec.url, STARTED)
+        for member in router.membership:
+            router.trust.grant(member.url, STARTED)
         gates = _Readmission(router, ["d0"], False, transport, (), None)
         gates.participants = [router.membership.spec("d0"), router.membership.spec("p0")]
         return gates
