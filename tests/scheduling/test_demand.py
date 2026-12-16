@@ -36,7 +36,7 @@ def test_prefill_demand_is_the_batched_prefill_time_per_second(model, clock):
     assert model.last_demand.complete is True
 
 
-def test_identical_prefill_engines_price_an_arrival_as_one_engine(build, clock):
+def test_identical_engines_price_an_arrival_as_one_engine(build, clock):
     demand = []
     for roles in ("PD", "PPPPPPPPD"):
         scheduler = build(roles)
