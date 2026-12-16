@@ -1,4 +1,4 @@
-"""Shared fixtures for timeouts, subprocesses, syncs, metrics, signing, contracts and packages."""
+"""Shared fixtures for timeouts, subprocesses, syncs, metrics, signing, builds and packages."""
 
 from __future__ import annotations
 
@@ -138,6 +138,19 @@ def no_disk_sync(monkeypatch: pytest.MonkeyPatch) -> None:
 def checked_sync(descriptor: Any) -> None:
     """Fsync that skips the disk but fails on an invalid descriptor as os.fsync does."""
     os.fstat(descriptor if isinstance(descriptor, int) else descriptor.fileno())
+
+
+@pytest.fixture
+def two_builds() -> Callable[..., None]:
+    """Function that makes a router accept a next build for the engines that run it."""
+
+    def accept(router: Any, upgraded: list[str], build: EngineContract = CONTRACT) -> None:
+        router.builds.accept(build, upgraded)
+        for iid in upgraded:
+            router.builds.record(iid, build)
+        router.sync_builds()
+
+    return accept
 
 
 @pytest.fixture

@@ -76,15 +76,12 @@ def test_released_engines_name_ejected_and_held_engines(router):
 
 @pytest.mark.anyio
 async def test_release_round_probes_consumer_through_producer_of_its_build(
-    make_router, upgrade, monkeypatch
+    make_router, upgrade, two_builds, monkeypatch
 ):
     pinned = [("p0", Role.PREFILL), ("p1", Role.PREFILL), ("d0", Role.DECODE), ("d1", Role.DECODE)]
     engines = [EngineSpec(iid, f"http://{iid}:8000", role, pin=True) for iid, role in pinned]
     router = make_router(engines=engines)
-    router.builds.accept(upgrade, ["p0", "d1"])
-    for iid in ("p0", "d1"):
-        router.builds.record(iid, upgrade)
-    router.sync_builds()
+    two_builds(router, ["p0", "d1"], upgrade)
     probes: dict[str, str | None] = {}
 
     async def probe_inference(url, *, prefill_url=None, **options):

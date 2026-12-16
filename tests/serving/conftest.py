@@ -1,4 +1,4 @@
-"""Fixtures for the serving tests: fake engines, a fake lease, engine builds, apps and clients."""
+"""Fixtures for the serving tests: fake engines, a fake lease, router applications and clients."""
 
 from __future__ import annotations
 
@@ -24,8 +24,6 @@ from narwhal.serving import execution
 from narwhal.serving.app import create_app
 from narwhal.serving.policy import ServingPolicy
 from narwhal.types import Role
-
-from ..conftest import CONTRACT
 
 MODEL = "test-model"
 TOKEN = "ab" * 32
@@ -305,19 +303,6 @@ def full_decode(monkeypatch: pytest.MonkeyPatch) -> None:
     """Decode seat check that refuses every request for a slot wait."""
     refusal = execution.DecodeCheck("slot_wait", 1.0)
     monkeypatch.setattr(execution, "decode_check", lambda *_, **__: refusal)
-
-
-@pytest.fixture
-def two_builds() -> Callable[[Any, list[str]], None]:
-    """Function that makes a router accept a next build for the engines that run it."""
-
-    def accept(router: Any, upgraded: list[str]) -> None:
-        router.builds.accept(CONTRACT, upgraded)
-        for iid in upgraded:
-            router.builds.record(iid, CONTRACT)
-        router.sync_builds()
-
-    return accept
 
 
 @pytest.fixture

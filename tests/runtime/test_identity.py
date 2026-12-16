@@ -222,7 +222,7 @@ async def test_pair_join_refuses_signed_attestation_of_current_build(
 
 
 async def test_startup_checks_bound_engines_against_next_build(
-    attested_router, serve, contract, upgrade, tmp_path
+    attested_router, serve, contract, upgrade, two_builds, tmp_path
 ):
     current, upgraded = serve(signed), serve(signed, upgrade)
 
@@ -234,9 +234,7 @@ async def test_startup_checks_bound_engines_against_next_build(
     path = tmp_path / "calibration.json"
     fleet = (("p0", Role.PREFILL), ("d0", Role.DECODE), ("p1", Role.PREFILL), ("d1", Role.DECODE))
     router = attested_router(httpx.MockTransport(handle), fleet, first_token_calibration_path=path)
-    router.builds.accept(upgrade, ["p1", "d1"])
-    for iid in ("p1", "d1"):
-        router.builds.record(iid, upgrade)
+    two_builds(router, ["p1", "d1"], upgrade)
     specs = router.membership.by_id()
     document = calibrated(router.cfg, contract, [specs["p0"], specs["d0"]])
     part = calibrated(router.cfg, upgrade, [specs["p1"], specs["d1"]])
