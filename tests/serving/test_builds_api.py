@@ -6,6 +6,9 @@ import dataclasses
 
 import pytest
 
+from narwhal.runtime import state
+from narwhal.runtime.lifecycle.builds import accept_build
+
 from ..conftest import CONTRACT
 
 pytestmark = pytest.mark.anyio
@@ -38,9 +41,12 @@ async def test_build_routes_accept_and_withdraw(upgrading):
         {"p0": "current", "d0": "current"},
     )
     assert (await client.get("/narwhal/engine-builds")).json() == body
+    saved = state.load(router.cfg.state_path)["builds"]
+    assert (saved["next"], saved["bound"]) == (UPGRADE.fields(), ["d9"])
     withdrawn = await client.delete("/narwhal/engine-builds")
     assert (withdrawn.status_code, withdrawn.json()["next"]) == (200, None)
     assert router.scheduler.builds is None
+    assert state.load(router.cfg.state_path)["builds"]["next"] is None
 
 
 @pytest.mark.parametrize(
@@ -80,6 +86,28 @@ async def test_promote_route_makes_next_build_current(upgrading):
         None,
     )
     assert router.cfg.engine_contract == UPGRADE
+    saved = state.load(router.cfg.state_path)["builds"]
+    assert (saved["current"], saved["next"]) == (UPGRADE.fields(), None)
+
+
+async def test_pair_join_route_saves_builds(upgrading):
+    router, client = upgrading
+    accept_build(router, UPGRADE, ["p9", "d9"])
+    entries = {
+        iid: {"iid": iid, "url": f"http://{iid}:8000", "attestation_url": f"http://{iid}:8010"}
+        for iid in ("p9", "d8")
+    }
+
+    response = await client.post(
+        "/narwhal/engine-builds/pair", json={"prefill": entries["p9"], "decode": entries["d8"]}
+    )
+
+    assert (response.status_code, response.json()["error"]) == (
+        409,
+        "engine d8 is not bound to the next build",
+    )
+    saved = state.load(router.cfg.state_path)["builds"]
+    assert (saved["next"], saved["bound"]) == (UPGRADE.fields(), ["p9", "d9"])
 
 
 async def test_build_change_on_standby_answers_503(upgrading):
