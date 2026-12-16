@@ -74,9 +74,8 @@ def request_cap(args: list[str], startup_log: str, *, chosen: bool) -> int | Non
         if chosen:
             return int(requested)
         raise ValueError(
-            "narwhal can't find the max_running_requests line in the startup log, so it can't "
-            "record the engine's running request limit. Set NARWHAL_MAX_SEQUENCES to choose the "
-            "limit."
+            "SGLang didn't log a max_running_requests line at startup, so capture can't record "
+            "the engine's running request limit. Set NARWHAL_MAX_SEQUENCES to choose the limit."
         )
     if chosen and served != {int(requested)}:
         raise ValueError(

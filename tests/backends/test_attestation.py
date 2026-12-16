@@ -396,7 +396,7 @@ def test_sglang_evidence_rejects_a_live_engine_that_differs_from_the_plan(
 
 
 def test_sglang_evidence_needs_the_logged_limit_when_unset(sglang_context):
-    with pytest.raises(ValueError, match="find the max_running_requests line"):
+    with pytest.raises(ValueError, match="didn't log a max_running_requests line"):
         launcher("sglang").attestation_evidence(sglang_context(chosen=False, log=""))
 
 
