@@ -178,3 +178,35 @@ def test_workstation_config_reads_the_quantization_file_beside_it(tmp_path, text
     (tmp_path / "hf_quant_config.json").write_text(text)
 
     assert declares_eight_bit_kv(workstation_config(str(tmp_path))) is declared
+
+
+@pytest.mark.parametrize(
+    "write",
+    [
+        lambda path: path.mkdir(),
+        lambda path: path.write_bytes(b"\xff\xfe{}"),
+        lambda path: path.write_text(json.dumps({"quantization": None})),
+    ],
+    ids=["directory", "not-utf-8", "null-block"],
+)
+def test_workstation_config_ignores_an_unusable_quantization_file(tmp_path, write):
+    config = CONFIG | {"quantization_config": {"kv_cache_scheme": {"num_bits": 8}}}
+    (tmp_path / "config.json").write_text(json.dumps(config))
+    write(tmp_path / "hf_quant_config.json")
+
+    assert workstation_config(str(tmp_path)) == config
+
+
+@pytest.mark.parametrize(
+    ("own", "beside"),
+    [
+        ({"kv_cache_scheme": {"num_bits": 8}}, {"quant_algo": "FP8", "kv_cache_quant_algo": None}),
+        ({"quant_method": "modelopt"}, {"quant_algo": "FP8", "kv_cache_quant_algo": "FP8"}),
+    ],
+    ids=["config-json", "quantization-file"],
+)
+def test_workstation_config_reads_kv_cache_from_either_file(tmp_path, own, beside):
+    (tmp_path / "config.json").write_text(json.dumps(CONFIG | {"quantization_config": own}))
+    (tmp_path / "hf_quant_config.json").write_text(json.dumps({"quantization": beside}))
+
+    assert declares_eight_bit_kv(workstation_config(str(tmp_path)))

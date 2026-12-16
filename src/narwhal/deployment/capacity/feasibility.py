@@ -543,7 +543,7 @@ def named(env: Mapping[str, str]) -> bool:
 
 def kv_cache_dtype(env: Mapping[str, str]) -> str:
     """KV cache dtype of the engines in the deployment environment."""
-    return env.get("NARWHAL_KV_CACHE_DTYPE") or DEFAULT_KV_CACHE_DTYPE
+    return env.get("NARWHAL_KV_CACHE_DTYPE", DEFAULT_KV_CACHE_DTYPE)
 
 
 def kv_width(env: Mapping[str, str]) -> int:
@@ -560,7 +560,7 @@ def declares_eight_bit_kv(config: Mapping[str, Any]) -> bool:
     scheme = quantization.get("kv_cache_scheme")
     return (
         (isinstance(algorithm, str) and algorithm.upper() == "FP8")
-        # AutoFP8 checkpoints mark their FP8 KV cache with the scheme "static".
+        # AutoFP8 writes the kv_cache_scheme "static" for an FP8 KV cache.
         or scheme == "static"
         or (isinstance(scheme, Mapping) and scheme.get("num_bits") == 8)
     )

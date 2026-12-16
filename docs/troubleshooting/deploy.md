@@ -20,7 +20,7 @@ For the order of the stages on each target, see the [Deployment stages reference
 narwhal: deploy run: <host>: <problem>
 ```
 
-The line of a dtype problem has no `<host>` part. These checks belong to no stage. The run record gains no failed stage and no `Evidence` directory, and `narwhal deploy status` does not report them. Read the problems from the lines on stderr.
+A `discover would refuse` line omits `<host>`. These checks belong to no stage. The run record gains no failed stage and no `Evidence` directory, and `narwhal deploy status` does not report them. Read the problems from the lines on stderr.
 
 | Problem starts with | Action |
 | --- | --- |

@@ -420,7 +420,7 @@ def test_kv_width_reads_launch_kv_cache_dtype(launch, width):
     ],
     ids=["full-attention", "latent", "sliding-window", "unread-layout"],
 )
-def test_an_fp8_kv_cache_halves_the_kv_bytes_of_a_prompt(fields):
+def test_fp8_kv_cache_halves_prompt_kv_bytes(fields):
     auto = ModelShape.of(SMALL | fields, kv_width(ENV))
     fp8 = ModelShape.of(SMALL | fields, kv_width(ENV | {"NARWHAL_KV_CACHE_DTYPE": "fp8"}))
 

@@ -462,11 +462,16 @@ def _host_config(env: Mapping[str, str], hosts: Sequence[Host]) -> tuple[dict | 
     if host is None:
         return None, "no first-token budget estimate: the fleet names no engine host's model"
     quantization = shlex.quote(path.removesuffix("config.json") + QUANTIZATION_FILE)
-    script = f"cat -- {shlex.quote(path)} && {{ cat -- {quantization} 2>/dev/null || true; }}"
+    # JSON text can't hold a raw NUL byte, so one marks the end of config.json.
+    script = (
+        f"cat -- {shlex.quote(path)} && printf '\\0' && "
+        f"{{ cat -- {quantization} 2>/dev/null || true; }}"
+    )
     try:
         ssh = SSH(env, access_logs())
-        text = ssh.run(host, "access", "read the model's config.json", script).lstrip()
-        config, end = json.JSONDecoder().raw_decode(text)
+        text = ssh.run(host, "access", "read the model's config.json", script)
+        own, _, beside = text.partition("\0")
+        config = json.loads(own)
     except (RemoteError, ValueError):
         return None, (
             f"no first-token budget estimate: {host.id} holds no {path} yet, which the model "
@@ -474,7 +479,7 @@ def _host_config(env: Mapping[str, str], hosts: Sequence[Host]) -> tuple[dict | 
         )
     if not isinstance(config, dict):
         return None, f"no first-token budget estimate: {path} on {host.id} holds no model"
-    return with_quantization(config, text[end:]), ""
+    return with_quantization(config, beside), ""
 
 
 def _dtype_refusal(env: Mapping[str, str], config: Mapping[str, Any] | None) -> str:
@@ -502,7 +507,7 @@ def _kv_cache_refusal(env: Mapping[str, str]) -> str:
     found = feasibility.kv_cache_dtype(env)
     if found not in engine.kv_cache_dtypes:
         return (
-            f"discover would refuse the KV cache dtype {found}, which {backend.label} engines do "
+            f"discover would refuse the KV cache dtype {found!r}, which {backend.label} engines do "
             "not launch: set the spec.engines.launch entry NARWHAL_KV_CACHE_DTYPE to one of "
             f"{', '.join(engine.kv_cache_dtypes)}"
         )

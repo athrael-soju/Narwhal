@@ -94,19 +94,19 @@ KV_CACHE_DTYPES = {
     ("name", "dtype"),
     [(name, dtype) for name, dtypes in KV_CACHE_DTYPES.items() for dtype in dtypes],
 )
-def test_validate_runtime_accepts_the_kv_cache_dtypes_of_its_backend(runtime, name, dtype):
+def test_validate_runtime_accepts_backend_kv_cache_dtypes(runtime, name, dtype):
     validate(name, runtime(name, kv_cache_dtype=dtype))
 
 
 @pytest.mark.parametrize("name", KV_CACHE_DTYPES)
-def test_launcher_lists_the_kv_cache_dtypes_of_its_backend(name):
+def test_launcher_lists_backend_kv_cache_dtypes(name):
     assert load(name).engine_launcher().kv_cache_dtypes == KV_CACHE_DTYPES[name]
 
 
 @pytest.mark.parametrize(
     ("name", "dtype"), [("vllm", "fp8_e5m2"), ("sglang", "fp8"), ("trtllm", "fp8_e4m3")]
 )
-def test_validate_runtime_names_the_kv_cache_dtypes_of_its_backend(runtime, name, dtype):
+def test_validate_runtime_names_backend_kv_cache_dtypes(runtime, name, dtype):
     allowed = ", ".join(KV_CACHE_DTYPES[name])
 
     with pytest.raises(ValueError, match=rf"runtime\.kv_cache_dtype must be one of {allowed}\."):

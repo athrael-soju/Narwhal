@@ -57,18 +57,23 @@ def workstation_config(argument: str) -> dict[str, Any]:
 def quantization_beside(path: Path) -> str:
     """Text of the hf_quant_config.json beside a config.json, or an empty string."""
     try:
-        return path.with_name(QUANTIZATION_FILE).read_text()
+        return path.with_name(QUANTIZATION_FILE).read_text(errors="replace")
     except OSError:
         return ""
 
 
 def with_quantization(config: dict[str, Any], text: str) -> dict[str, Any]:
-    """Model configuration with the quantization block of an hf_quant_config.json text."""
+    """Model configuration with the quantization block of an hf_quant_config.json text merged in."""
     try:
         block = json.loads(text)["quantization"]
     except (ValueError, TypeError, KeyError):
         return config
-    return {**config, "quantization_config": block}
+    own = config.get("quantization_config", {})
+    if not isinstance(block, dict) or not isinstance(own, dict):
+        return config
+    # TensorRT-LLM reads the KV cache type from this file, and vLLM and SGLang from config.json.
+    merged = block | {key: value for key, value in own.items() if value is not None}
+    return {**config, "quantization_config": merged}
 
 
 def estimate(
@@ -97,7 +102,7 @@ def estimate(
             f"narwhal prices KV at the {width}-byte model width while the spec.engines.launch "
             "entry NARWHAL_KV_CACHE_DTYPE is auto, and may overestimate TTFT for the "
             "checkpoint's 8-bit KV cache. To launch and price an 8-bit cache, set "
-            "NARWHAL_KV_CACHE_DTYPE to the 8-bit type that the engine backend accepts",
+            "NARWHAL_KV_CACHE_DTYPE to an 8-bit type that the engine backend accepts",
         )
     if shape.states_left_out:
         basis_notes.insert(
