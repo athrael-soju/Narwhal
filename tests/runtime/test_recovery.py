@@ -268,7 +268,7 @@ async def test_recovery_holds_roles_while_two_builds_accepted(ejected_router, fl
 
 
 @pytest.mark.anyio
-async def test_recovery_pairs_engines_of_one_build(ejected_router, fleet, upgrade):
+async def test_recovery_skips_pair_across_builds(ejected_router, fleet, upgrade):
     router = ejected_router()
     accept_build(router, upgrade, ["d1"])
     router.record_build("d1", {"contract": upgrade.fields()})
