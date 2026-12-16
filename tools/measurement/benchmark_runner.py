@@ -38,7 +38,7 @@ from tools.measurement.attainment import (
     trace_rate,
 )
 from tools.measurement.benchmark_evidence import EvidenceCollector
-from tools.measurement.engine_checks import Engines
+from tools.measurement.engine_checks import KEEPALIVE, Engines
 
 
 def now() -> str:
@@ -243,9 +243,6 @@ def wait_for_drain(
 
 
 CLIENT_GRACE_S = 10.0
-# Shorter than the 5 s keep-alive of the engine and router servers, so no request reuses a
-# connection that the server is closing.
-KEEPALIVE = httpx.Limits(keepalive_expiry=4.0)
 
 
 def stop_client(process: subprocess.Popen) -> None:
@@ -477,9 +474,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--backend",
         choices=backends.names(),
-        help="engine backend of the --engine or --engine-metrics engines. The runner reads this "
-        "backend's queue gauges and appends its metrics path to each --engine URL. "
-        f"--engine-metrics needs vllm (default: {backends.DEFAULT_BACKEND})",
+        help="engine backend of the --engine or --engine-metrics engines "
+        f"(default: {backends.DEFAULT_BACKEND}). The runner reads this backend's queue gauges "
+        "and appends its metrics path to each --engine URL. --engine-metrics needs vllm",
     )
     parser.add_argument(
         "--state-base",
@@ -544,7 +541,7 @@ def main(argv: list[str] | None = None) -> int:
             )
         if option == "--engine-metrics" and url.path in ("", "/"):
             parser.error(
-                "--engine-metrics must name the path of the metrics page, such as /metrics"
+                "--engine-metrics must be a URL with the path of the metrics page, such as /metrics"
             )
     if not args.model:
         parser.error("--model must be nonempty")
@@ -553,8 +550,8 @@ def main(argv: list[str] | None = None) -> int:
         plan = load_plan(args.plan)
         if engine_urls and plan.get("evidence"):
             raise ValueError(
-                "the runner reads evidence from a router journal, so a plan with evidence can't "
-                "run with --engine or --engine-metrics"
+                "the runner reads evidence from a router journal and can't collect it with "
+                "--engine or --engine-metrics"
             )
         backend = args.backend or backends.DEFAULT_BACKEND
         base = args.base.rstrip("/")

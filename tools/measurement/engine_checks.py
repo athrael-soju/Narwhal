@@ -16,6 +16,9 @@ from narwhal.observability.metrics.families import samples
 QUEUES = ("running", "waiting")
 READ_S = 10.0
 SETTLE_S = 1.0
+# Shorter than the 5 s keep-alive of the engine and router servers, so no request reuses a
+# connection that the server is closing.
+KEEPALIVE = httpx.Limits(keepalive_expiry=4.0)
 SERIES = re.compile(r"\(([\w:]+)\{@sel\}\)")
 
 
@@ -89,10 +92,11 @@ class Engines:
         return result
 
     def wait_idle(self, client: httpx.Client, timeout: float, poll_s: float = 0.25) -> dict:
-        """Wait until every engine reports no running or waiting request, and return the record."""
+        """Wait until every engine's queue gauges read zero, for a second behind a frontend."""
         if self.frontend:
-            # The API key belongs to the frontend, so the engines' metrics pages don't receive it.
-            with httpx.Client(trust_env=False) as reader:
+            # The API key belongs to the frontend, so the runner reads the engines'
+            # metrics pages without it.
+            with httpx.Client(trust_env=False, limits=KEEPALIVE) as reader:
                 return self._wait_idle(reader, timeout, poll_s)
         return self._wait_idle(client, timeout, poll_s)
 
@@ -127,7 +131,10 @@ class Engines:
                 if time.monotonic() - idle_since >= self.settle_s:
                     result["condition"] = "idle"
                     break
-            if time.monotonic() - start >= timeout:
+            # Engines that read zero before the deadline get the rest of their settle time.
+            if time.monotonic() - start >= timeout and (
+                idle_since is None or idle_since - start >= timeout
+            ):
                 result["condition"] = "metrics_missing" if missing else "timeout"
                 break
             time.sleep(poll_s)

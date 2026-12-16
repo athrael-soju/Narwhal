@@ -217,11 +217,14 @@ def test_engines_refuse_router_options(tmp_path, capsys, option, message):
     assert message in capsys.readouterr().err
 
 
-@pytest.mark.parametrize("flag", ["--engine", "--engine-metrics"])
-def test_engines_refuse_evidence(tmp_path, capsys, monkeypatch, flag):
+@pytest.mark.parametrize(
+    ("flag", "backend"), [("--engine", "sglang"), ("--engine-metrics", "vllm")]
+)
+def test_engines_refuse_evidence(tmp_path, capsys, monkeypatch, flag, backend):
     plan = {"schema": 1, "points": [], "evidence": {"journal_path": "j"}}
     monkeypatch.setattr(benchmark_runner, "load_plan", lambda _: plan)
     argv = ["--base", "http://127.0.0.1:3", flag, "http://127.0.0.1:1/metrics", "--model", MODEL]
+    argv += ["--backend", backend]
     assert benchmark_runner.main([*argv, "--plan", "p", "--out", str(tmp_path / "out")]) == 1
     assert "the runner reads evidence from a router journal" in capsys.readouterr().err
 
@@ -289,7 +292,8 @@ def test_frontend_run(tmp_path, serve, monkeypatch):
     assert len(seen) == 4
     assert json.loads(statuses.read_text()) == [200] * 4
     manifest = json.loads((out / "manifest.json").read_text())
-    assert [manifest[key] for key in ("router", "load_balancer", "frontend")] == [None, None, base]
+    keys = ("router", "load_balancer", "frontend", "state_base", "backend")
+    assert [manifest[key] for key in keys] == [None, None, base, None, "vllm"]
     assert manifest["engine_metrics"] == pages
 
 
@@ -300,14 +304,15 @@ def test_frontend_run(tmp_path, serve, monkeypatch):
         (200, {"data": []}, "model_mismatch"),
         (200, {"data": [{"id": MODEL}, {"id": "other"}]}, "model_mismatch"),
         (503, {"error": {"message": "not ready"}}, "models_unavailable"),
+        (200, {"data": [MODEL]}, "probe_error"),
     ],
 )
 def test_model_list_blocks_run(tmp_path, serve, flag, path, status, body, condition):
     app, seen = fake_server(models=lambda: JSONResponse(body, status_code=status))
     plan, _ = plan_file(tmp_path)
     url = serve(app)
-    argv = ["--base", url, flag, url + path, "--model", MODEL, "--plan", str(plan)]
-    argv += ["--out", str(tmp_path / "out")]
+    argv = ["--base", url, flag, url + path, flag, serve(fake_server()[0]) + path]
+    argv += ["--model", MODEL, "--plan", str(plan), "--out", str(tmp_path / "out")]
     assert benchmark_runner.main(argv) == 1
     assert result(tmp_path / "out")["condition"] == condition
     assert seen == []
@@ -323,6 +328,7 @@ def test_model_list_blocks_run(tmp_path, serve, flag, path, status, body, condit
         (["--engine-metrics", "http://127.0.0.1:2/metrics?a=1"], "without embedded credentials"),
         (["--engine-metrics", ""], "without embedded credentials"),
         (["--engine-metrics", "http://127.0.0.1:2"], "path of the metrics page"),
+        (["--engine-metrics", "http://127.0.0.1:2/"], "path of the metrics page"),
         (["--backend", "sglang"], "needs --backend vllm"),
     ],
 )
@@ -335,7 +341,8 @@ def test_engine_metrics_refuse_options(tmp_path, capsys, option, message):
     assert message in capsys.readouterr().err
 
 
-def test_engine_metrics_page_keeps_its_path(serve):
+def test_metrics_path_kept(serve, monkeypatch):
+    monkeypatch.setattr(engine_checks, "SETTLE_S", 0.0)
     app = Starlette(routes=[Route("/system/metrics", lambda _: PlainTextResponse(IDLE))])
     url = serve(app) + "/system/metrics"
     with httpx.Client() as client:
@@ -344,18 +351,22 @@ def test_engine_metrics_page_keeps_its_path(serve):
     assert record["condition"] == "idle"
 
 
-def test_frontend_drain_waits_out_a_request_between_engines(serve, monkeypatch):
+def test_frontend_drain_settles(serve, monkeypatch):
     monkeypatch.setattr(engine_checks, "SETTLE_S", 0.05)
     url = serve(status_server(IDLE, BUSY)) + "/metrics"
     with httpx.Client() as client:
         engines = Engines([url], "vllm", frontend="http://127.0.0.1:1")
-        record = engines.wait_idle(client, timeout=5, poll_s=0.01)
+        record = engines.wait_idle(client, timeout=5, poll_s=0.03)
     assert record["condition"] == "idle"
-    assert record["polls"] > 2
+    assert record["polls"] > 3
 
 
 def test_engine_metrics_pages_get_no_api_key(serve, monkeypatch):
     monkeypatch.setattr(engine_checks, "SETTLE_S", 0.0)
+    with socket.create_server(("127.0.0.1", 0)) as closed:
+        monkeypatch.setenv("ALL_PROXY", f"http://127.0.0.1:{closed.getsockname()[1]}")
+    monkeypatch.delenv("NO_PROXY", raising=False)
+    monkeypatch.delenv("no_proxy", raising=False)
     seen = []
 
     def page(request: Request) -> PlainTextResponse:
@@ -368,11 +379,30 @@ def test_engine_metrics_pages_get_no_api_key(serve, monkeypatch):
     assert seen == [None]
 
 
-def test_drain_records_a_non_finite_gauge_as_text(serve):
-    page = "vllm:num_requests_running NaN\nvllm:num_requests_waiting 0.0\n"
-    app, _ = fake_server(metrics=lambda: PlainTextResponse(page))
+def test_frontend_drain_settles_past_deadline(serve, monkeypatch):
+    monkeypatch.setattr(engine_checks, "SETTLE_S", 0.5)
+    url = serve(Starlette(routes=[Route("/metrics", lambda _: PlainTextResponse(IDLE))]))
+    httpx.get(url + "/metrics", trust_env=False)
     with httpx.Client() as client:
-        record = Engines([serve(app)], "vllm").wait_idle(client, timeout=0.05, poll_s=0.01)
+        engines = Engines([url + "/metrics"], "vllm", frontend="http://127.0.0.1:1")
+        record = engines.wait_idle(client, timeout=0.2, poll_s=0.02)
+
+    assert record["condition"] == "idle"
+
+
+def test_non_finite_gauge_as_text():
+    page = "vllm:num_requests_running NaN\nvllm:num_requests_waiting 0.0\n"
+    transport = httpx.MockTransport(lambda _: httpx.Response(200, text=page))
+    with httpx.Client(transport=transport) as client:
+        record = Engines(["http://e1"], "vllm").wait_idle(client, timeout=0.05, poll_s=0.01)
     assert record["condition"] == "timeout"
     assert record["last"] == {"e1": "nan"}
     json.dumps(record, allow_nan=False)
+
+
+@pytest.mark.parametrize("option", [["--base", ""], ["--state-base", ""], ["--engine", ""]])
+def test_empty_url_is_refused(tmp_path, capsys, option):
+    argv = ["--base", "http://127.0.0.1:3", *option, "--model", MODEL, "--plan", "p"]
+    with pytest.raises(SystemExit):
+        benchmark_runner.main([*argv, "--out", str(tmp_path)])
+    assert "must be an HTTP URL" in capsys.readouterr().err
