@@ -5,99 +5,58 @@ from __future__ import annotations
 import dataclasses
 import json
 
-import httpx
 import pytest
 
 from narwhal.config import EngineSpec
-from narwhal.profiling.calibration import CalibrationCheck
-from narwhal.profiling.membership import EngineSetEvidence
-from narwhal.runtime.lifecycle import join
 from narwhal.runtime.lifecycle.builds import accept_build, promote_build, withdraw_build
 from narwhal.runtime.lifecycle.join import join_engine, join_pair
-from narwhal.runtime.lifecycle.readmission import _Readmission, validate_readmission
+from narwhal.runtime.lifecycle.readmission import validate_readmission
 from narwhal.runtime.lifecycle.records import LifecycleError
 from narwhal.types import Role
 
-from ..conftest import fleet_calibration
+from .conftest import calibrated, measured, sidecar_url
 
 pytestmark = pytest.mark.anyio
 
 
 def spec(iid: str, role: Role) -> EngineSpec:
     """Engine entry of a joining engine with an attestation sidecar."""
-    return EngineSpec(
-        iid, f"http://{iid}:8000", role, attestation_url=f"http://{iid}:8010/v1/attestation"
-    )
+    return EngineSpec(iid, f"http://{iid}:8000", role, attestation_url=sidecar_url(iid))
 
 
 class Pairing:
     """Router that accepts the next build for p9, d9 and d7, with its fake engines."""
 
-    def __init__(self, router, upgrade) -> None:
+    def __init__(self, router, transport, serving: set[str], broken: set, checks: list) -> None:
         self.router = router
-        self.contracts = dict.fromkeys(["p9", "d9", "d7"], upgrade)
-        self.checks: list[tuple[str, str]] = []
-        self.broken: set[tuple[str, str]] = set()
+        self.transport = transport
+        self.serving = serving
+        self.broken = broken
+        self.checks = checks
 
     def calibrate(self, path, *covered: str) -> None:
         """Write a calibration file whose next-build document covers the named engines."""
-        cfg, upgrade = self.router.cfg, self.router.builds.next
-        document = {"contract_fingerprint": cfg.engine_contract.fingerprint()}
+        cfg, builds = self.router.cfg, self.router.builds
+        document = calibrated(cfg, builds.current, cfg.engines)
         if covered:
             engines = [spec(iid, Role.DECODE) for iid in covered]
-            starts = dict.fromkeys(covered, 2000.0)
-            part = fleet_calibration(
-                dataclasses.replace(cfg, engines=engines), starts, dict.fromkeys(covered, "")
-            )
-            document["builds"] = {upgrade.fingerprint(): part}
-            part["contract_fingerprint"] = upgrade.fingerprint()
+            document["builds"] = {builds.next.fingerprint(): calibrated(cfg, builds.next, engines)}
         path.write_text(json.dumps(document))
         cfg.first_token_calibration_path = path
 
 
 @pytest.fixture
-def pairing(contract_router, contract, upgrade, write_profiles, monkeypatch) -> Pairing:
+def pairing(attested_router, build_transport, fake_checks, contract, upgrade, tmp_path) -> Pairing:
     """Router that accepts the next build for p9, d9 and d7, and the fabric checks it runs."""
-    router = contract_router
+    serving = {"p9", "d9", "d7"}
+    measured(
+        tmp_path, {"p0": contract, "d0": contract, "d1": contract} | dict.fromkeys(serving, upgrade)
+    )
+    transport = build_transport(serving)
+    router = attested_router(transport, min_decode=2)
     accept_build(router, upgrade, ["p9", "d9", "d7"])
-    write_profiles(["p0", "d0", "d1", "p9", "d9", "d7"])
-    fake = Pairing(router, upgrade)
-
-    async def attested(router, spec, transport):
-        router.builds.record(spec.iid, fake.contracts.get(spec.iid, contract))
-        return ""
-
-    async def evidence(cfg, engines, **options):
-        return EngineSetEvidence(router.profiles, CalibrationCheck("uncalibrated"), ())
-
-    async def attest(self, client, spec, loaded):
-        router.record_build(spec.iid, {"contract": fake.contracts.get(spec.iid, contract).fields()})
-
-    async def checked(self, client, spec):
-        self.outcome.starts[spec.iid] = 2000.0
-
-    async def handoff(self, source, target, body):
-        fake.checks.append((source, target))
-        if (source, target) in fake.broken:
-            self.outcome.fail_fabric(target, "test handoff failed")
-            return False
-        return True
-
-    async def healthy(url):
-        return True
-
-    async def unchanged(self):
-        return None
-
-    monkeypatch.setattr(join, "_attestation_problem", attested)
-    monkeypatch.setattr(join, "check_engine_set", evidence)
-    monkeypatch.setattr(_Readmission, "_attest", attest)
-    monkeypatch.setattr(_Readmission, "_check_target", checked)
-    monkeypatch.setattr(_Readmission, "_compare_models", lambda self, loaded: None)
-    monkeypatch.setattr(_Readmission, "_handoff", handoff)
-    monkeypatch.setattr(_Readmission, "_identities_unchanged", unchanged)
-    monkeypatch.setattr(router.engines, "healthy", healthy)
-    return fake
+    broken: set[tuple[str, str]] = set()
+    return Pairing(router, transport, serving, broken, fake_checks(router, broken))
 
 
 def test_accept_build_names_unset_field(contract_router, contract):
@@ -187,18 +146,10 @@ def test_promote_build_makes_next_build_current(contract_router, upgrade, bind_m
 PAIR = (spec("p9", Role.PREFILL), spec("d9", Role.DECODE))
 
 
-def refuse(request: httpx.Request) -> httpx.Response:
-    """Refuse a connection to an engine or a sidecar."""
-    raise httpx.ConnectError("refused", request=request)
-
-
-refused = httpx.MockTransport(refuse)
-
-
 async def test_pair_join_checks_pair_together(pairing):
     router = pairing.router
 
-    outcomes = await join_pair(router, PAIR)
+    outcomes = await join_pair(router, PAIR, transport=pairing.transport)
 
     assert [outcome.joined for outcome in outcomes] == [True, True]
     assert router.membership.generation == 1
@@ -223,17 +174,19 @@ async def test_pair_join_checks_pair_together(pairing):
 async def test_pair_join_refuses_pair(pairing, second, refusal):
     router = pairing.router
 
-    outcomes = await join_pair(router, (spec("p9", Role.PREFILL), second))
+    outcomes = await join_pair(
+        router, (spec("p9", Role.PREFILL), second), transport=pairing.transport
+    )
 
     assert [outcome.refused for outcome in outcomes] == [refusal] * 2
     assert (router.membership.generation, pairing.checks) == (0, [])
 
 
-async def test_pair_join_refuses_engine_attesting_current_build(pairing, contract):
+async def test_pair_join_refuses_engine_attesting_current_build(pairing):
     router = pairing.router
-    pairing.contracts["d9"] = contract
+    pairing.serving.discard("d9")
 
-    outcomes = await join_pair(router, PAIR)
+    outcomes = await join_pair(router, PAIR, transport=pairing.transport)
 
     assert [outcome.failures for outcome in outcomes] == [
         ["d9: d9 runs the current build, not the next one"],
@@ -246,7 +199,7 @@ async def test_pair_join_rolls_back_on_failed_handoff(pairing):
     router = pairing.router
     pairing.broken.add(("p9", "d9"))
 
-    outcomes = await join_pair(router, PAIR)
+    outcomes = await join_pair(router, PAIR, transport=pairing.transport)
 
     assert [outcome.joined for outcome in outcomes] == [False, False]
     assert router.membership.generation == 0
@@ -256,10 +209,10 @@ async def test_pair_join_rolls_back_on_failed_handoff(pairing):
 
 async def test_single_join_checks_peer_of_own_build(pairing):
     router = pairing.router
-    await join_pair(router, PAIR)
+    await join_pair(router, PAIR, transport=pairing.transport)
     pairing.checks.clear()
 
-    outcome = await join_engine(router, spec("d7", Role.DECODE))
+    outcome = await join_engine(router, spec("d7", Role.DECODE), transport=pairing.transport)
 
     assert outcome.joined
     assert pairing.checks
@@ -270,7 +223,7 @@ async def test_pair_join_refuses_next_build_without_calibration(pairing, upgrade
     router = pairing.router
     pairing.calibrate(tmp_path / "calibration.json")
 
-    outcomes = await join_pair(router, PAIR)
+    outcomes = await join_pair(router, PAIR, transport=pairing.transport)
 
     assert all(f"builds.{upgrade.fingerprint()}" in outcome.refused for outcome in outcomes)
     assert (router.membership.generation, pairing.checks) == (0, [])
@@ -294,22 +247,35 @@ def test_promote_build_needs_calibration_of_each_member(
     assert router.builds.next == upgrade
 
 
-async def test_readmission_of_next_build_engine_needs_its_calibration(pairing, upgrade, tmp_path):
-    router = pairing.router
+@pytest.fixture
+async def uncalibrated(pairing, tmp_path) -> Pairing:
+    """Pairing whose p9 and d9 joined before the calibration file lost the next build."""
     path = tmp_path / "calibration.json"
     pairing.calibrate(path, "p9", "d9")
-    await join_pair(router, PAIR)
+    await join_pair(pairing.router, PAIR, transport=pairing.transport)
     pairing.calibrate(path)
+    return pairing
+
+
+async def test_readmission_of_next_build_engine_needs_its_calibration(uncalibrated, upgrade):
+    router, transport = uncalibrated.router, uncalibrated.transport
     for iid in ("d0", "d9"):
         router.scheduler.eject(iid, "liveness")
 
-    current = await _Readmission(router, ["d0"], False, None, (), None).run()
-    upgraded = await _Readmission(router, ["d9"], False, None, (), None).run()
-    joined = await join_engine(router, spec("d7", Role.DECODE))
+    current = await validate_readmission(router, ["d0"], wave=False, transport=transport)
+    upgraded = await validate_readmission(router, ["d9"], wave=False, transport=transport)
 
     assert current.passed
     assert f"builds.{upgrade.fingerprint()}" in upgraded.failures["d9"][0]
+
+
+async def test_join_of_next_build_engine_needs_its_calibration(uncalibrated, upgrade):
+    router, transport = uncalibrated.router, uncalibrated.transport
+
+    joined = await join_engine(router, spec("d7", Role.DECODE), transport=transport)
+
     assert f"builds.{upgrade.fingerprint()}" in joined.failures[0]
+    assert router.membership.generation == 1
 
 
 @pytest.mark.parametrize(
@@ -320,12 +286,12 @@ async def test_readmission_needs_calibration_of_restarted_engine(
 ):
     router = pairing.router
     pairing.calibrate(tmp_path / "calibration.json", "p9", "d9")
-    await join_pair(router, PAIR)
+    await join_pair(router, PAIR, transport=pairing.transport)
     accept_build(router, upgrade, ["p9", "d9", "d7", "d0"])
-    pairing.contracts["d0"] = upgrade
+    pairing.serving.add("d0")
     router.scheduler.eject("d0", "liveness")
 
-    outcome = await validate_readmission(router, engines, wave=wave, transport=refused)
+    outcome = await validate_readmission(router, engines, wave=wave, transport=pairing.transport)
 
     assert list(outcome.failures) == ["d0"]
     assert "has no samples for d0" in outcome.failures["d0"][0]
