@@ -220,10 +220,28 @@ def test_arrival_gap_keeps_departure_leading(phases, clock):
     assert moves[-1][0] - resumed <= 60.0
 
 
-def test_arrival_gap_keeps_decode_departure_leading(phases):
+def test_arrival_gap_holds_reverse_of_decode_departure(phases):
     phases(300, *DOCUMENTS)
 
     moves = phases(20, *REASONING) + phases(25, 0, 0, 0) + phases(120, *REASONING)
+
+    assert moves
+    assert {heading for _, heading in moves} == {-1}
+
+
+def test_sparse_long_prompts_release_reverse_of_decode_departure(phases):
+    phases(300, *LONG)
+    moves = phases(40, *CHAT)
+    for _ in range(4):
+        moves += phases(1, 1, 15000, 100) + phases(7, 0, 0, 0)
+
+    assert [heading for _, heading in moves] == [-1, -1, -1, 1]
+
+
+def test_single_long_prompt_holds_reverse_of_decode_departure(phases):
+    phases(300, *LONG)
+    moves = phases(20, *CHAT) + phases(12, 0, 0, 0) + phases(1, 1, 25000, 100)
+    moves += phases(7, 0, 0, 0) + phases(100, *CHAT)
 
     assert moves
     assert {heading for _, heading in moves} == {-1}

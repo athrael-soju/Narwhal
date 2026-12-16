@@ -218,6 +218,21 @@ class ReactivePolicy:
                 controller, now, current, adjacent, demand, short, confirmation_s=confirmation_s
             )
         departure = self.departure
+        # Two arrivals give a rate, where one gives only the size of a prompt.
+        surge_view = (
+            self._short_view(
+                controller,
+                now,
+                current_p,
+                confirmation_s,
+                observed_load,
+                estimates,
+                correction,
+                min_arrivals=2,
+            )
+            if short is None and departure is not None and urgent is None and not recovery
+            else short
+        )
         short_current = short.current if short is not None else current
         short_demand = short.demand if short is not None else demand
 
@@ -259,7 +274,7 @@ class ReactivePolicy:
         prefill_surge = (
             prefill_relief
             and (
-                (short.current.ttft_ratio if short is not None else 0.0)
+                (surge_view.current.ttft_ratio if surge_view is not None else 0.0)
                 if departure is not None
                 else max(current.ttft_ratio, short_current.ttft_ratio)
             )
@@ -651,10 +666,12 @@ class ReactivePolicy:
         observed_load: tuple[float, float],
         estimates: OutputEstimates,
         correction: float,
+        *,
+        min_arrivals: int | None = None,
     ) -> ShortView | None:
         """Short-horizon demand and scores, or None with too few recent arrivals."""
         arrivals = controller.demand.arrival_count(now - short_s)
-        if arrivals < controller.min_arrivals:
+        if arrivals < (controller.min_arrivals if min_arrivals is None else min_arrivals):
             return None
         prefill, decode = controller.demand.estimate(
             now,
