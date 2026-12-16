@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 
+import anyio
 import httpx
 import pytest
 
@@ -69,6 +70,29 @@ async def test_retry_skips_build_whose_decode_engine_failed(
     assert response.status_code == 200
     [row] = journal()
     assert (row["attempts"], row["prefill_iid"], row["decode_iid"]) == (2, "p2", "d1")
+
+
+async def test_queued_prefill_takes_build_once_its_decode_engine_returns(
+    build, connect, make_config, journal, two_builds
+):
+    fleet = [("p0", Role.PREFILL), ("p1", Role.PREFILL), ("d0", Role.DECODE), ("d1", Role.DECODE)]
+    serving = ServingPolicy(queue_capacity=4, queue_timeout_s=1.0)
+    app = build(make_config(fleet, pin=True, serving=serving))
+    router = app.state.router
+    two_builds(router, ["p1", "d1"])
+    router.scheduler.eject("p0", "liveness")
+    switching = router.scheduler.availability.switching
+    switching.add("d1")
+    client = await connect(app)
+
+    sent = asyncio.create_task(client.post("/v1/completions", json=PROMPT))
+    await anyio.wait_all_tasks_blocked()
+    switching.discard("d1")
+    router.dispatcher.notify()
+    response = await asyncio.wait_for(sent, 5)
+
+    assert response.status_code == 200
+    assert (journal()[0]["prefill_iid"], journal()[0]["decode_iid"]) == ("p1", "d1")
 
 
 async def test_decode_seat_check_counts_build_of_prefill_engine(

@@ -194,8 +194,10 @@ async def _place(
         raise RouterHeld(hold)
     req.phase = phase
     failed = state.failed_engines["prefill" if prefill else "decode"]
-    if prefill:
-        failed = failed | _stranded(state)
+
+    def excluded() -> set[str]:
+        return (failed | _stranded(state)) if prefill else set(failed)
+
     if router.cfg.serving.queue_capacity:
         state.phase = "queue"
         began = router._clock()
@@ -210,7 +212,7 @@ async def _place(
                     req,
                     deadline=deadline,
                     claim=claim,
-                    exclude=failed,
+                    exclude=excluded,
                     wait_s=wait_s,
                     check=(lambda: price_waiting(state)) if prefill else lost_decode,
                 )
@@ -227,7 +229,7 @@ async def _place(
             raise
         finally:
             state.waited("prefill" if prefill else "decode", router._clock() - began)
-    exclude = set(failed)
+    exclude = excluded()
     if not prefill:
         _check_build_decode(state)
         exclude |= _seated_decode_engines(router, req, exclude)
@@ -254,7 +256,7 @@ def _stranded(state: RequestLifecycle) -> set[str]:
 
 
 def _check_build_decode(state: RequestLifecycle) -> None:
-    """Fail a decode leg if every decode engine of its prefill engine's build is out of service."""
+    """Fail a decode leg if every decode engine of its build is out of service or failed for it."""
     # Roles hold while two builds are accepted, so a role change cannot add a decode engine.
     if state.request.prefill_instance in _stranded(state):
         raise NoBuildDecode("no schedulable engines of its build for the decode role")
