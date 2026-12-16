@@ -135,6 +135,9 @@ def test_engine_gpus_name_each_gpu_with_its_engine_and_exporter():
     ("entry", "cause"),
     [
         (f"{GPU_A}@http://10.0.0.5:9400", "IID=UUID@ORIGIN"),
+        (f"={GPU_A}@http://10.0.0.5:9400", "IID=UUID@ORIGIN"),
+        ("n1=GPU-8f1c@http://10.0.0.5:9400", "IID=UUID@ORIGIN"),
+        (f"n1={GPU_A}/1/0@http://10.0.0.5:9400", "IID=UUID@ORIGIN"),
         ("n1=0@http://10.0.0.5:9400", "IID=UUID@ORIGIN"),
         (f"n1={GPU_A}", "IID=UUID@ORIGIN"),
         (f"n1={GPU_A}@http://10.0.0.5:9400/metrics", "HTTP origin"),
@@ -143,7 +146,16 @@ def test_engine_gpus_name_each_gpu_with_its_engine_and_exporter():
             f"{GPU_A} appear more than once",
         ),
     ],
-    ids=["no-engine", "index", "no-exporter", "path", "repeated"],
+    ids=[
+        "no-engine",
+        "empty-engine",
+        "short-uuid",
+        "uuid-suffix",
+        "index",
+        "no-exporter",
+        "path",
+        "repeated",
+    ],
 )
 def test_engine_gpus_reject_an_unusable_entry(entry, cause):
     with pytest.raises(ValueError, match=cause):

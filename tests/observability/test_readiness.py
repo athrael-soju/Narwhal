@@ -8,6 +8,7 @@ import urllib.parse
 from functools import partial
 
 import pytest
+import yaml
 
 from narwhal.observability.stack.make_targets import load_contract
 from narwhal.observability.stack.start.readiness import (
@@ -256,7 +257,7 @@ def test_wait_collection_returns_no_warning_for_a_reporting_gpu(collect, fake_ge
 @pytest.mark.parametrize(
     ("health", "reported", "warning"),
     [
-        ("down", (GPU,), f"GPU target e0 {GPU} on 10.0.1.1:9400 reports down"),
+        ("down", (), f"GPU target e0 {GPU} on 10.0.1.1:9400 reports down"),
         ("up", (), f"omits the utilization of GPU {GPU} of engine e0"),
     ],
     ids=["down", "no-series"],
@@ -277,3 +278,42 @@ def test_wait_collection_waits_for_the_first_gpu_scrape(collect, fake_get, colle
 def test_wait_collection_waits_for_every_gpu_target(collect, fake_get, collection):
     with pytest.raises(StartupError, match="GPU targets name"):
         collect(GPU_CONTRACT, fake_get(collection))
+
+
+def test_wait_collection_names_a_failed_gpu_series_query(collect, fake_get, collection):
+    routes = gpu_routes(collection) | {GPU_QUERY: (503, {"status": "error"})}
+
+    with pytest.raises(StartupError, match="GPU series query returned HTTP 503"):
+        collect(GPU_CONTRACT, fake_get(routes))
+
+
+def test_wait_collection_refuses_a_gpu_target_outside_the_contract(collect, fake_get, collection):
+    routes = gpu_routes(collection)
+    status, body = routes[TARGETS]
+    other = target("gpus", "10.0.1.1:9400", "up", iid="e0", engine_gpu=GPU.replace("a", "b"))
+    routes[TARGETS] = (status, {"data": {"activeTargets": [*body["data"]["activeTargets"], other]}})
+
+    with pytest.raises(StartupError, match="GPU targets name"):
+        collect(GPU_CONTRACT, fake_get(routes))
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("name", ["DCGM_FI_DEV_GPU_UTIL_RATIO", "DCGM_FI_DEV_GPU_UTIL"])
+def test_the_gpu_series_query_names_each_reporting_gpu(tmp_path, promtool, name):
+    labels = f'job="gpus",gpu="0",UUID="{GPU}",modelName="NVIDIA B200",iid="e0"'
+    case = {
+        "interval": "15s",
+        "input_series": [{"series": f"{name}{{{labels}}}", "values": "0.5x8"}],
+        "promql_expr_test": [
+            {
+                "expr": GPU_SERIES_QUERY,
+                "eval_time": "1m",
+                "exp_samples": [{"labels": f'{{UUID="{GPU}"}}', "value": 1}],
+            }
+        ],
+    }
+    (tmp_path / "test.yml").write_text(yaml.safe_dump({"rule_files": [], "tests": [case]}))
+
+    checked = promtool("test", "rules", "test.yml", folder=tmp_path)
+
+    assert checked.returncode == 0, checked.stdout.decode() + checked.stderr.decode()

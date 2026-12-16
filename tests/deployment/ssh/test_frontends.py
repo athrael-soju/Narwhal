@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
-from narwhal.deployment.ssh.target.frontends import engine_gpu_options
+from narwhal.deployment.ssh.target.frontends import Frontends, engine_gpu_options
 
 GPU = "GPU-00000000-0000-0000-0000-00000000000{}"
 
@@ -65,3 +67,56 @@ def test_gpus_without_a_uuid_refuse_the_exporter_port(discovered):
 
     with pytest.raises(ValueError, match="engine-1: discovery lacks an NVIDIA GPU UUID"):
         engine_gpu_options(discovered, stage_env(discovered), ["engine-1"])
+
+
+class Deployment:
+    """Fake SSH deployment of two engines whose monitoring step records its command."""
+
+    def __init__(self, env: dict[str, str], stage: dict[str, str]) -> None:
+        self.env = env
+        self.stage = stage
+        self.commands: list[str] = []
+
+    def host(self, role: str) -> SimpleNamespace:
+        """Host of a role."""
+        return SimpleNamespace(id="node-1")
+
+    def primary(self) -> str:
+        """Role of the primary router."""
+        return "router"
+
+    def package_of(self, context: object) -> tuple[dict[str, str], str, Path]:
+        """Stage environment, remote directory and role files."""
+        return self.stage, "/srv/narwhal", Path("roles")
+
+    def engines(self) -> list[str]:
+        """Engine roles."""
+        return ["engine-1", "engine-2"]
+
+    def role_env(self, package: Path, role: str) -> dict[str, str]:
+        """Role file of an engine without an attestation sidecar."""
+        return {}
+
+    def step(
+        self, context: object, host: object, role: str, operation: str, command: str, **_: object
+    ) -> str:
+        """Record a command and return no output."""
+        self.commands.append(command)
+        return ""
+
+    def ssh(self, context: object, env: object) -> SimpleNamespace:
+        """Shell that lists no container."""
+        return SimpleNamespace(run=lambda *args: "")
+
+    def announce(self, message: str) -> None:
+        """Drop a progress message."""
+
+
+def test_the_monitoring_stage_passes_each_engine_gpu(env, discovered):
+    deployment = Deployment(env, stage_env(discovered))
+    context = SimpleNamespace(stage="monitoring", outputs=lambda name: discovered)
+
+    Frontends(deployment).monitoring(context)
+
+    [command] = deployment.commands
+    assert f"--engine-gpu n2={GPU.format(3)}@http://10.0.1.5:9400" in command

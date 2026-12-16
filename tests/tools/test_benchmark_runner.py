@@ -250,19 +250,72 @@ def test_backend_needs_engines(tmp_path, capsys):
     assert "--backend requires --engine" in capsys.readouterr().err
 
 
-@pytest.mark.parametrize("gpu", ["0", "GPU-0"], ids=["index", "short"])
-def test_evidence_needs_the_uuid_of_each_engine_gpu(tmp_path, gpu):
-    path, _ = plan_file(tmp_path)
-    plan = json.loads(path.read_text())
-    plan["evidence"] = {
-        "journal_path": "journal.jsonl",
-        "fleet_path": "fleet.json",
-        "profiles_path": "profiles.json",
-        "sample_interval_s": 1,
-        "engine_metrics_urls": {"n1": "http://192.0.2.10:8000/metrics"},
-        "gpu_metrics": {"n1": {"url": "http://192.0.2.10:9400/metrics", "gpus": [gpu]}},
-    }
-    path.write_text(json.dumps(plan))
+GPU = "GPU-00000000-0000-0000-0000-000000000000"
+EXPORTER = "http://10.0.1.1:9400/metrics"
+EVIDENCE = {
+    "journal_path": "journal.jsonl",
+    "fleet_path": "fleet.json",
+    "profiles_path": "profiles.json",
+    "sample_interval_s": 1,
+    "engine_metrics_urls": {"n1": "http://10.0.1.1:8001/metrics"},
+    "identity": {
+        "narwhal_revision": "r",
+        "model_id": "m",
+        "benchmark_client_version": "c",
+        "engine_image": "image",
+        "engine_version": "v",
+        "checkpoint_revision": "k",
+        "gpu_shape": "8x B200",
+        "gpu_allocation": {"n1": ["0"]},
+        "initial_role_split": "1P1D",
+    },
+}
 
-    with pytest.raises(ValueError, match="the engine's GPU UUIDs"):
+
+@pytest.mark.parametrize(
+    "exporters",
+    [
+        {"n2": {"url": EXPORTER, "gpus": [GPU]}},
+        {"n1": {"url": "10.0.1.1:9400/metrics", "gpus": [GPU]}},
+        {"n1": {"url": EXPORTER, "gpus": []}},
+        {"n1": {"url": EXPORTER, "gpus": [""]}},
+        {"n1": {"url": EXPORTER, "gpus": ["0"]}},
+        {"n1": {"url": EXPORTER, "gpus": ["GPU-0"]}},
+    ],
+    ids=["unknown-engine", "not-http", "no-gpu", "empty-gpu", "index", "short-uuid"],
+)
+def test_evidence_refuses_an_unusable_gpu_exporter(tmp_path, exporters):
+    path, _ = plan_file(tmp_path)
+    evidence = EVIDENCE | {"gpu_metrics": exporters}
+    path.write_text(json.dumps(json.loads(path.read_text()) | {"evidence": evidence}))
+
+    with pytest.raises(ValueError, match=r"evidence\.gpu_metrics"):
         benchmark_runner.load_plan(path)
+
+
+def test_router_run_gives_the_evidence_collector_the_attainment_slo(tmp_path, serve, monkeypatch):
+    slos = []
+
+    class Collector:
+        """Evidence collector that records the SLO it receives."""
+
+        def __init__(self, *arguments: object) -> None:
+            slos.append(arguments[5])
+
+        def start(self) -> None:
+            """Start nothing."""
+
+        def finish(self) -> dict:
+            """Evidence without diagnostics."""
+            return {"diagnostics": []}
+
+    path, _ = plan_file(tmp_path)
+    slo = {"ttft_s": 0.5, "tpot_s": 0.1}
+    plan = json.loads(path.read_text()) | {"evidence": EVIDENCE, "attainment": slo}
+    monkeypatch.setattr(benchmark_runner, "load_plan", lambda _: plan)
+    monkeypatch.setattr(benchmark_runner, "EvidenceCollector", Collector)
+    app, _ = fake_server(router=True)
+    argv = ["--base", serve(app), "--model", MODEL, "--plan", str(path)]
+
+    assert benchmark_runner.main([*argv, "--out", str(tmp_path / "out")]) == 0
+    assert slos == [slo]

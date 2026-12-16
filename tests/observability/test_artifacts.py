@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 
 import pytest
 import yaml
@@ -110,16 +111,27 @@ def _queries(value: object) -> list[str]:
 @pytest.mark.parametrize(
     ("current", "earlier"),
     [
-        ("DCGM_FI_DEV_GPU_UTIL_RATIO", "DCGM_FI_DEV_GPU_UTIL"),
-        ("DCGM_FI_DEV_BOARD_POWER_WATTS", "DCGM_FI_DEV_POWER_USAGE"),
-        ("DCGM_FI_DEV_FB_USED_BYTES", "DCGM_FI_DEV_FB_USED"),
+        ("DCGM_FI_DEV_GPU_UTIL_RATIO", r"DCGM_FI_DEV_GPU_UTIL\{[^}]*\} / 100\)"),
+        ("DCGM_FI_DEV_BOARD_POWER_WATTS", r"DCGM_FI_DEV_POWER_USAGE\{[^}]*\}\)"),
+        ("DCGM_FI_DEV_FB_USED_BYTES", r"DCGM_FI_DEV_FB_USED\{[^}]*\} \* 1048576\)"),
     ],
 )
 def test_the_dashboard_reads_each_gpu_series_under_both_exporter_names(current, earlier):
     reading = [query for query in _queries(SHIPPED) if f"{current}{{" in query]
 
     assert reading
-    assert all(f"{earlier}{{" in query for query in reading)
+    assert all(re.search(earlier, query) for query in reading)
+
+
+def test_the_dashboard_reads_gpu_series_from_the_gpus_job():
+    selectors = [
+        labels
+        for query in _queries(SHIPPED)
+        for labels in re.findall(r"DCGM_FI_\w+\{([^}]*)\}", query)
+    ]
+
+    assert selectors
+    assert all('job="gpus"' in labels for labels in selectors)
 
 
 @pytest.fixture(scope="module")
@@ -231,3 +243,15 @@ def test_stage_artifacts_rejects_a_symlinked_mount_directory(tmp_path, single_ro
 
     with pytest.raises(ValueError, match="real directory"):
         stage_artifacts(single_router, None, TOKEN, root=tmp_path / "mounts")
+
+
+def _element_queries(name: str) -> list[str]:
+    """PromQL expressions of one shipped dashboard element."""
+    return _queries(SHIPPED["spec"]["elements"][name])
+
+
+@pytest.mark.parametrize("panel", ["panel-115", "panel-117"], ids=["busy", "power"])
+def test_the_engine_table_reads_each_gpu_column_as_its_panel_does(panel):
+    [query] = _element_queries(panel)
+
+    assert any(row.startswith(f"({query}) and on(iid)") for row in _element_queries("panel-7"))

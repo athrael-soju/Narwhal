@@ -128,7 +128,7 @@ ENGINE_GPU_RULES = [
 
 
 @pytest.mark.slow
-def test_the_chart_prometheus_keeps_the_gpu_series_of_the_engine_pods(tmp_path):
+def test_the_chart_prometheus_keeps_engine_pod_gpu_series(tmp_path):
     objects = render(chart_check.gpu_metrics(), tmp_path)
 
     config = yaml.safe_load(objects["ConfigMap", "prometheus"]["data"]["prometheus.yml"])
@@ -140,7 +140,7 @@ def test_the_chart_prometheus_keeps_the_gpu_series_of_the_engine_pods(tmp_path):
 
 
 @pytest.mark.slow
-def test_the_chart_prometheus_configuration_with_gpu_metrics_passes_promtool(tmp_path, promtool):
+def test_the_chart_prometheus_gpu_configuration_passes_promtool(tmp_path, promtool):
     objects = render(chart_check.gpu_metrics(), tmp_path)
     config = objects["ConfigMap", "prometheus"]["data"]["prometheus.yml"]
     (tmp_path / "prometheus.yml").write_text(config)
@@ -151,19 +151,29 @@ def test_the_chart_prometheus_configuration_with_gpu_metrics_passes_promtool(tmp
 
 
 @pytest.mark.slow
-def test_the_chart_prometheus_reads_only_the_pods_of_the_exporter_namespace(tmp_path):
-    objects = render(chart_check.gpu_metrics(), tmp_path)
+def test_the_chart_prometheus_role_reads_only_exporter_pods(tmp_path):
+    role = render(chart_check.gpu_metrics(), tmp_path)["Role", "example-narwhal-prometheus"]
 
-    role = objects["Role", "example-narwhal-prometheus"]
-    binding = objects["RoleBinding", "example-narwhal-prometheus"]
-    spec = objects["Deployment", "prometheus"]["spec"]["template"]["spec"]
     assert role["metadata"]["namespace"] == "gpu-operator"
     assert role["rules"] == [
         {"apiGroups": [""], "resources": ["pods"], "verbs": ["get", "list", "watch"]}
     ]
-    assert binding["subjects"] == [
+
+
+@pytest.mark.slow
+def test_the_chart_prometheus_role_binding_names_its_service_account(tmp_path):
+    objects = render(chart_check.gpu_metrics(), tmp_path)
+
+    assert objects["RoleBinding", "example-narwhal-prometheus"]["subjects"] == [
         {"kind": "ServiceAccount", "name": "prometheus", "namespace": "example"}
     ]
+
+
+@pytest.mark.slow
+def test_the_chart_prometheus_mounts_its_token_with_gpu_metrics(tmp_path):
+    objects = render(chart_check.gpu_metrics(), tmp_path)
+
+    spec = objects["Deployment", "prometheus"]["spec"]["template"]["spec"]
     assert (spec["serviceAccountName"], spec["automountServiceAccountToken"]) == (
         "prometheus",
         True,
@@ -181,7 +191,7 @@ def test_the_chart_prometheus_mounts_no_token_without_gpu_metrics(tmp_path):
 
 
 @pytest.mark.slow
-def test_the_cluster_gpu_monitor_keeps_the_gpu_series_of_the_engine_pods(tmp_path):
+def test_the_cluster_gpu_monitor_keeps_engine_pod_gpu_series(tmp_path):
     objects = render(chart_check.cluster_gpu_metrics(), tmp_path)
 
     spec = objects["PodMonitor", "narwhal-gpus"]["spec"]
@@ -233,3 +243,124 @@ def test_the_chart_prometheus_mounts_every_target_file_it_reads(tmp_path):
         for item in next(iter(source.values()))["items"]
     }
     assert read <= mounted
+
+
+@pytest.mark.slow
+def test_the_chart_gpu_job_names_its_series_gpus(tmp_path):
+    objects = render(chart_check.gpu_metrics(), tmp_path)
+
+    config = yaml.safe_load(objects["ConfigMap", "prometheus"]["data"]["prometheus.yml"])
+    jobs = {job["job_name"]: job for job in config["scrape_configs"]}
+    assert jobs["gpus-kubernetes"]["relabel_configs"] == [
+        {
+            "source_labels": ["__meta_kubernetes_pod_container_port_name"],
+            "regex": "metrics",
+            "action": "keep",
+        },
+        {"target_label": "job", "replacement": "gpus"},
+        {"target_label": "fleet", "replacement": "narwhal"},
+    ]
+
+
+@pytest.mark.slow
+def test_the_chart_gpu_job_reads_the_configured_exporter(tmp_path):
+    values = chart_check.gpu_metrics()
+    values["monitoring"]["fleet"] = "prod"
+    values["monitoring"]["gpuMetrics"] |= {
+        "namespace": "dcgm",
+        "podLabels": {"app": "dcgm-exporter", "release": "dcgm"},
+        "port": "dcgm",
+    }
+
+    objects = render(values, tmp_path)
+
+    config = yaml.safe_load(objects["ConfigMap", "prometheus"]["data"]["prometheus.yml"])
+    job = next(job for job in config["scrape_configs"] if job["job_name"] == "gpus-kubernetes")
+    [discovery] = job["kubernetes_sd_configs"]
+    assert discovery["namespaces"] == {"names": ["dcgm"]}
+    assert discovery["selectors"] == [{"role": "pod", "label": "app=dcgm-exporter,release=dcgm"}]
+    assert (job["relabel_configs"][0]["regex"], job["relabel_configs"][-1]["replacement"]) == (
+        "dcgm",
+        "prod",
+    )
+
+
+@pytest.mark.slow
+def test_the_chart_prometheus_binds_the_role_in_the_exporter_namespace(tmp_path):
+    objects = render(chart_check.gpu_metrics(), tmp_path)
+
+    binding = objects["RoleBinding", "example-narwhal-prometheus"]
+    assert binding["metadata"]["namespace"] == "gpu-operator"
+    assert binding["roleRef"] == {
+        "apiGroup": "rbac.authorization.k8s.io",
+        "kind": "Role",
+        "name": "example-narwhal-prometheus",
+    }
+
+
+@pytest.mark.slow
+def test_the_chart_prometheus_configuration_holds_every_target_file_it_mounts(tmp_path):
+    objects = render(chart_check.values(), tmp_path)
+
+    volume = objects["Deployment", "prometheus"]["spec"]["template"]["spec"]["volumes"][0]
+    [source] = [
+        item["configMap"]
+        for item in volume["projected"]["sources"]
+        if item.get("configMap", {}).get("name") == "prometheus"
+    ]
+    assert {item["key"] for item in source["items"]} <= set(
+        objects["ConfigMap", "prometheus"]["data"]
+    )
+
+
+@pytest.mark.slow
+def test_the_cluster_gpu_monitor_names_its_series_gpus(tmp_path):
+    objects = render(chart_check.cluster_gpu_metrics(), tmp_path)
+
+    [endpoint] = objects["PodMonitor", "narwhal-gpus"]["spec"]["podMetricsEndpoints"]
+    assert endpoint["relabelings"] == [
+        {"targetLabel": "job", "replacement": "gpus"},
+        {"action": "labeldrop", "regex": "container|endpoint|namespace|pod"},
+        {"replacement": "narwhal", "targetLabel": "fleet"},
+    ]
+
+
+@pytest.mark.slow
+def test_the_cluster_gpu_monitor_reads_the_configured_port(tmp_path):
+    values = chart_check.cluster_gpu_metrics()
+    values["monitoring"]["gpuMetrics"]["port"] = "dcgm"
+
+    objects = render(values, tmp_path)
+
+    [endpoint] = objects["PodMonitor", "narwhal-gpus"]["spec"]["podMetricsEndpoints"]
+    assert endpoint["port"] == "dcgm"
+
+
+EXPORTER_LABELS = {"app.kubernetes.io/name": "dcgm-exporter"}
+
+
+@pytest.mark.slow
+def test_the_chart_gpu_job_replaces_the_default_exporter_labels(tmp_path):
+    values = chart_check.gpu_metrics()
+    values["monitoring"]["gpuMetrics"]["podLabels"] = EXPORTER_LABELS
+
+    objects = render(values, tmp_path)
+
+    config = yaml.safe_load(objects["ConfigMap", "prometheus"]["data"]["prometheus.yml"])
+    job = next(job for job in config["scrape_configs"] if job["job_name"] == "gpus-kubernetes")
+    [discovery] = job["kubernetes_sd_configs"]
+    assert discovery["selectors"] == [
+        {"role": "pod", "label": "app.kubernetes.io/name=dcgm-exporter"}
+    ]
+
+
+@pytest.mark.slow
+def test_the_cluster_gpu_monitor_replaces_the_default_exporter_labels(tmp_path):
+    values = chart_check.cluster_gpu_metrics()
+    values["monitoring"]["gpuMetrics"]["podLabels"] = EXPORTER_LABELS
+
+    objects = render(values, tmp_path)
+
+    assert objects["PodMonitor", "narwhal-gpus"]["spec"]["selector"] == {
+        "matchLabels": EXPORTER_LABELS
+    }
