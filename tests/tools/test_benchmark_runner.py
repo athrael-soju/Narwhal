@@ -390,7 +390,7 @@ def test_frontend_drain_settles_past_deadline(serve, monkeypatch):
     assert record["condition"] == "idle"
 
 
-def test_slow_page_settles_past_deadline(serve, monkeypatch):
+def test_frontend_drain_settles_past_deadline_on_slow_page(serve, monkeypatch):
     monkeypatch.setattr(engine_checks, "SETTLE_S", 0.8)
 
     def page(_: Request) -> PlainTextResponse:
@@ -398,6 +398,7 @@ def test_slow_page_settles_past_deadline(serve, monkeypatch):
         return PlainTextResponse(IDLE)
 
     url = serve(Starlette(routes=[Route("/metrics", page)])) + "/metrics"
+    httpx.get(url, trust_env=False)
     with httpx.Client() as client:
         engines = Engines([url], "vllm", frontend="http://127.0.0.1:1")
         record = engines.wait_idle(client, timeout=0.4, poll_s=0.02)
@@ -407,7 +408,8 @@ def test_slow_page_settles_past_deadline(serve, monkeypatch):
 
 def test_frontend_drain_idle_after_deadline_times_out(serve, monkeypatch):
     monkeypatch.setattr(engine_checks, "SETTLE_S", 0.05)
-    url = serve(status_server(BUSY)) + "/metrics"
+    url = serve(status_server(BUSY, BUSY)) + "/metrics"
+    httpx.get(url, trust_env=False)
     with httpx.Client() as client:
         engines = Engines([url], "vllm", frontend="http://127.0.0.1:1")
         record = engines.wait_idle(client, timeout=0.2, poll_s=0.4)
@@ -423,6 +425,45 @@ def test_frontend_drain_waits_a_second(serve):
 
     assert record["condition"] == "idle"
     assert record["elapsed_s"] >= 1.0
+
+
+def test_slow_busy_page_times_out(serve, monkeypatch):
+    monkeypatch.setattr(engine_checks, "SETTLE_S", 0.5)
+
+    def page(_: Request) -> PlainTextResponse:
+        threading.Event().wait(0.15)
+        return PlainTextResponse(BUSY)
+
+    url = serve(Starlette(routes=[Route("/metrics", page)])) + "/metrics"
+    httpx.get(url, trust_env=False)
+    with httpx.Client() as client:
+        engines = Engines([url], "vllm", frontend="http://127.0.0.1:1")
+        record = engines.wait_idle(client, timeout=0.3, poll_s=0.02)
+
+    assert record["condition"] == "timeout"
+    assert record["last"] == {"e1": 1.0}
+
+
+def test_hung_pages_hold_drain_one_settle(serve, monkeypatch):
+    monkeypatch.setattr(engine_checks, "SETTLE_S", 0.5)
+    release = threading.Event()
+    reads: list[str] = []
+
+    def page(request: Request) -> PlainTextResponse:
+        reads.append(request.url.path)
+        if reads.count(request.url.path) > 1:
+            release.wait(5)
+        return PlainTextResponse(IDLE)
+
+    base = serve(Starlette(routes=[Route("/{engine}", page)]))
+    httpx.get(base + "/warm", trust_env=False)
+    with httpx.Client() as client:
+        engines = Engines([f"{base}/{i}" for i in range(3)], "vllm", frontend="http://127.0.0.1:1")
+        record = engines.wait_idle(client, timeout=0.3, poll_s=0.02)
+    release.set()
+
+    assert record["condition"] == "metrics_missing"
+    assert record["elapsed_s"] < 1.1
 
 
 def test_non_finite_gauge_as_text():
