@@ -1,4 +1,4 @@
-"""Readiness and idle checks of aggregated engines that a load balancer serves without a router."""
+"""Readiness and idle checks of engines behind a load balancer or another framework's frontend."""
 
 from __future__ import annotations
 
@@ -43,31 +43,43 @@ def queued(page: str, names: tuple[str, ...]) -> float | None:
     return sum(abs(sample.value) for sample in found)
 
 
-class Engines:
-    """Aggregated engines whose models and request queues the runner checks between points."""
+def listing(client: httpx.Client, url: str, model: str) -> tuple[dict, str]:
+    """Model list record of a server and its condition, ready if it lists only the model."""
+    item: dict[str, Any] = {}
+    try:
+        response = client.get(url + "/v1/models")
+        item["status"] = response.status_code
+        if response.status_code != 200:
+            return item, "models_unavailable"
+        item["models"] = [entry.get("id") for entry in response.json()["data"]]
+    except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError) as error:
+        item["error"] = str(error)
+        return item, "probe_error"
+    return item, "ready" if item["models"] == [model] else "model_mismatch"
 
-    def __init__(self, urls: list[str], backend: str):
-        self.urls = [url.rstrip("/") for url in urls]
-        self.path, self.series = queue_series(backend)
+
+class Engines:
+    """Engines whose models and request queues the runner checks between points."""
+
+    def __init__(self, urls: list[str], backend: str, frontend: str | None = None):
+        path, self.series = queue_series(backend)
+        self.frontend = frontend
+        self.urls = [] if frontend else [url.rstrip("/") for url in urls]
+        self.pages = list(urls) if frontend else [url + path for url in self.urls]
 
     def probe(self, client: httpx.Client, model: str) -> dict:
-        """Readiness record of the engines, each required to serve only the model."""
-        result: dict[str, Any] = {"at": now(), "engines": []}
+        """Readiness record of the frontend, or of each engine, required to list only the model."""
+        result: dict[str, Any] = {"at": now()}
+        if self.frontend:
+            result["frontend"], result["condition"] = listing(client, self.frontend, model)
+            return result
+        result["engines"] = []
         condition = "ready"
         for index, url in enumerate(self.urls, 1):
-            item: dict[str, Any] = {"engine": f"e{index}"}
-            try:
-                response = client.get(url + "/v1/models")
-                item["status"] = response.status_code
-                item["models"] = [entry.get("id") for entry in response.json()["data"]]
-                if response.status_code != 200:
-                    condition = "models_unavailable"
-                elif item["models"] != [model]:
-                    condition = "model_mismatch"
-            except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError) as error:
-                item["error"] = str(error)
-                condition = "probe_error"
-            result["engines"].append(item)
+            item, found = listing(client, url, model)
+            result["engines"].append({"engine": f"e{index}", **item})
+            if found != "ready":
+                condition = found
         result["condition"] = condition
         return result
 
@@ -77,12 +89,12 @@ class Engines:
         result: dict[str, Any] = {"started_at": now(), "polls": 0}
         while True:
             queues: dict[str, float | None] = {}
-            for index, url in enumerate(self.urls, 1):
+            for index, url in enumerate(self.pages, 1):
                 try:
                     # Each read waits at most until the deadline, so a hung engine can't hold the
                     # wait past it.
                     left = timeout - (time.monotonic() - start)
-                    response = client.get(url + self.path, timeout=min(READ_S, max(left, 0.1)))
+                    response = client.get(url, timeout=min(READ_S, max(left, 0.1)))
                     found = (
                         queued(response.text, self.series) if response.status_code == 200 else None
                     )

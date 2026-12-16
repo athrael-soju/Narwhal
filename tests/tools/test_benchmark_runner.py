@@ -1,4 +1,4 @@
-"""Tests for benchmark runs through a Narwhal router and across aggregated engines."""
+"""Tests for benchmark runs through a Narwhal router, aggregated engines or a framework frontend."""
 
 from __future__ import annotations
 
@@ -38,6 +38,10 @@ IDLE_STATE = {
 }
 IDLE = "vllm:num_requests_running 0.0\nvllm:num_requests_waiting 0.0\n"
 BUSY = 'vllm:num_requests_running{model_name="m"} 1.0\nvllm:num_requests_waiting 0.0\n'
+DYNAMO_BUSY = (
+    'vllm:num_requests_running{dynamo_component="prefill",model_name="m"} 1.0\n'
+    'vllm:num_requests_waiting{dynamo_component="prefill",model_name="m"} 0.0\n'
+)
 
 
 class Server:
@@ -61,7 +65,9 @@ class Server:
 
 
 def fake_server(
-    router: bool = False, metrics: Callable[[], Response] | None = None
+    router: bool = False,
+    metrics: Callable[[], Response] | None = None,
+    models: Callable[[], Response] | None = None,
 ) -> tuple[Starlette, list[str]]:
     """Fake engine, or fake router, and the list of models its completions received."""
     seen: list[str] = []
@@ -72,7 +78,9 @@ def fake_server(
 
     routes = [
         Route("/v1/chat/completions", completion, methods=["POST"]),
-        Route("/v1/models", lambda _: JSONResponse({"data": [{"id": MODEL}]})),
+        Route(
+            "/v1/models", lambda _: models() if models else JSONResponse({"data": [{"id": MODEL}]})
+        ),
         Route("/metrics", lambda _: metrics() if metrics else PlainTextResponse(IDLE)),
     ]
     if router:
@@ -81,6 +89,12 @@ def fake_server(
             Route("/narwhal/state", lambda _: JSONResponse(IDLE_STATE)),
         ]
     return Starlette(routes=routes), seen
+
+
+def status_server(*pages: str) -> Starlette:
+    """Fake engine status server that serves only metrics, the given pages first and then idle."""
+    queue = iter(pages)
+    return Starlette(routes=[Route("/metrics", lambda _: PlainTextResponse(next(queue, IDLE)))])
 
 
 @pytest.fixture
@@ -197,10 +211,11 @@ def test_engines_refuse_router_options(tmp_path, capsys, option, message):
     assert message in capsys.readouterr().err
 
 
-def test_engines_refuse_evidence(tmp_path, capsys, monkeypatch):
+@pytest.mark.parametrize("flag", ["--engine", "--engine-metrics"])
+def test_engines_refuse_evidence(tmp_path, capsys, monkeypatch, flag):
     plan = {"schema": 1, "points": [], "evidence": {"journal_path": "j"}}
     monkeypatch.setattr(benchmark_runner, "load_plan", lambda _: plan)
-    argv = ["--base", "http://127.0.0.1:3", "--engine", "http://127.0.0.1:1", "--model", MODEL]
+    argv = ["--base", "http://127.0.0.1:3", flag, "http://127.0.0.1:1", "--model", MODEL]
     assert benchmark_runner.main([*argv, "--plan", "p", "--out", str(tmp_path / "out")]) == 1
     assert "evidence reads a router journal" in capsys.readouterr().err
 
@@ -248,3 +263,69 @@ def test_backend_needs_engines(tmp_path, capsys):
     with pytest.raises(SystemExit):
         benchmark_runner.main([*argv, "--plan", "p", "--out", str(tmp_path)])
     assert "--backend requires --engine" in capsys.readouterr().err
+
+
+def test_frontend_run(tmp_path, serve):
+    frontend, seen = fake_server()
+    plan, statuses = plan_file(tmp_path)
+    base = serve(frontend)
+    pages = [serve(status_server(DYNAMO_BUSY)) + "/metrics", serve(status_server()) + "/metrics"]
+    argv = ["--base", base, "--engine-metrics", pages[0], "--engine-metrics", pages[1]]
+    out = tmp_path / "out"
+    argv += ["--model", MODEL, "--plan", str(plan), "--out", str(out)]
+    assert benchmark_runner.main(argv) == 0
+    record = result(out)
+    assert record["condition"] == "completed"
+    assert record["readiness"]["frontend"] == {"status": 200, "models": [MODEL]}
+    assert record["initial_drain"]["polls"] == 2
+    assert record["drain"]["last"] == {"e1": 0.0, "e2": 0.0}
+    assert len(seen) == 4
+    assert json.loads(statuses.read_text()) == [200] * 4
+    manifest = json.loads((out / "manifest.json").read_text())
+    assert [manifest[key] for key in ("router", "load_balancer", "frontend")] == [None, None, base]
+    assert manifest["engine_metrics"] == pages
+
+
+@pytest.mark.parametrize(
+    ("status", "body", "condition"),
+    [
+        (200, {"data": []}, "model_mismatch"),
+        (503, {"error": {"message": "not ready"}}, "models_unavailable"),
+    ],
+)
+def test_frontend_model_list_blocks_run(tmp_path, serve, status, body, condition):
+    frontend, seen = fake_server(models=lambda: JSONResponse(body, status_code=status))
+    plan, _ = plan_file(tmp_path)
+    argv = ["--base", serve(frontend), "--engine-metrics", serve(status_server()) + "/metrics"]
+    argv += ["--model", MODEL, "--plan", str(plan), "--out", str(tmp_path / "out")]
+    assert benchmark_runner.main(argv) == 1
+    assert result(tmp_path / "out")["condition"] == condition
+    assert seen == []
+
+
+@pytest.mark.parametrize(
+    ("option", "message"),
+    [
+        (["--engine", "http://127.0.0.1:2"], "can't be used together"),
+        (["--state-base", "http://127.0.0.1:2"], "need a Narwhal router"),
+        (["--router-token-env", "TOKEN"], "need a Narwhal router"),
+        (["--engine-metrics", "HTTP://127.0.0.1:1/metrics/"], "must be different"),
+        (["--engine-metrics", "http://127.0.0.1:2/metrics?a=1"], "without embedded credentials"),
+    ],
+)
+def test_engine_metrics_refuse_options(tmp_path, capsys, option, message):
+    argv = ["--base", "http://127.0.0.1:3", "--engine-metrics", "http://127.0.0.1:1/metrics"]
+    with pytest.raises(SystemExit):
+        benchmark_runner.main(
+            [*argv, *option, "--model", MODEL, "--plan", "p", "--out", str(tmp_path)]
+        )
+    assert message in capsys.readouterr().err
+
+
+def test_engine_metrics_page_keeps_its_path(serve):
+    page = "trtllm_num_requests_running 0.0\ntrtllm_num_requests_waiting 0.0\n"
+    url = serve(status_server(page)) + "/metrics"
+    with httpx.Client() as client:
+        engines = Engines([url], "trtllm", frontend="http://127.0.0.1:1")
+        record = engines.wait_idle(client, timeout=1, poll_s=0.01)
+    assert record["condition"] == "idle"
