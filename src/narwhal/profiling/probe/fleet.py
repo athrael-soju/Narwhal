@@ -606,12 +606,12 @@ def _noise(profile: Profile, max_fit_mape: float, max_cv_mape: float) -> bool:
 def attested_limits(
     limits: Mapping[str, int], launches: Mapping[str, dict], identity: EngineIdentityReader
 ) -> dict[str, int]:
-    """Sequence limit of each engine, at most the limit in its attested launch."""
+    """Sequence limit of each engine in a limits file, at most the limit in its attested launch."""
     bounded = dict(limits)
     for iid, launch in launches.items():
         attested = identity.sequence_limit({"launch": launch})
-        if attested is not None:
-            bounded[iid] = min(bounded.get(iid, attested), attested)
+        if attested is not None and iid in bounded:
+            bounded[iid] = min(bounded[iid], attested)
     return bounded
 
 
