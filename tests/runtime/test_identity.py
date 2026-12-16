@@ -114,10 +114,10 @@ def attested_router(make_router, contract, attestation_key, monkeypatch):
     """Make a router of attested engines with an engine key, over a transport."""
     monkeypatch.setenv("NARWHAL_TEST_ENGINE_KEY", "c3" * 32)
 
-    def make(transport: httpx.MockTransport, **overrides):
+    def make(transport: httpx.MockTransport, fleet=ENGINES, **overrides):
         engines = [
             EngineSpec(iid, f"http://{iid}:8000", role=role, attestation_url=sidecar_url(iid))
-            for iid, role in ENGINES
+            for iid, role in fleet
         ]
         return make_router(
             transport,
@@ -171,6 +171,48 @@ async def test_readmission_learns_build_past_stale_trusted_start(attested_router
     assert router.builds.build("d0") == "next"
     assert gates._plan()
     assert gates.pairs == [("p0", "d0")]
+
+
+@pytest.mark.parametrize("read", [True, False], ids=["attested", "unread"])
+async def test_readmission_checks_stale_build_member_with_peers_of_its_build(
+    attested_router, serve, contract, upgrade, read
+):
+    signing = serve(signed, upgrade)
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        if not read and request.url.host == "d0" and request.url.path == "/v1/attestation":
+            raise httpx.ConnectError("refused", request=request)
+        return signing.handle_request(request)
+
+    transport = httpx.MockTransport(handle)
+    fleet = (*ENGINES, ("p1", Role.PREFILL))
+    router = attested_router(transport, fleet, backend="sglang", connector="mooncake")
+    router.builds.accept(upgrade, ["p1", "d0"])
+    router.builds.record("p1", upgrade)
+    router.builds.record("d0", contract)
+    router.scheduler.eject("d0", "process_identity")
+    gates = _Readmission(router, ["d0"], False, transport, (), None)
+
+    await gates._learn_build()
+    assert gates._plan()
+    router.builds.record("d0", upgrade)
+
+    assert gates.pairs == ([("p1", "d0")] if read else [("p0", "d0")])
+    assert gates._same_build_pairs() is read
+    if not read:
+        assert gates.outcome.failures["p0"] == ["fabric p0->d0: the engines run different builds"]
+
+
+async def test_wave_readmission_pairs_engines_of_one_build(attested_router, serve, upgrade):
+    router = attested_router(serve(signed, upgrade), backend="sglang", connector="mooncake")
+    router.builds.accept(upgrade, ["p0", "d0"])
+    for iid in ("p0", "d0"):
+        router.builds.record(iid, upgrade)
+    gates = _Readmission(router, ["p0", "d0", "d1"], True, None, (), None)
+
+    assert gates._plan()
+
+    assert {frozenset(pair) for pair in gates.pairs} == {frozenset({"p0", "d0"})}
 
 
 @pytest.mark.parametrize("upgraded", [True, False], ids=["next-build", "current-build"])

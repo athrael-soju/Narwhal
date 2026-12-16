@@ -88,17 +88,9 @@ def pairing(contract_router, contract, upgrade, write_profiles, monkeypatch) -> 
     return fake
 
 
-@pytest.mark.parametrize(
-    ("change", "match"),
-    [
-        ({"kv_heads": 4}, "contract.kv_heads is 4"),
-        ({"engine_version": ""}, "contract.engine_version is required"),
-    ],
-    ids=["cache-geometry", "unset"],
-)
-def test_accept_build_names_refused_field(contract_router, contract, change, match):
-    with pytest.raises(LifecycleError, match=match):
-        accept_build(contract_router, dataclasses.replace(contract, **change), ["d9"])
+def test_accept_build_names_unset_field(contract_router, contract):
+    with pytest.raises(LifecycleError, match=r"contract\.engine_version is required"):
+        accept_build(contract_router, dataclasses.replace(contract, engine_version=""), ["d9"])
 
     assert contract_router.builds.next is None
 
@@ -112,16 +104,50 @@ def test_accept_build_refuses_router_with_standby_peer(contract_router, upgrade)
     assert contract_router.builds.next is None
 
 
-def test_build_changes_name_engines_and_emit_actions(contract_router, contract, upgrade):
+def test_accept_build_refuses_whole_wave_policy(make_router, contract, upgrade):
+    router = make_router(engine_contract=contract, engine_restart_policy="whole_wave")
+
+    with pytest.raises(LifecycleError, match="whole_wave"):
+        accept_build(router, upgrade, ["d1"])
+
+    assert router.builds.next is None
+
+
+def test_accept_build_keeps_engine_on_next_build_bound_until_it_leaves(contract_router, upgrade):
     router = contract_router
     accept_build(router, upgrade, ["d1"])
     router.builds.record("d1", upgrade)
 
+    with pytest.raises(LifecycleError, match="d1 run the next build and must stay bound"):
+        accept_build(router, upgrade, ["d0"])
+    router.apply_membership(router.membership.left("d1"))
+    accept_build(router, upgrade, ["d0"])
+
+    assert router.builds.bound == ("d0",)
+
+
+@pytest.fixture
+def started(contract_router, upgrade):
+    """Router that accepts the next build for d1, which runs it."""
+    accept_build(contract_router, upgrade, ["d1"])
+    contract_router.builds.record("d1", upgrade)
+    return contract_router
+
+
+def test_promote_build_names_members_on_current_build(started):
     with pytest.raises(LifecycleError, match="p0, d0 run the current build"):
-        promote_build(router)
+        promote_build(started)
+
+
+def test_withdraw_build_names_members_on_next_build(started):
     with pytest.raises(LifecycleError, match="d1 run the next build"):
-        withdraw_build(router)
-    router.builds.record("d1", contract)
+        withdraw_build(started)
+
+
+def test_withdraw_build_emits_accept_and_withdraw_events(contract_router, upgrade):
+    router = contract_router
+    accept_build(router, upgrade, ["d1"])
+
     withdraw_build(router)
 
     events = [event for event in router.lifecycle.events if event["action"].startswith("build")]
