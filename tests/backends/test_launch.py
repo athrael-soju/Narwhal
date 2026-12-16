@@ -7,6 +7,7 @@ import json
 import pytest
 
 from narwhal.backends import load
+from narwhal.deployment.attestation_contract.document import planned_launch
 
 SERVE = {"model": "/model", "served_name": "m", "host": "0.0.0.0", "port": 8000}
 EVENTS = {"endpoint": "ipc:///tmp/events.sock", "replay_endpoint": "ipc:///tmp/replay.sock"}
@@ -94,7 +95,9 @@ def test_vllm_serve_passes_the_prefix_cache_switch_the_runtime_sets(runtime, fie
 @pytest.mark.parametrize(
     ("fields", "kv_events", "config"),
     [
-        pytest.param({}, EVENTS, {"enable_kv_cache_events": True, "publisher": "zmq", **EVENTS},
+        pytest.param({}, EVENTS,
+                     {"enable_kv_cache_events": True, "buffer_steps": 1000, "publisher": "zmq",
+                      **EVENTS},
                      id="published"),
         pytest.param({"kv_events": False}, None, {"enable_kv_cache_events": False}, id="off"),
     ],
@@ -103,6 +106,24 @@ def test_vllm_serve_passes_the_cache_event_configuration(runtime, fields, kv_eve
     args, _ = serve("vllm", runtime("vllm", **fields), kv_events=kv_events)
 
     assert json.loads(value(args, "--kv-events-config")) == config
+
+
+def test_vllm_launch_record_leaves_out_the_cache_event_configuration(runtime):
+    args, _ = serve("vllm", runtime("vllm"), kv_events=EVENTS)
+    index = args.index("--kv-events-config") + 1
+    earlier = [*args[:index], json.dumps({"enable_kv_cache_events": True}), *args[index + 1 :]]
+    plan = {
+        "engine": "vllm",
+        "expected_packages": {},
+        "model_config_sha256": "",
+        "model_tree_sha256": "",
+        "launcher_code_sha256": "",
+        "cache_capture_code_sha256": "",
+    }
+
+    assert planned_launch({**plan, "args": args}, "image") == planned_launch(
+        {**plan, "args": earlier}, "image"
+    )
 
 
 def test_vllm_limits_media_hosts(runtime):
