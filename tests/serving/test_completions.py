@@ -7,6 +7,7 @@ import base64
 import contextlib
 import dataclasses
 import json
+import math
 import re
 import time
 from types import SimpleNamespace
@@ -188,7 +189,7 @@ async def test_trtllm_one_token_runs_on_prefill(
     assert (row["single_leg"], row["prefill_iid"], row["decode_iid"]) == (True, "p0", "p0")
     assert (row["terminal"], row["output_len"], row["crossed"]) == ("completed", 1, False)
     assert row["prefill_role"] == "prefill"
-    assert row["ttft_s"] is not None
+    assert row["ttft_s"] == row["first_byte_s"]
     assert row["upstream_seconds"]["prefill"] > 0
     assert row["upstream_seconds"]["decode"] == 0
     assert row["decode_attempts"] == 0
@@ -263,6 +264,17 @@ async def test_one_token_engine_error_is_an_inference_failure(build, connect, ma
     assert (failures[LEG_INFERENCE_STATUS]["p0"], failures[LEG_TIMEOUT]["p0"]) == (1, 0)
 
 
+async def test_one_token_stream_failure_records_no_producer(build, connect, make_config, engines):
+    engines.queue("p0", (200, [sse(chunk("A", 5), done=False), HANG]))
+    fields = {"decode_read_timeout_s": 0.05, **TRTLLM}
+    app = build(make_config(serving=_serving(max_attempts=1), **fields))
+    client = await connect(app)
+
+    await client.post("/v1/completions", json={**PROMPT, "max_tokens": 1, "stream": True})
+
+    assert app.state.router.verifier.sources == {"p0": {""}}
+
+
 async def test_one_token_sends_a_prefill_request_id(
     build, connect, make_config, engines, monkeypatch
 ):
@@ -292,24 +304,19 @@ async def borrowed_one_token(build, connect, make_config, engines):
         serving=ServingPolicy(prefill_on_decode=True),
         **TRTLLM,
     )
-    store = ProfileStore(cfg.profiles_path)
-    for iid in ("d0", "d1"):
-        store.put(
-            dataclasses.replace(
-                profile(iid), decode_prefill_slowdown=0.5, decode_prefill_max_share=0.9
-            )
-        )
+    lends = dataclasses.replace(
+        profile("d0"), decode_prefill_slowdown=0.5, decode_prefill_max_share=0.9
+    )
+    ProfileStore(cfg.profiles_path).put(lends)
     app = build(cfg)
     router = app.state.router
     router.monitor.dispatched("p0", Request("r0", 30_000, Phase.PREFILL))
     release = asyncio.Event()
-    for iid in ("d0", "d1"):
-        engines.queue(iid, (200, [release, one_token()]))
+    engines.queue("d0", (200, [release, one_token()]))
     client = await connect(app)
     sent = asyncio.create_task(client.post("/v1/completions", json={**PROMPT, "max_tokens": 1}))
     await engines.arrived(1)
-    [lender] = [iid for iid in ("d0", "d1") if engines.legs(iid)]
-    yield SimpleNamespace(router=router, lender=lender, release=release, sent=sent)
+    yield SimpleNamespace(router=router, lender="d0", release=release, sent=sent)
     release.set()
     assert (await sent).status_code == 200
 
@@ -333,19 +340,35 @@ async def test_borrowed_one_token_keeps_the_lender_stalled(borrowed_one_token):
     assert monitor.decode_stalled(lender)
 
 
+async def test_borrowed_one_token_journals_the_lender_role(borrowed_one_token, journal):
+    borrowed_one_token.release.set()
+    await borrowed_one_token.sent
+
+    [row] = journal()
+    assert (row["prefill_iid"], row["prefill_role"]) == (borrowed_one_token.lender, "decode")
+
+
+async def test_borrowed_one_token_sets_no_first_token_deadline(borrowed_one_token):
+    monitor = borrowed_one_token.router.monitor
+
+    assert monitor.first_token_slack(borrowed_one_token.lender) == math.inf
+
+
 async def test_one_token_waits_past_the_decode_first_token_limit(
     build, connect, make_config, engines
 ):
     late = asyncio.Event()
     asyncio.get_running_loop().call_later(0.2, late.set)
     engines.queue("p0", (200, [late, one_token()]))
-    fleet = make_config(first_token_timeout_s=0.05, serving=_serving(max_attempts=1), **TRTLLM)
-    client = await connect(build(fleet))
+    cfg = make_config(first_token_timeout_s=0.05, serving=_serving(max_attempts=1), **TRTLLM)
+    app = build(cfg)
+    client = await connect(app)
 
     response = await client.post("/v1/completions", json={**PROMPT, "max_tokens": 1})
 
     assert response.status_code == 200
     assert response.json()["usage"]["completion_tokens"] == 1
+    assert _risk_events(app) == 0
 
 
 async def test_one_token_holds_a_prefill_seat(build, connect, make_config, engines):

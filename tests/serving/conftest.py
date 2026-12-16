@@ -65,11 +65,9 @@ def one_token(chat: bool = False) -> bytes:
     return sse(chunk("A", 5, chat=chat, finish_reason="length"), ONE_TOKEN)
 
 
-def trtllm_predictive(make_config: Callable[..., FleetConfig], **fields: Any) -> FleetConfig:
+def trtllm_predictive(make_config: Callable[..., FleetConfig]) -> FleetConfig:
     """Fleet configuration on TensorRT-LLM with predictive admission and one attempt."""
-    return make_config(
-        admission="predictive", serving=ServingPolicy(max_attempts=1), **TRTLLM, **fields
-    )
+    return make_config(admission="predictive", serving=ServingPolicy(max_attempts=1), **TRTLLM)
 
 
 class Engines:

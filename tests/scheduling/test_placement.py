@@ -154,9 +154,17 @@ def test_a_prefill_borrows_a_decode_engine_when_no_prefill_engine_meets_ttft(len
     assert request.borrowed is True
 
 
-def test_a_single_leg_borrows_without_a_handoff_or_decode_slot(lending, request_for):
+def test_a_single_leg_borrows_without_its_handoff(lending, request_for):
     lending.monitor.dispatched("p0", request_for("r0", 990))
     lending.handoff_s = lambda: 1.95
+    request = request_for("r1", 100, single_leg=True)
+
+    assert lending.schedule(request).iid == "d1"
+    assert request.borrowed is True
+
+
+def test_a_single_leg_borrows_without_a_decode_slot(lending, request_for):
+    lending.monitor.dispatched("p0", request_for("r0", 990))
     lending.slot_wait = lambda *_: 1.0
     request = request_for("r1", 100, single_leg=True)
 
