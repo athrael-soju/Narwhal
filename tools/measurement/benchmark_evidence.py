@@ -122,7 +122,7 @@ def anonymize_timeline(
 def measured_requests(
     path: Path, slo: dict | None
 ) -> tuple[int | None, tuple[float, float] | None]:
-    """Count of measured AIPerf records within the SLO, and the request span of all of them."""
+    """Count of measured AIPerf records within the SLO, and the request span of every record."""
     qualified = 0
     starts: list[float] = []
     ends: list[float] = []

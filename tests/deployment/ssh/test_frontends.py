@@ -81,7 +81,7 @@ def test_a_fleet_without_the_exporter_port_scrapes_no_gpu(discovered, port):
     ],
     ids=["no-uuid", "other-uuid", "capitals", "one-uuid", "no-gpu"],
 )
-def test_an_engine_without_nvidia_gpus_refuses_the_exporter_port(discovered, gpus):
+def test_gpu_without_nvidia_uuid_refuses_exporter_port(discovered, gpus):
     (discovered / "discovery" / "engine-1.json").write_text(json.dumps({"gpus": gpus}))
 
     with pytest.raises(ValueError, match=r"engine-1: .* Unset spec\.ssh\.monitoring\.gpuExporter"):
