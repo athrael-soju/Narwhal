@@ -121,7 +121,7 @@ The controller records in `eligibility_rule` the first rule whose condition is m
 
 The pressure limit of the role that loses the engine is a projected ratio of at most `shrink`, or `expand` for later departure moves. The controller lifts the limit for the rules `mixed_pressure` and `steady_demand`, and in a surge. A `mixed_pressure` move needs a profile for every available engine and an objective that improves by more than zero.
 
-A prefill surge happens when the TTFT ratio on recent demand, or outside a departure on window demand, exceeds `controller.thresholds.expand`, and the `risk` gate is not active from a decode leg missing its calibrated first-token limit. During a departure, two recent arrivals are enough for the recent TTFT ratio. A decode surge happens when the window or recent decode ratio exceeds `expand`. In either surge, the controller can move an engine to the role under pressure while the losing role's resulting ratio is at most `expand`, for a `settled_departure` move from one confirmation period in.
+A prefill surge happens when the TTFT ratio on recent demand, or outside a departure on window demand, exceeds `controller.thresholds.expand`, and the `risk` gate is not active from a decode leg missing its calibrated first-token limit. During a departure, two recent arrivals suffice if the window TTFT ratio exceeds `shrink`. A decode surge happens when the window or recent decode ratio exceeds `expand`. In either surge, the controller can move an engine to the role under pressure while the losing role's resulting ratio is at most `expand`, for a `settled_departure` move from one confirmation period in.
 
 ### Recent demand
 

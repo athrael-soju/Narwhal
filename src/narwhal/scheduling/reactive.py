@@ -218,7 +218,7 @@ class ReactivePolicy:
                 controller, now, current, adjacent, demand, short, confirmation_s=confirmation_s
             )
         departure = self.departure
-        # Two arrivals give a rate, where one gives only the size of a prompt.
+        # From two arrivals the controller reads a rate, and from one only the size of a prompt.
         surge_view = (
             self._short_view(
                 controller,
@@ -230,7 +230,7 @@ class ReactivePolicy:
                 correction,
                 min_arrivals=2,
             )
-            if short is None and departure is not None and urgent is None and not recovery
+            if short is None and departure is not None and urgent is None
             else short
         )
         short_current = short.current if short is not None else current

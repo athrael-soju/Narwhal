@@ -6,6 +6,7 @@ import pytest
 
 from narwhal.profiling.store import ProfileStore
 from narwhal.scheduling.control import Thresholds
+from narwhal.scheduling.reactive import Departure
 from narwhal.types import Role
 
 
@@ -229,13 +230,31 @@ def test_arrival_gap_holds_reverse_of_decode_departure(phases):
     assert {heading for _, heading in moves} == {-1}
 
 
-def test_sparse_long_prompts_release_reverse_of_decode_departure(phases):
+def test_sparse_long_prompts_move_back_after_decode_lead_breaks(phases):
     phases(300, *LONG)
     moves = phases(40, *CHAT)
     for _ in range(4):
         moves += phases(1, 1, 15000, 100) + phases(7, 0, 0, 0)
 
     assert [heading for _, heading in moves] == [-1, -1, -1, 1]
+
+
+def test_sparse_long_prompts_release_held_reverse_after_lull(phases):
+    phases(300, *LONG)
+    moves = phases(40, *CHAT) + phases(15, 0, 0, 0)
+    for _ in range(4):
+        moves += phases(1, 1, 15000, 100) + phases(7, 0, 0, 0)
+
+    assert [heading for _, heading in moves] == [-1, -1, -1, 1]
+
+
+def test_sparse_long_prompts_lift_decode_limit_in_prefill_departure(phases):
+    phases(300, *REASONING)
+    moves = phases(10, *LONG)
+    for _ in range(8):
+        moves += phases(1, 1, 25000, 100) + phases(7, 0, 0, 0)
+
+    assert [at - moves[0][0] for at, _ in moves] == [0.0, 50.0]
 
 
 def test_single_long_prompt_holds_reverse_of_decode_departure(phases):
@@ -399,6 +418,16 @@ def test_a_projected_ttft_breach_moves_a_decode_engine_to_prefill_at_once(queued
     assert (decision["trigger_rid"], decision["urgent_signals"]) == ("q2", 2)
     assert decision["projected_ttft_s"] == pytest.approx(3.52)
     assert queued.prefill_risk_pending is True
+
+
+def test_surge_releases_held_reverse_on_incomplete_demand(queued, clock):
+    queued.saw_arrival(3000, wanted_len=0, at=clock() - 1.0)
+    queued.reactive.departure = Departure(-1, clock() - 30.0, moved=True)
+
+    moved = queued.step()
+
+    assert moved.role is Role.PREFILL
+    assert last_decision(queued)["demand_complete"] is False
 
 
 def test_a_projected_ttft_risk_lapses_when_the_queue_drains(queued, clock):
