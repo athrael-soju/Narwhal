@@ -95,6 +95,23 @@ def test_sequence_limit_reads_the_backends_attested_flag(name, flag, value, limi
 
 
 @pytest.mark.parametrize(
+    ("launch", "limit"),
+    [
+        ({"args": ["--max-running-requests", "256"], "max_running_requests": 59}, 59),
+        ({"args": ["--max-running-requests", "8"], "max_running_requests": 59}, 8),
+        ({"args": ["--max-running-requests", "256"]}, 256),
+        ({"args": ["--max-running-requests", "256"], "max_running_requests": True}, 256),
+        ({"args": ["--max-running-requests", "256"], "max_running_requests": 0}, 256),
+        ({"args": [], "max_running_requests": 59}, 59),
+        ({"args": ["--max-running-requests", "256"], "max_running_requests": 1}, 1),
+    ],
+    ids=["served-lower", "flag-lower", "unrecorded", "boolean", "zero", "no-flag", "one"],
+)
+def test_sglang_takes_the_lower_sequence_limit(launch, limit):
+    assert identity("sglang").sequence_limit({"launch": launch}) == limit
+
+
+@pytest.mark.parametrize(
     ("name", "path", "payload"),
     [
         ("sglang", "/server_info", {"version": "0.5.23", "api_key": "k"}),
