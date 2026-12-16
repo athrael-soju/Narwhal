@@ -156,6 +156,7 @@ def test_stage_artifacts_writes_every_mount_with_container_permissions(mounts):
         "prometheus/prometheus-alerts.yml",
         "prometheus/prometheus.yml",
         "prometheus/router-token",
+        "prometheus/targets/gpus.json",
         "prometheus/targets/router.json",
         "prometheus/targets/sidecars.json",
         "prometheus/targets/tools.json",
@@ -178,6 +179,26 @@ def test_prometheus_sends_the_staged_token_to_the_router_and_its_engine_targets(
     assert jobs["narwhal-router"]["authorization"] == token_file
     assert jobs["engines"]["http_sd_configs"][0]["authorization"] == token_file
     assert all("authorization" not in jobs[name] for name in ("engines", "sidecars"))
+
+
+def test_prometheus_keeps_only_the_series_of_each_engine_gpu(mounts):
+    config = yaml.safe_load((mounts / "prometheus/prometheus.yml").read_text())
+    jobs = {job["job_name"]: job for job in config["scrape_configs"]}
+
+    assert jobs["gpus"]["file_sd_configs"] == [{"files": ["/etc/prometheus/targets/gpus.json"]}]
+    assert jobs["gpus"]["relabel_configs"] == jobs["narwhal-router"]["relabel_configs"]
+    assert jobs["gpus"]["metric_relabel_configs"] == [
+        {"source_labels": ["UUID"], "target_label": "engine_gpu", "action": "keepequal"},
+        {"regex": "engine_gpu", "action": "labeldrop"},
+    ]
+
+
+def test_staged_prometheus_configuration_passes_promtool(mounts, promtool):
+    checked = promtool(
+        "check", "config", "--syntax-only", "prometheus/prometheus.yml", folder=mounts
+    )
+
+    assert checked.returncode == 0, checked.stdout + checked.stderr
 
 
 def test_stage_artifacts_rejects_a_symlinked_mount_directory(tmp_path, single_router):

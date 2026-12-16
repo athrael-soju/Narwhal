@@ -10,16 +10,21 @@ import pytest
 from narwhal.observability.stack.make_targets import (
     FLEET_ENV,
     TARGETS_URL_ENV,
+    EngineGpu,
     alertmanager_origin,
+    engine_gpus,
     load_contract,
     main,
     metrics_authority,
+    write_contract,
     write_targets,
 )
 
 A = "http://10.0.0.1:8000"
 B = "http://10.0.0.2:8000"
 LB = "http://10.0.0.9:8080"
+GPU_A = "GPU-00000000-0000-0000-0000-00000000000a"
+GPU_B = "GPU-00000000-0000-0000-0000-00000000000b"
 
 
 @pytest.mark.parametrize(
@@ -104,7 +109,7 @@ def read(path):
     return json.loads(path.read_text())
 
 
-def test_write_targets_writes_readable_router_sidecar_and_witness_files(tmp_path):
+def test_write_targets_writes_readable_router_sidecar_witness_and_gpu_files(tmp_path):
     out = tmp_path / "targets"
 
     write_targets([A, B], LB, out)
@@ -112,8 +117,44 @@ def test_write_targets_writes_readable_router_sidecar_and_witness_files(tmp_path
     assert read(out / "router.json") == [{"targets": ["10.0.0.1:8000", "10.0.0.2:8000"]}]
     assert read(out / "sidecars.json") == []
     assert read(out / "witness.json") == []
+    assert read(out / "gpus.json") == []
     assert {path.stat().st_mode & 0o777 for path in out.iterdir()} == {0o644}
     assert out.stat().st_mode & 0o777 == 0o755
+
+
+def test_engine_gpus_name_each_gpu_with_its_engine_and_exporter():
+    gpus = engine_gpus([f"n1={GPU_A}@http://10.0.0.5:9400,n2={GPU_B}@http://10.0.0.5:9400"])
+
+    assert gpus == (
+        EngineGpu("n1", GPU_A, "10.0.0.5:9400"),
+        EngineGpu("n2", GPU_B, "10.0.0.5:9400"),
+    )
+
+
+@pytest.mark.parametrize(
+    ("entry", "cause"),
+    [
+        (f"{GPU_A}@http://10.0.0.5:9400", "IID=UUID@ORIGIN"),
+        ("n1=0@http://10.0.0.5:9400", "IID=UUID@ORIGIN"),
+        (f"n1={GPU_A}", "IID=UUID@ORIGIN"),
+        (f"n1={GPU_A}@http://10.0.0.5:9400/metrics", "HTTP origin"),
+        (f"n1={GPU_A}@http://10.0.0.5:9400,n2={GPU_A}@http://10.0.0.6:9400", "repeat a GPU"),
+    ],
+    ids=["no-engine", "index", "no-exporter", "path", "repeated"],
+)
+def test_engine_gpus_reject_an_unusable_entry(entry, cause):
+    with pytest.raises(ValueError, match=cause):
+        engine_gpus([entry])
+
+
+def test_write_contract_labels_each_gpu_target_with_its_engine_and_uuid(tmp_path):
+    contract = load_contract([A], gpus=[f"n1={GPU_A}@http://10.0.0.5:9400"])
+
+    write_contract(contract, tmp_path)
+
+    assert read(tmp_path / "gpus.json") == [
+        {"targets": ["10.0.0.5:9400"], "labels": {"iid": "n1", "engine_gpu": GPU_A}}
+    ]
 
 
 def test_main_writes_the_targets_and_names_the_routers(tmp_path, monkeypatch, capsys):

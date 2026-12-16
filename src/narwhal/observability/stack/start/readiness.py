@@ -19,6 +19,9 @@ from .stack import RENDERER_PORT, Stack
 DASHBOARDS = "/apis/dashboard.grafana.app/v2beta1/namespaces/default/dashboards"
 DASHBOARD_PATH = f"{DASHBOARDS}/narwhal-router"
 DEFAULT_READY_TIMEOUT_S = 60.0
+GPU_SERIES_QUERY = (
+    'group by (UUID) (DCGM_FI_DEV_GPU_UTIL_RATIO{job="gpus"} or DCGM_FI_DEV_GPU_UTIL{job="gpus"})'
+)
 
 
 class HttpGet(Protocol):
@@ -149,7 +152,7 @@ def _verify_targets(
     get: HttpGet,
     token: str,
 ) -> list[str]:
-    """Check the Prometheus targets against the contract and return the down router warnings."""
+    """Check the Prometheus targets against the contract and return the warnings."""
     base = prometheus.listener.url
     status, body = get(f"{base}/api/v1/targets", 2.0)
     if status != 200:
@@ -237,6 +240,50 @@ def _verify_targets(
         raise StartupError(
             f"{len(serving)} routers report narwhal_router_ready 1; expected exactly 1{named}"
         )
+    return warnings + _gpu_warnings(base, contract, active, get)
+
+
+def _gpu_warnings(base: str, contract: TargetContract, active: list, get: HttpGet) -> list[str]:
+    """Warnings for engine GPU targets that are down or report no utilization series."""
+    if not contract.gpus:
+        return []
+    rows = {
+        row["labels"].get("engine_gpu"): row
+        for row in active
+        if row.get("scrapePool") == "gpus" and isinstance(row.get("labels"), dict)
+    }
+    expected = {gpu.uuid: gpu for gpu in contract.gpus}
+    if sorted(rows) != sorted(expected):
+        raise StartupError(
+            f"Prometheus GPU targets name {sorted(rows)!r}; expected {sorted(expected)!r}"
+        )
+    if waiting := sorted(uuid for uuid, row in rows.items() if row.get("health") == "unknown"):
+        raise StartupError(f"Prometheus has yet to scrape GPU targets {', '.join(waiting)}")
+    status, body = get(
+        f"{base}/api/v1/query?{urllib.parse.urlencode({'query': GPU_SERIES_QUERY})}", 2.0
+    )
+    if status != 200:
+        raise StartupError(f"Prometheus GPU series query returned HTTP {status}")
+    data = json.loads(body).get("data")
+    result = data.get("result") if isinstance(data, dict) else None
+    reported = {
+        row["metric"].get("UUID")
+        for row in result or []
+        if isinstance(row, dict) and isinstance(row.get("metric"), dict)
+    }
+    warnings = []
+    for uuid, gpu in expected.items():
+        row = rows[uuid]
+        if row.get("health") != "up":
+            warnings.append(
+                f"Prometheus GPU target {gpu.iid} {uuid} on {gpu.exporter} reports "
+                f"{row.get('health')}: {row.get('lastError', '')}"
+            )
+        elif uuid not in reported:
+            warnings.append(
+                f"the DCGM exporter on {gpu.exporter} reports no utilization for GPU {uuid} of "
+                f"engine {gpu.iid}"
+            )
     return warnings
 
 

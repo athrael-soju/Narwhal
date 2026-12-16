@@ -1,4 +1,4 @@
-"""Prometheus discovery targets for the routers, sidecars and witness of a deployment."""
+"""Prometheus discovery targets for the routers, sidecars, witness and GPUs of a deployment."""
 
 from __future__ import annotations
 
@@ -22,8 +22,19 @@ FLEET_ENV = "NARWHAL_FLEET_NAME"
 ALERTMANAGER_ENV = "NARWHAL_ALERTMANAGER_URL"
 SIDECAR_URLS_ENV = "NARWHAL_SIDECAR_URLS"
 WITNESS_URL_ENV = "NARWHAL_WITNESS_URL"
+ENGINE_GPUS_ENV = "NARWHAL_ENGINE_GPUS"
 DEFAULT_FLEET = "default"
 FLEET_NAME = re.compile(r"[a-z0-9][a-z0-9_.-]{0,62}")
+GPU_UUID = re.compile(r"GPU-[0-9a-fA-F-]{8,}")
+
+
+@dataclass(frozen=True)
+class EngineGpu:
+    """GPU of one engine, with the DCGM exporter that reports it."""
+
+    iid: str
+    uuid: str
+    exporter: str
 
 
 @dataclass(frozen=True)
@@ -36,6 +47,7 @@ class TargetContract:
     fleet: str = DEFAULT_FLEET
     alertmanager: tuple[str, str, str] | None = None
     witness: str | None = None
+    gpus: tuple[EngineGpu, ...] = ()
 
     @property
     def engine_targets_url(self) -> str:
@@ -97,6 +109,24 @@ def alertmanager_origin(url: str) -> tuple[str, str, str]:
     return parsed.scheme, parsed.netloc, parsed.path.rstrip("/") or "/"
 
 
+def engine_gpus(values: Sequence[str]) -> tuple[EngineGpu, ...]:
+    """Engine GPUs parsed from IID=UUID@ORIGIN values, with commas between the entries."""
+    found = []
+    for entry in router_urls(values):
+        iid, _, rest = entry.partition("=")
+        uuid, _, origin = rest.partition("@")
+        if not iid or not GPU_UUID.fullmatch(uuid) or not origin:
+            raise ValueError(
+                f"engine GPU {entry!r} needs IID=UUID@ORIGIN, such as "
+                "n1=GPU-8f1c2d3e-0000-0000-0000-000000000000@http://10.0.0.5:9400"
+            )
+        found.append(EngineGpu(iid, uuid, metrics_authority(origin)))
+    uuids = [gpu.uuid for gpu in found]
+    if len(set(uuids)) != len(uuids):
+        raise ValueError(f"engine GPUs {', '.join(uuids)} repeat a GPU")
+    return tuple(found)
+
+
 def load_contract(
     urls: Sequence[str],
     targets_url: str | None = None,
@@ -105,6 +135,7 @@ def load_contract(
     fleet: str | None = None,
     alertmanager: str | None = None,
     witness: str | None = None,
+    gpus: Sequence[str] = (),
 ) -> TargetContract:
     """Target contract validated from the URLs of a deployment."""
     routers = tuple(metrics_authority(url) for url in router_urls(urls))
@@ -140,6 +171,7 @@ def load_contract(
         fleet,
         alertmanager_origin(alertmanager) if alertmanager else None,
         metrics_authority(witness) if witness else None,
+        engine_gpus(gpus),
     )
 
 
@@ -147,7 +179,7 @@ def write_contract(
     contract: TargetContract,
     targets_dir: Path = DEFAULT_TARGETS_DIR,
 ) -> None:
-    """Write the router, sidecar and witness target files of a contract."""
+    """Write the router, sidecar, witness and engine GPU target files of a contract."""
     _write_json(targets_dir / "router.json", [{"targets": list(contract.routers)}])
     _write_json(
         targets_dir / "sidecars.json",
@@ -156,6 +188,13 @@ def write_contract(
     _write_json(
         targets_dir / "witness.json",
         [{"targets": [contract.witness]}] if contract.witness else [],
+    )
+    _write_json(
+        targets_dir / "gpus.json",
+        [
+            {"targets": [gpu.exporter], "labels": {"iid": gpu.iid, "engine_gpu": gpu.uuid}}
+            for gpu in contract.gpus
+        ],
     )
 
 

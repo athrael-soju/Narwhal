@@ -13,6 +13,7 @@ from narwhal.observability.stack.artifacts import stage_artifacts, tool_target
 from narwhal.observability.stack.make_targets import (
     ALERTMANAGER_ENV,
     DEFAULT_FLEET,
+    ENGINE_GPUS_ENV,
     FLEET_ENV,
     ROUTER_URL_ENV,
     SIDECAR_URLS_ENV,
@@ -101,6 +102,13 @@ def build_parser() -> argparse.ArgumentParser:
         f"(default: {WITNESS_URL_ENV})",
     )
     parser.add_argument(
+        "--engine-gpu",
+        action="append",
+        help="engine GPU that Prometheus scrapes from the DCGM exporter on its host, as "
+        "IID=UUID@ORIGIN. Repeat the option for each GPU of each engine (default: "
+        f"{ENGINE_GPUS_ENV}, with commas between the entries)",
+    )
+    parser.add_argument(
         "--fleet-name",
         default=os.environ.get(FLEET_ENV) or DEFAULT_FLEET,
         help=f"value of the fleet label on every scraped series (default: {FLEET_ENV}, else "
@@ -132,6 +140,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             fleet=args.fleet_name,
             alertmanager=args.alertmanager_url,
             witness=args.witness_url,
+            gpus=args.engine_gpu or [os.environ.get(ENGINE_GPUS_ENV, "")],
         )
         if problem := compose_problem():
             raise StartupError(problem)

@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import io
 import urllib.error
+import urllib.parse
 from functools import partial
 
 import pytest
 
 from narwhal.observability.stack.make_targets import load_contract
 from narwhal.observability.stack.start.readiness import (
+    GPU_SERIES_QUERY,
     verify_dashboard_contract,
     wait_collection,
     wait_ready,
@@ -229,3 +231,49 @@ def test_wait_collection_times_out_naming_the_failed_check(
 ):
     with pytest.raises(StartupError, match=rf"collection exceeded 1s: .*{cause}"):
         collect(single_router, fake_get(collection | routes))
+
+
+GPU = "GPU-00000000-0000-0000-0000-00000000000a"
+GPU_CONTRACT = load_contract(["http://10.0.0.1:8000"], gpus=[f"e0={GPU}@http://10.0.1.1:9400"])
+GPU_QUERY = f"{QUERY}?{urllib.parse.urlencode({'query': GPU_SERIES_QUERY})}"
+
+
+def gpu_routes(collection, health="up", reported=(GPU,)) -> dict:
+    """Routes of a Prometheus that also scrapes one engine GPU target."""
+    gpu = target("gpus", "10.0.1.1:9400", health, iid="e0", engine_gpu=GPU)
+    rows = collection[TARGETS][1]["data"]["activeTargets"]
+    result = [{"metric": {"UUID": uuid}, "value": [0, "1"]} for uuid in reported]
+    return collection | {
+        TARGETS: active(*rows, gpu),
+        GPU_QUERY: (200, {"data": {"result": result}}),
+    }
+
+
+def test_wait_collection_returns_no_warning_for_a_reporting_gpu(collect, fake_get, collection):
+    assert collect(GPU_CONTRACT, fake_get(gpu_routes(collection))) == []
+
+
+@pytest.mark.parametrize(
+    ("health", "reported", "warning"),
+    [
+        ("down", (GPU,), f"GPU target e0 {GPU} on 10.0.1.1:9400 reports down"),
+        ("up", (), f"reports no utilization for GPU {GPU} of engine e0"),
+    ],
+    ids=["down", "no-series"],
+)
+def test_wait_collection_warns_about_a_gpu_without_readings(
+    collect, fake_get, collection, health, reported, warning
+):
+    [found] = collect(GPU_CONTRACT, fake_get(gpu_routes(collection, health, reported)))
+
+    assert warning in found
+
+
+def test_wait_collection_waits_for_the_first_gpu_scrape(collect, fake_get, collection):
+    with pytest.raises(StartupError, match=f"yet to scrape GPU targets {GPU}"):
+        collect(GPU_CONTRACT, fake_get(gpu_routes(collection, "unknown")))
+
+
+def test_wait_collection_waits_for_every_gpu_target(collect, fake_get, collection):
+    with pytest.raises(StartupError, match="GPU targets name"):
+        collect(GPU_CONTRACT, fake_get(collection))
