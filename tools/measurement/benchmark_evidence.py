@@ -16,6 +16,8 @@ import httpx
 from narwhal.deployment.ssh.reconcile import reconcile
 from narwhal.files import digest as file_digest
 from narwhal.observability.journal import rotated_path
+from tools.measurement.attainment import within_slo
+from tools.measurement.gpu_usage import gpu_readings, gpu_usage
 from tools.measurement.rows import client_row
 
 
@@ -120,11 +122,66 @@ def anonymize_timeline(timeline: list[dict]) -> list[dict]:
     return safe
 
 
+def qualified_requests(client_text: str, slo: dict) -> int:
+    """Measured requests in client records that completed within the TTFT and TPOT targets."""
+    count = 0
+    for line in client_text.splitlines():
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(row, dict) or not isinstance(row.get("metadata"), dict):
+            continue
+        if row["metadata"].get("benchmark_phase") == "warmup":
+            continue
+        count += within_slo(row, slo["ttft_s"], slo["tpot_s"])
+    return count
+
+
+def gpu_evidence(samples: list[dict], exporters: list[dict], qualified: int | None) -> dict | None:
+    """GPU usage of a point from its exporter samples, with energy per qualified request."""
+    timeline = []
+    for item in samples:
+        readings: dict[str, dict[str, float]] = {}
+        for number, exporter in enumerate(exporters):
+            text = item.get(f"gpu:{number}")
+            if isinstance(text, str):
+                found = gpu_readings(text, exporter.get("gpus") or ())
+                readings |= {f"{number}:{gpu}": reading for gpu, reading in found.items()}
+        timeline.append((item["monotonic"], readings))
+    usage = gpu_usage(timeline)
+    if usage is None:
+        return None
+    energy = usage["energy_j"]
+    usage["qualified_requests"] = qualified
+    usage["energy_per_qualified_request_j"] = (
+        energy / qualified if energy is not None and qualified else None
+    )
+    return usage
+
+
+def anonymize_gpus(usage: dict | None) -> dict | None:
+    """GPU usage with each GPU named by its position instead of its exporter and UUID."""
+    if usage is None:
+        return None
+    per_gpu = [item | {"gpu": f"gpu-{n}"} for n, item in enumerate(usage["per_gpu"], 1)]
+    return usage | {"per_gpu": per_gpu}
+
+
 class EvidenceCollector:
     """Background sampler of router and engine state during one benchmark point."""
 
-    def __init__(self, config: dict, base: str, point: dict, directory: Path, headers: dict):
+    def __init__(
+        self,
+        config: dict,
+        base: str,
+        point: dict,
+        directory: Path,
+        headers: dict,
+        slo: dict | None = None,
+    ):
         self.config = config
+        self.slo = slo
         self.base = base
         self.point = point
         self.directory = directory
@@ -146,6 +203,10 @@ class EvidenceCollector:
                 *(
                     (f"engine:{iid}", url, False)
                     for iid, url in self.config["engine_metrics_urls"].items()
+                ),
+                *(
+                    (f"gpu:{number}", exporter["url"], False)
+                    for number, exporter in enumerate(self.config.get("gpu_metrics") or [])
                 ),
             ]:
                 try:
@@ -196,10 +257,13 @@ class EvidenceCollector:
         )
         client_rows = []
         client_files = {}
+        qualified = None
         if client_path.exists():
             client_text, client_files["records"] = retain_client_file(
                 client_path, self.directory, "client-records.snapshot.jsonl"
             )
+            if self.slo is not None:
+                qualified = qualified_requests(client_text, self.slo)
             for number, line in enumerate(client_text.splitlines(), 1):
                 try:
                     client_rows.append(client_row(json.loads(line)))
@@ -249,6 +313,7 @@ class EvidenceCollector:
                     {"kind": "input_changed", "point": self.point["id"], "input": name}
                 )
         result["workload"] = self.point["workload"]
+        result["gpu"] = gpu_evidence(self.samples, self.config.get("gpu_metrics") or [], qualified)
         private_json(self.directory / "evidence.json", result)
         private_json(self.directory / "samples.json", self.samples)
         private_json(self.directory / "journal-rows.json", rows)
@@ -295,11 +360,16 @@ class EvidenceCollector:
             "journal": result["journal"],
             "counter_deltas_by_run": result["counter_deltas_by_run"],
             "role_timeline": anonymize_timeline(result["role_timeline"]),
+            "gpu": anonymize_gpus(result["gpu"]),
             "diagnostics": [
                 item
                 | {
                     "targets": [
-                        "engine-metrics" if target.startswith("engine:") else target
+                        "engine-metrics"
+                        if target.startswith("engine:")
+                        else "gpu-metrics"
+                        if target.startswith("gpu:")
+                        else target
                         for target in item["targets"]
                     ]
                 }

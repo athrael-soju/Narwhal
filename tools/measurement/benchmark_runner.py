@@ -153,6 +153,19 @@ def load_plan(path: Path) -> dict:
             raise ValueError(
                 "evidence.engine_metrics_urls requires engine names and HTTP metrics URLs"
             )
+        exporters = evidence.get("gpu_metrics", [])
+        if not isinstance(exporters, list) or any(
+            not isinstance(item, dict)
+            or not isinstance(item.get("url"), str)
+            or not item["url"].startswith(("http://", "https://"))
+            or not isinstance(item.get("gpus", []), list)
+            or not all(isinstance(gpu, str) and gpu for gpu in item.get("gpus", []))
+            for item in exporters
+        ):
+            raise ValueError(
+                "evidence.gpu_metrics requires a list of exporter HTTP metrics URLs, each with "
+                "an optional list of GPU indices or UUIDs"
+            )
         identity = evidence.get("identity")
         required = (
             "narwhal_revision",
@@ -387,7 +400,12 @@ def run(
                 try:
                     if plan.get("evidence"):
                         collector = EvidenceCollector(
-                            plan["evidence"], state_base, point, directory, state_headers
+                            plan["evidence"],
+                            state_base,
+                            point,
+                            directory,
+                            state_headers,
+                            plan.get("attainment"),
                         )
                         collector.start()
                     record["client"] = run_client(command, directory, point["client_timeout_s"])
