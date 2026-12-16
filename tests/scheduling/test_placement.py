@@ -87,6 +87,15 @@ def test_decode_leg_stays_in_producer_build(build, request_for):
     assert scheduler.schedule(leg).iid == "d3"
 
 
+def test_prefill_avoids_producer_with_only_other_build_fresh(build, request_for):
+    scheduler = build("PPDD")
+    scheduler.builds = {"p0": "current", "p1": "next", "d2": "current", "d3": "next"}
+    scheduler.stale_handoff = lambda producer, consumer: (producer, consumer) == ("p1", "d3")
+    scheduler.monitor.dispatched("p0", request_for("r0", 500))
+
+    assert scheduler.schedule(request_for("r1")).iid == "p0"
+
+
 def test_lone_next_build_engine_stays_out_of_placement(build, request_for):
     scheduler = build("PPD")
     scheduler.builds = {"p0": "current", "p1": "next", "d2": "current"}

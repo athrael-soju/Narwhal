@@ -462,7 +462,13 @@ class GlobalScheduler:
         if self.stale_handoff is None:
             return candidates
         decodes = self.role_pool(Role.DECODE, self.live_instances())
-        fresh = [inst for inst in candidates if self.has_fresh_consumer(inst.iid, decodes)]
+        fresh = [
+            inst
+            for inst in candidates
+            if self.has_fresh_consumer(
+                inst.iid, [d for d in decodes if d.iid not in self.other_builds(inst.iid)]
+            )
+        ]
         return fresh or candidates
 
     def borrows(self, request: Request, inst: Instance) -> bool:
