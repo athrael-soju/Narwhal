@@ -31,7 +31,7 @@ class EngineDialect(ABC):
     token_ids: ClassVar[bool] = True
     one_token_chunks: ClassVar[bool] = False
     reports_output_tokens: ClassVar[bool] = False
-    empty_chat_chunks: ClassVar[bool] = False
+    empty_token_chunks: ClassVar[bool] = False
     role_chunk_with_output: ClassVar[bool] = False
     keepalive_expiry_s: ClassVar[float] = 4.0
     engine_output_fields: ClassVar[tuple[str, ...]] = ("token_ids", "prompt_token_ids")

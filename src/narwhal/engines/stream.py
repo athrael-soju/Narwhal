@@ -174,6 +174,13 @@ def _chat_deltas(event: SseEvent, *, role: bool) -> bool:
     )
 
 
+def _completion_text(event: SseEvent) -> bool:
+    choices = (event.data or {}).get("choices")
+    return isinstance(choices, list) and any(
+        isinstance(choice, dict) and isinstance(choice.get("text"), str) for choice in choices
+    )
+
+
 def _has_logprobs(event: SseEvent) -> bool:
     choices = (event.data or {}).get("choices") or []
     return any(choice.get("logprobs") for choice in choices if isinstance(choice, dict))
@@ -236,11 +243,15 @@ def sse_token_bearing(event: SseEvent, dialect: EngineDialect, endpoint: str | N
         return ids is None or bool(ids)
     if sse_token_count(event) > 0:
         return True
-    # While a tool parser holds back text, TensorRT-LLM sends an empty chunk per token.
-    # SGLang does the same when logprobs are on.
-    held_back = not sse_finished(event) and _chat_deltas(event, role=False)
-    if held_back and (dialect.empty_chat_chunks or _has_logprobs(event)):
-        return True
+    # TensorRT-LLM sends a chunk for each token, with empty text when the token adds none, such
+    # as part of a multi-byte character or text that a tool parser holds back. SGLang sends empty
+    # chat chunks when logprobs are on.
+    if not sse_finished(event):
+        chat = _chat_deltas(event, role=False)
+        if dialect.empty_token_chunks and (chat or _completion_text(event)):
+            return True
+        if chat and _has_logprobs(event):
+            return True
     # SGLang sends a finish reason without text for an aborted chat stream.
     return sse_finished(event) and (not dialect.token_ids or not _aborted(event))
 

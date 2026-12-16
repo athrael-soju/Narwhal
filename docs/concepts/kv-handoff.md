@@ -75,6 +75,8 @@ The router must dispatch the decode leg within the bound after the prefill leg e
 
 Once the router dispatches a decode leg, the decode engine has a fixed time limit to return its first token, including KV transfer time. With the concurrent connector, that clock starts when the prefill leg ends and is capped at 30 s.
 
+The first token is the first stream frame that carries an output token. TensorRT-LLM streams one frame for each token, with empty text for a token that holds only part of a multi-byte character, and the router counts such a frame as a token.
+
 The router computes the limit when the decode leg starts by summing up to three parts:
 
 - `engine.first_token_timeout_s`.

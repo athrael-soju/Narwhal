@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import pytest
 
+from narwhal.backends.llamacpp.dialect import LlamacppDialect
 from narwhal.backends.sglang.dialect import SglangDialect
 from narwhal.backends.trtllm.dialect import TrtllmDialect
 from narwhal.backends.vllm.dialect import VllmDialect
@@ -107,6 +108,9 @@ def test_token_ids_collects_the_ids_of_every_choice_with_output(choices, ids):
         ({"choices": [{"delta": {}, "finish_reason": "stop"}]}, TrtllmDialect(), True),
         ({"choices": [{"delta": {"role": "assistant"}}]}, TrtllmDialect(), False),
         ({"choices": [{"delta": {"content": None}}]}, TrtllmDialect(), True),
+        ({"choices": [{"text": "", "finish_reason": None}]}, TrtllmDialect(), True),
+        ({"choices": [], "usage": {"completion_tokens": 3}}, TrtllmDialect(), False),
+        ({"choices": [{"text": "", "finish_reason": None}]}, LlamacppDialect(), False),
     ],
     ids=[
         "ids",
@@ -117,6 +121,9 @@ def test_token_ids_collects_the_ids_of_every_choice_with_output(choices, ids):
         "finish",
         "role-frame",
         "held-back",
+        "text-free-token",
+        "usage-frame",
+        "llamacpp-empty-text",
     ],
 )
 def test_sse_token_bearing_detects_a_frame_with_output(data, dialect, bearing):
