@@ -293,8 +293,8 @@ class ThresholdsOut(BaseModel):
         "one evaluation from one confirmation period plus `controller.reactive.step_s` in, "
         "when it scores the split past the move's target at least "
         "`controller.reactive.movement_margin` lower on recent demand alone and the losing "
-        "role there is at most `expand`. It is also the length of the panic streak, in "
-        "controller calls"
+        "role there is at most `expand`. `sustained_intervals` is also the length of the "
+        "panic streak, in controller calls"
     )
     dwell_s: float = Field(
         description="Seconds an engine keeps its role after a change or a join, "

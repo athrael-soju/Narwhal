@@ -11,7 +11,7 @@ Settings appear as router fleet keys such as `controller.reactive.step_s`. For t
 
 ## Roles and splits
 
-Narwhal splits its engines between two roles. Prefill engines process incoming prompts, and decode engines generate the output tokens. A split is the number of engines in each role. The role controller moves one engine at a time, keeps at least one engine in each role, and at each evaluation compares the current split with its adjacent splits, the one or two splits one engine away.
+Narwhal splits its engines between two roles. Prefill engines process incoming prompts, and decode engines generate the output tokens. A split is the number of engines in each role. The role controller moves one engine at a time, keeps at least one engine in each role, and at each evaluation compares the current split with its adjacent splits, those one engine away.
 
 An evaluation ends in one of three ways:
 
