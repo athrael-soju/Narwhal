@@ -121,7 +121,7 @@ A decode engine can lend prefill to a request only when all of these hold:
 - Every active decode stream stays within `slo.tpot_s` under the slowdown, and the prefill takes at most the profiled share of the streams' remaining time.
 - Total lent prefill (including the new prompt) plus mean handoff delay cannot exceed 80% of any waiting decode leg's remaining slack before its calibrated [first-token limit](kv-handoff.md#first-token-limit). The 80% cap leaves headroom because lent prefill is priced from an idle curve while running alongside decode batches.
 
-For a request that the prefill engine serves alone, the scheduler drops the conditions on queued decode legs and free decode slots, and leaves the handoff delay out of the slack limit.
+For a request that the prefill engine serves alone, the scheduler drops the condition on a free decode slot.
 
 ### Lender selection and queueing
 

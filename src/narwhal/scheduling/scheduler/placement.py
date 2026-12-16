@@ -448,14 +448,14 @@ class GlobalScheduler:
 
     def lender(self, request: Request) -> Callable[[Instance], bool]:
         """Predicate for the decode engines that can lend prefill to a request."""
-        if not self.prefill_on_decode or (not request.single_leg and self._decode_seats_full()):
+        if not self.prefill_on_decode or self._decode_seats_full():
             return lambda inst: False
         unusable = self.held_for_switch() | self.pinned
         if self.health is not None:
             unusable |= self.health.probation_set()
         decode_pool = {inst.iid for inst in self.role_pool(Role.DECODE, self.live_instances())}
         estimate = self.output_estimator()
-        handoff = 0.0 if request.single_leg else self.handoff_s()
+        handoff = self.handoff_s()
 
         def borrows(inst: Instance) -> bool:
             return (
