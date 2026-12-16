@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import dataclasses
 import errno
 import json
 from pathlib import Path
@@ -10,12 +9,10 @@ from pathlib import Path
 import httpx
 import pytest
 
-from narwhal.config import EngineContract, EngineSpec, FleetConfig
-from narwhal.engines.attestation import AttestationDocument, EngineIdentity, make_attestation
+from narwhal.config import EngineSpec
+from narwhal.engines.attestation import EngineIdentity
 from narwhal.engines.attestation import sign_attestation as sign
-from narwhal.engines.stream import parse_event
 from narwhal.engines.wire import LocalFailure
-from narwhal.profiling.generation import binding_digest
 from narwhal.profiling.model import Profile
 from narwhal.profiling.store import ProfileStore
 from narwhal.runtime.lifecycle import identity, join, readmission
@@ -33,28 +30,21 @@ from narwhal.serving.schemas import DrainIn
 from narwhal.serving.startup import check_startup
 from narwhal.types import Role
 
-from ..conftest import ATTESTATION_KEY, fleet_calibration, out_of_descriptors
-from .conftest import DECODE_FIT, ENGINES
+from ..conftest import out_of_descriptors
+from .conftest import (
+    DECODE_FIT,
+    ENGINES,
+    STARTED,
+    calibrated,
+    engine_url,
+    measured,
+    sidecar_url,
+    signed,
+)
 
 pytestmark = pytest.mark.anyio
-STARTED = 1_700_000_000.5
 # A nonce that a router sent in an earlier read, recorded with the reply.
 RECORDED = "1e" * 32
-
-
-def sidecar_url(iid: str) -> str:
-    """Attestation URL of an engine of the test fleet."""
-    return f"http://{iid}:8010/v1/attestation"
-
-
-def engine_url(url: str) -> str:
-    """URL of the engine whose sidecar has an attestation URL."""
-    return url.replace(":8010/v1/attestation", ":8000")
-
-
-def signed(payload: dict, nonce: str | None, url: str, engine: str | None = None) -> dict:
-    """Payload signed with the fleet's key."""
-    return sign(payload, ATTESTATION_KEY.encode(), nonce, url, engine or engine_url(url))
 
 
 def bad_signature(payload: dict, nonce: str | None, url: str) -> dict:
@@ -74,72 +64,6 @@ SIGNERS = {
     "relayed": lambda payload, nonce, url: signed(payload, nonce, sidecar_url("d1")),
     "another-engine": lambda payload, nonce, url: signed(payload, nonce, url, "http://d9:8000"),
 }
-
-
-@pytest.fixture
-def engine_requests() -> list[httpx.Request]:
-    """Requests that the fake engines and sidecars received."""
-    return []
-
-
-def attestation(built: EngineContract) -> dict:
-    """Attestation payload of an engine of the test fleet that runs a build."""
-    document = AttestationDocument(built, dict.fromkeys(built.fields(), "launch"), {"args": []})
-    return make_attestation(document, EngineIdentity(built.engine_version, STARTED))
-
-
-def digest(built: EngineContract) -> str:
-    """Generation digest of an engine of the test fleet that runs a build."""
-    return binding_digest(attestation(built))
-
-
-@pytest.fixture
-def serve(contract, engine_requests):
-    """Make a transport for engines whose sidecars sign their attestation with a signer."""
-
-    def make(signer, built=contract) -> httpx.MockTransport:
-        payload = attestation(built)
-
-        def handle(request: httpx.Request) -> httpx.Response:
-            engine_requests.append(request)
-            if request.url.path == "/v1/attestation":
-                url = str(request.url.copy_with(query=None))
-                return httpx.Response(
-                    200, json=signer(payload, request.url.params.get("nonce"), url)
-                )
-            if request.url.path in ("/version", "/server_info"):
-                return httpx.Response(200, json={"version": built.engine_version})
-            if request.url.path == "/v1/process":
-                return httpx.Response(200, json={"process_start_time_seconds": STARTED})
-            if request.url.path == "/metrics":
-                return httpx.Response(200, text=f"process_start_time_seconds {STARTED}\n")
-            return httpx.Response(404)
-
-        return httpx.MockTransport(handle)
-
-    return make
-
-
-@pytest.fixture
-def attested_router(make_router, contract, attestation_key, monkeypatch):
-    """Make a router of attested engines with an engine key, over a transport."""
-    monkeypatch.setenv("NARWHAL_TEST_ENGINE_KEY", "c3" * 32)
-
-    def make(transport: httpx.MockTransport, fleet=ENGINES, **overrides):
-        engines = [
-            EngineSpec(iid, f"http://{iid}:8000", role=role, attestation_url=sidecar_url(iid))
-            for iid, role in fleet
-        ]
-        return make_router(
-            transport,
-            engines=engines,
-            engine_contract=contract,
-            attestation_key_path=attestation_key,
-            engine_api_key_env="NARWHAL_TEST_ENGINE_KEY",
-            **overrides,
-        )
-
-    return make
 
 
 async def test_a_signed_attestation_over_the_router_nonce_passes(attested_router, serve):
@@ -169,26 +93,19 @@ async def test_bound_engine_attests_next_build(attested_router, serve, upgrade):
 
 
 @pytest.fixture
-def rollout(attested_router, serve, upgrade, monkeypatch):
-    """Make a router of p0, d0, d1 and p1 whose bound engines serve the next build."""
-    current, upgraded = serve(signed), serve(signed, upgrade)
+def rollout(attested_router, build_transport, fake_checks, upgrade):
+    """Function that makes a router of p0, d0, d1 and p1 whose bound engines run the next build."""
 
     def make(serving: tuple[str, ...], recorded: tuple[str, ...], refused: int = 0):
+        engines = build_transport(serving)
         reads = []
 
         def handle(request: httpx.Request) -> httpx.Response:
-            host, path = request.url.host, request.url.path
-            if path == "/v1/models":
-                return httpx.Response(200, json={"data": [{"id": "m"}]})
-            if path == "/v1/completions":
-                return httpx.Response(200, json={"choices": [{"text": "x"}]})
-            if path == "/pd_role_switch":
-                return httpx.Response(200, json={"success": True})
-            if (host, path) == ("d0", "/v1/attestation"):
-                reads.append(host)
+            if (request.url.host, request.url.path) == ("d0", "/v1/attestation"):
+                reads.append(request.url.host)
                 if len(reads) <= refused:
                     raise httpx.ConnectError("refused", request=request)
-            return (upgraded if host in serving else current).handle_request(request)
+            return engines.handle_request(request)
 
         transport = httpx.MockTransport(handle)
         fleet = (*ENGINES, ("p1", Role.PREFILL))
@@ -196,27 +113,7 @@ def rollout(attested_router, serve, upgrade, monkeypatch):
         router.builds.accept(upgrade, list(serving))
         for iid in recorded:
             router.builds.record(iid, upgrade)
-        handoffs: list[tuple[str, str]] = []
-
-        async def healthy(url: str) -> bool:
-            return True
-
-        async def resume_role(iid: str) -> None:
-            return None
-
-        async def start_handoff(url, *args, **kwargs):
-            return url
-
-        async def decode_handoff(producer, url, *args, **kwargs):
-            handoffs.append((httpx.URL(producer).host, httpx.URL(url).host))
-            yield [parse_event('data: {"choices": [{"text": "x"}]}')]
-
-        monkeypatch.setattr(router.engines, "healthy", healthy)
-        monkeypatch.setattr(router, "resume_role", resume_role)
-        monkeypatch.setattr(router.engines, "start_handoff", start_handoff)
-        monkeypatch.setattr(router.engines, "decode_handoff", decode_handoff)
-        monkeypatch.setattr(readmission, "profile_generation_problems", lambda *a, **k: [])
-        return router, transport, handoffs
+        return router, transport, fake_checks(router)
 
     return make
 
@@ -273,14 +170,6 @@ async def test_wave_readmission_fails_engine_without_peer_of_its_build(rollout):
     assert handoffs == []
 
 
-def measured(tmp_path: Path, builds: dict[str, EngineContract]) -> None:
-    """Write a measured profile for each engine, bound to the generation of its build."""
-    store = ProfileStore(tmp_path / "profiles.json", load=False)
-    for iid, built in builds.items():
-        fit = (1e-7, 1e-4, 0.02, 1e-4, 0.01)
-        store.put(Profile(iid, *fit, generation_digest=digest(built), **DECODE_FIT))
-
-
 def joining() -> tuple[EngineSpec, EngineSpec]:
     """Entries of p9 and d9, a prefill and a decode engine that join as a pair."""
     return tuple(  # type: ignore[return-value]
@@ -332,16 +221,6 @@ async def test_pair_join_refuses_signed_attestation_of_current_build(
     assert outcomes[1].failures == ["d9 runs the current build, not the next one"]
 
 
-def calibrated(cfg: FleetConfig, built: EngineContract, *iids: str) -> dict:
-    """Calibration document of engines of the test fleet that run a build."""
-    engines = [spec for spec in cfg.engines if spec.iid in iids]
-    starts = dict.fromkeys(iids, STARTED)
-    generations = dict.fromkeys(iids, digest(built))
-    document = fleet_calibration(dataclasses.replace(cfg, engines=engines), starts, generations)
-    document["contract_fingerprint"] = built.fingerprint()
-    return document
-
-
 async def test_startup_checks_bound_engines_against_next_build(
     attested_router, serve, contract, upgrade, tmp_path
 ):
@@ -358,8 +237,10 @@ async def test_startup_checks_bound_engines_against_next_build(
     router.builds.accept(upgrade, ["p1", "d1"])
     for iid in ("p1", "d1"):
         router.builds.record(iid, upgrade)
-    document = calibrated(router.cfg, contract, "p0", "d0")
-    document["builds"] = {upgrade.fingerprint(): calibrated(router.cfg, upgrade, "p1", "d1")}
+    specs = router.membership.by_id()
+    document = calibrated(router.cfg, contract, [specs["p0"], specs["d0"]])
+    part = calibrated(router.cfg, upgrade, [specs["p1"], specs["d1"]])
+    document["builds"] = {upgrade.fingerprint(): part}
     path.write_text(json.dumps(document))
 
     await check_startup(router, standby=False)
