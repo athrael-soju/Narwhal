@@ -110,6 +110,17 @@ class _Readmission:
         self.fingerprint = ""
 
     async def run(self) -> ValidationOutcome:
+        """Run the checks, and restore the build recorded for each engine if one fails."""
+        builds = self.router.builds
+        earlier = {iid: builds.contract(builds.build(iid)) for iid in self.engines}
+        outcome = await self._validate()
+        if not outcome.passed:
+            restored = [builds.record(iid, contract) for iid, contract in earlier.items()]
+            if any(restored):
+                self.router.sync_builds()
+        return outcome
+
+    async def _validate(self) -> ValidationOutcome:
         outcome = self.outcome
         if not self._policy_allows():
             return outcome

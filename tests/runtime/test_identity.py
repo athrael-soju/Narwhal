@@ -15,6 +15,7 @@ from narwhal.engines.attestation import sign_attestation as sign
 from narwhal.engines.wire import LocalFailure
 from narwhal.profiling.model import Profile
 from narwhal.profiling.store import ProfileStore
+from narwhal.runtime import state as handoff_state
 from narwhal.runtime.lifecycle import identity, join, readmission
 from narwhal.runtime.lifecycle.identity import (
     allow_profile_recovery,
@@ -22,7 +23,7 @@ from narwhal.runtime.lifecycle.identity import (
     capture_process_identities,
     check_process_identities,
 )
-from narwhal.runtime.lifecycle.join import join_pair
+from narwhal.runtime.lifecycle.join import join_engine, join_pair
 from narwhal.runtime.lifecycle.readmission import _Readmission, validate_readmission
 from narwhal.runtime.lifecycle.records import ValidationOutcome
 from narwhal.serving.lifecycle_api import _drain
@@ -168,6 +169,59 @@ async def test_wave_readmission_fails_engine_without_peer_of_its_build(rollout):
         "d0": ["fabric validation requires a peer of its build in the wave"]
     }
     assert handoffs == []
+
+
+D8 = EngineSpec("d8", "http://d8:8000", Role.DECODE, attestation_url=sidecar_url("d8"))
+
+
+@pytest.fixture
+async def stale(rollout, contract, upgrade, tmp_path):
+    """Router whose readmission of d0 on the next build failed, its transport and its outcome."""
+    router, transport, _ = rollout(("d0",), ())
+    measured(tmp_path, dict.fromkeys(router.membership.ids, contract))
+    document = calibrated(router.cfg, contract, [*router.membership.specs, D8])
+    part = calibrated(router.cfg, upgrade, [router.membership.spec("p1")])
+    document["builds"] = {upgrade.fingerprint(): part}
+    path = router.cfg.first_token_calibration_path = tmp_path / "calibration.json"
+    path.write_text(json.dumps(document))
+    router.scheduler.eject("d0", "liveness")
+    router.lifecycle.process_starts.update(dict.fromkeys(router.membership.ids, STARTED))
+    outcome = await validate_readmission(router, ["d0"], wave=False, transport=transport)
+    return router, transport, outcome
+
+
+async def test_failed_readmission_keeps_earlier_build_for_join(stale, contract, tmp_path):
+    router, transport, failed = stale
+    measured(tmp_path, dict.fromkeys([*router.membership.ids, "d8"], contract))
+
+    joined = await join_engine(router, D8, transport=transport)
+
+    assert "has no samples for d0" in failed.failures["d0"][0]
+    assert (joined.joined, joined.failures) == (True, [])
+    assert router.builds.build("d0") == "current"
+
+
+async def test_failed_readmission_keeps_earlier_build_for_restart(
+    stale, attested_router, build_transport, tmp_path
+):
+    router, _, _ = stale
+    handoff_state.persist(router)
+    fleet = (*ENGINES, ("p1", Role.PREFILL))
+    restarted = attested_router(
+        build_transport(()),
+        fleet,
+        backend="sglang",
+        connector="mooncake",
+        first_token_calibration_path=tmp_path / "calibration.json",
+        resume=True,
+    )
+
+    await check_startup(restarted, standby=False)
+
+    assert restarted.builds.on_next == set()
+    assert restarted.first_token_calibration.engines == dict.fromkeys(
+        ["p0", "d0", "d1", "p1"], "measured"
+    )
 
 
 def joining() -> tuple[EngineSpec, EngineSpec]:
