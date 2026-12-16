@@ -252,6 +252,20 @@ async def test_verify_calibration_reads_build_part_by_fingerprint(
     assert (restarted.engines["e0"], restarted.engines["e2"]) == ("reused", upgraded[1])
 
 
+@pytest.mark.anyio
+async def test_verify_calibration_labels_engine_missing_from_build_part(
+    upgrading, engines, tmp_path
+):
+    cfg, builds, document, _ = upgrading
+    part = attested_document(tmp_path, engines, UPGRADE, "e2")
+    write(cfg, document | {"builds": {UPGRADE.fingerprint(): part}})
+
+    check = await verify_calibration(cfg, transport=engines.transport, builds=builds)
+
+    assert check.status == "uncalibrated"
+    assert check.engines == dict.fromkeys(["e0", "e1", "e2"], "measured") | {"e3": "uncalibrated"}
+
+
 def test_a_check_at_new_process_starts_reuses_the_calibration():
     check = CalibrationCheck(
         "measured",

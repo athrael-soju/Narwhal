@@ -1617,7 +1617,7 @@ class FirstTokenCalibrationOut(BaseModel):
     status: Literal["measured", "reused", "uncalibrated"] = Field(
         description="`measured` when every engine runs the calibrated process, `reused` when an"
         " engine restarted since the capture, `uncalibrated` without a calibration or while the"
-        " calibration file lacks the document of the next engine build that an engine runs"
+        " router labels an engine `uncalibrated`"
     )
     captured_at_unix: float | None = Field(
         description="Unix time of the calibration capture. Null when every engine is uncalibrated"
@@ -1628,8 +1628,8 @@ class FirstTokenCalibrationOut(BaseModel):
     )
     engines: dict[str, Literal["measured", "reused", "uncalibrated"]] = Field(
         description="`measured`, `reused` or `uncalibrated` for each engine, by engine ID. "
-        "`uncalibrated` marks an engine of the next engine build while the calibration file "
-        "lacks the document of that build"
+        "The router labels an engine of the next engine build `uncalibrated` while the "
+        "calibration file lacks the document of that build or that document lacks the engine"
     )
 
 

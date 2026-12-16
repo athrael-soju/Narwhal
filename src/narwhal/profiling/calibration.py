@@ -366,14 +366,18 @@ async def verify_calibration(
     uncovered: dict[str, EngineLabel] = {}
     for build, contract, members in _build_groups(cfg, engines, builds):
         part = build_evidence(document, contract)
-        if part is None and build == NEXT:
+        if build == NEXT:
             # The router refuses a pair join, a promotion and a next-build join or readmission
             # until this document covers every engine of the next build.
+            urls = None if part is None else part.get("engine_urls")
+            covered = [spec for spec in members if isinstance(urls, dict) and spec.iid in urls]
             for spec in members:
-                if live is None or spec.iid in live:
+                if spec not in covered and (live is None or spec.iid in live):
                     uncovered[spec.iid] = "uncalibrated"
-            continue
-        if part is None:
+            members = covered
+            if part is None or not members:
+                continue
+        elif part is None:
             part = document
         problems.extend(evidence_problems(cfg, part, engines=members, contract=contract))
         if not isinstance(part.get("generations"), dict):
