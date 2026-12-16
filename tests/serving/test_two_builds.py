@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import asyncio
 
+import httpx
 import pytest
 
 from narwhal.profiling.store import ProfileStore
+from narwhal.runtime.transfer_refresh import refresh_consumers, refresh_idle_consumers
 from narwhal.serving.policy import ServingPolicy
 from narwhal.types import Phase, Request, Role
 
@@ -141,18 +143,60 @@ async def test_leg_waits_for_first_seat_of_its_build(
     assert [len(engines.legs(iid)) for iid in ("d0", "d1", "d2")] == [1, 2, 0]
 
 
-@pytest.mark.parametrize("suspect", ["p1", "d1"])
-async def test_inference_probe_pairs_suspect_within_its_build(
-    build, connect, make_config, engines, two_builds, suspect
-):
-    fleet = [("p0", Role.PREFILL), ("p1", Role.PREFILL), ("d0", Role.DECODE), ("d1", Role.DECODE)]
+@pytest.fixture
+async def sglang_builds(build, connect, make_config, two_builds):
+    """Router of an SGLang fleet whose p1 and d1 run the next build."""
+    fleet = [("p0", Role.PREFILL), ("p1", Role.PREFILL)]
+    fleet += [("d0", Role.DECODE), ("d1", Role.DECODE), ("d2", Role.DECODE)]
     app = build(make_config(fleet, backend="sglang", connector="mooncake"))
-    router = app.state.router
-    two_builds(router, ["p1", "d1"])
+    two_builds(app.state.router, ["p1", "d1"])
     await connect(app)
+    return app.state.router
+
+
+@pytest.mark.parametrize("suspect", ["p1", "d1"])
+async def test_inference_probe_pairs_suspect_within_its_build(sglang_builds, engines, suspect):
+    router = sglang_builds
 
     router.verifier.start(suspect, "verify_inference")
     await asyncio.gather(*router.verifier.tasks)
 
     probed = {host for host, path, _ in engines.requests if path == "/v1/completions"}
     assert probed == {"p1", "d1"}
+
+
+async def make_stale(router, engines, *paths: tuple[str, str]) -> None:
+    """Refresh every decode engine, then make the path of each producer and consumer stale."""
+    router.lifecycle_transport = httpx.MockTransport(engines.http)
+    for inst in router.monitor.pool(Role.DECODE):
+        engines.queue(f"{inst.iid}/pd_role_switch", *[(200, {"success": True})] * 2)
+        assert await router.refresh_transfer_state(inst.iid) is None
+    for producer, consumer in paths:
+        router.note_handoff(producer, consumer)
+        engines.queue(f"{producer}/pd_role_switch", (200, {"success": True}))
+        assert await router.switch_role(producer, Role.PREFILL) is None
+    engines.requests.clear()
+
+
+@pytest.mark.parametrize(("producer", "refreshed"), [("p0", True), ("p1", False)])
+async def test_transfer_refresh_skips_producer_of_other_build(
+    sglang_builds, engines, producer, refreshed
+):
+    router = sglang_builds
+    await make_stale(router, engines, (producer, "d0"))
+
+    await refresh_idle_consumers(router)
+
+    assert bool(engines.legs("d0")) is refreshed
+
+
+async def test_transfer_refresh_holds_consumer_of_build_without_fresh_one(sglang_builds, engines):
+    router = sglang_builds
+    await make_stale(router, engines, ("p0", "d0"), ("p1", "d1"))
+    for iid, legs in (("d0", 1), ("d1", 2)):
+        resident = router.monitor.instances[iid].decode
+        resident.update({f"{iid}-{n}": Request(f"{iid}-{n}", 8) for n in range(legs)})
+
+    refresh_consumers(router)
+
+    assert router.transfer_refresh.held == "d1"
