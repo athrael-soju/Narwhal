@@ -40,7 +40,9 @@ In a fleet with `engine_contract`, one failed connection stops new placements on
 
 !!! note "A first-token timeout does not eject the engine"
 
-    A missed first-token limit (which includes KV transfer time) counts as `overload` and does not trigger a timed hold. A request that the prefill engine serves alone is the exception: its missed first token counts as `timeout`, which can trigger a timed hold. As long as the engine passes health checks, the scheduler keeps placing traffic on it. The router also records the timeout as a risk event for the role controller. See [KV handoff](kv-handoff.md#first-token-limit) and [Role control](role-control.md#demand-evidence).
+    A missed first-token limit (which includes KV transfer time) counts as `overload` and does not trigger a timed hold. As long as the engine passes health checks, the scheduler keeps placing traffic on it. The router also records the timeout as a risk event for the role controller. See [KV handoff](kv-handoff.md#first-token-limit) and [Role control](role-control.md#demand-evidence).
+
+    A request that the prefill engine serves alone is the exception. When its first token misses `serving.prefill_timeout_s`, the router counts a `timeout` failure in place of the `overload` failure and the risk event, and that failure can trigger a timed hold.
 
 Three failure classes leave engine health streaks unchanged:
 

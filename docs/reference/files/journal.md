@@ -139,7 +139,7 @@ For the status codes and error types of each outcome, see [Completion routes](..
 | `backlog_s` | float or null | Priced placement minus `own_prefill_s`. |
 | `elapsed_s` | float | Time since arrival when the router priced the request. |
 | `handoff_s` | float | KV handoff time that the scheduler adds. `0.0` when the prefill engine serves the request alone. |
-| `decode_wait_s` | float | Projected decode-leg wait behind lent prefill on decode engines. `0.0` unless `serving.prefill_on_decode` is set. |
+| `decode_wait_s` | float | Projected decode-leg wait behind lent prefill on decode engines. `0.0` when `serving.prefill_on_decode` is `false` or the prefill engine serves the request alone. |
 | `price_s` | float or null | `elapsed_s`, plus the larger of the placement price and `decode_wait_s`, plus `handoff_s`. Null when no engine has a price. |
 | `slot_wait_s` | float | Projected wait for a decode slot. Written when the decode admission check ran. |
 | `slot_headroom_s` | float | Headroom that the decode check added to `slot_wait_s`. `0.0` when `slot_wait_s` is zero. Written with `slot_wait_s`. |

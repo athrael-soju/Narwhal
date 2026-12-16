@@ -880,6 +880,15 @@ async def test_a_decode_without_a_first_token_in_time_answers_504(
     assert "no first token within" in journal()[0]["error"]
 
 
+async def test_a_failed_decode_journals_its_leg(build, connect, make_config, engines, journal):
+    engines.queue("d0", (500, "boom"))
+    client = await connect(build(make_config(serving=_serving(max_attempts=1))))
+
+    await client.post("/v1/completions", json=PROMPT)
+
+    assert "decode leg against http://d0" in journal()[0]["error"]
+
+
 @pytest.mark.parametrize(
     ("lent_tokens", "reply", "status"),
     [

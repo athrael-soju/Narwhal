@@ -728,7 +728,7 @@ class EngineClient:
         lost: Callable[[], bool] | None = None,
         leg_label: str = "decode",
     ) -> AsyncGenerator[list[SseEvent], None]:
-        """Stream the decode leg as batches of SSE events, within its first-token limit."""
+        """Stream a decode leg or a one-token call as batches of SSE events."""
         try:
             leg = self.kv.decode_body(
                 body, result=kv_params, rendezvous=rendezvous, url=url, endpoint=endpoint
