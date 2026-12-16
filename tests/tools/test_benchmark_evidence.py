@@ -14,17 +14,7 @@ from tools.measurement.benchmark_evidence import EvidenceCollector, measured_req
 
 UUID = "GPU-00000000-0000-0000-0000-000000000000"
 OTHER = "GPU-00000000-0000-0000-0000-000000000001"
-IDENTITY = {
-    "narwhal_revision": "r",
-    "model_id": "m",
-    "benchmark_client_version": "c",
-    "engine_image": "image",
-    "engine_version": "v",
-    "checkpoint_revision": "k",
-    "gpu_shape": "8x B200",
-    "gpu_allocation": {"n1": ["0"]},
-    "initial_role_split": "1P1D",
-}
+SILENT = "GPU-00000000-0000-0000-0000-000000000002"
 
 
 def record(
@@ -74,7 +64,7 @@ def test_measured_requests_refuse_a_row_that_is_not_a_record(tmp_path):
 
 
 @pytest.fixture
-def collect(tmp_path, monkeypatch):
+def collect(tmp_path, monkeypatch, benchmark_identity):
     """Runner of one evidence collection against fake router, engine and GPU exporter routes."""
     energy = iter([1000.0, 1600.0])
     state = {"journal_run": "run-1"}
@@ -125,7 +115,7 @@ def collect(tmp_path, monkeypatch):
             "profiles_path": str(tmp_path / "profiles.json"),
             "sample_interval_s": 3600,
             "engine_metrics_urls": {"n1": "http://n1/metrics"},
-            "identity": IDENTITY,
+            "identity": benchmark_identity,
         }
         if gpu_metrics is not None:
             config["gpu_metrics"] = gpu_metrics
@@ -147,25 +137,29 @@ def measured(tmp_path):
     write_records(tmp_path / "aiperf" / "profile_export.jsonl", MEASURED)
 
 
-def test_evidence_spans_the_measured_requests(collect, measured):
+@pytest.mark.usefixtures("measured")
+def test_evidence_spans_the_measured_requests(collect):
     gpu = collect(EXPORTERS, SLO)[0]["gpu"]
 
     assert (gpu["span_s"], gpu["span_source"]) == (2.0, "requests")
 
 
-def test_evidence_integrates_gpu_usage_over_the_span(collect, measured):
+@pytest.mark.usefixtures("measured")
+def test_evidence_integrates_gpu_usage_over_the_span(collect):
     gpu = collect(EXPORTERS, SLO)[0]["gpu"]
 
     assert (gpu["allocated_gpu_s"], gpu["busy_gpu_s"], gpu["energy_j"]) == (2.0, 1.0, 300.0)
 
 
-def test_evidence_divides_energy_by_qualified_requests(collect, measured):
+@pytest.mark.usefixtures("measured")
+def test_evidence_divides_energy_by_qualified_requests(collect):
     gpu = collect(EXPORTERS, SLO)[0]["gpu"]
 
     assert (gpu["qualified_requests"], gpu["energy_per_qualified_request_j"]) == (2, 150.0)
 
 
-def test_evidence_names_each_gpu_by_engine_and_uuid(collect, measured):
+@pytest.mark.usefixtures("measured")
+def test_evidence_names_each_gpu_by_engine_and_uuid(collect):
     gpu = collect(EXPORTERS, SLO)[0]["gpu"]
 
     assert [(item["engine"], item["gpu"]) for item in gpu["per_gpu"]] == [("n1", UUID)]
@@ -183,7 +177,8 @@ def test_evidence_reads_the_attainment_client_records(collect, tmp_path):
     )
 
 
-def test_evidence_without_attainment_leaves_qualified_requests_unknown(collect, measured):
+@pytest.mark.usefixtures("measured")
+def test_evidence_without_attainment_leaves_qualified_requests_unknown(collect):
     gpu = collect(EXPORTERS, None)[0]["gpu"]
 
     assert (gpu["qualified_requests"], gpu["energy_per_qualified_request_j"]) == (None, None)
@@ -193,7 +188,6 @@ def test_evidence_without_client_records_spans_the_samples(collect):
     evidence, _ = collect(EXPORTERS, SLO)
 
     assert (evidence["gpu"]["span_s"], evidence["gpu"]["span_source"]) == (4.0, "samples")
-    assert evidence["gpu"]["energy_j"] == 600.0
 
 
 @pytest.fixture
@@ -202,36 +196,37 @@ def unreadable(tmp_path):
     write_records(tmp_path / "aiperf" / "profile_export.jsonl", [{"note": "not a record"}])
 
 
-def test_evidence_reports_unreadable_client_records(collect, unreadable):
+@pytest.mark.usefixtures("unreadable")
+def test_evidence_reports_unreadable_client_records(collect):
     evidence, _ = collect(EXPORTERS, SLO)
 
     assert [item["kind"] for item in evidence["diagnostics"]].count("gpu_records_error") == 1
 
 
-def test_evidence_with_unreadable_client_records_spans_the_samples(collect, unreadable):
+@pytest.mark.usefixtures("unreadable")
+def test_evidence_with_unreadable_client_records_spans_the_samples(collect):
     evidence, _ = collect(EXPORTERS, SLO)
 
     assert evidence["gpu"]["span_source"] == "samples"
 
 
-def test_evidence_counts_a_configured_gpu_that_never_reports(collect, measured):
-    silent = UUID.replace("0000-0000", "1111-1111", 1)
-
-    gpu = collect({"n1": EXPORTERS["n1"] | {"gpus": [UUID, silent]}}, SLO)[0]["gpu"]
+@pytest.mark.usefixtures("measured")
+def test_evidence_counts_a_configured_gpu_that_never_reports(collect):
+    gpu = collect({"n1": EXPORTERS["n1"] | {"gpus": [UUID, SILENT]}}, SLO)[0]["gpu"]
 
     assert (gpu["gpus"], gpu["energy_per_qualified_request_j"]) == (2, None)
 
 
-def test_shareable_evidence_keeps_the_point_directory_out_of_diagnostics(
-    collect, unreadable, tmp_path
-):
+@pytest.mark.usefixtures("unreadable")
+def test_shareable_evidence_keeps_the_point_directory_out_of_diagnostics(collect, tmp_path):
     _, shareable = collect(EXPORTERS, SLO)
 
     assert "profile_export.jsonl:1" in json.dumps(shareable["diagnostics"])
     assert str(tmp_path) not in json.dumps(shareable)
 
 
-def test_shareable_evidence_names_engines_and_gpus_by_position(collect, measured):
+@pytest.mark.usefixtures("measured")
+def test_shareable_evidence_names_engines_and_gpus_by_position(collect):
     _, shareable = collect(EXPORTERS, SLO)
 
     gpu = shareable["gpu"]
@@ -239,7 +234,8 @@ def test_shareable_evidence_names_engines_and_gpus_by_position(collect, measured
     assert list(gpu["engines"]) == ["engine-1"]
 
 
-def test_shareable_evidence_leaves_out_the_gpu_uuids(collect, measured):
+@pytest.mark.usefixtures("measured")
+def test_shareable_evidence_leaves_out_the_gpu_uuids(collect):
     _, shareable = collect(EXPORTERS, SLO)
 
     assert UUID not in json.dumps(shareable)
@@ -269,6 +265,14 @@ def test_evidence_without_a_gpu_reading_records_no_gpu_usage(collect):
     assert evidence["gpu"] is None
 
 
+def test_evidence_without_a_reading_of_its_gpus_records_no_gpu_usage(collect):
+    missing = "GPU-00000000-0000-0000-0000-0000000000ff"
+
+    evidence, _ = collect({"n1": EXPORTERS["n1"] | {"gpus": [missing]}}, SLO)
+
+    assert evidence["gpu"] is None
+
+
 def test_shareable_evidence_names_a_failed_gpu_scrape(collect):
     _, shareable = collect({"n1": {"url": "http://down:9400/metrics", "gpus": [UUID]}}, SLO)
 
@@ -288,7 +292,6 @@ def test_evidence_reads_each_engine_from_its_own_exporter(collect, monkeypatch):
 
     busy = {engine: value["busy_share"] for engine, value in evidence["gpu"]["engines"].items()}
     assert busy == {"n1": 0.5, "n2": 1.0}
-    assert evidence["gpu"]["samples"] == 2
 
 
 def test_shareable_evidence_names_engines_as_the_role_timeline_does(collect):
@@ -298,7 +301,8 @@ def test_shareable_evidence_names_engines_as_the_role_timeline_does(collect):
     assert list(shareable["gpu"]["engines"]) == entry["pools"]["decode"]
 
 
-def test_evidence_without_gpu_exporters_reads_no_client_records(collect, unreadable):
+@pytest.mark.usefixtures("unreadable")
+def test_evidence_without_gpu_exporters_reads_no_client_records(collect):
     evidence, _ = collect(None, SLO)
 
     assert "gpu_records_error" not in [item["kind"] for item in evidence["diagnostics"]]

@@ -143,7 +143,7 @@ def test_engine_gpus_name_each_gpu_with_its_engine_and_exporter():
         (f"n1={GPU_A}@http://10.0.0.5:9400/metrics", "HTTP origin"),
         (
             f"n1={GPU_A}@http://10.0.0.5:9400,n2={GPU_A}@http://10.0.0.6:9400",
-            f"{GPU_A} appear more than once",
+            f"GPUs {GPU_A} appear more than once",
         ),
     ],
     ids=[

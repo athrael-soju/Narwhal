@@ -127,16 +127,25 @@ ENGINE_GPU_RULES = [
 ]
 
 
+def gpu_job(objects: dict) -> dict:
+    """GPU scrape job of the chart's Prometheus configuration."""
+    config = yaml.safe_load(objects["ConfigMap", "prometheus"]["data"]["prometheus.yml"])
+    return next(job for job in config["scrape_configs"] if job["job_name"] == "gpus-kubernetes")
+
+
 @pytest.mark.slow
 def test_the_chart_prometheus_keeps_engine_pod_gpu_series(tmp_path):
     objects = render(chart_check.gpu_metrics(), tmp_path)
 
-    config = yaml.safe_load(objects["ConfigMap", "prometheus"]["data"]["prometheus.yml"])
-    jobs = {job["job_name"]: job for job in config["scrape_configs"]}
-    [discovery] = jobs["gpus-kubernetes"]["kubernetes_sd_configs"]
+    assert gpu_job(objects)["metric_relabel_configs"] == ENGINE_GPU_RULES
+
+
+@pytest.mark.slow
+def test_the_chart_gpu_job_selects_gpu_operator_exporter_pods_by_default(tmp_path):
+    [discovery] = gpu_job(render(chart_check.gpu_metrics(), tmp_path))["kubernetes_sd_configs"]
+
     assert discovery["namespaces"] == {"names": ["gpu-operator"]}
     assert discovery["selectors"] == [{"role": "pod", "label": "app=nvidia-dcgm-exporter"}]
-    assert jobs["gpus-kubernetes"]["metric_relabel_configs"] == ENGINE_GPU_RULES
 
 
 @pytest.mark.slow
@@ -191,13 +200,18 @@ def test_the_chart_prometheus_mounts_no_token_without_gpu_metrics(tmp_path):
 
 
 @pytest.mark.slow
+def test_the_cluster_gpu_monitor_selects_gpu_operator_exporter_pods_by_default(tmp_path):
+    spec = render(chart_check.cluster_gpu_metrics(), tmp_path)["PodMonitor", "narwhal-gpus"]["spec"]
+
+    assert spec["namespaceSelector"] == {"matchNames": ["gpu-operator"]}
+    assert spec["selector"] == {"matchLabels": {"app": "nvidia-dcgm-exporter"}}
+
+
+@pytest.mark.slow
 def test_the_cluster_gpu_monitor_keeps_engine_pod_gpu_series(tmp_path):
     objects = render(chart_check.cluster_gpu_metrics(), tmp_path)
 
-    spec = objects["PodMonitor", "narwhal-gpus"]["spec"]
-    [endpoint] = spec["podMetricsEndpoints"]
-    assert spec["namespaceSelector"] == {"matchNames": ["gpu-operator"]}
-    assert spec["selector"] == {"matchLabels": {"app": "nvidia-dcgm-exporter"}}
+    [endpoint] = objects["PodMonitor", "narwhal-gpus"]["spec"]["podMetricsEndpoints"]
     assert endpoint["metricRelabelings"][-2:] == [
         {
             "action": "keep",
@@ -265,24 +279,28 @@ def test_the_chart_gpu_job_names_its_series_gpus(tmp_path):
 @pytest.mark.slow
 def test_the_chart_gpu_job_reads_the_configured_exporter(tmp_path):
     values = chart_check.gpu_metrics()
-    values["monitoring"]["fleet"] = "prod"
     values["monitoring"]["gpuMetrics"] |= {
         "namespace": "dcgm",
         "podLabels": {"app": "dcgm-exporter", "release": "dcgm"},
         "port": "dcgm",
     }
 
-    objects = render(values, tmp_path)
+    job = gpu_job(render(values, tmp_path))
 
-    config = yaml.safe_load(objects["ConfigMap", "prometheus"]["data"]["prometheus.yml"])
-    job = next(job for job in config["scrape_configs"] if job["job_name"] == "gpus-kubernetes")
     [discovery] = job["kubernetes_sd_configs"]
     assert discovery["namespaces"] == {"names": ["dcgm"]}
     assert discovery["selectors"] == [{"role": "pod", "label": "app=dcgm-exporter,release=dcgm"}]
-    assert (job["relabel_configs"][0]["regex"], job["relabel_configs"][-1]["replacement"]) == (
-        "dcgm",
-        "prod",
-    )
+    assert job["relabel_configs"][0]["regex"] == "dcgm"
+
+
+@pytest.mark.slow
+def test_the_chart_gpu_job_labels_its_series_with_the_configured_fleet(tmp_path):
+    values = chart_check.gpu_metrics()
+    values["monitoring"]["fleet"] = "prod"
+
+    job = gpu_job(render(values, tmp_path))
+
+    assert job["relabel_configs"][-1] == {"target_label": "fleet", "replacement": "prod"}
 
 
 @pytest.mark.slow

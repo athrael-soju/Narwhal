@@ -48,8 +48,8 @@ def test_start_stages_the_targets_launches_the_stack_and_reports_each_service(
     assert "Grafana ready at http://127.0.0.1:3000" in out
 
 
-def test_start_prints_each_collection_warning_with_its_output(
-    stack, fake_get, healthy_services, collection, single_router, capsys, monkeypatch
+def test_start_prints_collection_warnings_to_stdout(
+    stack, fake_get, healthy_services, single_router, capsys, monkeypatch
 ):
     monkeypatch.setattr(cli, "wait_collection", lambda *args, **kwargs: ["engine e0 is down"])
 
@@ -57,7 +57,7 @@ def test_start_prints_each_collection_warning_with_its_output(
         {"NARWHAL_ROUTER_TOKEN": TOKEN},
         stack,
         single_router,
-        get=fake_get(healthy_services | collection),
+        get=fake_get(healthy_services),
         target_writer=lambda contract, tools, token: None,
     )
 

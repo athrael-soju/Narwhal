@@ -218,18 +218,32 @@ def test_prometheus_sends_the_staged_token_to_the_router_and_its_engine_targets(
     assert all("authorization" not in jobs[name] for name in ("engines", "sidecars"))
 
 
-def test_prometheus_keeps_only_the_series_of_each_engine_gpu(mounts):
+def staged_jobs(mounts) -> dict:
+    """Scrape jobs of the staged Prometheus configuration, by name."""
     config = yaml.safe_load((mounts / "prometheus/prometheus.yml").read_text())
-    jobs = {job["job_name"]: job for job in config["scrape_configs"]}
+    return {job["job_name"]: job for job in config["scrape_configs"]}
 
-    assert jobs["gpus"]["file_sd_configs"] == [{"files": ["/etc/prometheus/targets/gpus.json"]}]
+
+def test_prometheus_reads_the_gpu_targets_from_their_file(mounts):
+    files = staged_jobs(mounts)["gpus"]["file_sd_configs"]
+
+    assert files == [{"files": ["/etc/prometheus/targets/gpus.json"]}]
+
+
+def test_prometheus_labels_the_gpu_series_with_the_fleet(mounts):
+    jobs = staged_jobs(mounts)
+
     assert jobs["gpus"]["relabel_configs"] == jobs["narwhal-router"]["relabel_configs"]
-    assert jobs["gpus"]["metric_relabel_configs"] == [
+
+
+def test_prometheus_keeps_only_the_series_of_each_engine_gpu(mounts):
+    assert staged_jobs(mounts)["gpus"]["metric_relabel_configs"] == [
         {"source_labels": ["UUID"], "target_label": "engine_gpu", "action": "keepequal"},
         {"regex": "engine_gpu", "action": "labeldrop"},
     ]
 
 
+@pytest.mark.slow
 def test_staged_prometheus_configuration_passes_promtool(mounts, promtool):
     checked = promtool(
         "check", "config", "--syntax-only", "prometheus/prometheus.yml", folder=mounts

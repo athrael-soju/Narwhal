@@ -76,3 +76,19 @@ def tree(tmp_path: Path) -> Callable[[Mapping[str, str | bytes]], Path]:
         return tmp_path
 
     return write
+
+
+@pytest.fixture
+def benchmark_identity() -> dict[str, object]:
+    """Identity block of a benchmark plan's evidence, for one engine on one GPU."""
+    return {
+        "narwhal_revision": "r",
+        "model_id": "m",
+        "benchmark_client_version": "c",
+        "engine_image": "image",
+        "engine_version": "v",
+        "checkpoint_revision": "k",
+        "gpu_shape": "8x B200",
+        "gpu_allocation": {"n1": ["0"]},
+        "initial_role_split": "1P1D",
+    }

@@ -258,17 +258,6 @@ EVIDENCE = {
     "profiles_path": "profiles.json",
     "sample_interval_s": 1,
     "engine_metrics_urls": {"n1": "http://10.0.1.1:8001/metrics"},
-    "identity": {
-        "narwhal_revision": "r",
-        "model_id": "m",
-        "benchmark_client_version": "c",
-        "engine_image": "image",
-        "engine_version": "v",
-        "checkpoint_revision": "k",
-        "gpu_shape": "8x B200",
-        "gpu_allocation": {"n1": ["0"]},
-        "initial_role_split": "1P1D",
-    },
 }
 
 
@@ -281,19 +270,31 @@ EVIDENCE = {
         {"n1": {"url": EXPORTER, "gpus": [""]}},
         {"n1": {"url": EXPORTER, "gpus": ["0"]}},
         {"n1": {"url": EXPORTER, "gpus": ["GPU-0"]}},
+        {"n1": {"url": EXPORTER, "gpus": [f"{GPU}/1/0"]}},
     ],
-    ids=["unknown-engine", "not-http", "no-gpu", "empty-gpu", "index", "short-uuid"],
+    ids=["unknown-engine", "not-http", "no-gpu", "empty-gpu", "index", "short-uuid", "uuid-suffix"],
 )
-def test_evidence_refuses_an_unusable_gpu_exporter(tmp_path, exporters):
+def test_evidence_refuses_an_unusable_gpu_exporter(tmp_path, exporters, benchmark_identity):
     path, _ = plan_file(tmp_path)
-    evidence = EVIDENCE | {"gpu_metrics": exporters}
+    evidence = EVIDENCE | {"identity": benchmark_identity, "gpu_metrics": exporters}
     path.write_text(json.dumps(json.loads(path.read_text()) | {"evidence": evidence}))
 
     with pytest.raises(ValueError, match=r"evidence\.gpu_metrics"):
         benchmark_runner.load_plan(path)
 
 
-def test_router_run_gives_the_evidence_collector_the_attainment_slo(tmp_path, serve, monkeypatch):
+def test_evidence_accepts_a_gpu_exporter(tmp_path, benchmark_identity):
+    path, _ = plan_file(tmp_path)
+    exporters = {"n1": {"url": EXPORTER, "gpus": [GPU]}}
+    evidence = EVIDENCE | {"identity": benchmark_identity, "gpu_metrics": exporters}
+    path.write_text(json.dumps(json.loads(path.read_text()) | {"evidence": evidence}))
+
+    assert benchmark_runner.load_plan(path)["evidence"]["gpu_metrics"] == exporters
+
+
+def test_router_run_gives_the_evidence_collector_the_attainment_slo(
+    tmp_path, serve, monkeypatch, benchmark_identity
+):
     slos = []
 
     class Collector:
@@ -311,7 +312,8 @@ def test_router_run_gives_the_evidence_collector_the_attainment_slo(tmp_path, se
 
     path, _ = plan_file(tmp_path)
     slo = {"ttft_s": 0.5, "tpot_s": 0.1}
-    plan = json.loads(path.read_text()) | {"evidence": EVIDENCE, "attainment": slo}
+    evidence = EVIDENCE | {"identity": benchmark_identity}
+    plan = json.loads(path.read_text()) | {"evidence": evidence, "attainment": slo}
     monkeypatch.setattr(benchmark_runner, "load_plan", lambda _: plan)
     monkeypatch.setattr(benchmark_runner, "EvidenceCollector", Collector)
     app, _ = fake_server(router=True)
