@@ -883,11 +883,11 @@ class _Choice:
         return self.prefill_surge and row[0].prefill > self.current_p and row[1] <= self.th.expand
 
     def decode_surge_move(self, row: Evaluation) -> bool:
-        """Whether a move to decode answers a decode surge that prefill can afford."""
+        """Whether a move to decode, in a decode surge, keeps the prefill ratio at most expand."""
         return self.decode_surge and row[0].prefill < self.current_p and row[1] <= self.th.expand
 
     def surge_lifts_limit(self, row: Evaluation) -> bool:
-        """Whether a surge lifts the pressure limit, from a confirmation period into a departure."""
+        """Whether the limit lifts for a surge row, after confirmation_s for settled_departure."""
         if (
             self.rule(row) == "settled_departure"
             and self.departure is not None

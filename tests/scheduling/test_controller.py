@@ -92,7 +92,7 @@ def test_the_next_evaluation_waits_for_step_s(prefill_heavy, clock):
     assert prefill_heavy.scheduler.roles.control_snapshot()["decisions"] == decisions
 
 
-def test_unscheduled_step_without_urgency_returns_early(decode_heavy, clock):
+def test_lapsed_urgent_wakeup_returns_early(decode_heavy, clock):
     controller = decode_heavy(
         controller={"confirmations": 2},
         thresholds=Thresholds(cooldown_s=0.0, sustained_intervals=1, expand=100.0),
@@ -229,13 +229,52 @@ def test_burst_departure_stops_when_burst_ends(phases, clock):
     assert [(heading, at - started <= 30.0) for at, heading in moves] == [(-1, True), (1, False)]
 
 
-def test_later_departure_move_waits_confirmation_period(phases):
+@pytest.mark.parametrize(
+    ("earlier", "phase", "offsets"),
+    [((CHAT, LONG), REASONING, [0.0, 15.0]), ((CHAT,), (3, 800, 500), [0.0, 15.0, 30.0])],
+    ids=["long-to-reasoning", "chat-to-long"],
+)
+def test_later_departure_move_waits_confirmation_period(phases, earlier, phase, offsets):
+    for before in earlier:
+        phases(300, *before)
+
+    moves = phases(60, *phase)
+
+    assert [at - moves[0][0] for at, _ in moves] == offsets
+
+
+def test_later_departure_move_keeps_decode_within_expand(phases):
     phases(300, *CHAT)
-    phases(300, *LONG)
 
-    moves = phases(60, *REASONING)
+    assert [heading for _, heading in phases(120, 8, 2000, 200)] == [1]
 
-    assert [at - moves[0][0] for at, _ in moves] == [0.0, 15.0]
+
+def test_window_prefill_surge_lifts_decode_limit(fleet, clock):
+    controller = fleet("PDDD")
+    for n in range(30):
+        controller.saw_arrival(1000, wanted_len=200, at=clock() - 30.0 + n * 25.0 / 30)
+    for n in range(3):
+        controller.saw_arrival(50, wanted_len=200, at=clock() - 0.9 + n * 0.3)
+
+    assert controller.step().iid == "d1"
+    decision = last_decision(controller)
+    assert decision["eligibility_rule"] == "source_shrink"
+    assert 0.5 < decision["projected_tpot_ratio"] <= 1.0
+
+
+def test_decode_surge_holds_move_to_prefill(fleet, clock):
+    controller = fleet("PDDD")
+    for n in range(20):
+        controller.saw_arrival(300, wanted_len=100, at=clock() - 30.0 + n * 1.25)
+    for n in range(3):
+        controller.saw_arrival(50, wanted_len=2000, at=clock() - 0.9 + n * 0.3)
+
+    assert controller.step() is None
+    decision = last_decision(controller)
+    assert (decision["prefill"], decision["reason"]) == (
+        2,
+        "projected decode pressure blocks consolidation",
+    )
 
 
 def test_decode_pressure_below_expand_keeps_prefill_engine(fleet, offer):

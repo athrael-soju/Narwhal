@@ -119,9 +119,9 @@ The controller records in `eligibility_rule` the first rule whose condition is m
 | `steady_demand` | The projected ratio of the role that loses the engine is above `shrink` and at most `expand`, the demand evidence is closed, and recent demand has matched the window demand for `controller.reactive.evidence_span_s`. |
 | `source_shrink` | No other rule applies. |
 
-The pressure limit of the role that loses the engine is a projected ratio of at most `shrink`, or `expand` for the later moves of a departure. The controller lifts the limit for the rules `mixed_pressure` and `steady_demand`, and in a surge. A `mixed_pressure` move needs a profile for every available engine and an objective that improves by more than zero.
+The pressure limit of the role that loses the engine is a projected ratio of at most `shrink`, or `expand` for later departure moves on recent demand. The controller lifts the limit for the rules `mixed_pressure` and `steady_demand`, and in a surge. A `mixed_pressure` move needs a profile for every available engine and an objective that improves by more than zero.
 
-A prefill surge happens when the TTFT ratio on recent demand, or outside a departure on window demand, exceeds `controller.thresholds.expand`, and the `risk` gate is not active from a decode leg missing its calibrated first-token limit. A decode surge happens when the window or recent decode ratio exceeds `expand`. In either surge, the controller can move an engine to the role under pressure while the resulting ratio of the role that loses it is at most `expand`. For a `settled_departure` move, a surge lifts the limit from one confirmation period after the departure starts.
+A prefill surge happens when the TTFT ratio on recent demand, or outside a departure on window demand, exceeds `controller.thresholds.expand`, and the `risk` gate is not active from a decode leg missing its calibrated first-token limit. A decode surge happens when the window or recent decode ratio exceeds `expand`. In either surge, the controller can move an engine to the role under pressure while the losing role's resulting ratio is at most `expand`, for a `settled_departure` move only from one confirmation period into the departure.
 
 ### Recent demand
 
@@ -139,9 +139,9 @@ While a departure leads, the controller:
 
 - Scores its first move on recent demand.
 - Scores its later moves on recent demand from one confirmation period after the start, or at once if the departure reverses.
-- After the first move, blocks the reverse move with a reason such as `departure toward decode holds the reverse move`. A prefill surge overrides the block.
+- After the first move, blocks the reverse move outside a prefill surge, with a reason such as `departure toward decode holds the reverse move`.
 
-A departure stops leading when, for `controller.reactive.step_s`, recent demand favors the reverse direction or matches the window demand again. A departure ends before its first move when recent demand stops favoring its direction, and at the latest `controller.reactive.window_s` after it started.
+A departure ends `controller.reactive.window_s` after it starts, or earlier if recent demand stops favoring its direction before the first move. After the first move, the departure stops leading when, for `controller.reactive.step_s`, recent demand favors the reverse direction or matches the window demand. With fewer than `controller.reactive.min_arrivals` recent arrivals, the departure keeps leading.
 
 ### Confirmations
 
