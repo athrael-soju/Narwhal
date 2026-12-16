@@ -31,7 +31,7 @@ Narwhal changes the role of a running engine. The model weights stay loaded, new
 
 | Process | Command | Purpose |
 | --- | --- | --- |
-| Router | `narwhal-serve` | Serves the completion routes for one model, places each request on a prefill engine and a decode engine, and runs role control and engine monitoring. |
+| Router | `narwhal-serve` | Serves the completion routes for one model, places requests on prefill and decode engines, and runs role control and engine monitoring. |
 | Engine | A vLLM, SGLang, TensorRT-LLM or llama.cpp server | Runs prefill or decode for the requests that the router sends to it. |
 | Attestation sidecar | `narwhal-attest` | Runs beside one engine. It reports the engine's process and launch settings, and the prompt prefixes that the engine caches. |
 | Standby router | `narwhal-serve` | Follows the primary's state. After the lease is released or expires, it acquires the lease and takes over. |
@@ -57,6 +57,8 @@ A request to `POST /v1/completions` or `POST /v1/chat/completions` passes throug
 10. **Outcome.** The router releases the request from both engines, counts the outcome, and queues a journal row with the engines, timings and attempts for the background writer.
 
 With a concurrent connector, the router places the decode engine before the prefill leg starts, and both legs run at the same time.
+
+For a request that the prefill engine serves alone, the router skips the decode checks of step 5 and replaces steps 6 to 8 with one streamed call to the prefill engine, and relays the events of that call. See [Sequential connectors](kv-handoff.md#sequential-connectors).
 
 When an attempt fails before any output reaches the client, the router can run a new attempt on other engines. A failed leg also counts against its engine. See [Engine health](engine-health.md).
 

@@ -154,6 +154,39 @@ def test_a_prefill_borrows_a_decode_engine_when_no_prefill_engine_meets_ttft(len
     assert request.borrowed is True
 
 
+@pytest.mark.parametrize("wait", ["none", "queued"])
+def test_a_single_leg_borrows_without_a_handoff_or_decode_seat(lending, request_for, wait):
+    lending.monitor.dispatched("p0", request_for("r0", 990))
+    if wait == "queued":
+        lending.monitor.waiting["w0"] = request_for("w0", 100, "decode")
+    lending.handoff_s = lambda: 1.95
+    lending.slot_wait = lambda *_: 1.0
+    request = request_for("r1", 100, single_leg=True)
+
+    assert lending.schedule(request).iid == "d1"
+    assert request.borrowed is True
+
+
+def test_a_single_leg_keeps_waiting_legs_in_time_without_a_handoff(lending, request_for):
+    leg = request_for("x", 100, "decode", prefill_instance="p0", wanted_len=10)
+    lending.monitor.dispatched("d1", leg)
+    lending.monitor.leg_started("d1", "x", 0.6)
+    lending.handoff_s = lambda: 0.1
+    d1 = lending.monitor.instances["d1"]
+
+    assert lending.borrows(request_for("r1", 400), d1) is False
+    assert lending.borrows(request_for("r2", 400, single_leg=True), d1) is True
+
+
+def test_a_single_leg_first_token_is_its_wait_and_prefill(lending, request_for, clock):
+    lending.handoff_s = lambda: 1.0
+    request = request_for("r1", 100, arrived_at=clock() - 0.5, single_leg=True)
+
+    first = lending.first_token_s(request, lending.monitor.instances["p0"], 0.25)
+
+    assert first == pytest.approx(0.75)
+
+
 def test_a_prefill_stays_on_a_prefill_engine_that_meets_ttft(lending, request_for):
     request = request_for("r1", 100)
 

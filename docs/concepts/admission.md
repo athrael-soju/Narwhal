@@ -61,6 +61,8 @@ The router projects the time to first token of the request on the chosen prefill
 projected TTFT = time since arrival + max(prefill price, decode wait) + mean handoff delay of the decode engines
 ```
 
+When the prefill engine serves a request alone, the router projects TTFT as the time since arrival plus the prefill price, and skips the decode checks. See [Sequential connectors](kv-handoff.md#sequential-connectors).
+
 Prefill price and decode wait use the same projection as [Placement](placement.md#projected-first-token). The router measures handoff delay from the end of prefill to the first decoded token, excluding three cases from the mean:
 
 - Handoffs where the decode engine ran lent prefill for other requests. The decode wait already accounts for that prefill, and the engine can transfer KV while it runs.
@@ -105,7 +107,7 @@ Each request has `serving.request_timeout_s` from its arrival. Every wait and ev
 
 ## Retries
 
-An attempt is one prefill leg and one decode leg. When an attempt fails, the router runs another one when all of these are true:
+An attempt is one prefill leg and one decode leg, or one call when the prefill engine serves the request alone. When an attempt fails, the router runs another one when all of these are true:
 
 - The router dispatched the attempt to an engine.
 - No output of the request has reached the client. A streaming request cannot retry after its first relayed event.

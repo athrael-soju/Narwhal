@@ -94,7 +94,7 @@ The router writes one request row when a client request ends, whatever its outco
 | `prefill_role` | string or null | Role of that engine when it served prefill. |
 | `decode_iid` | string or null | Engine that served decode in the last attempt. |
 | `crossed` | boolean | Whether decode ran on another engine than prefill. |
-| `single_leg` | boolean | Whether the prefill engine served the whole request in one call, because its output limit is below the smallest output of the KV connector's decode leg. Both `prefill_iid` and `decode_iid` are then that engine. |
+| `single_leg` | boolean | Whether the prefill engine served the whole request in one call, because the request's output limit is below the smallest output of the decode leg. `prefill_iid` and `decode_iid` both hold the ID of that engine. See [Sequential connectors](../../concepts/kv-handoff.md#sequential-connectors). |
 | `cached_tokens` | object | Prompt tokens that each engine held as a resident prefix, by engine ID. |
 | `cache_placement` | object or null | Record of a cache-aware placement. See [Cache placement](#cache-placement). |
 | `token_accounting` | string | Source of `output_len`: `token_ids`, `reported` or `unavailable`. |

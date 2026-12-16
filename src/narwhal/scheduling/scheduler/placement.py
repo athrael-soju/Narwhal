@@ -448,14 +448,14 @@ class GlobalScheduler:
 
     def lender(self, request: Request) -> Callable[[Instance], bool]:
         """Predicate for the decode engines that can lend prefill to a request."""
-        if not self.prefill_on_decode or self._decode_seats_full():
+        if not self.prefill_on_decode or (not request.single_leg and self._decode_seats_full()):
             return lambda inst: False
         unusable = self.held_for_switch() | self.pinned
         if self.health is not None:
             unusable |= self.health.probation_set()
         decode_pool = {inst.iid for inst in self.role_pool(Role.DECODE, self.live_instances())}
         estimate = self.output_estimator()
-        handoff = self.handoff_s()
+        handoff = 0.0 if request.single_leg else self.handoff_s()
 
         def borrows(inst: Instance) -> bool:
             return (
@@ -527,6 +527,8 @@ class GlobalScheduler:
     ) -> float:
         """Projected time to first token for `request` when prefill on `inst` takes `prefill_s`."""
         waited = 0.0 if request.arrived_at is None else max(0.0, self._clock() - request.arrived_at)
+        if request.single_leg:
+            return waited + prefill_s
         decode = self.decode_wait_s(inst.iid, waits)
         return waited + max(prefill_s, decode) + self.handoff_s()
 
@@ -568,7 +570,11 @@ class GlobalScheduler:
             inst
             for inst in lent
             if self.lending_pays(request, inst, prices[inst.iid][1], first, waits)
-            and (self.slot_wait is None or self.slot_wait(request, prices[inst.iid][1]) <= 0)
+            and (
+                request.single_leg
+                or self.slot_wait is None
+                or self.slot_wait(request, prices[inst.iid][1]) <= 0
+            )
         ]
 
     def earliest_prefill(

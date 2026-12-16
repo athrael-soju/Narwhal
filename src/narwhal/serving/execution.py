@@ -75,7 +75,7 @@ class PreparedAttempt:
 
 
 def single_leg(router: NarwhalRouter, body: dict[str, Any]) -> bool:
-    """Whether the prefill engine serves a request alone, below the decode leg's smallest output."""
+    """Whether a request's output limit is too small to split, so its prefill engine serves it."""
     kv = router.engines.kv
     return 0 < output_cap(body) < kv.min_output_tokens and not kv.concurrent and not kv.staged
 
@@ -283,11 +283,10 @@ def _price_admission(state: RequestLifecycle, prefill: Instance) -> float:
     finite = math.isfinite(placement)
     if req.single_leg:
         handoff = decode_wait = 0.0
-        price = elapsed + placement if finite else math.inf
     else:
         handoff = scheduler.handoff_s()
         decode_wait = scheduler.decode_wait_s(prefill.iid, waits)
-        price = scheduler.first_token_s(req, prefill, placement, waits) if finite else math.inf
+    price = scheduler.first_token_s(req, prefill, placement, waits) if finite else math.inf
     state.admission_price = {
         "attempt": state.attempts + 1,
         "backlog_s": placement - own if finite and own is not None else None,
@@ -862,7 +861,7 @@ async def _decode_attempt(
             state.phase = "prefill"
             raise cause from cause.__cause__
         if single and first_output_timeout(exc):
-            # A single leg waits for its first token through prefill, so this is a prefill timeout.
+            # A single leg's first token follows the prefill, so a late one is a prefill timeout.
             _failed_leg(state, prepared.decode, TimeoutError(str(exc)), decode=False)
         else:
             _failed_leg(state, prepared.decode, exc, decode=not single)
