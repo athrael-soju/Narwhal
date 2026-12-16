@@ -11,7 +11,7 @@ Settings appear as router fleet keys such as `controller.reactive.step_s`. For t
 
 ## Roles and splits
 
-Narwhal splits its engines between two roles. Prefill engines process incoming prompts, and decode engines generate the output tokens. A split is the number of engines in each role. The role controller moves one engine at a time and keeps at least one engine in each role, so each evaluation compares the current split with its adjacent splits, the one or two splits one engine away.
+Narwhal splits its engines between two roles. Prefill engines process incoming prompts, and decode engines generate the output tokens. A split is the number of engines in each role. The role controller moves one engine at a time, keeps at least one engine in each role, and at each evaluation compares the current split with its adjacent splits, the one or two splits one engine away.
 
 An evaluation ends in one of three ways:
 
@@ -154,7 +154,7 @@ Until then, the decision is `held` with the reason `waiting for sustained demand
 
 - The rule is `projected_ttft_recovery` or `early_decode_recovery`, or `settled_departure` with the losing role at most `shrink`.
 - The rule is `source_shrink` with complete demand, the losing role is at most `controller.thresholds.shrink`, and the gaining role is at or above `controller.thresholds.expand`.
-- The move is a later departure move from one confirmation period plus `controller.reactive.step_s` in, and on recent demand alone the controller scores the split past its target at least `controller.reactive.movement_margin` below the target, with the losing role at most `expand`.
+- The move is a later departure move from one confirmation period plus `controller.reactive.step_s` in, and on recent demand alone the controller scores the split past its target at least `controller.reactive.movement_margin` lower, with the losing role there at most `expand`.
 
 ## Demand evidence
 
