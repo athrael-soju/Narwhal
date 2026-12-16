@@ -282,7 +282,7 @@ async def test_a_decode_without_a_first_token_in_time_fails_with_504(
     assert first_output_timeout(raised.value)
 
 
-async def test_a_trtllm_token_without_text_ends_the_first_token_limit(make_client, engine):
+async def test_trtllm_token_without_text_ends_first_token_limit(make_client, engine):
     silent = {"choices": [{"index": 0, "text": "", "finish_reason": None, "stop_reason": None}]}
     engine.reply(http(200, chunks=[sse(silent)], end=False))
     client = make_client(dialect=TrtllmDialect(), read_timeout_s=0.1)

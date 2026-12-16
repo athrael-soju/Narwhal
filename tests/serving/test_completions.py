@@ -146,6 +146,25 @@ async def test_trtllm_held_back_chunks_count_as_output(
     assert (row["terminal"], row["attempts"], row["output_len"]) == ("completed", 1, 80)
 
 
+async def test_trtllm_completion_chunks_without_text_count_as_output(
+    build, connect, make_config, engines, journal
+):
+    empty = [{"choices": [{"index": 0, "text": "", "finish_reason": None}]}] * 80
+    last = {"choices": [{"index": 0, "text": "Oslo", "finish_reason": "length"}]}
+    params = {"ctx_request_id": 11, "first_gen_tokens": [5]}
+    prefilled = {"choices": [{"index": 0, "disaggregated_params": params}], "prompt_token_ids": [1]}
+    engines.queue("p0", (200, prefilled))
+    engines.queue("d0", (200, sse(*empty, last, USAGE)))
+    client = await connect(build(make_config(backend="trtllm", connector="ucx")))
+
+    response = await client.post("/v1/completions", json={**PROMPT, "stream": True})
+
+    assert response.status_code == 200
+    assert "Oslo" in response.text
+    [row] = journal()
+    assert (row["terminal"], row["attempts"]) == ("completed", 1)
+
+
 async def test_sglang_tool_call_uses_engine_token_count(
     build, connect, make_config, engines, journal
 ):
