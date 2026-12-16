@@ -97,6 +97,31 @@ def test_the_shipped_dashboard_renders_with_every_placeholder_filled():
     assert FLEET_MATCHER.replace('"', '\\"') in text
 
 
+def _queries(value: object) -> list[str]:
+    """Every PromQL expression in a dashboard document."""
+    if isinstance(value, dict):
+        own = [value["expr"]] if isinstance(value.get("expr"), str) else []
+        return own + [query for item in value.values() for query in _queries(item)]
+    if isinstance(value, list):
+        return [query for item in value for query in _queries(item)]
+    return []
+
+
+@pytest.mark.parametrize(
+    ("current", "earlier"),
+    [
+        ("DCGM_FI_DEV_GPU_UTIL_RATIO", "DCGM_FI_DEV_GPU_UTIL"),
+        ("DCGM_FI_DEV_BOARD_POWER_WATTS", "DCGM_FI_DEV_POWER_USAGE"),
+        ("DCGM_FI_DEV_FB_USED_BYTES", "DCGM_FI_DEV_FB_USED"),
+    ],
+)
+def test_the_dashboard_reads_each_gpu_series_under_both_exporter_names(current, earlier):
+    reading = [query for query in _queries(SHIPPED) if f"{current}{{" in query]
+
+    assert reading
+    assert all(f"{earlier}{{" in query for query in reading)
+
+
 @pytest.fixture(scope="module")
 def mounts(tmp_path_factory):
     """Mount directory staged for a single router and one tool target."""
