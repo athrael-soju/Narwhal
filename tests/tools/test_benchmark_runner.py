@@ -151,17 +151,23 @@ def test_engine_run(tmp_path, serve):
     balancer, seen = fake_server()
     plan, statuses = plan_file(tmp_path)
     engines = [serve(fake_server()[0]), serve(fake_server()[0])]
-    argv = ["--base", serve(balancer), "--engine", engines[0], "--engine", engines[1]]
+    base = serve(balancer)
+    argv = ["--base", base, "--engine", engines[0], "--engine", engines[1]]
     out = tmp_path / "out"
     argv += ["--model", MODEL, "--plan", str(plan), "--out", str(out)]
     assert benchmark_runner.main(argv) == 0
     record = result(out)
     assert record["condition"] == "completed"
-    assert [e["models"] for e in record["readiness"]["engines"]] == [[MODEL], [MODEL]]
+    assert record["readiness"]["engines"] == [
+        {"engine": engine, "status": 200, "models": [MODEL]} for engine in ("e1", "e2")
+    ]
     assert record["drain"]["condition"] == "idle"
     assert record["drain"]["started_at"] <= record["drain"]["finished_at"]
     assert len(seen) == 4
     assert json.loads(statuses.read_text()) == [200] * 4
+    manifest = json.loads((out / "manifest.json").read_text())
+    keys = ("router", "load_balancer", "frontend", "engine_metrics")
+    assert [manifest[key] for key in keys] == [None, base, None, None]
 
 
 def test_wrong_engine_model_blocks_run(tmp_path, serve):
@@ -234,11 +240,11 @@ def test_queued(page, expected):
     assert queued(page, ("vllm:num_requests_running", "vllm:num_requests_waiting")) == expected
 
 
-def test_idle_wait_needs_every_engine(serve):
-    idle, _ = fake_server()
-    busy, _ = fake_server(metrics=lambda: PlainTextResponse(BUSY))
-    with httpx.Client() as client:
-        engines = Engines([serve(idle), serve(busy)], "vllm")
+def test_idle_wait_needs_every_engine():
+    pages = {"idle": IDLE, "busy": BUSY}
+    transport = httpx.MockTransport(lambda r: httpx.Response(200, text=pages[r.url.host]))
+    with httpx.Client(transport=transport) as client:
+        engines = Engines(["http://idle", "http://busy"], "vllm")
         record = engines.wait_idle(client, timeout=0.05, poll_s=0.01)
     assert record["condition"] == "timeout"
     assert record["last"] == {"e1": 0.0, "e2": 1.0}
@@ -271,9 +277,9 @@ def test_frontend_run(tmp_path, serve, monkeypatch):
     plan, statuses = plan_file(tmp_path)
     base = serve(frontend)
     pages = [serve(status_server(DYNAMO_BUSY)) + "/metrics", serve(status_server()) + "/metrics"]
-    argv = ["--base", base, "--engine-metrics", pages[0], "--engine-metrics", pages[1]]
+    argv = ["--base", base + "/", "--engine-metrics", pages[0], "--engine-metrics", pages[1]]
     out = tmp_path / "out"
-    argv += ["--model", MODEL, "--plan", str(plan), "--out", str(out)]
+    argv += ["--backend", "vllm", "--model", MODEL, "--plan", str(plan), "--out", str(out)]
     assert benchmark_runner.main(argv) == 0
     record = result(out)
     assert record["condition"] == "completed"
@@ -287,18 +293,21 @@ def test_frontend_run(tmp_path, serve, monkeypatch):
     assert manifest["engine_metrics"] == pages
 
 
+@pytest.mark.parametrize(("flag", "path"), [("--engine", ""), ("--engine-metrics", "/metrics")])
 @pytest.mark.parametrize(
     ("status", "body", "condition"),
     [
         (200, {"data": []}, "model_mismatch"),
+        (200, {"data": [{"id": MODEL}, {"id": "other"}]}, "model_mismatch"),
         (503, {"error": {"message": "not ready"}}, "models_unavailable"),
     ],
 )
-def test_frontend_model_list_blocks_run(tmp_path, serve, status, body, condition):
-    frontend, seen = fake_server(models=lambda: JSONResponse(body, status_code=status))
+def test_model_list_blocks_run(tmp_path, serve, flag, path, status, body, condition):
+    app, seen = fake_server(models=lambda: JSONResponse(body, status_code=status))
     plan, _ = plan_file(tmp_path)
-    argv = ["--base", serve(frontend), "--engine-metrics", serve(status_server()) + "/metrics"]
-    argv += ["--model", MODEL, "--plan", str(plan), "--out", str(tmp_path / "out")]
+    url = serve(app)
+    argv = ["--base", url, flag, url + path, "--model", MODEL, "--plan", str(plan)]
+    argv += ["--out", str(tmp_path / "out")]
     assert benchmark_runner.main(argv) == 1
     assert result(tmp_path / "out")["condition"] == condition
     assert seen == []
