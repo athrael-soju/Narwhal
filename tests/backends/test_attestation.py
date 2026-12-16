@@ -384,6 +384,10 @@ def test_sglang_evidence_records_the_running_requests_the_engine_serves(
         ({"server": {**SGLANG_INFO, "decode_attention_backend": "triton"}}, "decode attention"),
         ({"log": "max_running_requests=6\n"}, "serves at most 6"),
         ({"chosen": True, "log": "max_running_requests=6\n"}, "serves at most 6"),
+        (
+            {"chosen": True, "log": "max_running_requests=8\nmax_running_requests=6\n"},
+            "serves at most 6",
+        ),
         ({"chosen": False, "log": ""}, "find the max_running_requests line"),
     ],
 )
