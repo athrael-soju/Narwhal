@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import contextlib
+import dataclasses
 import json
 import re
 import time
@@ -17,15 +18,28 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from narwhal.backends.vllm.dialect import VllmDialect
 from narwhal.engines.handoff import HandoffLegs
+from narwhal.profiling.store import ProfileStore
 from narwhal.serving import execution
 from narwhal.serving import response as response_module
 from narwhal.serving.handoff import first_token_limit
 from narwhal.serving.ingress import LIFECYCLE, serve_connected
 from narwhal.serving.lifecycle import RequestLifecycle
 from narwhal.serving.policy import ServingPolicy
-from narwhal.types import LEG_STREAM, LEG_TIMEOUT, Phase, Request, Role
+from narwhal.types import LEG_INFERENCE_STATUS, LEG_STREAM, LEG_TIMEOUT, Phase, Request, Role
 
-from .conftest import AUTH, DESCRIPTOR, HANG, MODEL, chunk, hold, sse
+from .conftest import (
+    AUTH,
+    DESCRIPTOR,
+    HANG,
+    MODEL,
+    TRTLLM,
+    chunk,
+    hold,
+    one_token,
+    profile,
+    sse,
+    trtllm_predictive,
+)
 
 pytestmark = pytest.mark.anyio
 
@@ -146,30 +160,6 @@ async def test_trtllm_held_back_chunks_count_as_output(
     assert (row["terminal"], row["attempts"], row["output_len"]) == ("completed", 1, 80)
 
 
-TRTLLM = {"backend": "trtllm", "connector": "ucx"}
-ONE_TOKEN = {
-    "choices": [],
-    "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
-}
-
-
-def one_token(chat: bool = False) -> bytes:
-    """SSE body with one token and its usage."""
-    return sse(chunk("A", 5, chat=chat, finish_reason="length"), ONE_TOKEN)
-
-
-@pytest.fixture
-def full_decode(monkeypatch):
-    """Decode seat check that refuses every request with a slot wait."""
-    refusal = execution.DecodeCheck("slot_wait", 1.0)
-    monkeypatch.setattr(execution, "decode_check", lambda *_, **__: refusal)
-
-
-def _trtllm_predictive(make_config, **fields):
-    """Fleet configuration on TensorRT-LLM with predictive admission and one attempt."""
-    return make_config(admission="predictive", serving=_serving(max_attempts=1), **TRTLLM, **fields)
-
-
 @pytest.mark.parametrize("stream", [False, True], ids=["buffered", "streamed"])
 @pytest.mark.parametrize(
     ("path", "body"),
@@ -201,22 +191,8 @@ async def test_trtllm_one_token_runs_on_prefill(
     assert row["ttft_s"] is not None
     assert row["upstream_seconds"]["prefill"] > 0
     assert row["upstream_seconds"]["decode"] == 0
+    assert row["decode_attempts"] == 0
     assert app.state.router.decode_attempts == 0
-
-
-@pytest.mark.parametrize(("field", "value"), [("leg_order", "concurrent"), ("staged", True)])
-async def test_joined_legs_refuse_one_token(
-    build, connect, make_config, engines, monkeypatch, field, value
-):
-    app = build(make_config(**TRTLLM))
-    monkeypatch.setattr(app.state.router.engines.kv, field, value)
-    client = await connect(app)
-
-    response = await client.post("/v1/completions", json={**PROMPT, "max_tokens": 1})
-
-    assert response.status_code == 400
-    assert "the decode leg returns at least 2" in response.json()["error"]["message"]
-    assert engines.requests == []
 
 
 async def test_vllm_one_token_splits(build, connect, engines, journal):
@@ -274,6 +250,88 @@ async def test_one_token_timeout_is_a_prefill_timeout(
     assert failure["prefill_iid"] == "p0"
 
 
+async def test_one_token_engine_error_is_an_inference_failure(build, connect, make_config, engines):
+    engines.queue("p0", (503, "busy"))
+    app = build(make_config(serving=_serving(max_attempts=1), **TRTLLM))
+    client = await connect(app)
+
+    response = await client.post("/v1/completions", json={**PROMPT, "max_tokens": 1})
+
+    assert response.status_code == 502
+    failures = app.state.router.scheduler.availability.failures
+    assert (failures[LEG_INFERENCE_STATUS]["p0"], failures[LEG_TIMEOUT]["p0"]) == (1, 0)
+
+
+async def test_one_token_sends_a_prefill_request_id(
+    build, connect, make_config, engines, monkeypatch
+):
+    engines.queue("p0", (200, one_token()))
+    app = build(make_config(**TRTLLM))
+    sent = []
+    decode = app.state.router.engines.decode
+
+    def spy(*args, **kwargs):
+        sent.append(kwargs["request_id"])
+        return decode(*args, **kwargs)
+
+    monkeypatch.setattr(app.state.router.engines, "decode", spy)
+    client = await connect(app)
+
+    await client.post("/v1/completions", json={**PROMPT, "max_tokens": 1})
+
+    [request_id] = sent
+    assert request_id.endswith("-a1-prefill")
+
+
+@pytest.fixture
+async def borrowed_one_token(build, connect, make_config, engines):
+    """Router with a one-token request held on the decode engine that lends it prefill."""
+    cfg = make_config(
+        (("p0", Role.PREFILL), ("d0", Role.DECODE), ("d1", Role.DECODE)),
+        serving=ServingPolicy(prefill_on_decode=True),
+        **TRTLLM,
+    )
+    store = ProfileStore(cfg.profiles_path)
+    for iid in ("d0", "d1"):
+        store.put(
+            dataclasses.replace(
+                profile(iid), decode_prefill_slowdown=0.5, decode_prefill_max_share=0.9
+            )
+        )
+    app = build(cfg)
+    router = app.state.router
+    router.monitor.dispatched("p0", Request("r0", 30_000, Phase.PREFILL))
+    release = asyncio.Event()
+    for iid in ("d0", "d1"):
+        engines.queue(iid, (200, [release, one_token()]))
+    client = await connect(app)
+    sent = asyncio.create_task(client.post("/v1/completions", json={**PROMPT, "max_tokens": 1}))
+    await engines.arrived(1)
+    [lender] = [iid for iid in ("d0", "d1") if engines.legs(iid)]
+    yield SimpleNamespace(router=router, lender=lender, release=release, sent=sent)
+    release.set()
+    assert (await sent).status_code == 200
+
+
+async def test_borrowed_one_token_starts_its_lent_window(borrowed_one_token):
+    monitor = borrowed_one_token.router.monitor
+    clock = monitor._clock
+    monitor._clock = lambda: clock() + 1.0
+
+    assert monitor.lent_prefill_s(borrowed_one_token.lender) == 0.0
+
+
+async def test_borrowed_one_token_keeps_the_lender_stalled(borrowed_one_token):
+    monitor, lender = borrowed_one_token.router.monitor, borrowed_one_token.lender
+    monitor.dispatched(lender, Request("w0", 10, Phase.DECODE, prefill_instance="p0"))
+    monitor.missed_first_token(lender)
+
+    borrowed_one_token.release.set()
+    await borrowed_one_token.sent
+
+    assert monitor.decode_stalled(lender)
+
+
 async def test_one_token_waits_past_the_decode_first_token_limit(
     build, connect, make_config, engines
 ):
@@ -289,40 +347,10 @@ async def test_one_token_waits_past_the_decode_first_token_limit(
     assert response.json()["usage"]["completion_tokens"] == 1
 
 
-@pytest.mark.parametrize(("max_tokens", "status"), [(1, 200), (4, 429)], ids=["one-token", "split"])
-async def test_one_token_skips_the_decode_seat_check(
-    build, connect, make_config, engines, full_decode, max_tokens, status
-):
-    engines.queue("p0", (200, one_token()))
-    client = await connect(build(_trtllm_predictive(make_config)))
-
-    response = await client.post("/v1/completions", json={**PROMPT, "max_tokens": max_tokens})
-
-    assert response.status_code == status
-
-
-@pytest.mark.parametrize(("max_tokens", "status"), [(1, 200), (4, 429)], ids=["one-token", "split"])
-async def test_one_token_prices_no_handoff(
-    build, connect, make_config, engines, journal, max_tokens, status
-):
-    engines.queue("p0", (200, one_token()))
-    app = build(_trtllm_predictive(make_config))
-    app.state.router.scheduler.handoff_s = lambda: 10.0
-    app.state.router.scheduler.decode_wait_s = lambda *_: 10.0
-    client = await connect(app)
-
-    response = await client.post("/v1/completions", json={**PROMPT, "max_tokens": max_tokens})
-
-    assert response.status_code == status
-    price = journal()[0]["admission_price"]
-    if status == 200:
-        assert (price["handoff_s"], price["decode_wait_s"]) == (0.0, 0.0)
-
-
 async def test_one_token_holds_a_prefill_seat(build, connect, make_config, engines):
     release = asyncio.Event()
     engines.queue("p0", (200, [release, one_token()]))
-    app = build(_trtllm_predictive(make_config))
+    app = build(trtllm_predictive(make_config))
     client = await connect(app)
 
     sent = asyncio.create_task(client.post("/v1/completions", json={**PROMPT, "max_tokens": 1}))
@@ -331,32 +359,6 @@ async def test_one_token_holds_a_prefill_seat(build, connect, make_config, engin
     assert len(app.state.router.monitor.instances["p0"].prefill) == 1
     release.set()
     assert (await sent).status_code == 200
-
-
-@pytest.mark.parametrize(
-    ("single", "refused"), [(True, False), (False, True)], ids=["one-token", "split"]
-)
-def test_queued_one_token_skips_the_decode_seat_check(
-    build, make_config, full_decode, single, refused
-):
-    router = build(make_config(admission="predictive", **TRTLLM)).state.router
-    state = RequestLifecycle.offered(router, {})
-    state.request.input_len, state.request.single_leg = 10, single
-
-    if refused:
-        with pytest.raises(execution.PlacementRefused):
-            execution.price_waiting(state)
-    else:
-        assert execution.price_waiting(state) is not None
-
-
-def test_queued_one_token_counts_its_wait(build, make_config):
-    router = build(make_config(admission="predictive", **TRTLLM)).state.router
-    state = RequestLifecycle.offered(router, {}, arrived=router._clock() - 5.0)
-    state.request.input_len, state.request.single_leg = 10, True
-
-    with pytest.raises(execution.PlacementRefused):
-        execution.price_waiting(state)
 
 
 async def test_sglang_tool_call_uses_engine_token_count(

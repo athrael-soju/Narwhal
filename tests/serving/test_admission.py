@@ -16,7 +16,7 @@ from narwhal.serving.policy import ServingPolicy
 from narwhal.serving.records import refuse_request
 from narwhal.types import Phase, Request, Role
 
-from .conftest import MODEL, hold, profile
+from .conftest import MODEL, TRTLLM, hold, one_token, profile, trtllm_predictive
 
 pytestmark = pytest.mark.anyio
 
@@ -525,3 +525,79 @@ async def test_queued_prefill_starts_before_earliest_first_token(build, make_con
 
     # The lender prefills the 100-token prompt in 0.02 s, within the 2 s budget.
     assert start_by == pytest.approx(now + 2.0 - 0.02, abs=0.01)
+
+
+@pytest.mark.parametrize(("field", "value"), [("leg_order", "concurrent"), ("staged", True)])
+async def test_joined_legs_refuse_one_token(
+    build, connect, make_config, engines, monkeypatch, field, value
+):
+    app = build(make_config(**TRTLLM))
+    monkeypatch.setattr(app.state.router.engines.kv, field, value)
+    client = await connect(app)
+
+    response = await client.post("/v1/completions", json={**PROMPT, "max_tokens": 1})
+
+    assert response.status_code == 400
+    assert "the decode leg returns at least 2" in response.json()["error"]["message"]
+    assert engines.requests == []
+
+
+@pytest.mark.parametrize(("max_tokens", "status"), [(1, 200), (4, 429)], ids=["one-token", "split"])
+async def test_one_token_skips_the_decode_seat_check(
+    build, connect, make_config, engines, full_decode, max_tokens, status
+):
+    if status == 200:
+        engines.queue("p0", (200, one_token()))
+    client = await connect(build(trtllm_predictive(make_config)))
+
+    response = await client.post("/v1/completions", json={**PROMPT, "max_tokens": max_tokens})
+
+    assert response.status_code == status
+
+
+@pytest.mark.parametrize(
+    ("max_tokens", "status", "priced_s"),
+    [(1, 200, 0.0), (4, 429, 10.0)],
+    ids=["one-token", "split"],
+)
+async def test_one_token_prices_no_handoff(
+    build, connect, make_config, engines, journal, max_tokens, status, priced_s
+):
+    if status == 200:
+        engines.queue("p0", (200, one_token()))
+    app = build(trtllm_predictive(make_config))
+    app.state.router.scheduler.handoff_s = lambda: 10.0
+    app.state.router.scheduler.decode_wait_s = lambda *_: 10.0
+    client = await connect(app)
+
+    response = await client.post("/v1/completions", json={**PROMPT, "max_tokens": max_tokens})
+
+    assert response.status_code == status
+    price = journal()[0]["admission_price"]
+    assert (price["handoff_s"], price["decode_wait_s"]) == (priced_s, priced_s)
+
+
+@pytest.mark.parametrize(
+    ("single", "refused"), [(True, False), (False, True)], ids=["one-token", "split"]
+)
+def test_queued_one_token_skips_the_decode_seat_check(
+    build, make_config, full_decode, single, refused
+):
+    router = build(make_config(admission="predictive", **TRTLLM)).state.router
+    state = RequestLifecycle.offered(router, {})
+    state.request.input_len, state.request.single_leg = 10, single
+
+    if refused:
+        with pytest.raises(PlacementRefused):
+            price_waiting(state)
+    else:
+        assert price_waiting(state) is not None
+
+
+def test_queued_one_token_counts_its_wait(build, make_config):
+    router = build(make_config(admission="predictive", **TRTLLM)).state.router
+    state = RequestLifecycle.offered(router, {}, arrived=router._clock() - 5.0)
+    state.request.input_len, state.request.single_leg = 10, True
+
+    with pytest.raises(PlacementRefused):
+        price_waiting(state)
