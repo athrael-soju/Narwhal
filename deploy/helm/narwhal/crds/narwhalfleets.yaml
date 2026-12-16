@@ -7,7 +7,7 @@ metadata:
     "app.kubernetes.io/name": "narwhal"
     "app.kubernetes.io/part-of": "narwhal"
   annotations:
-    "narwhal-inference.com/schema-sha256": "a0587eab0774979fc2831ad663299356b8d18751f0425031de0cd9e2150475ec"
+    "narwhal-inference.com/schema-sha256": "25609df56dcd217462c01622b45361e3bae0ca4f06b3f90316ba62d16a034d89"
 spec:
   group: "narwhal-inference.com"
   names:
@@ -1568,6 +1568,11 @@ spec:
                           description: "The address and port Prometheus listens on, ADDRESS:PORT, which the capacity trial queries. The default is 127.0.0.1:9090"
                           maxLength: 64
                           pattern: "^[^\\x00-\\x1f\\x7f-\\x9f]*$"
+                        gpuExporterPort:
+                          type: "integer"
+                          description: "The port of the NVIDIA DCGM exporter that the operator runs on each engine host. When set, Prometheus scrapes each engine GPU from the exporter on its host"
+                          minimum: 1
+                          maximum: 65535
                         targetsUrl:
                           type: "string"
                           description: "Origin written to NARWHAL_TARGETS_URL in the router role files, used only when you run the monitoring stack outside narwhal deploy. During deployment, Prometheus reads engine targets from the load balancer in a router pair, or from the router in a single-router fleet"

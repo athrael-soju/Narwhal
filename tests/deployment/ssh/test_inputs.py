@@ -110,6 +110,7 @@ def test_a_stage_time_limit_changes_no_input_digest(env):
         ({"NARWHAL_GRAFANA_BIND_ADDRESS": "host:3000"}, "NARWHAL_GRAFANA_BIND_ADDRESS"),
         ({"NARWHAL_PROMETHEUS_LISTEN_ADDRESS": "nowhere"}, "NARWHAL_PROMETHEUS_LISTEN_ADDRESS"),
         ({"NARWHAL_TARGETS_URL": "https://t:1"}, "NARWHAL_TARGETS_URL"),
+        ({"NARWHAL_GPU_EXPORTER_PORT": "70000"}, "NARWHAL_GPU_EXPORTER_PORT"),
         ({"NARWHAL_ROUTER_URL": "http://192.0.2.10"}, "NARWHAL_ROUTER_URL"),
         ({"NARWHAL_FABRIC_PROMPT_TOKENS": "many"}, "NARWHAL_FABRIC_PROMPT_TOKENS"),
         ({"NARWHAL_STAGE_ROUTER_START_TIMEOUT_SECONDS": "20"}, "spec.serving.gracefulTimeoutS"),

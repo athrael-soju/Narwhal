@@ -236,6 +236,13 @@ SSH = object_field(
                     64,
                     pattern=PRINTABLE,
                 ),
+                "gpuExporterPort": integer_field(
+                    "The port of the NVIDIA DCGM exporter that the operator runs on each engine "
+                    "host. When set, Prometheus scrapes each engine GPU from the exporter on its "
+                    "host",
+                    1,
+                    65535,
+                ),
                 "targetsUrl": string_field(
                     "Origin written to NARWHAL_TARGETS_URL in the router role files, used only "
                     "when you run the monitoring stack outside narwhal deploy. During deployment, "
