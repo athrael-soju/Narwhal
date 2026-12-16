@@ -110,9 +110,9 @@ class Engines:
                 try:
                     # Near or past the deadline, the runner gives each read a timeout of at least
                     # the settle time, and at least 0.1 s, so a slow engine still returns its
-                    # gauges. After a failed read or a missing gauge in this poll, the runner lowers
-                    # that minimum to 0.1 s, so hung engines can't hold the wait long past the
-                    # deadline.
+                    # gauges. After a failed read or a missing gauge in this poll, the runner drops
+                    # the settle time from that minimum, so hung engines can't hold the wait long
+                    # past the deadline.
                     left = timeout - (time.monotonic() - start)
                     floor = 0.1 if None in queues.values() else max(self.settle_s, 0.1)
                     response = client.get(url, timeout=min(READ_S, max(left, floor)))
