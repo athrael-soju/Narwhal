@@ -14,8 +14,10 @@ import pytest
 
 from narwhal.backends.sglang.connector import MooncakeConnector
 from narwhal.backends.sglang.dialect import SglangDialect
+from narwhal.backends.trtllm.dialect import TrtllmDialect
 from narwhal.backends.vllm.connector import NixlConnector
 from narwhal.engines.client import (
+    STREAM_SILENCE_DETAIL,
     EngineError,
     InferenceProbe,
     ProbeLeg,
@@ -263,6 +265,31 @@ async def test_a_failed_decode_raises_an_engine_error(make_client, engine, raw, 
 
 
 @pytest.mark.parametrize(
+    "raw",
+    [
+        pytest.param(b"", id="unanswered"),
+        pytest.param(http(400, "bad prompt"), id="refused"),
+        pytest.param(http(200, chunks=[], end=False), id="no-first-token"),
+        pytest.param(http(200, chunks=[sse(token())], end=False), id="silent"),
+        pytest.param(http(200, chunks=[sse(token())]), id="no-done"),
+        pytest.param(http(200, chunks=[sse("[DONE]")]), id="empty"),
+        pytest.param(
+            http(200, chunks=[sse(token(), {"error": {"code": 429, "message": "busy"}})]),
+            id="sse-error",
+        ),
+    ],
+)
+async def test_a_failed_decode_names_its_leg(make_client, engine, raw):
+    engine.reply(raw)
+    client = make_client(read_timeout_s=0.02)
+
+    with pytest.raises(EngineError) as raised:
+        await events(client.decode(URL, "/v1/completions", {}, {}, None, 0.05, leg_label="prefill"))
+
+    assert raised.value.leg == "prefill"
+
+
+@pytest.mark.parametrize(
     ("chunks", "detail"),
     [
         pytest.param([], "no frames at all", id="silent"),
@@ -278,6 +305,15 @@ async def test_a_decode_without_a_first_token_in_time_fails_with_504(
         await events(make_client().decode(URL, "/v1/completions", {}, {}, None, 0.05))
 
     assert first_output_timeout(raised.value)
+
+
+async def test_trtllm_token_without_text_ends_first_token_limit(make_client, engine):
+    silent = {"choices": [{"index": 0, "text": "", "finish_reason": None, "stop_reason": None}]}
+    engine.reply(http(200, chunks=[sse(silent)], end=False))
+    client = make_client(dialect=TrtllmDialect(), read_timeout_s=0.1)
+
+    with pytest.raises(EngineError, match=STREAM_SILENCE_DETAIL):
+        await events(client.decode(URL, "/v1/completions", {}, {}, None, 0.05))
 
 
 async def test_sglang_role_chunk_ends_first_token_limit(make_client, engine):

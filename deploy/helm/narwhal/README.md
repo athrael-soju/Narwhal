@@ -206,6 +206,8 @@ The chart holds the dashboard rendered, at `files/observability/grafana-narwhal.
 | `monitoring.prometheus.nodeSelector`, `monitoring.prometheus.tolerations`, `monitoring.prometheus.affinity` | Where the Prometheus pod runs. Without an `affinity`, the pod avoids the routers' nodes where another node can take it. So losing the active router's node does not also stop the alerts about it. An `affinity` replaces that default |
 | `monitoring.serviceMonitors.enabled` | Use the cluster's Prometheus Operator instead of the bundled Prometheus, default `false` |
 | `monitoring.serviceMonitors.labels` | Labels for the monitors and the `PrometheusRule`, which the cluster's Prometheus selects them by |
+| `monitoring.gpuMetrics.enabled` | Scrape the engine pods' GPUs from the NVIDIA Data Center GPU Manager (DCGM) exporter pods that the GPU Operator runs, default `false`. With the chart's Prometheus, the chart also renders the ServiceAccount `prometheus`, and a Role and RoleBinding that let Prometheus read the pods in the exporter's namespace |
+| `monitoring.gpuMetrics.namespace`, `monitoring.gpuMetrics.podLabels`, `monitoring.gpuMetrics.port` | The namespace, pod labels and metrics port name of the exporter pods, default `gpu-operator`, `app: nvidia-dcgm-exporter` and `metrics` |
 | `monitoring.dashboardConfigMap.enabled` | Use the cluster's Grafana instead of the bundled one, default `false` |
 | `monitoring.dashboardConfigMap.label`, `monitoring.dashboardConfigMap.labelValue` | The label the Grafana dashboard sidecar watches, default `grafana_dashboard: "1"` |
 
@@ -233,9 +235,10 @@ With `monitoring.serviceMonitors.enabled`, the chart runs no Prometheus. It rend
 | `ServiceMonitor` `<release>-routers` | Both routers, through the Service `routers` on its port `http` |
 | `PodMonitor` `<release>-sidecars` | The container `attestation` of each engine pod, at `engine-<n>.engines.<namespace>.svc:<attestation port>`. The controller sets the port in the pod's `narwhal-inference.com/attestation-port` annotation as it pins the pod to its node, and a pod without it gives no target. The admission policy lets only the controller set the annotation |
 | `ScrapeConfig` `<release>-engines` | The engines that `/narwhal/targets` lists, read through the Service `haproxy` on port 8000 |
+| `PodMonitor` `<release>-gpus` | With `monitoring.gpuMetrics.enabled`, the DCGM exporter pods in `monitoring.gpuMetrics.namespace`. Prometheus keeps the series of the fleet's engine pods |
 | `PrometheusRule` `<release>-alerts` | The rules of `prometheus-alerts.yml`, unchanged |
 
-The `ServiceMonitor` selects the routers by the labels `app.kubernetes.io/name: narwhal` and `app.kubernetes.io/component: router`, and by the Service and port names above. The `PodMonitor` selects the engine pods by `app.kubernetes.io/component: engine` and their container `attestation`. HAProxy serves no metrics of its own.
+The `ServiceMonitor` selects the routers by the labels `app.kubernetes.io/name: narwhal` and `app.kubernetes.io/component: router`, and by the Service `routers` and its port `http`. The `PodMonitor` `<release>-sidecars` selects the engine pods by `app.kubernetes.io/component: engine` and their container `attestation`. HAProxy doesn't serve metrics of its own.
 
 Each target gets the job name, address and `fleet` label that the bundled Prometheus gives it, and the 5-second scrape interval of `prometheus.yml`, which the router rules need. The Prometheus Operator also adds a `namespace` label to the router and sidecar series. The engine series from the `ScrapeConfig` carry none.
 

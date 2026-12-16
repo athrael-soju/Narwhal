@@ -65,12 +65,19 @@ SLOT_HEADROOM_SHARE = 0.5
 
 @dataclass
 class PreparedAttempt:
-    """Engines and handoff of an attempt that is ready for decode."""
+    """Engines and handoff of an attempt that is ready for decode or its single call."""
 
     prefill: Instance
     decode: Instance
     handoff: HandoffLegs
     expires_at: float | None = None
+    single: bool = False
+
+
+def single_leg(router: NarwhalRouter, body: dict[str, Any]) -> bool:
+    """Whether the output limit is below the minimum output of an unstaged sequential connector."""
+    kv = router.engines.kv
+    return 0 < output_cap(body) < kv.min_output_tokens and not kv.concurrent and not kv.staged
 
 
 def request_error(router: NarwhalRouter, body: dict[str, Any]) -> JSONResponse | None:
@@ -92,7 +99,7 @@ def request_error(router: NarwhalRouter, body: dict[str, Any]) -> JSONResponse |
                 "runs with max_tokens=1 and the two legs would disagree on sampling width",
             )
     least = router.engines.kv.min_output_tokens
-    if 0 < output_cap(body) < least:
+    if 0 < output_cap(body) < least and not single_leg(router, body):
         return error_response(
             400,
             "invalid_request_error",
@@ -272,9 +279,13 @@ def _price_admission(state: RequestLifecycle, prefill: Instance) -> float:
         if lends
         else prefill_seconds(profile, req)
     )
-    handoff = scheduler.handoff_s()
     waits = scheduler.lent_waits()
     finite = math.isfinite(placement)
+    if req.single_leg:
+        handoff = decode_wait = 0.0
+    else:
+        handoff = scheduler.handoff_s()
+        decode_wait = scheduler.decode_wait_s(prefill.iid, waits)
     price = scheduler.first_token_s(req, prefill, placement, waits) if finite else math.inf
     state.admission_price = {
         "attempt": state.attempts + 1,
@@ -282,7 +293,7 @@ def _price_admission(state: RequestLifecycle, prefill: Instance) -> float:
         "own_prefill_s": own,
         "elapsed_s": elapsed,
         "handoff_s": handoff,
-        "decode_wait_s": scheduler.decode_wait_s(prefill.iid, waits),
+        "decode_wait_s": decode_wait,
         "price_s": price if finite else None,
     }
     return price
@@ -362,11 +373,12 @@ def price_waiting(state: RequestLifecycle) -> float | None:
             cheapest = min(candidates, key=lambda inst: (placements[inst.iid], inst.iid))
         priced = _price_admission(state, cheapest)
         _check_ttft(state, priced)
-        check = _decode_slot_check(state, cheapest, priced)
-        if check.refusal is not None:
-            if check.refusal == "slot_wait":
-                _note_slot_refusal(router, req)
-            raise PlacementRefused(priced, cause=check.refusal)
+        if not req.single_leg:
+            check = _decode_slot_check(state, cheapest, priced)
+            if check.refusal is not None:
+                if check.refusal == "slot_wait":
+                    _note_slot_refusal(router, req)
+                raise PlacementRefused(priced, cause=check.refusal)
     finally:
         req.phase = phase
     budget = router.cfg.slo.ttft_s * (1.0 + router.cfg.admission_margin)
@@ -405,7 +417,7 @@ async def _prepare_once(
     hold = placement_hold(router, Phase.PREFILL)
     if hold:
         raise RouterHeld(hold)
-    for role in (Role.PREFILL, Role.DECODE):
+    for role in (Role.PREFILL,) if req.single_leg else (Role.PREFILL, Role.DECODE):
         if not router.scheduler.role_placeable(role):
             raise NoEngine(f"no schedulable engines for the {role.value} role")
         failed = state.failed_engines[role.value]
@@ -420,6 +432,9 @@ async def _prepare_once(
         if router.cfg.admission == "predictive":
             if not retry:
                 _check_ttft(state, priced)
+            if req.single_leg:
+                state.reserve(prefill)
+                return
             check = _decode_slot_check(state, prefill, None if retry else priced)
             if check.refusal is not None:
                 if check.refusal == "slot_wait" and not retry:
@@ -433,6 +448,13 @@ async def _prepare_once(
     prefill = await _place(state, prefill=True, claim=admit_prefill)
     prefill_role = prefill.role.value
     handoff = HandoffLegs(router.engines.kv, router.launches.get(prefill.iid, {}))
+    if req.single_leg:
+        state.begin_attempt()
+        state.phase = "prefill"
+        state.prefill_iid = state.decode_iid = prefill.iid
+        state.prefill_role = prefill_role
+        router.monitor.prefill_sent(prefill.iid, req.rid)
+        return PreparedAttempt(prefill, prefill, handoff, single=True)
 
     def prefill_leg(request_id: str) -> PrefillLeg:
         def leg(rendezvous: dict[str, Any] | None) -> Awaitable[PrefillResult | None]:
@@ -680,9 +702,12 @@ async def _decode_attempt(
         raise RouterHeld(hold)
     if prepared.expires_at is not None and router._clock() >= prepared.expires_at:
         raise HandoffExpired("KV handoff expired before decode dispatch")
-    state.phase = "decode"
-    state.decode_attempts += 1
-    router.decode_attempts += 1
+    single = prepared.single
+    leg = "prefill" if single else "decode"
+    state.phase = leg
+    if not single:
+        state.decode_attempts += 1
+        router.decode_attempts += 1
     dialect = router.engines.dialect
     strip = () if body.get("return_token_ids") else dialect.engine_output_fields
     streams_ids = dialect.token_ids and dialect.streams_token_ids(endpoint)
@@ -702,18 +727,23 @@ async def _decode_attempt(
             },
         }
     handoff = prepared.handoff
-    seat_wait_s = leg_seat_wait_s(router, state)
-    calibrated_s = handoff.first_token_bound(first_token_limit(router, prepared.decode.iid))
-    first_token_s = handoff.first_token_bound(
-        first_token_limit(router, prepared.decode.iid, seat_wait_s=seat_wait_s)
-    )
-    late_after_s = calibrated_s if calibrated_s and seat_wait_s else None
-    router.monitor.leg_started(
-        prepared.decode.iid,
-        state.rid,
-        first_token_s,
-        calibrated_s=late_after_s,
-    )
+    if single:
+        first_token_s: float | None = router.cfg.prefill_timeout_s
+        late_after_s = None
+    else:
+        seat_wait_s = leg_seat_wait_s(router, state)
+        calibrated_s = handoff.first_token_bound(first_token_limit(router, prepared.decode.iid))
+        first_token_s = handoff.first_token_bound(
+            first_token_limit(router, prepared.decode.iid, seat_wait_s=seat_wait_s)
+        )
+        late_after_s = calibrated_s if calibrated_s and seat_wait_s else None
+        router.monitor.leg_started(
+            prepared.decode.iid,
+            state.rid,
+            first_token_s,
+            calibrated_s=late_after_s,
+        )
+    monitor = None if single else router.monitor
     upstream = router.engines.decode(
         prepared.decode.url,
         endpoint,
@@ -721,10 +751,11 @@ async def _decode_attempt(
         headers,
         handoff.result,
         first_token_timeout_s=first_token_s,
-        request_id=state.leg_id("decode"),
+        request_id=state.leg_id(leg),
         rendezvous=handoff.rendezvous,
         prefill=handoff.task,
         lost=lambda: prepared.decode.iid in router.scheduler.availability.lost,
+        leg_label=leg,
     )
     metadata: list[str] = []
     held: list[SseEvent] = []
@@ -738,7 +769,8 @@ async def _decode_attempt(
                     engine=prepared.decode.iid if state.first_at is None else None,
                 )
             except StopAsyncIteration:
-                router.monitor.output_ended(state.rid)
+                if monitor is not None:
+                    monitor.output_ended(state.rid)
                 break
             frames: list[str] = []
             events: list[SseEvent] = []
@@ -767,21 +799,27 @@ async def _decode_attempt(
                     if bearing:
                         if state.first_at is None:
                             state.first_at = now
+                            if single:
+                                state.prefilled_at = now
                             _note_late_first_token(state, late_after_s, began, now)
                         state.last_at = now
-                    if starts:
-                        router.monitor.output_started(prepared.decode.iid, state.rid)
-                    held_back = bearing and not n and not streams_ids and not sse_finished(event)
-                    for _ in range(1 if held_back else n):
-                        router.monitor.output_token(prepared.decode.iid, state.rid)
-                    if sse_finished(event):
-                        router.monitor.output_ended(state.rid)
+                    if monitor is not None:
+                        if starts:
+                            monitor.output_started(prepared.decode.iid, state.rid)
+                        held_back = (
+                            bearing and not n and not streams_ids and not sse_finished(event)
+                        )
+                        for _ in range(1 if held_back else n):
+                            monitor.output_token(prepared.decode.iid, state.rid)
+                        if sse_finished(event):
+                            monitor.output_ended(state.rid)
                     state.tokens += n
                     if dialect.reports_output_tokens and not streams_ids and event.data:
                         reported = dialect.stream_output_tokens(event.data)
                         if reported is not None:
                             state.reported_tokens = reported
-                            router.monitor.output_counted(prepared.decode.iid, state.rid, reported)
+                            if monitor is not None:
+                                monitor.output_counted(prepared.decode.iid, state.rid, reported)
                     if isinstance(event.data, dict) and (
                         (counted := prompt_token_count(event.data)) is not None
                     ):
@@ -824,13 +862,17 @@ async def _decode_attempt(
         if isinstance(cause, Exception):
             state.phase = "prefill"
             raise cause from cause.__cause__
-        _failed_leg(state, prepared.decode, exc, decode=True)
+        if single and first_output_timeout(exc):
+            # A single leg's first token follows the prefill, so a late one is a prefill timeout.
+            _failed_leg(state, prepared.decode, TimeoutError(str(exc)), decode=False)
+        else:
+            _failed_leg(state, prepared.decode, exc, decode=not single)
         raise
     finally:
         try:
             await upstream.aclose()
         finally:
-            state.record_upstream_time("decode", began)
+            state.record_upstream_time(leg, began)
             await handoff.settle(cancel=True)
 
 
@@ -843,7 +885,7 @@ async def run_decode(
     *,
     streaming: bool = False,
 ) -> AsyncGenerator[RelayBatch, None]:
-    """Relay the decode output of an attempt, with a new attempt after a retryable failure."""
+    """Relay the output of an attempt, with a new attempt after a retryable failure."""
     try:
         while True:
             buffered: list[RelayBatch] = []

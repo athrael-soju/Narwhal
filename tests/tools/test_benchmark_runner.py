@@ -276,6 +276,139 @@ def test_backend_needs_engines(tmp_path, capsys):
     assert "--backend requires --engine" in capsys.readouterr().err
 
 
+GPU = "GPU-00000000-0000-0000-0000-000000000000"
+OTHER = "GPU-00000000-0000-0000-0000-000000000001"
+EXPORTER = "http://10.0.1.1:9400/metrics"
+EVIDENCE = {
+    "journal_path": "journal.jsonl",
+    "fleet_path": "fleet.json",
+    "profiles_path": "profiles.json",
+    "sample_interval_s": 1,
+    "engine_metrics_urls": {"n1": "http://10.0.1.1:8001/metrics"},
+}
+
+
+@pytest.mark.parametrize(
+    "exporters",
+    [
+        {"n2": {"url": EXPORTER, "gpus": [GPU]}},
+        {"n1": {"url": "10.0.1.1:9400/metrics", "gpus": [GPU]}},
+        {"n1": {"url": EXPORTER, "gpus": []}},
+        {"n1": {"url": EXPORTER, "gpus": [""]}},
+        {"n1": {"url": EXPORTER, "gpus": ["0"]}},
+        {"n1": {"url": EXPORTER, "gpus": ["GPU-0"]}},
+        {"n1": {"url": EXPORTER, "gpus": [f"{GPU}/1/0"]}},
+        [],
+        {"n1": EXPORTER},
+        {"n1": {"gpus": [GPU]}},
+        {"n1": {"url": EXPORTER, "gpus": {GPU: 0}}},
+        {"n1": {"url": EXPORTER, "gpus": [0]}},
+        {"n1": {"url": EXPORTER, "gpus": [GPU]}, "n2": {"url": EXPORTER, "gpus": [GPU]}},
+    ],
+    ids=[
+        "unknown-engine",
+        "not-http",
+        "no-gpu",
+        "empty-gpu",
+        "index",
+        "short-uuid",
+        "uuid-suffix",
+        "not-a-map",
+        "not-an-object",
+        "no-url",
+        "gpu-map",
+        "gpu-number",
+        "extra-engine",
+    ],
+)
+def test_evidence_refuses_an_unusable_gpu_exporter(tmp_path, exporters, benchmark_identity):
+    path, _ = plan_file(tmp_path)
+    evidence = EVIDENCE | {"identity": benchmark_identity, "gpu_metrics": exporters}
+    path.write_text(json.dumps(json.loads(path.read_text()) | {"evidence": evidence}))
+
+    with pytest.raises(ValueError, match=r"evidence\.gpu_metrics"):
+        benchmark_runner.load_plan(path)
+
+
+def test_evidence_refuses_gpu_exporters_that_miss_an_engine(tmp_path, benchmark_identity):
+    path, _ = plan_file(tmp_path)
+    urls = EVIDENCE["engine_metrics_urls"] | {"n2": "http://10.0.1.2:8001/metrics"}
+    exporters = {"n1": {"url": EXPORTER, "gpus": [GPU]}}
+    evidence = EVIDENCE | {
+        "identity": benchmark_identity,
+        "engine_metrics_urls": urls,
+        "gpu_metrics": exporters,
+    }
+    path.write_text(json.dumps(json.loads(path.read_text()) | {"evidence": evidence}))
+
+    with pytest.raises(ValueError, match=r"evidence\.gpu_metrics"):
+        benchmark_runner.load_plan(path)
+
+
+@pytest.mark.parametrize(
+    "exporters",
+    [
+        {"n1": {"url": EXPORTER, "gpus": [GPU]}, "n2": {"url": EXPORTER, "gpus": [GPU]}},
+        {"n1": {"url": EXPORTER, "gpus": [GPU, GPU]}, "n2": {"url": EXPORTER, "gpus": [OTHER]}},
+    ],
+    ids=["two-engines", "one-engine"],
+)
+def test_evidence_refuses_a_repeated_gpu(tmp_path, benchmark_identity, exporters):
+    path, _ = plan_file(tmp_path)
+    urls = EVIDENCE["engine_metrics_urls"] | {"n2": "http://10.0.1.2:8001/metrics"}
+    evidence = EVIDENCE | {
+        "identity": benchmark_identity,
+        "engine_metrics_urls": urls,
+        "gpu_metrics": exporters,
+    }
+    path.write_text(json.dumps(json.loads(path.read_text()) | {"evidence": evidence}))
+
+    with pytest.raises(ValueError, match="more than once"):
+        benchmark_runner.load_plan(path)
+
+
+@pytest.mark.parametrize(
+    "exporters", [{"n1": {"url": EXPORTER, "gpus": [GPU]}}, {}], ids=["exporter", "none"]
+)
+def test_evidence_accepts_gpu_exporters(tmp_path, benchmark_identity, exporters):
+    path, _ = plan_file(tmp_path)
+    evidence = EVIDENCE | {"identity": benchmark_identity, "gpu_metrics": exporters}
+    path.write_text(json.dumps(json.loads(path.read_text()) | {"evidence": evidence}))
+
+    assert benchmark_runner.load_plan(path)["evidence"]["gpu_metrics"] == exporters
+
+
+def test_router_run_gives_the_evidence_collector_the_attainment_slo(
+    tmp_path, serve, monkeypatch, benchmark_identity
+):
+    slos = []
+
+    class Collector:
+        """Evidence collector that records the SLO it receives."""
+
+        def __init__(self, *arguments: object) -> None:
+            slos.append(arguments[5])
+
+        def start(self) -> None:
+            """Start nothing."""
+
+        def finish(self) -> dict:
+            """Evidence without diagnostics."""
+            return {"diagnostics": []}
+
+    path, _ = plan_file(tmp_path)
+    slo = {"ttft_s": 0.5, "tpot_s": 0.1}
+    evidence = EVIDENCE | {"identity": benchmark_identity}
+    plan = json.loads(path.read_text()) | {"evidence": evidence, "attainment": slo}
+    monkeypatch.setattr(benchmark_runner, "load_plan", lambda _: plan)
+    monkeypatch.setattr(benchmark_runner, "EvidenceCollector", Collector)
+    app, _ = fake_server(router=True)
+    argv = ["--base", serve(app), "--model", MODEL, "--plan", str(path)]
+
+    assert benchmark_runner.main([*argv, "--out", str(tmp_path / "out")]) == 0
+    assert slos == [slo]
+
+
 def test_frontend_run(tmp_path, serve, monkeypatch):
     monkeypatch.setattr(engine_checks, "SETTLE_S", 0.05)
     frontend, seen = fake_server()

@@ -21,14 +21,18 @@ from ...observability.stack.start.services import configured_services, is_addres
 from .. import model_fetch, remote
 from ..capacity import cache_groups, fabric, feasibility
 from ..capacity.estimate import (
+    QUANTIZATION_FILE,
     UNDERIVED,
     Estimated,
     config_path,
     estimate,
     estimate_field,
+    quantization_beside,
+    with_quantization,
     workstation_config,
 )
 from ..capacity.estimate import priced as price_env
+from ..launch_engine.backend import engine_backend
 from ..launch_engine.plan import launch_dtype, unloadable_dtype
 from ..pipeline import deployment_status, progress, run_record, supervision
 from ..pipeline.command_rows import (
@@ -435,11 +439,14 @@ def _fetched_config(env: Mapping[str, str]) -> tuple[dict[str, Any] | None, str]
     tree = model_fetch.cached(found, cache, pinned)
     if tree is None:
         return None, ""
+    path = tree / "config.json"
     try:
-        config = json.loads((tree / "config.json").read_text())
+        config = json.loads(path.read_text())
     except (OSError, ValueError):
         return None, ""
-    return (config, str(tree / "config.json")) if isinstance(config, dict) else (None, "")
+    if not isinstance(config, dict):
+        return None, ""
+    return with_quantization(config, quantization_beside(path)), str(path)
 
 
 def _host_config_path(env: Mapping[str, str], hosts: Sequence[Host]) -> tuple[Host | None, str]:
@@ -454,11 +461,17 @@ def _host_config(env: Mapping[str, str], hosts: Sequence[Host]) -> tuple[dict | 
     host, path = _host_config_path(env, hosts)
     if host is None:
         return None, "no first-token budget estimate: the fleet names no engine host's model"
+    quantization = shlex.quote(path.removesuffix("config.json") + QUANTIZATION_FILE)
+    # JSON text can't hold a raw NUL byte, so one marks the end of config.json.
+    script = (
+        f"cat -- {shlex.quote(path)} && printf '\\0' && "
+        f"{{ cat -- {quantization} 2>/dev/null || true; }}"
+    )
     try:
-        text = SSH(env, access_logs()).run(
-            host, "access", "read the model's config.json", f"cat -- {shlex.quote(path)}"
-        )
-        config = json.loads(text)
+        ssh = SSH(env, access_logs())
+        text = ssh.run(host, "access", "read the model's config.json", script)
+        own, _, beside = text.partition("\0")
+        config = json.loads(own)
     except (RemoteError, ValueError):
         return None, (
             f"no first-token budget estimate: {host.id} holds no {path} yet, which the model "
@@ -466,7 +479,7 @@ def _host_config(env: Mapping[str, str], hosts: Sequence[Host]) -> tuple[dict | 
         )
     if not isinstance(config, dict):
         return None, f"no first-token budget estimate: {path} on {host.id} holds no model"
-    return config, ""
+    return with_quantization(config, beside), ""
 
 
 def _dtype_refusal(env: Mapping[str, str], config: Mapping[str, Any] | None) -> str:
@@ -481,6 +494,23 @@ def _dtype_refusal(env: Mapping[str, str], config: Mapping[str, Any] | None) -> 
                 f"discover would refuse the model's dtype {found}, which the engines do not "
                 f"load: {error}"
             )
+    return ""
+
+
+def _kv_cache_refusal(env: Mapping[str, str]) -> str:
+    backend = engine_backend(env.get("NARWHAL_ENGINE_BACKEND"))
+    try:
+        engine = backend.engine_launcher()
+        discovery.check_fleet_settings(env, engine)
+    except ValueError as error:
+        return f"discover would refuse the fleet: {fleet_spec.terms(str(error))}"
+    found = feasibility.kv_cache_dtype(env)
+    if found not in engine.kv_cache_dtypes:
+        return (
+            f"discover would refuse the KV cache dtype {found!r}, which {backend.label} engines do "
+            "not launch: set the spec.engines.launch entry NARWHAL_KV_CACHE_DTYPE to one of "
+            f"{', '.join(engine.kv_cache_dtypes)}"
+        )
     return ""
 
 
@@ -561,7 +591,11 @@ class _Checked:
 
 
 def _host_checks(
-    args: argparse.Namespace, env: dict[str, str], model: str | None, action: str
+    args: argparse.Namespace,
+    env: dict[str, str],
+    model: str | None,
+    action: str,
+    inputs: Mapping[str, Any],
 ) -> _Checked:
     """Check the Docker daemon, ports and clock of each host and estimate the first-token budget."""
     missing = "no first-token budget estimate: give --model with the model's config.json"
@@ -574,7 +608,7 @@ def _host_checks(
         config, source = _fetched_config(env)
     if config is not None and not derives:
         estimated = estimate(
-            args, env, config, missing, estimate_field, action=action, source=source
+            args, env, config, missing, estimate_field, action=action, source=source, inputs=inputs
         )
         if estimated.code is not None:
             return _Checked({}, estimated)
@@ -644,8 +678,12 @@ def _host_checks(
             )
     if refusal := _dtype_refusal(env, config):
         refused.append(refusal)
+    if refusal := _kv_cache_refusal(env):
+        refused.append(refusal)
     if estimated is None:
-        estimated = estimate(args, priced, config, missing, estimate_field, basis, action, source)
+        estimated = estimate(
+            args, priced, config, missing, estimate_field, basis, action, source, inputs
+        )
     return _Checked(problems, estimated, refused, unchecked)
 
 
@@ -670,7 +708,7 @@ def _plan(args: argparse.Namespace, env: dict[str, str]) -> int:
     if inputs is None:
         return 2
     _check_reuse_from(args)
-    checked = _host_checks(args, env, args.model, "plan")
+    checked = _host_checks(args, env, args.model, "plan", inputs)
     problems, estimated = checked.problems, checked.estimated
     refused, unchecked = checked.refused, checked.unchecked
     if estimated.code is not None:
@@ -923,7 +961,7 @@ def _run(args: argparse.Namespace, env: dict[str, str]) -> int:
     if args.target == "ssh":
         shown = _console(args)
         with progress.working(shown, "Checking each host's Docker daemon and ports"):
-            checked = _host_checks(args, env, None, "run")
+            checked = _host_checks(args, env, None, "run", inputs)
         stops = bool(checked.estimated.code is not None or checked.problems or checked.refused)
         results.set_data({"estimate": checked.estimated.data})
         if checked.estimated.code is not None:

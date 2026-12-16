@@ -6,6 +6,7 @@ import re
 from collections.abc import Callable
 
 from ...deployment.launch_engine.plan import (
+    DEFAULT_KV_CACHE_DTYPE,
     MODEL_MOUNT,
     discovered_launch_settings,
     discovered_settings,
@@ -67,7 +68,7 @@ def runtime(observed: dict, setting: Callable[[str, str], str]) -> dict:
     return {
         "expected_packages": observed["packages"],
         "model_dtype": dtype,
-        "kv_cache_dtype": "auto",
+        "kv_cache_dtype": setting("KV_CACHE_DTYPE", DEFAULT_KV_CACHE_DTYPE),
         "block_size": int(setting("BLOCK_SIZE", "128")),
         "context_length": context_length,
         "max_sequences": int(setting("MAX_SEQUENCES", "64")),

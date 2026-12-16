@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -69,31 +69,39 @@ def within_slo(row: Mapping[str, Any], ttft_s: float, tpot_s: float) -> bool:
     return tokens == 1
 
 
-def score(path: Path, offered: int, ttft_s: float, tpot_s: float, share: float) -> dict[str, Any]:
-    """Share of a trace's offered requests served within the SLO at one point."""
-    recorded = passed = completed = timed = 0
+def measured_records(path: Path) -> Iterator[tuple[int, dict[str, Any]]]:
+    """Line number and AIPerf record of each measured request in a records file."""
     with path.open(encoding="utf-8") as stream:
         for line, text in enumerate(stream, 1):
             if not text.strip():
                 continue
             try:
                 row = json.loads(text)
-                if (
-                    not isinstance(row, dict)
-                    or not isinstance(row.get("metadata"), dict)
-                    or not isinstance(row.get("metrics"), dict)
-                    or not isinstance(row.get("error") or {}, dict)
-                ):
-                    raise TypeError("not an AIPerf record")
-                if row["metadata"].get("benchmark_phase") == "warmup":
-                    continue
-                recorded += 1
-                if client_row(dict(row))["outcome"] == "completed":
-                    completed += 1
-                    timed += _seconds(row["metrics"], "time_to_first_token") is not None
-                passed += within_slo(row, ttft_s, tpot_s)
-            except (ValueError, TypeError, KeyError, AttributeError) as exc:
+            except ValueError as exc:
                 raise ValueError(f"{path}:{line}: {exc}") from exc
+            if (
+                not isinstance(row, dict)
+                or not isinstance(row.get("metadata"), dict)
+                or not isinstance(row.get("metrics"), dict)
+                or not isinstance(row.get("error") or {}, dict)
+            ):
+                raise ValueError(f"{path}:{line}: not an AIPerf record")
+            if row["metadata"].get("benchmark_phase") != "warmup":
+                yield line, row
+
+
+def score(path: Path, offered: int, ttft_s: float, tpot_s: float, share: float) -> dict[str, Any]:
+    """Share of a trace's offered requests served within the SLO at one point."""
+    recorded = passed = completed = timed = 0
+    for line, row in measured_records(path):
+        try:
+            recorded += 1
+            if client_row(dict(row))["outcome"] == "completed":
+                completed += 1
+                timed += _seconds(row["metrics"], "time_to_first_token") is not None
+            passed += within_slo(row, ttft_s, tpot_s)
+        except (ValueError, TypeError, KeyError, AttributeError) as exc:
+            raise ValueError(f"{path}:{line}: {exc}") from exc
     if recorded > offered:
         raise ValueError(f"{path} holds {recorded} records for a trace of {offered} requests")
     if completed and not timed:

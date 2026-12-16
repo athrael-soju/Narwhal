@@ -8,7 +8,7 @@ from typing import Any
 import httpx
 
 from ...config import EngineContract
-from ...engines.attestation import HostStartReader, string_field
+from ...engines.attestation import HostStartReader, attested_launch, string_field
 
 SERVER_INFO_PATH = "/server_info"
 ATTESTED_FIELDS = frozenset(EngineContract().fields()) - {
@@ -48,6 +48,14 @@ class SglangIdentity(HostStartReader):
     ) -> str:
         """Version reported by the engine."""
         return server_version(await server_info(client, base, headers))
+
+    def sequence_limit(self, attestation: Any) -> int | None:
+        """Lower of the engine's `--max-running-requests` and the limit it serves."""
+        flag = super().sequence_limit(attestation)
+        served = attested_launch(attestation).get("max_running_requests")
+        if type(served) is not int or served < 1:
+            return flag
+        return served if flag is None else min(flag, served)
 
     def kv_lease(self, attestation: Any) -> int | None:
         """KV lease of the engine, which SGLang does not have."""

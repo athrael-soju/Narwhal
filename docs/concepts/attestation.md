@@ -40,6 +40,15 @@ The `launch` section records how the engine was started: the launch arguments wi
 
 `capture` publishes one attestation for each engine launch and refuses to capture an engine that already has one. For the commands, see [Module commands](../reference/cli/modules.md). To run them manually, see [Running a router with existing engines](../deploy/manual.md).
 
+### Sequence limit
+
+The router and `narwhal-check` read the sequence limit of an engine from its attested launch arguments: `--max-num-seqs` for vLLM, `--max-running-requests` for SGLang, `--max_batch_size` for TensorRT-LLM and `--parallel` for llama.cpp. For SGLang and TensorRT-LLM, `narwhal-profile --limits` also keeps its sweep within that limit.
+
+SGLang can lower its running request limit below `--max-running-requests` to fit its KV cache in GPU memory. SGLang derives the limit from free GPU memory and can derive a different one at each launch.
+
+- When `runtime.max_sequences` is unset (the `NARWHAL_MAX_SEQUENCES` entry of `spec.engines.launch`), `capture` reads each `max_running_requests` value in SGLang's startup log and records the lowest in the `launch` section. `capture` fails when SGLang doesn't log a `max_running_requests` value. The router, `narwhal-check` and `narwhal-profile --limits` use the lower of `--max-running-requests` and the recorded limit. When the recorded limit changes, the router ejects the engine until `narwhal deploy run` profiles it again.
+- When you set `NARWHAL_MAX_SEQUENCES` and SGLang logs a lower limit, `capture` fails. Lower `NARWHAL_MAX_SEQUENCES` to the lowest `max_running_requests` value in SGLang's startup log, or give SGLang more GPU memory for its KV cache.
+
 ## The sidecar
 
 At startup the sidecar loads the document and reads the identity of the engine. It exits when the engine's version differs from the `engine_version` of the document. Otherwise it binds to that identity for its lifetime.
@@ -111,6 +120,6 @@ When the attestation of an engine in service passes, the router compares the bin
 
 ## The engine contract
 
-The `finalize-fleet` command reads the sidecar of every engine in a router fleet file and verifies each reply against the live engine. It fails when two sidecars report different contracts or different model digests. Otherwise it saves a copy of the fleet file beside it and writes the shared contract as `engine_contract`. When the file already has a contract, `finalize-fleet` checks it against the sidecars and writes nothing. For the command, see [Module commands](../reference/cli/modules.md).
+The `finalize-fleet` command reads the sidecar of every engine in a router fleet file and verifies each reply against the live engine. It fails when two sidecars report different contracts or different model digests, and names the contract fields that differ or the first model digest that differs. Otherwise it saves a copy of the fleet file beside it and writes the shared contract as `engine_contract`. When the file already has a contract, `finalize-fleet` checks it against the sidecars and writes nothing. For the command, see [Module commands](../reference/cli/modules.md).
 
 Each backend attests a subset of the contract fields. For the rules that the router applies to the contract of a fleet file, see [Router fleet file](../reference/configuration/router-fleet-file.md).

@@ -41,6 +41,7 @@ def test_read_document_refuses_a_file_that_holds_no_fleet(write_yaml, content, c
         ("NARWHAL_NODE_3_ENGINE_PORT", "spec.engines.nodes[2].ports.engine"),
         ("NARWHAL_STAGE_ENGINE_CHECK_TIMEOUT_SECONDS", "spec.timeouts.stages.engine-check"),
         ("NARWHAL_NODE_2_GPU_IDS", "the spec.engines.launch entry NARWHAL_NODE_2_GPU_IDS"),
+        ("NARWHAL_KV_CACHE_DTYPE", "the spec.engines.launch entry NARWHAL_KV_CACHE_DTYPE"),
         ("NARWHAL_ROUTER_TOKEN", "routerToken in the secrets file"),
     ],
 )

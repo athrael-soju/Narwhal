@@ -67,6 +67,39 @@ app.kubernetes.io/version: {{ .root.Chart.AppVersion | quote }}
 {{- $dashboard -}}
 {{- end -}}
 
+{{/* Input: `monitoring.gpuMetrics`. Labels of the DCGM exporter pods, as YAML: `podLabels`, or the label of the GPU Operator's exporter pods when `podLabels` is empty. */}}
+{{- define "narwhal.gpuPodLabels" -}}
+{{- toYaml (.podLabels | default (dict "app" "nvidia-dcgm-exporter")) }}
+{{- end }}
+
+{{/* Input: {"gpus", "selector", "namespace", "fleet"}. Scrape job for the DCGM exporter pods. Prometheus keeps the series of the engine pods in `namespace` and labels each with its engine ID. */}}
+{{- define "narwhal.gpuJob" -}}
+  - job_name: gpus-kubernetes
+    kubernetes_sd_configs:
+      - role: pod
+        namespaces:
+          names: [{{ .gpus.namespace | toJson }}]
+        selectors:
+          - role: pod
+            label: {{ .selector | toJson }}
+    relabel_configs:
+      - source_labels: [__meta_kubernetes_pod_container_port_name]
+        regex: {{ .gpus.port | toJson }}
+        action: keep
+      - target_label: job
+        replacement: gpus
+      - target_label: fleet
+        replacement: {{ .fleet | toJson }}
+    metric_relabel_configs:
+      - source_labels: [namespace, pod]
+        regex: {{ printf "%s;engine-([0-9]+)" .namespace | toJson }}
+        action: keep
+      - source_labels: [pod]
+        regex: "engine-([0-9]+)"
+        target_label: iid
+        replacement: "n${1}"
+{{- end -}}
+
 {{/* Input: {"configs", "fleet"}. */}}
 {{- define "narwhal.relabelings" -}}
 {{- $found := list -}}

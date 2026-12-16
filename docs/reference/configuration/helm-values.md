@@ -120,7 +120,7 @@ A non-empty `gateway.mode` renders an HTTPRoute. With `inferencePool`, it also r
 
 ## Monitoring
 
-`monitoring.enabled` renders the Prometheus and Grafana Deployments, Services and ConfigMaps, with a PersistentVolumeClaim for each `storage`. `monitoring.serviceMonitors.enabled` replaces Prometheus with a ServiceMonitor, PodMonitors, a ScrapeConfig and a PrometheusRule. `monitoring.dashboardConfigMap.enabled` replaces Grafana with a dashboard ConfigMap.
+`monitoring.enabled` renders the Prometheus and Grafana Deployments, Services and ConfigMaps, with a PersistentVolumeClaim for each `storage`. `monitoring.serviceMonitors.enabled` replaces Prometheus with a ServiceMonitor, PodMonitors, a ScrapeConfig and a PrometheusRule. `monitoring.dashboardConfigMap.enabled` replaces Grafana with a dashboard ConfigMap. With `monitoring.gpuMetrics.enabled`, the chart adds a scrape job for the pods of the NVIDIA Data Center GPU Manager (DCGM) exporter to its Prometheus, a ServiceAccount for Prometheus, and a Role and RoleBinding in the exporter's namespace. With `serviceMonitors.enabled`, the chart renders a PodMonitor for the exporter pods instead.
 
 | Value | Default | Values | Meaning |
 | --- | --- | --- | --- |
@@ -162,6 +162,11 @@ A non-empty `gateway.mode` renders an HTTPRoute. With `inferencePool`, it also r
 | `monitoring.dashboardConfigMap.enabled` | `false` | `true` or `false` | Render the dashboard ConfigMap in place of the chart's Grafana. |
 | `monitoring.dashboardConfigMap.label` | `"grafana_dashboard"` | Label key, at most 317 characters | The label the Grafana dashboard sidecar watches. |
 | `monitoring.dashboardConfigMap.labelValue` | `"1"` | Label value | The value of that label. |
+| `monitoring.gpuMetrics` | | Object | GPU utilization, memory and power of the engine pods, from the DCGM exporter that the GPU Operator runs. |
+| `monitoring.gpuMetrics.enabled` | `false` | `true` or `false` | Scrape the engine pods' GPUs from the cluster's NVIDIA DCGM exporter pods. |
+| `monitoring.gpuMetrics.namespace` | `"gpu-operator"` | DNS label, at most 63 characters | The namespace of the DCGM exporter pods. |
+| `monitoring.gpuMetrics.podLabels` | `{}` | Map; each label value | Labels that Prometheus selects the DCGM exporter pods by. When empty, the chart uses `app: nvidia-dcgm-exporter`, the label of the GPU Operator's exporter pods. |
+| `monitoring.gpuMetrics.port` | `"metrics"` | DNS label, at most 15 characters | The name of the container port that serves the exporter's metrics. |
 
 - `monitoring.enabled` requires `grafana`, and `prometheus.image` unless `serviceMonitors.enabled`, and `grafana.image` unless `dashboardConfigMap.enabled`.
 - `serviceMonitors.enabled` requires `dashboardConfigMap.enabled` and refuses `alertmanagerUrl`.

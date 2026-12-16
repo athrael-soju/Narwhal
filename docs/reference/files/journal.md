@@ -94,6 +94,7 @@ The router writes one request row when a client request ends, whatever its outco
 | `prefill_role` | string or null | Role of that engine when it served prefill. |
 | `decode_iid` | string or null | Engine that served decode in the last attempt. |
 | `crossed` | boolean | Whether decode ran on another engine than prefill. |
+| `single_leg` | boolean | Whether the router serves the request on its prefill engine alone in one call, because the request's output limit is below the smallest output of the decode leg. When that engine served the request, `prefill_iid` and `decode_iid` both hold its ID. See [Sequential connectors](../../concepts/kv-handoff.md#sequential-connectors). |
 | `cached_tokens` | object | Prompt tokens that each engine held as a resident prefix, by engine ID. |
 | `cache_placement` | object or null | Record of a cache-aware placement. See [Cache placement](#cache-placement). |
 | `token_accounting` | string | Source of `output_len`: `token_ids`, `reported` or `unavailable`. |
@@ -137,8 +138,8 @@ For the status codes and error types of each outcome, see [Completion routes](..
 | `own_prefill_s` | float or null | Prefill time of this prompt alone on the cheapest engine. |
 | `backlog_s` | float or null | Priced placement minus `own_prefill_s`. |
 | `elapsed_s` | float | Time since arrival when the router priced the request. |
-| `handoff_s` | float | KV handoff time that the scheduler adds. |
-| `decode_wait_s` | float | Projected decode-leg wait behind lent prefill on decode engines. `0.0` unless `serving.prefill_on_decode` is set. |
+| `handoff_s` | float | KV handoff time that the scheduler adds. `0.0` when the prefill engine serves the request alone. |
+| `decode_wait_s` | float | Projected decode-leg wait behind lent prefill on decode engines. `0.0` when `serving.prefill_on_decode` is `false` or the prefill engine serves the request alone. |
 | `price_s` | float or null | `elapsed_s`, plus the larger of the placement price and `decode_wait_s`, plus `handoff_s`. Null when no engine has a price. |
 | `slot_wait_s` | float | Projected wait for a decode slot. Written when the decode admission check ran. |
 | `slot_headroom_s` | float | Headroom that the decode check added to `slot_wait_s`. `0.0` when `slot_wait_s` is zero. Written with `slot_wait_s`. |

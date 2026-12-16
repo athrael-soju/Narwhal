@@ -45,7 +45,7 @@ from ...types import Instance, Phase, Role, RoleModel
 from ..admission import AdmissionQueue, PlacementRefused, QueueExpired, QueueFull
 from ..completion import output_cap
 from ..dispatch import Dispatcher, placement_hold
-from ..execution import price_waiting, request_error, serve_request
+from ..execution import price_waiting, request_error, serve_request, single_leg
 from ..handoff import snapshot as handoff_snapshot
 from ..lifecycle import QUEUE_STAGES, RequestLifecycle
 from ..outcomes import (
@@ -673,6 +673,7 @@ class NarwhalRouter:
             )
             invalid.headers["x-request-id"] = rid
             return invalid
+        req.single_leg = single_leg(self, body)
         state.demand_observation = self.controller.saw_arrival(
             req.input_len, wanted_len=req.wanted_len, at=arrived
         )

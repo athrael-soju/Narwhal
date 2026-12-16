@@ -8,16 +8,21 @@ import pytest
 
 from narwhal.deployment.capacity.feasibility import (
     HEADROOM,
+    ONE_HOST_TCP,
     PREFILL_FLOPS_PER_GPU,
     MissingField,
     ModelShape,
+    calibrated,
+    declares_eight_bit_kv,
     estimate,
+    kv_width,
+    longest_fit,
     named,
     settings,
     slo_targets,
     terms,
 )
-from narwhal.profiling.calibration import CANDIDATE_PAD_S, P99_FACTOR
+from narwhal.profiling.calibration import CANDIDATE_PAD_S, MIN_OUTPUT_TOKENS, P99_FACTOR
 from narwhal.profiling.model import nominal_profile
 from narwhal.profiling.store import ProfileStore
 
@@ -42,7 +47,9 @@ ENV = {
     ("config", "kv_bytes"),
     [
         pytest.param(CONFIG, 2 * 32 * 8 * 128 * 2, id="grouped-query"),
-        pytest.param(CONFIG | {"torch_dtype": "float8_e4m3fn"}, 32 * 8 * 128 * 2, id="fp8"),
+        pytest.param(
+            CONFIG | {"torch_dtype": "float8_e4m3fn"}, 2 * 32 * 8 * 128 * 2, id="fp8-checkpoint"
+        ),
         pytest.param(
             CONFIG | {"kv_lora_rank": 512, "qk_rope_head_dim": 64}, 32 * 576 * 2, id="latent"
         ),
@@ -394,6 +401,61 @@ def test_the_first_token_term_adds_the_fixed_bytes_to_the_bytes_of_each_token():
     assert deadline == pytest.approx(P99_FACTOR * first_token + CANDIDATE_PAD_S)
 
 
+@pytest.mark.parametrize(
+    ("launch", "width"),
+    [
+        pytest.param({}, 2, id="auto"),
+        pytest.param({"NARWHAL_KV_CACHE_DTYPE": "fp8"}, 1, id="fp8"),
+        pytest.param({"NARWHAL_KV_CACHE_DTYPE": "fp8_e4m3"}, 1, id="fp8-e4m3"),
+    ],
+)
+def test_kv_width_reads_launch_kv_cache_dtype(launch, width):
+    assert kv_width(ENV | launch) == width
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {},
+        LATENT,
+        {"sliding_window": 16, "sliding_window_pattern": 2},
+        {"swa_num_key_value_heads": 4},
+    ],
+    ids=["full-attention", "latent", "sliding-window", "unread-layout"],
+)
+def test_fp8_kv_cache_halves_prompt_kv_bytes(fields):
+    auto = ModelShape.of(SMALL | fields, kv_width(ENV))
+    fp8 = ModelShape.of(SMALL | fields, kv_width(ENV | {"NARWHAL_KV_CACHE_DTYPE": "fp8"}))
+
+    assert fp8.kv_bytes(1000) == auto.kv_bytes(1000) / 2
+
+
+def test_fp8_kv_cache_keeps_index_keys_at_model_width():
+    fields = {"sliding_window": 8, "index_head_dim": 16, "compress_ratios": [0, 4, 128, 4]}
+
+    shape = ModelShape.of(SMALL | fields, 1)
+
+    # Entries of 64 * 1 bytes and bfloat16 index keys of 16 * 2 bytes in the layers of ratio 4.
+    assert (shape.kv_bytes_per_token, shape.windows) == (
+        2 * (64 + 32) / 4 + 64 / 128,
+        ((8, 64),) * 4,
+    )
+
+
+@pytest.mark.parametrize(
+    ("quantization", "declared"),
+    [
+        ({"kv_cache_quant_algo": "fp8"}, True),
+        ({"kv_cache_scheme": {"num_bits": 4, "type": "float"}}, False),
+        ({"quant_method": "fp8", "kv_cache_scheme": "static"}, True),
+        ("fp8", False),
+    ],
+    ids=["lower-case-algo", "four-bit-scheme", "static-scheme", "not-a-mapping"],
+)
+def test_declares_eight_bit_kv(quantization, declared):
+    assert declares_eight_bit_kv({"quantization_config": quantization}) is declared
+
+
 def test_model_shape_names_the_field_a_configuration_lacks():
     config = {key: value for key, value in CONFIG.items() if key != "num_attention_heads"}
 
@@ -472,6 +534,156 @@ def test_the_longest_fit_is_the_last_length_whose_estimate_fits():
 
     assert estimate(shape, replace(found, lengths=(fit,))).verdict == "fits"
     assert estimate(shape, replace(found, lengths=(fit + 1,))).terms.total_s > 0.8
+
+
+ONE_HOST_ENV = ENV | {"NARWHAL_NODE_2_SSH": "a"}
+
+
+def calibration(*groups: tuple[int, int, float]) -> dict:
+    """Calibration with a group per target length, longest input and candidate deadline."""
+    return {
+        "groups": [
+            {
+                "target_input_tokens": target,
+                "actual_input_tokens_max": tokens,
+                "candidate_deadline_s": candidate,
+            }
+            for target, tokens, candidate in groups
+        ]
+    }
+
+
+def test_calibrated_term_reaches_every_candidate_deadline_and_touches_the_worst():
+    shape = ModelShape.of(CONFIG)
+    document = calibration(
+        (256, 256, 0.62),
+        (256, 256, 0.58),
+        (1024, 1030, 0.60),
+        (2048, 2040, 0.71),
+        (2048, 2047, 0.66),
+    )
+
+    measured = calibrated(shape, document, (512, 2048))
+
+    assert measured is not None
+    assert measured.tokens == 2048
+    gaps = [
+        P99_FACTOR * (measured.fixed_s + shape.kv_bytes(tokens) / measured.bytes_per_s)
+        + CANDIDATE_PAD_S
+        - candidate
+        for _, tokens, candidate in [(256, 256, 0.62), (1024, 1030, 0.60), (2048, 2047, 0.71)]
+    ]
+    assert min(gaps) == pytest.approx(0, abs=1e-12)
+    assert all(gap >= -1e-12 for gap in gaps)
+
+
+def test_calibrated_term_pairs_each_length_with_its_longest_input():
+    shape = ModelShape.of(CONFIG)
+    document = calibration((256, 256, 0.6), (2048, 2047, 0.9), (2048, 2040, 0.6))
+
+    measured = calibrated(shape, document, (2048,))
+
+    assert measured is not None
+    for tokens, candidate in [(256, 0.6), (2047, 0.9)]:
+        priced = measured.fixed_s + shape.kv_bytes(tokens) / measured.bytes_per_s
+        assert P99_FACTOR * priced + CANDIDATE_PAD_S == pytest.approx(candidate)
+
+
+def test_calibrated_term_keeps_its_fixed_delay_at_or_above_zero():
+    measured = calibrated(
+        ModelShape.of(CONFIG), calibration((256, 256, 0.5), (2048, 2048, 0.9)), (2048,)
+    )
+
+    assert measured is not None
+    assert measured.fixed_s == 0
+
+
+@pytest.mark.parametrize(
+    "document",
+    [
+        calibration((256, 256, 0.74), (2048, 2048, 0.62)),
+        calibration((256, 2048, 0.74), (2048, 2048, 0.62)),
+    ],
+    ids=["falling", "same-input"],
+)
+def test_calibrated_term_without_a_rise_is_the_largest_first_token_time(document):
+    measured = calibrated(ModelShape.of(CONFIG), document, (2048,))
+
+    assert measured is not None
+    assert measured.fixed_s == pytest.approx((0.74 - CANDIDATE_PAD_S) / P99_FACTOR)
+    assert measured.bytes_per_s == float("inf")
+
+
+@pytest.mark.parametrize(
+    "document",
+    [
+        calibration((2048, 2048, 0.7)),
+        calibration((256, 256, 0.6), (1024, 1024, 0.7)),
+        calibration((256, 256, 0.6), (2048, None, 0.7)),
+        calibration((256, 256, 0.6), (None, 2048, 0.7)),
+        calibration((256, 256, 0.6), (2048, 2048, float("nan"))),
+        calibration((256, 256, 0.6), (2048, 2048, 1e308)),
+        {"groups": [None]},
+    ],
+    ids=["one-length", "short", "unsized", "untargeted", "no-candidate", "overflow", "malformed"],
+)
+def test_calibrated_term_refuses_a_calibration_it_cannot_price_from(document):
+    assert calibrated(ModelShape.of(CONFIG), document, (512, 2048)) is None
+
+
+def test_one_host_estimate_prices_the_measured_term_up_to_its_longest_length():
+    shape = ModelShape.of(CONFIG)
+    found = settings(ONE_HOST_ENV | {"NARWHAL_TTFT_S": "60"})
+    measured = calibrated(shape, calibration((256, 256, 0.6), (4096, 4096, 0.7)), found.lengths)
+
+    with_term = replace(found, measured=measured)
+
+    assert found.transfer() == ONE_HOST_TCP
+    assert with_term.transfer() == (measured.fixed_s, measured.bytes_per_s)
+    assert longest_fit(shape, with_term) == 4096
+    assert longest_fit(shape, found) == shape.context - MIN_OUTPUT_TOKENS
+
+
+@pytest.mark.parametrize(
+    ("env", "measured", "path"),
+    [
+        pytest.param(
+            ONE_HOST_ENV,
+            False,
+            "moves between the GPUs of one host before the first token, at the default 3 GB/s",
+            id="one-host",
+        ),
+        pytest.param(
+            ONE_HOST_ENV,
+            True,
+            "moves between the GPUs of one host before the first token, with the delay and rate "
+            "that narwhal fits to the run's first-token calibration",
+            id="one-host-measured",
+        ),
+        pytest.param(
+            ONE_HOST_ENV | {"NARWHAL_TRANSFER_TRANSPORT": "ucx_rdma"},
+            False,
+            "crosses ucx_rdma before the first token",
+            id="one-host-rdma",
+        ),
+        pytest.param(
+            ENV | {"NARWHAL_TRANSFER_TRANSPORT": "ucx_tcp"},
+            False,
+            "crosses ucx_tcp before the first token",
+            id="network",
+        ),
+    ],
+)
+def test_a_deadline_that_does_not_fit_names_the_kv_path(env, measured, path):
+    shape = ModelShape.of(CONFIG)
+    found = settings(env | {"NARWHAL_TENSOR_PARALLEL_SIZE": "8", "NARWHAL_TTFT_S": "0.5"})
+    if measured:
+        document = calibration((256, 256, 0.9), (2048, 2048, 1.2))
+        found = replace(found, measured=calibrated(shape, document, found.lengths))
+
+    message = estimate(shape, found).message
+
+    assert f"the KV of 2048 tokens {path}" in message
 
 
 def test_estimate_without_a_target_derives_it_with_the_headroom():
