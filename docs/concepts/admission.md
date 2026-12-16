@@ -61,7 +61,7 @@ The router projects the time to first token of the request on the chosen prefill
 projected TTFT = time since arrival + max(prefill price, decode wait) + mean handoff delay of the decode engines
 ```
 
-When the prefill engine serves a request alone, the router projects TTFT as the time since arrival plus the prefill price, and skips the decode checks. See [Sequential connectors](kv-handoff.md#sequential-connectors).
+When the prefill engine serves a request alone, the router projects TTFT as the time since arrival plus the prefill price. See [Sequential connectors](kv-handoff.md#sequential-connectors).
 
 Prefill price and decode wait use the same projection as [Placement](placement.md#projected-first-token). The router measures handoff delay from the end of prefill to the first decoded token, excluding three cases from the mean:
 
@@ -83,7 +83,7 @@ The router records one of three refusal causes:
 
 ### Decode checks
 
-The router then projects the decode slots of the fleet: when each resident stream ends, and when each request in prefill will need a slot. The projection needs a decode request limit in the profile of every decode engine. Without one, the router skips these checks. The checks can refuse a request with three causes:
+The router then projects the decode slots of the fleet: when each resident stream ends, and when each request in prefill will need a slot. A request that the prefill engine serves alone never needs a decode slot. The projection needs a decode request limit in the profile of every decode engine. Without one, or when the prefill engine serves the request alone, the router skips these checks. The checks can refuse a request with three causes:
 
 - **`slot_wait`**: Every decode slot is taken when the prefill ends, and the wait for a slot moves the projected TTFT past the budget. The router adds a headroom to the wait. The headroom is the 99th percentile of how late first tokens arrived after such waits in the last 60 s, once 16 samples exist, and at most half of `slo.ttft_s`.
 - **`kv_capacity`**: The KV tokens of the streams that would run at the same time as the request exceed the decode token limits of the engines.
@@ -130,7 +130,7 @@ On a retry, the router places each leg of the attempt again and skips engines in
 
 If no engine is left for a leg, the router returns HTTP 503 `backend_unavailable`.
 
-In `predictive` mode, a retry skips the TTFT check and runs only the decode checks. Any seat-wait extension on the retry still caps at the request's original TTFT deadline. If the retry starts its decode leg after that deadline, the router enforces only the calibrated limit.
+In `predictive` mode, a retry skips the TTFT check and runs only the decode checks. A retry of a request that the prefill engine serves alone runs no check. Any seat-wait extension on the retry still caps at the request's original TTFT deadline. If the retry starts its decode leg after that deadline, the router enforces only the calibrated limit.
 
 ### Retry budget
 

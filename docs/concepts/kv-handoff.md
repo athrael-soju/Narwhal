@@ -9,10 +9,12 @@ The prefill leg of a request produces the KV cache of the prompt on the prefill 
 
 ## Two legs
 
-The router serves a request with two engine calls, unless the prefill engine serves it alone as in [Sequential connectors](#sequential-connectors):
+The router serves a request with two engine calls:
 
 - **Prefill leg**: The router sends the request body to the prefill engine with `max_tokens` set to 1 and `stream` set to false. The engine processes the prompt, which fills its KV cache. The router discards the token that the engine returns.
 - **Decode leg**: The router sends the original prompt to the decode engine with `stream` set to true. The decode engine takes the KV cache from the prefill engine and generates the whole output.
+
+On TensorRT-LLM, the router serves a request with an output limit of 1 in one call to the prefill engine instead. See [Sequential connectors](#sequential-connectors).
 
 The KV connector adds the request fields that coordinate the KV transfer between the two engines. `engine.connector` in the router fleet file sets it, and every engine of a fleet uses the same one. The KV cache moves between the engines and never passes through the router.
 

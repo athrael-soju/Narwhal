@@ -65,7 +65,7 @@ SLOT_HEADROOM_SHARE = 0.5
 
 @dataclass
 class PreparedAttempt:
-    """Engines and handoff of an attempt that is ready for decode."""
+    """Engines and handoff of an attempt that is ready for decode or its single call."""
 
     prefill: Instance
     decode: Instance
@@ -75,7 +75,7 @@ class PreparedAttempt:
 
 
 def single_leg(router: NarwhalRouter, body: dict[str, Any]) -> bool:
-    """Whether a request's output limit is below the minimum of an unstaged sequential connector."""
+    """Whether the output limit is below the minimum output of an unstaged sequential connector."""
     kv = router.engines.kv
     return 0 < output_cap(body) < kv.min_output_tokens and not kv.concurrent and not kv.staged
 
@@ -754,6 +754,7 @@ async def _decode_attempt(
         rendezvous=handoff.rendezvous,
         prefill=handoff.task,
         lost=lambda: prepared.decode.iid in router.scheduler.availability.lost,
+        leg_label=leg,
     )
     metadata: list[str] = []
     held: list[SseEvent] = []
@@ -883,7 +884,7 @@ async def run_decode(
     *,
     streaming: bool = False,
 ) -> AsyncGenerator[RelayBatch, None]:
-    """Relay the decode output of an attempt, with a new attempt after a retryable failure."""
+    """Relay the output of an attempt, with a new attempt after a retryable failure."""
     try:
         while True:
             buffered: list[RelayBatch] = []

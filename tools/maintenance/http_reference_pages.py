@@ -161,8 +161,9 @@ COMPLETIONS = Page(
         ),
         (
             "Backend fields",
-            "The router sets the reserved fields in the requests that it sends to the engines, so "
-            "a body that sets one gets HTTP 400 with `<field> is reserved for Narwhal`. A dotted "
+            "The router sets the reserved fields in the requests that it sends to the engines, "
+            "and answers HTTP 400 with `<field> is reserved for Narwhal` to a body that sets one. "
+            "A dotted "
             "name is a key of an object field. The router answers HTTP 400 on the chat route to a "
             "body that sets a field in the Refused on `/v1/chat/completions` column.\n\n"
             + RESERVED_FIELDS,

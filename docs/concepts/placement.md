@@ -5,7 +5,7 @@ type: concept
 
 # Placement
 
-The scheduler places each request twice: once for its prefill leg and once for its decode leg. When the prefill engine serves a request alone, the scheduler places only the prefill leg. For each leg it prices every candidate engine and picks among the engines whose price meets the budget. For the settings, see [Serving](../reference/configuration/serving.md) and [SLO and role control](../reference/configuration/role-control.md).
+The scheduler places a request once for each of its legs: the prefill leg and the decode leg. A request that the prefill engine serves alone has only the prefill leg. See [Sequential connectors](kv-handoff.md#sequential-connectors). For each leg, the scheduler prices every candidate engine and picks among the engines whose price meets the budget. For the settings, see [Serving](../reference/configuration/serving.md) and [SLO and role control](../reference/configuration/role-control.md).
 
 A price is the estimated cost of the request on one engine, in the unit of the leg's budget. A prefill price is in seconds, against `slo.ttft_s`. A decode price is in tokens, against the decode headroom of the engine.
 

@@ -138,7 +138,7 @@ For the status codes and error types of each outcome, see [Completion routes](..
 | `own_prefill_s` | float or null | Prefill time of this prompt alone on the cheapest engine. |
 | `backlog_s` | float or null | Priced placement minus `own_prefill_s`. |
 | `elapsed_s` | float | Time since arrival when the router priced the request. |
-| `handoff_s` | float | KV handoff time that the scheduler adds. |
+| `handoff_s` | float | KV handoff time that the scheduler adds. `0.0` when the prefill engine serves the request alone. |
 | `decode_wait_s` | float | Projected decode-leg wait behind lent prefill on decode engines. `0.0` unless `serving.prefill_on_decode` is set. |
 | `price_s` | float or null | `elapsed_s`, plus the larger of the placement price and `decode_wait_s`, plus `handoff_s`. Null when no engine has a price. |
 | `slot_wait_s` | float | Projected wait for a decode slot. Written when the decode admission check ran. |

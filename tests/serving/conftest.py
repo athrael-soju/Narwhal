@@ -302,7 +302,7 @@ def warm_router(tmp_path_factory: pytest.TempPathFactory) -> None:
 
 @pytest.fixture
 def full_decode(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Decode seat check that refuses every request with a slot wait."""
+    """Decode seat check that refuses every request for a slot wait."""
     refusal = execution.DecodeCheck("slot_wait", 1.0)
     monkeypatch.setattr(execution, "decode_check", lambda *_, **__: refusal)
 

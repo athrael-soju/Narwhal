@@ -40,7 +40,7 @@ In a fleet with `engine_contract`, one failed connection stops new placements on
 
 !!! note "A first-token timeout does not eject the engine"
 
-    A missed first-token limit (which includes KV transfer time) counts as `overload` and does not trigger a timed hold. As long as the engine passes health checks, the scheduler keeps placing traffic on it. The router also records the timeout as a risk event for the role controller. See [KV handoff](kv-handoff.md#first-token-limit) and [Role control](role-control.md#demand-evidence).
+    A missed first-token limit (which includes KV transfer time) counts as `overload` and does not trigger a timed hold. A request that the prefill engine serves alone is the exception: its missed first token counts as `timeout`, which can trigger a timed hold. As long as the engine passes health checks, the scheduler keeps placing traffic on it. The router also records the timeout as a risk event for the role controller. See [KV handoff](kv-handoff.md#first-token-limit) and [Role control](role-control.md#demand-evidence).
 
 Three failure classes leave engine health streaks unchanged:
 
@@ -48,7 +48,7 @@ Three failure classes leave engine health streaks unchanged:
 - **Router local-resource errors** (file descriptor or memory exhaustion): the router preserves the engine's trust and retries the check later, keeping any unattested engine out of placement until attestation passes.
 - **Client 4xx responses** other than 401, 408, and 429.
 
-Each success resets the corresponding failure streaks. A prefill leg clears `connection`, `inference_status` and `kv_handoff`. A decode leg clears `connection`, `inference_status` and `stream`. A health response clears `connection`, `timeout`, `overload` and the liveness misses.
+Each success resets the corresponding failure streaks. A prefill leg clears `connection`, `inference_status` and `kv_handoff`. A decode leg, or a call that the prefill engine serves alone, clears `connection`, `inference_status` and `stream`. A health response clears `connection`, `timeout`, `overload` and the liveness misses.
 
 ## Verification
 

@@ -659,7 +659,6 @@ class NarwhalRouter:
         req = state.request
         req.input_len = state.input_estimate = self.sizer.estimate_length(body)
         req.wanted_len = output_cap(body)
-        req.single_leg = single_leg(self, body)
         state.sized = True
         state.resolve_demand()
         invalid = request_error(self, body)
@@ -674,6 +673,7 @@ class NarwhalRouter:
             )
             invalid.headers["x-request-id"] = rid
             return invalid
+        req.single_leg = single_leg(self, body)
         state.demand_observation = self.controller.saw_arrival(
             req.input_len, wanted_len=req.wanted_len, at=arrived
         )

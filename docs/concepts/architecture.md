@@ -58,7 +58,7 @@ A request to `POST /v1/completions` or `POST /v1/chat/completions` passes throug
 
 With a concurrent connector, the router places the decode engine before the prefill leg starts, and both legs run at the same time.
 
-When the prefill engine serves a request alone, the router checks only the projected time to first token at prefill placement. In place of the prefill leg, decode placement and decode leg, the router sends the request to the prefill engine as one streamed call and relays the events of that call. See [Sequential connectors](kv-handoff.md#sequential-connectors).
+When the prefill engine serves a request alone, the router in `predictive` admission mode refuses it only when its projected time to first token exceeds the budget. In place of the prefill leg, decode placement and decode leg, the router sends the request to the prefill engine as one streamed call, then relays or collects its events as in the Relay step. See [Sequential connectors](kv-handoff.md#sequential-connectors).
 
 When an attempt fails before any output reaches the client, the router can run a new attempt on other engines. A failed leg also counts against its engine. See [Engine health](engine-health.md).
 

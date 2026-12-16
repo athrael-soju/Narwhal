@@ -527,6 +527,17 @@ async def test_queued_prefill_starts_before_earliest_first_token(build, make_con
     assert start_by == pytest.approx(now + 2.0 - 0.02, abs=0.01)
 
 
+async def test_an_invalid_one_token_request_is_no_single_leg(
+    build, connect, make_config, engines, journal
+):
+    client = await connect(build(make_config(**TRTLLM)))
+
+    response = await client.post("/v1/completions", json={**PROMPT, "max_tokens": 1, "n": 2})
+
+    assert response.status_code == 400
+    assert journal()[0]["single_leg"] is False
+
+
 @pytest.mark.parametrize(("field", "value"), [("leg_order", "concurrent"), ("staged", True)])
 async def test_joined_legs_refuse_one_token(
     build, connect, make_config, engines, monkeypatch, field, value

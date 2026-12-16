@@ -248,6 +248,7 @@ async def test_one_token_timeout_is_a_prefill_timeout(
     [row] = journal()
     [failure] = row["attempt_failures"]
     assert failure["prefill_iid"] == "p0"
+    assert failure["error_message"].startswith("prefill leg against http://p0")
 
 
 async def test_one_token_engine_error_is_an_inference_failure(build, connect, make_config, engines):
