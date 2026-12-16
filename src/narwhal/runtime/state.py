@@ -482,7 +482,7 @@ def _restore_reasons(router: NarwhalRouter, saved: Any) -> None:
 
 
 def _adopt_builds(router: NarwhalRouter, raw: Any) -> None:
-    """Adopt saved engine builds whose origin or current build is the fleet file's contract."""
+    """Adopt saved engine builds whose origin or current build matches the fleet file's contract."""
     if raw is None:
         return
     saved = EngineBuilds.restore(raw)

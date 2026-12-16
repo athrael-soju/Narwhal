@@ -699,7 +699,7 @@ CONTROL = Page(
         Route(
             "POST",
             "/narwhal/engine-builds/promote",
-            "Makes the next engine build the current one once every member runs it. From then "
+            "Makes the next engine build the current one if every member runs it. From then "
             "on, the router attests every engine against the promoted contract. " + BUILD_ERRORS,
             table(
                 STATUS,
@@ -718,7 +718,7 @@ CONTROL = Page(
         Route(
             "DELETE",
             "/narwhal/engine-builds",
-            "Withdraws the next engine build while every member runs the current build. "
+            "Withdraws the next engine build if every member runs the current build. "
             + BUILD_ERRORS,
             table(
                 STATUS,

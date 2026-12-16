@@ -1090,15 +1090,31 @@ class EngineSpecIn(BaseModel):
     )
 
 
+class PairPrefillIn(EngineSpecIn):
+    """Engine entry of the prefill engine of a pair join."""
+
+    role: Literal["prefill", "decode"] = Field(
+        default="prefill", description="Role of the engine. The router accepts only `prefill`"
+    )
+
+
+class PairDecodeIn(EngineSpecIn):
+    """Engine entry of the decode engine of a pair join."""
+
+    role: Literal["prefill", "decode"] = Field(
+        default="decode", description="Role of the engine. The router accepts only `decode`"
+    )
+
+
 class EnginePairIn(BaseModel):
     """Prefill and decode engines of the next engine build that join as a pair."""
 
     model_config = ConfigDict(extra="forbid")
 
-    prefill: EngineSpecIn = Field(
+    prefill: PairPrefillIn = Field(
         description="Engine entry of the prefill engine. The router sets its `role` to `prefill`"
     )
-    decode: EngineSpecIn = Field(
+    decode: PairDecodeIn = Field(
         description="Engine entry of the decode engine. The router sets its `role` to `decode`"
     )
 

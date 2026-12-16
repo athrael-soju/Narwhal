@@ -1,4 +1,4 @@
-"""HTTP routes that accept, promote and withdraw the next engine build."""
+"""HTTP routes for engine builds and pair joins of the next build."""
 
 from __future__ import annotations
 

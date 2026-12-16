@@ -316,7 +316,7 @@ The router checks `contract` under the rules of the fleet file's `engine_contrac
 
 ## `POST /narwhal/engine-builds/promote`
 
-Makes the next engine build the current one once every member runs it. From then on, the router attests every engine against the promoted contract. Every response carries the [engine builds document](../files/router-state.md#engine-builds-document). A refusal sets `error`.
+Makes the next engine build the current one if every member runs it. From then on, the router attests every engine against the promoted contract. Every response carries the [engine builds document](../files/router-state.md#engine-builds-document). A refusal sets `error`.
 
 ### Response
 
@@ -331,7 +331,7 @@ The response has the fields of `GET /narwhal/engine-builds`.
 
 ## `DELETE /narwhal/engine-builds`
 
-Withdraws the next engine build while every member runs the current build. Every response carries the [engine builds document](../files/router-state.md#engine-builds-document). A refusal sets `error`.
+Withdraws the next engine build if every member runs the current build. Every response carries the [engine builds document](../files/router-state.md#engine-builds-document). A refusal sets `error`.
 
 ### Response
 
@@ -359,13 +359,13 @@ Prefill and decode engines of the next engine build that join as a pair.
 
 #### `prefill`
 
-Engine entry to add to the fleet.
+Engine entry of the prefill engine of a pair join.
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
 | `iid` | string | | Engine ID, unique in the fleet. Required. |
 | `url` | string | | Base URL of the engine's OpenAI-compatible server. Required. |
-| `role` | `prefill` or `decode` | `"decode"` | Initial role of the engine. |
+| `role` | `prefill` or `decode` | `"prefill"` | Role of the engine. The router accepts only `prefill`. |
 | `pin` | boolean | `false` | Whether the engine keeps its initial role. |
 | `attestation_url` | string | `""` | Attestation endpoint of the engine's sidecar. A join requires it. |
 | `shared_device` | object or null | | Share of one GPU that the engine uses in a group of engines on that GPU. The router refuses a join that sets it. |
@@ -383,13 +383,13 @@ GPU share of an engine that runs on a shared device.
 
 #### `decode`
 
-Engine entry to add to the fleet.
+Engine entry of the decode engine of a pair join.
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
 | `iid` | string | | Engine ID, unique in the fleet. Required. |
 | `url` | string | | Base URL of the engine's OpenAI-compatible server. Required. |
-| `role` | `prefill` or `decode` | `"decode"` | Initial role of the engine. |
+| `role` | `prefill` or `decode` | `"decode"` | Role of the engine. The router accepts only `decode`. |
 | `pin` | boolean | `false` | Whether the engine keeps its initial role. |
 | `attestation_url` | string | `""` | Attestation endpoint of the engine's sidecar. A join requires it. |
 | `shared_device` | object or null | | Share of one GPU that the engine uses in a group of engines on that GPU. The router refuses a join that sets it. |

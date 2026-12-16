@@ -85,7 +85,7 @@ def accept_build(router: NarwhalRouter, contract: EngineContract, engines: list[
 
 
 def promote_build(router: NarwhalRouter) -> None:
-    """Make the next build the current one once every member runs it."""
+    """Make the next build the current one if every member runs it."""
     builds = router.builds
     if builds.next is None:
         raise LifecycleError("no next build is accepted")
@@ -102,7 +102,7 @@ def promote_build(router: NarwhalRouter) -> None:
 
 
 def withdraw_build(router: NarwhalRouter) -> None:
-    """Withdraw the next build while every member runs the current build."""
+    """Withdraw the next build if every member runs the current build."""
     builds = router.builds
     if builds.next is None:
         raise LifecycleError("no next build is accepted")

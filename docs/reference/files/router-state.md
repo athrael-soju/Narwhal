@@ -210,7 +210,7 @@ Each entry of `engines` has these fields:
 | | |
 | --- | --- |
 | Schema | `narwhal.membership`, version 1 |
-| Returned by | `/narwhal/engines`. See [Control routes](../http-api/control.md). |
+| Returned by | `/narwhal/engines` and `POST /narwhal/engine-builds/pair`. See [Control routes](../http-api/control.md). |
 
 | Field | Type | Meaning |
 | --- | --- | --- |
@@ -228,7 +228,7 @@ For joins and leaves, see [Engine lifecycle and membership](../../concepts/engin
 | | |
 | --- | --- |
 | Schema | `narwhal.engine-builds`, version 1 |
-| Returned by | `/narwhal/engine-builds`. See [Control routes](../http-api/control.md). |
+| Returned by | `/narwhal/engine-builds` and `POST /narwhal/engine-builds/promote`. See [Control routes](../http-api/control.md). |
 
 | Field | Type | Meaning |
 | --- | --- | --- |

@@ -748,7 +748,7 @@ def verify_attestation(
     *,
     alternate: EngineContract | None = None,
 ) -> list[str]:
-    """Failures of an attestation payload against its accepted contracts and the live engine."""
+    """Failures of an attestation against the declared or alternate contract and the live engine."""
     if not isinstance(payload, dict):
         return ["response is not an object"]
     failures: list[str] = []

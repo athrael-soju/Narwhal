@@ -255,7 +255,7 @@ def _stranded(state: RequestLifecycle) -> set[str]:
 
 
 def _check_build_decode(state: RequestLifecycle) -> None:
-    """Fail a decode leg fast when the build of its prefill engine has no decode engine left."""
+    """Fail a decode leg if every decode engine of its prefill engine's build is out of service."""
     # Roles hold while two builds are accepted, so a role change cannot add a decode engine.
     if state.request.prefill_instance in _stranded(state):
         raise NoBuildDecode("no schedulable engines of its build for the decode role")

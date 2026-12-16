@@ -23,7 +23,7 @@ FIXED_FIELDS = (
 
 
 def fixed_change(current: EngineContract, proposed: EngineContract) -> str:
-    """Model or cache-geometry field that differs from the current build, named, or empty."""
+    """Refusal naming a changed model or cache-geometry field, or an empty string."""
     for name in FIXED_FIELDS:
         kept, changed = getattr(current, name), getattr(proposed, name)
         if kept != changed:
@@ -55,7 +55,7 @@ class EngineBuilds:
     next: EngineContract | None = None
     bound: tuple[str, ...] = ()
     on_next: set[str] = field(default_factory=set)
-    # Fingerprint of the engine contract in the router's fleet file, which promotion keeps.
+    # Fingerprint of the engine contract in the router's fleet file. promote leaves it unchanged.
     origin: str | None = None
 
     @classmethod
@@ -122,7 +122,7 @@ class EngineBuilds:
         return {iid: self.build(iid) for iid in members}
 
     def handoff(self) -> dict[str, Any]:
-        """Accepted builds as the state handoff carries them."""
+        """Accepted builds in the form of the handoff's builds field."""
         return {
             "current": None if self.current is None else self.current.fields(),
             "next": None if self.next is None else self.next.fields(),
