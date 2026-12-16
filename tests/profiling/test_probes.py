@@ -511,6 +511,6 @@ async def test_paired_transport_sends_each_leg_to_its_engine():
 def test_attested_limits_bound_every_listed_engine():
     launches = {iid: {"args": ["--max-num-seqs", "2"]} for iid in ("e0", "e1")}
 
-    limits = attested_limits({"e0": 4, "e1": 4}, launches, load_backend("vllm").identity)
+    limits = attested_limits({"e0": 4, "e1": 4}, launches, VLLM.identity)
 
     assert limits == {"e0": 2, "e1": 2}

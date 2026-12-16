@@ -386,7 +386,6 @@ def test_sglang_evidence_records_the_served_request_limit(sglang_context, change
             {"chosen": True, "log": "max_running_requests=8\nmax_running_requests=6\n"},
             "serves at most 6",
         ),
-        ({"chosen": False, "log": ""}, "find the max_running_requests line"),
     ],
 )
 def test_sglang_evidence_rejects_a_live_engine_that_differs_from_the_plan(
@@ -394,6 +393,11 @@ def test_sglang_evidence_rejects_a_live_engine_that_differs_from_the_plan(
 ):
     with pytest.raises(ValueError, match=problem):
         launcher("sglang").attestation_evidence(sglang_context(**change))
+
+
+def test_sglang_evidence_needs_the_logged_limit_when_unset(sglang_context):
+    with pytest.raises(ValueError, match="find the max_running_requests line"):
+        launcher("sglang").attestation_evidence(sglang_context(chosen=False, log=""))
 
 
 TRTLLM_CONFIG = {
