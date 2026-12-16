@@ -937,12 +937,15 @@ class _Choice:
         )
 
     def onward_move(self, row: Evaluation) -> bool:
-        """Whether recent demand alone favors one more move past a later departure move."""
+        """Whether the split past a later departure move scores lower on recent demand alone."""
         nearer = row[0].prefill
         further = 2 * nearer - self.current_p
         live = self.snapshot.current_prefill + self.snapshot.current_decode
+        departure = self.departure
         if not (
-            self.later_departure_move(row)
+            departure is not None
+            and self.later_departure_move(row)
+            and self.now - departure.started_at >= self.confirmation_s + self.controller.step_s
             and 0 < further < live
             and self.controller.within_floors(further)
         ):

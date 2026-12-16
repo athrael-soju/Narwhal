@@ -261,11 +261,11 @@ def test_sparse_long_prompts_release_held_reverse_after_lull(phases):
 
 def test_sparse_long_prompts_lift_decode_limit_in_prefill_departure(phases):
     phases(300, *REASONING)
-    moves = phases(10, *LONG) + phases(10, 0, 0, 0)
+    moves = phases(10, *LONG)
     for _ in range(8):
         moves += phases(1, 1, 25000, 100) + phases(7, 0, 0, 0)
 
-    assert [at - moves[0][0] for at, _ in moves] == [0.0, 60.0]
+    assert [at - moves[0][0] for at, _ in moves] == [0.0, 50.0]
 
 
 def test_single_long_prompt_holds_reverse_of_decode_departure(phases):
@@ -277,21 +277,30 @@ def test_single_long_prompt_holds_reverse_of_decode_departure(phases):
     assert {heading for _, heading in moves} == {-1}
 
 
-def test_burst_departure_stops_when_burst_ends(phases, clock):
-    phases(300, *DOCUMENTS)
+@pytest.mark.parametrize(
+    ("steady", "burst", "seconds", "heading"),
+    [(DOCUMENTS, (4, 700, 1000), 30, -1), (CHAT, DOCUMENTS, 15, 1)],
+    ids=["decode-30-s", "prefill-15-s"],
+)
+def test_burst_departure_stops_when_burst_ends(phases, clock, steady, burst, seconds, heading):
+    phases(300, *steady)
     started = clock()
 
-    moves = phases(30, 4, 700, 1000) + phases(200, *DOCUMENTS)
+    moves = phases(seconds, *burst) + phases(200, *steady)
 
-    assert [(heading, at - started <= 30.0) for at, heading in moves] == [(-1, True), (1, False)]
+    assert [(move, at - started <= seconds) for at, move in moves] == [
+        (heading, True),
+        (-heading, False),
+    ]
 
 
-def test_later_departure_move_waits_confirmation_period(phases):
+def test_move_into_favored_split_waits_confirmation_period(phases, required):
     phases(300, *CHAT)
 
     moves = phases(60, 3, 800, 500)
 
-    assert [at - moves[0][0] for at, _ in moves] == [0.0, 5.0, 20.0]
+    assert [at - moves[0][0] for at, _ in moves] == [0.0, 10.0, 25.0]
+    assert required[-3:] == [1, 1, 3]
 
 
 def test_four_moves_settle_within_60_s_when_evaluations_slip(phases, clock):
