@@ -181,6 +181,25 @@ def test_evidence_reports_unreadable_client_records_and_spans_the_samples(collec
     assert [item["kind"] for item in evidence["diagnostics"]].count("gpu_records_error") == 1
 
 
+def test_evidence_counts_a_configured_gpu_that_never_reports(collect, tmp_path):
+    write_records(tmp_path / "aiperf" / "profile_export.jsonl", MEASURED)
+    silent = UUID.replace("0000-0000", "1111-1111", 1)
+
+    evidence, _ = collect({"n1": EXPORTERS["n1"] | {"gpus": [UUID, silent]}}, SLO)
+
+    assert (evidence["gpu"]["gpus"], evidence["gpu"]["energy_j"]) == (2, None)
+    assert evidence["gpu"]["energy_per_qualified_request_j"] is None
+
+
+def test_shareable_evidence_keeps_the_point_directory_out_of_diagnostics(collect, tmp_path):
+    write_records(tmp_path / "aiperf" / "profile_export.jsonl", [{"note": "not a record"}])
+
+    _, shareable = collect(EXPORTERS, SLO)
+
+    assert "profile_export.jsonl:1" in json.dumps(shareable["diagnostics"])
+    assert str(tmp_path) not in json.dumps(shareable)
+
+
 def test_shareable_evidence_names_engines_and_gpus_by_position(collect, tmp_path):
     write_records(tmp_path / "aiperf" / "profile_export.jsonl", MEASURED)
 

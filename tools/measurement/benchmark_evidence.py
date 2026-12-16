@@ -122,7 +122,7 @@ def anonymize_timeline(
 def measured_requests(
     path: Path, slo: dict | None
 ) -> tuple[int | None, tuple[float, float] | None]:
-    """Number of measured AIPerf records in a file within the SLO, and their wall-clock span."""
+    """Count of measured AIPerf records in a file that meet the SLO, and the span of all records."""
     qualified = 0
     starts: list[float] = []
     ends: list[float] = []
@@ -138,7 +138,7 @@ def measured_requests(
 
 
 def gpu_urls(exporters: dict) -> list[str]:
-    """Metrics URLs of the GPU exporters of the engines, each once."""
+    """Each distinct metrics URL of the engines' GPU exporters."""
     return sorted({exporter["url"] for exporter in exporters.values()})
 
 
@@ -150,7 +150,9 @@ def gpu_evidence(
 ) -> dict | None:
     """GPU usage of each engine over the measured span, with energy per qualified request."""
     urls = gpu_urls(exporters)
-    timelines: dict[tuple[str, str], list[tuple[float, dict[str, float]]]] = {}
+    timelines: dict[tuple[str, str], list[tuple[float, dict[str, float]]]] = {
+        (iid, gpu): [] for iid, exporter in exporters.items() for gpu in exporter["gpus"]
+    }
     reads = []
     for item in samples:
         read_at = item.get("read_at", {})
@@ -160,7 +162,7 @@ def gpu_evidence(
             text = item.get(name)
             if not isinstance(text, str) or name not in read_at:
                 continue
-            for gpu, reading in gpu_readings(text, exporter.get("gpus") or ()).items():
+            for gpu, reading in gpu_readings(text, exporter["gpus"]).items():
                 timelines.setdefault((iid, gpu), []).append((read_at[name], reading))
     if not reads:
         return None
@@ -181,7 +183,7 @@ def gpu_evidence(
 
 
 def engine_labels() -> Callable[[str], str]:
-    """Labeler that names each engine ID by the order in which it first sees it."""
+    """Labeler that names engine IDs engine-1, engine-2 and onward, in order of first appearance."""
     identities: dict[str, str] = {}
 
     def label(iid: str) -> str:
@@ -280,8 +282,9 @@ class EvidenceCollector:
             if records.exists():
                 qualified, span = measured_requests(records, self.slo)
         except ValueError as error:
+            detail = str(error).replace(str(records), records.name)
             diagnostics.append(
-                {"kind": "gpu_records_error", "point": self.point["id"], "error": str(error)}
+                {"kind": "gpu_records_error", "point": self.point["id"], "error": detail}
             )
         return gpu_evidence(self.samples, exporters, span, qualified)
 

@@ -133,5 +133,32 @@ def test_usage_shortens_the_window_of_a_gpu_that_misses_readings():
     assert (usage["per_gpu"][0]["window_s"], usage["per_gpu"][0]["readings"]) == (2.0, 2)
 
 
+def test_usage_measures_busy_share_over_the_time_with_utilization():
+    timeline = [
+        (0.0, {"utilization": 1.0, "power_w": 100.0}),
+        (1.0, {"utilization": 1.0, "power_w": 100.0}),
+        (3.0, {"power_w": 100.0}),
+    ]
+
+    usage = gpu_usage({("e0", "a"): timeline}, 0.0, 3.0)
+
+    assert (usage["allocated_gpu_s"], usage["busy_gpu_s"]) == (3.0, 1.0)
+    assert usage["busy_share"] == pytest.approx(1.0)
+
+
+def test_usage_without_utilization_reports_an_unknown_busy_share():
+    timeline = [(0.0, {"power_w": 100.0}), (1.0, {"power_w": 100.0})]
+
+    assert gpu_usage({("e0", "a"): timeline}, 0.0, 1.0)["busy_share"] is None
+
+
+def test_usage_counts_a_gpu_without_readings_as_unknown_energy():
+    usage = gpu_usage({("e0", "a"): RAMP, ("e0", "b"): []}, 10.0, 14.0)
+
+    assert (usage["gpus"], usage["engines"]["e0"]["gpus"]) == (2, 2)
+    assert (usage["energy_j"], usage["energy_source"]) == (None, None)
+    assert usage["per_gpu"][1]["readings"] == 0
+
+
 def test_usage_needs_a_reading():
     assert gpu_usage({("e0", "a"): []}, 0.0, 1.0) is None

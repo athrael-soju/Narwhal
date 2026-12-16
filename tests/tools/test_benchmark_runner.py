@@ -248,3 +248,21 @@ def test_backend_needs_engines(tmp_path, capsys):
     with pytest.raises(SystemExit):
         benchmark_runner.main([*argv, "--plan", "p", "--out", str(tmp_path)])
     assert "--backend requires --engine" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("gpu", ["0", "GPU-0"], ids=["index", "short"])
+def test_evidence_needs_the_uuid_of_each_engine_gpu(tmp_path, gpu):
+    path, _ = plan_file(tmp_path)
+    plan = json.loads(path.read_text())
+    plan["evidence"] = {
+        "journal_path": "journal.jsonl",
+        "fleet_path": "fleet.json",
+        "profiles_path": "profiles.json",
+        "sample_interval_s": 1,
+        "engine_metrics_urls": {"n1": "http://192.0.2.10:8000/metrics"},
+        "gpu_metrics": {"n1": {"url": "http://192.0.2.10:9400/metrics", "gpus": [gpu]}},
+    }
+    path.write_text(json.dumps(plan))
+
+    with pytest.raises(ValueError, match="the engine's GPU UUIDs"):
+        benchmark_runner.load_plan(path)

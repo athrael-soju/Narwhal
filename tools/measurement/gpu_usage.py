@@ -31,6 +31,7 @@ class GpuUsage:
     engine: str
     gpu: str
     window_s: float
+    utilization_s: float
     busy_s: float
     energy_j: float | None
     energy_source: str | None
@@ -66,7 +67,9 @@ def _combined(sources: Iterable[str | None]) -> str | None:
 
 def _usage(engine: str, gpu: str, timeline: Timeline, start: float, end: float) -> GpuUsage:
     """Usage of one GPU from its readings in time order, within a span."""
-    busy = energy = 0.0
+    if not timeline:
+        return GpuUsage(engine, gpu, 0.0, 0.0, 0.0, None, None, 0)
+    measured = busy = energy = 0.0
     sources: list[str | None] = []
     for (t0, r0), (t1, r1) in pairwise(timeline):
         inside = max(0.0, min(t1, end) - max(t0, start))
@@ -74,6 +77,7 @@ def _usage(engine: str, gpu: str, timeline: Timeline, start: float, end: float) 
             continue
         share = inside / (t1 - t0)
         if "utilization" in r0 and "utilization" in r1:
+            measured += inside
             busy += inside * (r0["utilization"] + r1["utilization"]) / 2
         if "energy_j" in r0 and r1.get("energy_j", -1.0) >= r0["energy_j"]:
             energy += share * (r1["energy_j"] - r0["energy_j"])
@@ -85,19 +89,21 @@ def _usage(engine: str, gpu: str, timeline: Timeline, start: float, end: float) 
             sources.append(None)
     window = max(0.0, min(timeline[-1][0], end) - max(timeline[0][0], start))
     source = _combined(sources)
-    return GpuUsage(engine, gpu, window, busy, energy if source else None, source, len(timeline))
+    energy_j = energy if source else None
+    return GpuUsage(engine, gpu, window, measured, busy, energy_j, source, len(timeline))
 
 
 def _summary(usages: Sequence[GpuUsage]) -> dict[str, Any]:
     """GPU count, allocated and busy GPU-seconds, and energy of a group of GPUs."""
     allocated = sum(usage.window_s for usage in usages)
+    measured = sum(usage.utilization_s for usage in usages)
     busy = sum(usage.busy_s for usage in usages)
     energies = [usage.energy_j for usage in usages]
     return {
         "gpus": len(usages),
         "allocated_gpu_s": allocated,
         "busy_gpu_s": busy,
-        "busy_share": busy / allocated if allocated else None,
+        "busy_share": busy / measured if measured else None,
         "energy_j": None if None in energies else sum(e for e in energies if e is not None),
         "energy_source": _combined(usage.energy_source for usage in usages),
     }
@@ -107,13 +113,12 @@ def gpu_usage(
     timelines: Mapping[tuple[str, str], Timeline], start: float, end: float
 ) -> dict[str, Any] | None:
     """GPU-seconds allocated and busy, and joules used, by engine and in all, between two times."""
+    if not any(timelines.values()):
+        return None
     usages = [
         _usage(engine, gpu, sorted(timeline, key=lambda item: item[0]), start, end)
         for (engine, gpu), timeline in sorted(timelines.items())
-        if timeline
     ]
-    if not usages:
-        return None
     engines = sorted({usage.engine for usage in usages})
     return _summary(usages) | {
         "engines": {

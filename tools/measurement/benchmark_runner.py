@@ -29,6 +29,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from narwhal import backends
 from narwhal.deployment.load_trial import poll_drain
 from narwhal.files import digest as file_digest
+from narwhal.observability.stack.make_targets import GPU_UUID
 from tools.measurement.attainment import (
     DEFAULT_RECORDS,
     DEFAULT_SHARE,
@@ -161,12 +162,13 @@ def load_plan(path: Path) -> dict:
             or not item["url"].startswith(("http://", "https://"))
             or not isinstance(item.get("gpus"), list)
             or not item["gpus"]
-            or not all(isinstance(gpu, str) and gpu for gpu in item["gpus"])
+            or not all(isinstance(gpu, str) and GPU_UUID.fullmatch(gpu) for gpu in item["gpus"])
             for key, item in exporters.items()
         ):
             raise ValueError(
-                "evidence.gpu_metrics maps engine names of evidence.engine_metrics_urls to an "
-                "exporter HTTP metrics URL and the UUIDs of the engine's GPUs"
+                "set evidence.gpu_metrics to a map from engine names in "
+                "evidence.engine_metrics_urls to {url: an HTTP metrics URL, gpus: the engine's "
+                "GPU UUIDs}"
             )
         identity = evidence.get("identity")
         required = (
