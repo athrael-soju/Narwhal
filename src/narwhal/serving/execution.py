@@ -36,6 +36,7 @@ from .lifecycle import RequestLifecycle
 from .media import has_media
 from .outcomes import (
     CLIENT_ERROR_TYPES,
+    NoBuildDecode,
     NoEngine,
     RequestExpired,
     ResponseLimitExceeded,
@@ -180,14 +181,12 @@ async def _place(
 
     def lost_decode() -> None:
         scheduler = router.scheduler
+        if scheduler.builds is not None:
+            _check_build_decode(state)
+            return
         out = scheduler.ejected.keys() | scheduler.draining
         pool = router.monitor.pool(Role.DECODE)
-        if scheduler.builds is not None:
-            # Roles hold while two builds are accepted, so a role change cannot add a decode engine.
-            other = scheduler.other_builds(req.prefill_instance)
-            if all(inst.iid in out or inst.iid in other for inst in pool):
-                raise NoEngine("no schedulable engines of its build for the decode role")
-        elif all(inst.iid in out for inst in pool) and scheduler.roles.busy_donors(Role.DECODE):
+        if all(inst.iid in out for inst in pool) and scheduler.roles.busy_donors(Role.DECODE):
             raise NoEngine("no schedulable engines for the decode role")
 
     hold = placement_hold(router, phase)
@@ -195,6 +194,8 @@ async def _place(
         raise RouterHeld(hold)
     req.phase = phase
     failed = state.failed_engines["prefill" if prefill else "decode"]
+    if prefill:
+        failed = failed | _stranded(state)
     if router.cfg.serving.queue_capacity:
         state.phase = "queue"
         began = router._clock()
@@ -228,6 +229,7 @@ async def _place(
             state.waited("prefill" if prefill else "decode", router._clock() - began)
     exclude = set(failed)
     if not prefill:
+        _check_build_decode(state)
         exclude |= _seated_decode_engines(router, req, exclude)
     try:
         inst = router.scheduler.schedule(req, exclude=exclude)
@@ -237,6 +239,26 @@ async def _place(
         ) from exc
     claim(inst)
     return inst
+
+
+def _stranded(state: RequestLifecycle) -> set[str]:
+    """Engines of each build whose decode engines are all out of service or failed for a request."""
+    router = state.router
+    scheduler = router.scheduler
+    builds = scheduler.builds
+    if builds is None:
+        return set()
+    out = scheduler.ejected.keys() | scheduler.draining | state.failed_engines["decode"]
+    pool = router.monitor.pool(Role.DECODE)
+    served = {builds.get(inst.iid) for inst in pool if inst.iid not in out}
+    return {iid for iid in router.monitor.instances if builds.get(iid) not in served}
+
+
+def _check_build_decode(state: RequestLifecycle) -> None:
+    """Fail a decode leg fast when the build of its prefill engine has no decode engine left."""
+    # Roles hold while two builds are accepted, so a role change cannot add a decode engine.
+    if state.request.prefill_instance in _stranded(state):
+        raise NoBuildDecode("no schedulable engines of its build for the decode role")
 
 
 def _seated_decode_engines(router: NarwhalRouter, request: Request, exclude: set[str]) -> set[str]:
