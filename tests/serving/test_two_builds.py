@@ -6,29 +6,22 @@ import asyncio
 
 import pytest
 
+from narwhal.profiling.store import ProfileStore
 from narwhal.serving.policy import ServingPolicy
 from narwhal.types import Phase, Request, Role
 
-from ..conftest import CONTRACT
+from .conftest import MODEL, profile
 
 pytestmark = pytest.mark.anyio
 
 PROMPT = {"prompt": "hi", "max_tokens": 4}
 
 
-def two_builds(router, upgraded: list[str]) -> None:
-    """Accept a next build for engines that run it, and give the scheduler the build of each."""
-    router.builds.accept(CONTRACT, upgraded)
-    for iid in upgraded:
-        router.builds.record(iid, CONTRACT)
-    router.sync_builds()
-
-
 @pytest.mark.parametrize(
     "queue", [{}, {"queue_capacity": 4, "queue_timeout_s": 5.0}], ids=["no-queue", "queue"]
 )
 async def test_decode_leg_retries_on_build_with_decode_engine(
-    build, connect, make_config, engines, journal, queue
+    build, connect, make_config, engines, journal, two_builds, queue
 ):
     fleet = [("p0", Role.PREFILL), ("p1", Role.PREFILL), ("d0", Role.DECODE), ("d1", Role.DECODE)]
     serving = ServingPolicy(retry_base_s=0.001, retry_cap_s=0.001, **queue)
@@ -52,7 +45,7 @@ async def test_decode_leg_retries_on_build_with_decode_engine(
 
 
 async def test_retry_skips_build_whose_decode_engine_failed(
-    build, connect, make_config, engines, journal
+    build, connect, make_config, engines, journal, two_builds
 ):
     fleet = [("p0", Role.PREFILL), ("p1", Role.PREFILL), ("p2", Role.PREFILL)]
     fleet += [("d0", Role.DECODE), ("d1", Role.DECODE)]
@@ -70,7 +63,7 @@ async def test_retry_skips_build_whose_decode_engine_failed(
 
 
 async def test_decode_seat_check_counts_build_of_prefill_engine(
-    build, connect, make_config, journal
+    build, connect, make_config, journal, two_builds
 ):
     fleet = [("p0", Role.PREFILL), ("p1", Role.PREFILL), ("d0", Role.DECODE), ("d1", Role.DECODE)]
     app = build(make_config(fleet, pin=True, admission="predictive"))
@@ -86,3 +79,56 @@ async def test_decode_seat_check_counts_build_of_prefill_engine(
 
     assert response.status_code == 429
     assert journal()[0]["attempt_failures"][0]["reason"] == "slot_wait"
+
+
+async def test_full_decode_engine_of_build_waits_for_its_seat(
+    build, make_config, connect, engines, journal, two_builds
+):
+    four = (("p0", Role.PREFILL), ("p1", Role.PREFILL), ("d0", Role.DECODE), ("d1", Role.DECODE))
+    app = build(make_config(four, pin=True))
+    router = app.state.router
+    two_builds(router, ["p1", "d1"])
+    router.scheduler.eject("p1", "liveness")
+    router.sequence_limits["d0"] = 1
+    client = await connect(app)
+    finish = asyncio.Event()
+    engines.queue("d0", finish)
+    body = {"model": MODEL, "prompt": "hi", "max_tokens": 4}
+
+    first = asyncio.create_task(client.post("/v1/completions", json=body))
+    await engines.arrived(2)
+    second = asyncio.create_task(client.post("/v1/completions", json=body))
+    await asyncio.wait_for(engines.arrived(4), 2)
+    finish.set()
+    replies = await asyncio.gather(first, second)
+
+    assert [reply.status_code for reply in replies] == [200, 200]
+    assert [row["decode_iid"] for row in journal()] == ["d0", "d0"]
+
+
+async def test_leg_waits_for_first_seat_of_its_build(
+    build, make_config, connect, engines, two_builds
+):
+    fleet = (("p0", Role.PREFILL), ("d0", Role.DECODE), ("d1", Role.DECODE), ("d2", Role.DECODE))
+    cfg = make_config(fleet, pin=True)
+    store = ProfileStore(cfg.profiles_path, load=False)
+    for iid in ("p0", "d0", "d1"):
+        store.put(profile(iid))
+    app = build(cfg)
+    router = app.state.router
+    two_builds(router, ["d2"])
+    router.sequence_limits.update(d0=1, d1=1)
+    client = await connect(app)
+    finish = asyncio.Event()
+    engines.queue("d0", finish)
+    engines.queue("d1", finish)
+    sent = []
+
+    for count, tokens in enumerate((400, 4, 4), 1):
+        body = {"model": MODEL, "prompt": "hi", "max_tokens": tokens}
+        sent.append(asyncio.create_task(client.post("/v1/completions", json=body)))
+        await asyncio.wait_for(engines.arrived(2 * count), 2)
+    finish.set()
+    await asyncio.gather(*sent)
+
+    assert [len(engines.legs(iid)) for iid in ("d0", "d1", "d2")] == [1, 2, 0]
