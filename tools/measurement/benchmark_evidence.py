@@ -158,20 +158,19 @@ def gpu_evidence(
     for item in samples:
         read_at = item.get("read_at", {})
         for name, at in read_at.items():
-            if name.startswith("gpu:"):
-                firsts.setdefault(name, at)
-                lasts[name] = at
+            firsts.setdefault(name, at)
+            lasts[name] = at
         for iid, exporter in exporters.items():
             name = f"gpu:{urls.index(exporter['url'])}"
             text = item.get(name)
-            if not isinstance(text, str) or name not in read_at:
+            if not isinstance(text, str):
                 continue
             for gpu, reading in gpu_readings(text, exporter["gpus"]).items():
                 timelines.setdefault((iid, gpu), []).append((read_at[name], reading))
     if not firsts:
         return None
-    # Each sample reads the exporters one after another, so the span without client records
-    # covers the time in which every exporter answered.
+    # The collector reads the exporters one after another in each sample, so without client
+    # records the span covers the time in which every exporter answered.
     start, end = span or (max(firsts.values()), min(lasts.values()))
     if start > end:
         start, end = min(firsts.values()), max(lasts.values())

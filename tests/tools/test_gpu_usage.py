@@ -77,6 +77,10 @@ def test_readings_keep_a_pod_series_without_a_device_series():
     assert gpu_readings(f"DCGM_FI_DEV_GPU_UTIL_RATIO{{{labels}}} 0.4\n")[A] == {"utilization": 0.4}
 
 
+def test_readings_skip_a_series_without_a_gpu():
+    assert gpu_readings("DCGM_FI_DEV_GPU_UTIL_RATIO 0.4\n") == {}
+
+
 def test_readings_prefer_the_current_exporter_name():
     labels = f'gpu="0",UUID="{A}"'
     text = (

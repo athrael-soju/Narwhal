@@ -69,20 +69,25 @@ def collect(tmp_path, monkeypatch, benchmark_identity):
     energy = iter([1000.0, 1600.0])
     state = {"journal_run": "run-1"}
     clock = iter([10.0, 14.0])
+    reads: dict[str, int] = {}
 
     def reply(request: httpx.Request) -> httpx.Response:
         if request.url.path == "/narwhal/state":
             return httpx.Response(200, json=state)
-        if request.url.host == "down":
+        reads[request.url.host] = reads.get(request.url.host, 0) + 1
+        if request.url.host == "down" or (request.url.host, reads[request.url.host]) in {
+            ("gpus-first", 2),
+            ("gpus-last", 1),
+        }:
             return httpx.Response(503)
-        if request.url.host == "gpus-b":
+        if request.url.host in {"gpus-b", "gpus-last"}:
             labels = f'gpu="0",UUID="{OTHER}",Hostname="node-b"'
             text = (
                 f"DCGM_FI_DEV_GPU_UTIL_RATIO{{{labels}}} 1.0\n"
                 f"DCGM_FI_DEV_BOARD_POWER_WATTS{{{labels}}} 700.0\n"
             )
             return httpx.Response(200, text=text)
-        if request.url.host == "gpus":
+        if request.url.host in {"gpus", "gpus-first"}:
             labels = f'gpu="0",UUID="{UUID}",Hostname="node"'
             text = (
                 f"DCGM_FI_DEV_GPU_UTIL_RATIO{{{labels}}} 0.5\n"
@@ -318,16 +323,23 @@ def test_evidence_counts_each_sample_once(collect, two_engines):
     assert evidence["gpu"]["samples"] == 2
 
 
-def test_evidence_of_disjoint_exporter_reads_spans_all_samples():
-    exporters = EXPORTERS | {"n2": {"url": "http://gpus-b:9400/metrics", "gpus": [OTHER]}}
-    urls = benchmark_evidence.gpu_urls(exporters)
-    samples = []
-    for iid, at in [("n1", 10.0), ("n1", 11.0), ("n2", 13.0), ("n2", 14.0)]:
-        name = f"gpu:{urls.index(exporters[iid]['url'])}"
-        text = f'DCGM_FI_DEV_GPU_UTIL_RATIO{{UUID="{exporters[iid]["gpus"][0]}"}} 1.0\n'
-        samples.append({"read_at": {name: at}, name: text})
+def test_evidence_of_disjoint_exporter_reads_spans_all_samples(collect):
+    exporters = {
+        "n1": {"url": "http://gpus-first:9400/metrics", "gpus": [UUID]},
+        "n2": {"url": "http://gpus-last:9400/metrics", "gpus": [OTHER]},
+    }
 
-    assert benchmark_evidence.gpu_evidence(samples, exporters, None, None)["span_s"] == 4.0
+    gpu = collect(exporters, SLO)[0]["gpu"]
+
+    assert (gpu["span_s"], gpu["span_source"]) == (4.0, "samples")
+
+
+def test_evidence_of_one_gpu_read_leaves_energy_unknown(collect):
+    exporters = {"n1": {"url": "http://gpus-first:9400/metrics", "gpus": [UUID]}}
+
+    gpu = collect(exporters, SLO)[0]["gpu"]
+
+    assert (gpu["span_s"], gpu["energy_j"]) == (0.0, None)
 
 
 def test_shareable_evidence_names_engines_as_the_role_timeline_does(collect):
@@ -344,9 +356,10 @@ def test_evidence_without_gpu_exporters_reads_no_client_records(collect):
     assert "gpu_records_error" not in [item["kind"] for item in evidence["diagnostics"]]
 
 
-def test_measured_requests_leave_out_a_record_without_an_end(tmp_path):
+@pytest.mark.parametrize("field", ["request_start_ns", "request_end_ns"], ids=["start", "end"])
+def test_measured_requests_leave_out_a_record_without_a_time(tmp_path, field):
     cancelled = record(100.0, 10.0, 20.0)
-    del cancelled["metadata"]["request_end_ns"]
+    del cancelled["metadata"][field]
     path = tmp_path / "records.jsonl"
     write_records(path, [*MEASURED, cancelled])
 

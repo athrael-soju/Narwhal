@@ -83,7 +83,7 @@ def _usage(engine: str, gpu: str, timeline: Timeline, start: float, end: float) 
     sources: list[str | None] = []
     for (t0, r0), (t1, r1) in pairwise(timeline):
         inside = max(0.0, min(t1, end) - max(t0, start))
-        if not inside or t1 <= t0:
+        if not inside:
             continue
         share = inside / (t1 - t0)
         if "utilization" in r0 and "utilization" in r1:

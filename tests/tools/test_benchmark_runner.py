@@ -271,8 +271,24 @@ EVIDENCE = {
         {"n1": {"url": EXPORTER, "gpus": ["0"]}},
         {"n1": {"url": EXPORTER, "gpus": ["GPU-0"]}},
         {"n1": {"url": EXPORTER, "gpus": [f"{GPU}/1/0"]}},
+        [],
+        {"n1": EXPORTER},
+        {"n1": {"gpus": [GPU]}},
+        {"n1": {"url": EXPORTER, "gpus": {GPU: 0}}},
     ],
-    ids=["unknown-engine", "not-http", "no-gpu", "empty-gpu", "index", "short-uuid", "uuid-suffix"],
+    ids=[
+        "unknown-engine",
+        "not-http",
+        "no-gpu",
+        "empty-gpu",
+        "index",
+        "short-uuid",
+        "uuid-suffix",
+        "not-a-map",
+        "not-an-object",
+        "no-url",
+        "gpu-map",
+    ],
 )
 def test_evidence_refuses_an_unusable_gpu_exporter(tmp_path, exporters, benchmark_identity):
     path, _ = plan_file(tmp_path)
