@@ -276,7 +276,7 @@ def test_wait_collection_waits_for_the_first_gpu_scrape(collect, fake_get, colle
 
 
 def test_wait_collection_waits_for_every_gpu_target(collect, fake_get, collection):
-    with pytest.raises(StartupError, match="GPU targets name"):
+    with pytest.raises(StartupError, match="has GPU targets for"):
         collect(GPU_CONTRACT, fake_get(collection))
 
 
@@ -293,7 +293,7 @@ def test_wait_collection_refuses_a_gpu_target_outside_the_contract(collect, fake
     other = target("gpus", "10.0.1.1:9400", "up", iid="e0", engine_gpu=GPU.replace("a", "b"))
     routes[TARGETS] = (status, {"data": {"activeTargets": [*body["data"]["activeTargets"], other]}})
 
-    with pytest.raises(StartupError, match="GPU targets name"):
+    with pytest.raises(StartupError, match="has GPU targets for"):
         collect(GPU_CONTRACT, fake_get(routes))
 
 

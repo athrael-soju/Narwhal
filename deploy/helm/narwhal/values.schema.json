@@ -709,7 +709,7 @@
                 "type": "string",
                 "pattern": "^(([A-Za-z0-9][-A-Za-z0-9_.]{0,61})?[A-Za-z0-9])?$"
               },
-              "description": "Labels that select the DCGM exporter pods. When empty, the chart selects `app: nvidia-dcgm-exporter`, the label of the GPU Operator's exporter pods"
+              "description": "Labels that Prometheus selects the DCGM exporter pods by. When empty, the chart uses `app: nvidia-dcgm-exporter`, the label of the GPU Operator's exporter pods"
             },
             "port": {
               "type": "string",

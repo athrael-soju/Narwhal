@@ -255,7 +255,7 @@ def _gpu_warnings(base: str, contract: TargetContract, active: list, get: HttpGe
     expected = {gpu.uuid: gpu for gpu in contract.gpus}
     if sorted(rows) != sorted(expected):
         raise StartupError(
-            f"Prometheus GPU targets name {sorted(rows)!r}; expected {sorted(expected)!r}"
+            f"Prometheus has GPU targets for {sorted(rows)!r}; expected {sorted(expected)!r}"
         )
     if waiting := sorted(uuid for uuid, row in rows.items() if row.get("health") == "unknown"):
         raise StartupError(f"Prometheus has yet to scrape GPU targets {', '.join(waiting)}")

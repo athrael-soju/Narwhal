@@ -259,16 +259,13 @@ def test_evidence_without_a_qualified_request_leaves_energy_per_request_unknown(
     ) == (0, None)
 
 
-def test_evidence_without_a_gpu_reading_records_no_gpu_usage(collect):
-    evidence, _ = collect({"n1": {"url": "http://down:9400/metrics", "gpus": [UUID]}}, SLO)
-
-    assert evidence["gpu"] is None
-
-
-def test_evidence_without_a_reading_of_its_gpus_records_no_gpu_usage(collect):
-    missing = "GPU-00000000-0000-0000-0000-0000000000ff"
-
-    evidence, _ = collect({"n1": EXPORTERS["n1"] | {"gpus": [missing]}}, SLO)
+@pytest.mark.parametrize(
+    "exporter",
+    [{"url": "http://down:9400/metrics", "gpus": [UUID]}, EXPORTERS["n1"] | {"gpus": [SILENT]}],
+    ids=["scrape-fails", "gpu-absent"],
+)
+def test_evidence_without_a_gpu_reading_records_no_gpu_usage(collect, exporter):
+    evidence, _ = collect({"n1": exporter}, SLO)
 
     assert evidence["gpu"] is None
 
@@ -282,16 +279,26 @@ def test_shareable_evidence_names_a_failed_gpu_scrape(collect):
     assert errors == [["gpu-metrics"], ["gpu-metrics"]]
 
 
-def test_evidence_reads_each_engine_from_its_own_exporter(collect, monkeypatch):
+@pytest.fixture
+def two_engines(collect, monkeypatch):
+    """GPU exporters of two engines, with a clock for both reads of each sample."""
     clock = iter([10.0, 10.0, 14.0, 14.0])
     clocks = SimpleNamespace(time=lambda: next(clock), monotonic=time.monotonic)
     monkeypatch.setattr(benchmark_evidence, "time", clocks)
-    exporters = EXPORTERS | {"n2": {"url": "http://gpus-b:9400/metrics", "gpus": [OTHER]}}
+    return EXPORTERS | {"n2": {"url": "http://gpus-b:9400/metrics", "gpus": [OTHER]}}
 
-    evidence, _ = collect(exporters, SLO)
+
+def test_evidence_reads_each_engine_from_its_own_exporter(collect, two_engines):
+    evidence, _ = collect(two_engines, SLO)
 
     busy = {engine: value["busy_share"] for engine, value in evidence["gpu"]["engines"].items()}
     assert busy == {"n1": 0.5, "n2": 1.0}
+
+
+def test_evidence_counts_each_sample_once(collect, two_engines):
+    evidence, _ = collect(two_engines, SLO)
+
+    assert evidence["gpu"]["samples"] == 2
 
 
 def test_shareable_evidence_names_engines_as_the_role_timeline_does(collect):

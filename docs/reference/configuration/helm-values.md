@@ -165,7 +165,7 @@ A non-empty `gateway.mode` renders an HTTPRoute. With `inferencePool`, it also r
 | `monitoring.gpuMetrics` | | Object | GPU utilization, memory and power of the engine pods, from the DCGM exporter that the GPU Operator runs. |
 | `monitoring.gpuMetrics.enabled` | `false` | `true` or `false` | Scrape the engine pods' GPUs from the cluster's NVIDIA DCGM exporter pods. |
 | `monitoring.gpuMetrics.namespace` | `"gpu-operator"` | DNS label, at most 63 characters | The namespace of the DCGM exporter pods. |
-| `monitoring.gpuMetrics.podLabels` | `{}` | Map; each label value | Labels that select the DCGM exporter pods. When empty, the chart selects `app: nvidia-dcgm-exporter`, the label of the GPU Operator's exporter pods. |
+| `monitoring.gpuMetrics.podLabels` | `{}` | Map; each label value | Labels that Prometheus selects the DCGM exporter pods by. When empty, the chart uses `app: nvidia-dcgm-exporter`, the label of the GPU Operator's exporter pods. |
 | `monitoring.gpuMetrics.port` | `"metrics"` | DNS label, at most 15 characters | The name of the container port that serves the exporter's metrics. |
 
 - `monitoring.enabled` requires `grafana`, and `prometheus.image` unless `serviceMonitors.enabled`, and `grafana.image` unless `dashboardConfigMap.enabled`.

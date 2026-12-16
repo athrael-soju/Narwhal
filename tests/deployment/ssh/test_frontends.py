@@ -61,11 +61,15 @@ def test_a_fleet_without_the_exporter_port_scrapes_no_gpu(discovered):
     assert engine_gpu_options(discovered, stage_env(discovered, port=""), ["engine-1"]) == []
 
 
-def test_gpus_without_a_uuid_refuse_the_exporter_port(discovered):
-    rocm = [{"id": str(n), "name": "AMD Instinct MI300X"} for n in range(4)]
-    (discovered / "discovery" / "engine-1.json").write_text(json.dumps({"gpus": rocm}))
+@pytest.mark.parametrize(
+    "gpus",
+    [[{"id": str(n), "name": "AMD Instinct MI300X"} for n in range(4)], []],
+    ids=["no-uuid", "no-gpu"],
+)
+def test_an_engine_without_nvidia_gpus_refuses_the_exporter_port(discovered, gpus):
+    (discovered / "discovery" / "engine-1.json").write_text(json.dumps({"gpus": gpus}))
 
-    with pytest.raises(ValueError, match="engine-1: discovery lacks an NVIDIA GPU UUID"):
+    with pytest.raises(ValueError, match=r"engine-1: .* Unset spec\.ssh\.monitoring\.gpuExporter"):
         engine_gpu_options(discovered, stage_env(discovered), ["engine-1"])
 
 

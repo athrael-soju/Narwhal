@@ -60,17 +60,18 @@ def test_readings_keep_only_the_wanted_gpus(wanted):
     assert list(readings) == [B]
 
 
-def test_readings_skip_the_pod_series_of_a_shared_gpu():
+@pytest.mark.parametrize("pod", ["", ',namespace="",pod=""'], ids=["no-pod", "empty-pod"])
+def test_readings_skip_the_pod_series_of_a_shared_gpu(pod):
     device = f'gpu="0",UUID="{A}"'
     text = (
-        f"DCGM_FI_DEV_GPU_UTIL_RATIO{{{device}}} 0.4\n"
+        f"DCGM_FI_DEV_GPU_UTIL_RATIO{{{device}{pod}}} 0.4\n"
         f'DCGM_FI_DEV_GPU_UTIL_RATIO{{{device},namespace="example",pod="engine-1"}} 1.7\n'
     )
 
     assert gpu_readings(text)[A] == {"utilization": 0.4}
 
 
-def test_readings_keep_the_pod_series_of_a_gpu_without_a_device_series():
+def test_readings_keep_a_pod_series_without_a_device_series():
     labels = f'gpu="0",UUID="{A}",namespace="example",pod="engine-1"'
 
     assert gpu_readings(f"DCGM_FI_DEV_GPU_UTIL_RATIO{{{labels}}} 0.4\n")[A] == {"utilization": 0.4}
@@ -184,12 +185,6 @@ def test_usage_skips_a_field_the_exporter_left_out():
     assert (usage["busy_gpu_s"], usage["energy_j"]) == (0.0, None)
 
 
-def test_usage_of_a_single_reading_has_unknown_energy():
-    usage = gpu_usage({("n1", A): RAMP[:1]}, 10.0, 14.0)
-
-    assert (usage["energy_j"], usage["energy_source"]) == (None, None)
-
-
 def test_usage_sums_each_engine():
     usage = gpu_usage({("n1", A): RAMP, ("n2", B): IDLE, ("n2", C): IDLE}, 10.0, 14.0)
 
@@ -203,8 +198,10 @@ def test_usage_sums_all_engines():
     assert (usage["gpus"], usage["energy_j"], usage["energy_source"]) == (3, 3100.0, "mixed")
 
 
-@pytest.mark.parametrize("timeline", [RAMP[:2], RAMP[1:]], ids=["ends-early", "starts-late"])
-def test_usage_of_readings_that_miss_part_of_the_span_has_unknown_energy(timeline):
+@pytest.mark.parametrize(
+    "timeline", [RAMP[:1], RAMP[:2], RAMP[1:]], ids=["single", "ends-early", "starts-late"]
+)
+def test_usage_with_partial_readings_has_unknown_energy(timeline):
     usage = gpu_usage({("n1", A): timeline}, 10.0, 14.0)
 
     assert (usage["energy_j"], usage["energy_source"]) == (None, None)
@@ -237,6 +234,12 @@ def test_usage_counts_a_gpu_without_readings_as_unknown_energy():
     usage = gpu_usage({("n1", A): RAMP, ("n1", B): []}, 10.0, 14.0)
 
     assert (usage["engines"]["n1"]["gpus"], usage["energy_j"]) == (2, None)
+
+
+def test_usage_counts_the_readings_of_each_gpu():
+    usage = gpu_usage({("n1", A): RAMP, ("n1", B): []}, 10.0, 14.0)
+
+    assert [gpu["readings"] for gpu in usage["per_gpu"]] == [3, 0]
 
 
 def test_usage_needs_a_reading():
