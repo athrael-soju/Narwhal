@@ -18,7 +18,7 @@ Serves a text completion request. The prompt is the `prompt` field. Without `str
 
 ## `POST /v1/chat/completions`
 
-Serves a chat completion request. The prompt is the `messages` array. Without `stream`, the response has `object` set to `chat.completion`, and its choice carries a `message` of role `assistant` with the output in `content` and any tool calls in `tool_calls`. Some backends refuse more body fields on this route: see [Backend fields and output limits](#backend-fields-and-output-limits).
+Serves a chat completion request. The prompt is the `messages` array. Without `stream`, the response has `object` set to `chat.completion`, and its choice carries a `message` of role `assistant` with the output in `content` and any tool calls in `tool_calls`. Some backends refuse more body fields on this route: see [Backend fields](#backend-fields).
 
 ## Request body
 
@@ -36,7 +36,6 @@ The router checks these rules before it places a request, and returns HTTP 400 w
 - Inline audio, in an `audio_url` `data:` URL or an `input_audio` part, is WAV, FLAC, Ogg, or MP3 in base64. See [Media URLs](../../concepts/security.md#media-urls).
 - `media_io_kwargs` and `mm_processor_kwargs` are absent.
 - `n` and `best_of` are at most 1: the prefill leg runs with `max_tokens=1`, and the two legs would sample differently.
-- The output limit (`max_completion_tokens`, or `max_tokens` if omitted) is at least the backend's minimum output limit.
 - Without `stream`, `audio` is absent, `modalities` is absent or `["text"]`, and `tools` is an array of objects of type `function`.
 - The body sets no field that the backend reserves.
 - The backend supports the request. See [Request limits](../backends.md#request-limits).
@@ -45,16 +44,16 @@ The router returns HTTP 413 if the request body exceeds `serving.max_request_byt
 
 Media in a `data:` URL counts toward `serving.max_request_bytes` in base64, which takes 4 bytes for every 3 bytes of the file. With the default limit of 4 MiB (4,194,304 bytes), a request carries at most 3 MiB (3,145,728 bytes) of inline media, minus three-quarters of the remaining body size. To accept larger media, raise `serving.max_request_bytes`.
 
-## Backend fields and output limits
+## Backend fields
 
-The router sets the reserved fields in the requests that it sends to the engines, so a body that sets one gets HTTP 400 with `<field> is reserved for Narwhal`. A dotted name is a key of an object field. A body that sets a field of the third column gets HTTP 400 on the chat route. The last column is the smallest output token limit that the KV connector of the backend can serve.
+The router sets the reserved fields in the requests that it sends to the engines, so a body that sets one gets HTTP 400 with `<field> is reserved for Narwhal`. A dotted name is a key of an object field. A body that sets a field of the third column gets HTTP 400 on the chat route.
 
-| Backend | Reserved fields | Refused on `/v1/chat/completions` | Smallest output limit |
-| --- | --- | --- | :---: |
-| `llamacpp` | `id_slot`, `cache_prompt`, `n_predict` | None | 1 |
-| `sglang` | `rid`, `bootstrap_host`, `bootstrap_port`, `bootstrap_room` | `return_token_ids`, `return_prompt_token_ids`, `return_meta_info` | 1 |
-| `trtllm` | `disaggregated_params`, `prompt_token_ids` | None | 2 |
-| `vllm` | `vllm_xargs.kv_cache_report_mode`, `vllm_xargs.kv_transfer_params`, `vllm_xargs.ec_transfer_params` | None | 1 |
+| Backend | Reserved fields | Refused on `/v1/chat/completions` |
+| --- | --- | --- |
+| `llamacpp` | `id_slot`, `cache_prompt`, `n_predict` | None |
+| `sglang` | `rid`, `bootstrap_host`, `bootstrap_port`, `bootstrap_room` | `return_token_ids`, `return_prompt_token_ids`, `return_meta_info` |
+| `trtllm` | `disaggregated_params`, `prompt_token_ids` | None |
+| `vllm` | `vllm_xargs.kv_cache_report_mode`, `vllm_xargs.kv_transfer_params`, `vllm_xargs.ec_transfer_params` | None |
 
 ## Responses
 

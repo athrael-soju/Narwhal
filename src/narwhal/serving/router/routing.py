@@ -45,7 +45,7 @@ from ...types import Instance, Phase, Role, RoleModel
 from ..admission import AdmissionQueue, PlacementRefused, QueueExpired, QueueFull
 from ..completion import output_cap
 from ..dispatch import Dispatcher, placement_hold
-from ..execution import price_waiting, request_error, serve_request
+from ..execution import price_waiting, request_error, serve_request, single_leg
 from ..handoff import snapshot as handoff_snapshot
 from ..lifecycle import QUEUE_STAGES, RequestLifecycle
 from ..outcomes import (
@@ -659,6 +659,7 @@ class NarwhalRouter:
         req = state.request
         req.input_len = state.input_estimate = self.sizer.estimate_length(body)
         req.wanted_len = output_cap(body)
+        req.single_leg = single_leg(self, body)
         state.sized = True
         state.resolve_demand()
         invalid = request_error(self, body)

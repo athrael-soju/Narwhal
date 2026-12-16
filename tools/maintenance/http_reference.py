@@ -158,7 +158,7 @@ def render(page: Page, openapi: Document) -> str:
 
 
 def reserved_fields() -> str:
-    """Table of the reserved body fields and the output limit of each shipped engine backend."""
+    """Table of the reserved and refused body fields of each shipped engine backend."""
     from narwhal.backends import load as load_backend
 
     with (ROOT / "pyproject.toml").open("rb") as file:
@@ -168,29 +168,14 @@ def reserved_fields() -> str:
         backend = load_backend(name)
         dialect = backend.dialect
         refused = dialect.stream_refused_fields("/v1/chat/completions")
-        least = {kv.min_output_tokens for kv in backend.connectors.values()}
-        smallest = (
-            str(least.pop())
-            if len(least) == 1
-            else ", ".join(
-                f"{kv.min_output_tokens} with {_code(connector)}"
-                for connector, kv in sorted(backend.connectors.items())
-            )
-        )
         rows.append(
             (
                 _code(name),
                 _codes(dialect.reserved_fields) or "None",
                 _codes(refused) or "None",
-                smallest,
             )
         )
-    header = (
-        "Backend",
-        "Reserved fields",
-        "Refused on `/v1/chat/completions`",
-        "Smallest output limit",
-    )
+    header = ("Backend", "Reserved fields", "Refused on `/v1/chat/completions`")
     return table(header, *rows)
 
 

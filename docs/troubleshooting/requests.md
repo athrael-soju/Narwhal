@@ -173,7 +173,6 @@ The router rejects a request body before it places the request, and `narwhal_inv
 | :---: | --- | --- |
 | 404 | `invalid_request_error` | `model '<name>' is not served here; this router serves '<name>'` |
 | 400 | `invalid_request_error` | `<field> > 1 cannot be served across a split: the prefill leg runs with max_tokens=1 and the two legs would disagree on sampling width`, for `n` and `best_of` |
-| 400 | `invalid_request_error` | `an output limit below <count> tokens cannot be served across a split: the decode leg returns at least <count>` |
 | 400 | `invalid_request_error` | `<type> input in messages is not supported by <backend>`. Narwhal is not tested with this media type on the backend. See [Media types](../reference/backends.md#media-types) |
 | 400 | `invalid_request_error` | `content part type '<type>' in messages is not supported by <backend>`. Send text in `text` parts and media in the part types that [Media types](../reference/backends.md#media-types) lists |
 | 400 | `invalid_request_error` | `uuid in messages is not supported: engines would reuse cached media`. Remove `uuid` from the content parts, and send the media itself |

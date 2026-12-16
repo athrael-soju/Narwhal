@@ -23,9 +23,9 @@ from narwhal.serving.handoff import first_token_limit
 from narwhal.serving.ingress import LIFECYCLE, serve_connected
 from narwhal.serving.lifecycle import RequestLifecycle
 from narwhal.serving.policy import ServingPolicy
-from narwhal.types import Phase, Request, Role
+from narwhal.types import LEG_STREAM, LEG_TIMEOUT, Phase, Request, Role
 
-from .conftest import AUTH, DESCRIPTOR, MODEL, chunk, hold, sse
+from .conftest import AUTH, DESCRIPTOR, HANG, MODEL, chunk, hold, sse
 
 pytestmark = pytest.mark.anyio
 
@@ -144,6 +144,184 @@ async def test_trtllm_held_back_chunks_count_as_output(
     assert "Oslo" in response.text
     [row] = journal()
     assert (row["terminal"], row["attempts"], row["output_len"]) == ("completed", 1, 80)
+
+
+TRTLLM = {"backend": "trtllm", "connector": "ucx"}
+ONE_TOKEN = {
+    "choices": [],
+    "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
+}
+
+
+def one_token(chat: bool) -> tuple[int, bytes]:
+    """HTTP 200 reply that streams one token and its usage."""
+    return 200, sse(chunk("A", 5, chat=chat, finish_reason="length"), ONE_TOKEN)
+
+
+@pytest.mark.parametrize("stream", [False, True], ids=["buffered", "streamed"])
+@pytest.mark.parametrize(
+    ("path", "body"),
+    [
+        ("/v1/completions", {"prompt": "hi", "max_tokens": 1}),
+        ("/v1/chat/completions", {**CHAT, "max_tokens": None, "max_completion_tokens": 1}),
+    ],
+    ids=["completions", "chat"],
+)
+async def test_trtllm_serves_a_one_token_request_on_its_prefill_engine(
+    build, connect, make_config, engines, journal, path, body, stream
+):
+    engines.queue("p0", one_token(path.endswith("/chat/completions")))
+    app = build(make_config(**TRTLLM))
+    client = await connect(app)
+
+    response = await client.post(path, json={**body, "stream": stream})
+
+    assert response.status_code == 200
+    assert "A" in response.text
+    [leg] = engines.legs("p0")
+    assert leg["stream"] is True
+    assert "disaggregated_params" not in leg
+    assert engines.legs("d0") == []
+    [row] = journal()
+    assert (row["single_leg"], row["prefill_iid"], row["decode_iid"]) == (True, "p0", "p0")
+    assert (row["terminal"], row["output_len"], row["crossed"]) == ("completed", 1, False)
+    assert row["ttft_s"] is not None
+    assert row["upstream_seconds"]["prefill"] > 0
+    assert row["upstream_seconds"]["decode"] == 0
+    assert app.state.router.decode_attempts == 0
+
+
+@pytest.mark.parametrize(("field", "value"), [("leg_order", "concurrent"), ("staged", True)])
+async def test_a_connector_that_joins_its_legs_refuses_a_too_short_output(
+    build, connect, make_config, engines, monkeypatch, field, value
+):
+    app = build(make_config(**TRTLLM))
+    monkeypatch.setattr(app.state.router.engines.kv, field, value)
+    client = await connect(app)
+
+    response = await client.post("/v1/completions", json={**PROMPT, "max_tokens": 1})
+
+    assert response.status_code == 400
+    assert "the decode leg returns at least 2" in response.json()["error"]["message"]
+    assert engines.requests == []
+
+
+async def test_a_one_token_request_splits_on_vllm(build, connect, engines, journal):
+    client = await connect(build())
+
+    response = await client.post("/v1/completions", json={**PROMPT, "max_tokens": 1})
+
+    assert response.status_code == 200
+    assert (len(engines.legs("p0")), len(engines.legs("d0"))) == (1, 1)
+    [row] = journal()
+    assert (row["single_leg"], row["crossed"]) == (False, True)
+
+
+async def test_a_one_token_request_retries_on_another_prefill_engine(
+    build, connect, make_config, engines, journal
+):
+    engines.queue("p0", (503, "busy"))
+    engines.queue("p1", one_token(False))
+    fleet = [("p0", Role.PREFILL), ("p1", Role.PREFILL), ("d0", Role.DECODE)]
+    client = await connect(build(make_config(fleet, serving=_serving(), **TRTLLM)))
+
+    response = await client.post("/v1/completions", json={**PROMPT, "max_tokens": 1})
+
+    assert response.status_code == 200
+    [row] = journal()
+    assert (row["attempts"], row["prefill_iid"], row["decode_iid"]) == (2, "p1", "p1")
+    assert engines.legs("d0") == []
+
+
+async def test_a_one_token_request_needs_no_decode_engine(
+    build, connect, make_config, engines, journal
+):
+    engines.queue("p0", one_token(False))
+    client = await connect(build(make_config([("p0", Role.PREFILL)], pin=True, **TRTLLM)))
+
+    response = await client.post("/v1/completions", json={**PROMPT, "max_tokens": 1})
+
+    assert response.status_code == 200
+    assert journal()[0]["single_leg"] is True
+
+
+async def test_a_one_token_first_token_timeout_counts_as_a_prefill_timeout(
+    build, connect, make_config, engines, journal
+):
+    engines.queue("p0", HANG)
+    app = build(make_config(prefill_timeout_s=0.05, serving=_serving(max_attempts=1), **TRTLLM))
+    client = await connect(app)
+
+    response = await client.post("/v1/completions", json={**PROMPT, "max_tokens": 1})
+
+    assert response.status_code == 504
+    failures = app.state.router.scheduler.availability.failures
+    assert (failures[LEG_TIMEOUT]["p0"], failures[LEG_STREAM]["p0"]) == (1, 0)
+    [row] = journal()
+    [failure] = row["attempt_failures"]
+    assert failure["prefill_iid"] == "p0"
+
+
+@pytest.mark.parametrize(("max_tokens", "status"), [(1, 200), (4, 429)], ids=["one-token", "split"])
+async def test_a_one_token_request_skips_the_decode_seat_check(
+    build, connect, make_config, engines, monkeypatch, max_tokens, status
+):
+    refusal = execution.DecodeCheck("slot_wait", 1.0)
+    monkeypatch.setattr(execution, "decode_check", lambda *_, **__: refusal)
+    engines.queue("p0", one_token(False))
+    fleet = make_config(admission="predictive", serving=_serving(max_attempts=1), **TRTLLM)
+    client = await connect(build(fleet))
+
+    response = await client.post("/v1/completions", json={**PROMPT, "max_tokens": max_tokens})
+
+    assert response.status_code == status
+
+
+@pytest.mark.parametrize(("max_tokens", "status"), [(1, 200), (4, 429)], ids=["one-token", "split"])
+async def test_a_one_token_request_prices_no_handoff(
+    build, connect, make_config, engines, max_tokens, status
+):
+    engines.queue("p0", one_token(False))
+    app = build(make_config(admission="predictive", serving=_serving(max_attempts=1), **TRTLLM))
+    app.state.router.scheduler.handoff_s = lambda: 10.0
+    client = await connect(app)
+
+    response = await client.post("/v1/completions", json={**PROMPT, "max_tokens": max_tokens})
+
+    assert response.status_code == status
+
+
+@pytest.mark.parametrize(
+    ("single", "refused"), [(True, False), (False, True)], ids=["one-token", "split"]
+)
+def test_a_queued_one_token_request_skips_the_decode_seat_check(
+    build, make_config, monkeypatch, single, refused
+):
+    refusal = execution.DecodeCheck("slot_wait", 1.0)
+    monkeypatch.setattr(execution, "decode_check", lambda *_, **__: refusal)
+    router = build(make_config(admission="predictive", **TRTLLM)).state.router
+    state = RequestLifecycle.offered(router, {})
+    state.request.input_len, state.request.single_leg = 10, single
+
+    if refused:
+        with pytest.raises(execution.PlacementRefused):
+            execution.price_waiting(state)
+    else:
+        assert execution.price_waiting(state) is not None
+
+
+async def test_a_one_token_request_waits_past_the_decode_first_token_limit(
+    build, connect, make_config, engines, journal
+):
+    late = asyncio.Event()
+    asyncio.get_running_loop().call_later(0.2, late.set)
+    engines.queue("p0", late, one_token(False))
+    fleet = make_config(first_token_timeout_s=0.05, serving=_serving(max_attempts=1), **TRTLLM)
+    client = await connect(build(fleet))
+
+    response = await client.post("/v1/completions", json={**PROMPT, "max_tokens": 1})
+
+    assert response.status_code == 200
 
 
 async def test_sglang_tool_call_uses_engine_token_count(

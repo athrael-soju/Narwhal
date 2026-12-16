@@ -107,7 +107,7 @@ COMPLETIONS = Page(
             "`stream`, the response has `object` set to `chat.completion`, and its choice "
             "carries a `message` of role `assistant` with the output in `content` and any "
             "tool calls in `tool_calls`. Some backends refuse more body fields on this route: "
-            "see [Backend fields and output limits](#backend-fields-and-output-limits).",
+            "see [Backend fields](#backend-fields).",
         ),
     ),
     sections=(
@@ -143,8 +143,6 @@ COMPLETIONS = Page(
                     "`media_io_kwargs` and `mm_processor_kwargs` are absent.",
                     "`n` and `best_of` are at most 1: the prefill leg runs with "
                     "`max_tokens=1`, and the two legs would sample differently.",
-                    "The output limit (`max_completion_tokens`, or `max_tokens` if omitted) is at "
-                    "least the backend's minimum output limit.",
                     "Without `stream`, `audio` is absent, `modalities` is absent or "
                     '`["text"]`, and `tools` is an array of objects of type `function`.',
                     "The body sets no field that the backend reserves.",
@@ -162,12 +160,11 @@ COMPLETIONS = Page(
             "raise `serving.max_request_bytes`.",
         ),
         (
-            "Backend fields and output limits",
+            "Backend fields",
             "The router sets the reserved fields in the requests that it sends to the engines, so "
             "a body that sets one gets HTTP 400 with `<field> is reserved for Narwhal`. A dotted "
             "name is a key of an object field. A body that sets a field of the third column gets "
-            "HTTP 400 on the chat route. The last column is the smallest output token limit that "
-            "the KV connector of the backend can serve.\n\n" + RESERVED_FIELDS,
+            "HTTP 400 on the chat route.\n\n" + RESERVED_FIELDS,
         ),
         (
             "Responses",
