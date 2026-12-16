@@ -125,7 +125,7 @@ def test_sglang_serve_keeps_1000_cache_event_batches_for_replay(runtime):
         pytest.param("sglang", {"publisher": "zmq", **EVENTS}, id="sglang"),
     ],
 )
-def test_launch_record_leaves_out_the_cache_event_configuration(runtime, name, earlier_config):
+def test_attested_launch_leaves_out_kv_events_config(runtime, name, earlier_config):
     args, _ = serve(name, runtime(name), kv_events=EVENTS)
     index = args.index("--kv-events-config") + 1
     earlier = [*args[:index], json.dumps(earlier_config), *args[index + 1 :]]
