@@ -544,6 +544,7 @@ class ReactivePolicy:
             if choice.urgent_ready
             or choice.decode_ready
             or (eligibility_rule == "settled_departure" and chosen[1] <= th.shrink)
+            or choice.onward_move(chosen)
             or (
                 not recovery
                 and eligibility_rule == "source_shrink"
@@ -920,6 +921,27 @@ class _Choice:
             and self.departure.moved
             and row[0].prefill in self.departure_moves
             and row[1] <= self.th.expand
+        )
+
+    def demand_ratios(self, prefill: int) -> tuple[float, float]:
+        """TTFT and TPOT ratios of a split on recent demand, without the work on the engines."""
+        decode = self.snapshot.current_prefill + self.snapshot.current_decode - prefill
+        utilization = self.controller.utilization
+        return (
+            self.short_demand.prefill_engines / (prefill * utilization),
+            self.short_demand.decode_engines / (decode * utilization),
+        )
+
+    def onward_move(self, row: Evaluation) -> bool:
+        """Whether recent demand alone favors one more move past a later departure move."""
+        nearer = row[0].prefill
+        further = 2 * nearer - self.current_p
+        if not (self.later_departure_move(row) and self.controller.within_floors(further)):
+            return False
+        ttft_ratio, tpot_ratio = self.demand_ratios(further)
+        losing = tpot_ratio if further > nearer else ttft_ratio
+        return max(ttft_ratio, tpot_ratio) < max(self.demand_ratios(nearer)) and (
+            losing <= self.th.expand
         )
 
     def evaluate(self, candidate: SplitScore, base: SplitScore) -> Evaluation:

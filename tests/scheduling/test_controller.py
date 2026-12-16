@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import random
+
 import pytest
 
 from narwhal.profiling.store import ProfileStore
@@ -140,12 +142,14 @@ def phases(build, controller_for, clock):
         evidence_max_span_s=120.0,
     )
 
-    def run(seconds: int, rate: int, input_len: int, wanted_len: int) -> list[tuple[float, int]]:
+    def run(
+        seconds: int, rate: int, input_len: int, wanted_len: int, *, pass_s: float = 1.0
+    ) -> list[tuple[float, int]]:
         moves = []
         for _ in range(seconds):
             for n in range(rate):
                 controller.saw_arrival(input_len, wanted_len=wanted_len, at=clock() + n / rate)
-            clock.advance(1.0)
+            clock.advance(pass_s)
             scheduler.monitor.roll_interval()
             if (moved := controller.step()) is not None:
                 moves.append((clock(), 1 if moved.role is Role.PREFILL else -1))
@@ -250,11 +254,11 @@ def test_sparse_long_prompts_release_held_reverse_after_lull(phases):
 
 def test_sparse_long_prompts_lift_decode_limit_in_prefill_departure(phases):
     phases(300, *REASONING)
-    moves = phases(10, *LONG)
+    moves = phases(10, *LONG) + phases(10, 0, 0, 0)
     for _ in range(8):
         moves += phases(1, 1, 25000, 100) + phases(7, 0, 0, 0)
 
-    assert [at - moves[0][0] for at, _ in moves] == [0.0, 50.0]
+    assert [at - moves[0][0] for at, _ in moves] == [0.0, 60.0]
 
 
 def test_single_long_prompt_holds_reverse_of_decode_departure(phases):
@@ -280,7 +284,32 @@ def test_later_departure_move_waits_confirmation_period(phases):
 
     moves = phases(60, 3, 800, 500)
 
-    assert [at - moves[0][0] for at, _ in moves] == [0.0, 15.0, 30.0]
+    assert [at - moves[0][0] for at, _ in moves] == [0.0, 5.0, 20.0]
+
+
+def test_four_moves_settle_within_60_s_when_evaluations_slip(phases, clock):
+    # Passes 0.999 s apart put each regular evaluation on the sixth pass, as monitor lag can.
+    phases(300, *CHAT, pass_s=0.999)
+    shifted = clock()
+
+    moves = phases(300, 4, 1200, 300, pass_s=0.999)
+
+    assert [heading for _, heading in moves] == [1, 1, 1, 1]
+    assert moves[-1][0] - shifted <= 60.0
+
+
+@pytest.mark.parametrize("seed", [5, 9, 10])
+def test_noisy_long_prompts_move_one_way(phases, seed):
+    rng = random.Random(seed)
+    phases(300, *CHAT)
+
+    moves = []
+    for _ in range(240):
+        rate, input_len, wanted_len = (round(rng.gauss(mean, mean / 2)) for mean in LONG)
+        moves += phases(1, max(rate, 0), max(input_len, 1), max(wanted_len, 1))
+
+    assert moves
+    assert {heading for _, heading in moves} == {1}
 
 
 def test_later_departure_move_keeps_decode_within_expand(phases):
