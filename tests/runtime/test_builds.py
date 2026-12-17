@@ -77,7 +77,7 @@ def test_accept_build_keeps_running_engine_bound(contract_router, upgrade):
     accept_build(router, upgrade, ["d1"])
     router.builds.record("d1", upgrade)
 
-    with pytest.raises(LifecycleError, match="d1 run the next build and must stay bound"):
+    with pytest.raises(LifecycleError, match="must stay bound to it: d1"):
         accept_build(router, upgrade, ["d0"])
     router.apply_membership(router.membership.left("d1"))
     accept_build(router, upgrade, ["d0"])
@@ -94,12 +94,12 @@ def started(contract_router, upgrade):
 
 
 def test_promote_build_names_members_on_current_build(started):
-    with pytest.raises(LifecycleError, match="p0, d0 run the current build"):
+    with pytest.raises(LifecycleError, match="these members run the current build: p0, d0"):
         promote_build(started)
 
 
 def test_withdraw_build_names_members_on_next_build(started):
-    with pytest.raises(LifecycleError, match="d1 run the next build"):
+    with pytest.raises(LifecycleError, match="before withdrawing it: d1"):
         withdraw_build(started)
 
 
@@ -267,6 +267,21 @@ async def test_join_of_next_build_engine_needs_its_calibration(uncalibrated, upg
 
     assert f"builds.{upgrade.fingerprint()}" in joined.failures[0]
     assert router.membership.generation == 1
+
+
+async def test_join_reports_calibration_while_next_build_engine_is_uncalibrated(
+    uncalibrated, contract, upgrade, tmp_path
+):
+    router, transport = uncalibrated.router, uncalibrated.transport
+    current, upgraded = ("p0", "d0", "d1", "d2"), ("p9", "d9", "d7")
+    measured(tmp_path, dict.fromkeys(current, contract) | dict.fromkeys(upgraded, upgrade))
+    write_calibration(router, tmp_path / "calibration.json", joining=["d2"])
+
+    joined = await join_engine(router, spec("d2", Role.DECODE), transport=transport)
+
+    engines = router.state()["first_token_calibration"]["engines"]
+    assert joined.joined
+    assert (engines.get("d2"), engines.get("d9")) == ("measured", "uncalibrated")
 
 
 @pytest.mark.parametrize(

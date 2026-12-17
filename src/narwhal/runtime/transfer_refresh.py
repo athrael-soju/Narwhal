@@ -79,17 +79,17 @@ def refresh_consumers(router: NarwhalRouter) -> None:
         return
     scheduler = router.scheduler
     decodes = scheduler.role_pool(Role.DECODE, scheduler.live_instances())
-    owed = {p for producers in stale.values() for p in producers}
     serving = {inst.iid for inst in scheduler.live_instances(Role.PREFILL)}
-    if serving and len(decodes) < 2:
-        owed &= serving
-    starved = {
-        p
-        for p in owed
-        if not scheduler.has_fresh_consumer(
-            p, [inst for inst in decodes if inst.iid not in scheduler.other_builds(p)]
-        )
-    }
+    starved = set()
+    for p in {p for producers in stale.values() for p in producers}:
+        other = scheduler.other_builds(p)
+        own = [inst for inst in decodes if inst.iid not in other]
+        # Never hold the last decode engine of a build for a producer out of service while
+        # another producer of that build serves.
+        if len(own) < 2 and p not in serving and serving - other:
+            continue
+        if not scheduler.has_fresh_consumer(p, own):
+            starved.add(p)
     if starved:
         owing = [iid for iid in stale if starved.intersection(stale[iid])]
         held = min(owing, key=lambda iid: (len(instances[iid].decode), iid))
