@@ -1,0 +1,1 @@
+**SGLang and TensorRT-LLM serving fixes:** Narwhal attests and enforces SGLang's startup `max_running_requests` limit, skips decode profiling cohorts past context limits, serves TensorRT-LLM one-token requests on prefill engines, and counts empty-text TensorRT-LLM stream chunks as output tokens (`narwhal deploy run` re-profiles SGLang engines and reruns `calibrate` on SSH hosts).

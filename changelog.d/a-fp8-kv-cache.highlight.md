@@ -1,0 +1,1 @@
+**FP8 KV cache launches and fleet dtype checks:** Set `NARWHAL_KV_CACHE_DTYPE` in `spec.engines.launch` to launch 8-bit KV caches on vLLM, SGLang, and TensorRT-LLM with 1-byte first-token KV pricing, while `narwhal deploy` refuses mixed backends, model dtypes, or KV cache dtypes before starting engines.
