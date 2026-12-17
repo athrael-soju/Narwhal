@@ -9,6 +9,7 @@ from tools.maintenance.check_links import anchors, dangling
 
 TARGET = "# Target\n\n## Section two\n\ntext\n"
 CANONICAL = "https://github.com/athrael-soju/Narwhal"
+SITE = "https://docs.narwhal-inference.com"
 
 
 @pytest.fixture
@@ -16,7 +17,15 @@ def check(tree):
     """Function that returns the dangling links of one page beside a target page."""
 
     def run(page: str) -> list[str]:
-        root = tree({"page.md": page, "target.md": TARGET, "dir/file.txt": "x"})
+        root = tree(
+            {
+                "page.md": page,
+                "target.md": TARGET,
+                "dir/file.txt": "x",
+                "docs/index.md": TARGET,
+                "docs/guide/page.md": TARGET,
+            }
+        )
         return dangling([root / "page.md"], root)
 
     return run
@@ -37,6 +46,8 @@ def check(tree):
         f"[t]({CANONICAL}/blob/main/target.md#section-two)",
         "[t](https://GitHub.com/athrael-soju/Narwhal/tree/main/dir)",
         f"[t]({CANONICAL}/issues/1)",
+        f"[t]({SITE}/)",
+        f"[t]({SITE}/guide/page/#section-two)",
         "[t](https://github.com/other/repo/blob/main/gone.md)",
         "[t](https://example.com/gone.md)",
         "```\n[t](gone.md)\n```",
@@ -55,6 +66,8 @@ def check(tree):
         "canonical-blob",
         "canonical-tree",
         "canonical-issue",
+        "docs-site-root",
+        "docs-site-page-and-anchor",
         "other-repository",
         "external",
         "fenced",
@@ -76,6 +89,8 @@ def test_dangling_accepts_a_link_that_resolves_or_leaves_the_repository(check, l
         ('<img src="gone.png">', "missing path"),
         (f"[t]({CANONICAL}/blob/main/gone.md)", "missing path"),
         (f"[t]({CANONICAL}/blob/main/target.md#gone)", "missing anchor"),
+        (f"[t]({SITE}/gone/)", "missing path"),
+        (f"[t]({SITE}/guide/page/#gone)", "missing anchor"),
     ],
     ids=[
         "path",
@@ -86,6 +101,8 @@ def test_dangling_accepts_a_link_that_resolves_or_leaves_the_repository(check, l
         "html-src",
         "canonical-path",
         "canonical-anchor",
+        "docs-site-path",
+        "docs-site-anchor",
     ],
 )
 def test_dangling_reports_the_page_link_and_problem(check, tree, link, problem):

@@ -201,11 +201,18 @@ def main() -> int:
     )
     labels = {label["name"] for label in pull["labels"]}
     if live_tests.WAIVED not in labels:
-        tests = live_tests.needed(live_tests.paths(files)) | labels & live_tests.TESTS
+        base_sha = pull.get("base", {}).get("sha", "")
+        head_sha = pull.get("head", {}).get("sha", "")
+        active = live_tests.runtime_paths(files, base_sha=base_sha, head_sha=head_sha)
+        tests = live_tests.needed(active) | labels & live_tests.TESTS
         if tests:
-            head_sha = pull["head"]["sha"]
+            head_branch = pull.get("head", {}).get("ref", "")
             acceptance = (
-                live_tests.acceptance_status(number, head_sha)
+                (
+                    live_tests.acceptance_status(number, head_sha, head_branch=head_branch)
+                    if head_branch
+                    else live_tests.acceptance_status(number, head_sha)
+                )
                 if live_tests.PASSED in labels
                 else "missing"
             )

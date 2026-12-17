@@ -1,1 +1,0 @@
-The attestation sidecar caps replay history at 1,000 cache-event batches (100,000 identities, about 5 MiB) instead of 10,000 batches (about 52 MiB). Routers that fall behind that window resynchronize from `GET /v1/residency`.

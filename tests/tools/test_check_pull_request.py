@@ -309,3 +309,30 @@ def test_maintainers_skip_only_the_confirmation_box(association, status, argv, m
     assert check_pull_request.main() == status
     output = capsys.readouterr().out
     assert ("tick" in output) is bool(status)
+
+
+def test_help_string_only_changes_in_src_pass_without_live_tests(argv, monkeypatch):
+    pull = {
+        "title": "docs: simplify CLI help",
+        "body": "## Change\n\nShortens help text.\n\n## Checks\n\n`make docs-lint` passed.\n",
+        "user": {"type": "User"},
+        "author_association": "OWNER",
+        "labels": [],
+        "base": {"sha": "base123"},
+        "head": {"sha": "head123", "ref": "docs/help"},
+    }
+    pages = [[{"filename": "src/narwhal/deployment/cli.py", "status": "modified"}]]
+
+    def run(command: list[str], **_: object) -> subprocess.CompletedProcess[str]:
+        reply = pages if "/files" in command[2] else pull
+        return subprocess.CompletedProcess(command, 0, json.dumps(reply))
+
+    monkeypatch.setattr(subprocess, "run", run)
+    monkeypatch.setattr(
+        live_tests,
+        "file_source",
+        lambda path, ref: f'ap.add_argument("--x", help="{ref}")\n',
+    )
+    argv("7")
+
+    assert check_pull_request.main() == 0

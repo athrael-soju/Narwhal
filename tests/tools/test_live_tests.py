@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import subprocess
 
@@ -15,6 +16,8 @@ from tools.maintenance.live_tests import (
     needed,
     passed_on_head,
     paths,
+    runtime_paths,
+    same_runtime_ast,
 )
 
 
@@ -225,3 +228,148 @@ def test_main_labels_an_issue_only_when_it_has_no_test_label(labels, added, argv
 
     assert live_tests.main() == 0
     assert writes == added
+
+
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [
+        pytest.param("x = 1\n", "# note\nx = 1\n", id="comment"),
+        pytest.param(
+            "def f():\n    return 1\n",
+            'def f():\n    """Doc."""\n    return 1\n',
+            id="added-docstring",
+        ),
+        pytest.param(
+            'class C:\n    """Old."""\n', "class C:\n    pass\n", id="class-docstring-to-pass"
+        ),
+        pytest.param('X = 1\n"""Old."""\n', 'X = 1\n"""New."""\n', id="attribute-docstring"),
+        pytest.param(
+            'x: int = Field(default=1, description="old")\n',
+            'x: int = Field(default=1, description="new")\n',
+            id="pydantic-field-description",
+        ),
+        pytest.param(
+            'ap.add_argument("--n", default=1, help="old")\n',
+            'ap.add_argument("--n", default=1, help="new " "text")\n',
+            id="argparse-help",
+        ),
+        pytest.param(
+            'ap.add_argument("--n", default=1, help=f"old {cfg.LIMIT}")\n',
+            'ap.add_argument("--n", default=1, help=f"new {cfg.LIMIT} text")\n',
+            id="argparse-fstring-help",
+        ),
+        pytest.param(
+            'ArgumentParser(description=__doc__, epilog="a")\n',
+            'ArgumentParser(description="custom", epilog="b")\n',
+            id="argument-parser-description",
+        ),
+    ],
+)
+def test_docstrings_comments_and_help_text_preserve_the_runtime_ast(before, after):
+    assert same_runtime_ast(before, after)
+
+
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [
+        pytest.param("x = 1\n", "x = 2\n", id="value"),
+        pytest.param(
+            'ap.add_argument("--a", help="x")\n', 'ap.add_argument("--b", help="x")\n', id="flag"
+        ),
+        pytest.param(
+            'ap.add_argument("--a", help="x")\n',
+            'ap.add_argument("--a", help="==SUPPRESS==")\n',
+            id="suppress",
+        ),
+        pytest.param('job(description="a")\n', 'job(description="b")\n', id="non-doc-call"),
+        pytest.param(
+            'Field(default="a", description="x")\n',
+            'Field(default="b", description="x")\n',
+            id="field-default",
+        ),
+        pytest.param('raise ValueError("a")\n', 'raise ValueError("b")\n', id="error-message"),
+        pytest.param(
+            "def f(x: int) -> int:\n    return x\n",
+            "def f(x: str) -> int:\n    return x\n",
+            id="annotation",
+        ),
+        pytest.param(
+            'ap.add_argument("--a", help=f"{side_effect()}")\n',
+            'ap.add_argument("--a", help="plain")\n',
+            id="impure-fstring-call",
+        ),
+        pytest.param("def f(:\n", "def f(:\n", id="syntax-error"),
+    ],
+)
+def test_any_executable_or_signature_change_alters_the_runtime_ast(before, after):
+    assert not same_runtime_ast(before, after)
+
+
+def encoded(source: str) -> dict[str, str]:
+    """GitHub contents API payload for a UTF-8 file."""
+    return {"encoding": "base64", "content": base64.b64encode(source.encode()).decode()}
+
+
+def test_file_source_decodes_base64_contents_from_github(monkeypatch):
+    monkeypatch.setattr(live_tests, "api", lambda path, *_: encoded("x = 1\n"))
+
+    assert live_tests.file_source("src/narwhal/cli.py", "abc123") == "x = 1\n"
+
+
+def test_doc_only_edits_in_src_produce_cpu_only_labels(monkeypatch):
+    sources = {
+        ("src/narwhal/scheduling/opening.py", "base"): "def f():\n    return 1\n",
+        ("src/narwhal/scheduling/opening.py", "head"): "def f():\n    # comment\n    return 1\n",
+        ("src/narwhal/backends/sglang/plan.py", "base"): '"""Old."""\nx = 1\n',
+        ("src/narwhal/backends/sglang/plan.py", "head"): '"""New."""\nx = 1\n',
+    }
+    files = [
+        {"filename": "src/narwhal/scheduling/opening.py", "status": "modified"},
+        {"filename": "src/narwhal/backends/sglang/plan.py", "status": "modified"},
+        {"filename": "docs/concepts/role-control.md", "status": "modified"},
+    ]
+    monkeypatch.setattr(live_tests, "file_source", lambda path, ref: sources.get((path, ref)))
+
+    active = runtime_paths(files, base_sha="base", head_sha="head")
+
+    assert active == {"docs/concepts/role-control.md"}
+    assert label_changes(set(), paths(files), active) == ({"test: CPU only"}, set())
+
+
+def test_post_acceptance_prose_and_docstring_commits_keep_accepted_status(monkeypatch):
+    replies = {
+        "issues/7/timeline": [[labeled(20)]],
+        "actions/runs?head_sha=head2&": [{"workflow_runs": [{"created_at": at(30)}]}],
+        "actions/runs?branch=batch-1&": [
+            {
+                "workflow_runs": [
+                    {"created_at": at(10), "head_sha": "head1", "pull_requests": [{"number": 7}]},
+                    {"created_at": at(30), "head_sha": "head2", "pull_requests": [{"number": 7}]},
+                ]
+            }
+        ],
+    }
+    comparison = {
+        "status": "ahead",
+        "files": [
+            {"filename": "docs/concepts/role-control.md", "status": "modified"},
+            {"filename": "changelog.d/1130.fixed.md", "status": "modified"},
+            {"filename": "src/narwhal/scheduling/opening.py", "status": "modified"},
+        ],
+    }
+    monkeypatch.setattr(
+        live_tests,
+        "pages",
+        lambda path: next(reply for prefix, reply in replies.items() if path.startswith(prefix)),
+    )
+    monkeypatch.setattr(live_tests, "api", lambda path, *_: comparison)
+    monkeypatch.setattr(live_tests, "file_source", lambda path, ref: f"# {ref}\nx = 1\n")
+
+    assert acceptance_status(7, "head2", head_branch="batch-1") == "accepted"
+
+    monkeypatch.setattr(
+        live_tests,
+        "file_source",
+        lambda path, ref: "x = 1\n" if ref == "head1" else "x = 2\n",
+    )
+    assert acceptance_status(7, "head2", head_branch="batch-1") == "outdated"

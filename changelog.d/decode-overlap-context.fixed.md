@@ -1,1 +1,0 @@
-With `--limits`, `narwhal-profile` skips any decode concurrency point whose streams would overlap only past the engine's context limit. It records the skipped point in `decode_skipped` in the sample sidecar instead of failing with `insufficient complete-cohort intervals`.

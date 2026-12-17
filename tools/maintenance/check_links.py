@@ -21,6 +21,7 @@ IMAGE_LINK = re.compile(r"\[!\[[^\]]*\]\([^)\s]+\)\]\(([^)\s]+)(?:\s+\"[^\"]*\")
 HTML_LINK = re.compile(r"<(?:a|img)\b[^>]*?\b(?:href|src)\s*=\s*[\"']([^\"']+)[\"']", re.I)
 ROOT = Path(__file__).resolve().parents[2]
 CANONICAL = "/athrael-soju/Narwhal/"
+SITE = "docs.narwhal-inference.com"
 
 
 def tracked_markdown() -> list[Path]:
@@ -84,12 +85,16 @@ def local_target(md: Path, target: str, root: Path) -> tuple[Path, str] | None:
     url = urlsplit(target)
     path = unquote(url.path)
     if url.scheme or url.netloc:
-        if url.netloc.lower() != "github.com" or not path.startswith(CANONICAL):
-            return None
-        relative = path[len(CANONICAL) :]
-        if relative.startswith(("blob/main/", "tree/main/")):
-            path = relative.split("/", 2)[2]
-            destination = root / path
+        host = url.netloc.lower()
+        if host == SITE:
+            clean = path.strip("/")
+            page = root / "docs" / f"{clean}.md"
+            destination = page if clean and page.is_file() else root / "docs" / clean / "index.md"
+        elif host == "github.com" and path.startswith(CANONICAL):
+            relative = path[len(CANONICAL) :]
+            if not relative.startswith(("blob/main/", "tree/main/")):
+                return None
+            destination = root / relative.split("/", 2)[2]
         else:
             return None
     else:

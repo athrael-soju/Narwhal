@@ -1,1 +1,0 @@
-During a multi-move departure, the role controller can apply later moves after one evaluation once one confirmation period plus `controller.reactive.step_s` passes. On recent demand, it must score the split past the target at least `controller.reactive.movement_margin` lower, with the losing role there within `controller.thresholds.expand`.

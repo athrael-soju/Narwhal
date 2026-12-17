@@ -28,7 +28,7 @@ ROOT = Path(__file__).resolve().parents[2]
 DOCS = ROOT / "docs"
 SITE = cli_support.SITE
 URL = re.compile(re.escape(SITE) + r"[A-Za-z0-9_./#-]*")
-SCANNED = ("src/narwhal", "tools", "deploy", "config", ".devcontainer")
+SCANNED = ("src/narwhal", "tools", "deploy", "config", ".devcontainer", "changelog.d")
 SCANNED_FILES = ("README.md", "CONTRIBUTING.md", "DEVELOPMENT.md", "CHANGELOG.md")
 SUFFIXES = {".py", ".md", ".yaml", ".yml", ".json", ".txt", ".tpl", ""}
 
