@@ -1,1 +1,1 @@
-Before any engine starts, `narwhal deploy` refuses a launch document whose engines differ in backend, model dtype or KV cache dtype, and `finalize-fleet` names the contract fields that differ between engine sidecars.
+`narwhal deploy` refuses mixed backends, model dtypes, or KV cache dtypes before starting engines, and `finalize-fleet` names mismatched sidecar contract fields.
