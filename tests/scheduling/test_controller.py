@@ -165,7 +165,7 @@ def phases(build, controller_for, clock, required):
     return run
 
 
-CHAT = (8, 100, 1000)
+CHAT = (8, 95, 1000)
 LONG = (3, 1000, 500)
 DOCUMENTS = (5, 1200, 150)
 REASONING = (6, 200, 800)
@@ -175,7 +175,7 @@ REASONING = (6, 200, 800)
     ("earlier", "phase", "pass_s", "headings", "counts"),
     [
         ((), LONG, 1.0, [1, 1, 1], [3, 1, 3]),
-        ((LONG,), (4, 400, 1000), 1.0, [-1, -1], [3, 3]),
+        ((LONG,), (4, 380, 1000), 1.0, [-1, -1], [3, 3]),
         ((LONG,), (5, 300, 800), 1.0, [-1], [3]),
         ((LONG,), REASONING, 1.0, [-1, -1], [3, 3]),
         ((DOCUMENTS,), CHAT, 1.0, [-1] * 5, [1, 1, 1, 1, 3]),
@@ -212,13 +212,17 @@ def test_phase_change_holds_split_both_roles_need(phases):
     assert phases(120, 4, 700, 1000) == []
 
 
-@pytest.mark.parametrize("after", [CHAT, REASONING], ids=["chat", "reasoning"])
-def test_long_prompt_burst_end_releases_prefill_engine(phases, after):
+@pytest.mark.parametrize(
+    ("after", "headings"),
+    [(CHAT, [1, 1, -1, -1]), (REASONING, [1, 1, -1])],
+    ids=["chat", "reasoning"],
+)
+def test_long_prompt_burst_end_releases_prefill_engine(phases, after, headings):
     phases(300, *CHAT)
 
     moves = phases(40, *LONG) + phases(120, *after)
 
-    assert [heading for _, heading in moves] == [1, 1, -1]
+    assert [heading for _, heading in moves] == headings
 
 
 @pytest.mark.parametrize(
@@ -392,6 +396,42 @@ def test_decode_pressure_below_expand_keeps_prefill_engine(fleet, offer):
     decision = last_decision(controller)
     assert (decision["prefill"], decision["projected_ttft_ratio"]) == (2, 0.75)
     assert decision["reason"] == "projected prefill pressure blocks consolidation"
+
+
+# Four 1,000-token prompts in the 10 s since the controller started are 0.4 engines of prefill
+# work, a TTFT ratio of exactly 0.5 on one prefill engine at 0.8 utilization.
+@pytest.mark.parametrize(
+    ("input_len", "role"),
+    [(1000, Role.DECODE), (1010, None)],
+    ids=["at-shrink", "above-shrink"],
+)
+def test_move_to_decode_needs_prefill_ratio_at_most_shrink(fleet, clock, input_len, role):
+    controller = fleet("PPDD")
+    for _ in range(4):
+        controller.saw_arrival(input_len, wanted_len=1500, at=clock() - 5.0)
+
+    moved = controller.step()
+
+    assert (moved.role if moved else None) is role
+    assert last_decision(controller)["eligibility_rule"] == "source_shrink"
+
+
+# Four 200-token prompts in the last second are 0.8 engines of recent prefill work, a TTFT ratio
+# of exactly 1.0 on one prefill engine at 0.8 utilization.
+@pytest.mark.parametrize(
+    ("input_len", "role"),
+    [(200, Role.DECODE), (202, None)],
+    ids=["at-expand", "above-expand"],
+)
+def test_later_departure_move_needs_prefill_ratio_at_most_expand(fleet, clock, input_len, role):
+    controller = fleet("PPDD")
+    for _ in range(4):
+        controller.saw_arrival(input_len, wanted_len=700, at=clock() - 0.5)
+    controller.reactive.departure = Departure(-1, clock() - 30.0, moved=True)
+
+    moved = controller.step()
+
+    assert (moved.role if moved else None) is role
 
 
 def test_advisory_control_records_the_move_without_making_it(fleet, offer):
