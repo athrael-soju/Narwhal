@@ -226,9 +226,8 @@ def build_parser() -> argparse.ArgumentParser:
         "--decode-concurrency",
         default=",".join(str(n) for n in DECODE_CONCURRENCY),
         help="comma-separated counts of simultaneous decode streams. The sweep needs at least "
-        "two distinct counts within the --limits value of each engine, or within the "
-        "attested sequence limit of an engine whose launch record narwhal-profile reads, "
-        "when that limit is lower "
+        "two distinct counts within each engine's --limits value (or a lower limit that "
+        "narwhal-profile reads from attestation) "
         "(default: %(default)s)",
     )
     ap.add_argument(
