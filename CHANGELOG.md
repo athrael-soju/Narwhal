@@ -6,6 +6,38 @@ All notable changes to Narwhal are documented in this file. Releases after 0.52.
 
 <!-- towncrier release notes start -->
 
+## [0.60.0] - 2026-12-17
+
+### Highlights
+
+- **Engine GPU monitoring:** Prometheus scrapes per-engine GPU utilization, memory, and power from DCGM, and Grafana adds GPU busy and power columns plus a collapsed GPUs row.
+- **Opening splits and faster role shifts:** Cold-starting routers move to an opening split (`controller.opening_prefill`), and updated role control completed 20 switches with 0 failed requests on an 8-GPU B200 vLLM fleet.
+- **SGLang, TensorRT-LLM, and replay memory:** Narwhal enforces SGLang's attested request limit, fixes TensorRT-LLM one-token and empty-chunk streams, and cuts sidecar replay history from about 52 MiB to 5 MiB (`narwhal deploy run` re-profiles SGLang and reruns `calibrate` on SSH).
+- **FP8 KV cache support:** Set `NARWHAL_KV_CACHE_DTYPE` to launch 8-bit KV caches on vLLM, SGLang, and TensorRT-LLM, while `narwhal deploy` refuses mixed backends or dtypes before starting engines.
+
+### Added
+
+- Prometheus scrapes [engine GPU utilization, memory, and power](https://docs.narwhal-inference.com/observe/monitoring/#scrape-the-engine-gpus) from the Data Center GPU Manager (DCGM) exporter via `spec.ssh.monitoring.gpuExporterPort`, `monitoring.gpuMetrics.enabled`, or `--engine-gpu`. Grafana adds GPU busy/power columns and a GPUs row.
+- Set [`NARWHAL_KV_CACHE_DTYPE`](https://docs.narwhal-inference.com/reference/configuration/engine-launch/#launch-inputs) in `spec.engines.launch` (default `auto`) for 8-bit KV caches (`fp8` or `fp8_e4m3` on vLLM, `fp8_e4m3` on SGLang, `fp8` on TensorRT-LLM). Discovery rejects `NARWHAL_NODE_<n>_KV_CACHE_DTYPE` overrides and unsupported types, and SSH deploys reject unsupported backends.
+
+### Changed
+
+- `narwhal deploy` refuses mixed backends, model dtypes, or KV cache dtypes before starting engines, and `finalize-fleet` names mismatched sidecar [contract fields](https://docs.narwhal-inference.com/concepts/attestation/#the-engine-contract).
+- On single-host SSH fleets over `ucx_tcp`, `narwhal deploy plan` and `run` [price KV transfers](https://docs.narwhal-inference.com/concepts/profiles/#first-token-budget-estimate) from a reused calibration instead of 3 GB/s. The calibration needs at least two lengths reaching the maximum in `spec.calibration.inputTokens`.
+- Routers starting without a state handoff move decode engines once to an [opening prefill split](https://docs.narwhal-inference.com/concepts/role-control/#opening-split). Set `controller.opening_prefill` (`spec.controller.openingPrefill`), or leave `0` to derive it from profiles and `slo.tpot_s`.
+- On single-host NVLink SSH fleets, `narwhal deploy init` raises `ucx_tcp` contexts to 16,384 tokens (or model context if lower). Other `ucx_tcp` fleets stay at 8,192 tokens.
+- `narwhal deploy plan` and `run` price first-token KV elements at 1 byte for FP8 and 2 bytes for `auto` (ignoring `torch_dtype`). Under `auto`, both note 8-bit caches declared in `config.json` or `hf_quant_config.json`.
+
+### Fixed
+
+- `narwhal-profile --limits` skips decode concurrency points whose streams overlap only past the context limit, recording them in `decode_skipped` instead of failing.
+- Narwhal sets `buffer_steps` to `1000` in vLLM's `--kv-events-config` and caps the sidecar at [1,000 replay batches](https://docs.narwhal-inference.com/concepts/prefix-residency/#residency-index-of-the-sidecar) (about 5 MiB instead of 52 MiB). Routers that fall behind resynchronize from `GET /v1/residency`.
+- On TensorRT-LLM, the router counts empty-text `/v1/completions` stream chunks as output tokens so partial multi-byte first tokens do not hit HTTP 504.
+- On TensorRT-LLM, the router serves [one-token requests](https://docs.narwhal-inference.com/concepts/kv-handoff/#sequential-connectors) directly on the prefill engine (`single_leg: true`) instead of returning HTTP 400.
+- On SGLang with `NARWHAL_MAX_SEQUENCES` unset, `attest-capture` records [`max_running_requests`](https://docs.narwhal-inference.com/concepts/attestation/#sequence-limit) (even below 256) and fails if SGLang omits it. The router, `narwhal-check`, and `narwhal-profile --limits` enforce it, and the first SSH `narwhal deploy run` re-profiles SGLang and reruns `calibrate`.
+- The role controller excludes leftover prefill-engine requests from decode load and allows moves while the losing role stays within `controller.thresholds.expand`. After one confirmation period plus `controller.reactive.step_s`, [later departure moves](https://docs.narwhal-inference.com/concepts/role-control/#confirmations) need one evaluation.
+- The scheduler and role controller use identical rounding on Python 3.11 and 3.12+ so placement and role decisions match on threshold ties.
+
 ## [0.59.0] - 2026-12-15
 
 ### Highlights
@@ -666,7 +698,8 @@ Narwhal's initial public release routes LLM inference across prefill and decode 
 
 See the configuration reference for defaults and the measurement guide for deployment requirements.
 
-[Unreleased]: https://github.com/athrael-soju/Narwhal/compare/v0.59.0...HEAD
+[Unreleased]: https://github.com/athrael-soju/Narwhal/compare/v0.60.0...HEAD
+[0.60.0]: https://github.com/athrael-soju/Narwhal/compare/v0.59.0...v0.60.0
 [0.59.0]: https://github.com/athrael-soju/Narwhal/compare/v0.58.0...v0.59.0
 [0.58.0]: https://github.com/athrael-soju/Narwhal/compare/v0.57.0...v0.58.0
 [0.57.0]: https://github.com/athrael-soju/Narwhal/compare/v0.56.0...v0.57.0
