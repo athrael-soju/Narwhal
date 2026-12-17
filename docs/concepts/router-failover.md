@@ -106,7 +106,7 @@ A primary of this release responds to a standby of this release with version 3 o
 
 After `--standby-takeover-after` consecutive failed probes, the standby attempts a takeover on every probe:
 
-1. It requires a handoff that is at most `--standby-max-handoff-age` seconds old. With a witness or a Kubernetes Lease, it also proceeds without a handoff when the store has no lease or the lease expired longer ago than that age. This is a cold start, and the router serves the engine set of its own configuration.
+1. It requires a handoff that is at most `--standby-max-handoff-age` seconds old. With a witness or a Kubernetes Lease, it also proceeds without a handoff when the store has no lease or the lease expired longer ago than that age. This is a cold start: the router serves the engine set of its own configuration and moves those engines to the [opening split](role-control.md#opening-split).
 2. It claims the lease. The claim fails while another router's lease is unexpired.
 3. It verifies that the claimed epoch is exactly one above the epoch of the handoff. With a Kubernetes Lease, it then waits out the serving delay of the [Kubernetes Lease](#kubernetes-lease).
 4. It restores the handoff: membership, roles, ejections, suspects, lifecycle records, counters and demand risk.

@@ -241,7 +241,7 @@ class DemandModel:
         """Mean resident decode load over a window, in engines."""
         residents = list(self.residency.rows(now - window_s))
         count = sum(row.count for row in residents)
-        return sum(row.value * row.count for row in residents) / count if count else 0.0
+        return math.fsum(row.value * row.count for row in residents) / count if count else 0.0
 
     def price_profiles(
         self,
@@ -388,7 +388,7 @@ class DemandModel:
             )
             for p in profiles
         ]
-        return sum(values) / len(values) if values else None
+        return math.fsum(values) / len(values) if values else None
 
     @staticmethod
     def _arrival_price(
@@ -397,7 +397,7 @@ class DemandModel:
         cached: tuple[tuple[str, int], ...],
         prefill_iids: Collection[str] | None,
     ) -> float:
-        cold = sum(batched_prefill_seconds(p, length) for p in profiles) / len(profiles)
+        cold = math.fsum(batched_prefill_seconds(p, length) for p in profiles) / len(profiles)
         tokens = dict(cached)
         warm = (
             batched_prefill_seconds(p, length, tokens[p.iid])

@@ -196,6 +196,25 @@ def test_a_whole_wave_holds_the_fleet_until_every_engine_is_readmitted(router):
     assert actions(router)[-1] == "wave_readmitted"
 
 
+def test_opening_waits_for_restart_wave(make_router, write_profiles):
+    write_profiles(ALL)
+    router = make_router(opening_prefill=2)
+    manager = router.lifecycle
+    manager.require_restart_wave("test")
+
+    manager.open_when_ready()
+    assert router.scheduler.roles.flips == []
+
+    for iid in ALL:
+        manager.record_old_identity(iid, 1500.0)
+    manager.check_readmission(ALL, wave=True)
+    manager.mark_validating(ALL)
+    manager.readmitted(ALL, passed(ALL))
+
+    assert [flip.by for flip in router.scheduler.roles.flips] == ["opening"]
+    assert not manager.opening_pending
+
+
 @pytest.mark.parametrize(
     ("engines", "wave", "match"),
     [(ALL, True, "active wave"), (["d0", "d1"], False, "exactly one engine")],
@@ -275,6 +294,32 @@ def test_lifecycle_handoff_restores_holds_on_a_replacement_router(router, replac
     assert "d0" in replacement.scheduler.draining
 
 
+def test_replacement_router_opens_after_wave(make_router, write_profiles):
+    write_profiles(ALL)
+    router, replacement = make_router(opening_prefill=2), make_router(opening_prefill=2)
+    router.lifecycle.require_restart_wave("test")
+    router.lifecycle.open_when_ready()
+
+    replacement.lifecycle.restore(router.lifecycle.handoff())
+    manager = replacement.lifecycle
+    for iid in ALL:
+        manager.record_old_identity(iid, 1500.0)
+    manager.check_readmission(ALL, wave=True)
+    manager.mark_validating(ALL)
+    manager.readmitted(ALL, passed(ALL))
+
+    assert [flip.by for flip in replacement.scheduler.roles.flips] == ["opening"]
+
+
+def test_handoff_drops_pending_opening_without_wave(make_router):
+    router, replacement = make_router(opening_prefill=2), make_router(opening_prefill=2)
+    handoff = router.lifecycle.handoff() | {"opening_pending": True}
+
+    replacement.lifecycle.restore(handoff)
+
+    assert not replacement.lifecycle.opening_pending
+
+
 @pytest.mark.parametrize(
     ("change", "match"),
     [
@@ -285,6 +330,7 @@ def test_lifecycle_handoff_restores_holds_on_a_replacement_router(router, replac
             {"records": [{"iid": "d0", "state": "lost"}]}, "requested_at", id="record-fields"
         ),
         pytest.param({"wave_id": "wave-1"}, "every configured engine", id="partial-wave"),
+        pytest.param({"opening_pending": "yes"}, "opening_pending", id="opening"),
     ],
 )
 def test_restore_refuses_a_lifecycle_handoff_it_cannot_trust(router, change, match):

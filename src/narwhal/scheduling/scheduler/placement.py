@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import math
 import time
 from collections.abc import Callable, Collection, Iterable
 from typing import Any
@@ -384,12 +385,11 @@ class GlobalScheduler:
         return False
 
     def pool_load(self, role: Role) -> float:
-        """Mean load of the live engines that do the work of a role."""
+        """Mean load of the live engines in a role, including lenders for the prefill role."""
         doing = [
             instance
             for instance in self.live_instances()
-            if instance.role is role
-            or (instance.prefill if role is Role.PREFILL else instance.decode)
+            if instance.role is role or (role is Role.PREFILL and instance.prefill)
         ]
         phase_load = self.prefill_load if role is Role.PREFILL else self.decode_load
         engines = (
@@ -403,7 +403,7 @@ class GlobalScheduler:
             if role is Role.PREFILL
             else len(doing)
         )
-        load = sum(phase_load(instance) for instance in doing)
+        load = math.fsum(phase_load(instance) for instance in doing)
         return load / (engines or len(doing)) if doing else 0.0
 
     def decode_exclusion(self, request: Request, exclude: Collection[str] = ()) -> set[str]:
@@ -527,6 +527,8 @@ class GlobalScheduler:
     ) -> float:
         """Projected time to first token for `request` when prefill on `inst` takes `prefill_s`."""
         waited = 0.0 if request.arrived_at is None else max(0.0, self._clock() - request.arrived_at)
+        if request.single_leg:
+            return waited + prefill_s
         decode = self.decode_wait_s(inst.iid, waits)
         return waited + max(prefill_s, decode) + self.handoff_s()
 
@@ -568,7 +570,11 @@ class GlobalScheduler:
             inst
             for inst in lent
             if self.lending_pays(request, inst, prices[inst.iid][1], first, waits)
-            and (self.slot_wait is None or self.slot_wait(request, prices[inst.iid][1]) <= 0)
+            and (
+                request.single_leg
+                or self.slot_wait is None
+                or self.slot_wait(request, prices[inst.iid][1]) <= 0
+            )
         ]
 
     def earliest_prefill(

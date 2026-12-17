@@ -21,7 +21,7 @@ class TrtllmDialect(EngineDialect):
     token_ids = False
     one_token_chunks = True
     reports_output_tokens = True
-    empty_chat_chunks = True
+    empty_token_chunks = True
     transfer_report_headers: ClassVar[Mapping[str, str]] = MappingProxyType(
         {"X-TRTLLM-return-metrics": "1"}
     )

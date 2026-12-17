@@ -5,7 +5,7 @@ description: "Every role change, controller decision, demand evidence and decode
 
 # Role control metrics
 
-A controller decision is a split of the engines between prefill and decode that the role controller evaluated, with the result `applied`, `held`, `blocked` or `advisory`. A role change is one engine that moved to the other pool. A decision changes roles only with the result `applied`. `narwhal_flips_total` also counts the role changes that restore a role floor, under their own `by` value.
+A controller decision is a split of the engines between prefill and decode that the role controller evaluated, with the result `applied`, `held`, `blocked` or `advisory`. A role change is one engine that moved to the other pool. A decision changes roles only with the result `applied`. `narwhal_flips_total` also counts the role changes that restore a role floor and those of the [opening split](../../concepts/role-control.md#opening-split), each under its own `by` value.
 
 | Question | Metric |
 | --- | --- |

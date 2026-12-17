@@ -10,9 +10,12 @@ import pytest
 
 from narwhal.contracts import LIFECYCLE, MEMBERSHIP, versioned
 from narwhal.profiling.probe import fleet as fleet_probe
+from narwhal.profiling.probe import instance as instance_probe
 from narwhal.profiling.probe.cli import main
 from narwhal.profiling.probe.instance import KeptPrefill
 from narwhal.profiling.store import ProfileStore
+
+from .conftest import write_limits
 
 SWEEP = [
     "--prefill-lens",
@@ -262,12 +265,48 @@ def test_a_role_switching_backend_refuses_an_unsafe_sweep(
 
 
 def test_a_sweep_records_the_sequence_limit_it_applied(sweep, tmp_path):
-    limits = tmp_path / "limits.json"
-    document = {"schema": "narwhal.profiling-limits", "schema_version": 1}
-    limits.write_text(json.dumps(document | {"engines": {"e0": 2, "e1": 2}}))
+    limits = write_limits(tmp_path, {"e0": 2, "e1": 2})
 
     assert sweep("--limits", str(limits)) == 0
     assert evidence(tmp_path)["e0"]["max_num_seqs"] == 2
+
+
+def attest_sequences(monkeypatch, limit: int | None) -> None:
+    """Make the sweep read attested launches of e0 and e1, with or without a sequence flag."""
+    paired = fleet_probe.paired_transport
+    args = [] if limit is None else ["--max-num-seqs", str(limit)]
+
+    async def attested(*arguments, **kwargs):
+        pairing, _ = await paired(*arguments, **kwargs)
+        return pairing, {"e1": {"args": args}, "e0": {"args": args}}
+
+    monkeypatch.setattr(fleet_probe, "paired_transport", attested)
+
+
+@pytest.mark.parametrize(
+    ("listed", "launched"), [(4, 2), (2, 4), (2, None)], ids=["launch", "file", "unattested"]
+)
+def test_a_sweep_takes_the_lower_sequence_limit(sweep, tmp_path, monkeypatch, listed, launched):
+    limits = write_limits(tmp_path, {"e0": listed, "e1": listed})
+    attest_sequences(monkeypatch, launched)
+    probe, decoded = instance_probe.probe_decode, []
+
+    async def probe_decode(*args, **kwargs):
+        decoded.append(kwargs["max_num_seqs"])
+        return await probe(*args, **kwargs)
+
+    monkeypatch.setattr(instance_probe, "probe_decode", probe_decode)
+
+    assert sweep("--limits", str(limits)) == 0
+    assert evidence(tmp_path)["e0"]["max_num_seqs"] == 2
+    assert decoded == [2]
+
+
+def test_a_sweep_without_a_limits_file_keeps_its_concurrency(sweep, tmp_path, monkeypatch):
+    attest_sequences(monkeypatch, 2)
+
+    assert sweep("--decode-concurrency", "1,2,4") == 0
+    assert evidence(tmp_path)["e0"]["sweep"]["decode_concurrency"] == [1, 2, 4]
 
 
 def test_an_sglang_sweep_refuses_an_engine_the_router_still_serves(

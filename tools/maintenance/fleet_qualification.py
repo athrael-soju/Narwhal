@@ -63,6 +63,9 @@ MAY_BE_EMPTY = {
     "Lease witness": "F",
 }
 WITNESS_PANEL = "Lease witness"
+# Prometheus scrapes the DCGM exporter under this job. The monitoring stage gives the job targets
+# only when you set spec.ssh.monitoring.gpuExporterPort.
+GPU_JOB = 'job="gpus"'
 # The tunnel reaches the monitoring stack on its default addresses, where Grafana needs no login.
 MONITORING_ADDRESSES = ("prometheusListenAddress", "grafanaBindAddress")
 COMPARED = ("ttft_s", "tpot_s")
@@ -329,7 +332,7 @@ def has_data(result: dict[str, Any]) -> bool:
     return False
 
 
-def grafana_problems(url: str, since: float, witness: bool, get: Fetch) -> list[str]:
+def grafana_problems(url: str, since: float, witness: bool, gpus: bool, get: Fetch) -> list[str]:
     """Dashboard queries that fail, or that return no data since a time."""
     sources = [
         row["uid"] for row in get(f"{url}/api/datasources", None) if row["type"] == "prometheus"
@@ -384,6 +387,7 @@ def grafana_problems(url: str, since: float, witness: bool, get: Fetch) -> list[
                 has_data(row)
                 or query["refId"] in MAY_BE_EMPTY.get(title, "")
                 or (title == WITNESS_PANEL and not witness)
+                or (GPU_JOB in query["expr"] and not gpus)
             ):
                 problems.append(f"{name} query {query['refId']} returned no data")
     if not queried:
@@ -473,6 +477,7 @@ class Qualification:
     release: list[str] = field(default_factory=list)
     baseline: dict[str, Any] | None = None
     max_ratio: float = MAX_RATIO
+    gpus: bool = False
     get: Fetch = fetch
     checks: list[dict[str, Any]] = field(default_factory=list)
     result: dict[str, Any] = field(default_factory=dict)
@@ -541,7 +546,7 @@ class Qualification:
             problems = prometheus_problems(prometheus, states, since, self.get)
             witness = "witness_identity" in states
             deadline = time.monotonic() + SETTLE_SECONDS
-            while found := grafana_problems(grafana, since, witness, self.get):
+            while found := grafana_problems(grafana, since, witness, self.gpus, self.get):
                 if time.monotonic() >= deadline:
                     break
                 time.sleep(5)
@@ -556,11 +561,21 @@ class Qualification:
         return []
 
 
+def monitoring_settings(fleet: Path) -> dict[str, Any]:
+    """The spec.ssh.monitoring section of a fleet file."""
+    spec = (yaml.safe_load(fleet.read_text()) or {}).get("spec") or {}
+    return (spec.get("ssh") or {}).get("monitoring") or {}
+
+
 def monitoring_addresses(fleet: Path) -> list[str]:
     """Monitoring address fields that a fleet file sets."""
-    spec = (yaml.safe_load(fleet.read_text()) or {}).get("spec") or {}
-    monitoring = (spec.get("ssh") or {}).get("monitoring") or {}
+    monitoring = monitoring_settings(fleet)
     return [f"spec.ssh.monitoring.{name}" for name in MONITORING_ADDRESSES if monitoring.get(name)]
+
+
+def gpu_exporter(fleet: Path) -> bool:
+    """Whether spec.ssh.monitoring.gpuExporterPort has a value in a fleet file."""
+    return bool(monitoring_settings(fleet).get("gpuExporterPort"))
 
 
 def ratio(value: str) -> float:
@@ -632,6 +647,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         release,
         args.baseline,
         args.max_ratio,
+        gpu_exporter(args.fleet),
     )
     handle(interrupt)
     passed = False

@@ -4,12 +4,15 @@ from __future__ import annotations
 
 import io
 import urllib.error
+import urllib.parse
 from functools import partial
 
 import pytest
+import yaml
 
 from narwhal.observability.stack.make_targets import load_contract
 from narwhal.observability.stack.start.readiness import (
+    GPU_SERIES_QUERY,
     verify_dashboard_contract,
     wait_collection,
     wait_ready,
@@ -229,3 +232,120 @@ def test_wait_collection_times_out_naming_the_failed_check(
 ):
     with pytest.raises(StartupError, match=rf"collection exceeded 1s: .*{cause}"):
         collect(single_router, fake_get(collection | routes))
+
+
+GPU = "GPU-00000000-0000-0000-0000-00000000000a"
+GPU_CONTRACT = load_contract(["http://10.0.0.1:8000"], gpus=[f"e0={GPU}@http://10.0.1.1:9400"])
+GPU_QUERY = f"{QUERY}?{urllib.parse.urlencode({'query': GPU_SERIES_QUERY})}"
+
+
+def gpu_routes(collection, health="up", reported=(GPU,)) -> dict:
+    """Routes of a Prometheus that also scrapes one engine GPU target."""
+    gpu = target("gpus", "10.0.1.1:9400", health, iid="e0", engine_gpu=GPU)
+    rows = collection[TARGETS][1]["data"]["activeTargets"]
+    result = [{"metric": {"UUID": uuid}, "value": [0, "1"]} for uuid in reported]
+    return collection | {
+        TARGETS: active(*rows, gpu),
+        GPU_QUERY: (200, {"data": {"result": result}}),
+    }
+
+
+def test_wait_collection_returns_no_warning_for_a_reporting_gpu(collect, fake_get, collection):
+    assert collect(GPU_CONTRACT, fake_get(gpu_routes(collection))) == []
+
+
+@pytest.mark.parametrize(
+    ("health", "reported", "warning"),
+    [
+        ("down", (), f"GPU target e0 {GPU} on 10.0.1.1:9400 reports down"),
+        ("up", (), f"omits the utilization of GPU {GPU} of engine e0"),
+    ],
+    ids=["down", "no-series"],
+)
+def test_wait_collection_warns_about_a_gpu_without_readings(
+    collect, fake_get, collection, health, reported, warning
+):
+    [found] = collect(GPU_CONTRACT, fake_get(gpu_routes(collection, health, reported)))
+
+    assert warning in found
+
+
+@pytest.mark.parametrize(
+    "body",
+    [{}, {"data": {}}, {"data": ["result"]}, {"data": {"result": [None, {"metric": None}]}}],
+    ids=["no-data", "no-result", "data-list", "not-a-series"],
+)
+def test_wait_collection_warns_about_an_unreadable_gpu_series_answer(
+    collect, fake_get, collection, body
+):
+    [found] = collect(GPU_CONTRACT, fake_get(gpu_routes(collection) | {GPU_QUERY: (200, body)}))
+
+    assert "omits the utilization" in found
+
+
+def test_wait_collection_skips_a_gpu_target_without_labels(collect, fake_get, collection):
+    routes = gpu_routes(collection)
+    rows = routes[TARGETS][1]["data"]["activeTargets"]
+    routes[TARGETS] = active(*rows, {"scrapePool": "gpus", "health": "up", "labels": None})
+
+    assert collect(GPU_CONTRACT, fake_get(routes)) == []
+
+
+def test_wait_collection_skips_the_gpu_query_without_gpus(
+    collect, fake_get, collection, single_router
+):
+    get = fake_get(collection)
+
+    collect(single_router, get)
+
+    assert GPU_QUERY not in get.urls
+
+
+def test_wait_collection_waits_for_the_first_gpu_scrape(collect, fake_get, collection):
+    with pytest.raises(StartupError, match=f"yet to scrape GPU targets {GPU}"):
+        collect(GPU_CONTRACT, fake_get(gpu_routes(collection, "unknown")))
+
+
+def test_wait_collection_waits_for_every_gpu_target(collect, fake_get, collection):
+    with pytest.raises(StartupError, match="has GPU targets for"):
+        collect(GPU_CONTRACT, fake_get(collection))
+
+
+@pytest.mark.parametrize("status", [400, 503])
+def test_wait_collection_names_a_failed_gpu_series_query(collect, fake_get, collection, status):
+    routes = gpu_routes(collection) | {GPU_QUERY: (status, {"status": "error"})}
+
+    with pytest.raises(StartupError, match=f"GPU series query returned HTTP {status}"):
+        collect(GPU_CONTRACT, fake_get(routes))
+
+
+def test_wait_collection_refuses_a_gpu_target_outside_the_contract(collect, fake_get, collection):
+    routes = gpu_routes(collection)
+    status, body = routes[TARGETS]
+    other = target("gpus", "10.0.1.1:9400", "up", iid="e0", engine_gpu=GPU.replace("a", "b"))
+    routes[TARGETS] = (status, {"data": {"activeTargets": [*body["data"]["activeTargets"], other]}})
+
+    with pytest.raises(StartupError, match="has GPU targets for"):
+        collect(GPU_CONTRACT, fake_get(routes))
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("name", ["DCGM_FI_DEV_GPU_UTIL_RATIO", "DCGM_FI_DEV_GPU_UTIL"])
+def test_the_gpu_series_query_names_each_reporting_gpu(tmp_path, promtool, name):
+    labels = f'job="gpus",gpu="0",UUID="{GPU}",modelName="NVIDIA B200",iid="e0"'
+    case = {
+        "interval": "15s",
+        "input_series": [{"series": f"{name}{{{labels}}}", "values": "0.5x8"}],
+        "promql_expr_test": [
+            {
+                "expr": GPU_SERIES_QUERY,
+                "eval_time": "1m",
+                "exp_samples": [{"labels": f'{{UUID="{GPU}"}}', "value": 1}],
+            }
+        ],
+    }
+    (tmp_path / "test.yml").write_text(yaml.safe_dump({"rule_files": [], "tests": [case]}))
+
+    checked = promtool("test", "rules", "test.yml", folder=tmp_path)
+
+    assert checked.returncode == 0, checked.stdout.decode() + checked.stderr.decode()

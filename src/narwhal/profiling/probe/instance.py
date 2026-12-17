@@ -170,6 +170,7 @@ async def profile_instance(
     roles: Callable[[Role], Awaitable[None]] | None = None,
     prefill_on_decode: bool = False,
     kept: KeptPrefill | None = None,
+    max_num_seqs: int | None = None,
 ) -> tuple[Profile, KeptPrefill]:
     """Profile measured on one engine by its prefill, decode and warm prefill sweeps.
 
@@ -300,6 +301,7 @@ async def profile_instance(
         kv_capacity_tokens=capacity,
         block_tokens=block_tokens,
         skipped=decode_skipped,
+        max_num_seqs=max_num_seqs,
     )
     lap("decode")
     decode_tokens_used = [

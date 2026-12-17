@@ -145,6 +145,7 @@ SETTING_VALUES: dict[str, str] = {
     "slo.router_overhead_s": "0 or greater",
     "controller.min_prefill": "1 or greater",
     "controller.min_decode": "1 or greater",
+    "controller.opening_prefill": "0 or greater",
     "controller.monitor_interval_s": "Greater than 0",
     "controller.monitor_failure_limit": "1 or greater",
     "controller.flip_history": "1 or greater",
@@ -822,7 +823,12 @@ PAGES: tuple[Page, ...] = (
                 "Controller",
                 "settings:controller",
                 after="`min_prefill` plus `min_decode` must not exceed the number of engines, "
-                "except in a fleet of one engine.",
+                "except in a fleet of one engine.\n\n"
+                "A router that starts or takes over without a state handoff moves decode engines "
+                "to prefill once, toward `opening_prefill` prefill engines and within the role "
+                "minimums. At `0`, the router derives the count from the profiles and the TPOT "
+                "target. See "
+                "[Opening split](../../concepts/role-control.md#opening-split).",
             ),
             Section("Thresholds", "settings:controller.thresholds"),
             Section("Reactive control", "settings:controller.reactive"),
@@ -1120,7 +1126,12 @@ PAGES: tuple[Page, ...] = (
                 "`monitoring.serviceMonitors.enabled` replaces Prometheus with a "
                 "ServiceMonitor, PodMonitors, a ScrapeConfig and a PrometheusRule. "
                 "`monitoring.dashboardConfigMap.enabled` replaces Grafana with a dashboard "
-                "ConfigMap.",
+                "ConfigMap. With `monitoring.gpuMetrics.enabled`, the chart adds a scrape job "
+                "for the pods of the NVIDIA Data Center GPU Manager (DCGM) exporter to its "
+                "Prometheus, a ServiceAccount for Prometheus, "
+                "and a Role and RoleBinding in the exporter's namespace. With "
+                "`serviceMonitors.enabled`, the chart renders a PodMonitor for the exporter pods "
+                "instead.",
                 after=_list(
                     "`monitoring.enabled` requires `grafana`, and `prometheus.image` unless "
                     "`serviceMonitors.enabled`, and `grafana.image` unless "

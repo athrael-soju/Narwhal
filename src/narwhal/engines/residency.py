@@ -20,8 +20,10 @@ from .kv_events import (
 
 MAX_RESIDENT_BLOCKS = 1_000_000
 MAX_TRACKED_PAGES = 4_000_000
-MAX_RETAINED_CHANGES = 10_000
-MAX_RETAINED_CHANGE_BLOCKS = 1_000_000
+# The sidecar spends about 50 bytes on each retained identity, and a router that falls behind the
+# retained changes reads a snapshot.
+MAX_RETAINED_CHANGES = 1_000
+MAX_RETAINED_CHANGE_BLOCKS = 100_000
 FULL_KINDS = frozenset({None, "full_attention", "mla_attention", "sink_full_attention"})
 WINDOW_KINDS = frozenset({"sliding_window", "sliding_window_mla"})
 BOUNDARY_KINDS = frozenset({"mamba"})

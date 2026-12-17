@@ -31,6 +31,7 @@ POSITIVE = [
 ]
 NONNEGATIVE = [
     *fields("slo", "router_overhead_s"),
+    *fields("controller", "opening_prefill"),
     *fields("controller.thresholds", "shrink", "cooldown_s", "dwell_s", "flip_resident_guard"),
     *fields("controller.reactive", "demand_rise_tolerance"),
     *fields("serving", "admission_margin", "graceful_timeout_s"),
@@ -261,6 +262,14 @@ def test_validate_names_the_source_and_every_broken_rule(config):
         broken.validate("fleet.json")
     assert "serving.admission" in str(excinfo.value)
     assert "recovery.eject_after" in str(excinfo.value)
+
+
+@pytest.mark.parametrize("value", [1.5, True], ids=["fraction", "boolean"])
+def test_validate_rejects_non_integer_opening_prefill(config, value):
+    with pytest.raises(
+        ValueError, match=re.escape("controller.opening_prefill must be an integer")
+    ):
+        replace(config, opening_prefill=value).validate("fleet.json")
 
 
 def test_validate_rejects_a_serving_policy_built_in_code_that_breaks_its_rules(config):

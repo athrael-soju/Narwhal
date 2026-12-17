@@ -261,7 +261,7 @@ class LoadOut(BaseModel):
         "fraction of `slo.ttft_s`"
     )
     decode: float = Field(
-        description="Mean decode load of the available engines that do decode work. An "
+        description="Mean decode load of the available engines in the decode role. An "
         "engine's load is its observed token interval minus its idle interval, over "
         "`slo.tpot_s` minus the idle interval. The idle interval is that of the profile at no "
         "load times the engine's decode correction. Without a profile, or when the idle "
@@ -286,10 +286,15 @@ class ThresholdsOut(BaseModel):
     sustained_intervals: int = Field(
         description="Consecutive evaluations that a regular move needs, unless "
         "`controller.reactive.confirmations` is larger, "
-        "`controller.thresholds.sustained_intervals`. Urgent recoveries, `settled_departure` "
+        "`controller.thresholds.sustained_intervals`. Urgent recoveries need one, as do a "
+        "`settled_departure` move from a role at most `shrink` "
         "and a `source_shrink` move with complete demand from a role at most `shrink` to a "
-        "role at `expand` or above need one. It is also the length of the panic streak, in "
-        "controller calls"
+        "role at `expand` or above. The controller also makes a later departure move after "
+        "one evaluation from one confirmation period plus `controller.reactive.step_s` in, "
+        "when it scores the split past the move's target at least "
+        "`controller.reactive.movement_margin` lower on recent demand alone and the losing "
+        "role there is at most `expand`. `sustained_intervals` is also the length of the "
+        "panic streak, in controller calls"
     )
     dwell_s: float = Field(
         description="Seconds an engine keeps its role after a change or a join, "
@@ -327,7 +332,7 @@ class FlipOut(BaseModel):
     at: float = Field(description="Router monotonic clock reading at the role change, in seconds")
     iid: str = Field(description="Engine ID")
     to: str = Field(description="New role: `prefill` or `decode`")
-    by: str = Field(description="Caller: `reactive`, `decode_floor` or `floor_recovery`")
+    by: str = Field(description="Caller: `reactive`, `decode_floor`, `floor_recovery` or `opening`")
     prefill_inflight: int = Field(description="Prefill requests on the engine at the change")
     decode_inflight: int = Field(description="Decode requests on the engine at the change")
     drained_s: float | None = Field(
@@ -530,7 +535,7 @@ class ControllerDecisionOut(BaseModel):
     )
     by: str = Field(
         description="Caller: `reactive` for an evaluation, `decode_floor` or `floor_recovery` "
-        "for a role floor restoration"
+        "for a role floor restoration, `opening` for the opening split"
     )
     reason: str = Field(
         description="Reason the controller moved, held or blocked, such as `waiting for sustained "

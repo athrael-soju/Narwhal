@@ -14,18 +14,21 @@ import pytest
 from narwhal.runtime import standby as standby_module
 from narwhal.runtime import state
 from narwhal.runtime.lease import FileLease, LeaseRecord
+from narwhal.runtime.monitoring import monitor_once
 from narwhal.runtime.standby import (
     LEASE_LOST_EXIT,
     control_ready,
     controls_fleet,
     lease_renew_loop,
     lease_role,
+    open_if_due,
     ready,
     refusals_retried,
     standby_loop,
 )
 from narwhal.runtime.witness import Gate, StateFile
 from narwhal.runtime.witness_lease import WitnessLease
+from narwhal.types import Role
 
 PRIMARY = "http://router-a:8000"
 
@@ -177,6 +180,22 @@ def lease(lease_path, wall) -> FileLease:
     return FileLease(lease_path, "router-b:1", 5.0, wall_clock=wall)
 
 
+@pytest.fixture
+def witness_lease(make_witness, tmp_path, witness_transport, token, clock, wall) -> WitnessLease:
+    """Witness lease of the standby on a free witness whose lease time has passed."""
+    witness = make_witness(StateFile(tmp_path / "lease.json"), max_ttl_s=5.0)
+    clock.advance(5.0)
+    return WitnessLease(
+        "http://witness:8470",
+        "router-b:1",
+        5.0,
+        token,
+        transport=witness_transport(witness, Gate(token, wall_clock=wall)),
+        wall_clock=wall,
+        monotonic_clock=clock,
+    )
+
+
 async def shadow(router, lease, answers: Primary, token: str) -> None:
     """Run the standby against the fake primary until it takes over."""
     await standby_loop(
@@ -288,31 +307,40 @@ async def test_a_standby_refuses_an_earlier_release_handoff_that_the_lease_recor
 
 @pytest.mark.anyio
 async def test_a_standby_starts_a_free_witness_lease_cold_without_a_handoff(
-    standby, make_witness, tmp_path, witness_transport, token, clock, wall
+    standby, witness_lease, token
 ):
-    witness = make_witness(StateFile(tmp_path / "lease.json"), max_ttl_s=5.0)
-    clock.advance(5.0)
-    lease = WitnessLease(
-        "http://witness:8470",
-        "router-b:1",
-        5.0,
-        token,
-        transport=witness_transport(witness, Gate(token, wall_clock=wall)),
-        wall_clock=wall,
-        monotonic_clock=clock,
-    )
-
-    await standby_loop(
-        standby,
-        PRIMARY,
-        lease,
-        probe_interval_s=0.001,
-        takeover_after=1,
-        transport=httpx.MockTransport(Primary()),
-        token=token,
-    )
+    await shadow(standby, witness_lease, Primary(), token)
 
     assert (standby.standby, standby.lease_epoch, standby.failover_blocked) == (False, 1, "")
+
+
+@pytest.mark.anyio
+async def test_cold_takeover_opens_at_configured_split(
+    make_router, write_profiles, witness_lease, token
+):
+    write_profiles(["p0", "d0", "d1"])
+    standby = make_router(opening_prefill=2)
+    standby.standby = True
+    await shadow(standby, witness_lease, Primary(), token)
+
+    assert not standby.standby
+    assert [flip.by for flip in standby.scheduler.roles.flips] == ["opening"]
+    assert len(standby.monitor.pool(Role.PREFILL)) == 2
+
+
+@pytest.mark.anyio
+async def test_warm_takeover_keeps_handoff_roles(
+    make_router, write_profiles, handoff, lease, token
+):
+    write_profiles(["p0", "d0", "d1"])
+    standby = make_router(opening_prefill=2)
+    standby.standby = standby.opening_due = True
+
+    await shadow(standby, lease, Primary(READY, handoff), token)
+    await monitor_once(standby)
+
+    assert (standby.standby, standby.failover_blocked) == (False, "")
+    assert standby.scheduler.roles.flips == []
 
 
 @pytest.mark.anyio
@@ -355,6 +383,84 @@ class _ReleasedLease:
 
     def release(self) -> None:
         self.owned = False
+
+
+class _BlipLease:
+    """Lease whose first renewal fails while it stays with its holder, and whose next one stops."""
+
+    def __init__(self, router, while_fenced: Callable[[], None]) -> None:
+        self.owned, self.epoch, self.holder, self.ttl_s = True, 1, "router-a:1", 5.0
+        self.router, self.while_fenced, self.renewals = router, while_fenced, 0
+
+    def valid(self) -> bool:
+        return True
+
+    def renew(self) -> bool:
+        self.renewals += 1
+        self.router.stopping = self.renewals > 1
+        return False
+
+    def read(self) -> LeaseRecord:
+        self.while_fenced()
+        return LeaseRecord(self.epoch, self.holder, 0.0, 0.0)
+
+    def claim(self) -> bool:
+        self.epoch += 1
+        return True
+
+
+@pytest.mark.anyio
+async def test_router_fenced_at_start_opens_once_it_serves(make_router, write_profiles):
+    write_profiles(["p0", "d0", "d1"])
+    router = make_router(opening_prefill=2)
+    router.opening_due = True
+    router.lease = _BlipLease(router, lambda: open_if_due(router))
+
+    await lease_renew_loop(router, 0.0)
+    assert router.scheduler.roles.flips == []
+    # The lease set stopping only to end the renewal loop.
+    router.stopping = False
+    await monitor_once(router)
+    router.scheduler.roles.flip(Role.DECODE, "test", bypass_cooldown=True, bypass_dwell=True)
+    await monitor_once(router)
+
+    assert [flip.by for flip in router.scheduler.roles.flips] == ["opening", "test"]
+    assert len(router.monitor.pool(Role.PREFILL)) == 1
+
+
+@pytest.mark.anyio
+async def test_failed_opening_fails_controller_stage(make_router, monkeypatch):
+    router = make_router()
+    router.opening_due = True
+
+    def fail() -> None:
+        raise RuntimeError("opening failed")
+
+    monkeypatch.setattr(router.lifecycle, "open_when_ready", fail)
+
+    await monitor_once(router)
+
+    assert router.monitoring.snapshot()["stages"]["controller"]["last_class"] == "RuntimeError"
+
+
+@pytest.mark.parametrize(
+    "hold",
+    [
+        lambda router: setattr(router, "standby", True),
+        lambda router: setattr(router, "stopping", True),
+        lambda router: setattr(router.lifecycle, "identities_ready", False),
+    ],
+    ids=["standby", "stopping", "identities-pending"],
+)
+def test_due_opening_waits_for_a_serving_router(make_router, write_profiles, hold):
+    write_profiles(["p0", "d0", "d1"])
+    router = make_router(opening_prefill=2)
+    router.opening_due = True
+    hold(router)
+
+    open_if_due(router)
+
+    assert (router.opening_due, router.scheduler.roles.flips) == (True, [])
 
 
 @pytest.mark.anyio

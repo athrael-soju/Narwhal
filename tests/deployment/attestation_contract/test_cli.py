@@ -2,9 +2,15 @@
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
+
+import httpx
 import pytest
 
-from narwhal.deployment.attestation_contract import cli
+from narwhal.deployment.attestation_contract import cli, fleet
+
+FLEET = Path(__file__).parents[2] / "data" / "fleet.json"
 
 
 @pytest.mark.parametrize(
@@ -54,3 +60,34 @@ def test_finalize_fleet_refuses_a_linked_fleet_file(tmp_path, capsys):
 
     assert excinfo.value.code == 1
     assert "regular private file" in capsys.readouterr().err
+
+
+def test_finalize_fleet_names_differing_contract_fields(tmp_path, monkeypatch, capsys):
+    document = json.loads(FLEET.read_text())
+    contract = document.pop("engine_contract")
+    (tmp_path / "fleet.json").write_text(json.dumps(document))
+    decode = {"engine-3.invalid", "engine-4.invalid", "engine-5.invalid"}
+
+    def sidecar(request):
+        changes = {"model_dtype": "float16", "kv_cache_dtype": "fp8"}
+        return httpx.Response(
+            200, json={"contract": contract | (changes if request.url.host in decode else {})}
+        )
+
+    async def identity(*args, **options):
+        return None
+
+    client = httpx.Client
+    transport = httpx.MockTransport(sidecar)
+    monkeypatch.setattr(httpx, "Client", lambda **options: client(transport=transport, **options))
+    monkeypatch.setattr(fleet, "fetch_spec_identity", identity)
+    monkeypatch.setattr(fleet, "verify_attestation", lambda *args: [])
+
+    with pytest.raises(SystemExit) as excinfo:
+        cli.main(["finalize-fleet", "--fleet", str(tmp_path / "fleet.json")])
+
+    assert excinfo.value.code == 1
+    assert (
+        "model_dtype differs: 'float32' (e0, e1, e2), 'float16' (e3, e4, e5). "
+        "kv_cache_dtype differs: 'auto' (e0, e1, e2), 'fp8' (e3, e4, e5)"
+    ) in capsys.readouterr().err

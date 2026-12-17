@@ -27,7 +27,7 @@ from narwhal.profiling.probe.engine import (
     make_prompt,
     prefix_cache_hits,
 )
-from narwhal.profiling.probe.fleet import pool_size
+from narwhal.profiling.probe.fleet import attested_limits, pool_size
 from narwhal.profiling.probe.instance import queue_samples
 from narwhal.profiling.probe.pairing import PairedTransport
 from narwhal.profiling.probe.prefill import probe_prefill, probe_prefill_queue
@@ -378,23 +378,75 @@ async def test_a_cohort_that_never_decodes_together_names_the_sequence_limit(cli
         await probe_decode(client, URL, "m", VLLM.dialect, (1, 2), 3, input_lens=(5, 10))
 
 
-@pytest.mark.anyio
-async def test_decode_probe_drops_a_cohort_whose_retry_exceeds_the_kv_cache(client, monkeypatch):
-    async def staggered(client, url, model, prompt, input_len, c, tokens, dialect):
-        if c < 4:
+def staggered_beyond(cohort: int, length: int | None = None):
+    """Fake cohort run that staggers `cohort` or more streams, at `length` only when given."""
+
+    async def run(client, url, model, prompt, input_len, c, tokens, dialect):
+        if c < cohort or (length is not None and input_len != length):
             return [(float(c), float(c * input_len), 0.01)] * 2 * c, {}
         return [], {"first_at": 0.0, "last_join_at": 2.0, "left_at": 1.0}
 
-    monkeypatch.setattr(decode, "_retried_cohort", staggered)
+    return run
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("max_model_len", "kv_capacity_tokens", "max_num_seqs", "reason"),
+    [
+        (1000, 270, None, "pass --limits with the max_num_seqs"),
+        (70, 10_000, 4, "overlaps only after about 54 output tokens, more than the 20 that fit"),
+    ],
+    ids=["kv-cache", "context"],
+)
+async def test_decode_probe_drops_cohort_overlapping_past_kv_or_context(
+    client, monkeypatch, max_model_len, kv_capacity_tokens, max_num_seqs, reason
+):
+    monkeypatch.setattr(decode, "_retried_cohort", staggered_beyond(4))
     skipped: list[dict] = []
 
     samples = await probe_decode(
         client, URL, "m", VLLM.dialect, (1, 2, 4), 6, input_lens=(50, 60),
-        max_model_len=1000, kv_capacity_tokens=270, skipped=skipped,
+        max_model_len=max_model_len, kv_capacity_tokens=kv_capacity_tokens,
+        max_num_seqs=max_num_seqs, skipped=skipped,
     )  # fmt: skip
 
     assert [requests for requests, _, _ in samples] == [1, 2, 1, 2]
     assert [(row["input_tokens"], row["concurrency"]) for row in skipped] == [(50, 4), (60, 4)]
+    assert reason in skipped[0]["reason"]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("concurrency", [(1, 2, 4), (1, 4)], ids=["three-points", "two-points"])
+async def test_decode_probe_names_limits_for_overlap_past_context(client, monkeypatch, concurrency):
+    monkeypatch.setattr(decode, "_retried_cohort", staggered_beyond(3))
+
+    cohort = r"c=4, tokens=18; no interval had all 4 streams decoding.*pass --limits"
+    with pytest.raises(RuntimeError, match=cohort):
+        await probe_decode(
+            client, URL, "m", VLLM.dialect, concurrency, 6, input_lens=(50, 60), max_model_len=70
+        )
+
+
+@pytest.mark.anyio
+async def test_decode_probe_stops_when_retries_leave_cohort_apart(client, monkeypatch):
+    monkeypatch.setattr(decode, "_retried_cohort", staggered_beyond(2))
+
+    with pytest.raises(RuntimeError, match=r"c=2, tokens=162.*pass --limits"):
+        await probe_decode(
+            client, URL, "m", VLLM.dialect, (1, 2), 6, input_lens=(50, 60),
+            max_model_len=300, max_num_seqs=2,
+        )  # fmt: skip
+
+
+@pytest.mark.anyio
+async def test_decode_probe_rejects_one_length_left_by_overlap_drops(client, monkeypatch):
+    monkeypatch.setattr(decode, "_retried_cohort", staggered_beyond(2, length=60))
+
+    with pytest.raises(ValueError, match="fewer than two decode input lengths after dropping c=2"):
+        await probe_decode(
+            client, URL, "m", VLLM.dialect, (1, 2), 6, input_lens=(50, 60),
+            max_model_len=70, max_num_seqs=2,
+        )  # fmt: skip
 
 
 @pytest.mark.parametrize(
@@ -506,3 +558,11 @@ async def test_paired_transport_sends_each_leg_to_its_engine():
     assert legs["e0"]["bootstrap_room"] == legs["e1"]["bootstrap_room"]
     assert legs["e1"]["stream"] is True
     assert [request.url.host for request in sent[2:]] == ["e0", "e0"]
+
+
+def test_attested_limits_bound_every_listed_engine():
+    launches = {iid: {"args": ["--max-num-seqs", "2"]} for iid in ("e0", "e1")}
+
+    limits = attested_limits({"e0": 4, "e1": 4}, launches, VLLM.identity)
+
+    assert limits == {"e0": 2, "e1": 2}

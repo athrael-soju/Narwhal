@@ -5,9 +5,9 @@ type: reference
 
 # Engine launch settings
 
-The launch settings of an engine have two forms. The entries of `spec.engines.launch` in a [NarwhalFleet](narwhalfleet.md) are the operator's inputs. The `narwhal.engine-launch` document is the result: one launch entry for each engine, from which `narwhal-engine` builds the command line and the environment of the engine. Both are listed below. For the other fields of `spec.engines`, see [Engines and model](engines.md). For what each backend supports, see [Engine backends](../backends.md).
+The launch settings of an engine have two forms. The entries of `spec.engines.launch` in a [NarwhalFleet](narwhalfleet.md) are the operator's inputs. The `narwhal.engine-launch` document is the result: one launch entry for each engine, from which `narwhal-engine` builds the engine's command line and environment. For the other fields of `spec.engines`, see [Engines and model](engines.md). For what each backend supports, see [Engine backends](../backends.md).
 
-Launch settings apply to the vLLM, SGLang and TensorRT-LLM backends. The llama.cpp backend has no launcher.
+Launch settings apply to the vLLM, SGLang and TensorRT-LLM launchers.
 
 ## Launch inputs
 
@@ -32,9 +32,9 @@ spec:
         value: "1"
 ```
 
-Discovery reads these inputs. A name in the form `NARWHAL_<input>` applies to every engine. A name in the form `NARWHAL_NODE_<n>_<input>` applies to engine `<n>`, counted from 1, and takes precedence.
+A name in the form `NARWHAL_<input>` applies to every engine. A name in the form `NARWHAL_NODE_<n>_<input>` applies to engine `<n>`, counted from 1, and takes precedence.
 
-Discovery writes each input into the launch document. This input sets the context length of every engine:
+Discovery reads each input and writes it into the launch document. For example, discovery writes this input:
 
 ```yaml
 spec:
@@ -44,7 +44,7 @@ spec:
         value: "8192"
 ```
 
-The launch entry of each engine in the generated document then has the value as a number, among its other fields:
+into `runtime.context_length` of every engine as a number:
 
 ```json
 {
@@ -65,6 +65,7 @@ The launch entry of each engine in the generated document then has the value as 
 | `GPU_IDS` | The share of its machine's GPUs that discovery assigns the engine | All | Comma-separated GPU indices or UUIDs of the engine. |
 | `TENSOR_PARALLEL_SIZE` | The number of GPUs of the engine | All | Tensor parallel size. |
 | `MODEL_DTYPE` | The dtype of the checkpoint, or `bfloat16` when the checkpoint sets none | All | Model dtype: `bfloat16` or `float16`. |
+| `KV_CACHE_DTYPE` | `auto` | All | `auto`, `fp8` or `fp8_e4m3` on vLLM, `auto` or `fp8_e4m3` on SGLang, `auto` or `fp8` on TensorRT-LLM. Fleet-wide only. |
 | `CONTEXT_LENGTH` | `max_position_embeddings` of the checkpoint, at most 16384 | All | Context length in tokens. |
 | `MAX_SEQUENCES` | `64` for vLLM. Unset for SGLang and TensorRT-LLM | All | Value of `runtime.max_sequences`. |
 | `BLOCK_SIZE` | `128` | vLLM | Value of `runtime.block_size`. |
@@ -84,7 +85,7 @@ The launch entry of each engine in the generated document then has the value as 
 
 The number of IDs in a `GPU_IDS` entry must equal `spec.engines.gpusPerEngine` when the fleet sets that field. The GPUs of one engine must be the same product, and the engines of a host must not share a GPU.
 
-Discovery adds some engine arguments by itself. It adds the flag that trusts remote code when the model or tokenizer configuration uses custom code. For a GGUF model on vLLM it adds `--load-format gguf` and `--hf-config-path /model`. For SGLang 0.5.23 and later it adds `--decode-attention-backend flashinfer`. For a model with convolution or state-space layers, vLLM gets `VLLM_SSM_CONV_STATE_LAYOUT=DS` in `runtime.environment`. On SGLang before 0.5.23, the same model gets `--mamba-radix-cache-strategy no_buffer` and `--disable-overlap-schedule` unless prefix caching is off.
+Discovery adds some engine arguments. It adds the flag that trusts remote code when the model or tokenizer configuration uses custom code. For a GGUF model on vLLM it adds `--load-format gguf` and `--hf-config-path /model`. For SGLang 0.5.23 and later it adds `--decode-attention-backend flashinfer`. For a model with convolution or state-space layers, vLLM gets `VLLM_SSM_CONV_STATE_LAYOUT=DS` in `runtime.environment`. On SGLang before 0.5.23, the same model gets `--mamba-radix-cache-strategy no_buffer` and `--disable-overlap-schedule` unless prefix caching is off.
 
 The fleet refuses an entry in these cases:
 
@@ -95,7 +96,7 @@ For the variable that each fleet field sets, see [Environment variables](environ
 
 ## The `narwhal.engine-launch` document
 
-On SSH hosts, the `discover` stage writes the document to `engine-launch.local.json` in the `--config` directory. The file `config/engine-launch.example.json` in the repository is a template for a document that is written by hand. For that path, see [Running a router with existing engines](../../deploy/manual.md).
+On SSH hosts, the `discover` stage writes the document to `engine-launch.local.json` in the `--config` directory. The repository file `config/engine-launch.example.json` is a template for a document written by hand. For that path, see [Running a router with existing engines](../../deploy/manual.md).
 
 | Field | Values | Meaning |
 | --- | --- | --- |
@@ -158,9 +159,9 @@ These fields are common to the three backends:
 | --- | --- | --- |
 | `backend` | `vllm`, `sglang` or `trtllm` | Engine backend. The default is `vllm`. |
 | `connector` | See each backend | KV connector. |
-| `expected_packages` | Object of package names and version strings | Resolved package versions required in the engine image. Omit the local label (such as `2.13.0`) to match the same release with or without a local label (such as `2.13.0+cu130`). Include the local label to require an exact match. |
+| `expected_packages` | Object of package names and version strings | Resolved package versions required in the engine image. Without a local label (such as `2.13.0`), a version matches the release with or without one (such as `2.13.0+cu130`). With a local label, it must match exactly. |
 | `model_dtype` | `bfloat16` or `float16` | Model dtype. |
-| `kv_cache_dtype` | `auto` | KV cache dtype. |
+| `kv_cache_dtype` | See [`KV_CACHE_DTYPE`](#launch-inputs) | KV cache dtype. |
 | `context_length` | Integer, at least 1 | Context length in tokens. |
 | `max_sequences` | Integer, at least 1 | Limit of concurrent sequences. |
 | `block_size` | Integer | Tokens in one KV cache block. |
@@ -170,7 +171,9 @@ These fields are common to the three backends:
 | `environment` | Object of names and string values | Environment variables of the engine process. |
 | `extra_args` | Array of strings | More engine arguments, from the allowed options of the backend. |
 
-`extra_args` must not contain a flag that one of the settings above sets. A name in `environment` consists of upper-case letters, digits and underscores, and each value fits on one line. The name must start with one of the prefixes of the backend or be `LD_LIBRARY_PATH` or `PYTHONPATH`. It must not be a variable that the launcher owns, and it must not contain `PASSWORD`, `TOKEN`, `SECRET`, `API_KEY` or `SSH`.
+`narwhal deploy` refuses a document whose engines differ in `backend`, `model_dtype` or `kv_cache_dtype`.
+
+`extra_args` must not contain a flag that one of the settings above sets. A name in `environment` consists of upper-case letters, digits and underscores, and each value fits on one line. The name must start with one of the prefixes of the backend or be `LD_LIBRARY_PATH` or `PYTHONPATH`. It must not be a variable that the launcher owns or contain `PASSWORD`, `TOKEN`, `SECRET`, `API_KEY` or `SSH`.
 
 The launcher owns these variables for every backend and refuses them in `environment`: `CUDA_VISIBLE_DEVICES`, `UCX_NET_DEVICES`, `UCX_TLS`, `UCX_SHM_DEVICES` and `UCX_TCP_PORT_RANGE`. The vLLM launcher also owns `ROCR_VISIBLE_DEVICES`.
 
@@ -185,7 +188,7 @@ The launcher owns these variables for every backend and refuses them in `environ
 | `max_sequences` | The engine's own | At least 1 | `--max-num-seqs` |
 | `tokenizer` | The engine's own | Path | `--tokenizer` |
 | `prefix_caching` | On | `true` or `false` | `--enable-prefix-caching` or `--no-enable-prefix-caching` |
-| `kv_events` | On | `true` or `false` | `--kv-events-config` |
+| `kv_events` | On | `true` or `false` | `--kv-events-config`, with `buffer_steps` set to `1000` when `true` |
 | `media_domains` | Empty | Array of lowercase host names | `--allowed-media-domains` |
 | `kv_lease_s` | `30` | Integer, at least 6 | `kv_lease_duration` of the NIXL connector |
 | `gguf_plugin_python_sha256`, `gguf_plugin_extension_sha256` | Absent | 64 hexadecimal digits each, both or neither | Pins of the GGUF plugin |
@@ -216,6 +219,8 @@ A model file must be a `.gguf` file, and `expected_packages` must then include `
 | `tokenizer` | The engine's own | Path | `--tokenizer-path` |
 | `prefix_caching` | On | `true` or `false` | `--disable-radix-cache` when `false` |
 | `kv_events` | On | `true` or `false` | `--kv-events-config` |
+
+SGLang can cap running requests below `max_sequences`. See [Sequence limit](../../concepts/attestation.md#sequence-limit).
 
 | `extra_args` | Options |
 | --- | --- |

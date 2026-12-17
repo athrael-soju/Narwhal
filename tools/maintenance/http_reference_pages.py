@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
+from narwhal.engines.residency import MAX_RETAINED_CHANGE_BLOCKS, MAX_RETAINED_CHANGES
 from narwhal.serving.ingress import OPEN_READS
 
 NUMBER = re.compile(r"`?-?\d+(\.\d+)?`?")
@@ -86,7 +87,10 @@ COMPLETIONS = Page(
     intro=(
         "The router serves the OpenAI completion routes `POST /v1/completions` and `POST "
         "/v1/chat/completions`. Each request runs a prefill leg on a prefill engine and a decode "
-        "leg on a decode engine. The two routes share the body checks, the streaming behavior "
+        "leg on a decode engine. On TensorRT-LLM, a request with an output limit of 1 runs as "
+        "one call on its prefill engine. See [Sequential connectors]"
+        "(../../concepts/kv-handoff.md#sequential-connectors). The two routes share the body "
+        "checks, the streaming behavior "
         "and the [errors](#errors) below. They differ in the prompt field and in the response "
         "without `stream`. For the admission checks behind the 429 and 503 responses, see "
         "[Admission and retries](../../concepts/admission.md)."
@@ -106,8 +110,8 @@ COMPLETIONS = Page(
             "Serves a chat completion request. The prompt is the `messages` array. Without "
             "`stream`, the response has `object` set to `chat.completion`, and its choice "
             "carries a `message` of role `assistant` with the output in `content` and any "
-            "tool calls in `tool_calls`. Some backends refuse more body fields on this route: "
-            "see [Backend fields and output limits](#backend-fields-and-output-limits).",
+            "tool calls in `tool_calls`. For some backends, the router refuses more body fields on "
+            "this route. See [Backend fields](#backend-fields).",
         ),
     ),
     sections=(
@@ -143,8 +147,6 @@ COMPLETIONS = Page(
                     "`media_io_kwargs` and `mm_processor_kwargs` are absent.",
                     "`n` and `best_of` are at most 1: the prefill leg runs with "
                     "`max_tokens=1`, and the two legs would sample differently.",
-                    "The output limit (`max_completion_tokens`, or `max_tokens` if omitted) is at "
-                    "least the backend's minimum output limit.",
                     "Without `stream`, `audio` is absent, `modalities` is absent or "
                     '`["text"]`, and `tools` is an array of objects of type `function`.',
                     "The body sets no field that the backend reserves.",
@@ -162,12 +164,12 @@ COMPLETIONS = Page(
             "raise `serving.max_request_bytes`.",
         ),
         (
-            "Backend fields and output limits",
-            "The router sets the reserved fields in the requests that it sends to the engines, so "
-            "a body that sets one gets HTTP 400 with `<field> is reserved for Narwhal`. A dotted "
-            "name is a key of an object field. A body that sets a field of the third column gets "
-            "HTTP 400 on the chat route. The last column is the smallest output token limit that "
-            "the KV connector of the backend can serve.\n\n" + RESERVED_FIELDS,
+            "Backend fields",
+            "The router sets the reserved fields in the requests that it sends to the engines, "
+            "and answers HTTP 400 with `<field> is reserved for Narwhal` to a body that sets one. "
+            "A dotted name is a key of an object field. The router answers HTTP 400 on the chat "
+            "route to a body that sets a field in the Refused on `/v1/chat/completions` column.\n\n"
+            + RESERVED_FIELDS,
         ),
         (
             "Responses",
@@ -196,8 +198,7 @@ COMPLETIONS = Page(
             'Error responses use `{"error": {"message": ..., "type": ...}}`. Depending on the '
             "error, `error` may also include:\n\n"
             "- `param`: The invalid request field, or null for whole-body errors such as "
-            "malformed JSON. Omitted when `n` or `best_of` exceeds 1, or when the output token "
-            "limit is below the backend minimum.\n"
+            "malformed JSON. Omitted when `n` or `best_of` exceeds 1.\n"
             "- `code`: `model_not_found` for an unknown model, null on responses that include "
             "`param`, or the same value as `type` on HTTP 502, 503, and 504 responses (except "
             "`request_expired` and `queue_expired`, which omit `code`).\n"
@@ -848,7 +849,10 @@ SIDECAR = Page(
             "Returns the cache changes after the sequence number `after`, with `epoch`, "
             "`sequence`, `block_size`, `reason` and the list of `changes`. Each change has its "
             "`sequence`, whether it `cleared` the cache, and the identities `stored` and "
-            "`removed` in each group.",
+            "`removed` in each group. The sidecar keeps the changes of the latest "
+            f"{MAX_RETAINED_CHANGES:,} cache-event batches, up to "
+            f"{MAX_RETAINED_CHANGE_BLOCKS:,} stored and removed identities in total. Past that "
+            "total, the sidecar drops the oldest batches and always keeps the latest one.",
             table(
                 STATUS,
                 ("The changes were read", "200"),

@@ -9,10 +9,15 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from ...profiling.calibration import CANDIDATE_PAD_S, MIN_OUTPUT_TOKENS, P99_FACTOR
+from ...profiling.calibration import CANDIDATE_PAD_S, MIN_OUTPUT_TOKENS, P99_FACTOR, is_finite
 from ...profiling.fitting import MAX_PREFILL_FIT_MAPE
 from ...profiling.store import ProfileStore
-from ..launch_engine.plan import MAX_DISCOVERED_CONTEXT, model_context_length
+from ..launch_engine.plan import (
+    DEFAULT_KV_CACHE_DTYPE,
+    MAX_DISCOVERED_CONTEXT,
+    MODEL_DTYPES,
+    model_context_length,
+)
 from ..spec import topology
 
 # Fixed delay in seconds and bytes per second of a KV transfer over each transport.
@@ -28,6 +33,8 @@ HEADROOM = round(1 / (1 - MAX_PREFILL_FIT_MAPE), 6)
 CONFIGURED, DERIVED = "configured", "derived"
 SLO_EVIDENCE = "slo-targets.json"
 _DTYPE_BYTES = {"float32": 4, "float": 4, "bfloat16": 2, "float16": 2, "half": 2}
+EIGHT_BIT_KV_CACHE_DTYPES = ("fp8", "fp8_e4m3")
+MODEL_WIDTH = max(_DTYPE_BYTES[dtype] for dtype in MODEL_DTYPES)
 _FULL, _WINDOW, _CHUNK, _STATE, _NO_CACHE = "full", "window", "chunk", "state", "none"
 _LISTS = ("layer_types", "layers_block_type", "hybrid_override_pattern")
 # Values of layer_types and layers_block_type, and the characters of hybrid_override_pattern.
@@ -195,7 +202,12 @@ class _LayerMap:
 
 
 def _compressed(
-    text: Mapping[str, Any], ratios: list[Any], layers: int, head_dim: int, width: int
+    text: Mapping[str, Any],
+    ratios: list[Any],
+    layers: int,
+    head_dim: int,
+    width: int,
+    kv_width: int,
 ) -> _LayerMap | None:
     """Layer map of a design that keeps a token window and one entry per ratio tokens."""
     window = _positive(text, "sliding_window")
@@ -206,7 +218,7 @@ def _compressed(
         return None
     # Keys and values share one head_dim entry, and a ratio of 0 keeps only the window. The
     # reference caches index keys at the model width, and only in the layers of ratio 4.
-    entry = head_dim * width
+    entry = head_dim * kv_width
     index = (_positive(text, "index_head_dim") or 0) * width
     compressed = [ratio for ratio in ratios if ratio]
     return _LayerMap(
@@ -218,11 +230,17 @@ def _compressed(
 
 
 def _layer_map(
-    text: Mapping[str, Any], layers: int, kv_layer: int, window_kv: int, width: int, head_dim: int
+    text: Mapping[str, Any],
+    layers: int,
+    kv_layer: int,
+    window_kv: int,
+    width: int,
+    head_dim: int,
+    kv_width: int,
 ) -> _LayerMap | None:
     """KV bytes by layer kind, or None when the config names a layout the estimate does not read."""
     if isinstance(ratios := text.get("compress_ratios"), list):
-        return _compressed(text, ratios, layers, head_dim, width)
+        return _compressed(text, ratios, layers, head_dim, width, kv_width)
     kinds = _layer_kinds(text, layers)
     if kinds is None:
         return None
@@ -274,8 +292,8 @@ class ModelShape:
     states_left_out: bool = False
 
     @classmethod
-    def of(cls, config: Mapping[str, Any]) -> ModelShape:
-        """Model shape read from a config.json."""
+    def of(cls, config: Mapping[str, Any], kv_width: int = MODEL_WIDTH) -> ModelShape:
+        """Model shape read from a config.json, with KV elements of kv_width bytes."""
         text = config.get("text_config", config)
 
         def number(*names: str, default: int | None = None) -> int:
@@ -301,14 +319,14 @@ class ModelShape:
         dtype = str(text.get("dtype") or text.get("torch_dtype") or config.get("torch_dtype"))
         width = 1 if "8" in dtype else _DTYPE_BYTES.get(dtype, 2)
         if lora := number("kv_lora_rank", default=0):
-            kv_layer = (lora + number("qk_rope_head_dim", default=0)) * width
+            kv_layer = (lora + number("qk_rope_head_dim", default=0)) * kv_width
         else:
-            kv_layer = 2 * kv_heads * head_dim * width
+            kv_layer = 2 * kv_heads * head_dim * kv_width
         window_kv = kv_layer
         if not lora:
             swa_heads = number("swa_num_key_value_heads", default=kv_heads)
-            window_kv = 2 * swa_heads * number("swa_head_dim", default=head_dim) * width
-        found = _layer_map(text, blocks, kv_layer, window_kv, width, head_dim)
+            window_kv = 2 * swa_heads * number("swa_head_dim", default=head_dim) * kv_width
+        found = _layer_map(text, blocks, kv_layer, window_kv, width, head_dim, kv_width)
         attention = 2 * hidden * heads * head_dim + 2 * hidden * kv_heads * head_dim
         experts = number("num_experts_per_tok", default=0)
         expert_width = number("moe_intermediate_size", default=0)
@@ -329,7 +347,7 @@ class ModelShape:
                 # Layers of another kind may have more KV heads or wider heads.
                 most_heads = max(kv_heads, number("swa_num_key_value_heads", default=0))
                 widest = max(head_dim, number("swa_head_dim", default=0))
-                kv_layer = 2 * most_heads * widest * width
+                kv_layer = 2 * most_heads * widest * kv_width
             found = _LayerMap(blocks * (kv_layer + _index_bytes(text)), 0, blocks, ())
         return cls(
             found.full_layers,
@@ -380,6 +398,15 @@ class Terms:
 
 
 @dataclass(frozen=True)
+class Measured:
+    """KV transfer term of one host, fitted from a first-token calibration."""
+
+    fixed_s: float
+    bytes_per_s: float
+    tokens: int
+
+
+@dataclass(frozen=True)
 class Settings:
     """Deployment inputs priced by the estimate."""
 
@@ -391,12 +418,29 @@ class Settings:
     gpus: int
     context: int | None
     path: str = NETWORK
+    measured: Measured | None = None
 
     def transfer(self) -> tuple[float, float]:
         """Fixed delay and byte rate of the KV transfer path."""
         if self.transport == "ucx_tcp" and self.path == ONE_HOST:
+            if self.measured is not None:
+                return self.measured.fixed_s, self.measured.bytes_per_s
             return ONE_HOST_TCP
         return TRANSFER[self.transport]
+
+    def kv_path(self) -> str:
+        """How the KV of a prompt reaches the decode engine, as a phrase."""
+        if self.transport == "ucx_tcp" and self.path == ONE_HOST:
+            if self.measured is not None:
+                return (
+                    "moves between the GPUs of one host before the first token, with the delay "
+                    "and rate that narwhal fits to the run's first-token calibration"
+                )
+            return (
+                "moves between the GPUs of one host before the first token, at the default "
+                f"{ONE_HOST_TCP[1] / 1e9:g} GB/s"
+            )
+        return f"crosses {self.transport} before the first token"
 
 
 @dataclass(frozen=True)
@@ -435,6 +479,40 @@ def terms(shape: ModelShape, settings: Settings, tokens: int) -> Terms:
     return Terms(tokens, deadline, shape.prefill_s(tokens, settings.gpus), settings.overhead_s)
 
 
+def calibrated(
+    shape: ModelShape, document: Mapping[str, Any], lengths: tuple[int, ...]
+) -> Measured | None:
+    """Transfer term whose deadline covers a calibration's candidate deadlines, or None."""
+    worst: dict[int, tuple[int, float]] = {}
+    for row in document.get("groups") or []:
+        if not isinstance(row, dict):
+            return None
+        target, tokens = row.get("target_input_tokens"), row.get("actual_input_tokens_max")
+        candidate = row.get("candidate_deadline_s")
+        if type(target) is not int or type(tokens) is not int or not is_finite(candidate):
+            return None
+        found = worst.get(target, (0, 0.0))
+        worst[target] = (max(found[0], tokens), max(found[1], candidate))
+    if len(worst) < 2 or max(worst) < max(lengths):
+        return None
+    # Each point pairs a length's KV bytes with the first-token time whose deadline, before the
+    # margin, equals the length's largest candidate deadline.
+    points = [
+        (shape.kv_bytes(tokens), (candidate - CANDIDATE_PAD_S) / P99_FACTOR)
+        for tokens, candidate in worst.values()
+    ]
+    mean_x = sum(x for x, _ in points) / len(points)
+    mean_y = sum(y for _, y in points) / len(points)
+    spread = sum((x - mean_x) ** 2 for x, _ in points)
+    slope = (
+        max(0.0, sum((x - mean_x) * (y - mean_y) for x, y in points) / spread) if spread else 0.0
+    )
+    if not math.isfinite(slope):
+        return None
+    fixed = max(y - slope * x for x, y in points)
+    return Measured(max(0.0, fixed), 1 / slope if slope else math.inf, max(worst))
+
+
 def longest_fit(shape: ModelShape, settings: Settings) -> int | None:
     """Longest prompt length whose estimate fits the TTFT target."""
     target = settings.ttft_s
@@ -442,6 +520,8 @@ def longest_fit(shape: ModelShape, settings: Settings) -> int | None:
         return None
     context = min(settings.context or shape.context, shape.context)
     high = context - MIN_OUTPUT_TOKENS
+    if settings.measured is not None:
+        high = min(high, settings.measured.tokens)
 
     def fits(tokens: int) -> bool:
         return terms(shape, settings, tokens).total_s <= target
@@ -484,7 +564,7 @@ def estimate(
         if found.deadline_s - settings.margin_s - CANDIDATE_PAD_S >= found.prefill_s:
             term = (
                 f"The first-token deadline does not fit: the KV of {found.tokens} tokens "
-                f"crosses {settings.transport} before the first token"
+                + settings.kv_path()
             )
         else:
             term = f"The prefill of {found.tokens} tokens does not fit"
@@ -520,6 +600,31 @@ def named(env: Mapping[str, str]) -> bool:
         (_value(env, n, "GPU_IDS") or _value(env, n, "TENSOR_PARALLEL_SIZE"))
         and _value(env, n, "TRANSFER_TRANSPORT")
         for n in numbers
+    )
+
+
+def kv_cache_dtype(env: Mapping[str, str]) -> str:
+    """KV cache dtype of the engines in the deployment environment."""
+    return env.get("NARWHAL_KV_CACHE_DTYPE", DEFAULT_KV_CACHE_DTYPE)
+
+
+def kv_width(env: Mapping[str, str]) -> int:
+    """Bytes of one KV cache element under the KV cache dtype of the engines."""
+    return 1 if kv_cache_dtype(env) in EIGHT_BIT_KV_CACHE_DTYPES else MODEL_WIDTH
+
+
+def declares_eight_bit_kv(config: Mapping[str, Any]) -> bool:
+    """Whether a config.json has an 8-bit KV cache in its quantization_config."""
+    quantization = config.get("quantization_config")
+    if not isinstance(quantization, Mapping):
+        return False
+    algorithm = quantization.get("kv_cache_quant_algo")
+    scheme = quantization.get("kv_cache_scheme")
+    return (
+        (isinstance(algorithm, str) and algorithm.upper() == "FP8")
+        # AutoFP8 writes the kv_cache_scheme "static" for an FP8 KV cache.
+        or scheme == "static"
+        or (isinstance(scheme, Mapping) and scheme.get("num_bits") == 8)
     )
 
 

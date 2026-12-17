@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import random
+
 import pytest
 
 from narwhal.profiling.store import ProfileStore
 from narwhal.scheduling.control import Thresholds
+from narwhal.scheduling.reactive import Departure
 from narwhal.types import Role
 
 
@@ -92,6 +95,305 @@ def test_the_next_evaluation_waits_for_step_s(prefill_heavy, clock):
     assert prefill_heavy.scheduler.roles.control_snapshot()["decisions"] == decisions
 
 
+def test_lapsed_urgent_wakeup_returns_early(decode_heavy, clock):
+    controller = decode_heavy(
+        controller={"confirmations": 2},
+        thresholds=Thresholds(cooldown_s=0.0, sustained_intervals=1, expand=100.0),
+    )
+    controller.step()
+    clock.advance(1.0)
+    decisions = controller.scheduler.roles.control_snapshot()["decisions"]
+
+    assert controller.step(urgent=True, scheduled=False) is None
+    assert controller.scheduler.roles.control_snapshot()["decisions"] == decisions
+    assert controller.step().iid == "p0"
+
+
+def test_new_prefill_engine_with_stalled_streams_keeps_role(prefill_heavy, request_for, clock):
+    monitor = prefill_heavy.monitor
+    for iid in ("d1", "d2", "d3"):
+        monitor.dispatched(iid, request_for(f"r-{iid}", 100, "decode"))
+        monitor.first_token("p0", f"r-{iid}")
+        monitor.output_token(iid, f"r-{iid}")
+    moved = prefill_heavy.step()
+    for tick in range(1, 81):
+        clock.advance(0.015)
+        for iid in {"d1", "d2", "d3"} - {moved.iid}:
+            monitor.output_token(iid, f"r-{iid}")
+        if tick == 60:
+            monitor.roll_interval()
+
+    prefill_heavy.step()
+
+    assert monitor.instances[moved.iid].role is Role.PREFILL
+    assert last_decision(prefill_heavy)["observed_decode_ratio"] < 1.0
+
+
+@pytest.fixture
+def required() -> list[int]:
+    """Confirmations that each move of the phases replay required."""
+    return []
+
+
+@pytest.fixture
+def phases(build, controller_for, clock, required):
+    """Replay of arrival phases through a controller of eight engines, returning its moves."""
+    scheduler = build("PDDDDDDD", thresholds=Thresholds(cooldown_s=10.0, sustained_intervals=3))
+    controller = controller_for(
+        scheduler,
+        confirmations=2,
+        step_s=5.0,
+        window_s=120.0,
+        evidence_span_s=60.0,
+        evidence_max_span_s=120.0,
+    )
+
+    def run(
+        seconds: int, rate: int, input_len: int, wanted_len: int, *, pass_s: float = 1.0
+    ) -> list[tuple[float, int]]:
+        moves = []
+        for _ in range(seconds):
+            for n in range(rate):
+                controller.saw_arrival(input_len, wanted_len=wanted_len, at=clock() + n / rate)
+            clock.advance(pass_s)
+            scheduler.monitor.roll_interval()
+            if (moved := controller.step()) is not None:
+                moves.append((clock(), 1 if moved.role is Role.PREFILL else -1))
+                required.append(last_decision(controller)["required_confirmations"])
+        return moves
+
+    return run
+
+
+CHAT = (8, 100, 1000)
+LONG = (3, 1000, 500)
+DOCUMENTS = (5, 1200, 150)
+REASONING = (6, 200, 800)
+
+
+@pytest.mark.parametrize(
+    ("earlier", "phase", "pass_s", "headings", "counts"),
+    [
+        ((), LONG, 1.0, [1, 1, 1], [3, 1, 3]),
+        ((LONG,), (4, 400, 1000), 1.0, [-1, -1], [3, 3]),
+        ((LONG,), (5, 300, 800), 1.0, [-1], [3]),
+        ((LONG,), REASONING, 1.0, [-1, -1], [3, 3]),
+        ((DOCUMENTS,), CHAT, 1.0, [-1] * 5, [1, 1, 1, 1, 3]),
+        # With 0.999 s passes, the controller evaluates on every sixth pass, as under monitor lag.
+        ((), (4, 1200, 300), 0.999, [1, 1, 1, 1], [1, 1, 1, 3]),
+    ],
+    ids=[
+        "chat-to-long",
+        "long-to-code",
+        "long-to-mixed",
+        "long-to-reasoning",
+        "documents-to-chat",
+        "chat-to-long-documents-slipped",
+    ],
+)
+def test_phase_change_settles_within_60_s(
+    phases, clock, required, earlier, phase, pass_s, headings, counts
+):
+    for before in (CHAT, *earlier):
+        phases(300, *before, pass_s=pass_s)
+    shifted = clock()
+
+    moves = phases(300, *phase, pass_s=pass_s)
+
+    assert [heading for _, heading in moves] == headings
+    assert required[-len(moves) :] == counts
+    assert moves[-1][0] - shifted <= 60.0
+
+
+def test_phase_change_holds_split_both_roles_need(phases):
+    phases(300, *CHAT)
+    phases(300, *LONG)
+
+    assert phases(120, 4, 700, 1000) == []
+
+
+@pytest.mark.parametrize("after", [CHAT, REASONING], ids=["chat", "reasoning"])
+def test_long_prompt_burst_end_releases_prefill_engine(phases, after):
+    phases(300, *CHAT)
+
+    moves = phases(40, *LONG) + phases(120, *after)
+
+    assert [heading for _, heading in moves] == [1, 1, -1]
+
+
+@pytest.mark.parametrize(
+    ("steady", "burst", "seconds"),
+    # With 220-token prompts, the TTFT ratio after a move from four prefill engines to three
+    # is 0.55, above the shrink threshold of 0.5.
+    [(LONG, (7, 300, 300), 30), (CHAT, (5, 300, 800), 20), (LONG, (6, 220, 800), 20)],
+    ids=["short-prompts", "mixed", "reasoning"],
+)
+def test_burst_keeps_split(phases, steady, burst, seconds):
+    phases(300, *steady)
+
+    moves = phases(seconds, *burst) + phases(200, *steady)
+
+    assert moves == []
+
+
+def test_arrival_gap_keeps_departure_leading(phases, clock):
+    phases(300, *CHAT)
+    resumed = clock() + 45.0
+
+    moves = phases(20, *LONG) + phases(25, 0, 0, 0) + phases(120, *LONG)
+
+    assert [heading for _, heading in moves] == [1, 1, 1]
+    assert moves[-1][0] - resumed <= 60.0
+
+
+def test_arrival_gap_holds_reverse_of_decode_departure(phases):
+    phases(300, *DOCUMENTS)
+
+    moves = phases(20, *REASONING) + phases(25, 0, 0, 0) + phases(120, *REASONING)
+
+    assert moves
+    assert {heading for _, heading in moves} == {-1}
+
+
+def test_sparse_long_prompts_move_back_after_decode_lead_breaks(phases):
+    phases(300, *LONG)
+    moves = phases(40, *CHAT)
+    for _ in range(4):
+        moves += phases(1, 1, 15000, 100) + phases(7, 0, 0, 0)
+
+    assert [heading for _, heading in moves] == [-1, -1, -1, 1]
+
+
+def test_sparse_long_prompts_release_held_reverse_after_lull(phases):
+    phases(300, *LONG)
+    moves = phases(40, *CHAT) + phases(15, 0, 0, 0)
+    for _ in range(4):
+        moves += phases(1, 1, 15000, 100) + phases(7, 0, 0, 0)
+
+    assert [heading for _, heading in moves] == [-1, -1, -1, 1]
+
+
+def test_sparse_long_prompts_lift_decode_limit_in_prefill_departure(phases):
+    phases(300, *REASONING)
+    moves = phases(10, *LONG)
+    for _ in range(8):
+        moves += phases(1, 1, 25000, 100) + phases(7, 0, 0, 0)
+
+    assert [at - moves[0][0] for at, _ in moves] == [0.0, 50.0]
+
+
+def test_single_long_prompt_holds_reverse_of_decode_departure(phases):
+    phases(300, *LONG)
+    moves = phases(20, *CHAT) + phases(12, 0, 0, 0) + phases(1, 1, 25000, 100)
+    moves += phases(7, 0, 0, 0) + phases(100, *CHAT)
+
+    assert moves
+    assert {heading for _, heading in moves} == {-1}
+
+
+@pytest.mark.parametrize(
+    ("steady", "burst", "seconds", "heading"),
+    [(DOCUMENTS, (4, 700, 1000), 30, -1), (CHAT, DOCUMENTS, 15, 1)],
+    ids=["decode-30-s", "prefill-15-s"],
+)
+def test_burst_departure_stops_when_burst_ends(phases, clock, steady, burst, seconds, heading):
+    phases(300, *steady)
+    started = clock()
+
+    moves = phases(seconds, *burst) + phases(200, *steady)
+
+    assert [(move, at - started <= seconds) for at, move in moves] == [
+        (heading, True),
+        (-heading, False),
+    ]
+
+
+def test_move_into_favored_split_waits_confirmation_period(phases, required):
+    phases(300, *CHAT)
+
+    moves = phases(60, 3, 800, 500)
+
+    assert [at - moves[0][0] for at, _ in moves] == [0.0, 10.0, 25.0]
+    assert required[-3:] == [1, 1, 3]
+
+
+@pytest.mark.parametrize("seed", [5, 9, 10])
+def test_noisy_long_prompts_move_one_way(phases, seed):
+    rng = random.Random(seed)
+    phases(300, *CHAT)
+
+    moves = []
+    for _ in range(240):
+        rate, input_len, wanted_len = (round(rng.gauss(mean, mean / 2)) for mean in LONG)
+        moves += phases(1, max(rate, 0), max(input_len, 1), max(wanted_len, 1))
+
+    assert moves
+    assert {heading for _, heading in moves} == {1}
+
+
+@pytest.mark.parametrize(
+    ("phase", "headings", "counts"),
+    [
+        pytest.param((4, 600, 400), [1, 1, 1], [1, 1, 3], id="within-margin"),
+        pytest.param((8, 1000, 300), [1, 1], [3, 3], id="above-expand"),
+    ],
+)
+def test_later_departure_move_keeps_full_count_near_target(
+    phases, required, phase, headings, counts
+):
+    phases(300, *CHAT)
+
+    moves = phases(120, *phase)
+
+    assert [heading for _, heading in moves] == headings
+    assert required[-len(moves) :] == counts
+
+
+def test_later_departure_move_keeps_decode_within_expand(phases):
+    phases(300, *CHAT)
+
+    assert [heading for _, heading in phases(120, 8, 2000, 200)] == [1]
+
+
+def test_window_prefill_surge_lifts_decode_limit(fleet, clock):
+    controller = fleet("PDDD")
+    for n in range(30):
+        controller.saw_arrival(1000, wanted_len=200, at=clock() - 30.0 + n * 25.0 / 30)
+    for n in range(3):
+        controller.saw_arrival(50, wanted_len=200, at=clock() - 0.9 + n * 0.3)
+
+    assert controller.step().iid == "d1"
+    decision = last_decision(controller)
+    assert decision["eligibility_rule"] == "source_shrink"
+    assert 0.5 < decision["projected_tpot_ratio"] <= 1.0
+
+
+def test_decode_surge_holds_move_to_prefill(fleet, clock):
+    controller = fleet("PDDD")
+    for n in range(20):
+        controller.saw_arrival(300, wanted_len=100, at=clock() - 30.0 + n * 1.25)
+    for n in range(3):
+        controller.saw_arrival(50, wanted_len=2000, at=clock() - 0.9 + n * 0.3)
+
+    assert controller.step() is None
+    decision = last_decision(controller)
+    assert (decision["prefill"], decision["reason"]) == (
+        2,
+        "projected decode pressure blocks consolidation",
+    )
+    assert 0.5 < decision["projected_tpot_ratio"] <= 1.0
+
+
+def test_decode_pressure_below_expand_keeps_prefill_engine(fleet, offer):
+    controller = fleet("PPPD")
+    offer(controller, 30, 400, 300)
+
+    assert controller.step() is None
+    decision = last_decision(controller)
+    assert (decision["prefill"], decision["projected_ttft_ratio"]) == (2, 0.75)
+    assert decision["reason"] == "projected prefill pressure blocks consolidation"
+
+
 def test_advisory_control_records_the_move_without_making_it(fleet, offer):
     controller = fleet("PDDD", advisory=True)
     offer(controller, 30, 1000, 10)
@@ -159,6 +461,20 @@ def test_an_evaluation_restores_the_prefill_floor_first(fleet):
     assert controller.within_floors(4) is False
 
 
+def test_later_departure_move_with_ejected_engine_moves(fleet, offer, clock):
+    controller = fleet("PPDDD")
+    controller.scheduler.eject("d4", "drift")
+    offer(controller, 30, 1000, 10)
+    controller.reactive.departure = Departure(1, clock() - 30.0, moved=True)
+
+    moved = controller.step()
+
+    assert moved.role is Role.PREFILL
+    live = controller.scheduler.live_instances
+    assert (len(live(Role.PREFILL)), len(live(Role.DECODE))) == (3, 1)
+    assert last_decision(controller)["eligibility_rule"] == "source_shrink"
+
+
 @pytest.fixture
 def queued(fleet, offer, request_for, clock):
     """Reactive controller with three long prompts waiting for prefill."""
@@ -182,6 +498,40 @@ def test_a_projected_ttft_breach_moves_a_decode_engine_to_prefill_at_once(queued
     assert (decision["trigger_rid"], decision["urgent_signals"]) == ("q2", 2)
     assert decision["projected_ttft_s"] == pytest.approx(3.52)
     assert queued.prefill_risk_pending is True
+
+
+def test_surge_releases_held_reverse_on_incomplete_demand(queued, clock):
+    queued.saw_arrival(3000, wanted_len=0, at=clock() - 1.0)
+    queued.reactive.departure = Departure(-1, clock() - 30.0, moved=True)
+
+    moved = queued.step()
+
+    assert moved.role is Role.PREFILL
+    assert last_decision(queued)["demand_complete"] is False
+
+
+def test_one_recent_arrival_holds_reverse_on_incomplete_demand(queued, clock):
+    queued.saw_arrival(3000, wanted_len=0, at=clock() - 2.0)
+    queued.reactive.departure = Departure(-1, clock() - 30.0, moved=True)
+
+    assert queued.step() is None
+    decision = last_decision(queued)
+    assert decision["reason"] == "departure toward decode holds the reverse move"
+    assert decision["demand_complete"] is False
+
+
+@pytest.mark.parametrize(("input_len", "role"), [(1000, None), (2000, Role.PREFILL)])
+def test_two_recent_prompts_need_window_ttft_above_shrink(fleet, clock, input_len, role):
+    controller = fleet("PDDD")
+    for n in range(10):
+        controller.saw_arrival(100, wanted_len=100, at=clock() - 10.0 + n * 0.8)
+    for _ in range(2):
+        controller.saw_arrival(input_len, wanted_len=100, at=clock() - 0.5)
+    controller.reactive.departure = Departure(-1, clock() - 30.0, moved=True)
+
+    moved = controller.step()
+
+    assert (moved.role if moved else None) is role
 
 
 def test_a_projected_ttft_risk_lapses_when_the_queue_drains(queued, clock):

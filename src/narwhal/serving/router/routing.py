@@ -45,7 +45,7 @@ from ...types import Instance, Phase, Role, RoleModel
 from ..admission import AdmissionQueue, PlacementRefused, QueueExpired, QueueFull
 from ..completion import output_cap
 from ..dispatch import Dispatcher, placement_hold
-from ..execution import price_waiting, request_error, serve_request
+from ..execution import price_waiting, request_error, serve_request, single_leg
 from ..handoff import snapshot as handoff_snapshot
 from ..lifecycle import QUEUE_STAGES, RequestLifecycle
 from ..outcomes import (
@@ -117,6 +117,9 @@ class NarwhalRouter:
         self.first_token_calibration = CalibrationCheck("uncalibrated")
         self.checked_engines: tuple[str, ...] = ()
         self.checked_exact = True
+        self.roles_restored = False
+        # Router started without a handoff and has not yet moved engines to the opening split.
+        self.opening_due = False
         self._clock = clock
         self.profiles = ProfileStore(cfg.profiles_path)
         self.membership = Membership.initial(cfg.engines)
@@ -670,6 +673,7 @@ class NarwhalRouter:
             )
             invalid.headers["x-request-id"] = rid
             return invalid
+        req.single_leg = single_leg(self, body)
         state.demand_observation = self.controller.saw_arrival(
             req.input_len, wanted_len=req.wanted_len, at=arrived
         )

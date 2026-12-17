@@ -23,6 +23,7 @@ async def check_startup(router: NarwhalRouter, *, standby: bool) -> None:
     if cfg.resume and not standby:
         handoff = handoff_state.apply(router, handoff_state.load(cfg.state_path))
         adopted = handoff.membership_adopted
+        router.roles_restored = handoff.applied
         if not handoff.applied:
             log.info("no control-plane handoff applied: %s", handoff.why)
             if cfg.engine_contract is not None and cfg.state_path.exists():
@@ -50,6 +51,7 @@ async def check_startup(router: NarwhalRouter, *, standby: bool) -> None:
         extra = engine_set_problem(router.profiles, router.membership.ids, "configured", exact=True)
         if extra:
             log.warning("standby profile store: %s", extra)
+    router.opening_due = not router.roles_restored
     router.checked_engines = tuple(router.membership.ids)
     router.checked_exact = exact or not extra
     failures = await generation_problems(

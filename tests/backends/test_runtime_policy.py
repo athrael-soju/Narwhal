@@ -61,8 +61,9 @@ def test_validate_runtime_accepts_every_documented_field(runtime, name):
 @pytest.mark.parametrize(
     ("fields", "problem"),
     [
-        pytest.param({"model_dtype": "float32"}, "kv_cache_dtype", id="model-dtype"),
-        pytest.param({"kv_cache_dtype": "fp8"}, "kv_cache_dtype", id="kv-cache-dtype"),
+        pytest.param({"model_dtype": "float32"}, "runtime.model_dtype", id="model-dtype"),
+        pytest.param({"kv_cache_dtype": "fp8_e5m2"}, "runtime.kv_cache_dtype", id="e5m2-cache"),
+        pytest.param({"kv_cache_dtype": "nvfp4"}, "runtime.kv_cache_dtype", id="nvfp4-cache"),
         pytest.param({"max_sequences": 0}, "runtime.max_sequences", id="max-sequences"),
         pytest.param({"tokenizer": "--x"}, "runtime.tokenizer", id="tokenizer"),
         pytest.param({"prefix_caching": "yes"}, "runtime.prefix_caching", id="prefix-caching"),
@@ -80,6 +81,36 @@ def test_validate_runtime_accepts_every_documented_field(runtime, name):
 def test_validate_runtime_rejects_what_no_backend_accepts(runtime, name, fields, problem):
     with pytest.raises(ValueError, match=problem):
         validate(name, runtime(name, **fields))
+
+
+KV_CACHE_DTYPES = {
+    "vllm": ("auto", "fp8", "fp8_e4m3"),
+    "sglang": ("auto", "fp8_e4m3"),
+    "trtllm": ("auto", "fp8"),
+}
+
+
+@pytest.mark.parametrize(
+    ("name", "dtype"),
+    [(name, dtype) for name, dtypes in KV_CACHE_DTYPES.items() for dtype in dtypes],
+)
+def test_validate_runtime_accepts_backend_kv_cache_dtypes(runtime, name, dtype):
+    validate(name, runtime(name, kv_cache_dtype=dtype))
+
+
+@pytest.mark.parametrize("name", KV_CACHE_DTYPES)
+def test_launcher_lists_backend_kv_cache_dtypes(name):
+    assert load(name).engine_launcher().kv_cache_dtypes == KV_CACHE_DTYPES[name]
+
+
+@pytest.mark.parametrize(
+    ("name", "dtype"), [("vllm", "fp8_e5m2"), ("sglang", "fp8"), ("trtllm", "fp8_e4m3")]
+)
+def test_validate_runtime_names_backend_kv_cache_dtypes(runtime, name, dtype):
+    allowed = ", ".join(KV_CACHE_DTYPES[name])
+
+    with pytest.raises(ValueError, match=rf"runtime\.kv_cache_dtype must be one of {allowed}\."):
+        validate(name, runtime(name, kv_cache_dtype=dtype))
 
 
 @pytest.mark.parametrize(

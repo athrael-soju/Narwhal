@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 
 import pytest
 import yaml
@@ -97,6 +98,42 @@ def test_the_shipped_dashboard_renders_with_every_placeholder_filled():
     assert FLEET_MATCHER.replace('"', '\\"') in text
 
 
+def _queries(value: object) -> list[str]:
+    """Every PromQL expression in a dashboard document."""
+    if isinstance(value, dict):
+        own = [value["expr"]] if isinstance(value.get("expr"), str) else []
+        return own + [query for item in value.values() for query in _queries(item)]
+    if isinstance(value, list):
+        return [query for item in value for query in _queries(item)]
+    return []
+
+
+@pytest.mark.parametrize(
+    ("current", "earlier"),
+    [
+        ("DCGM_FI_DEV_GPU_UTIL_RATIO", r"DCGM_FI_DEV_GPU_UTIL\{[^}]*\} / 100\)"),
+        ("DCGM_FI_DEV_BOARD_POWER_WATTS", r"DCGM_FI_DEV_POWER_USAGE\{[^}]*\}\)"),
+        ("DCGM_FI_DEV_FB_USED_BYTES", r"DCGM_FI_DEV_FB_USED\{[^}]*\} \* 1048576\)"),
+    ],
+)
+def test_the_dashboard_reads_each_gpu_series_under_both_exporter_names(current, earlier):
+    reading = [query for query in _queries(SHIPPED) if f"{current}{{" in query]
+
+    assert reading
+    assert all(re.search(earlier, query) for query in reading)
+
+
+def test_the_dashboard_reads_gpu_series_from_the_gpus_job():
+    selectors = [
+        labels
+        for query in _queries(SHIPPED)
+        for labels in re.findall(r"DCGM_FI_\w+\{([^}]*)\}", query)
+    ]
+
+    assert selectors
+    assert all('job="gpus"' in labels for labels in selectors)
+
+
 @pytest.fixture(scope="module")
 def mounts(tmp_path_factory):
     """Mount directory staged for a single router and one tool target."""
@@ -156,6 +193,7 @@ def test_stage_artifacts_writes_every_mount_with_container_permissions(mounts):
         "prometheus/prometheus-alerts.yml",
         "prometheus/prometheus.yml",
         "prometheus/router-token",
+        "prometheus/targets/gpus.json",
         "prometheus/targets/router.json",
         "prometheus/targets/sidecars.json",
         "prometheus/targets/tools.json",
@@ -180,8 +218,95 @@ def test_prometheus_sends_the_staged_token_to_the_router_and_its_engine_targets(
     assert all("authorization" not in jobs[name] for name in ("engines", "sidecars"))
 
 
+def staged_jobs(mounts) -> dict:
+    """Scrape jobs of the staged Prometheus configuration, by name."""
+    config = yaml.safe_load((mounts / "prometheus/prometheus.yml").read_text())
+    return {job["job_name"]: job for job in config["scrape_configs"]}
+
+
+def test_prometheus_reads_the_gpu_targets_from_their_file(mounts):
+    files = staged_jobs(mounts)["gpus"]["file_sd_configs"]
+
+    assert files == [{"files": ["/etc/prometheus/targets/gpus.json"]}]
+
+
+def test_prometheus_labels_the_gpu_series_with_the_fleet(mounts):
+    jobs = staged_jobs(mounts)
+
+    assert jobs["gpus"]["relabel_configs"] == jobs["narwhal-router"]["relabel_configs"]
+
+
+def test_prometheus_keeps_only_the_series_of_each_engine_gpu(mounts):
+    assert staged_jobs(mounts)["gpus"]["metric_relabel_configs"] == [
+        {"source_labels": ["UUID"], "target_label": "engine_gpu", "action": "keepequal"},
+        {"regex": "engine_gpu", "action": "labeldrop"},
+    ]
+
+
+@pytest.mark.slow
+def test_staged_prometheus_configuration_passes_promtool(mounts, promtool):
+    checked = promtool(
+        "check", "config", "--syntax-only", "prometheus/prometheus.yml", folder=mounts
+    )
+
+    assert checked.returncode == 0, checked.stdout + checked.stderr
+
+
 def test_stage_artifacts_rejects_a_symlinked_mount_directory(tmp_path, single_router):
     (tmp_path / "mounts").symlink_to(tmp_path)
 
     with pytest.raises(ValueError, match="real directory"):
         stage_artifacts(single_router, None, TOKEN, root=tmp_path / "mounts")
+
+
+def _element_queries(name: str) -> list[str]:
+    """PromQL expressions of one shipped dashboard element."""
+    return _queries(SHIPPED["spec"]["elements"][name])
+
+
+@pytest.mark.parametrize("panel", ["panel-115", "panel-117"], ids=["busy", "power"])
+def test_the_engine_table_reads_each_gpu_column_as_its_panel_does(panel):
+    [query] = _element_queries(panel)
+
+    assert any(row.startswith(f"({query}) and on(iid)") for row in _element_queries("panel-7"))
+
+
+GPU_SERIES = {
+    "DCGM_FI_DEV_GPU_UTIL_RATIO": [("a", "n1", 0.5), ("c", "n2", 0.1)],
+    "DCGM_FI_DEV_GPU_UTIL": [("a", "n1", 50), ("b", "n1", 100), ("c", "n2", 10)],
+    "DCGM_FI_DEV_BOARD_POWER_WATTS": [("a", "n1", 300), ("c", "n2", 100)],
+    "DCGM_FI_DEV_POWER_USAGE": [("a", "n1", 300), ("b", "n1", 500), ("c", "n2", 100)],
+    "DCGM_FI_DEV_FB_USED_BYTES": [("a", "n1", 2 * 2**30), ("c", "n2", 2**29)],
+    "DCGM_FI_DEV_FB_USED": [("a", "n1", 2048), ("b", "n1", 1024), ("c", "n2", 512)],
+}
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize(
+    ("panel", "value"),
+    [("panel-115", 0.75), ("panel-116", 3 * 2**30), ("panel-117", 800)],
+    ids=["busy-mean", "memory-total", "power-total"],
+)
+def test_gpu_panels_count_each_gpu_once(tmp_path, promtool, panel, value):
+    [query] = _element_queries(panel)
+    series = [
+        {"series": f'{name}{{job="gpus",UUID="GPU-{uuid}",iid="{iid}"}}', "values": f"{v}x4"}
+        for name, rows in GPU_SERIES.items()
+        for uuid, iid, v in rows
+    ]
+    case = {
+        "interval": "15s",
+        "input_series": series,
+        "promql_expr_test": [
+            {
+                "expr": query.replace("$iid", "n1"),
+                "eval_time": "30s",
+                "exp_samples": [{"labels": '{iid="n1"}', "value": value}],
+            }
+        ],
+    }
+    (tmp_path / "test.yml").write_text(yaml.safe_dump({"rule_files": [], "tests": [case]}))
+
+    checked = promtool("test", "rules", "test.yml", folder=tmp_path)
+
+    assert checked.returncode == 0, checked.stdout.decode() + checked.stderr.decode()

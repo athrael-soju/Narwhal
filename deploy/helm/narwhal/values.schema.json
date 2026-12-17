@@ -684,6 +684,41 @@
             }
           },
           "description": "Use the cluster's Grafana instead of the bundled one: the dashboard as a ConfigMap for the Grafana sidecar"
+        },
+        "gpuMetrics": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "type": "boolean",
+              "description": "Scrape the engine pods' GPUs from the cluster's NVIDIA DCGM exporter pods"
+            },
+            "namespace": {
+              "type": "string",
+              "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$",
+              "maxLength": 63,
+              "description": "The namespace of the DCGM exporter pods"
+            },
+            "podLabels": {
+              "type": "object",
+              "propertyNames": {
+                "pattern": "^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?[A-Za-z0-9]([-A-Za-z0-9_.]{0,61}[A-Za-z0-9])?$",
+                "maxLength": 317
+              },
+              "additionalProperties": {
+                "type": "string",
+                "pattern": "^(([A-Za-z0-9][-A-Za-z0-9_.]{0,61})?[A-Za-z0-9])?$"
+              },
+              "description": "Labels that Prometheus selects the DCGM exporter pods by. When empty, the chart uses `app: nvidia-dcgm-exporter`, the label of the GPU Operator's exporter pods"
+            },
+            "port": {
+              "type": "string",
+              "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$",
+              "maxLength": 15,
+              "description": "The name of the container port that serves the exporter's metrics"
+            }
+          },
+          "description": "GPU utilization, memory and power of the engine pods, from the DCGM exporter that the GPU Operator runs"
         }
       },
       "required": [

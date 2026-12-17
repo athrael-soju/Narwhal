@@ -111,7 +111,7 @@ One role controller decision with the measurements behind it.
 | `at` | number | Router monotonic clock reading at the decision, in seconds. |
 | `prefill` | integer | Prefill engines of the split that the decision proposes. A hold reports the best-scoring adjacent split, or the current count when it scored none. An urgent evaluation held before scoring reports the current count plus or minus 1. |
 | `decode` | integer | Decode engines of the split that the decision proposes. A hold reports the best-scoring adjacent split, or the current count when it scored none. An urgent evaluation held before scoring reports the current count plus or minus 1. |
-| `by` | string | Caller: `reactive` for an evaluation, `decode_floor` or `floor_recovery` for a role floor restoration. |
+| `by` | string | Caller: `reactive` for an evaluation, `decode_floor` or `floor_recovery` for a role floor restoration, `opening` for the opening split. |
 | `reason` | string | Reason the controller moved, held or blocked, such as `waiting for sustained demand`. |
 | `result` | string | `applied`, `held`, `blocked` or `advisory`. |
 | `applied` | boolean | Whether `result` is `applied`, so an engine changed role. |
@@ -409,7 +409,7 @@ Load of the prefill pool and of the decode pool.
 | Field | Type | Description |
 | --- | --- | --- |
 | `prefill` | number | Mean prefill load of the available engines that do prefill work, as a fraction of `slo.ttft_s`. |
-| `decode` | number | Mean decode load of the available engines that do decode work. An engine's load is its observed token interval minus its idle interval, over `slo.tpot_s` minus the idle interval. The idle interval is that of the profile at no load times the engine's decode correction. Without a profile, or when the idle interval reaches `slo.tpot_s`, the load is the observed interval over `slo.tpot_s`. |
+| `decode` | number | Mean decode load of the available engines in the decode role. An engine's load is its observed token interval minus its idle interval, over `slo.tpot_s` minus the idle interval. The idle interval is that of the profile at no load times the engine's decode correction. Without a profile, or when the idle interval reaches `slo.tpot_s`, the load is the observed interval over `slo.tpot_s`. |
 
 #### `thresholds`
 
@@ -420,7 +420,7 @@ Role control thresholds from the configuration.
 | `expand` | number | Pressure threshold for expanding a role pool, `controller.thresholds.expand`. |
 | `shrink` | number | Pressure threshold for shrinking a role pool, `controller.thresholds.shrink`. |
 | `cooldown_s` | number | Seconds after the router starts and after each move to decode during which a reactive move to decode is blocked, `controller.thresholds.cooldown_s`. A move that restores `min_decode` skips it, and `panic_ratio` can lift it. |
-| `sustained_intervals` | integer | Consecutive evaluations that a regular move needs, unless `controller.reactive.confirmations` is larger, `controller.thresholds.sustained_intervals`. Urgent recoveries, `settled_departure` and a `source_shrink` move with complete demand from a role at most `shrink` to a role at `expand` or above need one. It is also the length of the panic streak, in controller calls. |
+| `sustained_intervals` | integer | Consecutive evaluations that a regular move needs, unless `controller.reactive.confirmations` is larger, `controller.thresholds.sustained_intervals`. Urgent recoveries need one, as do a `settled_departure` move from a role at most `shrink` and a `source_shrink` move with complete demand from a role at most `shrink` to a role at `expand` or above. The controller also makes a later departure move after one evaluation from one confirmation period plus `controller.reactive.step_s` in, when it scores the split past the move's target at least `controller.reactive.movement_margin` lower on recent demand alone and the losing role there is at most `expand`. `sustained_intervals` is also the length of the panic streak, in controller calls. |
 | `dwell_s` | number | Seconds an engine keeps its role after a change or a join, `controller.thresholds.dwell_s`. A move that restores `min_prefill` skips it. |
 | `panic_ratio` | number | Multiple of `expand` that decode load must reach, with prefill load at most `shrink`, for `sustained_intervals` consecutive controller calls before a move to decode skips the cooldown, `controller.thresholds.panic_ratio`. 0 turns the bypass off. |
 
@@ -541,7 +541,7 @@ One role change of an engine.
 | `at` | number | Router monotonic clock reading at the role change, in seconds. |
 | `iid` | string | Engine ID. |
 | `to` | string | New role: `prefill` or `decode`. |
-| `by` | string | Caller: `reactive`, `decode_floor` or `floor_recovery`. |
+| `by` | string | Caller: `reactive`, `decode_floor`, `floor_recovery` or `opening`. |
 | `prefill_inflight` | integer | Prefill requests on the engine at the change. |
 | `decode_inflight` | integer | Decode requests on the engine at the change. |
 | `drained_s` | number or null | Seconds until the work of the old role on the engine finished. Null until it does. |

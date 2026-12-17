@@ -238,7 +238,7 @@ def decode_occupancy(
         steps[inst.iid] = profile.token_interval(
             batch, limit
         ) * scheduler.monitor.decode_correction(inst.iid)
-    step = sum(steps.values()) / len(steps)
+    step = math.fsum(steps.values()) / len(steps)
     gated = {r.rid for legs in unseated.values() for r in legs}
     prefilled: dict[str, float] = {}
     prefilling: list[tuple[float, Request]] = []
@@ -260,7 +260,8 @@ def decode_occupancy(
         )
         for done, r in zip(prefill_ends, queue, strict=True):
             prefilled[r.rid] = done
-            prefilling.append((done, r))
+            if not r.single_leg:
+                prefilling.append((done, r))
 
     def leg(r: Request, token_s: float) -> DecodeSpan:
         _, last, kv = decode_span(r, prefilled.get(r.rid, 0.0), token_s, estimate)

@@ -36,7 +36,7 @@ COMPLETE_FLEET = """{
   ],
   "slo": {"ttft_s": 3.0, "tpot_s": 0.2, "router_overhead_s": 0.01, "origin": "derived"},
   "controller": {"monitor_interval_s": 0.5, "monitor_failure_limit": 4, "advisory": true,
-    "min_prefill": 1, "min_decode": 2, "flip_history": 50,
+    "min_prefill": 1, "min_decode": 2, "opening_prefill": 2, "flip_history": 50,
     "thresholds": {"expand": 1.2, "shrink": 0.4, "cooldown_s": 5.0, "dwell_s": 1.0,
                    "sustained_intervals": 2, "panic_ratio": 1.5, "flip_resident_guard": 3},
     "reactive": {
