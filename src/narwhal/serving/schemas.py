@@ -284,17 +284,16 @@ class ThresholdsOut(BaseModel):
         "restores `min_decode` skips it, and `panic_ratio` can lift it"
     )
     sustained_intervals: int = Field(
-        description="Consecutive evaluations that a regular move needs, unless "
-        "`controller.reactive.confirmations` is larger, "
-        "`controller.thresholds.sustained_intervals`. Urgent recoveries need one, as do a "
-        "`settled_departure` move from a role at most `shrink` "
-        "and a `source_shrink` move with complete demand from a role at most `shrink` to a "
-        "role at `expand` or above. The controller also makes a later departure move after "
-        "one evaluation from one confirmation period plus `controller.reactive.step_s` in, "
-        "when it scores the split past the move's target at least "
-        "`controller.reactive.movement_margin` lower on recent demand alone and the losing "
-        "role there is at most `expand`. `sustained_intervals` is also the length of the "
-        "panic streak, in controller calls"
+        description="Consecutive evaluations a regular move needs (unless "
+        "`controller.reactive.confirmations` is larger), from "
+        "`controller.thresholds.sustained_intervals`, and also the panic-streak length in "
+        "controller calls. One evaluation suffices for urgent recoveries, a `settled_departure` "
+        "move whose losing role is at most `shrink`, a `source_shrink` move with complete "
+        "demand from a role at most `shrink` to one at or above `expand`, and a later "
+        "departure move at least one confirmation period plus `controller.reactive.step_s` "
+        "after the departure started when recent demand scores the next split past the target "
+        "at least `controller.reactive.movement_margin` lower with the losing role at most "
+        "`expand`"
     )
     dwell_s: float = Field(
         description="Seconds an engine keeps its role after a change or a join, "

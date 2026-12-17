@@ -5,7 +5,7 @@ description: "The two completion routes of the router: body checks, streaming, r
 
 # Completion routes
 
-The router serves the OpenAI completion routes `POST /v1/completions` and `POST /v1/chat/completions`. Each request runs a prefill leg on a prefill engine and a decode leg on a decode engine. On TensorRT-LLM, a request with an output limit of 1 runs as one call on its prefill engine. See [Sequential connectors](../../concepts/kv-handoff.md#sequential-connectors). The two routes share the body checks, the streaming behavior and the [errors](#errors) below. They differ in the prompt field and in the response without `stream`. For the admission checks behind the 429 and 503 responses, see [Admission and retries](../../concepts/admission.md).
+The router serves the OpenAI completion routes `POST /v1/completions` and `POST /v1/chat/completions`. Requests run a prefill leg on a prefill engine and a decode leg on a decode engine, except on TensorRT-LLM where a request with an output limit of 1 runs as one call on its prefill engine. See [Sequential connectors](../../concepts/kv-handoff.md#sequential-connectors). The two routes share the body checks, the streaming behavior, and the [errors](#errors) below. They differ in the prompt field and in the response without `stream`. For the admission checks behind the 429 and 503 responses, see [Admission and retries](../../concepts/admission.md).
 
 | Route | Summary |
 | --- | --- |
@@ -46,7 +46,7 @@ Media in a `data:` URL counts toward `serving.max_request_bytes` in base64, whic
 
 ## Backend fields
 
-The router sets the reserved fields in the requests that it sends to the engines, and answers HTTP 400 with `<field> is reserved for Narwhal` to a body that sets one. A dotted name is a key of an object field. The router answers HTTP 400 on the chat route to a body that sets a field in the Refused on `/v1/chat/completions` column.
+The router sets the reserved fields in the requests it sends to engines, and returns HTTP 400 with `<field> is reserved for Narwhal` when a request body sets one. A dotted name is a key of an object field. On `/v1/chat/completions`, the router also returns HTTP 400 when a request body sets any field in the Refused on `/v1/chat/completions` column.
 
 | Backend | Reserved fields | Refused on `/v1/chat/completions` |
 | --- | --- | --- |

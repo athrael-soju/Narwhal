@@ -31,7 +31,7 @@ An engine with `pin` set in the fleet file keeps its role.
 A router that starts or takes over without a [state handoff](../reference/files/router-state.md#state-handoff) moves decode engines to prefill once, toward an opening split:
 
 - `controller.opening_prefill`, when above 0, is the prefill count.
-- Otherwise the router prices requests of 256 output tokens with the profiles and TPOT target at the shortest, geometric mean and longest prompt inside every profile's measured range, or at 1,024 tokens if a profile lacks a range, and opens at the split with the smallest worst shortfall from each prompt's best split.
+- Otherwise the router prices 256-token outputs against the profiles and TPOT target at the shortest, geometric mean, and longest prompts inside every profile's measured range (or 1,024 tokens if a profile lacks a range). It opens at the split with the highest worst-case throughput share relative to each prompt's best split.
 
 The router counts unavailable engines in the split, stays within `min_prefill` and `min_decode`, and waits for verified engines and any restart wave. The router takes engines first from the URL host with the fewest prefill engines, or in fleet-file order on Kubernetes, where every engine URL has its own host. The role controller later adjusts a split left short by unavailable engines or a [guard](#guards-on-the-move). In advisory mode, the router records only the first move.
 
@@ -121,7 +121,7 @@ The controller records in `eligibility_rule` the first rule whose condition is m
 
 The pressure limit of the role that loses the engine is a projected ratio of at most `shrink`, or `expand` for later departure moves. The controller lifts the limit for the rules `mixed_pressure` and `steady_demand`, and in a surge. A `mixed_pressure` move needs a profile for every available engine and an objective that improves by more than zero.
 
-A prefill surge happens when the TTFT ratio on recent demand, or outside a departure on window demand, exceeds `controller.thresholds.expand`, and the `risk` gate is not active from a decode leg missing its calibrated first-token limit. During a departure, two recent arrivals suffice if the window TTFT ratio exceeds `shrink`. A decode surge happens when the window or recent decode ratio exceeds `expand`. In either surge, the controller can move an engine to the role under pressure while the losing role's resulting ratio is at most `expand`, for a `settled_departure` move from one confirmation period in.
+A prefill surge occurs when the TTFT ratio exceeds `controller.thresholds.expand` on recent demand (or window demand outside a departure), unless a decode leg missing its calibrated first-token limit triggered the `risk` gate. During a departure, two recent arrivals suffice for recent demand if window TTFT ratio exceeds `shrink`. A decode surge occurs when window or recent decode ratio exceeds `expand`. In either surge, the controller can expand the pressured role while the losing role stays at or below `expand`. For `settled_departure`, this applies after one confirmation period.
 
 ### Recent demand
 
@@ -137,10 +137,10 @@ A split is settled while every adjacent split improves the objective by less tha
 
 While a departure leads, the controller:
 
-- Scores its first move on recent demand, and its later moves from one confirmation period in, or at once if the departure reverses.
-- After the first move, blocks the reverse move, except to prefill in a prefill surge, with a reason such as `departure toward decode holds the reverse move`.
+- Scores the first move on recent demand, and later moves once one confirmation period passes (or at once if the departure reverses recent reactive moves).
+- Blocks the reverse move after the first move (except to prefill in a prefill surge), with a reason such as `departure toward decode holds the reverse move`.
 
-A departure ends `controller.reactive.window_s` after it starts, or earlier if recent demand stops favoring its direction before the first move. After the first move, the departure keeps leading through fewer than `controller.reactive.min_arrivals` recent arrivals, and stops leading when, for `controller.reactive.step_s`, recent demand favors the reverse direction or matches the window demand.
+A departure ends `controller.reactive.window_s` after it starts, or earlier if recent demand stops favoring its direction before the first move. After the first move, it keeps leading even with fewer than `controller.reactive.min_arrivals` recent arrivals, and stops leading when recent demand favors the reverse direction or matches window demand for `controller.reactive.step_s`.
 
 ### Confirmations
 
@@ -154,7 +154,7 @@ Until then, the decision is `held` with the reason `waiting for sustained demand
 
 - The rule is `projected_ttft_recovery` or `early_decode_recovery`, or `settled_departure` with the losing role at most `shrink`.
 - The rule is `source_shrink` with complete demand, the losing role is at most `controller.thresholds.shrink`, and the gaining role is at or above `controller.thresholds.expand`.
-- The move is a later departure move from one confirmation period plus `controller.reactive.step_s` in, and on recent demand alone the controller scores the split past its target at least `controller.reactive.movement_margin` lower, with the losing role there at most `expand`.
+- The move is a later departure move at least one confirmation period plus `controller.reactive.step_s` after the departure started, and on recent demand alone the next split past its target scores at least `controller.reactive.movement_margin` lower with the losing role at most `expand`.
 
 ## Demand evidence
 
