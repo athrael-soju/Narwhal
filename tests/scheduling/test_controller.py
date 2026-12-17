@@ -186,18 +186,28 @@ def phases(build, controller_for, clock, required):
         evidence_span_s=60.0,
         evidence_max_span_s=120.0,
     )
+    flip = scheduler.roles.flip
+
+    def slow_flip(*args, **kwargs):
+        """Move an engine 2 ms after the evaluation reads the clock, as a router does."""
+        clock.advance(0.002)
+        return flip(*args, **kwargs)
+
+    scheduler.roles.flip = slow_flip
 
     def run(
         seconds: int, rate: int, input_len: int, wanted_len: int, *, pass_s: float = 1.0
     ) -> list[tuple[float, int]]:
         moves = []
+        at = clock()
         for _ in range(seconds):
             for n in range(rate):
-                controller.saw_arrival(input_len, wanted_len=wanted_len, at=clock() + n / rate)
-            clock.advance(pass_s)
+                controller.saw_arrival(input_len, wanted_len=wanted_len, at=at + n / rate)
+            at += pass_s
+            clock.now = at
             scheduler.monitor.roll_interval()
             if (moved := controller.step()) is not None:
-                moves.append((clock(), 1 if moved.role is Role.PREFILL else -1))
+                moves.append((at, 1 if moved.role is Role.PREFILL else -1))
                 required.append(last_decision(controller)["required_confirmations"])
         return moves
 
@@ -413,7 +423,18 @@ def test_early_monitor_passes_keep_moves_to_decode_one_cooldown_apart(phases):
 
     assert [heading for _, heading in moves] == [-1, -1, -1, -1]
     first, second, third, _ = (at for at, _ in moves)
-    assert (round(second - first, 3), round(third - second, 3)) == (10.989, 10.989)
+    assert (round(second - first, 3), round(third - second, 3)) == (9.99, 9.99)
+
+
+def test_early_monitor_passes_keep_moves_to_decode_on_step_grid(phases, clock):
+    for phase in (CHAT, DOCUMENTS):
+        phases(300, *phase, pass_s=0.999)
+    shifted = clock()
+
+    moves = phases(300, 8, 98, 1000, pass_s=0.999)
+
+    assert [heading for _, heading in moves] == [-1] * 5
+    assert moves[-1][0] - shifted < 61.0
 
 
 def test_window_prefill_surge_lifts_decode_limit(fleet, clock):

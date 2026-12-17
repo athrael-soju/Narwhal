@@ -123,18 +123,18 @@ class ReactiveController:
         )
 
     def advance_step(self, now: float) -> bool:
-        """Whether a regular evaluation is due, moving the step grid to it when it is."""
+        """Advance the step grid if a regular evaluation is due, and return whether one was due."""
         elapsed = now - self._last_step
         if elapsed < self.step_s:
             return False
-        # A late evaluation leaves later steps on the grid. After a whole missed step, the grid
-        # restarts at now, so a gap of any length yields one evaluation.
+        # A late evaluation keeps the grid, so the next one can follow a pass later. After a
+        # whole missed step, the grid restarts at now.
         self._last_step = now if elapsed >= 2 * self.step_s else self._last_step + self.step_s
         return True
 
     @property
     def step_at(self) -> float:
-        """Time on the step grid of the latest regular evaluation, where its timers start."""
+        """Start of the current step, where the timers of a regular evaluation begin."""
         return self._last_step
 
     def membership_changed(self) -> None:
@@ -300,8 +300,8 @@ class ReactiveController:
             advance_cadence=advances_cadence,
         )
         if advances_cadence and moved is not None and moved.role is Role.DECODE:
-            # The decode cooldown counts from this move, so the next steps count from it too.
-            self._last_step = self.scheduler.roles.flips[-1].at
+            # The cooldown counts from this step, so a late pass cannot shift the next steps.
+            self.scheduler.roles.start_decode_cooldown(self.step_at)
         if recovery is not None and moved is not None and moved.role is Role.PREFILL:
             self._rearm_prefill_risk(self._clock())
         return moved
