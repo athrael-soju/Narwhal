@@ -379,10 +379,7 @@ async def test_a_cohort_that_never_decodes_together_names_the_sequence_limit(cli
 
 
 def staggered_beyond(cohort: int, length: int | None = None):
-    """Decode cohorts that overlap, except those of `cohort` or more streams at `length`.
-
-    Those cohorts start staggered, at any length when `length` is None.
-    """
+    """Fake cohort run that staggers `cohort` or more streams, at `length` only when given."""
 
     async def run(client, url, model, prompt, input_len, c, tokens, dialect):
         if c < cohort or (length is not None and input_len != length):
@@ -436,8 +433,9 @@ async def test_decode_probe_stops_when_retries_leave_cohort_apart(client, monkey
 
     with pytest.raises(RuntimeError, match=r"c=2, tokens=162.*pass --limits"):
         await probe_decode(
-            client, URL, "m", VLLM.dialect, (1, 2), 6, input_lens=(50, 60), max_model_len=1000
-        )
+            client, URL, "m", VLLM.dialect, (1, 2), 6, input_lens=(50, 60),
+            max_model_len=300, max_num_seqs=2,
+        )  # fmt: skip
 
 
 @pytest.mark.anyio
