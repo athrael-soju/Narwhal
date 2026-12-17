@@ -68,7 +68,9 @@ After the command drops the points above an engine's live context limit, the swe
 narwhal-profile --fleet fleet.json --prefill-lens 256,512,1024,2048 --decode-input-lens 512,1024
 ```
 
-`--limits` specifies a profiling limits file with the `max_num_seqs` of every engine. The sweep then drops the decode concurrency points above the limit of an engine and adds the limit itself as a point. Without it, a point above the `max_num_seqs` of an engine never has that many streams decoding together, and the sweep stops with `insufficient complete-cohort intervals`. For the file, see [Profile and calibration files](../reference/files/profiles.md).
+Each decode point needs twice as many token intervals as it has streams, timed while all of its streams decode together. When a point has fewer, the sweep measures it again with outputs long enough for its streams to overlap, up to three times. The sweep drops the point and lists it in `decode_skipped` of the sample sidecar when its streams would overlap only after more output tokens than fit the context or the KV cache. When the point still has too few intervals after the last measurement, the sweep stops with `insufficient complete-cohort intervals`.
+
+`--limits` specifies a profiling limits file with the `max_num_seqs` of every engine. The sweep then drops the decode concurrency points above the limit of an engine and adds the limit itself as a point. Without it, a point above the `max_num_seqs` of an engine never has that many streams decoding together, so the sweep drops the point or stops. For the file, see [Profile and calibration files](../reference/files/profiles.md).
 
 ### Reprofile selected engines
 

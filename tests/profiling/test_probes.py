@@ -397,6 +397,42 @@ async def test_decode_probe_drops_a_cohort_whose_retry_exceeds_the_kv_cache(clie
     assert [(row["input_tokens"], row["concurrency"]) for row in skipped] == [(50, 4), (60, 4)]
 
 
+def staggered_beyond(cohort: int, length: int | None = None):
+    """Decode cohorts that overlap except at the cohort and length given, which start staggered."""
+
+    async def run(client, url, model, prompt, input_len, c, tokens, dialect):
+        if c < cohort or (length is not None and input_len != length):
+            return [(float(c), float(c * input_len), 0.01)] * 2 * c, {}
+        return [], {"first_at": 0.0, "last_join_at": 2.0, "left_at": 1.0}
+
+    return run
+
+
+@pytest.mark.anyio
+async def test_decode_probe_drops_a_cohort_whose_overlap_exceeds_the_context(client, monkeypatch):
+    monkeypatch.setattr(decode, "_retried_cohort", staggered_beyond(4))
+    skipped: list[dict] = []
+
+    samples = await probe_decode(
+        client, URL, "m", VLLM.dialect, (1, 2, 4), 6, input_lens=(50, 60),
+        max_model_len=70, kv_capacity_tokens=10_000, skipped=skipped,
+    )  # fmt: skip
+
+    assert [requests for requests, _, _ in samples] == [1, 2, 1, 2]
+    assert [(row["input_tokens"], row["concurrency"]) for row in skipped] == [(50, 4), (60, 4)]
+    assert "overlaps only after about 54 output tokens, more than the 20" in skipped[0]["reason"]
+
+
+@pytest.mark.anyio
+async def test_decode_probe_rejects_overlap_drops_that_leave_one_input_length(client, monkeypatch):
+    monkeypatch.setattr(decode, "_retried_cohort", staggered_beyond(2, length=60))
+
+    with pytest.raises(ValueError, match="fewer than two decode input lengths after dropping c=2"):
+        await probe_decode(
+            client, URL, "m", VLLM.dialect, (1, 2), 6, input_lens=(50, 60), max_model_len=70
+        )
+
+
 @pytest.mark.parametrize(
     ("capacity", "cells"),
     [(None, (1, 2, 8)), (10_000, (1, 2, 8)), (900, (1, 2, 6)), (150, ())],

@@ -537,13 +537,13 @@ async def probe_decode(
                         kv_capacity_tokens, c, input_len, block_tokens, reserved_blocks
                     )
                     limit = fits if limit is None else min(limit, fits)
-                exceeds_kv = False
+                overlap: int | None = None
                 for _ in range(DECODE_RETRIES):
                     if len(observed) >= 2 * c:
                         break
                     retry = _overlapping_tokens(state, used, limit)
                     if retry is None:
-                        exceeds_kv = _overlapping_tokens(state, used, context) is not None
+                        overlap = _overlapping_tokens(state, used, None)
                         break
                     used = retry
                     observed, state = await _retried_cohort(
@@ -555,13 +555,18 @@ async def probe_decode(
                         f"got {len(observed)}, need {2 * c}, isl={input_len}, c={c}, "
                         f"tokens={used}"
                     )
-                    if not observed and c > 1:
+                    if overlap is not None:
+                        problem += (
+                            f"; the cohort overlaps only after about {overlap} output tokens, "
+                            f"more than the {limit} that fit the context and KV cache"
+                        )
+                    elif not observed and c > 1:
                         problem += (
                             f"; no interval had all {c} streams decoding, as on an engine that "
                             f"runs fewer than {c} sequences at once: pass --limits with the "
                             "max_num_seqs of each engine"
                         )
-                    if c in concurrency and not exceeds_kv:
+                    if c in concurrency and overlap is None:
                         raise RuntimeError(problem)
                     dropped[(input_len, c)] = problem
                     measured.pop((input_len, c), None)
@@ -656,7 +661,7 @@ async def probe_decode(
         samples.extend(length_samples)
         if length_samples:
             measured_lengths.add(input_len)
-    if kv_capacity_tokens is not None and len(measured_lengths) < 2:
+    if (kv_capacity_tokens is not None or dropped_lengths) and len(measured_lengths) < 2:
         raise _too_few_lengths(url, kv_capacity_tokens, tokens, dropped_lengths)
     return samples
 

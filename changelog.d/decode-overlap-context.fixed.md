@@ -1,0 +1,1 @@
+`narwhal-profile` skips a decode concurrency point when its streams would decode together only after more output tokens than fit the engine's context, instead of failing with `insufficient complete-cohort intervals`.
