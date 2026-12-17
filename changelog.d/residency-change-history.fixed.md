@@ -1,1 +1,1 @@
-Narwhal sets `buffer_steps` to `1000` in vLLM's `--kv-events-config` and caps the attestation sidecar at 1,000 batches (about 5 MiB instead of 52 MiB). Routers that fall behind that replay window resynchronize from `GET /v1/residency`.
+Narwhal sets `buffer_steps` to `1000` in vLLM's `--kv-events-config` and caps the sidecar at 1,000 replay batches (about 5 MiB instead of 52 MiB). Routers that fall behind resynchronize from `GET /v1/residency`.
