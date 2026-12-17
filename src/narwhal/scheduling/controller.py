@@ -289,11 +289,11 @@ class ReactiveController:
         return moved
 
     def within_floors(self, prefill: int) -> bool:
-        """Whether a prefill engine count keeps both role minimums."""
+        """Whether a prefill engine count keeps both role minimums among live engines."""
         return (
             self.scheduler.min_prefill
             <= prefill
-            <= (len(self.monitor.instances) - self.scheduler.min_decode)
+            <= (len(self.scheduler.live_instances()) - self.scheduler.min_decode)
         )
 
     def restore_floor(self) -> int:

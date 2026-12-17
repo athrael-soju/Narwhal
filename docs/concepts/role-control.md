@@ -101,7 +101,7 @@ At 2:2, decode uses more than its target. The controller proposes 1:3, which low
 
 A regular evaluation admits a move to an adjacent split that passes all these checks:
 
-- The split keeps `controller.min_prefill` and `controller.min_decode`.
+- The split keeps `controller.min_prefill` and `controller.min_decode` among available engines.
 - The decode profiles cover the work of the split.
 - For a move to prefill, the tokens on each remaining decode engine fit the KV capacity in the profiles.
 - The objective improves by at least `controller.reactive.movement_margin`.
