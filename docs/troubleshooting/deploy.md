@@ -14,13 +14,13 @@ For the order of the stages on each target, see the [Deployment stages reference
 
 ## `run` stops before the first stage
 
-`run` checks the Docker daemon, the ports and the clock of each host before it starts a stage. It also checks the engine backend, the model dtype, the KV cache dtype and the per-engine launch entries that `discover` would refuse. It prints one line for each problem and exits with status 1:
+Before starting any stage, `run` checks each host's Docker daemon, ports, and clock. It also checks the backend, model dtype, KV cache dtype, and per-engine launch entries that `discover` refuses. `run` prints one line per problem to stderr and exits with status 1:
 
 ```text
 narwhal: deploy run: <host>: <problem>
 ```
 
-`run` prints a `discover would refuse` problem without `<host>`. `run` adds neither a failed stage nor an `Evidence` directory to the run record for these checks, and `narwhal deploy status` does not report them. Read the problems from the lines on stderr.
+For a `discover would refuse` problem, `run` omits `<host>`. `run` does not record a failed stage or an `Evidence` directory for pre-stage failures, and `narwhal deploy status` omits them.
 
 | Problem starts with | Action |
 | --- | --- |
