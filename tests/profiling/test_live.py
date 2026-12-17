@@ -10,6 +10,7 @@ import pytest
 
 from narwhal.contracts import LIFECYCLE, MEMBERSHIP, versioned
 from narwhal.profiling.probe import fleet as fleet_probe
+from narwhal.profiling.probe import instance as instance_probe
 from narwhal.profiling.probe.cli import main
 from narwhal.profiling.probe.instance import KeptPrefill
 from narwhal.profiling.store import ProfileStore
@@ -288,9 +289,17 @@ def attest_sequences(monkeypatch, limit: int | None) -> None:
 def test_a_sweep_takes_the_lower_sequence_limit(sweep, tmp_path, monkeypatch, listed, launched):
     limits = write_limits(tmp_path, {"e0": listed, "e1": listed})
     attest_sequences(monkeypatch, launched)
+    probe, decoded = instance_probe.probe_decode, []
+
+    async def probe_decode(*args, **kwargs):
+        decoded.append(kwargs["max_num_seqs"])
+        return await probe(*args, **kwargs)
+
+    monkeypatch.setattr(instance_probe, "probe_decode", probe_decode)
 
     assert sweep("--limits", str(limits)) == 0
     assert evidence(tmp_path)["e0"]["max_num_seqs"] == 2
+    assert decoded == [2]
 
 
 def test_a_sweep_without_a_limits_file_keeps_its_concurrency(sweep, tmp_path, monkeypatch):
