@@ -173,7 +173,7 @@ These fields are common to the three backends:
 
 `narwhal deploy` refuses a document whose engines differ in `backend`, `model_dtype` or `kv_cache_dtype`.
 
-`extra_args` must not contain a flag that one of the settings above sets. A name in `environment` consists of upper-case letters, digits and underscores, and each value fits on one line. The name must start with one of the prefixes of the backend or be `LD_LIBRARY_PATH` or `PYTHONPATH`. It must not be a variable that the launcher owns or contain `PASSWORD`, `TOKEN`, `SECRET`, `API_KEY` or `SSH`.
+`extra_args` must not contain a flag that another field in the launch document sets. A name in `environment` consists of upper-case letters, digits and underscores, and each value fits on one line. The name must start with one of the prefixes of the backend or be `LD_LIBRARY_PATH` or `PYTHONPATH`. It must not be a variable that the launcher owns or contain `PASSWORD`, `TOKEN`, `SECRET`, `API_KEY` or `SSH`.
 
 The launcher owns these variables for every backend and refuses them in `environment`: `CUDA_VISIBLE_DEVICES`, `UCX_NET_DEVICES`, `UCX_TLS`, `UCX_SHM_DEVICES` and `UCX_TCP_PORT_RANGE`. The vLLM launcher also owns `ROCR_VISIBLE_DEVICES`.
 
@@ -218,7 +218,7 @@ A model file must be a `.gguf` file, and `expected_packages` must then include `
 | `context_length` | The engine's own | At least 1 | `--context-length` |
 | `tokenizer` | The engine's own | Path | `--tokenizer-path` |
 | `prefix_caching` | On | `true` or `false` | `--disable-radix-cache` when `false` |
-| `kv_events` | On | `true` or `false` | `--kv-events-config` when `true`, with `buffer_steps` set to `1000` |
+| `kv_events` | On | `true` or `false` | `--kv-events-config`, with `buffer_steps` set to `1000` when `true` |
 
 SGLang can cap running requests below `max_sequences`. See [Sequence limit](../../concepts/attestation.md#sequence-limit).
 
@@ -265,7 +265,7 @@ A TensorRT-LLM engine takes a model directory. A model file is refused.
 
 ## Launch record of one engine
 
-`narwhal deploy` writes a launch record for each engine from its entry in the document, and `narwhal-engine inspect-host` and `narwhal-engine prepare` read the record in `NARWHAL_ENGINE_LAUNCH_CONFIG`. The record has the fields of the launch entry and these additions:
+`narwhal deploy` writes a launch record for each engine from its document entry, and `narwhal-engine inspect-host` and `narwhal-engine prepare` read the record in `NARWHAL_ENGINE_LAUNCH_CONFIG`. The record has the fields of the launch entry and these additions:
 
 | Field | Meaning |
 | --- | --- |

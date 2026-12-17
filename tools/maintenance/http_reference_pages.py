@@ -86,11 +86,11 @@ COMPLETIONS = Page(
     ),
     intro=(
         "The router serves the OpenAI completion routes `POST /v1/completions` and `POST "
-        "/v1/chat/completions`. Each request runs a prefill leg on a prefill engine and a decode "
-        "leg on a decode engine. On TensorRT-LLM, a request with an output limit of 1 runs as "
-        "one call on its prefill engine. See [Sequential connectors]"
+        "/v1/chat/completions`. Most requests run a prefill leg on a prefill engine and decode "
+        "on a decode engine. On TensorRT-LLM, requests with an output limit of 1 run as one call "
+        "on the prefill engine. See [Sequential connectors]"
         "(../../concepts/kv-handoff.md#sequential-connectors). The two routes share the body "
-        "checks, the streaming behavior "
+        "checks, the streaming behavior, "
         "and the [errors](#errors) below. They differ in the prompt field and in the response "
         "without `stream`. For the admission checks behind the 429 and 503 responses, see "
         "[Admission and retries](../../concepts/admission.md)."
@@ -165,11 +165,11 @@ COMPLETIONS = Page(
         ),
         (
             "Backend fields",
-            "The router sets the reserved fields in the requests that it sends to the engines, "
-            "and answers HTTP 400 with `<field> is reserved for Narwhal` to a body that sets one. "
-            "A dotted name is a key of an object field. The router answers HTTP 400 on the chat "
-            "route to a body that sets a field in the Refused on `/v1/chat/completions` column.\n\n"
-            + RESERVED_FIELDS,
+            "The router sets the reserved fields in engine requests. If a request body sets one, "
+            "the router returns HTTP 400 with `<field> is reserved for Narwhal`. "
+            "A dotted name is a key of an object field. On `/v1/chat/completions`, the router "
+            "also returns HTTP 400 when a request body sets any field in the Refused on "
+            "`/v1/chat/completions` column.\n\n" + RESERVED_FIELDS,
         ),
         (
             "Responses",
