@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import math
 import time
 from collections import Counter
 from collections.abc import Callable, Collection, Iterable
@@ -421,7 +422,7 @@ class GlobalScheduler:
             if role is Role.PREFILL
             else len(doing)
         )
-        load = sum(phase_load(instance) for instance in doing)
+        load = math.fsum(phase_load(instance) for instance in doing)
         return load / (engines or len(doing)) if doing else 0.0
 
     def decode_exclusion(self, request: Request, exclude: Collection[str] = ()) -> set[str]:

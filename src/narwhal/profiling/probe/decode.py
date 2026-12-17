@@ -360,7 +360,7 @@ def _too_few_lengths(
 
 
 def _overlapping_tokens(state: dict[str, float], tokens: int, limit: int | None) -> int | None:
-    """Output length at which the streams of a cohort overlap, or None above the limit."""
+    """Output length at which a cohort overlaps, or None without full timing or above the limit."""
     first, joined, left = state.get("first_at"), state.get("last_join_at"), state.get("left_at")
     if first is None or joined is None or left is None or left <= first:
         return None
@@ -429,6 +429,7 @@ async def probe_decode(
     kv_capacity_tokens: int | None = None,
     block_tokens: int | None = None,
     skipped: list[dict[str, object]] | None = None,
+    max_num_seqs: int | None = None,
 ) -> list[tuple[float, float, float]]:
     """Token-interval samples measured on an engine at each decode input length and concurrency."""
     reserved = dialect.decode_reserved_tokens
@@ -538,12 +539,15 @@ async def probe_decode(
                     )
                     limit = fits if limit is None else min(limit, fits)
                 exceeds_kv = False
+                past_context: int | None = None
                 for _ in range(DECODE_RETRIES):
                     if len(observed) >= 2 * c:
                         break
                     retry = _overlapping_tokens(state, used, limit)
                     if retry is None:
                         exceeds_kv = _overlapping_tokens(state, used, context) is not None
+                        if not exceeds_kv and max_num_seqs is not None and c <= max_num_seqs:
+                            past_context = _overlapping_tokens(state, used, None)
                         break
                     used = retry
                     observed, state = await _retried_cohort(
@@ -555,13 +559,18 @@ async def probe_decode(
                         f"got {len(observed)}, need {2 * c}, isl={input_len}, c={c}, "
                         f"tokens={used}"
                     )
-                    if not observed and c > 1:
+                    if past_context is not None:
+                        problem += (
+                            f"; the cohort overlaps only after about {past_context} output "
+                            f"tokens, more than the {context} that fit the context"
+                        )
+                    elif not observed and c > 1:
                         problem += (
                             f"; no interval had all {c} streams decoding, as on an engine that "
                             f"runs fewer than {c} sequences at once: pass --limits with the "
                             "max_num_seqs of each engine"
                         )
-                    if c in concurrency and not exceeds_kv:
+                    if c in concurrency and not exceeds_kv and past_context is None:
                         raise RuntimeError(problem)
                     dropped[(input_len, c)] = problem
                     measured.pop((input_len, c), None)
@@ -656,7 +665,7 @@ async def probe_decode(
         samples.extend(length_samples)
         if length_samples:
             measured_lengths.add(input_len)
-    if kv_capacity_tokens is not None and len(measured_lengths) < 2:
+    if (kv_capacity_tokens is not None or dropped_lengths) and len(measured_lengths) < 2:
         raise _too_few_lengths(url, kv_capacity_tokens, tokens, dropped_lengths)
     return samples
 

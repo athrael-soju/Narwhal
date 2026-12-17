@@ -240,3 +240,5 @@ Run fleet qualification tests for each engine backend:
 ```bash
 make fleet-qualify FLEET=path/to/narwhal-fleet.yaml TRIAL=path/to/trial.json
 ```
+
+The `monitoring` check of `make fleet-qualify` fails when a dashboard query returns an empty result, except for queries that stay empty on a healthy fleet, such as **Fleet events**. Unless you set `spec.ssh.monitoring.gpuExporterPort`, `make fleet-qualify` accepts empty results from the **GPUs** row and the **GPU busy** and **GPU power** columns of the **Engines** table.

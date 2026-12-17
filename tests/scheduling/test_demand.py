@@ -36,6 +36,17 @@ def test_prefill_demand_is_the_batched_prefill_time_per_second(model, clock):
     assert model.last_demand.complete is True
 
 
+def test_identical_engines_price_an_arrival_as_one_engine(build, clock):
+    demand = []
+    for roles in ("PD", "PPPPPPPPD"):
+        scheduler = build(roles)
+        model = DemandModel(scheduler.monitor, scheduler, clock, window_s=60.0, bucket_s=1.0)
+        model.saw_arrival(200)
+        demand.append(model.estimate(clock() + 10.0, window_s=60.0, step_s=1.0)[0])
+
+    assert demand[0] == demand[1]
+
+
 def test_unsized_offers_scale_prefill_demand_by_the_parsed_mean(model, clock):
     for _ in range(4):
         model.saw_arrival(1000)
