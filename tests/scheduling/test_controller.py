@@ -139,6 +139,14 @@ def test_late_monitor_pass_keeps_step_grid_within_one_and_a_half_intervals(
     assert evaluated_passes(controller, clock, 6, 1.0) == evaluated
 
 
+def test_monitor_pass_a_whole_step_late_restarts_step_grid(fleet, clock):
+    controller = fleet("PDDD", controller={"step_s": 5.0, "monitor_interval_s": 4.0})
+    clock.advance(0.5)
+    controller.step()
+
+    assert evaluated_passes(controller, clock, 2, 4.0) == [2]
+
+
 def test_long_gap_resumes_evaluations_without_catch_up(fleet, clock):
     controller = fleet("PDDD", controller={"step_s": 5.0})
     controller.step()

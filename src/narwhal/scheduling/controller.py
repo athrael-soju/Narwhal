@@ -129,9 +129,8 @@ class ReactiveController:
         elapsed = now - self._last_step
         if elapsed < self.step_s:
             return False
-        # An evaluation at most one and a half monitoring intervals, and less than one step, after
-        # the start of its step keeps the grid. A later one restarts the grid at now, so each step
-        # starts at most one and a half intervals before its evaluation.
+        # Timers and the decode cooldown start at the step. To bound how early they start, a
+        # pass more than 1.5 intervals late, or a whole step late, starts a new step at now.
         late = elapsed - self.step_s
         on_grid = late <= 1.5 * self.monitor_interval_s and late < self.step_s
         self._last_step = self._last_step + self.step_s if on_grid else now
