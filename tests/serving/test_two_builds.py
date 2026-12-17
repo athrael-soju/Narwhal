@@ -116,6 +116,23 @@ async def test_last_decode_engine_of_serving_build_stays_live(
     assert (held, response.status_code) == (False, 200)
 
 
+async def test_lone_unpinned_decode_engine_of_build_covers_quarantine(
+    build, connect, make_config, journal, two_builds
+):
+    fleet = [("p0", Role.PREFILL), ("p1", Role.PREFILL), ("d0", Role.DECODE), ("d1", Role.DECODE)]
+    app = build(make_config(fleet, pin=False))
+    router = app.state.router
+    two_builds(router, ["p1", "d1"])
+    router.scheduler.eject("p1", "liveness")
+    client = await connect(app)
+
+    held = router.scheduler.quarantine("d0", 60.0)
+    response = await client.post("/v1/completions", json=PROMPT)
+
+    assert (held, response.status_code) == (True, 200)
+    assert (journal()[0]["prefill_iid"], journal()[0]["decode_iid"]) == ("d1", "d1")
+
+
 async def test_decode_seat_check_counts_build_of_prefill_engine(
     build, connect, make_config, journal, two_builds
 ):
