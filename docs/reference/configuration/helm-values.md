@@ -120,7 +120,7 @@ A non-empty `gateway.mode` renders an HTTPRoute. With `inferencePool`, it also r
 
 ## Monitoring
 
-`monitoring.enabled` renders the Prometheus and Grafana Deployments, Services and ConfigMaps, with a PersistentVolumeClaim for each `storage`. `monitoring.serviceMonitors.enabled` replaces Prometheus with a ServiceMonitor, PodMonitors, a ScrapeConfig and a PrometheusRule. `monitoring.dashboardConfigMap.enabled` replaces Grafana with a dashboard ConfigMap. With `monitoring.gpuMetrics.enabled`, the chart adds a scrape job for the pods of the NVIDIA Data Center GPU Manager (DCGM) exporter to its Prometheus, a ServiceAccount for Prometheus, and a Role and RoleBinding in the exporter's namespace. With `serviceMonitors.enabled`, the chart renders a PodMonitor for the exporter pods instead.
+`monitoring.enabled` renders the Prometheus and Grafana Deployments, Services and ConfigMaps, with a PersistentVolumeClaim for each `storage`. `monitoring.serviceMonitors.enabled` replaces Prometheus with a ServiceMonitor, PodMonitors, a ScrapeConfig and a PrometheusRule. `monitoring.dashboardConfigMap.enabled` replaces Grafana with a dashboard ConfigMap. With `monitoring.gpuMetrics.enabled`, the chart configures its Prometheus to scrape Data Center GPU Manager (DCGM) exporter pods. It also renders a Prometheus ServiceAccount plus a Role and RoleBinding in the exporter's namespace. When `serviceMonitors.enabled` is also true, the chart renders a PodMonitor for the exporter pods instead.
 
 | Value | Default | Values | Meaning |
 | --- | --- | --- | --- |
