@@ -109,6 +109,45 @@ def test_lapsed_urgent_wakeup_returns_early(decode_heavy, clock):
     assert controller.step().iid == "p0"
 
 
+def evaluated_passes(controller, clock, passes: int, pass_s: float) -> list[int]:
+    """Numbers, from 1, of the monitor passes on which the controller recorded a decision."""
+    evaluated = []
+    for number in range(1, passes + 1):
+        clock.advance(pass_s)
+        decisions = controller.scheduler.roles.control_snapshot()["decisions"]
+        controller.step()
+        if controller.scheduler.roles.control_snapshot()["decisions"] != decisions:
+            evaluated.append(number)
+    return evaluated
+
+
+def test_early_monitor_passes_keep_evaluations_on_step_grid(fleet, clock):
+    controller = fleet("PDDD", controller={"step_s": 5.0})
+    controller.step()
+
+    assert evaluated_passes(controller, clock, 30, 0.999) == [6, 11, 16, 21, 26]
+
+
+def test_long_gap_resumes_evaluations_without_catch_up(fleet, clock):
+    controller = fleet("PDDD", controller={"step_s": 5.0})
+    controller.step()
+    clock.advance(62.5)
+
+    assert evaluated_passes(controller, clock, 12, 1.0) == [1, 6, 11]
+
+
+@pytest.mark.parametrize(("offset", "evaluated"), [(0.5, [1]), (1.0, [2])])
+def test_urgent_evaluation_takes_a_step_only_when_due(queued, clock, offset, evaluated):
+    queued.step()
+    clock.advance(offset)
+    queued.note_prefill_risk(queued.monitor.waiting["q2"])
+    queued.step(urgent=True, scheduled=True)
+    queued.clear_prefill_risk()
+
+    assert last_decision(queued)["decision_basis"] == "projected_ttft_recovery"
+    assert evaluated_passes(queued, clock, 2, 0.5) == evaluated
+
+
 def test_new_prefill_engine_with_stalled_streams_keeps_role(prefill_heavy, request_for, clock):
     monitor = prefill_heavy.monitor
     for iid in ("d1", "d2", "d3"):
@@ -179,7 +218,7 @@ REASONING = (6, 200, 800)
         ((LONG,), (5, 300, 800), 1.0, [-1], [3]),
         ((LONG,), REASONING, 1.0, [-1, -1], [3, 3]),
         ((DOCUMENTS,), CHAT, 1.0, [-1] * 5, [1, 1, 1, 1, 3]),
-        # With 0.999 s passes, the controller evaluates on every sixth pass, as under monitor lag.
+        # With 0.999 s passes, the monitor passes run ahead of the controller's steps.
         ((), (4, 1200, 300), 0.999, [1, 1, 1, 1], [1, 1, 1, 3]),
     ],
     ids=[
@@ -366,6 +405,28 @@ def test_later_departure_move_keeps_decode_within_expand(phases):
     phases(300, *CHAT)
 
     assert [heading for _, heading in phases(120, 8, 2000, 200)] == [1]
+
+
+@pytest.mark.parametrize("pass_s", [1.0, 0.999])
+def test_early_monitor_passes_keep_phase_change_settle_time(phases, clock, pass_s):
+    phases(300, *CHAT, pass_s=pass_s)
+    shifted = clock()
+
+    moves = phases(300, 4, 1200, 300, pass_s=pass_s)
+
+    assert [heading for _, heading in moves] == [1, 1, 1, 1]
+    assert moves[-1][0] - shifted < 46.0
+
+
+def test_early_monitor_passes_keep_moves_to_decode_one_cooldown_apart(phases):
+    for phase in (CHAT, DOCUMENTS):
+        phases(300, *phase, pass_s=0.999)
+
+    moves = phases(300, *REASONING, pass_s=0.999)
+
+    assert [heading for _, heading in moves] == [-1, -1, -1, -1]
+    first, second, third, _ = (at for at, _ in moves)
+    assert (round(second - first, 3), round(third - second, 3)) == (10.989, 10.989)
 
 
 def test_window_prefill_surge_lifts_decode_limit(fleet, clock):
