@@ -78,8 +78,6 @@ class GlobalScheduler:
         self.switch_holds: dict[str, float] = {}
         self.switch_hold_s = 15.0
         self.stale_handoff: Callable[[str, str], bool] | None = None
-        # Build of each engine while the router accepts two engine builds, else None.
-        self.builds: dict[str, str] | None = None
         self.recheck_cache_evidence: Callable[[Request, float], None] | None = None
         self.roles = RoleChanges(self, flip_history)
         self.unserved = 0
@@ -124,6 +122,15 @@ class GlobalScheduler:
     @pinned.setter
     def pinned(self, pinned: frozenset[str]) -> None:
         self.availability.pinned = pinned
+
+    @property
+    def builds(self) -> dict[str, str] | None:
+        """Build of each engine while the router accepts two engine builds, else None."""
+        return self.availability.builds
+
+    @builds.setter
+    def builds(self, builds: dict[str, str] | None) -> None:
+        self.availability.builds = builds
 
     def other_builds(self, iid: str | None) -> set[str]:
         """Engines of a build other than an engine's, while two builds are accepted."""

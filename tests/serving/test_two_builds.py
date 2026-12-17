@@ -95,6 +95,27 @@ async def test_queued_prefill_takes_build_once_its_decode_engine_returns(
     assert (journal()[0]["prefill_iid"], journal()[0]["decode_iid"]) == ("p1", "d1")
 
 
+@pytest.mark.parametrize(
+    ("pin", "ejected", "last"),
+    [(True, "p0", "d1"), (False, "d1", "d0")],
+    ids=["pinned", "unpinned"],
+)
+async def test_last_decode_engine_of_serving_build_stays_live(
+    build, connect, make_config, two_builds, pin, ejected, last
+):
+    fleet = [("p0", Role.PREFILL), ("p1", Role.PREFILL), ("d0", Role.DECODE), ("d1", Role.DECODE)]
+    app = build(make_config(fleet, pin=pin))
+    router = app.state.router
+    two_builds(router, ["p1", "d1"])
+    router.scheduler.eject(ejected, "liveness")
+    client = await connect(app)
+
+    held = router.scheduler.quarantine(last, 60.0)
+    response = await client.post("/v1/completions", json=PROMPT)
+
+    assert (held, response.status_code) == (False, 200)
+
+
 async def test_decode_seat_check_counts_build_of_prefill_engine(
     build, connect, make_config, journal, two_builds
 ):
@@ -224,3 +245,25 @@ async def test_transfer_refresh_holds_consumer_of_build_without_fresh_one(sglang
     refresh_consumers(router)
 
     assert router.transfer_refresh.held == "d1"
+
+
+async def test_transfer_refresh_keeps_last_decode_engine_of_serving_build(
+    build, connect, make_config, engines, two_builds
+):
+    fleet = [("p0", Role.PREFILL), ("p1", Role.PREFILL), ("p2", Role.PREFILL)]
+    fleet += [("d0", Role.DECODE), ("d1", Role.DECODE)]
+    app = build(make_config(fleet, backend="sglang", connector="mooncake"))
+    router = app.state.router
+    two_builds(router, ["p1", "p2", "d1"])
+    client = await connect(app)
+    await make_stale(router, engines, ("p2", "d1"))
+    for iid in ("p0", "p2"):
+        router.scheduler.eject(iid, "liveness")
+    # A readmission of p2 that found its path to d1 stale waits for d1's refresh.
+    router.transfer_refresh.waiting.add("p2")
+    router.monitor.instances["d1"].decode["r0"] = Request("r0", 8)
+
+    refresh_consumers(router)
+    response = await client.post("/v1/completions", json=PROMPT)
+
+    assert (router.transfer_refresh.held, response.status_code) == (None, 200)
