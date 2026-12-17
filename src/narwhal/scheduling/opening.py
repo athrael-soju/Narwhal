@@ -28,7 +28,6 @@ REFERENCE_OUTPUT_TOKENS = 256
 
 def reference_prompts(profiles: Sequence[Profile]) -> tuple[int, ...] | None:
     """Prompt lengths for pricing the opening split, or None for disjoint measured ranges."""
-    # Shortest, geometric mean and longest prompt inside every profile's measured range.
     shortest = [p.prefill_min_tokens for p in profiles]
     longest = [p.prefill_max_tokens for p in profiles]
     if None in shortest or None in longest:
