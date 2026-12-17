@@ -22,6 +22,7 @@ class Cohort(Generic[T]):
     count: int = 1
     overflow: bool = False
     # Observation times in ascending order, kept once the cohort holds a second observation.
+    # Each retained observation adds about 8 bytes, so memory grows with the arrival rate.
     times: array[float] | None = None
 
 

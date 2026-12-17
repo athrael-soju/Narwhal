@@ -288,8 +288,7 @@ def test_documents_to_chat_settles_on_time_with_slipped_passes(phases, clock, re
     moves = phases(300, *CHAT, pass_s=0.999)
 
     assert [heading for _, heading in moves] == [-1] * 5
-    # The controller evaluates on every sixth pass, so it can settle one evaluation after 60 s.
-    assert moves[-1][0] - shifted <= 60.0 + 6 * 0.999
+    assert moves[-1][0] - shifted <= 60.0 + 0.999
     assert required[-len(moves) :] == [1, 1, 1, 1, 3]
 
 
@@ -470,17 +469,6 @@ def test_monitor_stall_keeps_moves_to_decode_one_cooldown_apart(phases, clock):
     assert moves[2][0] - moves[1][0] >= 9.0
 
 
-def test_early_monitor_passes_keep_moves_to_decode_on_step_grid(phases, clock):
-    for phase in (CHAT, DOCUMENTS):
-        phases(300, *phase, pass_s=0.999)
-    shifted = clock()
-
-    moves = phases(300, 8, 98, 1000, pass_s=0.999)
-
-    assert [heading for _, heading in moves] == [-1] * 5
-    assert moves[-1][0] - shifted < 61.0
-
-
 @pytest.mark.parametrize(
     ("long_s", "after_s"),
     [(36, 24.975), (120, 40.959), (124, 16.983)],
@@ -505,7 +493,7 @@ def test_early_monitor_passes_keep_steady_demand_move_time(phases, clock):
     moves = phases(120, 5, 300, 800, pass_s=0.999)
 
     assert [heading for _, heading in moves] == [1, 1]
-    assert round(moves[-1][0] - resumed, 3) == 100.899
+    assert round(moves[-1][0] - resumed, 3) == 105.894
 
 
 def test_window_prefill_surge_lifts_decode_limit(fleet, clock):

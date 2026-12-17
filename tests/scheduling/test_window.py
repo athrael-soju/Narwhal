@@ -141,7 +141,7 @@ def test_evidence_counts_observations_at_or_after_a_time(clock, window):
     assert window.evidence(since=1000.2) == (3, 1000.4)
 
 
-def test_evidence_skips_a_straddling_cohort_whose_last_observation_moved(clock, window):
+def test_evidence_skips_a_cohort_whose_last_observation_moved(clock, window):
     window.add(1)
     clock.advance(0.4)
     last = window.add(1)
@@ -193,23 +193,36 @@ def test_count_from_inside_a_bucket(clock, window):
     assert window.count() == 6
 
 
-def test_cutoff_inside_a_cohort_skips_its_earlier_observations(window):
-    for at in (999.8, 999.2, 999.6, 999.4):
+@pytest.mark.parametrize("order", [(999.8, 999.2, 999.6, 999.4), (999.4, 999.8, 999.2, 999.6)])
+def test_cutoff_inside_a_cohort_skips_its_earlier_observations(window, order):
+    for at in order:
         window.add(1, at=at)
 
     assert window.count(since=999.5) == 2
+    assert window.count(since=999.6) == 2
     assert [(row.count, row.first) for row in window.rows(since=999.5)] == [(2, 999.6)]
     assert window.evidence(since=999.5) == (2, 999.6)
 
 
-def test_count_at_a_cutoff_follows_a_replaced_observation(window):
+def test_cutoff_inside_the_overflow_cohort_skips_its_earlier_observations(window):
+    for value, at in ((1, 999.1), (2, 999.1), (3, 999.2), (4, 999.8)):
+        window.add(value, at=at)
+
+    assert window.count(since=999.5) == 1
+    assert [(row.value, row.count, row.overflow) for row in window.rows(since=999.5)] == [
+        (4, 1, True)
+    ]
+
+
+@pytest.mark.parametrize(("moved", "kept"), [(999.8, 2), (999.2, 1)])
+def test_count_at_a_cutoff_follows_a_replaced_observation(window, moved, kept):
     row = window.add(1, at=999.2)
     window.add(1, at=999.8)
 
-    window.replace(row, 2, at=999.8)
+    window.replace(row, 2, at=moved)
 
     assert window.count(since=999.5) == 1
-    assert [(r.value, r.count) for r in window.rows(since=999.5)] == [(2, 1)]
+    assert [(r.value, r.count) for r in window.rows(since=999.5)] == [(kept, 1)]
 
 
 def test_count_after_replace(clock, window):
