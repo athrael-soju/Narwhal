@@ -1,1 +1,1 @@
-On single-host SSH fleets over `ucx_tcp`, `narwhal deploy plan` and `run` price first-token KV transfers using a reused calibration instead of 3 GB/s. The calibration must include at least two prompt lengths, with the longest at or above the maximum in `spec.calibration.inputTokens`.
+On single-host SSH fleets over `ucx_tcp`, `narwhal deploy plan` and `run` price first-token KV transfers from a reused calibration instead of 3 GB/s. The calibration needs at least two prompt lengths reaching the maximum in `spec.calibration.inputTokens`.

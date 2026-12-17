@@ -1,1 +1,1 @@
-For vLLM engines publishing cache events, Narwhal sets `buffer_steps` to `1000` in `--kv-events-config` instead of 10,000. The attestation sidecar also caps replay history at 1,000 batches (100,000 identities, about 5 MiB instead of 52 MiB). Routers that fall behind resynchronize from `GET /v1/residency`.
+Narwhal sets `buffer_steps` to `1000` in vLLM's `--kv-events-config` and caps the attestation sidecar at 1,000 batches (about 5 MiB instead of 52 MiB). Routers that fall behind that replay window resynchronize from `GET /v1/residency`.

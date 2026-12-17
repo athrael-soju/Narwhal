@@ -1,1 +1,1 @@
-**Engine GPU monitoring:** Prometheus scrapes per-engine GPU utilization, memory, and power from the Data Center GPU Manager (DCGM) exporter (`spec.ssh.monitoring.gpuExporterPort`, `monitoring.gpuMetrics.enabled`, or `--engine-gpu`), and Grafana adds GPU busy and power columns plus a collapsed GPUs row.
+**Engine GPU monitoring:** Prometheus scrapes per-engine GPU utilization, memory, and power from DCGM, and Grafana adds GPU panels and engine-table columns.

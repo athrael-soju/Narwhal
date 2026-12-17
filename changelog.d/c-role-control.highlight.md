@@ -1,1 +1,1 @@
-**Opening splits and faster role transitions:** Routers starting without a state handoff move decode engines to prefill once to reach an opening split (`controller.opening_prefill`, `spec.controller.openingPrefill` on Kubernetes), while the role controller excludes leftover prefill-engine requests from decode load and applies multi-move departures sooner.
+**Opening splits and faster role shifts:** Cold-starting routers move decode engines once to an opening prefill split (`controller.opening_prefill`), and role control responds faster during surges and multi-move departures.
