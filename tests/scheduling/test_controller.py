@@ -500,6 +500,18 @@ def test_a_projected_ttft_breach_moves_a_decode_engine_to_prefill_at_once(queued
     assert queued.prefill_risk_pending is True
 
 
+def test_a_projected_ttft_breach_moves_to_prefill_in_a_decode_departure(queued, clock):
+    departure = Departure(-1, clock() - 30.0, moved=True)
+    queued.reactive.departure = departure
+    queued.note_prefill_risk(queued.monitor.waiting["q2"])
+
+    moved = queued.step(urgent=True)
+
+    assert (moved.role if moved else None) is Role.PREFILL
+    assert last_decision(queued)["eligibility_rule"] == "projected_ttft_recovery"
+    assert queued.reactive.departure == departure
+
+
 def test_surge_releases_held_reverse_on_incomplete_demand(queued, clock):
     queued.saw_arrival(3000, wanted_len=0, at=clock() - 1.0)
     queued.reactive.departure = Departure(-1, clock() - 30.0, moved=True)

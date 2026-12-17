@@ -245,7 +245,8 @@ class ReactivePolicy:
         held_reverse = {
             candidate.prefill
             for candidate in adjacent
-            if departure is not None
+            if prefill_recovery is None
+            and departure is not None
             and departure.moved
             and departure.leading
             and candidate.prefill - current_p == -departure.heading

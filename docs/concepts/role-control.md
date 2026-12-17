@@ -138,7 +138,7 @@ A split is settled while every adjacent split improves the objective by less tha
 While a departure leads, the controller:
 
 - Scores its first move on recent demand, and its later moves from one confirmation period in, or at once if the departure reverses.
-- After the first move, blocks the reverse move, except to prefill in a prefill surge, with a reason such as `departure toward decode holds the reverse move`.
+- After the first move, blocks the reverse move, except to prefill in a prefill surge or an [urgent evaluation](#projected-ttft), with a reason such as `departure toward decode holds the reverse move`.
 
 A departure ends `controller.reactive.window_s` after it starts, or earlier if recent demand stops favoring its direction before the first move. After the first move, the departure keeps leading through fewer than `controller.reactive.min_arrivals` recent arrivals, and stops leading when, for `controller.reactive.step_s`, recent demand favors the reverse direction or matches the window demand.
 
@@ -216,13 +216,12 @@ In both urgent evaluations, the controller records `held` when an available engi
 
 When a request arrives, the controller projects its time to first token. The projection assigns each waiting request, oldest first, to the prefill engine that would finish it earliest, after the prefill work already on the engines. When the projection exceeds `slo.ttft_s`, the controller schedules an evaluation ahead of the next regular one.
 
-The urgent evaluation projects the worst waiting request again and runs only while that projection exceeds `slo.ttft_s`. It considers only a move of one decode engine to prefill. It admits the move after one evaluation when all of these are true:
+The urgent evaluation projects the worst waiting request again and runs only while that projection exceeds `slo.ttft_s`. It considers only a move of one decode engine to prefill. It admits the move after one evaluation, also during a [departure](#recent-demand), when all of these are true:
 
 - The projected TTFT is lower with the extra prefill engine, whichever decode engine moves.
 - The decode ratio after the move is at most `controller.thresholds.shrink`, or the objective improves.
 - The split keeps the role floors, the decode profiles cover its work and the tokens on each remaining decode engine fit the KV capacity.
 - The [demand evidence](#demand-evidence) has no blocking gate.
-- No departure toward decode blocks the reverse move.
 
 After such a move, the controller projects again and schedules another urgent evaluation when the breach remains.
 
