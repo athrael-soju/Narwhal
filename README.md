@@ -6,22 +6,10 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/license-Apache--2.0-blue" alt="Apache-2.0 license">
-  <img src="https://img.shields.io/badge/python-3.11%20%7C%203.12%20%7C%203.13%20%7C%203.14%20%7C%203.15-blue" alt="Python 3.11 through 3.15">
-  <img src="https://img.shields.io/badge/style-ruff-261230" alt="Lint and format by ruff">
-  <img src="https://img.shields.io/badge/types-mypy-blue" alt="Types checked with mypy">
   <a href="https://pypi.org/project/narwhal-inference/"><img src="https://img.shields.io/pypi/v/narwhal-inference" alt="Latest PyPI version"></a>
+  <img src="https://img.shields.io/badge/license-Apache--2.0-blue" alt="Apache-2.0 license">
   <a href="https://scorecard.dev/viewer/?uri=github.com/athrael-soju/Narwhal"><img src="https://api.scorecard.dev/projects/github.com/athrael-soju/Narwhal/badge" alt="OpenSSF Scorecard"></a>
-  <a href="https://www.bestpractices.dev/projects/17698"><img src="https://www.bestpractices.dev/projects/17698/badge" alt="OpenSSF Best Practices"></a>
-</p>
-
-<p align="center">
-  <a href="https://narwhal-inference.com"><img src="https://img.shields.io/badge/Website-0f766e" alt="Website"></a>
   <a href="https://docs.narwhal-inference.com/"><img src="https://img.shields.io/badge/Documentation-0f766e" alt="Documentation"></a>
-  <a href="https://docs.narwhal-inference.com/deploy/"><img src="https://img.shields.io/badge/Deployment-0f766e" alt="Deployment"></a>
-  <a href="https://docs.narwhal-inference.com/reference/#http-api"><img src="https://img.shields.io/badge/API%20reference-0f766e" alt="API reference"></a>
-  <a href="https://github.com/athrael-soju/Narwhal/issues"><img src="https://img.shields.io/badge/Issues-0f766e" alt="Issues"></a>
-  <a href="https://github.com/athrael-soju/Narwhal/blob/main/CONTRIBUTING.md"><img src="https://img.shields.io/badge/Contributing-0f766e" alt="Contributing"></a>
 </p>
 
 ## What is Narwhal?
@@ -29,49 +17,47 @@
 Narwhal is a disaggregated inference framework. It hot-swaps prefill and decode roles as demand changes, without reloading model weights. It runs on a [single GPU](https://docs.narwhal-inference.com/deploy/local/) or across [multi-node deployments](https://docs.narwhal-inference.com/deploy/).
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/athrael-soju/Narwhal/main/docs/assets/demo/narwhal-dev.gif" alt="A terminal session. narwhal deploy init --target local downloads the engine and a model, and narwhal deploy run --target local starts four engines and a router. narwhal dev ask answers that the capital of France is Paris and names the engines that served prefill and decode. narwhal dev demo sends long replies, then long prompts. Its live view shows one engine moving from prefill to decode under long replies, then two engines moving to prefill under long prompts, which leaves three prefill engines and one decode engine. narwhal deploy down --target local --delete stops the fleet and deletes its run directory" width="100%">
+  <img src="https://raw.githubusercontent.com/athrael-soju/Narwhal/main/docs/assets/demo/narwhal-dev-roles.gif" alt="The live view of narwhal dev demo on four llama.cpp engines, two prefill and two decode. Under long replies one engine moves from prefill to decode. When long prompts arrive, two engines move to prefill, which leaves three prefill engines and one decode engine after five role switches" width="100%">
 </p>
 
 ## Try it out
+
+On Linux, WSL2 or an Apple silicon Mac, with Python 3.11 or newer, no GPU needed:
+
+```bash
+python -m pip install narwhal-inference
+narwhal dev demo
+```
+
+`demo` downloads the engine and a model under one billion parameters (0.3 GB on the CPU, 1.0 GB with CUDA 12) and starts four llama.cpp engines and a router. It sends long replies for 30 seconds, then long prompts for 30 seconds, and its live view shows engines changing roles as the workload shifts.
 
 <p align="center">
   <a href="https://codespaces.new/athrael-soju/Narwhal?quickstart=1"><img src="https://github.com/codespaces/badge.svg" alt="Open in GitHub Codespaces"></a>
 </p>
 
-The button opens a codespace with Narwhal installed. Run the commands below in its terminal; the fleet runs on the CPU. On your own machine, [install Narwhal](#installing) first.
+Or skip the install: the button opens a codespace with Narwhal installed, where the same command runs on the CPU.
 
-A development fleet consists of two to eight llama.cpp engines and a router on a single Linux, WSL2 or Apple silicon macOS host. It uses an NVIDIA GPU, the GPU of the Mac through Metal, or the CPU alone. This command sets up the fleet, starts it and sends it a demonstration workload:
-
-```bash
-narwhal dev demo
-```
-
-`demo` writes the fleet file `runs/dev/fleet.yaml` and downloads the engine and a model under one billion parameters (0.3 GB with the CPU build of the engine, 1.0 GB with the CUDA 12 build). It starts four engines, or the number that `--engine-count` sets, then sends long replies for 30 seconds and long prompts for 30 seconds. The live view shows engines changing roles as the workload moves from long replies to long prompts.
-
-Manage the fleet with the deployed-fleet commands and `--target local`:
+Then ask the fleet something, and shut it down when you're done. `--delete` removes `runs/dev`, including its logs:
 
 ```bash
 narwhal dev ask "What is the capital of France?"
-narwhal deploy status --target local
-```
-
-`ask` prints a reply and the engines that served its prefill and decode. To drive the fleet yourself, run `narwhal dev watch` in one terminal and `narwhal dev ask --repeat 200 --concurrency 8` in another.
-
-Copy any logs you want to keep first. This command shuts down the fleet and deletes `runs/dev`, including the fleet file, downloads, and logs:
-
-```bash
 narwhal deploy down --target local --delete
 ```
 
-To run two vLLM engines on one NVIDIA GPU instead, install the packages listed under `runtime.expected_packages` in [`small-cuda-v1.json`](https://github.com/athrael-soju/Narwhal/blob/main/src/narwhal/dev/small-cuda-v1.json). Then run `narwhal deploy init --target local --template small-cuda-v1.json`, followed by `narwhal deploy run --target local`. For SGLang or TensorRT-LLM, use `small-cuda-sglang-v1.json` or `small-cuda-trtllm-v1.json` and install the packages listed there. See [Installed templates](https://docs.narwhal-inference.com/reference/configuration/local/#installed-templates).
+To run vLLM, SGLang or TensorRT-LLM engines on one NVIDIA GPU instead, see [Installed templates](https://docs.narwhal-inference.com/reference/configuration/local/#installed-templates).
 
 If you found Narwhal useful, [drop a star](https://github.com/athrael-soju/Narwhal)!
 
-<p align="center">
-  <a href="https://docs.narwhal-inference.com/get-started/local-quick-start/"><img src="https://img.shields.io/badge/docs-Quick%20start-0f766e" alt="Quick start documentation"></a>
-  <a href="https://docs.narwhal-inference.com/reference/cli/dev/"><img src="https://img.shields.io/badge/docs-narwhal%20dev%20commands-0f766e" alt="narwhal dev and local fleet command reference"></a>
-  <a href="https://docs.narwhal-inference.com/reference/backends/"><img src="https://img.shields.io/badge/docs-vLLM%2C%20SGLang%20and%20TensorRT--LLM%20engines-0f766e" alt="vLLM, SGLang and TensorRT-LLM engine documentation"></a>
-</p>
+## How it compares
+
+The [evaluation](https://athrael.net/posts/evaluating-narwhal/) ran Narwhal v0.1.0, Dynamo Planner and Ray Serve LLM on identical six-engine hardware, under two request schedules whose mix changes quickly. The table shows the share of offered requests that met the SLO, with prefix caching on: a first token within 2.1 s and at most 45 ms per output token.
+
+| Workload | Narwhal | Dynamo Planner | Ray Serve LLM |
+| --- | --- | --- | --- |
+| Chat and documents | **76.2%** | 56.8% | 51.7% |
+| Mixed | **45.6%** | 21.7% | 37.1% |
+
+On mixed traffic, Narwhal's 95th-percentile time to first token was 11.3 s against 1.2 s for Ray Serve LLM.
 
 ## What it does
 
@@ -131,17 +117,6 @@ The role controller scores the current role split and each split that differs fr
 </p>
 
 ![Role controller changing engine roles with weights resident.](https://raw.githubusercontent.com/athrael-soju/Narwhal/main/docs/assets/architectures/hotswap.svg)
-
-## Evaluation
-
-The [evaluation](https://athrael.net/posts/evaluating-narwhal/) ran Narwhal v0.1.0, Dynamo Planner and Ray Serve LLM on identical six-engine hardware. It used two request schedules whose mix changes quickly. The table shows the share of offered requests that met the SLO, with prefix caching on. A request meets the SLO when it finishes normally, with a first token within 2.1 s and at most 45 ms per output token.
-
-| Workload<img width="162" height="1" alt=""> | Narwhal<img width="101" height="1" alt=""> | Dynamo Planner<img width="47" height="1" alt=""> | Ray Serve LLM<img width="59" height="1" alt=""> |
-| --- | --- | --- | --- |
-| Chat and documents | **76.2%** | 56.8% | 51.7% |
-| Mixed | **45.6%** | 21.7% | 37.1% |
-
-Each configuration ran once. On mixed traffic, Narwhal's 95th-percentile time to first token was 11.3 s against 1.2 s for Ray Serve LLM.
 
 ## Installing
 
