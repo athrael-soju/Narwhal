@@ -83,6 +83,7 @@ class ReactiveController:
         min_arrivals: int,
         demand_floor: float,
         step_s: float = 5.0,
+        monitor_interval_s: float = 1.0,
         movement_margin: float = 0.05,
         evidence_span_s: float = 60.0,
         evidence_max_span_s: float = 120.0,
@@ -99,6 +100,7 @@ class ReactiveController:
         self.min_arrivals = min_arrivals
         self.demand_floor = demand_floor
         self.step_s = step_s
+        self.monitor_interval_s = monitor_interval_s
         self.movement_margin = movement_margin
         self._last_step = clock()
         self.demand = DemandModel(
@@ -127,9 +129,12 @@ class ReactiveController:
         elapsed = now - self._last_step
         if elapsed < self.step_s:
             return False
-        # A late evaluation keeps the grid, so the next one can follow a pass later. After a
-        # whole missed step, the grid restarts at now.
-        self._last_step = now if elapsed >= 2 * self.step_s else self._last_step + self.step_s
+        # An evaluation at most one and a half monitoring intervals, and less than one step, after
+        # the start of its step keeps the grid. A later one restarts the grid at now, so each step
+        # starts at most one and a half intervals before its evaluation.
+        late = elapsed - self.step_s
+        on_grid = late <= 1.5 * self.monitor_interval_s and late < self.step_s
+        self._last_step = self._last_step + self.step_s if on_grid else now
         return True
 
     @property

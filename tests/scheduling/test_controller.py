@@ -128,6 +128,17 @@ def test_early_monitor_passes_keep_evaluations_on_step_grid(fleet, clock):
     assert evaluated_passes(controller, clock, 30, 0.999) == [6, 11, 16, 21, 26]
 
 
+@pytest.mark.parametrize(("late_s", "evaluated"), [(1.2, [1, 5]), (1.6, [1, 6])])
+def test_late_monitor_pass_keeps_step_grid_within_one_and_a_half_intervals(
+    fleet, clock, late_s, evaluated
+):
+    controller = fleet("PDDD", controller={"step_s": 5.0, "monitor_interval_s": 1.0})
+    controller.step()
+    clock.advance(4.0 + late_s)
+
+    assert evaluated_passes(controller, clock, 6, 1.0) == evaluated
+
+
 def test_long_gap_resumes_evaluations_without_catch_up(fleet, clock):
     controller = fleet("PDDD", controller={"step_s": 5.0})
     controller.step()
@@ -415,7 +426,7 @@ def test_early_monitor_passes_keep_phase_change_settle_time(phases, clock, pass_
     assert moves[-1][0] - shifted < 46.0
 
 
-def test_early_monitor_passes_keep_moves_to_decode_one_cooldown_apart(phases):
+def test_early_monitor_passes_keep_moves_to_decode_one_cooldown_apart_on_grid(phases):
     for phase in (CHAT, DOCUMENTS):
         phases(300, *phase, pass_s=0.999)
 
@@ -424,6 +435,18 @@ def test_early_monitor_passes_keep_moves_to_decode_one_cooldown_apart(phases):
     assert [heading for _, heading in moves] == [-1, -1, -1, -1]
     first, second, third, _ = (at for at, _ in moves)
     assert (round(second - first, 3), round(third - second, 3)) == (9.99, 9.99)
+
+
+def test_monitor_stall_keeps_moves_to_decode_one_cooldown_apart(phases, clock):
+    for phase in (CHAT, DOCUMENTS):
+        phases(300, *phase)
+    moves = phases(21, *CHAT)
+    clock.advance(7.0)
+
+    moves += phases(15, *CHAT)
+
+    assert [heading for _, heading in moves] == [-1, -1, -1]
+    assert moves[2][0] - moves[1][0] >= 9.0
 
 
 def test_early_monitor_passes_keep_moves_to_decode_on_step_grid(phases, clock):
