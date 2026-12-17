@@ -159,7 +159,7 @@ def test_serve_raises_open_file_limit_on_startup(limits, tmp_path):
     assert limits == [524288, 524288]
 
 
-def test_router_closes_an_idle_client_connection_after_620_s(
+def test_router_configures_a_620_s_keep_alive(
     fleet_file, router_token, attestation_key, monkeypatch
 ):
     document = json.loads(fleet_file.read_text())
