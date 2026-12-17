@@ -280,6 +280,7 @@ class NarwhalRouter:
             demand_floor=cfg.reactive_demand_floor,
             movement_margin=cfg.reactive_movement_margin,
             step_s=cfg.reactive_step_s,
+            monitor_interval_s=cfg.monitor_interval_s,
             evidence_span_s=cfg.reactive_evidence_span_s,
             evidence_max_span_s=cfg.reactive_evidence_max_span_s,
             evidence_min_arrivals=cfg.reactive_evidence_min_arrivals,

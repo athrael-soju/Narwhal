@@ -436,6 +436,10 @@ class RoleChanges:
         )
         self._panic_sustained = self._panic_sustained + 1 if armed else 0
 
+    def start_decode_cooldown(self, at: float) -> None:
+        """Start the decode cooldown at a time on the controller's step grid."""
+        self._last_p2d_flip = at
+
     def decode_move_waits(self) -> bool:
         """Whether cooldown or dwell blocks a move to decode."""
         now = self.scheduler._clock()

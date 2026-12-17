@@ -109,12 +109,9 @@ class ReactivePolicy:
         )
         if not decode_urgent:
             controller.scheduler.roles.observe_control_load(*observed_load)
-        if urgent is None and (
-            not advance_cadence or now - controller._last_step < controller.step_s
-        ):
+        due = advance_cadence and controller.advance_step(now)
+        if urgent is None and not due:
             return None
-        if advance_cadence:
-            controller._last_step = now
 
         if any(
             controller.monitor.pool(role) and not controller.scheduler.live_instances(role)
@@ -467,7 +464,7 @@ class ReactivePolicy:
             ):
                 self.balanced_since = None
             elif self.balanced_since is None:
-                self.balanced_since = now
+                self.balanced_since = controller.step_at
         steady_s = (
             now - self.balanced_since
             if self.balanced_since is not None and urgent is None
@@ -775,7 +772,7 @@ class ReactivePolicy:
         if not breaks_lead:
             self.lead_break_since = None
         elif self.lead_break_since is None:
-            self.lead_break_since = now
+            self.lead_break_since = controller.step_at
         if departure is not None and (
             now - departure.started_at >= controller.window_s
             or (not departure.moved and heading != departure.heading)
@@ -791,16 +788,16 @@ class ReactivePolicy:
             reverses = self._reverses(controller, now, heading)
             settled_s = controller.safety.evidence_span_s - (confirmation_s if reverses else 0.0)
             if now - self.settled_since >= settled_s:
-                self.departure = Departure(heading, now, reverses=reverses)
+                self.departure = Departure(heading, controller.step_at, reverses=reverses)
         if heading or window_gain >= margin:
             if self.unsettled_since is None:
-                self.unsettled_since = now
+                self.unsettled_since = controller.step_at
             if now - self.unsettled_since >= controller.step_s:
                 self.settled_since = None
         else:
             self.unsettled_since = None
             if self.settled_since is None:
-                self.settled_since = now
+                self.settled_since = controller.step_at
 
 
 def _decode_ratio(score: SplitScore) -> float:
