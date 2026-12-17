@@ -177,7 +177,7 @@ REASONING = (6, 200, 800)
         ((), LONG, 1.0, [1, 1, 1], [3, 1, 3]),
         ((LONG,), (4, 380, 1000), 1.0, [-1, -1], [3, 3]),
         ((LONG,), (5, 300, 800), 1.0, [-1], [3]),
-        ((LONG,), REASONING, 1.0, [-1, -1], [3, 3]),
+        ((LONG,), (6, 210, 800), 1.0, [-1, -1], [3, 3]),
         ((DOCUMENTS,), CHAT, 1.0, [-1] * 5, [1, 1, 1, 1, 3]),
         # With 0.999 s passes, the controller evaluates on every sixth pass, as under monitor lag.
         ((), (4, 1200, 300), 0.999, [1, 1, 1, 1], [1, 1, 1, 3]),
