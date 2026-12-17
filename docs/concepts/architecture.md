@@ -110,6 +110,8 @@ Every price comes from the engine profiles, which the deployment measures before
 
 The router's HTTP server duplicates each listening socket across 16 file descriptors and runs a listener on each, because uvloop accepts only one new connection per listener on each event loop turn.
 
+The router closes a client connection that stays idle for 620 s after a response. A client loses a request that it sends as the router closes the connection, so the router keeps idle connections open longer than clients reuse them. AIPerf reuses an idle connection for up to 300 s by default, and a client that reaches a router pair through HAProxy can reuse one for up to 600 s.
+
 ## Monitoring loop
 
 The monitoring loop runs one pass every `controller.monitor_interval_s`. Only the router that controls the fleet runs it. Each pass runs these stages in order:
