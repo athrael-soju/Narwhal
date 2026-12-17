@@ -237,7 +237,7 @@ REASONING = (6, 200, 800)
         "long-to-mixed",
         "long-to-reasoning",
         "documents-to-chat",
-        "chat-to-long-documents-slipped",
+        "chat-to-long-documents-early-passes",
     ],
 )
 def test_phase_change_settles_within_60_s(
@@ -435,6 +435,33 @@ def test_early_monitor_passes_keep_moves_to_decode_on_step_grid(phases, clock):
 
     assert [heading for _, heading in moves] == [-1] * 5
     assert moves[-1][0] - shifted < 61.0
+
+
+@pytest.mark.parametrize(
+    ("long_s", "after_s"),
+    [(36, 24.975), (120, 40.959), (124, 16.983)],
+    ids=["lead", "unsettled", "settled"],
+)
+def test_early_monitor_passes_keep_reverse_move_time(phases, clock, long_s, after_s):
+    phases(300, *CHAT, pass_s=0.999)
+    phases(long_s, *LONG, pass_s=0.999)
+    resumed = clock()
+
+    moves = phases(60, *CHAT, pass_s=0.999)
+
+    assert moves[0][1] == -1
+    assert round(moves[0][0] - resumed, 3) == after_s
+
+
+def test_early_monitor_passes_keep_steady_demand_move_time(phases, clock):
+    phases(300, *CHAT, pass_s=0.999)
+    phases(20, *LONG, pass_s=0.999)
+    resumed = clock()
+
+    moves = phases(120, 5, 300, 800, pass_s=0.999)
+
+    assert [heading for _, heading in moves] == [1, 1]
+    assert round(moves[-1][0] - resumed, 3) == 100.899
 
 
 def test_window_prefill_surge_lifts_decode_limit(fleet, clock):
