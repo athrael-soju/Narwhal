@@ -10,7 +10,8 @@ from typing import Any
 from narwhal.observability.metrics import families
 
 # dcgm-exporter 4.9.0 renamed its default fields and changed their units. For each reading, the
-# current name comes first, then the earlier one, each with the factor that converts it.
+# current name comes first, then the earlier one, each with the factor that converts its value to
+# the reading's unit.
 READINGS = {
     "utilization": (("DCGM_FI_DEV_GPU_UTIL_RATIO", 1.0), ("DCGM_FI_DEV_GPU_UTIL", 0.01)),
     "power_w": (("DCGM_FI_DEV_BOARD_POWER_WATTS", 1.0), ("DCGM_FI_DEV_POWER_USAGE", 1.0)),

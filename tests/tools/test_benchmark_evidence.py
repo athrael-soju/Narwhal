@@ -279,7 +279,7 @@ def test_shareable_evidence_leaves_out_the_gpu_uuids(collect):
     assert UUID not in json.dumps(shareable)
 
 
-def test_evidence_without_gpu_exporters_records_no_gpu_usage(collect):
+def test_evidence_without_gpu_exporters_leaves_out_gpu_usage(collect):
     evidence, shareable = collect(None, SLO)
 
     assert evidence["gpu"] is None
@@ -302,7 +302,7 @@ def test_evidence_without_a_qualified_request_leaves_energy_per_request_unknown(
     [{"url": "http://down:9400/metrics", "gpus": [UUID]}, EXPORTERS["n1"] | {"gpus": [SILENT]}],
     ids=["scrape-fails", "gpu-absent"],
 )
-def test_evidence_without_a_gpu_reading_records_no_gpu_usage(collect, exporter):
+def test_evidence_without_gpu_reading_leaves_out_gpu_usage(collect, exporter):
     evidence, _ = collect({"n1": exporter}, SLO)
 
     assert evidence["gpu"] is None
@@ -383,7 +383,7 @@ def test_evidence_of_one_gpu_read_leaves_energy_unknown(collect):
     assert (gpu["span_s"], gpu["energy_j"]) == (0.0, None)
 
 
-def test_shareable_evidence_names_engines_as_the_role_timeline_does(collect):
+def test_shareable_evidence_engine_names_match_role_timeline(collect):
     _, shareable = collect(EXPORTERS, SLO, {"prefill": ["n2"], "decode": ["n1"]})
 
     [entry] = shareable["role_timeline"]
@@ -391,7 +391,7 @@ def test_shareable_evidence_names_engines_as_the_role_timeline_does(collect):
 
 
 @pytest.mark.usefixtures("unreadable")
-def test_evidence_without_gpu_exporters_reads_no_client_records(collect):
+def test_evidence_without_gpu_exporters_skips_client_records(collect):
     evidence, _ = collect(None, SLO)
 
     assert "gpu_records_error" not in [item["kind"] for item in evidence["diagnostics"]]

@@ -185,7 +185,7 @@ def test_plan_refuses_a_model_dtype_the_engines_do_not_load(fleet_file, deploy, 
 
 
 def launched(fleet_file, *entries):
-    """Add spec.engines.launch entries of names and values to the fleet file."""
+    """Add each name and value pair to the fleet file as a spec.engines.launch entry."""
     items = "".join(f"      - name: {name}\n        value: {value}\n" for name, value in entries)
     text = fleet_file.read_text()
     fleet_file.write_text(text.replace("\n  slo:", f"\n    launch:\n{items}  slo:", 1))
@@ -349,7 +349,7 @@ def test_plan_estimates_from_the_model_option_without_reading_the_host(
 
 @pytest.mark.parametrize("action", ["plan", "run"])
 @pytest.mark.parametrize("named", [True, False], ids=["named", "derived"])
-def test_plan_and_run_estimate_with_the_inputs_the_runner_receives(
+def test_plan_and_run_pass_calibrate_inputs_to_estimate(
     fleet_file, deploy, checked, monkeypatch, action, named
 ):
     if not named:

@@ -144,7 +144,7 @@ def test_an_sglang_chat_frame_that_ends_the_answer_counts_as_output(reason, bear
 @pytest.mark.parametrize(
     ("reason", "bearing"), [(None, True), ("abort", False)], ids=["open", "abort"]
 )
-def test_empty_sglang_chunk_with_logprobs_counts_as_output(reason, bearing):
+def test_empty_sglang_chunk_with_logprobs_counts_unless_aborted(reason, bearing):
     choice = {"delta": {"content": None}, "logprobs": {"content": [{}]}, "finish_reason": reason}
     event = SseEvent("", {"choices": [choice]})
 

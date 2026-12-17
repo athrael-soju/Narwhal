@@ -131,13 +131,13 @@ def test_new_prefill_engine_with_stalled_streams_keeps_role(prefill_heavy, reque
 
 @pytest.fixture
 def required() -> list[int]:
-    """Confirmations that each move of the phases replay required."""
+    """Required confirmation count of each move in the phases replay."""
     return []
 
 
 @pytest.fixture
 def phases(build, controller_for, clock, required):
-    """Replay of arrival phases through a controller of eight engines, returning its moves."""
+    """Function that replays arrival phases on eight engines and returns the controller's moves."""
     scheduler = build("PDDDDDDD", thresholds=Thresholds(cooldown_s=10.0, sustained_intervals=3))
     controller = controller_for(
         scheduler,
@@ -461,7 +461,7 @@ def test_an_evaluation_restores_the_prefill_floor_first(fleet):
     assert controller.within_floors(4) is False
 
 
-def test_later_departure_move_with_ejected_engine_moves(fleet, offer, clock):
+def test_later_departure_move_ignores_ejected_engine(fleet, offer, clock):
     controller = fleet("PPDDD")
     controller.scheduler.eject("d4", "drift")
     offer(controller, 30, 1000, 10)
