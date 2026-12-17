@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import time
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
@@ -536,7 +537,7 @@ class InstanceMonitor:
 
     def _lent_overlap(self, iid: str, since: float, until: float) -> float:
         """Seconds between two times in which an engine ran prefill lent to others."""
-        return sum(
+        return math.fsum(
             max(0.0, min(until, w.end) - max(since, w.start)) for w in self._lent.get(iid, ())
         )
 
@@ -575,7 +576,7 @@ class InstanceMonitor:
         profile = self.profiles.get(iid) if self.profiles is not None else None
         if not windows or profile is None or profile.decode_prefill_slowdown is None:
             return gap
-        overlap = sum(max(0.0, min(until, w.end) - max(since, w.start)) for w in windows)
+        overlap = math.fsum(max(0.0, min(until, w.end) - max(since, w.start)) for w in windows)
         return max(0.0, gap - profile.decode_prefill_slowdown * overlap)
 
     def _stop_decoding(self, iid: str, leg: Request) -> None:
@@ -628,7 +629,11 @@ class InstanceMonitor:
         """Mean handoff delay in the last closed interval."""
         windows = [self._handoffs[iid] for iid in iids]
         handoffs = sum(w.published_count for w in windows)
-        return sum(w.published * w.published_count for w in windows) / handoffs if handoffs else 0.0
+        return (
+            math.fsum(w.published * w.published_count for w in windows) / handoffs
+            if handoffs
+            else 0.0
+        )
 
     def stalled_gap(self, iid: str) -> float:
         """Longest time since the last token among the running streams of an engine."""
