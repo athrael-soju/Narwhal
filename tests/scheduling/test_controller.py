@@ -512,6 +512,15 @@ def test_a_projected_ttft_breach_moves_to_prefill_in_a_decode_departure(queued, 
     assert queued.reactive.departure == departure
 
 
+def test_a_slot_wait_refusal_in_a_prefill_departure_holds(refused, clock):
+    controller = refused()
+    controller.reactive.departure = Departure(1, clock() - 30.0, moved=True)
+    assert controller.note_slot_refusal() is True
+
+    assert controller.step(urgent=True) is None
+    assert last_decision(controller)["reason"] == "departure toward prefill holds the reverse move"
+
+
 def test_surge_releases_held_reverse_on_incomplete_demand(queued, clock):
     queued.saw_arrival(3000, wanted_len=0, at=clock() - 1.0)
     queued.reactive.departure = Departure(-1, clock() - 30.0, moved=True)

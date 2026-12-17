@@ -216,7 +216,7 @@ In both urgent evaluations, the controller records `held` when an available engi
 
 When a request arrives, the controller projects its time to first token. The projection assigns each waiting request, oldest first, to the prefill engine that would finish it earliest, after the prefill work already on the engines. When the projection exceeds `slo.ttft_s`, the controller schedules an evaluation ahead of the next regular one.
 
-The urgent evaluation projects the worst waiting request again and runs only while that projection exceeds `slo.ttft_s`. It considers only a move of one decode engine to prefill. It admits the move after one evaluation, also during a [departure](#recent-demand), when all of these are true:
+The urgent evaluation projects the worst waiting request again and runs only while that projection exceeds `slo.ttft_s`. It considers only a move of one decode engine to prefill. Inside or outside a [departure](#recent-demand), it admits the move after one evaluation when all of these are true:
 
 - The projected TTFT is lower with the extra prefill engine, whichever decode engine moves.
 - The decode ratio after the move is at most `controller.thresholds.shrink`, or the objective improves.
