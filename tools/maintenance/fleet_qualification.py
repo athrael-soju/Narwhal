@@ -562,7 +562,7 @@ class Qualification:
 
 
 def monitoring_settings(fleet: Path) -> dict[str, Any]:
-    """The spec.ssh.monitoring section of a fleet file."""
+    """Settings in the spec.ssh.monitoring section of a fleet file."""
     spec = (yaml.safe_load(fleet.read_text()) or {}).get("spec") or {}
     return (spec.get("ssh") or {}).get("monitoring") or {}
 

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -76,3 +78,13 @@ def write_fleet(out: Path, engines: list[dict], shape: Shape) -> Path:
             )
         )
     return path
+
+
+def main() -> None:
+    """Write the fleet file and profiles for the engines and shape read from stdin."""
+    request = json.load(sys.stdin)
+    write_fleet(Path(sys.argv[1]), request["engines"], Shape(**request["shape"]))
+
+
+if __name__ == "__main__":
+    main()

@@ -417,7 +417,7 @@ def test_model_refuses_an_argument_that_names_no_checkpoint(argument, cause):
     ],
     ids=["model", "launch-cap", "two-hosts", "one-host", "one-host-nvlink", "nvlink-hosts", "none"],
 )
-def test_context_length_caps_the_model_context_where_the_kv_leaves_the_gpus(
+def test_context_length_caps_model_context_by_launch_and_kv_path(
     config, transport, placement, context, source
 ):
     found, where = deploy_init.context_length(config, "cfg", transport, **placement)
@@ -427,7 +427,7 @@ def test_context_length_caps_the_model_context_where_the_kv_leaves_the_gpus(
 
 
 @pytest.mark.parametrize("declared", [4096, 8192], ids=["below-cap", "at-cap"])
-def test_context_length_keeps_a_ucx_tcp_context_at_or_below_the_cap(declared):
+def test_context_length_keeps_ucx_tcp_context_within_cap(declared):
     config = {"max_position_embeddings": declared}
 
     found = deploy_init.context_length(config, "cfg", "ucx_tcp")
@@ -444,7 +444,7 @@ def test_context_length_keeps_a_ucx_tcp_context_at_or_below_the_cap(declared):
     ],
     ids=["one-host-nvlink", "one-host", "two-hosts-nvlink"],
 )
-def test_ssh_init_keeps_the_model_context_only_on_one_host_with_nvlink(
+def test_ssh_init_keeps_model_context_only_on_one_nvlink_host(
     init, host, observation, hosts, nvlink, context, source
 ):
     for number, name in enumerate(hosts, 1):

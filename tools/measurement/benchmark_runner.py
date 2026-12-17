@@ -265,8 +265,8 @@ def wait_for_drain(
 
 
 CLIENT_GRACE_S = 10.0
-# Shorter than the 5 s keep-alive of the engine and router servers, so no request reuses a
-# connection that the server is closing.
+# Shorter than the 5 s keep-alive of the engine servers and the 620 s of the router, so no
+# request reuses a connection that the server is closing.
 KEEPALIVE = httpx.Limits(keepalive_expiry=4.0)
 
 

@@ -70,7 +70,7 @@ LONG_TCP = {
     [({}, "exceeds"), ({"NARWHAL_KV_CACHE_DTYPE": "fp8"}, "fits")],
     ids=["auto", "fp8"],
 )
-def test_fp8_kv_cache_fits_target_auto_exceeds(tmp_path, launch, verdict):
+def test_long_tcp_prompt_fits_only_with_fp8_kv_cache(tmp_path, launch, verdict):
     arguments = argparse.Namespace(run=tmp_path)
 
     found = estimate(arguments, ENV | LONG_TCP | launch, CONFIG, "no model")
@@ -256,18 +256,18 @@ def calibrated_run(tmp_path):
 
 
 def one_host(directory, env=None, inputs=INPUTS):
-    """First-token deadline of the one-host estimate of a run directory."""
+    """First-token deadline that `estimate` returns on one host for a run directory."""
     arguments = argparse.Namespace(run=directory)
     env = ONE_HOST_ENV | {"NARWHAL_TTFT_S": "0.9"} | (env or {})
     return estimate(arguments, env, CONFIG, "no model", inputs=inputs).data["deadline_s"]
 
 
-# The worst candidate deadline at the longest length, and the 3 GB/s constant's deadline.
+# The worst candidate deadline at the longest length, and the deadline at the 3 GB/s constant.
 MEASURED, CONSTANT = 0.56, pytest.approx(0.6673, abs=1e-4)
 
 
 @pytest.mark.parametrize("env", [{}, MODEL], ids=["unnamed-model", "same-model"])
-def test_a_one_host_estimate_prices_the_calibration_of_its_run(calibrated_run, env):
+def test_one_host_estimate_prices_run_calibration(calibrated_run, env):
     assert one_host(calibrated_run(), env) == pytest.approx(MEASURED)
 
 
@@ -290,9 +290,7 @@ def test_a_one_host_estimate_prices_the_calibration_of_its_run(calibrated_run, e
         "malformed",
     ],
 )
-def test_a_one_host_estimate_keeps_the_constant_without_a_matching_calibration(
-    calibrated_run, fields, env
-):
+def test_one_host_estimate_keeps_constant_without_matching_calibration(calibrated_run, fields, env):
     assert one_host(calibrated_run(fields), env) == CONSTANT
 
 
@@ -376,7 +374,7 @@ def piped(directory):
         pytest.param({}, "ssh", None, None, id="no-inputs"),
     ],
 )
-def test_a_one_host_estimate_keeps_the_constant_where_the_runner_would_recalibrate(
+def test_one_host_estimate_keeps_constant_if_runner_would_recalibrate(
     calibrated_run, entry, target, inputs, change
 ):
     directory = calibrated_run(entry=entry, target=target)
@@ -386,7 +384,7 @@ def test_a_one_host_estimate_keeps_the_constant_where_the_runner_would_recalibra
     assert one_host(directory, inputs=inputs) == CONSTANT
 
 
-def test_a_one_host_estimate_without_a_run_record_keeps_the_constant(tmp_path):
+def test_one_host_estimate_without_run_record_keeps_constant(tmp_path):
     assert one_host(tmp_path) == CONSTANT
 
 
@@ -398,9 +396,7 @@ def test_a_one_host_estimate_without_a_run_record_keeps_the_constant(tmp_path):
     ],
     ids=["one-host-rdma", "two-hosts-tcp"],
 )
-def test_an_estimate_off_one_host_tcp_ignores_the_calibration_of_its_run(
-    calibrated_run, tmp_path_factory, env
-):
+def test_estimate_off_one_host_tcp_ignores_run_calibration(calibrated_run, tmp_path_factory, env):
     env = env | {"NARWHAL_TTFT_S": "60"}
     empty = tmp_path_factory.mktemp("empty")
 

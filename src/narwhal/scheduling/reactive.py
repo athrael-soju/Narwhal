@@ -245,7 +245,8 @@ class ReactivePolicy:
         held_reverse = {
             candidate.prefill
             for candidate in adjacent
-            if departure is not None
+            if prefill_recovery is None
+            and departure is not None
             and departure.moved
             and departure.leading
             and candidate.prefill - current_p == -departure.heading
@@ -905,7 +906,7 @@ class _Choice:
         return self.decode_surge and row[0].prefill < self.current_p and row[1] <= self.th.expand
 
     def surge_lifts_limit(self, row: Evaluation) -> bool:
-        """Whether the limit lifts for a surge row, after confirmation_s for settled_departure."""
+        """Whether a surge row lifts the source limit, after confirmation_s if settled_departure."""
         if (
             self.rule(row) == "settled_departure"
             and self.departure is not None

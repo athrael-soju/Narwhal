@@ -1,9 +1,10 @@
-"""Tests for `narwhal-serve` exit status, open file limits, and socket listeners."""
+"""Tests for `narwhal-serve` exit status, open file limits, listeners and idle connections."""
 
 from __future__ import annotations
 
 import asyncio
 import errno
+import json
 import logging
 import resource
 import socket
@@ -156,6 +157,23 @@ def test_serve_raises_open_file_limit_on_startup(limits, tmp_path):
     serve(["--fleet", str(tmp_path / "missing.json"), "--port", "0"])
 
     assert limits == [524288, 524288]
+
+
+def test_router_configures_a_620_s_keep_alive(
+    fleet_file, router_token, attestation_key, monkeypatch
+):
+    document = json.loads(fleet_file.read_text())
+    document["engine"]["attestation_key_path"] = str(attestation_key)
+    fleet_file.write_text(json.dumps(document))
+    started: list[uvicorn.Config] = []
+    monkeypatch.setattr(
+        cli.YieldingServer, "run", lambda server, sockets=None: started.append(server.config)
+    )
+
+    status = serve(["--fleet", str(fleet_file), "--port", "0"])
+
+    assert status == 0
+    assert [config.timeout_keep_alive for config in started] == [620]
 
 
 LIFESPAN: list[str] = []
