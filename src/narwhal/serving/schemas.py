@@ -261,7 +261,7 @@ class LoadOut(BaseModel):
         "fraction of `slo.ttft_s`"
     )
     decode: float = Field(
-        description="Mean decode load of the available engines in the decode role. An "
+        description="Mean decode load of the available decode engines. An "
         "engine's load is its observed token interval minus its idle interval, over "
         "`slo.tpot_s` minus the idle interval. The idle interval is that of the profile at no "
         "load times the engine's decode correction. Without a profile, or when the idle "
@@ -284,17 +284,12 @@ class ThresholdsOut(BaseModel):
         "restores `min_decode` skips it, and `panic_ratio` can lift it"
     )
     sustained_intervals: int = Field(
-        description="Consecutive evaluations that a regular move needs, unless "
-        "`controller.reactive.confirmations` is larger, "
-        "`controller.thresholds.sustained_intervals`. Urgent recoveries need one, as do a "
-        "`settled_departure` move from a role at most `shrink` "
-        "and a `source_shrink` move with complete demand from a role at most `shrink` to a "
-        "role at `expand` or above. The controller also makes a later departure move after "
-        "one evaluation from one confirmation period plus `controller.reactive.step_s` in, "
-        "when it scores the split past the move's target at least "
-        "`controller.reactive.movement_margin` lower on recent demand alone and the losing "
-        "role there is at most `expand`. `sustained_intervals` is also the length of the "
-        "panic streak, in controller calls"
+        description="Consecutive evaluations a regular move needs (unless "
+        "`controller.reactive.confirmations` is larger), from "
+        "`controller.thresholds.sustained_intervals`. It also sets the panic-streak length in "
+        "controller calls. Urgent recoveries and qualifying `settled_departure`, "
+        "`source_shrink`, or later departure moves need one evaluation. See "
+        "[Confirmations](../../concepts/role-control.md#confirmations)"
     )
     dwell_s: float = Field(
         description="Seconds an engine keeps its role after a change or a join, "

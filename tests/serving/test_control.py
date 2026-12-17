@@ -334,7 +334,6 @@ async def test_router_opens_at_configured_split(build, connect, make_config, tmp
 
 async def test_router_opens_at_profiled_split(build, connect, make_config, tmp_path):
     cfg = make_config(FOUR)
-    # At 1 ms of prefill per prompt token, the router opens two of the four engines at prefill.
     store = ProfileStore(cfg.profiles_path, load=False)
     for iid, _ in FOUR:
         store.put(dataclasses.replace(profile(iid), ttft_b=0.001))
