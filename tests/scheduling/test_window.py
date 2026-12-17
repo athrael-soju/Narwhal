@@ -130,7 +130,7 @@ def test_replace_returns_none_for_a_cohort_the_window_no_longer_holds(clock, win
     assert window.replace(cohort, 2, at=1000.0) is None
 
 
-def test_evidence_counts_later_cohorts_whole_and_a_straddling_cohort_once(clock, window):
+def test_evidence_counts_observations_at_or_after_a_time(clock, window):
     window.add(1)
     clock.advance(0.4)
     window.add(1)
@@ -191,6 +191,25 @@ def test_count_from_inside_a_bucket(clock, window):
     assert window.count(clock() - 3.5) == 5
     assert window.count(clock() - 1.15) == 1
     assert window.count() == 6
+
+
+def test_cutoff_inside_a_cohort_skips_its_earlier_observations(window):
+    for at in (999.8, 999.2, 999.6, 999.4):
+        window.add(1, at=at)
+
+    assert window.count(since=999.5) == 2
+    assert [(row.count, row.first) for row in window.rows(since=999.5)] == [(2, 999.6)]
+    assert window.evidence(since=999.5) == (2, 999.6)
+
+
+def test_count_at_a_cutoff_follows_a_replaced_observation(window):
+    row = window.add(1, at=999.2)
+    window.add(1, at=999.8)
+
+    window.replace(row, 2, at=999.8)
+
+    assert window.count(since=999.5) == 1
+    assert [(r.value, r.count) for r in window.rows(since=999.5)] == [(2, 1)]
 
 
 def test_count_after_replace(clock, window):

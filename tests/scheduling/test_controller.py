@@ -212,6 +212,19 @@ def test_phase_change_holds_split_both_roles_need(phases):
     assert phases(120, 4, 700, 1000) == []
 
 
+def test_documents_to_chat_settles_on_time_with_slipped_passes(phases, clock, required):
+    phases(300, *CHAT, pass_s=0.999)
+    phases(300, *DOCUMENTS, pass_s=0.999)
+    shifted = clock()
+
+    moves = phases(300, *CHAT, pass_s=0.999)
+
+    assert [heading for _, heading in moves] == [-1] * 5
+    # The controller evaluates on every sixth pass, so it can settle one evaluation after 60 s.
+    assert moves[-1][0] - shifted <= 60.0 + 6 * 0.999
+    assert required[-len(moves) :] == [1, 1, 1, 1, 3]
+
+
 @pytest.mark.parametrize("after", [CHAT, REASONING], ids=["chat", "reasoning"])
 def test_long_prompt_burst_end_releases_prefill_engine(phases, after):
     phases(300, *CHAT)
