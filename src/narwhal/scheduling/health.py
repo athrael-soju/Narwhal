@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import math
 import time
 from collections import deque
 from collections.abc import Callable, Collection
@@ -128,7 +129,7 @@ class DriftTracker:
                     e.undersampled_windows += 1
                     e.residuals.clear()
                 continue
-            e.score = sum(e.residuals) / len(e.residuals)
+            e.score = math.fsum(e.residuals) / len(e.residuals)
             e.residuals.clear()
             e.scored_windows += 1
             e.last_scored_at = now

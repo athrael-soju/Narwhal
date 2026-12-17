@@ -199,7 +199,7 @@ class SplitSnapshot:
                 ):
                     pending_covered = False
         capacity = (
-            sum(p.max_tokens(self.tpot_slo / correction, active_requests) for p in profiles)
+            math.fsum(p.max_tokens(self.tpot_slo / correction, active_requests) for p in profiles)
             / len(profiles)
             if profiles
             else None
@@ -241,14 +241,16 @@ class SplitSnapshot:
             )
             if profiles:
                 interval = (
-                    sum(
+                    math.fsum(
                         p.token_interval(math.ceil(active_tokens), active_requests)
                         for p in profiles
                     )
                     / len(profiles)
                     * correction
                 )
-                floor = sum(p.token_interval(0) for p in profiles) / len(profiles) * correction
+                floor = (
+                    math.fsum(p.token_interval(0) for p in profiles) / len(profiles) * correction
+                )
                 modeled = (
                     interval / self.tpot_slo
                     if floor >= self.tpot_slo
@@ -477,7 +479,7 @@ class SplitScorer:
                 key=lambda r: r.arrived_at if r.arrived_at is not None else now,
             )
             queue = queue_prefill(arrivals, prefill_profiles, loads, constants, prompts)
-            queued_prefill = sum(added for _, added in queue)
+            queued_prefill = math.fsum(added for _, added in queue)
             resident_prefill += queued_prefill
         pending = [r for inst in instances for r in inst.prefill.values()] + list(waiting)
         estimates = self.demand._output_estimates() if estimates is None else estimates
@@ -547,7 +549,7 @@ class SplitScorer:
                 refused_s=step_s or 0.0,
                 refused_span_s=refused_span_s,
             ),
-            pending_decode_tokens=sum(
+            pending_decode_tokens=math.fsum(
                 input_len + output / 2.0 for input_len, output in pending_shapes
             ),
             pending_decode_requests=len(pending),

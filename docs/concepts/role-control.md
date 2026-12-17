@@ -11,7 +11,7 @@ Settings appear as router fleet keys such as `controller.reactive.step_s`. For t
 
 ## Roles and splits
 
-Narwhal splits its engines between two roles. Prefill engines process incoming prompts, and decode engines generate the output tokens. A split is the number of engines in each role. The role controller moves one engine at a time, so each evaluation compares the current split with the adjacent splits, the two that differ from it by one engine. Every split keeps at least one engine in each role, so a fleet of four at three prefill and one decode has one adjacent split, two and two.
+Narwhal splits its engines between two roles. Prefill engines process incoming prompts, and decode engines generate the output tokens. A split is the number of engines in each role. The role controller moves one engine at a time, keeps at least one engine in each role, and at each evaluation compares the current split with its adjacent splits, those one engine away.
 
 An evaluation ends in one of three ways:
 
@@ -87,7 +87,7 @@ The work already on the engines sets a lower bound on each ratio. The TTFT ratio
 
 When the decode profiles do not cover the work that a split would put on each decode engine, the TPOT ratio of that split is infinite.
 
-For example, take four engines at two prefill and two decode, `controller.reactive.utilization` at its default of 0.8, a prefill work of 0.3 engines and a decode work of 2.0 engines. The example omits the lower bounds and the decode wait ratio:
+For example, ignoring the lower bounds and the decode wait ratio, take four engines at 2:2, `controller.reactive.utilization` at 0.8, 0.3 engines of prefill work and 2.0 of decode work:
 
 | Split (prefill:decode) | TTFT ratio | TPOT ratio | Objective |
 | --- | --- | --- | --- |
@@ -152,8 +152,9 @@ confirmations = max(controller.reactive.confirmations, controller.thresholds.sus
 
 Until then, the decision is `held` with the reason `waiting for sustained demand`. One evaluation is enough in these cases:
 
-- The rule is `projected_ttft_recovery` or `early_decode_recovery`, or `settled_departure` with the role that loses the engine at most `shrink`.
-- The rule is `source_shrink` with complete demand, the role that loses the engine is at most `controller.thresholds.shrink`, and the role that gains the engine is at or above `controller.thresholds.expand`.
+- The rule is `projected_ttft_recovery` or `early_decode_recovery`, or `settled_departure` with the losing role at most `shrink`.
+- The rule is `source_shrink` with complete demand, the losing role is at most `controller.thresholds.shrink`, and the gaining role is at or above `controller.thresholds.expand`.
+- The move is a later departure move from one confirmation period plus `controller.reactive.step_s` in, and on recent demand alone the controller scores the split past its target at least `controller.reactive.movement_margin` lower, with the losing role there at most `expand`.
 
 ## Demand evidence
 

@@ -129,7 +129,8 @@ class Fleet:
             results = {}
             for query in body["queries"]:
                 self.expressions.append(query["expr"])
-                frame = {"data": {"values": [[1], [None if query["expr"] == "empty" else 1]]}}
+                empty = query["expr"].startswith("empty")
+                frame = {"data": {"values": [[1], [None if empty else 1]]}}
                 error = {"error": "bad query"} if query["expr"] == "broken" else {}
                 results[query["refId"]] = {"frames": [frame], **error}
             return {"results": results}
@@ -333,17 +334,67 @@ def test_medians_are_held_to_the_baseline(fleet, median, passed):
     assert len(problems(found).get("baseline", [])) == (0 if passed else 2)
 
 
-def test_every_query_that_may_be_empty_is_on_the_dashboard():
+def dashboard_queries() -> list[tuple[str, dict[str, Any]]]:
+    """Panel title and query spec of each dashboard query."""
     path = qualify.ROOT / "src/narwhal/observability/stack/grafana-narwhal.json"
+    return [
+        (element["spec"]["title"], row)
+        for element in json.loads(path.read_text())["spec"]["elements"].values()
+        for row in element["spec"].get("data", {}).get("spec", {}).get("queries", [])
+    ]
+
+
+def test_every_query_that_may_be_empty_is_on_the_dashboard():
     found: dict[str, set[str]] = {}
-    for element in json.loads(path.read_text())["spec"]["elements"].values():
-        rows = element["spec"].get("data", {}).get("spec", {}).get("queries", [])
-        found.setdefault(element["spec"]["title"], set()).update(
-            row["spec"]["refId"] for row in rows
-        )
+    for title, row in dashboard_queries():
+        found.setdefault(title, set()).add(row["spec"]["refId"])
 
     for title, queries in qualify.MAY_BE_EMPTY.items():
         assert set(queries) <= found[title], title
+
+
+EMPTY_GPU_PANEL = {"title": "Fleet load", "targets": [{"expr": 'empty{job="gpus"}'}]}
+
+
+@pytest.mark.parametrize(
+    ("gpus", "passed", "found"),
+    [
+        (False, True, {}),
+        (True, False, {"monitoring": ["panel Fleet load query A returned no data"]}),
+    ],
+    ids=["without-exporter", "with-exporter"],
+)
+def test_gpu_queries_need_data_only_with_exporter(fleet, gpus, passed, found):
+    fleet.panels.append(EMPTY_GPU_PANEL)
+    qualified = qualification(fleet, gpus=gpus)
+
+    assert qualified.run() is passed
+    assert problems(qualified) == found
+
+
+def test_every_dcgm_query_on_the_dashboard_reads_the_gpu_job():
+    expressions = [
+        row["spec"]["query"]["spec"]["expr"]
+        for _, row in dashboard_queries()
+        if "DCGM_" in json.dumps(row)
+    ]
+
+    assert expressions
+    assert all(qualify.GPU_JOB in expression for expression in expressions)
+
+
+@pytest.mark.parametrize(
+    ("monitoring", "gpus"),
+    [({}, False), ({"gpuExporterPort": 9400}, True)],
+    ids=["without-exporter", "with-exporter"],
+)
+def test_gpu_exporter_port_requires_gpu_data(files, tmp_path, monkeypatch, monitoring, gpus):
+    write(tmp_path / "fleet.yaml", {"spec": {"ssh": {"monitoring": monitoring}}})
+    seen = []
+    monkeypatch.setattr(qualify.Qualification, "run", lambda self: seen.append(self.gpus) or True)
+
+    assert qualify.main(files) == 0
+    assert seen == [gpus]
 
 
 def test_a_baseline_of_other_hardware_fails(fleet):

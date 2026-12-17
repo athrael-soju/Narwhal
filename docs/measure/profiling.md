@@ -68,7 +68,16 @@ After the command drops the points above an engine's live context limit, the swe
 narwhal-profile --fleet fleet.json --prefill-lens 256,512,1024,2048 --decode-input-lens 512,1024
 ```
 
-`--limits` specifies a profiling limits file with the `max_num_seqs` of every engine. The sweep then drops the decode concurrency points above the limit of an engine and adds the limit itself as a point. Without it, a point above the `max_num_seqs` of an engine never has that many streams decoding together, and the sweep stops with `insufficient complete-cohort intervals`. For the file, see [Profile and calibration files](../reference/files/profiles.md).
+Each decode point needs twice as many token intervals as it has streams, timed while all of its streams decode together. When a point has fewer, the sweep measures it again with outputs long enough for its streams to overlap, up to three times. If its streams would overlap only after more output tokens than fit, the sweep drops the point and lists it in `decode_skipped` of the sample sidecar in these cases:
+
+- The overlap fits the context but not the KV cache.
+- The overlap exceeds the context, and the point is within the engine's sequence limit from `--limits`.
+
+The sweep also drops an input length left with fewer than two points, and stops when fewer than two input lengths remain.
+
+For any other point from `--decode-concurrency` or `--limits` with too few intervals, the sweep stops with `insufficient complete-cohort intervals`. This covers a point whose streams still don't overlap after the last measurement, a point whose join and leave times the sweep can't read, and a point whose streams would overlap only past the context of an engine without a known sequence limit. When no interval had all the streams of the point decoding, the sweep adds a hint to pass `--limits`.
+
+`--limits` specifies a profiling limits file with the `max_num_seqs` of every engine. The sweep then drops the decode concurrency points above the limit of an engine and adds the limit itself as a point. Without it, a point above the `max_num_seqs` of an engine never has that many streams decoding together. The sweep stops with the `--limits` hint at such a point, unless the overlap fits the context but not the KV cache. For the file, see [Profile and calibration files](../reference/files/profiles.md).
 
 ### Reprofile selected engines
 

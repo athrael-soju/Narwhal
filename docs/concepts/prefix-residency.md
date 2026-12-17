@@ -58,7 +58,7 @@ SGLang publishes events for pages smaller than 64 tokens. The index merges them 
 The sidecar serves the index on two routes:
 
 - `GET /v1/residency` returns a full snapshot: every identity by cache group, the sequence number and an `epoch` that changes when the sidecar restarts.
-- `GET /v1/residency/events?after=<sequence>` returns the changes after a sequence number. It returns HTTP 410 when the sidecar has dropped those changes.
+- `GET /v1/residency/events?after=<sequence>` returns the changes after a sequence number. The sidecar keeps only the changes of its latest batches, within the limits in [`GET /v1/residency/events`](../reference/http-api/sidecar.md#get-v1residencyevents), and returns HTTP 410 for changes it has dropped.
 
 ## Cache views of the router
 
