@@ -9,12 +9,12 @@ from pathlib import Path
 import httpx
 import pytest
 
-from narwhal.config import EngineSpec
-from narwhal.engines.attestation import AttestationDocument, EngineIdentity, make_attestation
+from narwhal.engines.attestation import EngineIdentity
 from narwhal.engines.attestation import sign_attestation as sign
 from narwhal.engines.wire import LocalFailure
 from narwhal.profiling.model import Profile
 from narwhal.profiling.store import ProfileStore
+from narwhal.runtime import state as handoff_state
 from narwhal.runtime.lifecycle import identity, readmission
 from narwhal.runtime.lifecycle.identity import (
     allow_profile_recovery,
@@ -22,32 +22,29 @@ from narwhal.runtime.lifecycle.identity import (
     capture_process_identities,
     check_process_identities,
 )
-from narwhal.runtime.lifecycle.readmission import _Readmission
+from narwhal.runtime.lifecycle.join import join_engine
+from narwhal.runtime.lifecycle.readmission import _Readmission, validate_readmission
 from narwhal.serving.lifecycle_api import _drain
 from narwhal.serving.schemas import DrainIn
+from narwhal.serving.startup import check_startup
+from narwhal.types import Role
 
-from ..conftest import ATTESTATION_KEY, out_of_descriptors
-from .conftest import DECODE_FIT, ENGINES
+from ..conftest import out_of_descriptors
+from .conftest import (
+    DECODE_FIT,
+    ENGINES,
+    STARTED,
+    engine_url,
+    measured,
+    sidecar_url,
+    signed,
+    spec,
+    write_calibration,
+)
 
 pytestmark = pytest.mark.anyio
-STARTED = 1_700_000_000.5
 # A nonce that a router sent in an earlier read, recorded with the reply.
 RECORDED = "1e" * 32
-
-
-def sidecar_url(iid: str) -> str:
-    """Attestation URL of an engine of the test fleet."""
-    return f"http://{iid}:8010/v1/attestation"
-
-
-def engine_url(url: str) -> str:
-    """URL of the engine whose sidecar has an attestation URL."""
-    return url.replace(":8010/v1/attestation", ":8000")
-
-
-def signed(payload: dict, nonce: str | None, url: str, engine: str | None = None) -> dict:
-    """Payload signed with the fleet's key."""
-    return sign(payload, ATTESTATION_KEY.encode(), nonce, url, engine or engine_url(url))
 
 
 def bad_signature(payload: dict, nonce: str | None, url: str) -> dict:
@@ -69,59 +66,6 @@ SIGNERS = {
 }
 
 
-@pytest.fixture
-def engine_requests() -> list[httpx.Request]:
-    """Requests that the fake engines and sidecars received."""
-    return []
-
-
-@pytest.fixture
-def serve(contract, engine_requests):
-    """Make a transport for engines whose sidecars sign their attestation with a signer."""
-    sources = dict.fromkeys(contract.fields(), "launch")
-    document = AttestationDocument(contract, sources, {"args": []})
-    payload = make_attestation(document, EngineIdentity(contract.engine_version, STARTED))
-
-    def make(signer) -> httpx.MockTransport:
-        def handle(request: httpx.Request) -> httpx.Response:
-            engine_requests.append(request)
-            if request.url.path == "/v1/attestation":
-                url = str(request.url.copy_with(query=None))
-                return httpx.Response(
-                    200, json=signer(payload, request.url.params.get("nonce"), url)
-                )
-            if request.url.path == "/version":
-                return httpx.Response(200, json={"version": contract.engine_version})
-            if request.url.path == "/metrics":
-                return httpx.Response(200, text=f"process_start_time_seconds {STARTED}\n")
-            return httpx.Response(404)
-
-        return httpx.MockTransport(handle)
-
-    return make
-
-
-@pytest.fixture
-def attested_router(make_router, contract, attestation_key, monkeypatch):
-    """Make a router of attested engines with an engine key, over a transport."""
-    monkeypatch.setenv("NARWHAL_TEST_ENGINE_KEY", "c3" * 32)
-
-    def make(transport: httpx.MockTransport):
-        engines = [
-            EngineSpec(iid, f"http://{iid}:8000", role=role, attestation_url=sidecar_url(iid))
-            for iid, role in ENGINES
-        ]
-        return make_router(
-            transport,
-            engines=engines,
-            engine_contract=contract,
-            attestation_key_path=attestation_key,
-            engine_api_key_env="NARWHAL_TEST_ENGINE_KEY",
-        )
-
-    return make
-
-
 async def test_a_signed_attestation_over_the_router_nonce_passes(attested_router, serve):
     router = attested_router(serve(signed))
 
@@ -129,6 +73,214 @@ async def test_a_signed_attestation_over_the_router_nonce_passes(attested_router
 
     assert attested.failures == ()
     assert attested.identity.process_start_time_seconds == STARTED
+
+
+async def test_bound_engine_attests_next_build(attested_router, serve, upgrade):
+    router = attested_router(serve(signed, upgrade))
+    router.builds.accept(upgrade, ["d0"])
+
+    bound = await attest_member(router, router.membership.spec("d0"))
+
+    assert bound.failures == ()
+    assert router.state()["membership"]["builds"] == {
+        "p0": "current",
+        "d0": "next",
+        "d1": "current",
+    }
+    assert router.scheduler.builds == {"p0": "current", "d0": "next", "d1": "current"}
+
+
+async def test_unbound_engine_fails_attestation_of_next_build(attested_router, serve, upgrade):
+    router = attested_router(serve(signed, upgrade))
+    router.builds.accept(upgrade, ["d0"])
+
+    unbound = await attest_member(router, router.membership.spec("d1"))
+
+    assert any("contract.engine_version is '0.2'" in failure for failure in unbound.failures)
+
+
+@pytest.fixture
+def rollout(attested_router, build_transport, fake_checks, upgrade):
+    """Function that makes a router of p0, d0, d1 and p1 whose bound engines run the next build."""
+
+    def make(serving: tuple[str, ...], recorded: tuple[str, ...], refused: int = 0):
+        engines = build_transport(serving)
+        reads = []
+
+        def handle(request: httpx.Request) -> httpx.Response:
+            if (request.url.host, request.url.path) == ("d0", "/v1/attestation"):
+                reads.append(request.url.host)
+                if len(reads) <= refused:
+                    raise httpx.ConnectError("refused", request=request)
+            return engines.handle_request(request)
+
+        transport = httpx.MockTransport(handle)
+        fleet = (*ENGINES, ("p1", Role.PREFILL))
+        router = attested_router(transport, fleet, backend="sglang", connector="mooncake")
+        router.builds.accept(upgrade, list(serving))
+        for iid in recorded:
+            router.builds.record(iid, upgrade)
+        return router, transport, fake_checks(router)
+
+    return make
+
+
+async def test_readmission_learns_build_past_stale_trusted_start(rollout):
+    router, transport, handoffs = rollout(("p0", "d0"), ("p0",))
+    router.scheduler.eject("d0", "process_identity")
+    router.trust.grant("http://d0:8000", STARTED - 60)
+
+    await validate_readmission(router, ["d0"], wave=False, transport=transport)
+
+    assert router.builds.build("d0") == "next"
+    assert handoffs == [("p0", "d0")]
+
+
+async def test_readmission_peers_share_build(rollout):
+    router, transport, handoffs = rollout(("p1", "d0"), ("p1",))
+    router.scheduler.eject("d0", "process_identity")
+
+    await validate_readmission(router, ["d0"], wave=False, transport=transport)
+
+    assert handoffs == [("p1", "d0")]
+
+
+async def test_readmission_fails_pair_across_builds(rollout):
+    router, transport, handoffs = rollout(("p1", "d0"), ("p1",), refused=1)
+    router.scheduler.eject("d0", "process_identity")
+
+    outcome = await validate_readmission(router, ["d0"], wave=False, transport=transport)
+
+    assert outcome.failures["d0"] == ["fabric p0->d0: the engines run different builds"]
+    assert handoffs == []
+
+
+async def test_wave_readmission_pairs_engines_of_one_build(rollout):
+    router, transport, handoffs = rollout(("p0", "d0"), ("p0",))
+
+    outcome = await validate_readmission(
+        router, ["p0", "d0", "d1", "p1"], wave=True, transport=transport
+    )
+
+    assert outcome.passed
+    assert handoffs == [("p0", "d0"), ("p1", "d1")]
+
+
+async def test_wave_readmission_fails_engine_without_peer_of_its_build(rollout):
+    router, transport, handoffs = rollout(("p0", "d0"), ("p0",))
+
+    outcome = await validate_readmission(router, ["d0", "d1", "p1"], wave=True, transport=transport)
+
+    assert outcome.failures == {
+        "d0": ["fabric validation requires a peer of its build in the wave"]
+    }
+    assert handoffs == []
+
+
+async def test_wave_readmission_plans_pairs_within_recorded_builds(rollout):
+    router, transport, handoffs = rollout(("p0", "d0"), ("p0", "d0"))
+
+    outcome = await validate_readmission(router, ["p0", "d1"], wave=True, transport=transport)
+
+    assert outcome.failures == {
+        "p0": ["fabric validation requires an eligible peer"],
+        "d1": ["fabric validation requires an eligible peer"],
+    }
+    assert handoffs == []
+
+
+async def test_wave_readmission_checks_calibration_after_attestation(rollout, upgrade, tmp_path):
+    router, transport, handoffs = rollout(("p0", "d0"), ("p0", "d0"))
+    router.builds.accept(upgrade, ["p0", "d0", "d1"])
+    router.builds.record("d1", upgrade)
+    write_calibration(router, tmp_path / "calibration.json", ["p0", "d0"])
+
+    outcome = await validate_readmission(
+        router, ["p0", "d0", "d1", "p1"], wave=True, transport=transport
+    )
+
+    assert (outcome.failures, router.builds.build("d1")) == ({}, "current")
+    assert handoffs == [("p0", "d0"), ("p1", "d1")]
+
+
+async def test_readmission_without_next_build_calibration_leaves_engine_untrusted(
+    rollout, upgrade, tmp_path, resumed
+):
+    router, transport, handoffs = rollout(("p1", "d0"), ("p1",))
+    write_calibration(router, tmp_path / "calibration.json")
+    router.scheduler.eject("d0", "liveness")
+
+    outcome = await validate_readmission(router, ["d0"], wave=False, transport=transport)
+
+    assert f"lacks builds.{upgrade.fingerprint()}" in outcome.failures["d0"][0]
+    assert "d0" not in outcome.checks
+    assert not router.trust.allows("http://d0:8000")
+    assert (resumed, handoffs) == ([], [])
+
+
+D8 = spec("d8", Role.DECODE)
+
+
+@pytest.fixture
+async def stale(rollout, contract, tmp_path):
+    """Router whose readmission of d0 on the next build failed, its transport and its outcome."""
+    router, transport, _ = rollout(("d0",), ())
+    measured(tmp_path, dict.fromkeys(router.membership.ids, contract))
+    write_calibration(router, tmp_path / "calibration.json", ["p1"], joining=["d8"])
+    router.scheduler.eject("d0", "liveness")
+    router.lifecycle.process_starts.update(dict.fromkeys(router.membership.ids, STARTED))
+    outcome = await validate_readmission(router, ["d0"], wave=False, transport=transport)
+    return router, transport, outcome
+
+
+async def test_failed_readmission_keeps_earlier_build_for_join(stale, contract, tmp_path):
+    router, transport, failed = stale
+    measured(tmp_path, dict.fromkeys([*router.membership.ids, "d8"], contract))
+
+    joined = await join_engine(router, D8, transport=transport)
+
+    assert "has no samples for d0" in failed.failures["d0"][0]
+    assert (joined.joined, joined.failures) == (True, [])
+    assert router.builds.build("d0") == "current"
+
+
+async def test_failed_readmission_keeps_earlier_build_for_restart(
+    stale, attested_router, build_transport, tmp_path
+):
+    router, _, _ = stale
+    handoff_state.persist(router)
+    fleet = (*ENGINES, ("p1", Role.PREFILL))
+    restarted = attested_router(
+        build_transport(()),
+        fleet,
+        backend="sglang",
+        connector="mooncake",
+        first_token_calibration_path=tmp_path / "calibration.json",
+        resume=True,
+    )
+
+    await check_startup(restarted, standby=False)
+
+    assert restarted.builds.on_next == set()
+    assert restarted.first_token_calibration.engines == dict.fromkeys(
+        ["p0", "d0", "d1", "p1"], "measured"
+    )
+
+
+async def test_startup_checks_bound_engines_against_next_build(
+    attested_router, build_transport, contract, upgrade, two_builds, tmp_path
+):
+    measured(tmp_path, {"p0": contract, "d0": contract, "p1": upgrade, "d1": upgrade})
+    fleet = (("p0", Role.PREFILL), ("d0", Role.DECODE), ("p1", Role.PREFILL), ("d1", Role.DECODE))
+    router = attested_router(build_transport({"p1", "d1"}), fleet)
+    two_builds(router, ["p1", "d1"], upgrade)
+    write_calibration(router, tmp_path / "calibration.json", ["p1", "d1"])
+
+    await check_startup(router, standby=False)
+
+    assert router.first_token_calibration.engines == dict.fromkeys(
+        ["p0", "d0", "p1", "d1"], "measured"
+    )
 
 
 @pytest.mark.parametrize("signer", sorted(SIGNERS))
@@ -373,9 +525,9 @@ def validation(attested_router, monkeypatch):
             return health
 
         monkeypatch.setattr(router.engines, "healthy", healthy)
-        for spec in router.membership:
-            router.trust.grant(spec.url, STARTED)
-        gates = _Readmission(router, ["d0"], False, transport, None, None)
+        for member in router.membership:
+            router.trust.grant(member.url, STARTED)
+        gates = _Readmission(router, ["d0"], False, transport, (), None)
         gates.participants = [router.membership.spec("d0"), router.membership.spec("p0")]
         return gates
 

@@ -105,6 +105,7 @@ Each `narwhal fleet` action other than `status` and `watch` appends one line to 
 | `deployment_status` | `narwhal.deployment-status` | 1 | 1 | [Run record and deployment status](run-record.md) |
 | `diagnostic_bundle` | `narwhal.diagnostic-bundle` | 1 | 1 | [Diagnostic bundle](diagnostic-bundle.md) |
 | `effective_config` | `narwhal.effective-config` | 2 | 2 | [Router fleet file](../configuration/router-fleet-file.md) |
+| `engine_builds` | `narwhal.engine-builds` | 1 | 1 | [Router state files](router-state.md) |
 | `fleet` | `narwhal.fleet` | 2 | 2 | [Router fleet file](../configuration/router-fleet-file.md) |
 | `handoff` | `narwhal.handoff` | 3 | 2, 3 | [Router state files](router-state.md) |
 | `journal` | `narwhal.journal` | 1 | 1 | [Request journal](journal.md) |

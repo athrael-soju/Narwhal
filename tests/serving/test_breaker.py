@@ -437,7 +437,7 @@ async def test_a_join_records_the_path_that_its_validation_opens(sglang, engines
     router.scheduler.eject("p1", "liveness")
     joining = EngineSpec("p2", "http://p2:8000", Role.PREFILL)
 
-    assert (await recover(router, "p2", candidate=joining)).passed
+    assert (await recover(router, "p2", candidates=(joining,))).passed
 
     router.apply_membership(router.membership.joined(joining))
     engines.queue("p2/pd_role_switch", (200, {"success": True}))

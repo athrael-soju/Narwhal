@@ -296,6 +296,7 @@ CONTRACT_HOMES = {
     "witness": ("Router state files", "router-state.md"),
     "lifecycle": ("Router state files", "router-state.md"),
     "membership": ("Router state files", "router-state.md"),
+    "engine_builds": ("Router state files", "router-state.md"),
     "journal": ("Request journal", "journal.md"),
     "state": ("State route", "../http-api/state.md"),
     "metrics": ("Traffic metrics", "../telemetry/traffic-metrics.md"),

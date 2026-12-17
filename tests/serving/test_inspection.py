@@ -18,6 +18,7 @@ pytestmark = pytest.mark.anyio
 
 FLEET_READS = [
     "/narwhal/engines",
+    "/narwhal/engine-builds",
     "/narwhal/lifecycle",
     "/narwhal/state",
     "/narwhal/handoff",
@@ -200,6 +201,7 @@ async def test_a_router_without_control_refuses_fleet_state_reads(
         ("/narwhal/state", 200),
         ("/narwhal/lifecycle", 200),
         ("/narwhal/engines", 503),
+        ("/narwhal/engine-builds", 503),
         ("/narwhal/handoff", 503),
         ("/narwhal/targets", 503),
     ],

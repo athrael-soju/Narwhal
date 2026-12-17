@@ -21,6 +21,10 @@ pytestmark = pytest.mark.anyio
 CONTROL_ROUTES = [
     ("POST", "/narwhal/engines"),
     ("DELETE", "/narwhal/engines/d0"),
+    ("PUT", "/narwhal/engine-builds"),
+    ("POST", "/narwhal/engine-builds/promote"),
+    ("DELETE", "/narwhal/engine-builds"),
+    ("POST", "/narwhal/engine-builds/pair"),
     ("POST", "/narwhal/lifecycle/drain"),
     ("POST", "/narwhal/lifecycle/readmit"),
     ("POST", "/narwhal/unknown"),
@@ -78,6 +82,17 @@ def test_create_app_refuses_an_engine_contract_without_an_attestation_key(make_c
         create_app(
             make_config(engine_contract=contract, attestation_key_path=weak), control_token=TOKEN
         )
+
+
+def test_create_app_keeps_standby_peer(make_config, tmp_path):
+    app = create_app(
+        make_config(),
+        standby_of="http://peer:8000",
+        lease_path=tmp_path / "router.lease",
+        control_token=TOKEN,
+    )
+
+    assert app.state.router.standby_peer == "http://peer:8000"
 
 
 def test_create_app_refuses_more_admissions_than_dispatch_connections(make_config):
@@ -174,6 +189,46 @@ async def test_a_join_refused_by_a_precondition_answers_409(client, router):
     assert body["join"]["failures"] == []
     assert body["error"]
     assert len(router.membership) == 2
+
+
+PREFILL = {"iid": "p9", "url": "http://p9:8000", "attestation_url": "http://p9:8010/v1/attestation"}
+
+
+async def test_pair_join_without_next_build_answers_409(client, router):
+    pair = {"prefill": PREFILL, "decode": JOIN}
+
+    response = await client.post("/narwhal/engine-builds/pair", headers=AUTH, json=pair)
+
+    assert response.status_code == 409
+    body = response.json()
+    assert (body["join"], [row["iid"] for row in body["pair"]]) == (None, ["p9", "d1"])
+    assert body["error"] == "a pair join needs an accepted next build"
+    assert len(router.membership) == 2
+
+
+@pytest.mark.parametrize(
+    ("prefill", "match"),
+    [
+        ({**PREFILL, "role": "decode"}, "prefill.role is decode"),
+        ({**PREFILL, "url": "${ENGINE_URL}"}, "environment"),
+    ],
+    ids=["other-role", "variable"],
+)
+async def test_pair_join_with_invalid_entry_answers_422(client, router, prefill, match):
+    pair = {"prefill": prefill, "decode": JOIN}
+
+    response = await client.post("/narwhal/engine-builds/pair", headers=AUTH, json=pair)
+
+    assert response.status_code == 422
+    assert match in response.json()["error"]
+    assert response.json()["pair"] is None
+
+
+async def test_join_of_two_entries_answers_422(client):
+    response = await client.post("/narwhal/engines", headers=AUTH, json=[PREFILL, JOIN])
+
+    assert response.status_code == 422
+    assert response.json()["error"] == "the request body must be one engine entry object"
 
 
 @pytest.mark.parametrize(

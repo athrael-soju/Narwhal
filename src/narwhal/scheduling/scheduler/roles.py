@@ -234,6 +234,9 @@ class RoleChanges:
                 details=decision_details,
             )
 
+        if self.scheduler.builds is not None:
+            blocked("roles hold while the router accepts two engine builds")
+            return None
         if waiting := self.scheduler.availability.switch_waits:
             blocked(f"role switch of {min(waiting)} waits for the router's own resources")
             return None
@@ -353,7 +356,9 @@ class RoleChanges:
     def can_assign(self, changes: Mapping[str, Role]) -> bool:
         """Whether ejected engines can change roles."""
         fixed = self.scheduler.pinned | self.scheduler.availability.switching
-        if self.scheduler.advisory or not fixed.isdisjoint(changes):
+        if self.scheduler.advisory or self.scheduler.builds is not None:
+            return False
+        if not fixed.isdisjoint(changes):
             return False
         profiles = self.scheduler.profiles
         if not any(profile.colocated_group for profile in profiles.all_profiles()):

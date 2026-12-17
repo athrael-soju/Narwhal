@@ -18,12 +18,12 @@ from narwhal.config import SLO, EngineSpec, FleetConfig
 from narwhal.config.model import EngineContract
 from narwhal.contracts import PROFILES, versioned
 from narwhal.engines.attestation import AttestationDocument, EngineIdentity, make_attestation
-from narwhal.engines.validation import validation_pairs
-from narwhal.profiling.calibration import SCHEMA, candidate_deadline
 from narwhal.profiling.generation import identity_generation
 from narwhal.profiling.model import Profile
 from narwhal.profiling.store import ProfileStore
 from narwhal.provenance import stamp
+
+from ..conftest import fleet_calibration
 
 Row = dict[str, Any]
 
@@ -391,42 +391,8 @@ def routed(monkeypatch: pytest.MonkeyPatch) -> Callable[[httpx.AsyncBaseTranspor
 def calibration_document(
     cfg: FleetConfig, engines: Engines, samples: int = 100, lengths: tuple[int, ...] = (100,)
 ) -> dict[str, Any]:
-    """Complete calibration document of a fleet."""
-    timings = [0.1 + index / 1000 for index in range(samples)]
-    p99, maximum, candidate = candidate_deadline(timings)
-    groups: list[dict[str, Any]] = []
-    attempts: list[dict[str, Any]] = []
-    for producer, consumer in validation_pairs(cfg.engines, mesh=True):
-        for length in lengths:
-            key = {"producer": producer, "consumer": consumer, "target_input_tokens": length}
-            groups.append(
-                key
-                | {"completed": samples, "failed": 0, "p99_seconds": p99}
-                | {"maximum_seconds": maximum, "candidate_deadline_s": candidate}
-            )
-            attempts.extend(
-                key
-                | {"attempt": index, "round": 1, "status": "completed"}
-                | {"first_token_seconds": seconds, "actual_input_tokens": length}
-                for index, seconds in enumerate(timings, 1)
-            )
+    """Complete calibration document of a fleet of fake engines."""
     iids = [spec.iid for spec in cfg.engines]
-    return {
-        "schema": SCHEMA,
-        "schema_version": 1,
-        "status": "complete",
-        "changed_generations": [],
-        "generation_errors": [],
-        "model": cfg.model,
-        "contract_fingerprint": None,
-        "engine_urls": {spec.iid: spec.url for spec in cfg.engines},
-        "captured_at_unix": 1.7e9,
-        "duration_s": 10.0,
-        "process_starts": {iid: engines[iid].start for iid in iids},
-        "generations": {iid: engines.digest(iid) for iid in iids},
-        "input_tokens": list(lengths),
-        "samples_per_group": samples,
-        "groups": groups,
-        "attempts": attempts,
-        "candidate_deadline_s": candidate,
-    }
+    starts = {iid: engines[iid].start for iid in iids}
+    generations = {iid: engines.digest(iid) for iid in iids}
+    return fleet_calibration(cfg, starts, generations, samples, lengths)

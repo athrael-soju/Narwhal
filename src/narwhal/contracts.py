@@ -25,6 +25,7 @@ CLI = "cli"
 COMMAND_RESULT = "command_result"
 DIAGNOSTIC_BUNDLE = "diagnostic_bundle"
 MEMBERSHIP = "membership"
+ENGINE_BUILDS = "engine_builds"
 DEPLOYMENT_RUN = "deployment_run"
 DEPLOYMENT_STATUS = "deployment_status"
 TRIAL = "trial"
@@ -58,6 +59,7 @@ CONTRACTS: dict[str, Contract] = {
     WITNESS: Contract("narwhal.witness-lease"),
     LIFECYCLE: Contract("narwhal.lifecycle"),
     MEMBERSHIP: Contract("narwhal.membership"),
+    ENGINE_BUILDS: Contract("narwhal.engine-builds"),
     JOURNAL: Contract("narwhal.journal"),
     STATE: Contract("narwhal.state"),
     METRICS: Contract("narwhal.metrics", 4),

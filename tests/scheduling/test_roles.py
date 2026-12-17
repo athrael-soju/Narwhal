@@ -98,6 +98,15 @@ def test_a_move_that_breaks_a_guard_is_refused_with_its_reason(
     assert reason in scheduler.roles.flips_refused[-1][2]
 
 
+def test_roles_hold_while_two_builds_accepted(fleet, events):
+    scheduler = fleet("PPDD")
+    scheduler.builds = {"p0": "current", "p1": "current", "d2": "current", "d3": "next"}
+
+    assert scheduler.roles.flip(Role.PREFILL, "reactive") is None
+    assert events[-1]["result"] == "blocked"
+    assert "two engine builds" in events[-1]["reason"]
+
+
 def test_a_move_to_decode_waits_out_the_cooldown(build, clock, events):
     scheduler = build(
         "PPDD", thresholds=Thresholds(cooldown_s=10.0), on_control_event=events.append

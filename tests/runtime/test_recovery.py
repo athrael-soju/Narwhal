@@ -14,6 +14,7 @@ from narwhal.config.model import SharedDeviceAllocation
 from narwhal.profiling.model import Profile
 from narwhal.profiling.store import ProfileStore
 from narwhal.runtime import monitoring
+from narwhal.runtime.lifecycle.builds import accept_build
 from narwhal.runtime.lifecycle.manager import RECOVERY_RETRY_S
 from narwhal.runtime.lifecycle.readmission import _Readmission
 from narwhal.runtime.lifecycle.records import ValidationOutcome
@@ -254,6 +255,31 @@ async def test_a_recovering_sglang_engine_takes_the_role_of_the_engine_that_is_d
 
 
 @pytest.mark.anyio
+async def test_recovery_holds_roles_while_two_builds_accepted(ejected_router, fleet, upgrade):
+    router = ejected_router(**SGLANG)
+    router.builds.accept(upgrade, ["d1"])
+    router.sync_builds()
+    fleet.silent.add("p0")
+
+    assert await readmit(router, 0.0) == []
+
+    assert {router.monitor.instances[iid].role for iid in ("d0", "d1")} == {Role.DECODE}
+    assert fleet.validated == []
+
+
+@pytest.mark.anyio
+async def test_recovery_skips_pair_across_builds(ejected_router, fleet, upgrade):
+    router = ejected_router()
+    accept_build(router, upgrade, ["d1"])
+    router.record_build("d1", {"contract": upgrade.fields()})
+    fleet.silent.add("d0")
+
+    assert await readmit(router, 0.0) == []
+
+    assert fleet.validated == []
+
+
+@pytest.mark.anyio
 async def test_a_recovery_keeps_roles_that_have_no_profiles_for_another_split(
     ejected_router, fleet, tmp_path
 ):
@@ -341,7 +367,7 @@ async def test_a_recovery_leaves_the_roles_of_engines_that_an_operator_readmits(
 def test_a_wave_validation_contacts_only_its_own_engines(ejected_router):
     router = ejected_router()
     validation = _Readmission(
-        router, ["d0", "d1"], wave=True, transport=None, candidate=None, profiles=None
+        router, ["d0", "d1"], wave=True, transport=None, candidates=(), profiles=None
     )
 
     assert validation._plan()

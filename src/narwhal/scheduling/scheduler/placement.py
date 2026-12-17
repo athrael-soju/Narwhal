@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import math
 import time
+from collections import Counter
 from collections.abc import Callable, Collection, Iterable
 from typing import Any
 
@@ -77,6 +78,8 @@ class GlobalScheduler:
         self.switch_holds: dict[str, float] = {}
         self.switch_hold_s = 15.0
         self.stale_handoff: Callable[[str, str], bool] | None = None
+        # Build of each engine while the router accepts two engine builds, else None.
+        self.builds: dict[str, str] | None = None
         self.recheck_cache_evidence: Callable[[Request, float], None] | None = None
         self.roles = RoleChanges(self, flip_history)
         self.unserved = 0
@@ -121,6 +124,22 @@ class GlobalScheduler:
     @pinned.setter
     def pinned(self, pinned: frozenset[str]) -> None:
         self.availability.pinned = pinned
+
+    def other_builds(self, iid: str | None) -> set[str]:
+        """Engines of a build other than an engine's, while two builds are accepted."""
+        builds = self.builds
+        if builds is None or iid is None:
+            return set()
+        own = builds.get(iid)
+        return {other for other in self.monitor.instances if builds.get(other) != own}
+
+    def decodable(self, pool: list[Instance]) -> list[Instance]:
+        """Engines of a pool whose build has a live decode engine, while two builds are accepted."""
+        builds = self.builds
+        if builds is None:
+            return pool
+        found = {builds.get(inst.iid) for inst in self.live_instances(Role.DECODE)}
+        return [inst for inst in pool if builds.get(inst.iid) in found]
 
     @property
     def ejected(self) -> dict[str, float]:
@@ -411,10 +430,15 @@ class GlobalScheduler:
 
         These are its prefill engine, the engines with a stale handoff path from it, and the
         engines that missed a first-token deadline and still have a leg awaiting its first token.
+        While the router accepts two builds, the set always holds the engines of the other build.
         """
         if request.phase is not Phase.DECODE:
             return set()
         producer = request.prefill_instance
+        builds = self.builds
+        if builds is not None:
+            other = self.other_builds(producer)
+            exclude = {*exclude, *other}
         pool = self.role_pool(Role.DECODE, self.live_instances(exclude=set(exclude)))
         excluded = {producer} if producer is not None and len(pool) > 1 else set()
         excluded &= {inst.iid for inst in pool}
@@ -426,7 +450,7 @@ class GlobalScheduler:
         stalled = {inst.iid for inst in pool if self.monitor.decode_stalled(inst.iid)}
         if any(inst.iid not in excluded | stalled for inst in pool):
             excluded |= stalled
-        return excluded
+        return excluded if builds is None else excluded | other
 
     def has_fresh_consumer(self, producer: str, decodes: list[Instance]) -> bool:
         """Whether another decode engine has a fresh handoff from a prefill engine."""
@@ -439,7 +463,13 @@ class GlobalScheduler:
         if self.stale_handoff is None:
             return candidates
         decodes = self.role_pool(Role.DECODE, self.live_instances())
-        fresh = [inst for inst in candidates if self.has_fresh_consumer(inst.iid, decodes)]
+        fresh = [
+            inst
+            for inst in candidates
+            if self.has_fresh_consumer(
+                inst.iid, [d for d in decodes if d.iid not in self.other_builds(inst.iid)]
+            )
+        ]
         return fresh or candidates
 
     def borrows(self, request: Request, inst: Instance) -> bool:
@@ -456,12 +486,16 @@ class GlobalScheduler:
         decode_pool = {inst.iid for inst in self.role_pool(Role.DECODE, self.live_instances())}
         estimate = self.output_estimator()
         handoff = self.handoff_s()
+        builds = self.builds
+        if builds is not None:
+            per_build = Counter(builds.get(iid) for iid in decode_pool)
 
         def borrows(inst: Instance) -> bool:
+            pool = len(decode_pool) if builds is None else per_build[builds.get(inst.iid)]
             return (
                 inst.role is Role.DECODE
                 and inst.iid not in unusable
-                and len(decode_pool) > (inst.iid in decode_pool)
+                and pool > (inst.iid in decode_pool)
                 and not self.monitor.decode_stalled(inst.iid)
                 and self._legs_keep_deadlines(request, inst, handoff)
                 and costs.decode_engine_prefill(
@@ -495,6 +529,8 @@ class GlobalScheduler:
     ) -> tuple[list[Instance], set[str]]:
         """Prefill candidates for a request, and the decode engines among them that lend."""
         pool = self.role_pool(Role.PREFILL, instances)
+        if self.builds is not None:
+            pool = self.decodable(pool)
         if not self.prefill_on_decode:
             return pool, set()
         own = [inst for inst in pool if inst.role is Role.PREFILL]
