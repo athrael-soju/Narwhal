@@ -1,1 +1,0 @@
-**SGLang, TensorRT-LLM, and replay memory:** Narwhal enforces SGLang's attested request limit, fixes TensorRT-LLM one-token and empty-chunk streams, and cuts sidecar replay history from about 52 MiB to 5 MiB (`narwhal deploy run` re-profiles SGLang and reruns `calibrate` on SSH).

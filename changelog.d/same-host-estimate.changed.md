@@ -1,1 +1,0 @@
-On single-host SSH fleets over `ucx_tcp`, `narwhal deploy plan` and `run` [price KV transfers](https://docs.narwhal-inference.com/concepts/profiles/#first-token-budget-estimate) from a reused calibration instead of 3 GB/s. The calibration needs at least two lengths reaching the maximum in `spec.calibration.inputTokens`.
