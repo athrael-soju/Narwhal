@@ -240,3 +240,5 @@ Run fleet qualification tests for each engine backend:
 ```bash
 make fleet-qualify FLEET=path/to/narwhal-fleet.yaml TRIAL=path/to/trial.json
 ```
+
+The monitoring check requires data from every dashboard query that can show data on a healthy fleet. It requires data from the GPU queries only when the fleet file sets `spec.ssh.monitoring.gpuExporterPort`.

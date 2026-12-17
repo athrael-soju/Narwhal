@@ -129,7 +129,8 @@ class Fleet:
             results = {}
             for query in body["queries"]:
                 self.expressions.append(query["expr"])
-                frame = {"data": {"values": [[1], [None if query["expr"] == "empty" else 1]]}}
+                empty = query["expr"].startswith("empty")
+                frame = {"data": {"values": [[1], [None if empty else 1]]}}
                 error = {"error": "bad query"} if query["expr"] == "broken" else {}
                 results[query["refId"]] = {"frames": [frame], **error}
             return {"results": results}
@@ -344,6 +345,52 @@ def test_every_query_that_may_be_empty_is_on_the_dashboard():
 
     for title, queries in qualify.MAY_BE_EMPTY.items():
         assert set(queries) <= found[title], title
+
+
+# A GPU query that returns no data, as on a fleet whose Prometheus scrapes no DCGM exporter.
+GPU_PANEL = {"title": "GPU busy", "targets": [{"expr": 'empty{job="gpus"}'}]}
+
+
+@pytest.mark.parametrize(
+    ("gpus", "found"),
+    [(False, {}), (True, {"monitoring": ["panel GPU busy query A returned no data"]})],
+    ids=["without-exporter", "with-exporter"],
+)
+def test_gpu_queries_must_return_data_only_for_a_fleet_with_a_gpu_exporter(fleet, gpus, found):
+    fleet.panels.append(GPU_PANEL)
+    qualified = qualification(fleet, gpus=gpus)
+
+    assert qualified.run() is not found
+    assert problems(qualified) == found
+
+
+def test_every_dcgm_query_on_the_dashboard_reads_the_gpu_job():
+    path = qualify.ROOT / "src/narwhal/observability/stack/grafana-narwhal.json"
+    expressions = [
+        row["spec"]["query"]["spec"]["expr"]
+        for element in json.loads(path.read_text())["spec"]["elements"].values()
+        for row in element["spec"].get("data", {}).get("spec", {}).get("queries", [])
+        if "DCGM_" in json.dumps(row)
+    ]
+
+    assert expressions
+    assert all(qualify.GPU_JOB in expression for expression in expressions)
+
+
+@pytest.mark.parametrize(
+    ("monitoring", "gpus"),
+    [({}, False), ({"gpuExporterPort": 9400}, True)],
+    ids=["without-exporter", "with-exporter"],
+)
+def test_the_command_holds_gpu_queries_to_the_fleet_file(
+    files, tmp_path, monkeypatch, monitoring, gpus
+):
+    write(tmp_path / "fleet.yaml", {"spec": {"ssh": {"monitoring": monitoring}}})
+    seen = []
+    monkeypatch.setattr(qualify.Qualification, "run", lambda self: seen.append(self.gpus) or True)
+
+    assert qualify.main(files) == 0
+    assert seen == [gpus]
 
 
 def test_a_baseline_of_other_hardware_fails(fleet):
