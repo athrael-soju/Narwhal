@@ -63,8 +63,8 @@ MAY_BE_EMPTY = {
     "Lease witness": "F",
 }
 WITNESS_PANEL = "Lease witness"
-# Queries of this scrape job read the DCGM exporter. The monitoring stage gives the job targets only
-# when you set spec.ssh.monitoring.gpuExporterPort.
+# Prometheus scrapes the DCGM exporter under this job. The monitoring stage gives the job targets
+# only when you set spec.ssh.monitoring.gpuExporterPort.
 GPU_JOB = 'job="gpus"'
 # The tunnel reaches the monitoring stack on its default addresses, where Grafana needs no login.
 MONITORING_ADDRESSES = ("prometheusListenAddress", "grafanaBindAddress")

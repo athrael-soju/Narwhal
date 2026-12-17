@@ -335,7 +335,7 @@ def test_medians_are_held_to_the_baseline(fleet, median, passed):
 
 
 def dashboard_queries() -> list[tuple[str, dict[str, Any]]]:
-    """Title and query of each query on the provisioned dashboard."""
+    """Panel title and query spec of each dashboard query."""
     path = qualify.ROOT / "src/narwhal/observability/stack/grafana-narwhal.json"
     return [
         (element["spec"]["title"], row)
@@ -353,14 +353,14 @@ def test_every_query_that_may_be_empty_is_on_the_dashboard():
         assert set(queries) <= found[title], title
 
 
-EMPTY_GPU_PANEL = {"title": "GPU busy", "targets": [{"expr": 'empty{job="gpus"}'}]}
+EMPTY_GPU_PANEL = {"title": "Fleet load", "targets": [{"expr": 'empty{job="gpus"}'}]}
 
 
 @pytest.mark.parametrize(
     ("gpus", "passed", "found"),
     [
         (False, True, {}),
-        (True, False, {"monitoring": ["panel GPU busy query A returned no data"]}),
+        (True, False, {"monitoring": ["panel Fleet load query A returned no data"]}),
     ],
     ids=["without-exporter", "with-exporter"],
 )
@@ -388,7 +388,7 @@ def test_every_dcgm_query_on_the_dashboard_reads_the_gpu_job():
     [({}, False), ({"gpuExporterPort": 9400}, True)],
     ids=["without-exporter", "with-exporter"],
 )
-def test_gpu_exporter_port_sets_gpus(files, tmp_path, monkeypatch, monitoring, gpus):
+def test_gpu_exporter_port_requires_gpu_data(files, tmp_path, monkeypatch, monitoring, gpus):
     write(tmp_path / "fleet.yaml", {"spec": {"ssh": {"monitoring": monitoring}}})
     seen = []
     monkeypatch.setattr(qualify.Qualification, "run", lambda self: seen.append(self.gpus) or True)
