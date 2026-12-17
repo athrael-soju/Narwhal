@@ -441,10 +441,10 @@ First-token deadline calibration and its status on each engine.
 
 | Field | Type | Description |
 | --- | --- | --- |
-| `status` | `measured`, `reused` or `uncalibrated` | `measured` when every engine runs the calibrated process, `reused` when an engine restarted since the capture, `uncalibrated` without a calibration or while the router labels an engine `uncalibrated`. |
+| `status` | `measured`, `reused` or `uncalibrated` | `measured` when every engine runs the calibrated process, `reused` when an engine restarted since the capture. `uncalibrated` without a calibration or with an `uncalibrated` engine. |
 | `captured_at_unix` | number or null | Unix time of the earliest calibration capture. Null when every engine is uncalibrated. |
 | `candidate_deadline_s` | number or null | Largest candidate first-token deadline of the calibration, in seconds. Null when every engine is uncalibrated. |
-| `engines` | map of `measured`, `reused` or `uncalibrated` | `measured`, `reused` or `uncalibrated` for each engine, by engine ID. The router labels an engine of the next engine build `uncalibrated` while the calibration file lacks the document of that build or that document lacks the engine. |
+| `engines` | map of `measured`, `reused` or `uncalibrated` | `measured`, `reused` or `uncalibrated` for each engine, by engine ID. The router labels a next-build engine `uncalibrated` while the calibration file lacks the next build's document, or that document lacks the engine. |
 
 #### `resident.*`
 

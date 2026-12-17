@@ -74,7 +74,9 @@ def accept_build(router: NarwhalRouter, contract: EngineContract, engines: list[
     if builds.next is not None and builds.next != contract:
         raise LifecycleError("another next build is accepted; withdraw it first")
     if dropped := sorted(builds.on_next - set(engines)):
-        raise LifecycleError(f"{', '.join(dropped)} run the next build and must stay bound to it")
+        raise LifecycleError(
+            f"engines that run the next build must stay bound to it: {', '.join(dropped)}"
+        )
     if builds.next == contract and builds.bound == tuple(engines):
         return
     builds.accept(contract, engines)
@@ -91,7 +93,8 @@ def promote_build(router: NarwhalRouter) -> None:
         raise LifecycleError("no next build is accepted")
     if behind := [iid for iid in router.membership.ids if builds.build(iid) != NEXT]:
         raise LifecycleError(
-            f"every member must run the next build; {', '.join(behind)} run the current build"
+            "every member must run the next build, and these members run the current build: "
+            f"{', '.join(behind)}"
         )
     if problem := next_build_problem(router.cfg, builds.next, router.membership.specs):
         raise LifecycleError(problem)
@@ -108,7 +111,7 @@ def withdraw_build(router: NarwhalRouter) -> None:
         raise LifecycleError("no next build is accepted")
     if ahead := [iid for iid in router.membership.ids if builds.build(iid) == NEXT]:
         raise LifecycleError(
-            f"{', '.join(ahead)} run the next build; remove them before withdrawing it"
+            f"remove the members that run the next build before withdrawing it: {', '.join(ahead)}"
         )
     fingerprint = builds.next.fingerprint()
     builds.withdraw()

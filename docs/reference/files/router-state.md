@@ -26,7 +26,13 @@ Every document on this page starts with `schema` and `schema_version`. For the v
 | Path | `recovery.state_path` of the [router fleet file](../configuration/router-fleet-file.md), `runs/state.json` by default |
 | Written by | The router |
 
-The router writes the handoff at the end of every monitoring pass, after a role change between passes, after each drain, readmission, join and leave request and each successful engine build change, and when it shuts down while its lease is valid. It writes a temporary file in the directory of the state path and atomically renames it to that path. A standby router writes the handoff that it receives from the primary to the same path.
+The router writes the handoff at these times:
+
+- At the end of every monitoring pass, and after a role change between passes.
+- After each drain, readmission, join and leave request, and each successful engine build change.
+- When it shuts down while its lease is valid.
+
+The router writes a temporary file in the directory of the state path and atomically renames it to that path. A standby router writes the handoff that it receives from the primary to the same path.
 
 `narwhal-serve --resume`, or `recovery.resume` in the router fleet file, restores the membership, roles, ejections, lifecycle state, engine builds and counters from the file.
 
@@ -71,7 +77,12 @@ The router writes the handoff at the end of every monitoring pass, after a role 
 | `on_next` | list of strings | Bound engines whose latest attestation matched the next build, sorted. |
 | `origin` | string or null | Fingerprint of the `engine_contract` in the fleet file of the router that wrote the handoff. |
 
-A router adopts the saved builds, and makes the saved `current` its engine contract, when the `engine_contract` of its fleet file has the fingerprint in `origin` or equals `current`. With another `engine_contract`, or when `current` or `next` differs from it in a model or cache-geometry field, the router drops the saved builds and keeps the contract of its fleet file. A router with a lease or a standby peer drops the saved `next` and its bound engines, and logs a warning.
+A router adopts the saved builds when the `engine_contract` of its fleet file has the fingerprint in `origin` or equals `current`. It then makes the saved `current` its engine contract. The router drops the saved builds and keeps its fleet file's contract in these cases:
+
+- The fleet file sets another `engine_contract`.
+- `current` or `next` differs from the fleet file's contract in a model or cache-geometry field.
+
+A router with a lease or a standby peer drops the saved `next` and its bound engines, and logs a warning.
 
 ### Drain record
 

@@ -1141,7 +1141,7 @@ class EngineSpecOut(BaseModel):
 
 
 class JoinOut(BaseModel):
-    """Result of a join request, with the checks passed and failed."""
+    """Result of one engine's join, with the checks passed and failed."""
 
     iid: str = Field(description="Engine ID of the candidate")
     joined: bool = Field(description="Whether the candidate joined the membership")
@@ -1177,8 +1177,8 @@ class MembershipOut(BaseModel):
     pair: list[JoinOut] | None = Field(
         default=None,
         description="Result of each engine of a pair join: the prefill engine, then the decode "
-        "engine. Null on the other requests, and on a pair join rejected with HTTP 422 for an "
-        "entry or with HTTP 503 before the router checked the entries",
+        "engine. Null on the other requests, on HTTP 422 for an entry, and on HTTP 503 before "
+        "the router checks the entries",
     )
 
 
@@ -1616,8 +1616,8 @@ class FirstTokenCalibrationOut(BaseModel):
 
     status: Literal["measured", "reused", "uncalibrated"] = Field(
         description="`measured` when every engine runs the calibrated process, `reused` when an"
-        " engine restarted since the capture, `uncalibrated` without a calibration or while the"
-        " router labels an engine `uncalibrated`"
+        " engine restarted since the capture. `uncalibrated` without a calibration or with an"
+        " `uncalibrated` engine"
     )
     captured_at_unix: float | None = Field(
         description="Unix time of the earliest calibration capture. Null when every engine is "
@@ -1629,8 +1629,8 @@ class FirstTokenCalibrationOut(BaseModel):
     )
     engines: dict[str, Literal["measured", "reused", "uncalibrated"]] = Field(
         description="`measured`, `reused` or `uncalibrated` for each engine, by engine ID. "
-        "The router labels an engine of the next engine build `uncalibrated` while the "
-        "calibration file lacks the document of that build or that document lacks the engine"
+        "The router labels a next-build engine `uncalibrated` while the calibration file lacks "
+        "the next build's document, or that document lacks the engine"
     )
 
 

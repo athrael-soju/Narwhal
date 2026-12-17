@@ -5,7 +5,7 @@ description: "The lifecycle, membership, engine build, scrape target and handoff
 
 # Control routes
 
-The control routes drain and readmit engines, add and remove engines, accept the next engine build, and publish the scrape targets and the state handoff of the router. For the tasks, see [Draining and readmitting engines](../../operate/drain.md) and [Adding and removing engines](../../operate/membership.md).
+The control routes drain, readmit, add and remove engines, and accept the next engine build. They also publish the scrape targets and the state handoff of the router. For the tasks, see [Draining and readmitting engines](../../operate/drain.md) and [Adding and removing engines](../../operate/membership.md).
 
 Every route on this page requires the control token: see [Authentication](#authentication). The `GET` routes return HTTP 503 with an `error` object of type and code `standby`, a `reason` and `Retry-After: 1` when the router does not control the fleet or is stopping.
 
@@ -126,7 +126,7 @@ Membership document: generation, engines and the result of the request.
 | `leaving` | list of strings | Engines that leave the membership once drained, sorted. |
 | `error` | string | Reason the request failed. Empty on success. |
 | `join` | object or null | Result of a join request. Null on the other requests, and on a join rejected with HTTP 422 for its body or with HTTP 503 before the router checked the entry. |
-| `pair` | list of objects or null | Result of each engine of a pair join: the prefill engine, then the decode engine. Null on the other requests, and on a pair join rejected with HTTP 422 for an entry or with HTTP 503 before the router checked the entries. |
+| `pair` | list of objects or null | Result of each engine of a pair join: the prefill engine, then the decode engine. Null on the other requests, on HTTP 422 for an entry, and on HTTP 503 before the router checks the entries. |
 
 #### `engines[]`
 
@@ -154,7 +154,7 @@ GPU share of an engine that runs on a shared device.
 
 #### `join`
 
-Result of a join request, with the checks passed and failed.
+Result of one engine's join, with the checks passed and failed.
 
 | Field | Type | Description |
 | --- | --- | --- |
@@ -165,7 +165,7 @@ Result of a join request, with the checks passed and failed.
 
 #### `pair[]`
 
-Result of a join request, with the checks passed and failed.
+Result of one engine's join, with the checks passed and failed.
 
 | Field | Type | Description |
 | --- | --- | --- |
@@ -247,7 +247,7 @@ The response has the fields of `GET /narwhal/engines`.
 
 ## `GET /narwhal/engine-builds`
 
-Returns the [engine builds document](../files/router-state.md#engine-builds-document): the current engine build, the accepted next build with the engines bound to it, and the build that each member last attested.
+Returns the [engine builds document](../files/router-state.md#engine-builds-document): the current build, the next build with its bound engines, and the build that each member last attested.
 
 ### Response
 
@@ -304,13 +304,13 @@ Next engine build and the engines that may attest it.
 
 The response has the fields of `GET /narwhal/engine-builds`.
 
-The router checks `contract` under the rules of the fleet file's `engine_contract` and requires every field that the backend attests. Any field may differ from the current build except the model and cache-geometry fields: `model_architecture`, `model_dtype`, `kv_heads`, `head_size`, `hidden_layers` and `kv_cache_dtype`. The router names the changed field in its refusal, refuses a contract equal to the current build, and accepts one next build at a time. For a repeated request with the same contract, the router replaces the bound engines and refuses to unbind an engine that runs the next build.
+The router checks `contract` under the rules of the fleet file's `engine_contract` and requires every field that the backend attests. Any field may differ from the current build except the model and cache-geometry fields: `model_architecture`, `model_dtype`, `kv_heads`, `head_size`, `hidden_layers` and `kv_cache_dtype`. The router names the changed field in its refusal and refuses a contract equal to the current build. It accepts one next build at a time. For a repeated request with the same contract, the router replaces the bound engines. It refuses to unbind an engine that runs the next build.
 
 | Outcome | Status |
 | --- | :---: |
 | The router accepted the build | 200 |
 | No control token | 401 |
-| The fleet file lacks a complete `engine_contract` or sets `recovery.engine_restart_policy` to `whole_wave`, the router runs with a lease (`--lease-path`, `--kubernetes-lease` or `--lease-url`) or a standby peer (`--standby-of`), the router accepts another next build, or the contract or engine list breaks a rule of this route | 409 |
+| The fleet file lacks a complete `engine_contract`, the contract or engine list breaks a rule of this route, or the router refused the build. See [Engine builds](../../concepts/engine-lifecycle.md#engine-builds) | 409 |
 | The body does not match the request fields, or its contract or engine IDs are invalid | 422 |
 | The router does not control the fleet | 503 |
 
@@ -326,7 +326,7 @@ The response has the fields of `GET /narwhal/engine-builds`.
 | --- | :---: |
 | The router promoted the build | 200 |
 | No control token | 401 |
-| The router accepts only the current build, a member runs the current build, the calibration file is unreadable or lacks the document of the next build, or that document fails a check for a member | 409 |
+| The router accepts only the current build, a member runs the current build, or the next build's calibration fails a check. See [Engine builds](../../concepts/engine-lifecycle.md#engine-builds) | 409 |
 | The router does not control the fleet | 503 |
 
 ## `DELETE /narwhal/engine-builds`

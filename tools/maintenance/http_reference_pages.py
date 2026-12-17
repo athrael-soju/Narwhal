@@ -493,9 +493,9 @@ CONTROL = Page(
         "router, with their authentication, request fields, response fields and status codes."
     ),
     intro=(
-        "The control routes drain and readmit engines, add and remove engines, accept the "
-        "next engine build, and publish the scrape targets and the state handoff of the "
-        "router. For the tasks, see [Draining and readmitting "
+        "The control routes drain, readmit, add and remove engines, and accept the next engine "
+        "build. They also publish the scrape targets and the state handoff of the router. For "
+        "the tasks, see [Draining and readmitting "
         "engines](../../operate/drain.md) and [Adding and removing "
         "engines](../../operate/membership.md).\n\nEvery route on this page requires the control "
         "token: see [Authentication](#authentication). The `GET` routes return HTTP 503 with an "
@@ -658,8 +658,8 @@ CONTROL = Page(
         Route(
             "GET",
             "/narwhal/engine-builds",
-            f"Returns the {BUILDS_DOCUMENT}: the current engine build, the accepted next build "
-            "with the engines bound to it, and the build that each member last attested.",
+            f"Returns the {BUILDS_DOCUMENT}: the current build, the next build with its bound "
+            "engines, and the build that each member last attested.",
             table(
                 CONTROL_STATUS,
                 ("The router controls the fleet", "200", ""),
@@ -680,20 +680,18 @@ CONTROL = Page(
             "and requires every field that the backend attests. Any field may differ from the "
             "current build except the model and cache-geometry fields: `model_architecture`, "
             "`model_dtype`, `kv_heads`, `head_size`, `hidden_layers` and `kv_cache_dtype`. The "
-            "router names the changed field in its refusal, refuses a contract equal to the "
-            "current build, and accepts one next build at a time. For a "
-            "repeated request with the same contract, the router replaces the bound engines and "
-            "refuses to unbind an engine that runs the next build.\n\n"
+            "router names the changed field in its refusal and refuses a contract equal to the "
+            "current build. It accepts one next build at a time. For a repeated request with the "
+            "same contract, the router replaces the bound engines. It refuses to unbind an "
+            "engine that runs the next build.\n\n"
             + table(
                 STATUS,
                 ("The router accepted the build", "200"),
                 ("No control token", "401"),
                 (
-                    "The fleet file lacks a complete `engine_contract` or sets "
-                    "`recovery.engine_restart_policy` to `whole_wave`, the router runs with a "
-                    "lease (`--lease-path`, `--kubernetes-lease` or `--lease-url`) or a standby "
-                    "peer (`--standby-of`), the router accepts another next build, or the "
-                    "contract or engine list breaks a rule of this route",
+                    "The fleet file lacks a complete `engine_contract`, the contract or engine "
+                    "list breaks a rule of this route, or the router refused the build. See "
+                    "[Engine builds](../../concepts/engine-lifecycle.md#engine-builds)",
                     "409",
                 ),
                 (
@@ -716,8 +714,8 @@ CONTROL = Page(
                 ("No control token", "401"),
                 (
                     "The router accepts only the current build, a member runs the current build, "
-                    "the calibration file is unreadable or lacks the document of the next build, "
-                    "or that document fails a check for a member",
+                    "or the next build's calibration fails a check. See [Engine "
+                    "builds](../../concepts/engine-lifecycle.md#engine-builds)",
                     "409",
                 ),
                 ("The router does not control the fleet", "503"),
