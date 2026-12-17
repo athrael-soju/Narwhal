@@ -292,9 +292,9 @@ class ThresholdsOut(BaseModel):
         "role at `expand` or above. A later departure move also needs one once the departure "
         "has run for one confirmation period plus `controller.reactive.step_s`, if the "
         "controller scores the split one step past the move's target at least "
-        "`controller.reactive.movement_margin` lower on recent demand alone, and the role that "
-        "gives up an engine in that split is at most `expand`. `sustained_intervals` is also "
-        "the length of the panic streak, in controller calls"
+        "`controller.reactive.movement_margin` lower than the target on recent demand alone and "
+        "the role that gives up an engine in that split is at most `expand`. "
+        "`sustained_intervals` is also the length of the panic streak, in controller calls"
     )
     dwell_s: float = Field(
         description="Seconds an engine keeps its role after a change or a join, "
