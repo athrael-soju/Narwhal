@@ -175,6 +175,25 @@ def test_changes_after_is_none_when_the_caller_must_read_a_snapshot():
     assert index().changes_after(0) is None
 
 
+@pytest.mark.parametrize(
+    ("blocks", "batches", "kept"),
+    [
+        pytest.param(1, 1_500, 1_000, id="batch-limit"),
+        pytest.param(100, 1_000, 100_000 // (2 * 100), id="identity-limit"),
+    ],
+)
+def test_change_history_drops_oldest_batches_past_limits(blocks, batches, kept):
+    found = ResidencyIndex("m", "t")
+    for sequence in range(batches):
+        evicted = RemovedBlocks(tuple(range((sequence - 1) * blocks, sequence * blocks)))
+        new = tuple(range(sequence * blocks, (sequence + 1) * blocks))
+        found.apply(sequence, [evicted, store(new, (sequence,) * 2 * blocks)])
+    first = batches - kept
+
+    assert found.changes_after(first - 1) is not None
+    assert found.changes_after(first - 2) is None
+
+
 def test_a_replaying_index_reports_unknown_and_serves_no_prefix():
     found = index([store()])
 

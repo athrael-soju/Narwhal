@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
+from narwhal.engines.residency import MAX_RETAINED_CHANGE_BLOCKS, MAX_RETAINED_CHANGES
 from narwhal.serving.ingress import OPEN_READS
 
 NUMBER = re.compile(r"`?-?\d+(\.\d+)?`?")
@@ -848,7 +849,10 @@ SIDECAR = Page(
             "Returns the cache changes after the sequence number `after`, with `epoch`, "
             "`sequence`, `block_size`, `reason` and the list of `changes`. Each change has its "
             "`sequence`, whether it `cleared` the cache, and the identities `stored` and "
-            "`removed` in each group.",
+            "`removed` in each group. The sidecar keeps the changes of the latest "
+            f"{MAX_RETAINED_CHANGES:,} cache-event batches, up to "
+            f"{MAX_RETAINED_CHANGE_BLOCKS:,} stored and removed identities in total. Past that "
+            "total, the sidecar drops the oldest batches and always keeps the latest one.",
             table(
                 STATUS,
                 ("The changes were read", "200"),

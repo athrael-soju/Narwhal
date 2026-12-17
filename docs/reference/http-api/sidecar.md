@@ -107,7 +107,7 @@ Returns the prefix blocks resident in the engine cache, from the cache events of
 
 ## `GET /v1/residency/events`
 
-Returns the cache changes after the sequence number `after`, with `epoch`, `sequence`, `block_size`, `reason` and the list of `changes`. Each change has its `sequence`, whether it `cleared` the cache, and the identities `stored` and `removed` in each group.
+Returns the cache changes after the sequence number `after`, with `epoch`, `sequence`, `block_size`, `reason` and the list of `changes`. Each change has its `sequence`, whether it `cleared` the cache, and the identities `stored` and `removed` in each group. The sidecar keeps the changes of the latest 1,000 cache-event batches, up to 100,000 stored and removed identities in total. Past that total, the sidecar drops the oldest batches and always keeps the latest one.
 
 | Parameter | In | Type | Default | Description |
 | --- | --- | --- | --- | --- |
