@@ -806,6 +806,7 @@ class _Profiler:
             roles=roles,
             prefill_on_decode=cfg.serving.prefill_on_decode,
             kept=samples,
+            max_num_seqs=self.limits.get(spec.iid),
         )
         if load is not None:
             measured = await load.stop(drain=colocation.peerless)
