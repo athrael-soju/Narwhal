@@ -256,7 +256,7 @@ class Run:
         }
 
     def write_fleet(self) -> Path:
-        """Write the fleet file and profiles with the narwhal of the router source."""
+        """Write the fleet file and profiles with the router source's `narwhal` package."""
         argv = [self.args.python, "-m", "tools.measurement.router_benchmark.fleet", str(self.out)]
         request = {"engines": self.engines, "shape": asdict(self.shape)}
         # A router refuses fleet file and profile keys that its own source doesn't define.
