@@ -515,6 +515,29 @@ def test_later_departure_move_with_ejected_engine_moves(fleet, offer, clock):
     assert last_decision(controller)["eligibility_rule"] == "source_shrink"
 
 
+@pytest.mark.parametrize(
+    ("roles", "ejected"),
+    [
+        pytest.param("PPDDD", "d4", id="decode-ejected"),
+        pytest.param("PPPDD", "p2", id="prefill-ejected"),
+    ],
+)
+def test_min_decode_counts_only_live_engines(fleet, offer, roles, ejected):
+    controller = fleet(roles, min_decode=2)
+    controller.scheduler.eject(ejected, "drift")
+    offer(controller, 30, 1000, 10)
+
+    assert controller.step() is None
+    decision = last_decision(controller)
+    assert (decision["result"], decision["reason"]) == (
+        "held",
+        "min_decode blocks the adjacent split",
+    )
+    assert decision["role_floors_safe"] is False
+    assert controller.scheduler.roles.control_snapshot()["flips_refused"] == 0
+    assert len(controller.scheduler.live_instances(Role.DECODE)) == 2
+
+
 @pytest.fixture
 def queued(fleet, offer, request_for, clock):
     """Reactive controller with three long prompts waiting for prefill."""
