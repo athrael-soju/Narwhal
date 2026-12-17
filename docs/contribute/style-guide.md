@@ -66,7 +66,8 @@ Use `!!! note` for optional context. Keep prerequisites and required actions in 
 Write like an engineer explaining the system directly to another engineer. Use American English. Natural contractions and Oxford commas are fine when they make a sentence easier to read.
 
 - **Use direct instructions for procedures.** Write "Set `slo.ttft_s`" or "Run `narwhal deploy run` to restart missing or changed processes." Drop filler like "just" and "simply" before commands.
-- **Name real actors only.** In explanations, use active voice with actual commands, services, or the reader as the subject ("`collect` replaces sensitive values with `[REDACTED]`"). Don't make configs, estimates, errors, or vague "it" pronouns act like people ("the estimate counts", "the fleet sets", "the error names").
+- **Keep sentences under 25 words.** Limit each sentence to one or two clauses, stating the situation before the component's action. Don't transcribe nested code branches into one long sentence or repeat the same noun three times.
+- **Name real actors only.** In explanations, use active voice with actual commands, services, or the reader as the subject ("`collect` replaces sensitive values with `[REDACTED]`"). Don't make configs, outputs, checks, demand, errors, or vague "it" pronouns act like people (`the output notes`, `recent demand scores`).
 - **Lead with observable behavior.** Open warnings and explanations with what happens rather than what is absent. Write "Binding Prometheus to a non-loopback address exposes fleet metrics to any host that can reach the port" instead of "Prometheus serves metrics without authentication."
 - **Prefer plain verbs and normal phrasing.** Avoid stacked `of the ... of the` chains ("the values of credential variables of its environment"), awkward `no`-negations ("gets no", "leaves no", "is no address"), em dashes, semicolons in prose, mechanical pointer phrases ("marked Yes above" or "the above table", naming the column or section instead), and internal code jargon in user-facing text.
 - **Keep sentences concrete and honest.** Start with the instruction or fact. Cut excessive hedging, wrapper openers ("This section describes..."), and summary closers that repeat earlier steps. Back up performance or memory claims with measured numbers and conditions, and keep precision qualifiers like "about 3 GB".
@@ -80,6 +81,7 @@ Examples of the tone to aim for:
 | `It replaces the values of credential fields and the values of credential variables of its environment with [REDACTED].` | `` `collect` replaces API keys and credential environment variables with `[REDACTED]` in collected files. `` |
 | `` `narwhal deploy run` starts again whatever is gone or changed. `` | `` Run `narwhal deploy run` to restart missing or changed processes. `` |
 | `it counts one GPU for each engine if the fleet sets neither its GPUs nor spec.engines.gpusPerEngine, so it can lean high` | `if you do not set engine GPU counts or spec.engines.gpusPerEngine, narwhal defaults to 1 GPU per engine and may overestimate TTFT` |
+| `The role controller counts only engines in the decode role toward observed decode load, so an engine moved to prefill keeps that role while long prompts stall its remaining decode requests.` | `The role controller excludes leftover requests on prefill engines from decode load. Slow leftover decodes cannot pull a new prefill engine back to decode.` |
 
 ## Terminology
 
@@ -90,7 +92,7 @@ Use the same term consistently across pages, and keep the exact spelling of comm
 | Narwhal | Project name. The CLI command is `narwhal`. |
 | vLLM, SGLang, TensorRT-LLM, llama.cpp | Engine backends. Their configuration values are `vllm`, `sglang`, `trtllm`, and `llamacpp`. |
 | NarwhalFleet | Custom resource that describes a fleet. |
-| engine | One model server. Use "prefill engine" and "decode engine" when the role matters. Avoid "worker" and "replica" as synonyms. |
+| engine | One model server. Write `prefill engine` and `decode engine` rather than `engine in the prefill/decode role`. Avoid "worker" and "replica". |
 | primary, standby | The two routers in a pair. |
 | Kubernetes | Write out the full name in prose. Keep literal identifiers such as `coordination.k8s.io` intact. |
 | management workstation | The machine that runs `narwhal deploy` for SSH hosts. |
@@ -101,7 +103,7 @@ Spell out abbreviations on first use on each page. GPU, KV, SLO, TTFT, TPOT, and
 
 Put commands, options, fields, paths, environment variables, and literal output in backticks. Tag every code fence with its language: use `bash` for shell commands, a separate `text` block for command output, and `yaml`, `json`, or `promql` for examples. Leave out shell prompts so the copy button copies only the command. Use angle brackets for placeholders the reader must replace (such as `<engine>`) and explain what to substitute.
 
-Use bullet lists for unordered items, and tables when readers need to scan flags or field names. Put multi-sentence explanations below the table. Store images in `docs/assets/` and give each image descriptive alt text.
+Use bullet lists for unordered items, and tables when readers need to scan flags or field names. Keep table cells to one or two short sentences defining the item, and link to a concept section for multi-rule behavior. Store images in `docs/assets/` and give each image descriptive alt text.
 
 ## Links
 

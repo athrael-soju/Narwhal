@@ -57,7 +57,6 @@ def test_an_estimate_of_an_unread_layout_notes_what_it_counts(fields, note):
     assert found.notes[1] == note
 
 
-# A long prompt over TCP, where most of the first-token budget is the KV transfer.
 LONG_TCP = {
     "NARWHAL_TRANSFER_TRANSPORT": "ucx_tcp",
     "NARWHAL_TENSOR_PARALLEL_SIZE": "8",

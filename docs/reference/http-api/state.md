@@ -409,7 +409,7 @@ Load of the prefill pool and of the decode pool.
 | Field | Type | Description |
 | --- | --- | --- |
 | `prefill` | number | Mean prefill load of the available engines that do prefill work, as a fraction of `slo.ttft_s`. |
-| `decode` | number | Mean decode load of the available engines in the decode role. An engine's load is its observed token interval minus its idle interval, over `slo.tpot_s` minus the idle interval. The idle interval is that of the profile at no load times the engine's decode correction. Without a profile, or when the idle interval reaches `slo.tpot_s`, the load is the observed interval over `slo.tpot_s`. |
+| `decode` | number | Mean decode load of the available decode engines. An engine's load is its observed token interval minus its idle interval, over `slo.tpot_s` minus the idle interval. The idle interval is that of the profile at no load times the engine's decode correction. Without a profile, or when the idle interval reaches `slo.tpot_s`, the load is the observed interval over `slo.tpot_s`. |
 
 #### `thresholds`
 
@@ -420,7 +420,7 @@ Role control thresholds from the configuration.
 | `expand` | number | Pressure threshold for expanding a role pool, `controller.thresholds.expand`. |
 | `shrink` | number | Pressure threshold for shrinking a role pool, `controller.thresholds.shrink`. |
 | `cooldown_s` | number | Seconds after the router starts and after each move to decode during which a reactive move to decode is blocked, `controller.thresholds.cooldown_s`. A move that restores `min_decode` skips it, and `panic_ratio` can lift it. |
-| `sustained_intervals` | integer | Consecutive evaluations that a regular move needs, unless `controller.reactive.confirmations` is larger, `controller.thresholds.sustained_intervals`. Urgent recoveries need one, as do a `settled_departure` move from a role at most `shrink` and a `source_shrink` move with complete demand from a role at most `shrink` to a role at `expand` or above. A later departure move also needs one once the departure has run for one confirmation period plus `controller.reactive.step_s`, if the controller scores the split one step past the move's target at least `controller.reactive.movement_margin` lower than the target on recent demand alone and the role that gives up an engine in that split is at most `expand`. `sustained_intervals` is also the length of the panic streak, in controller calls. |
+| `sustained_intervals` | integer | Consecutive evaluations a regular move needs (unless `controller.reactive.confirmations` is larger), from `controller.thresholds.sustained_intervals`. It also sets the panic-streak length in controller calls. Urgent recoveries and qualifying `settled_departure`, `source_shrink`, or later departure moves need one evaluation. See [Confirmations](../../concepts/role-control.md#confirmations). |
 | `dwell_s` | number | Seconds an engine keeps its role after a change or a join, `controller.thresholds.dwell_s`. A move that restores `min_prefill` skips it. |
 | `panic_ratio` | number | Multiple of `expand` that decode load must reach, with prefill load at most `shrink`, for `sustained_intervals` consecutive controller calls before a move to decode skips the cooldown, `controller.thresholds.panic_ratio`. 0 turns the bypass off. |
 
