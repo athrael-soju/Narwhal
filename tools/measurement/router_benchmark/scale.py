@@ -21,7 +21,6 @@ from tools.measurement.simulated_engine import ACTIVE_METRIC
 from .client import client_argv, sleep_until
 from .cpus import Allocation, proc_seconds
 from .files import publish_text, write_private
-from .fleet import write_fleet
 from .processes import (
     ROOT,
     ROUTER_HEADERS,
@@ -235,7 +234,7 @@ class ScaleRun:
         async with httpx.AsyncClient(trust_env=False, timeout=10.0) as http:
             try:
                 await self.engines_run.start_engines()
-                fleet = write_fleet(out, self.engines_run.engines, self.engines_run.shape)
+                fleet = self.engines_run.write_fleet()
                 router_source = await self.start_routers(http, fleet)
                 for rate in args.rates:
                     directory = out / "rates" / format(rate, "g")
