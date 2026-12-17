@@ -334,21 +334,26 @@ def test_medians_are_held_to_the_baseline(fleet, median, passed):
     assert len(problems(found).get("baseline", [])) == (0 if passed else 2)
 
 
-def test_every_query_that_may_be_empty_is_on_the_dashboard():
+def dashboard_queries() -> list[tuple[str, dict[str, Any]]]:
+    """Title and query of each query on the provisioned dashboard."""
     path = qualify.ROOT / "src/narwhal/observability/stack/grafana-narwhal.json"
+    return [
+        (element["spec"]["title"], row)
+        for element in json.loads(path.read_text())["spec"]["elements"].values()
+        for row in element["spec"].get("data", {}).get("spec", {}).get("queries", [])
+    ]
+
+
+def test_every_query_that_may_be_empty_is_on_the_dashboard():
     found: dict[str, set[str]] = {}
-    for element in json.loads(path.read_text())["spec"]["elements"].values():
-        rows = element["spec"].get("data", {}).get("spec", {}).get("queries", [])
-        found.setdefault(element["spec"]["title"], set()).update(
-            row["spec"]["refId"] for row in rows
-        )
+    for title, row in dashboard_queries():
+        found.setdefault(title, set()).add(row["spec"]["refId"])
 
     for title, queries in qualify.MAY_BE_EMPTY.items():
         assert set(queries) <= found[title], title
 
 
-# A GPU query that returns no data, as on a fleet whose Prometheus scrapes no DCGM exporter.
-GPU_PANEL = {"title": "GPU busy", "targets": [{"expr": 'empty{job="gpus"}'}]}
+EMPTY_GPU_PANEL = {"title": "GPU busy", "targets": [{"expr": 'empty{job="gpus"}'}]}
 
 
 @pytest.mark.parametrize(
@@ -359,10 +364,8 @@ GPU_PANEL = {"title": "GPU busy", "targets": [{"expr": 'empty{job="gpus"}'}]}
     ],
     ids=["without-exporter", "with-exporter"],
 )
-def test_gpu_queries_must_return_data_only_for_a_fleet_with_a_gpu_exporter(
-    fleet, gpus, passed, found
-):
-    fleet.panels.append(GPU_PANEL)
+def test_gpu_queries_need_data_only_with_exporter(fleet, gpus, passed, found):
+    fleet.panels.append(EMPTY_GPU_PANEL)
     qualified = qualification(fleet, gpus=gpus)
 
     assert qualified.run() is passed
@@ -370,11 +373,9 @@ def test_gpu_queries_must_return_data_only_for_a_fleet_with_a_gpu_exporter(
 
 
 def test_every_dcgm_query_on_the_dashboard_reads_the_gpu_job():
-    path = qualify.ROOT / "src/narwhal/observability/stack/grafana-narwhal.json"
     expressions = [
         row["spec"]["query"]["spec"]["expr"]
-        for element in json.loads(path.read_text())["spec"]["elements"].values()
-        for row in element["spec"].get("data", {}).get("spec", {}).get("queries", [])
+        for _, row in dashboard_queries()
         if "DCGM_" in json.dumps(row)
     ]
 
@@ -387,9 +388,7 @@ def test_every_dcgm_query_on_the_dashboard_reads_the_gpu_job():
     [({}, False), ({"gpuExporterPort": 9400}, True)],
     ids=["without-exporter", "with-exporter"],
 )
-def test_the_command_holds_gpu_queries_to_the_fleet_file(
-    files, tmp_path, monkeypatch, monitoring, gpus
-):
+def test_gpu_exporter_port_sets_gpus(files, tmp_path, monkeypatch, monitoring, gpus):
     write(tmp_path / "fleet.yaml", {"spec": {"ssh": {"monitoring": monitoring}}})
     seen = []
     monkeypatch.setattr(qualify.Qualification, "run", lambda self: seen.append(self.gpus) or True)

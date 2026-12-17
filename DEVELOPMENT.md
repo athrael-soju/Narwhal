@@ -241,4 +241,4 @@ Run fleet qualification tests for each engine backend:
 make fleet-qualify FLEET=path/to/narwhal-fleet.yaml TRIAL=path/to/trial.json
 ```
 
-The monitoring check requires data from every dashboard query that can show data on a healthy fleet. It requires data from the GPU queries only when the fleet file sets `spec.ssh.monitoring.gpuExporterPort`.
+The `monitoring` check of `make fleet-qualify` fails when a dashboard query returns no data, except queries that stay empty on a healthy fleet, such as **Fleet events**. Unless you set `spec.ssh.monitoring.gpuExporterPort`, it accepts empty results from the **GPUs** row and the GPU columns of the **Engines** table.

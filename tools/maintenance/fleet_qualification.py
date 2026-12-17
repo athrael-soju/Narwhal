@@ -63,8 +63,8 @@ MAY_BE_EMPTY = {
     "Lease witness": "F",
 }
 WITNESS_PANEL = "Lease witness"
-# Queries of this scrape job read the DCGM exporter, which Prometheus scrapes only for a fleet file
-# that sets spec.ssh.monitoring.gpuExporterPort.
+# Queries of this scrape job read the DCGM exporter. The monitoring stage gives the job targets only
+# when you set spec.ssh.monitoring.gpuExporterPort.
 GPU_JOB = 'job="gpus"'
 # The tunnel reaches the monitoring stack on its default addresses, where Grafana needs no login.
 MONITORING_ADDRESSES = ("prometheusListenAddress", "grafanaBindAddress")
@@ -574,7 +574,7 @@ def monitoring_addresses(fleet: Path) -> list[str]:
 
 
 def gpu_exporter(fleet: Path) -> bool:
-    """Whether a fleet file has Prometheus scrape the DCGM exporter of its engines."""
+    """Whether spec.ssh.monitoring.gpuExporterPort has a value in a fleet file."""
     return bool(monitoring_settings(fleet).get("gpuExporterPort"))
 
 
