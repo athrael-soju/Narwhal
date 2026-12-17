@@ -110,7 +110,7 @@ Every price comes from the engine profiles, which the deployment measures before
 
 The router's HTTP server duplicates each listening socket across 16 file descriptors and runs a listener on each, because uvloop accepts only one new connection per listener on each event loop turn.
 
-The router closes a client connection that stays idle for 620 s after a response. A client loses a request that it sends as the router closes the connection, so the router keeps idle connections open longer than clients reuse them. AIPerf reuses an idle connection for up to 300 s by default, and a client that reaches a router pair through HAProxy can reuse one for up to 600 s.
+The router closes a client connection that stays idle for 620 s after a response. A client that sends a request as the router closes the connection loses the request, so the router keeps an idle connection open longer than AIPerf reuses one by default (300 s) and longer than the shipped HAProxy configuration keeps an idle connection to a router (`timeout server 10m`). In the `inferencePool` gateway mode, the Gateway connects to the routers directly and can keep an idle connection open longer than 620 s.
 
 ## Monitoring loop
 
