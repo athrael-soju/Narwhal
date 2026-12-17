@@ -6,6 +6,7 @@ import argparse
 import asyncio
 import hashlib
 import json
+import os
 import platform
 import subprocess
 import sys
@@ -23,7 +24,7 @@ from tools.measurement.simulated_engine import SIMULATED_VERSION
 from .client import client_argv, sleep_until
 from .cpus import Allocation
 from .files import publish_text, write_private
-from .fleet import Shape, engine_roles, write_fleet
+from .fleet import Shape, engine_roles
 from .processes import (
     ROOT,
     ROUTER_HEADERS,
@@ -148,7 +149,7 @@ class Run:
         async with httpx.AsyncClient(trust_env=False, timeout=10.0) as http:
             try:
                 await self.start_engines()
-                write_fleet(out, self.engines, self.shape)
+                self.write_fleet()
                 router_source = await self.start_router(http)
                 write_private(
                     out / "manifest.json",
@@ -253,6 +254,30 @@ class Run:
             iid: role.value
             for iid, role in engine_roles(self.engines, args.prefill_engines).items()
         }
+
+    def write_fleet(self) -> Path:
+        """Write the fleet file and profiles with the narwhal of the router source."""
+        argv = [self.args.python, "-m", "tools.measurement.router_benchmark.fleet", str(self.out)]
+        request = {"engines": self.engines, "shape": asdict(self.shape)}
+        # A router refuses fleet file and profile keys that its own source doesn't define.
+        with open(self.out / "fleet.log", "xb") as log:
+            written = subprocess.run(
+                argv,
+                input=json.dumps(request).encode(),
+                stdout=log,
+                stderr=subprocess.STDOUT,
+                cwd=self.out,
+                env=child_env(os.pathsep.join([str(self.router_src), str(ROOT)])),
+                timeout=60,
+            )
+        if written.returncode != 0:
+            lines = (self.out / "fleet.log").read_text().splitlines()
+            reason = lines[-1] if lines else f"exit status {written.returncode}"
+            raise RuntimeError(
+                f"narwhal from {self.router_src} could not write the fleet file: {reason} "
+                "(see fleet.log)"
+            )
+        return self.out / "fleet.json"
 
     async def start_router(self, http: httpx.AsyncClient) -> str:
         """Start the router, wait for readiness and return the source recorded in its journal."""
