@@ -43,7 +43,7 @@ The router keeps the fleet file's roles when:
 
 ## Evaluation timing
 
-The monitoring loop calls the controller every `controller.monitor_interval_s`. Regular evaluations run on the first call of each `controller.reactive.step_s` step. An [urgent evaluation](#urgent-recovery) can run between them.
+The monitoring loop calls the controller every `controller.monitor_interval_s`. Regular evaluations run on the first monitoring pass of each `controller.reactive.step_s` step. An [urgent evaluation](#urgent-recovery) can run between them.
 
 ## Demand
 

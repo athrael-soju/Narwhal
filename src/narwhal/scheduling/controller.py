@@ -83,6 +83,7 @@ class ReactiveController:
         min_arrivals: int,
         demand_floor: float,
         step_s: float = 5.0,
+        monitor_interval_s: float = 1.0,
         movement_margin: float = 0.05,
         evidence_span_s: float = 60.0,
         evidence_max_span_s: float = 120.0,
@@ -99,6 +100,7 @@ class ReactiveController:
         self.min_arrivals = min_arrivals
         self.demand_floor = demand_floor
         self.step_s = step_s
+        self.monitor_interval_s = monitor_interval_s
         self.movement_margin = movement_margin
         self._last_step = clock()
         self.demand = DemandModel(
@@ -123,18 +125,20 @@ class ReactiveController:
         )
 
     def advance_step(self, now: float) -> bool:
-        """Whether a regular evaluation is due, moving the step grid to it when it is."""
+        """Advance the step grid if a regular evaluation is due, and return whether one was due."""
         elapsed = now - self._last_step
         if elapsed < self.step_s:
             return False
-        # A late evaluation leaves later steps on the grid. After a whole missed step, the grid
-        # restarts at now, so a gap of any length yields one evaluation.
-        self._last_step = now if elapsed >= 2 * self.step_s else self._last_step + self.step_s
+        # Timers and the decode cooldown start at the step. To bound how early they start, a
+        # pass more than 1.5 intervals late, or a whole step late, starts a new step at now.
+        late = elapsed - self.step_s
+        on_grid = late <= 1.5 * self.monitor_interval_s and late < self.step_s
+        self._last_step = self._last_step + self.step_s if on_grid else now
         return True
 
     @property
     def step_at(self) -> float:
-        """Time on the step grid of the latest regular evaluation, where its timers start."""
+        """Start of the current step, where the timers of a regular evaluation begin."""
         return self._last_step
 
     def membership_changed(self) -> None:
@@ -300,8 +304,8 @@ class ReactiveController:
             advance_cadence=advances_cadence,
         )
         if advances_cadence and moved is not None and moved.role is Role.DECODE:
-            # The decode cooldown counts from this move, so the next steps count from it too.
-            self._last_step = self.scheduler.roles.flips[-1].at
+            # The cooldown counts from this step, so a late pass cannot shift the next steps.
+            self.scheduler.roles.start_decode_cooldown(self.step_at)
         if recovery is not None and moved is not None and moved.role is Role.PREFILL:
             self._rearm_prefill_risk(self._clock())
         return moved

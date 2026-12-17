@@ -128,6 +128,25 @@ def test_early_monitor_passes_keep_evaluations_on_step_grid(fleet, clock):
     assert evaluated_passes(controller, clock, 30, 0.999) == [6, 11, 16, 21, 26]
 
 
+@pytest.mark.parametrize(("late_s", "evaluated"), [(1.2, [1, 5]), (1.6, [1, 6])])
+def test_late_monitor_pass_keeps_step_grid_within_one_and_a_half_intervals(
+    fleet, clock, late_s, evaluated
+):
+    controller = fleet("PDDD", controller={"step_s": 5.0, "monitor_interval_s": 1.0})
+    controller.step()
+    clock.advance(4.0 + late_s)
+
+    assert evaluated_passes(controller, clock, 6, 1.0) == evaluated
+
+
+def test_monitor_pass_a_whole_step_late_restarts_step_grid(fleet, clock):
+    controller = fleet("PDDD", controller={"step_s": 5.0, "monitor_interval_s": 4.0})
+    clock.advance(0.5)
+    controller.step()
+
+    assert evaluated_passes(controller, clock, 2, 4.0) == [2]
+
+
 def test_long_gap_resumes_evaluations_without_catch_up(fleet, clock):
     controller = fleet("PDDD", controller={"step_s": 5.0})
     controller.step()
@@ -186,18 +205,28 @@ def phases(build, controller_for, clock, required):
         evidence_span_s=60.0,
         evidence_max_span_s=120.0,
     )
+    flip = scheduler.roles.flip
+
+    def slow_flip(*args, **kwargs):
+        """Move an engine 2 ms after the evaluation reads the clock, as a router does."""
+        clock.advance(0.002)
+        return flip(*args, **kwargs)
+
+    scheduler.roles.flip = slow_flip
 
     def run(
         seconds: int, rate: int, input_len: int, wanted_len: int, *, pass_s: float = 1.0
     ) -> list[tuple[float, int]]:
         moves = []
+        at = clock()
         for _ in range(seconds):
             for n in range(rate):
-                controller.saw_arrival(input_len, wanted_len=wanted_len, at=clock() + n / rate)
-            clock.advance(pass_s)
+                controller.saw_arrival(input_len, wanted_len=wanted_len, at=at + n / rate)
+            at += pass_s
+            clock.now = at
             scheduler.monitor.roll_interval()
             if (moved := controller.step()) is not None:
-                moves.append((clock(), 1 if moved.role is Role.PREFILL else -1))
+                moves.append((at, 1 if moved.role is Role.PREFILL else -1))
                 required.append(last_decision(controller)["required_confirmations"])
         return moves
 
@@ -227,7 +256,7 @@ REASONING = (6, 200, 800)
         "long-to-mixed",
         "long-to-reasoning",
         "documents-to-chat",
-        "chat-to-long-documents-slipped",
+        "chat-to-long-documents-early-passes",
     ],
 )
 def test_phase_change_settles_within_60_s(
@@ -418,7 +447,7 @@ def test_early_monitor_passes_keep_phase_change_settle_time(phases, clock, pass_
     assert moves[-1][0] - shifted < 46.0
 
 
-def test_early_monitor_passes_keep_moves_to_decode_one_cooldown_apart(phases):
+def test_early_monitor_passes_keep_moves_to_decode_one_cooldown_apart_on_grid(phases):
     for phase in (CHAT, DOCUMENTS):
         phases(300, *phase, pass_s=0.999)
 
@@ -426,7 +455,57 @@ def test_early_monitor_passes_keep_moves_to_decode_one_cooldown_apart(phases):
 
     assert [heading for _, heading in moves] == [-1, -1, -1, -1]
     first, second, third, _ = (at for at, _ in moves)
-    assert (round(second - first, 3), round(third - second, 3)) == (10.989, 10.989)
+    assert (round(second - first, 3), round(third - second, 3)) == (9.99, 9.99)
+
+
+def test_monitor_stall_keeps_moves_to_decode_one_cooldown_apart(phases, clock):
+    for phase in (CHAT, DOCUMENTS):
+        phases(300, *phase)
+    moves = phases(21, *CHAT)
+    clock.advance(7.0)
+
+    moves += phases(15, *CHAT)
+
+    assert [heading for _, heading in moves] == [-1, -1, -1]
+    assert moves[2][0] - moves[1][0] >= 9.0
+
+
+def test_early_monitor_passes_keep_moves_to_decode_on_step_grid(phases, clock):
+    for phase in (CHAT, DOCUMENTS):
+        phases(300, *phase, pass_s=0.999)
+    shifted = clock()
+
+    moves = phases(300, 8, 98, 1000, pass_s=0.999)
+
+    assert [heading for _, heading in moves] == [-1] * 5
+    assert moves[-1][0] - shifted < 61.0
+
+
+@pytest.mark.parametrize(
+    ("long_s", "after_s"),
+    [(36, 24.975), (120, 40.959), (124, 16.983)],
+    ids=["lead", "unsettled", "settled"],
+)
+def test_early_monitor_passes_keep_reverse_move_time(phases, clock, long_s, after_s):
+    phases(300, *CHAT, pass_s=0.999)
+    phases(long_s, *LONG, pass_s=0.999)
+    resumed = clock()
+
+    moves = phases(60, *CHAT, pass_s=0.999)
+
+    assert moves[0][1] == -1
+    assert round(moves[0][0] - resumed, 3) == after_s
+
+
+def test_early_monitor_passes_keep_steady_demand_move_time(phases, clock):
+    phases(300, *CHAT, pass_s=0.999)
+    phases(20, *LONG, pass_s=0.999)
+    resumed = clock()
+
+    moves = phases(120, 5, 300, 800, pass_s=0.999)
+
+    assert [heading for _, heading in moves] == [1, 1]
+    assert round(moves[-1][0] - resumed, 3) == 100.899
 
 
 def test_window_prefill_surge_lifts_decode_limit(fleet, clock):

@@ -333,3 +333,11 @@ async def test_the_monitoring_loop_waits_while_decode_stays_below_its_minimum(
     assert [event["result"] for event in decisions] == ["blocked"]
     assert router.controller.prefill_risk_pending
     loop.cancel()
+
+
+def test_the_router_bounds_the_step_grid_by_its_monitoring_interval(make_router):
+    controller = make_router(monitor_interval_s=0.5).controller
+    late = controller.step_at + controller.step_s + 1.0
+
+    assert controller.advance_step(late)
+    assert controller.step_at == late
