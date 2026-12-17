@@ -72,7 +72,7 @@ def accept_build(router: NarwhalRouter, contract: EngineContract, engines: list[
     if problem := build_problem(builds.current, contract, attested):
         raise LifecycleError(problem)
     if builds.next is not None and builds.next != contract:
-        raise LifecycleError("another next build is accepted; withdraw it first")
+        raise LifecycleError("withdraw the accepted next build before accepting another")
     if dropped := sorted(builds.on_next - set(engines)):
         raise LifecycleError(
             f"engines that run the next build must stay bound to it: {', '.join(dropped)}"
