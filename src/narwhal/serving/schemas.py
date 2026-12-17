@@ -847,7 +847,7 @@ class ControllerDecisionOut(BaseModel):
     role_floors_safe: bool | None = Field(
         default=None,
         description="Whether the proposed split keeps `controller.min_prefill` and "
-        "`controller.min_decode`. Null when the decision scored no split",
+        "`controller.min_decode` among available engines. Null when the decision scored no split",
     )
     source_pressure_safe: bool | None = Field(
         default=None,
