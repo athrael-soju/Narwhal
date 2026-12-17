@@ -540,7 +540,7 @@ ONE_HOST_ENV = ENV | {"NARWHAL_NODE_2_SSH": "a"}
 
 
 def calibration(*groups: tuple[int, int, float]) -> dict:
-    """Calibration with a group per target length, longest input and candidate deadline."""
+    """Calibration whose groups hold the given target lengths, longest inputs and deadlines."""
     return {
         "groups": [
             {
@@ -553,7 +553,7 @@ def calibration(*groups: tuple[int, int, float]) -> dict:
     }
 
 
-def test_calibrated_term_reaches_every_candidate_deadline_and_touches_the_worst():
+def test_calibrated_term_covers_candidate_deadlines_and_meets_one():
     shape = ModelShape.of(CONFIG)
     document = calibration(
         (256, 256, 0.62),
@@ -627,7 +627,7 @@ def test_calibrated_term_without_a_rise_is_the_largest_first_token_time(document
     ],
     ids=["one-length", "short", "unsized", "untargeted", "no-candidate", "overflow", "malformed"],
 )
-def test_calibrated_term_refuses_a_calibration_it_cannot_price_from(document):
+def test_calibrated_term_refuses_unpriceable_calibration(document):
     assert calibrated(ModelShape.of(CONFIG), document, (512, 2048)) is None
 
 
@@ -674,7 +674,7 @@ def test_one_host_estimate_prices_the_measured_term_up_to_its_longest_length():
         ),
     ],
 )
-def test_a_deadline_that_does_not_fit_names_the_kv_path(env, measured, path):
+def test_unmet_deadline_names_kv_path(env, measured, path):
     shape = ModelShape.of(CONFIG)
     found = settings(env | {"NARWHAL_TENSOR_PARALLEL_SIZE": "8", "NARWHAL_TTFT_S": "0.5"})
     if measured:

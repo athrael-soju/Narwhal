@@ -19,11 +19,10 @@ if TYPE_CHECKING:
 
 log = logging.getLogger("narwhal.scheduler")
 
+# Request shape for pricing the opening split. The router uses REFERENCE_INPUT_TOKENS only when a
+# profile lacks a measured prefill range.
 REFERENCE_INPUT_TOKENS = 1024
-"""Prompt length for pricing the opening split when a profile lacks a measured prefill range."""
-
 REFERENCE_OUTPUT_TOKENS = 256
-"""Output length of the reference requests for pricing the opening split."""
 
 
 def reference_prompts(profiles: Sequence[Profile]) -> tuple[int, ...] | None:
@@ -60,7 +59,7 @@ def _served_rps(profiles: Sequence[Profile], tpot_s: float, prompt: int) -> list
 def profiled_prefill(
     profiles: Sequence[Profile], tpot_s: float, *, low: int, high: int
 ) -> int | None:
-    """Prefill engine count from low to high with the smallest worst shortfall from each best."""
+    """Prefill engine count from low to high whose worst shortfall from a prompt's best is least."""
     engines = len(profiles)
     if not profiles or low > high or high >= engines or low < 1:
         return None
