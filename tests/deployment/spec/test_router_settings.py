@@ -165,7 +165,7 @@ def test_problems_compares_the_role_minimums_with_the_number_of_engines(hosts, f
     assert bool(router_settings.problems(env | hosts)) is bool(problem)
 
 
-def test_opening_prefill_reaches_the_fleet_file():
+def test_env_carries_opening_prefill():
     env = router_settings.env({"controller": {"openingPrefill": 4}})
 
     assert router_settings.read(env) == {"controller": {"opening_prefill": 4}}

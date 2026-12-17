@@ -190,7 +190,7 @@ def test_the_chart_prometheus_mounts_its_token_with_gpu_metrics(tmp_path):
 
 
 @pytest.mark.slow
-def test_the_chart_prometheus_mounts_no_token_without_gpu_metrics(tmp_path):
+def test_the_chart_prometheus_skips_token_and_role_without_gpu_metrics(tmp_path):
     objects = render(chart_check.values(), tmp_path)
 
     spec = objects["Deployment", "prometheus"]["spec"]["template"]["spec"]

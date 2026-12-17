@@ -250,7 +250,7 @@ def gpu_routes(collection, health="up", reported=(GPU,)) -> dict:
     }
 
 
-def test_wait_collection_returns_no_warning_for_a_reporting_gpu(collect, fake_get, collection):
+def test_wait_collection_accepts_a_reporting_gpu(collect, fake_get, collection):
     assert collect(GPU_CONTRACT, fake_get(gpu_routes(collection))) == []
 
 
