@@ -352,15 +352,20 @@ GPU_PANEL = {"title": "GPU busy", "targets": [{"expr": 'empty{job="gpus"}'}]}
 
 
 @pytest.mark.parametrize(
-    ("gpus", "found"),
-    [(False, {}), (True, {"monitoring": ["panel GPU busy query A returned no data"]})],
+    ("gpus", "passed", "found"),
+    [
+        (False, True, {}),
+        (True, False, {"monitoring": ["panel GPU busy query A returned no data"]}),
+    ],
     ids=["without-exporter", "with-exporter"],
 )
-def test_gpu_queries_must_return_data_only_for_a_fleet_with_a_gpu_exporter(fleet, gpus, found):
+def test_gpu_queries_must_return_data_only_for_a_fleet_with_a_gpu_exporter(
+    fleet, gpus, passed, found
+):
     fleet.panels.append(GPU_PANEL)
     qualified = qualification(fleet, gpus=gpus)
 
-    assert qualified.run() is not found
+    assert qualified.run() is passed
     assert problems(qualified) == found
 
 
