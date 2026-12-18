@@ -1,5 +1,5 @@
 ---
-description: Fields of the state handoff, the lease file, the witness state file, the lease fence file and the lifecycle, membership and engine builds documents.
+description: Fields of the state handoff, the lease file, the witness state file, the lease fence file, the residency state file and the lifecycle, membership and engine builds documents.
 type: reference
 ---
 
@@ -13,6 +13,7 @@ The files on this page serve two purposes. The state handoff persists router sta
 | [Lease file](#lease-file) | Lease epoch, holder and expiry | The router that claims, renews or releases the lease | Both routers of the pair |
 | [Witness state file](#witness-state-file) | Latest grant of the witness | The lease witness | The lease witness, when it starts |
 | [Lease fence file](#lease-fence-file) | Highest router lease epoch that the attestation sidecar accepted | The attestation sidecar of an engine | The same sidecar, when it starts |
+| [Residency state file](#residency-state-file) | Saved residency index of the attestation sidecar | The attestation sidecar of an engine | The same sidecar, when it starts |
 
 The page also lists the fields of the lifecycle, membership and engine builds documents that the control routes return. For how the lease and the handoff work together, see [Router lease and failover](../../concepts/router-failover.md).
 
@@ -173,6 +174,21 @@ The sidecar writes and syncs the file before it responds to a router request who
 | `epoch` | integer | Highest router lease epoch the sidecar has admitted. |
 
 For how the routers use it, see [Engine-side fence](../../concepts/router-failover.md#engine-side-fence).
+
+## Residency state file
+
+| | |
+| --- | --- |
+| Schema | `narwhal.residency-state`, version 1 |
+| Path | `narwhal-attest --residency-state`. `narwhal deploy` sets it to `residency-state.msgpack` in the directory of the [lease fence file](#lease-fence-file). |
+| Written by | The attestation sidecar of the engine |
+
+The sidecar writes the file in MessagePack while its residency index is known. A sidecar that starts beside the same engine process loads it. See [Restart of the sidecar](../../concepts/prefix-residency.md#restart-of-the-sidecar).
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `engine` | object | `version` and `process_start_time_seconds` of the engine process. |
+| `index` | object | Served model name, engine contract fingerprint, latest `sequence`, `block_size`, cache groups, block identities and SGLang pages of the index. |
 
 ## Lifecycle document
 

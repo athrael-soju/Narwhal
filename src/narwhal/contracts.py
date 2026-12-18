@@ -15,6 +15,7 @@ PROFILES = "profiles"
 HANDOFF = "handoff"
 LEASE = "lease"
 LEASE_FENCE = "lease_fence"
+RESIDENCY_STATE = "residency_state"
 WITNESS = "witness"
 LIFECYCLE = "lifecycle"
 JOURNAL = "journal"
@@ -56,6 +57,7 @@ CONTRACTS: dict[str, Contract] = {
     HANDOFF: Contract("narwhal.handoff", 3, older=(2,)),
     LEASE: Contract("narwhal.router-lease"),
     LEASE_FENCE: Contract("narwhal.lease-fence"),
+    RESIDENCY_STATE: Contract("narwhal.residency-state"),
     WITNESS: Contract("narwhal.witness-lease"),
     LIFECYCLE: Contract("narwhal.lifecycle"),
     MEMBERSHIP: Contract("narwhal.membership"),

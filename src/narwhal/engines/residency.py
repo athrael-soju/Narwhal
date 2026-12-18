@@ -29,6 +29,26 @@ WINDOW_KINDS = frozenset({"sliding_window", "sliding_window_mla"})
 BOUNDARY_KINDS = frozenset({"mamba"})
 
 
+def _typed(value: Any, kinds: type | tuple[type, ...], name: str, optional: bool = False) -> Any:
+    if (value is None and optional) or (isinstance(value, kinds) and type(value) is not bool):
+        return value
+    raise ValueError(f"saved {name} has the wrong type")
+
+
+def _records(value: Any, width: int, name: str) -> list[list[Any]]:
+    if not isinstance(value, list) or not all(
+        isinstance(item, list) and len(item) == width for item in value
+    ):
+        raise ValueError(f"saved {name} must be a list of {width}-item lists")
+    return value
+
+
+def _count(value: Any, name: str) -> int:
+    if _typed(value, int, name) < 1:
+        raise ValueError(f"saved {name} must be positive")
+    return int(value)
+
+
 @dataclass
 class _Group:
     kind: str | None
@@ -81,6 +101,37 @@ class PageRuns:
     def clear(self) -> None:
         """Forget every tracked page."""
         self._pages.clear()
+
+    def state(self) -> list[list[Any]]:
+        """Tracked pages as plain lists, in the form that `restore` reads."""
+        return [
+            [
+                key,
+                page.parent,
+                list(page.tokens),
+                page.offset,
+                page.run_parent,
+                None if page.extras is None else list(page.extras),
+                page.copies,
+            ]
+            for key, page in self._pages.items()
+        ]
+
+    def restore(self, saved: Any) -> None:
+        """Replace the tracked pages with pages that `state` returned."""
+        pages: dict[Hashable, _Page] = {}
+        for key, parent, tokens, offset, run_parent, extras, copies in _records(saved, 7, "pages"):
+            if not isinstance(tokens, list) or not all(type(t) is int for t in tokens):
+                raise ValueError("saved page tokens must be integers")
+            pages[_typed(key, (bytes, int), "page hash")] = _Page(
+                _typed(parent, (bytes, int), "page parent", optional=True),
+                tuple(tokens),
+                _typed(offset, int, "page offset"),
+                _typed(run_parent, (bytes, int), "run parent", optional=True),
+                None if extras is None else tuple(_typed(extras, list, "page extras")),
+                _count(copies, "page copies"),
+            )
+        self._pages = pages
 
     def coarsen(self, events: Sequence[CacheEvent]) -> list[CacheEvent]:
         """Rewrite page events as events for whole runs of pages."""
@@ -299,6 +350,72 @@ class ResidencyIndex:
             if self.sequence is None:
                 self._reset("no cache events published")
                 self.sequence = -1
+
+    def state(self) -> dict[str, Any] | None:
+        """Contents of the index as plain values for `restore`, or None while they are unknown."""
+        with self._lock:
+            if not self.known or self.sequence is None:
+                return None
+            return {
+                "model": self.model,
+                "tokenizer": self.tokenizer,
+                "sequence": self.sequence,
+                "block_size": self.block_size,
+                "groups": [
+                    [key, group.kind, group.window, [[h, *e] for h, e in group.blocks.items()]]
+                    for key, group in self._groups.items()
+                ],
+                "named": [[h, identity] for h, identity in self._named.items()],
+                "pages": None if self._runs is None else self._runs.state(),
+            }
+
+    def restore(self, state: Any) -> None:
+        """Load contents that `state` returned for the same engine, before any event applies."""
+        if not isinstance(state, dict):
+            raise ValueError("saved index must be a map")
+        if (state.get("model"), state.get("tokenizer")) != (self.model, self.tokenizer):
+            raise ValueError("saved index belongs to another model or engine contract")
+        if (state.get("pages") is None) != (self._runs is None):
+            raise ValueError("saved index belongs to another backend")
+        sequence = _typed(state.get("sequence"), int, "sequence")
+        if sequence < -1:
+            raise ValueError("saved sequence must be -1 or more")
+        block_size = state.get("block_size")
+        if block_size is not None:
+            _count(block_size, "block size")
+        groups: dict[int | None, _Group] = {}
+        for key, kind, window, blocks in _records(state.get("groups"), 4, "groups"):
+            group = _Group(
+                _typed(kind, str, "group kind", optional=True),
+                _typed(window, int, "sliding window", optional=True),
+            )
+            for block_hash, identity, copies in _records(blocks, 3, "blocks"):
+                identity = _typed(identity, bytes, "identity", optional=True)
+                group.blocks[_typed(block_hash, (bytes, int), "block hash")] = [
+                    identity,
+                    _count(copies, "block copies"),
+                ]
+                if identity is not None:
+                    group.names[identity] += copies
+            groups[_typed(key, int, "group", optional=True)] = group
+        if sum(len(group.blocks) for group in groups.values()) > self.max_blocks:
+            raise ValueError(f"saved index has more than {self.max_blocks} resident blocks")
+        named = {
+            _typed(block_hash, (bytes, int), "block hash"): _typed(identity, bytes, "identity")
+            for block_hash, identity in _records(state.get("named"), 2, "names")
+        }
+        with self._lock:
+            if self.sequence is not None:
+                raise ValueError("the index has applied cache events")
+            if self._runs is not None:
+                self._runs.restore(state["pages"])
+                if len(self._runs) > self.max_pages:
+                    self._runs.clear()
+                    raise ValueError(f"saved index tracks more than {self.max_pages} cache pages")
+            self._groups, self._named = groups, named
+            self.sequence, self.block_size = sequence, block_size
+            self.known = True
+            self.reason = f"restored at sequence {sequence}"
 
     def lose(self, reason: str) -> None:
         """Mark the residency as unknown until the next cache reset."""

@@ -245,6 +245,73 @@ def test_too_many_tracked_pages_make_residency_unknown():
     assert "2 cache pages" in found.snapshot()["reason"]
 
 
+@pytest.mark.parametrize(
+    ("history", "later", "options", "blocks"),
+    [
+        pytest.param(
+            [[store()], [store()], [store((13,), (5, 6), parent=12)]],
+            [RemovedBlocks((11, 12)), store((14,), (7, 8), parent=13)],
+            {},
+            ((1, 2, 3, 4, 5, 6, 7, 8), 2),
+            id="blocks",
+        ),
+        pytest.param(
+            [
+                [store((1, 2, 3, 4), (1, 2, 3, 4, 5, 6, 7, 8), size=2)],
+                [store((5,), (9, 10), size=2, parent=4)],
+            ],
+            [store((6,), (11, 12), size=2, parent=5)],
+            {"min_block_tokens": 4},
+            (tuple(range(1, 13)), 4),
+            id="pages",
+        ),
+    ],
+)
+def test_a_restored_index_continues_from_the_saved_contents(history, later, options, blocks):
+    saved = index(*history, **options)
+    restored = ResidencyIndex("m", "t", **options)
+
+    restored.restore(saved.state())
+    for found in (saved, restored):
+        found.apply(len(history), later)
+
+    assert sorted(resident(restored)) == sorted(resident(saved))
+    expected = [i.hex() for i in block_identities(NAMESPACE, *blocks)]
+    assert sorted(resident(restored)) == sorted(expected)
+    assert (restored.snapshot()["known"], restored.snapshot()["sequence"]) == (True, len(history))
+    assert restored.snapshot()["reason"] == f"restored at sequence {len(history) - 1}"
+
+
+@pytest.mark.parametrize(
+    ("edit", "options", "message"),
+    [
+        pytest.param({"model": "other"}, {}, "another model", id="model"),
+        pytest.param({}, {"min_block_tokens": 4}, "another backend", id="backend"),
+        pytest.param({}, {"max_blocks": 1}, "more than 1 resident blocks", id="too-many"),
+        pytest.param({"sequence": -2}, {}, "-1 or more", id="sequence"),
+        pytest.param({"named": [[11, "x"]]}, {}, "wrong type", id="identity"),
+        pytest.param({"groups": [[None, None, None, [[11, None, 0]]]]}, {}, "positive", id="zero"),
+        pytest.param({"groups": [[None, None]]}, {}, "4-item lists", id="group-shape"),
+    ],
+)
+def test_restore_refuses_contents_it_cannot_use(edit, options, message):
+    found = ResidencyIndex("m", "t", **options)
+
+    with pytest.raises(ValueError, match=message):
+        found.restore({**index([store()]).state(), **edit})
+
+    assert found.snapshot()["known"] is False
+
+
+def test_only_a_known_index_saves_and_only_an_empty_index_restores():
+    lost = index([])
+    lost.apply(2, [store()])
+
+    assert (ResidencyIndex("m", "t").state(), lost.state()) == (None, None)
+    with pytest.raises(ValueError, match="applied cache events"):
+        index([store()]).restore(index([store()]).state())
+
+
 A, B, C, D = b"a", b"b", b"c", b"d"
 
 

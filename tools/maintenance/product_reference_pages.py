@@ -293,6 +293,7 @@ CONTRACT_HOMES = {
     "handoff": ("Router state files", "router-state.md"),
     "lease": ("Router state files", "router-state.md"),
     "lease_fence": ("Router state files", "router-state.md"),
+    "residency_state": ("Router state files", "router-state.md"),
     "witness": ("Router state files", "router-state.md"),
     "lifecycle": ("Router state files", "router-state.md"),
     "membership": ("Router state files", "router-state.md"),

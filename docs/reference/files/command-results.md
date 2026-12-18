@@ -116,6 +116,7 @@ Each `narwhal fleet` action other than `status` and `watch` appends one line to 
 | `metrics` | `narwhal.metrics` | 4 | 4 | [Traffic metrics](../telemetry/traffic-metrics.md) |
 | `profiles` | `narwhal.profiles` | 1 | 1 | [Profile and calibration files](profiles.md) |
 | `release_manifest` | `narwhal.release-manifest` | 1 | 1 | [Release manifest](release-manifest.md) |
+| `residency_state` | `narwhal.residency-state` | 1 | 1 | [Router state files](router-state.md) |
 | `state` | `narwhal.state` | 1 | 1 | [State route](../http-api/state.md) |
 | `trial` | `narwhal.capacity-trial` | 1 | 1 | [Capacity trial files](capacity-trial.md) |
 | `witness` | `narwhal.witness-lease` | 1 | 1 | [Router state files](router-state.md) |

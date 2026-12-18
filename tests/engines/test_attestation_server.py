@@ -5,20 +5,25 @@ from __future__ import annotations
 import json
 
 import httpx
+import msgpack
 import pytest
 
 from narwhal.backends.sglang.identity import SglangIdentity
+from narwhal.backends.vllm.kv_events import VllmKvEvents
 from narwhal.config import EngineContract
 from narwhal.engines import attestation_server
 from narwhal.engines.attestation import (
+    ATTESTATION_PATH,
     AttestationDocument,
     EngineIdentity,
     signature_failures,
     verify_attestation,
 )
-from narwhal.engines.attestation_server import HcaPort, build_app, main
+from narwhal.engines.attestation_server import HcaPort, build_app, main, restore_residency
 from narwhal.engines.kv_events import StoredBlocks
 from narwhal.engines.residency import ResidencyIndex
+from narwhal.engines.residency_feed import ResidencyFeed
+from narwhal.engines.residency_state import ResidencyState
 
 from ..conftest import ATTESTATION_KEY
 from .conftest import STARTED, VERSION, routes, vllm_routes
@@ -248,6 +253,62 @@ async def test_the_residency_routes_serve_the_snapshot_and_its_changes(sidecar):
     assert ahead.status_code == 410
 
 
+async def test_the_sidecar_answers_while_its_restored_index_catches_up(sidecar, replay):
+    engine, endpoint = replay
+    saved = ResidencyIndex("m", "tokenizer")
+    saved.apply(0, [StoredBlocks((1,), None, (5, 6), 2)])
+    index = ResidencyIndex("m", "tokenizer")
+    index.restore(saved.state())
+    client = sidecar(residency=index)
+    feed = ResidencyFeed(index, "tcp://127.0.0.1:1", endpoint, decoder=VllmKvEvents())
+    feed.start()
+    try:
+        assert engine.poll(900)
+        peer, _, start = engine.recv_multipart()
+        answers = [(await client.get(path)).status_code for path in ("/health", ATTESTATION_PATH)]
+        replaying = (await client.get("/v1/residency")).json()
+        stored = {
+            "type": "BlockStored",
+            "block_hashes": [2],
+            "parent_block_hash": 1,
+            "token_ids": [7, 8],
+            "block_size": 2,
+        }
+        engine.send_multipart([peer, b"", start, msgpack.packb([1.0, [stored]])])
+        engine.send_multipart([peer, b"", (-1).to_bytes(8, "big", signed=True), b""])
+    finally:
+        feed.stop()
+    current = (await client.get("/v1/residency")).json()
+
+    assert (int.from_bytes(start, "big"), answers) == (1, [200, 200])
+    assert (replaying["known"], replaying["reason"]) == (False, "replaying buffered history")
+    assert (current["known"], current["sequence"], current["reason"]) == (
+        True,
+        1,
+        "restored at sequence 0",
+    )
+    assert len(current["groups"][0]["identities"]) == 2
+
+
+@pytest.mark.parametrize(
+    ("content", "message"),
+    [
+        pytest.param(None, "", id="missing"),
+        pytest.param(b"\xc1", "narwhal-attest: ignored the residency index in", id="garbled"),
+    ],
+)
+def test_a_sidecar_without_a_usable_saved_index_starts_unknown(tmp_path, capsys, content, message):
+    path = tmp_path / "residency-state.msgpack"
+    if content is not None:
+        path.write_bytes(content)
+    index = ResidencyIndex("m", "tokenizer")
+
+    restore_residency(ResidencyState(path, EngineIdentity(VERSION, STARTED)), index)
+
+    assert index.snapshot()["known"] is False
+    assert capsys.readouterr().err.startswith(message)
+
+
 async def test_the_residency_routes_answer_404_without_cache_events(sidecar):
     client = sidecar()
 
@@ -282,6 +343,7 @@ async def test_a_guarded_engine_receives_the_key_only_from_its_bound_process(
     "argv",
     [
         pytest.param(["--kv-events", "events"], id="kv-events-without-model"),
+        pytest.param(["--residency-state", "state"], id="residency-state-without-kv-events"),
         pytest.param(["--pod", "name-only"], id="pod"),
         pytest.param(["--port", "70000"], id="port"),
         pytest.param(["--hca", "mlx5_0"], id="hca"),

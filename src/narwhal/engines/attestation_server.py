@@ -65,6 +65,7 @@ from .host_process import process_clock
 from .pod_identity import pod_clock, read_pod
 from .residency import ResidencyIndex
 from .residency_feed import ResidencyFeed
+from .residency_state import ResidencyState
 from .role_switch import ROLE_SWITCH_TIMEOUT_S
 from .trust import connection_hooks
 
@@ -448,6 +449,26 @@ def watch_process(process: Callable[[], float]) -> None:
     threading.Thread(target=watch, name="engine-process-watch", daemon=True).start()
 
 
+def restore_residency(state: ResidencyState, index: ResidencyIndex) -> None:
+    """Load the saved residency index into an empty index, and report the outcome."""
+    try:
+        restored = state.restore(index)
+    except (OSError, ValueError) as exc:
+        print(
+            f"narwhal-attest: ignored the residency index in {state.path}: {exc}",
+            file=sys.stderr,
+            flush=True,
+        )
+        return
+    if restored:
+        print(
+            f"narwhal-attest: restored the residency index at sequence {index.sequence} "
+            f"from {state.path}",
+            file=sys.stderr,
+            flush=True,
+        )
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Argument parser of the narwhal-attest command."""
     parser = argparse.ArgumentParser(
@@ -507,6 +528,13 @@ def build_parser() -> argparse.ArgumentParser:
         help="served model name of the residency routes. Required with --kv-events",
     )
     parser.add_argument(
+        "--residency-state",
+        type=Path,
+        metavar="FILE",
+        help="file in which the sidecar saves its residency index. A sidecar that restarts beside "
+        "the same engine process loads the index from it. Requires --kv-events",
+    )
+    parser.add_argument(
         "--hca",
         metavar="DEVICE:PORT",
         help="HCA port that the engine uses for KV transfers, such as mlx5_0:1. The HCA counter "
@@ -562,6 +590,8 @@ def main(
         parser.error(f"--port must be between 0 and 65535, got {args.port}")
     if args.kv_events is not None and not args.model:
         parser.error("--kv-events requires --model")
+    if args.residency_state is not None and args.kv_events is None:
+        parser.error("--residency-state requires --kv-events")
     if urlsplit(args.attestation_url).path != ATTESTATION_PATH:
         parser.error(f"--attestation-url must name the {ATTESTATION_PATH} route")
     headers = dict(engine_headers or {})
@@ -633,11 +663,16 @@ def main(
             document.contract.fingerprint(),
             min_block_tokens=backend.kv_events.min_block_tokens,
         )
+        state = None
+        if args.residency_state is not None:
+            state = ResidencyState(args.residency_state, identity)
+            restore_residency(state, residency)
         feed = ResidencyFeed(
             residency,
             f"ipc://{args.kv_events / EVENTS_SOCKET}",
             f"ipc://{args.kv_events / REPLAY_SOCKET}",
             decoder=backend.kv_events,
+            state=state,
         )
         feed.start()
     if args.engine_pod_container is not None and process is not None:

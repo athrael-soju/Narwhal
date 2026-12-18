@@ -13,6 +13,7 @@ from typing import Any
 
 import httpx
 import pytest
+import zmq
 
 from narwhal.backends.vllm.connector import NixlConnector
 from narwhal.backends.vllm.dialect import VllmDialect
@@ -223,3 +224,15 @@ def records(tmp_path, monkeypatch):
     directory = tmp_path / f"narwhal-{os.geteuid()}"
     directory.mkdir(mode=0o700)
     return directory
+
+
+@pytest.fixture
+def replay():
+    """Replay socket and its endpoint."""
+    context = zmq.Context()
+    router = context.socket(zmq.ROUTER)
+    router.setsockopt(zmq.LINGER, 0)
+    port = router.bind_to_random_port("tcp://127.0.0.1")
+    yield router, f"tcp://127.0.0.1:{port}"
+    router.close()
+    context.term()
