@@ -386,7 +386,7 @@ class _ReleasedLease:
 
 
 class _BlipLease:
-    """Lease that fails each renewal but keeps its holder, and stops the router on the second."""
+    """Lease that fails renewal while keeping its holder and stops the router on the second try."""
 
     def __init__(self, router, while_fenced: Callable[[], None]) -> None:
         self.owned, self.epoch, self.holder, self.ttl_s = True, 1, "router-a:1", 5.0
