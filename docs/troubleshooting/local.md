@@ -131,6 +131,15 @@ With a template that starts its engines directly, `engine-start` starts every en
 2. When the log has `CUDA error`, the NVIDIA driver does not support the CUDA version of the engine build. Set `spec.local.accelerator` in `fleet.yaml` to `cuda12` or to `none`, then run again.
 3. Otherwise repair the cause in the log, then run `narwhal deploy run --target local` again.
 
+With a template that launches its engines, an engine can stop before it is ready. `engine-start` then fails with a message that ends in `<line>; inspect <engine log>; inspect <stage log>`:
+
+- `<line>` is the last line that the engine wrote.
+- `<engine log>` is the engine's `startup.log`, which holds its whole output.
+- `<stage log>` is `native-start.log` or `native-start-shared.log` in the `engine-start` attempt directory.
+
+1. Open `<engine log>`. When `<line>` contains `See root cause above`, the cause is in an earlier traceback of that log.
+2. Repair the cause, then run `narwhal deploy run --target local` again.
+
 `engine-start` fails with `the <backend> engines of this template take no API key: unset <variable> to run them without one` when the environment sets an engine API key that the template's engines cannot use. Unset the variable and run again.
 
 ## `router-start` fails

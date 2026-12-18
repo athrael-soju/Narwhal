@@ -255,6 +255,14 @@ def test_fetch_downloads_the_pinned_model_and_tokenizer_files_the_cache_lacks(
     assert (found["sources"]["model_path"] / "model.safetensors").read_bytes() == model_bytes
 
 
+@pytest.mark.parametrize("name", ["reference-v1.json", "small-cuda-v1.json"])
+def test_the_vllm_templates_pin_the_processor_files_of_qwen35(name):
+    # vLLM loads the image processor of the multimodal Qwen3.5 even with --language-model-only.
+    pinned = target.installed()[name]["model"]["tokenizer_sha256"]
+
+    assert {"preprocessor_config.json", "video_preprocessor_config.json"} <= pinned.keys()
+
+
 def test_prepare_writes_the_instance_from_the_fleet_file(tmp_path, prepared):
     fleet, found = prepared()
 
