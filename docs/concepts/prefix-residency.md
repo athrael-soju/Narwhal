@@ -49,7 +49,7 @@ The index is `known` only while the sidecar has applied every batch since the ca
 - The index exceeds its size limits.
 - The cache-event subscription fails, or the engine's replay is unavailable.
 
-The index stays unknown until the engine clears its cache. Narwhal does not clear the cache of a serving engine, and vLLM serves its cache reset route, `POST /reset_prefix_cache`, only with `VLLM_SERVER_DEV_MODE=1`. To make an unknown index known again, restart the engine as in [Restarting engines](../operate/restart-engines.md).
+The index stays unknown until the engine clears its cache. Narwhal never clears a serving engine's cache, and vLLM exposes `POST /reset_prefix_cache` only with `VLLM_SERVER_DEV_MODE=1`. To restore an unknown index, restart the engine. See [Restarting engines](../operate/restart-engines.md).
 
 While the sidecar replays missed batches, it reports the index as unknown with the reason `replaying buffered history`. Its snapshot lists no cached blocks until replay finishes, so the router prices prefill on that engine as cold.
 
@@ -62,16 +62,12 @@ The sidecar serves the index on two routes:
 
 ### Restart of the sidecar
 
-A sidecar can restart beside an engine that keeps serving, such as after a crash, or when `narwhal deploy run` replaces the sidecar container. `narwhal deploy` starts each sidecar with `--residency-state`. The sidecar then saves its known index to that file every 10 seconds while the index changes, and when the sidecar stops. After a write that took longer than 0.5 seconds, the sidecar waits 20 times as long before the next one. For the file, see [Residency state file](../reference/files/router-state.md#residency-state-file).
+When a sidecar restarts beside a running engine (after a crash or container replacement), it can recover its index from disk. `narwhal deploy` passes `--residency-state` so the sidecar saves its known index every 10 seconds while it changes, and again on shutdown. If a write takes over 0.5 seconds, the sidecar waits 20 times that duration before the next write. For the file's format, permissions, and contents, see [Residency state file](../reference/files/router-state.md#residency-state-file).
 
-A restarted sidecar loads the saved index if it matches the attested engine process. It then asks the engine to replay batches after the saved sequence:
+On startup, the sidecar checks that the saved file matches the attested engine process, served model, and engine contract. If any differ, it ignores the file and replays from sequence 0, because a new engine process restarts batch numbering at 0. Otherwise it loads the saved index and requests all batches after the saved sequence:
 
-- If the engine still holds those batches, the sidecar applies them and marks the index `known` with the reason `restored at sequence <n>`.
-- If the engine dropped any of them, the sidecar marks the index unknown with the reason `sequence gap after <n>`.
-
-A vLLM sidecar recovers its index when the engine publishes at most 1,000 batches between the last save and the restarted sidecar's replay request. The sidecar ignores the file and replays from sequence 0 when the file belongs to another engine process, served model or engine contract. A new engine process numbers its batches from 0 again, so a saved sequence from an earlier process does not match its batches.
-
-For SGLang, the index stores each cached page's token IDs, so the state file holds cached prompts. It sits beside the engine's lease fence file with owner-only permissions.
+- If the engine still holds those batches (within vLLM's 1,000-batch buffer), the sidecar applies them and marks the index `known` (`restored at sequence <n>`).
+- If the engine dropped any batches, the sidecar marks the index unknown (`sequence gap after <n>`).
 
 The engine keeps serving while the sidecar recovers. Until the router reads a known snapshot with the sidecar's new `epoch`, it prices prefill on that engine as cold. A liveness sweep that runs while the sidecar is down still ejects the engine. See [Verification by the router](attestation.md#verification-by-the-router).
 

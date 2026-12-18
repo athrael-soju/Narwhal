@@ -1112,11 +1112,9 @@ class EnginePairIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     prefill: PairPrefillIn = Field(
-        description="Engine entry of the prefill engine. The router sets its `role` to `prefill`"
+        description="Prefill engine entry (`role` defaults to `prefill`)"
     )
-    decode: PairDecodeIn = Field(
-        description="Engine entry of the decode engine. The router sets its `role` to `decode`"
-    )
+    decode: PairDecodeIn = Field(description="Decode engine entry (`role` defaults to `decode`)")
 
 
 class EngineSpecOut(BaseModel):
@@ -1188,13 +1186,9 @@ class EngineBuildIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     contract: dict[str, Any] = Field(
-        description="Engine contract of the next build, with every field of the fleet file's "
-        "`engine_contract`. The model and cache-geometry fields must match the current build"
+        description="Next build contract, with every field of the fleet file's `engine_contract`"
     )
-    engines: list[str] = Field(
-        description="Engine IDs that may attest the next build. For a repeated request with "
-        "the same contract, the router replaces the list"
-    )
+    engines: list[str] = Field(description="Engine IDs allowed to attest the next build")
 
 
 class CurrentBuildOut(BaseModel):

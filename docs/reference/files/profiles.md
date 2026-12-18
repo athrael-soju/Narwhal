@@ -169,9 +169,9 @@ Each entry of `attempts` has `producer`, `consumer`, `target_input_tokens`, `req
 
 A reader accepts the file when it is `complete`, its model, contract fingerprint and engine URLs match the fleet, it covers every directed pair at every prompt length, its group values match its attempts, and `engine.first_token_timeout_s` is above `candidate_deadline_s`. The router and `narwhal-check` also require the process generation of each running engine to equal its entry in `generations`.
 
-For each engine build, the router reads the top-level document when `contract_fingerprint` matches it. Otherwise it reads `builds[<fingerprint>]`, so a promoted build keeps its calibration.
+For each build, the router uses the top-level document when `contract_fingerprint` matches, or `builds[<fingerprint>]` otherwise, so a promoted build keeps its calibration.
 
-While the router accepts a next build, it checks each build's engines against that build's document. Each document covers pairs within its build, and the router uses the larger `candidate_deadline_s`. In `GET /narwhal/state`, it labels a next-build engine `uncalibrated` under `first_token_calibration` if that document is missing or omits the engine. Before a pair join, promotion, or next-build join or readmission, the router runs the reader checks on the next build's document. It refuses the request if a check fails for any engine of that build. See [Engine builds](../../concepts/engine-lifecycle.md#engine-builds).
+While two builds are accepted, each build's document covers only its own pairs, and the router uses the larger `candidate_deadline_s`. Before a pair join, promotion, or next-build join or readmission, the router runs the reader checks on the next build's document. It checks readmissions after attestation and refuses the request if any next-build engine fails. See [Engine builds](../../concepts/engine-lifecycle.md#engine-builds).
 
 ## `profiling-limits.json`
 

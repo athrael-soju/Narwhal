@@ -671,18 +671,17 @@ CONTROL = Page(
         Route(
             "PUT",
             "/narwhal/engine-builds",
-            "Accepts a next engine build alongside the current one, bound to the listed engines. "
-            "Only a bound engine may attest the next build. "
+            "Accepts a next engine build bound to the listed engines. Only bound engines may "
+            "attest it. "
             + BODY_REFUSALS
-            + f" Every other response carries the {BUILDS_DOCUMENT}, with `error` set on a "
-            "refusal.",
+            + f" Other responses carry the {BUILDS_DOCUMENT}, with `error` set on refusal.",
             "The router validates `contract` against the fleet file's `engine_contract` rules and "
-            "requires every field the backend attests. Any field may differ from the current build "
-            "except model and cache geometry: `model_architecture`, `model_dtype`, `kv_heads`, "
-            "`head_size`, `hidden_layers`, and `kv_cache_dtype`. The router names any disallowed "
-            "field in `error` and rejects a contract equal to the current build. Only one next "
-            "build can be active at a time. Repeating the same contract replaces the bound engine "
-            "list, though the router refuses to unbind an engine running the next build.\n\n"
+            "requires every attested backend field. Model and cache-geometry fields must stay "
+            "unchanged (`model_architecture`, `model_dtype`, `kv_heads`, `head_size`, "
+            "`hidden_layers`, `kv_cache_dtype`). The router rejects a contract identical to the "
+            "current build and names any disallowed field in `error`. Only one next build can be "
+            "active at a time. Repeating the same contract replaces `engines`, though the router "
+            "refuses to unbind an engine already running the next build.\n\n"
             + table(
                 STATUS,
                 ("The router accepted the build", "200"),
@@ -705,8 +704,8 @@ CONTROL = Page(
         Route(
             "POST",
             "/narwhal/engine-builds/promote",
-            "Makes the next engine build the current one if every member runs it. From then "
-            "on, the router attests every engine against the promoted contract. " + BUILD_ERRORS,
+            "Promotes the next build to current once every member runs it, then attests all "
+            "engines against the new contract. " + BUILD_ERRORS,
             table(
                 STATUS,
                 ("The router promoted the build", "200"),
@@ -724,7 +723,7 @@ CONTROL = Page(
         Route(
             "DELETE",
             "/narwhal/engine-builds",
-            "Withdraws the next engine build if every member runs the current build. "
+            "Withdraws the next build when every member still runs the current build. "
             + BUILD_ERRORS,
             table(
                 STATUS,
@@ -741,16 +740,14 @@ CONTROL = Page(
         Route(
             "POST",
             "/narwhal/engine-builds/pair",
-            "Validates a prefill and a decode engine of the next build and adds both to the "
-            "fleet in one generation, or neither. "
+            "Validates a bound prefill and decode engine against the next build and adds both in "
+            "one generation, or neither. "
             + BODY_REFUSALS
-            + " Every other response carries the membership document, with `error` set on a "
-            "refusal. The router reports the checks that each engine passed and failed in "
-            "`pair`, the prefill engine first.",
+            + " Other responses carry the membership document, with `error` set on refusal.",
             "Each object uses the router fleet file's engine schema without environment variable "
-            "references. Both engines must be bound to the accepted next build and attest it. "
-            "The router runs the join checks on both engines and a fabric check from prefill to "
-            "decode. See [Engine builds](../../concepts/engine-lifecycle.md#engine-builds).\n\n"
+            "references. The router runs join checks on both engines and a fabric check from "
+            "prefill to decode. See [Engine "
+            "builds](../../concepts/engine-lifecycle.md#engine-builds).\n\n"
             + table(
                 STATUS,
                 ("Both engines joined", "200"),

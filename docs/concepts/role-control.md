@@ -119,7 +119,13 @@ The controller records in `eligibility_rule` the first rule whose condition is m
 | `steady_demand` | Demand evidence is closed, and recent demand has matched window demand for `controller.reactive.evidence_span_s`. The losing role's projected ratio is above `shrink` and at most `expand`. |
 | `source_shrink` | No other rule applies. |
 
-The losing role's pressure limit is a projected ratio of at most `shrink`, or `expand` for later departure moves. During surges, or for `steady_demand` and `mixed_pressure` moves, the controller lifts that limit. It does the same for a later departure move in either direction that qualifies as `mixed_pressure` on recent demand. Every `mixed_pressure` move needs profiles for all available engines and a positive objective improvement.
+The losing role's pressure limit is a projected ratio of at most `shrink`, or `expand` for later departure moves. The controller lifts that limit:
+
+- During a surge.
+- For `steady_demand` or `mixed_pressure` moves.
+- For a later departure move in either direction that qualifies as `mixed_pressure` on recent demand.
+
+Every `mixed_pressure` move needs profiles for all available engines and a positive objective improvement.
 
 A prefill surge occurs when the TTFT ratio exceeds `controller.thresholds.expand` on recent demand (or window demand outside a departure). When a decode leg misses its calibrated first-token limit, the controller blocks prefill surges under the `risk` gate. During a departure, two recent arrivals suffice if the window TTFT ratio exceeds `shrink`. A decode surge occurs when window or recent decode ratio exceeds `expand`. In either surge, the controller can expand the pressured role while the losing role stays at or below `expand`. For `settled_departure`, this applies after one confirmation period.
 

@@ -141,25 +141,26 @@ The router counts joins and leaves by outcome and exports the generation and eac
 
 ## Engine builds
 
-An engine build is the contract that an engine attests. The router starts with one current build from the fleet file's `engine_contract`. To replace engines without stopping traffic, accept a next build with `PUT /narwhal/engine-builds` and bind it to the engines allowed to run it. The next build may change any contract field except model and cache geometry, so both builds serve one model with one KV block layout.
+An engine build is the contract an engine attests. The router starts with one current build from the fleet file's `engine_contract`. To replace engines without stopping traffic, accept a next build with `PUT /narwhal/engine-builds` and bind it to the engines allowed to run it. The next build may change any contract field except model and cache geometry, so both builds serve one model with one KV block layout.
 
-The router refuses a next build in these cases:
+The router refuses a next build when:
 
-- The fleet file sets the `whole_wave` restart policy.
-- The router already accepts another next build.
-- The router runs with a lease (`--lease-path`, `--kubernetes-lease` or `--lease-url`) or a standby peer (`--standby-of`).
+- `recovery.engine_restart_policy` is `whole_wave`.
+- Another next build is already accepted.
+- The router uses a lease (`--lease-path`, `--kubernetes-lease`, or `--lease-url`) or a standby peer (`--standby-of`).
 
-While the router accepts two builds:
+While two builds are accepted:
 
-- A bound engine passes attestation with either contract, and the router records whichever build matched last. Failed readmissions keep the recorded build. Unbound engines must attest the current build. `GET /narwhal/state` reports each member's build in `membership.builds`.
-- Prefill and decode engines pair only within one build. Each decode leg goes to a peer of its prefill engine's build, and decode admission counts only that build's seats. Suspect-engine inference probes, peer release probes, and KV transfer state refreshes also pair engines within one build.
-- A build receives new requests only while it has a live decode engine.
-- If every decode engine in a prefill engine's build is out of service, the router immediately fails the decode leg. Within the [retry limits](admission.md#retries), it retries from prefill on a build with a live decode engine. Retries skip any build whose decode engines all failed for that request.
-- The router locks engine roles and refuses changes from the role controller, the decode floor, and the opening split. Automatic recovery readmits engines in their current roles and checks pairs within one build.
-- Profile and calibration checks run per build against each build's own engines. With `engine.first_token_calibration_path` set, the calibration file's `builds` entry for the next build's fingerprint must cover every next-build engine, including joining ones. Without full coverage, the router refuses pair joins, promotions, and next-build joins or readmissions. During readmission, the router checks coverage after attestation, so restarted next-build engines need coverage too. See [Profile and calibration files](../reference/files/profiles.md).
+- Bound engines pass attestation with either contract, and the router records whichever build matched last (failed readmissions keep the recorded build). Unbound engines must attest the current build. `GET /narwhal/state` reports each member's build in `membership.builds`.
+- Prefill and decode engines pair only within one build, including decode admission seats, suspect-engine inference probes, peer release probes, and KV transfer refreshes.
+- A build takes requests only while it has a live decode engine. If every decode engine in that build goes down, the router fails the decode leg. Within the [retry limits](admission.md#retries), it retries from prefill on another build. Retries skip any build whose decode engines already failed for that request.
+- The router locks engine roles and refuses changes from the role controller, decode floor, and opening split. Automatic recovery readmits engines in their current roles.
+- Profile and calibration checks run per build. With `engine.first_token_calibration_path` set, the next build's calibration must cover every next-build engine before joins, readmissions, or promotion. See [Profile and calibration files](../reference/files/profiles.md).
 
-The first engines of the next build join as a pair. In `POST /narwhal/engine-builds/pair`, `prefill` takes a bound prefill engine entry and `decode` takes a bound decode engine entry. The router attests both against the next build and checks their profiles and calibration. It then runs a test handoff from prefill to decode and adds both in one generation, or neither. A later engine of the next build joins alone, and the router runs its fabric check with peers of its own build.
+### Joining, recovery, and promotion
 
-Each fabric check requires a live peer in the same build. The router cannot readmit a member while every other engine in its build is out of service. During a whole-wave readmission, the router pairs engines within each build after attestation and fails any engine without a peer in the wave. If every next-build engine is out of service, remove each with `DELETE /narwhal/engines/{iid}`. Then join a prefill and decode engine again with `POST /narwhal/engine-builds/pair`.
+The first next-build engines join as a prefill-decode pair through `POST /narwhal/engine-builds/pair`. The router attests both against the next build, checks profiles and calibration, runs a test handoff, and adds both in one generation or neither. Later next-build engines join alone with fabric checks against peers of their own build.
 
-When every member runs the next build, `POST /narwhal/engine-builds/promote` promotes it to current, and the router attests engines against the new contract. When every member still runs the current build, `DELETE /narwhal/engine-builds` withdraws the next build. The router logs a `build_accepted`, `build_promoted`, or `build_withdrawn` lifecycle event for each change and updates the state handoff. Without a handoff, a starting router attests against the fleet file, so update `engine_contract` in the fleet file after promotion.
+Fabric checks require a live peer in the same build. The router cannot readmit an engine while every other engine in its build is out of service. In a whole-wave readmission, the router pairs engines within each build after attestation and fails any engine without a peer in the wave. If every next-build engine is out of service, remove them with `DELETE /narwhal/engines/{iid}` and rejoin a pair with `POST /narwhal/engine-builds/pair`.
+
+Once every member runs the next build, `POST /narwhal/engine-builds/promote` promotes it to current. If every member still runs the current build, `DELETE /narwhal/engine-builds` withdraws the next build. The router logs a `build_accepted`, `build_promoted`, or `build_withdrawn` lifecycle event for each change and updates the state handoff. After promotion, update `engine_contract` in the fleet file so a router starting without a handoff attests against the promoted contract.

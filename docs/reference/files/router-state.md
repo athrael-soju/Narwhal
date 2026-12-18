@@ -54,7 +54,7 @@ The router writes a temporary file in the directory of the state path and atomic
 | `counters` | object | Request totals: `offered`, `unsized_offered`, `served`, `slo_met`, `expired`, `invalid_requests`, `failed`, `refused`, `rejected`, `cancelled` and `unserved`. |
 | `outcome_reasons` | object | Count of each reason, by outcome. |
 | `lifecycle` | object | Lifecycle state. See the next table. |
-| `builds` | object | Accepted engine builds. See [`builds`](#builds). A router reads a missing field as the builds of its own fleet file. |
+| `builds` | object | Accepted engine builds. See [`builds`](#builds). When absent, the router uses its fleet file. |
 | `demand_risk` | object or null | Latest demand risk event: `kind`, its age `age_s` in seconds and the count of each event kind in `events`. Null when none occurred. |
 
 `lifecycle` has these fields:
@@ -78,12 +78,7 @@ The router writes a temporary file in the directory of the state path and atomic
 | `on_next` | list of strings | Bound engines whose latest attestation matched the next build, sorted. |
 | `origin` | string or null | Contract fingerprint from the writing router's fleet file. |
 
-A router adopts the saved builds when its fleet file's `engine_contract` matches `origin` or `current`. It then uses the saved `current` as its engine contract. The router drops the saved builds and keeps its fleet file's contract in these cases:
-
-- The fleet file sets another `engine_contract`.
-- `current` or `next` differs from the fleet file's contract in a model or cache-geometry field.
-
-A router with a lease or a standby peer drops the saved `next` and its bound engines, and logs a warning.
+A router adopts `builds` (and uses `current` as its contract) when its fleet file's `engine_contract` matches `origin` or `current`. It ignores `builds` if `current` or `next` changes a model or cache-geometry field. A router with a lease or standby peer drops `next` and `bound` and logs a warning.
 
 ### Drain record
 
@@ -183,9 +178,9 @@ For how the routers use it, see [Engine-side fence](../../concepts/router-failov
 | Path | `narwhal-attest --residency-state`. `narwhal deploy` places `residency-state.msgpack` beside the [lease fence file](#lease-fence-file). |
 | Written by | The engine's attestation sidecar |
 
-The sidecar writes the file in MessagePack with owner-only permissions while its residency index is known. On startup, it deletes temporary files from unfinished writes and loads the file if it matches the running engine process. See [Restart of the sidecar](../../concepts/prefix-residency.md#restart-of-the-sidecar).
+The sidecar writes this MessagePack file with owner-only permissions while its index is known. On startup, it removes temporary files from unfinished writes. For recovery behavior, see [Restart of the sidecar](../../concepts/prefix-residency.md#restart-of-the-sidecar).
 
-For SGLang, `index` stores each cached page's token IDs, so the file holds cached prompts. `narwhal diagnostics collect` omits the file from diagnostic bundles.
+For SGLang, `index` stores each cached page's token IDs, so the file holds cached prompts. `narwhal diagnostics collect` omits it from diagnostic bundles.
 
 | Field | Type | Meaning |
 | --- | --- | --- |
