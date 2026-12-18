@@ -104,31 +104,41 @@ async def test_switch_fails_when_the_engine_refuses_it(engine_client, reply):
 BUSY = "instance is not idle; drain all requests"
 
 
-@pytest.fixture
-def refusing(monkeypatch):
-    """Factory for clients of a decode engine that refuses role switches until set times."""
-    now = 0.0
+class Refusing:
+    """Decode engine on a fake clock that refuses role switches until set times."""
 
-    async def sleep(seconds):
-        nonlocal now
-        now += seconds
+    def __init__(self) -> None:
+        self.now = 0.0
+        self.sleeps: list[float] = []
+        self.roles: list[str] = []
 
-    monkeypatch.setattr(role_switch, "time", SimpleNamespace(monotonic=lambda: now))
-    monkeypatch.setattr(role_switch, "asyncio", SimpleNamespace(sleep=sleep))
+    async def sleep(self, seconds: float) -> None:
+        """Record a wait and move the clock past it."""
+        self.sleeps.append(seconds)
+        self.now += seconds
 
-    def client(refusals, roles):
+    def client(self, refusals: list[tuple[float, str]]) -> httpx.AsyncClient:
+        """Client of the engine, which refuses with each message until its time."""
+
         def answer(request):
             if request.url.path == "/server_info":
-                return httpx.Response(200, json=info(roles[-1] if roles else "decode"))
+                return httpx.Response(200, json=info(self.roles[-1] if self.roles else "decode"))
             for until, refusal in refusals:
-                if now < until:
+                if self.now < until:
                     return httpx.Response(400, json={"success": False, "message": refusal})
-            roles.append(json.loads(request.content)["new_role"])
+            self.roles.append(json.loads(request.content)["new_role"])
             return httpx.Response(200, json={"success": True})
 
         return httpx.AsyncClient(transport=httpx.MockTransport(answer))
 
-    return client
+
+@pytest.fixture
+def refusing(monkeypatch) -> Refusing:
+    """Decode engine that refuses role switches, with the role switch module on its clock."""
+    engine = Refusing()
+    monkeypatch.setattr(role_switch, "time", SimpleNamespace(monotonic=lambda: engine.now))
+    monkeypatch.setattr(role_switch, "asyncio", SimpleNamespace(sleep=engine.sleep))
+    return engine
 
 
 @pytest.mark.parametrize(
@@ -145,28 +155,32 @@ def refusing(monkeypatch):
 async def test_a_controller_switch_outlasts_the_kv_releases_that_an_engine_holds(
     refusing, refusals, wait_releases, switched
 ):
-    async with refusing(refusals, []) as client:
+    async with refusing.client(refusals) as client:
         change = SglangRoleSwitch().switch(client, BASE, Role.PREFILL, wait_releases=wait_releases)
         with contextlib.nullcontext() if switched else pytest.raises(httpx.HTTPStatusError):
             await change
+
+    assert set(refusing.sleeps) == {role_switch.IDLE_POLL_S} == {0.2}
 
 
 @pytest.mark.parametrize(
     ("until", "wait_releases", "switched"),
     [
         pytest.param(30.0, True, ["prefill", "decode"], id="releases-end"),
+        pytest.param(44.0, True, ["prefill", "decode"], id="releases-end-at-cap"),
+        pytest.param(46.0, True, [], id="releases-past-cap"),
         pytest.param(60.0, True, [], id="releases-stay"),
-        pytest.param(30.0, False, [], id="releases-at-startup"),
+        pytest.param(30.0, False, [], id="no-release-wait"),
     ],
 )
 @pytest.mark.anyio
 async def test_a_refresh_outlasts_the_kv_releases_that_a_decode_engine_holds(
     refusing, until, wait_releases, switched
 ):
-    roles: list[str] = []
-    async with refusing([(until, PENDING_RELEASES)], roles) as client:
+    async with refusing.client([(until, PENDING_RELEASES)]) as client:
         refresh = SglangRoleSwitch().refresh(client, BASE, Role.DECODE, wait_releases=wait_releases)
         with contextlib.nullcontext() if switched else pytest.raises(httpx.HTTPStatusError):
             await refresh
 
-    assert roles == switched
+    assert refusing.roles == switched
+    assert set(refusing.sleeps) == {role_switch.IDLE_POLL_S} == {0.2}
