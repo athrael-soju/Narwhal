@@ -439,6 +439,20 @@ def test_later_departure_move_keeps_decode_within_expand(phases):
     assert [heading for _, heading in phases(120, 8, 2000, 200)] == [1]
 
 
+# With 101-token prompts, one prefill engine has a TTFT ratio of 1.01 and seven decode engines a
+# TPOT ratio of 1.13. Two prefill engines leave the six decode engines at a TPOT ratio of 1.32.
+def test_later_departure_move_lowers_objective_above_expand(phases, clock, required):
+    phases(300, *CHAT)
+    phases(300, *DOCUMENTS)
+    shifted = clock()
+
+    moves = phases(300, 8, 101, 1000)
+
+    assert [heading for _, heading in moves] == [-1] * 5
+    assert required[-1] == 3
+    assert moves[-1][0] - shifted <= 65.0
+
+
 @pytest.mark.parametrize("pass_s", [1.0, 0.999])
 def test_early_monitor_passes_keep_phase_change_settle_time(phases, clock, pass_s):
     phases(300, *CHAT, pass_s=pass_s)
@@ -558,13 +572,10 @@ def test_move_to_decode_needs_prefill_ratio_at_most_shrink(fleet, clock, input_l
 
 
 # Four 200-token prompts in the last second are 0.8 engines of recent prefill work, a TTFT ratio
-# of exactly 1.0 on one prefill engine at 0.8 utilization.
-@pytest.mark.parametrize(
-    ("input_len", "role"),
-    [(200, Role.DECODE), (202, None)],
-    ids=["at-expand", "above-expand"],
-)
-def test_later_departure_move_needs_prefill_ratio_at_most_expand(fleet, clock, input_len, role):
+# of exactly 1.0 on one prefill engine at 0.8 utilization. Two decode engines have a TPOT ratio
+# of 1.315, so the move lowers the objective with either prompt length.
+@pytest.mark.parametrize("input_len", [200, 202], ids=["at-expand", "above-expand"])
+def test_later_departure_move_to_decode_lowers_objective(fleet, clock, input_len):
     controller = fleet("PPDD")
     for _ in range(4):
         controller.saw_arrival(input_len, wanted_len=700, at=clock() - 0.5)
@@ -572,7 +583,10 @@ def test_later_departure_move_needs_prefill_ratio_at_most_expand(fleet, clock, i
 
     moved = controller.step()
 
-    assert (moved.role if moved else None) is role
+    assert moved.role is Role.DECODE
+    decision = last_decision(controller)
+    assert decision["projected_ttft_ratio"] == input_len / 200
+    assert decision["objective"] + decision["objective_delta"] == pytest.approx(1.315, abs=1e-3)
 
 
 def test_advisory_control_records_the_move_without_making_it(fleet, offer):
