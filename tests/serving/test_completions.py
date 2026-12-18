@@ -963,9 +963,11 @@ async def test_a_decode_leg_queued_on_a_busy_engine_waits_past_its_limit(
     app = build(make_config(serving=_serving(max_attempts=1), first_token_timeout_s=0.1))
     client = await connect(app)
     monitor = app.state.router.monitor
+    loop = asyncio.get_running_loop()
     if busy:
         monitor.dispatched("d0", Request("busy", 100, Phase.DECODE))
-    loop = asyncio.get_running_loop()
+        for at in (0.05, 0.15):
+            loop.call_later(at, monitor.output_token, "d0", "busy")
     if overtaken:
 
         def later_leg_streams() -> None:

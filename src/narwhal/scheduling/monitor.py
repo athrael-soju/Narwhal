@@ -13,6 +13,9 @@ from ..profiling.store import ProfileStore
 from ..types import Instance, Phase, Request, Role
 from .prefill import queued_prefill_ends, queued_prefill_seconds
 
+# A decode leg counts as queued while another request on its engine had a token this recently.
+QUEUED_PROGRESS_S = 1.0
+
 
 @dataclass
 class _Window:
@@ -513,29 +516,32 @@ class InstanceMonitor:
     def queued(self, iid: str, rid: str) -> bool:
         """Whether a decode leg without a first token waits behind other requests on its engine.
 
-        Other requests decode on the engine, and no leg that started there later has had its first
-        token.
+        Another request on the engine had a token in the last `QUEUED_PROGRESS_S`, and no leg that
+        started there later has had its first token.
         """
         inst = self.instances.get(iid)
         began = self._leg_began.get(rid)
         if inst is None or began is None or began[0] != iid:
             return False
-        return (
-            any(other != rid for other in inst.decode)
-            and self._served_began.get(iid, -math.inf) <= began[1]
+        since = max(began[1], self._clock() - QUEUED_PROGRESS_S)
+        return self._served_began.get(iid, -math.inf) <= began[1] and any(
+            other != rid
+            and other in self._decode_started
+            and self._last_token.get(other, -math.inf) >= since
+            for other in inst.decode
         )
 
     def first_token_slack(self, iid: str) -> float:
         """Seconds left before the earliest calibrated first-token deadline on an engine."""
         now = self._clock()
-        # A leg past its deadline has failed or is about to; the stall check covers its engine.
-        # Ignore seat-wait extensions when computing slack so lent prefill stays within the
-        # calibrated limit.
+        # A leg past its deadline has no slack, whether it fails or waits as queued. Ignore
+        # seat-wait extensions when computing slack so lent prefill stays within the calibrated
+        # limit.
         return min(
             (
-                max(0.0, self._calibrated.get(rid, due) - now)
+                max(0.0, self._calibrated.get(rid, due) - now) if due > now else 0.0
                 for rid, (on, due) in self._first_token_due.items()
-                if on == iid and due > now
+                if on == iid
             ),
             default=float("inf"),
         )
