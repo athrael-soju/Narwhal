@@ -202,7 +202,7 @@ From 0.34.0, vLLM grows its KV cache after warm-up when the engine process can o
 
 Environment prefixes: `VLLM_`, `UCX_`, `NIXL_`, `ROCM_`, `HIP_`, `HSA_`, `AITER_`, `PYTORCH_` and `SAFETENSORS_`. A name that contains `SKIP_COMPAT` is refused. The launcher also owns `NIXL_HOST_IP`, `VLLM_NIXL_SIDE_CHANNEL_HOST`, `VLLM_NIXL_SIDE_CHANNEL_PORT`, `VLLM_API_KEY`, `VLLM_MEDIA_CONNECTOR` and `VLLM_MEDIA_URL_ALLOW_REDIRECTS`.
 
-Discovery sets `media_domains` from `spec.serving.mediaDomains`. In a document written by hand, use the same hosts as `serving.media_domains` in the router fleet file. The launcher sets `VLLM_MEDIA_URL_ALLOW_REDIRECTS=0`, so an allowed host cannot redirect an engine to another host, and `VLLM_MEDIA_CONNECTOR=http`, the connector that checks the list. See [Media URLs](../../concepts/security.md#media-urls).
+Discovery sets `media_domains` from `spec.serving.mediaDomains`. In a document written by hand, copy the hosts from `serving.media_domains` in the router fleet file. The launcher sets `VLLM_MEDIA_URL_ALLOW_REDIRECTS=0`, so an allowed host cannot redirect an engine to another host, and `VLLM_MEDIA_CONNECTOR=http`, the connector that checks the list. See [Media URLs](../../concepts/security.md#media-urls).
 
 A model file must be a `.gguf` file, and `expected_packages` must then include `vllm-gguf-plugin`.
 
@@ -218,7 +218,7 @@ A model file must be a `.gguf` file, and `expected_packages` must then include `
 | `context_length` | The engine's own | At least 1 | `--context-length` |
 | `tokenizer` | The engine's own | Path | `--tokenizer-path` |
 | `prefix_caching` | On | `true` or `false` | `--disable-radix-cache` when `false` |
-| `kv_events` | On | `true` or `false` | `--kv-events-config` |
+| `kv_events` | On | `true` or `false` | `--kv-events-config`, with `buffer_steps` set to `1000` when `true` |
 
 SGLang can cap running requests below `max_sequences`. See [Sequence limit](../../concepts/attestation.md#sequence-limit).
 
@@ -233,7 +233,7 @@ Some SGLang tool parsers, such as `qwen3_coder`, `pythonic`, and `deepseekv3`, b
 
 An SGLang engine takes a model directory. A model file is refused.
 
-SGLang requires an admin key for requests that change an engine's role. Narwhal supplies the engine API key as both `--api-key` and `--admin-api-key`. On SSH hosts, set `engineKey` in the secrets file. On Kubernetes, the controller generates the key when `spec.engines.apiKeySecret` is unset.
+SGLang requires an admin key to change an engine's role. Narwhal supplies the engine API key as both `--api-key` and `--admin-api-key`. On SSH hosts, set `engineKey` in the secrets file. On Kubernetes, the controller generates the key when `spec.engines.apiKeySecret` is unset.
 
 #### TensorRT-LLM
 
@@ -265,7 +265,7 @@ A TensorRT-LLM engine takes a model directory. A model file is refused.
 
 ## Launch record of one engine
 
-The launch record is output. `narwhal deploy` writes one for each engine from its entry in the document, and `narwhal-engine inspect-host` and `narwhal-engine prepare` read the record in `NARWHAL_ENGINE_LAUNCH_CONFIG`. The record has the fields of the launch entry and these additions:
+`narwhal deploy` writes a launch record for each engine from its document entry, and `narwhal-engine inspect-host` and `narwhal-engine prepare` read the record in `NARWHAL_ENGINE_LAUNCH_CONFIG`. The record has the fields of the launch entry and these additions:
 
 | Field | Meaning |
 | --- | --- |
