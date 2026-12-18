@@ -225,6 +225,30 @@ def test_only_first_attempts_alone_on_their_engine_move_the_prefill_correction(
     assert monitor.prefill_correction("p0") == pytest.approx(correction)
 
 
+@pytest.mark.parametrize(
+    ("seats", "correction"), [(2, 1.06), (1, 1.0)], ids=["seated", "waited-for-a-seat"]
+)
+def test_a_prefill_whose_decode_leg_waited_for_a_seat_leaves_the_correction(
+    monitor, request_for, seats, correction
+):
+    monitor.sequence_limit = lambda iid: seats if iid == "d1" else 0
+    profile = monitor.profiles.get("p0")
+    for n in range(8):
+        leg = request_for(f"r{n}", 1000)
+        monitor.dispatched("d1", request_for(f"o{n}", 1000, "decode"))
+        monitor.dispatched("p0", leg)
+        monitor.dispatched("d1", request_for(leg.rid, 1000, "decode"))
+        monitor.prefill_sent("p0", leg.rid)
+        monitor.prefill_served("p0", leg.rid, 1.3 * prefill_seconds(profile, leg), attempt=1)
+        monitor.first_token("p0", leg.rid)
+        monitor.finished("d1", f"o{n}")
+        monitor.finished("d1", leg.rid)
+
+    monitor.roll_interval()
+
+    assert monitor.prefill_correction("p0") == pytest.approx(correction)
+
+
 def test_decode_gaps_after_a_prefill_boundary_are_eligible_again(
     monitor, stream, request_for, clock
 ):
