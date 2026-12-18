@@ -2,7 +2,7 @@
 
 ## Before you start
 
-Use the [issue chooser](https://github.com/athrael-soju/Narwhal/issues/new/choose) to report a bug, request a feature, or suggest a documentation fix. Search open issues and pull requests first to avoid duplicates. For a feature or milestone task, wait for maintainer approval on the issue before starting work.
+Use the [issue chooser](https://github.com/narwhal-inference/Narwhal/issues/new/choose) to report a bug, request a feature, or suggest a documentation fix. Search open issues and pull requests first to avoid duplicates. For a feature or milestone task, wait for maintainer approval on the issue before starting work.
 
 Changes to local GPU fleets, engine launch, KV transfer, placement, and role switching require a [live test](DEVELOPMENT.md#live-tests). Each issue uses `test:` labels for the minimum setup and engine labels for the backends to test. Only pick up an issue if you can run its required tests.
 
@@ -12,7 +12,7 @@ To report a security vulnerability, follow the [security policy](SECURITY.md).
 
 ## Getting set up
 
-You need Git, Make, and Python 3.11 or newer, installed as `python3`. Fork [Narwhal](https://github.com/athrael-soju/Narwhal), clone your fork, and run:
+You need Git, Make, and Python 3.11 or newer, installed as `python3`. Fork [Narwhal](https://github.com/narwhal-inference/Narwhal), clone your fork, and run:
 
 ```bash
 make setup

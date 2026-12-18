@@ -573,7 +573,7 @@ def test_the_release_page_checks_the_attestations_the_sign_job_writes(jobs):
     assert len(checked) == 2, commands
     for command in checked:
         assert command[3] == "narwhal_inference-<version>-py3-none-any.whl"
-        assert option(command, "--repo") == "athrael-soju/Narwhal"
+        assert option(command, "--repo") == "narwhal-inference/Narwhal"
         assert option(command, "--cert-identity-regex") == env["CERTIFICATE_IDENTITY_REGEXP"]
     assert "--predicate-type" not in checked[0]
     assert option(checked[1], "--predicate-type") == env["DISTRIBUTION_SBOM_TYPE"]
@@ -589,7 +589,7 @@ def test_release_page_checks_release_provenance(jobs):
     checked = shlex.split(command.replace("\\\n", " "))
 
     assert checked[3] == "narwhal_inference-<version>-py3-none-any.whl"
-    assert checked[checked.index("--repo") + 1] == "athrael-soju/Narwhal"
+    assert checked[checked.index("--repo") + 1] == "narwhal-inference/Narwhal"
     assert (
         checked[checked.index("--cert-identity-regex") + 1]
         == (jobs["sign"]["env"]["CERTIFICATE_IDENTITY_REGEXP"])
@@ -702,7 +702,7 @@ def test_the_scorecard_rule_check_catches_each_breach(scorecard, breach):
 
 
 def test_the_readme_shows_the_published_score():
-    repository = "github.com/athrael-soju/Narwhal"
+    repository = "github.com/narwhal-inference/Narwhal"
 
     assert (
         f'<a href="https://scorecard.dev/viewer/?uri={repository}">'
@@ -1102,7 +1102,7 @@ def test_the_release_workflow_runs_on_main_and_retries_only(release, jobs):
     assert set(triggers(release)) == {"push", "workflow_dispatch"}
     assert triggers(release)["push"] == {"branches": ["main"]}
     assert "github.ref == 'refs/heads/main'" in inspect
-    assert "github.repository == 'athrael-soju/Narwhal'" in inspect
+    assert "github.repository == 'narwhal-inference/Narwhal'" in inspect
     assert "!github.event.repository.private" in inspect
 
 
@@ -1215,7 +1215,7 @@ def test_narwhal_deploy_checks_the_manifest_with_the_identity_the_sign_job_check
         lambda identity: identity.replace("release.yml", "ci.yml"),
         lambda identity: identity.replace("refs/heads/main", "refs/heads/feature"),
         lambda identity: identity.replace("refs/heads/main", "refs/tags/v1.0.0"),
-        lambda identity: identity.replace("athrael-soju", "someone"),
+        lambda identity: identity.replace("narwhal-inference", "someone"),
         lambda identity: identity.replace("release.yml", "releasexyml"),
         lambda identity: f"https://example.com/{identity}",
         lambda identity: f"{identity}-extra",
@@ -1224,6 +1224,12 @@ def test_narwhal_deploy_checks_the_manifest_with_the_identity_the_sign_job_check
 )
 def test_the_release_identity_refuses_another_signer(identity, change):
     assert not re.search(release_manifest.CERTIFICATE_IDENTITY_REGEXP, change(identity))
+
+
+def test_the_release_identity_accepts_releases_signed_before_the_repository_moved(identity):
+    previous = identity.replace("narwhal-inference/Narwhal", "athrael-soju/Narwhal")
+
+    assert re.fullmatch(release_manifest.CERTIFICATE_IDENTITY_REGEXP, previous)
 
 
 def test_ci_runs_the_local_end_to_end_check_only_for_a_change_that_reaches_it():

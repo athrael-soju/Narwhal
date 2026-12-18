@@ -1,0 +1,1 @@
+The repository moved to `github.com/narwhal-inference/Narwhal`. New images and the Helm chart publish to `ghcr.io/narwhal-inference`. Releases signed under the old owner still pass the signature check.

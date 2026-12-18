@@ -44,7 +44,7 @@ jobs:
           path: site
 
   deploy:
-    if: github.event_name != 'pull_request' && github.repository == 'athrael-soju/Narwhal' && github.ref == 'refs/heads/main'
+    if: github.event_name != 'pull_request' && github.repository == 'narwhal-inference/Narwhal' && github.ref == 'refs/heads/main'
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 5

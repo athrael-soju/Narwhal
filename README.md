@@ -1,14 +1,14 @@
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/athrael-soju/Narwhal/main/docs/assets/social-card-dark.png">
-    <img src="https://raw.githubusercontent.com/athrael-soju/Narwhal/main/docs/assets/social-card.png" alt="The dithered Narwhal logo beside the name Narwhal and the line &quot;Adaptive disaggregated inference on a role-free fleet&quot;" width="100%">
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/narwhal-inference/Narwhal/main/docs/assets/social-card-dark.png">
+    <img src="https://raw.githubusercontent.com/narwhal-inference/Narwhal/main/docs/assets/social-card.png" alt="The dithered Narwhal logo beside the name Narwhal and the line &quot;Adaptive disaggregated inference on a role-free fleet&quot;" width="100%">
   </picture>
 </p>
 
 <p align="center">
   <a href="https://pypi.org/project/narwhal-inference/"><img src="https://img.shields.io/pypi/v/narwhal-inference" alt="Latest PyPI version"></a>
   <img src="https://img.shields.io/badge/license-Apache--2.0-blue" alt="Apache-2.0 license">
-  <a href="https://scorecard.dev/viewer/?uri=github.com/athrael-soju/Narwhal"><img src="https://api.scorecard.dev/projects/github.com/athrael-soju/Narwhal/badge" alt="OpenSSF Scorecard"></a>
+  <a href="https://scorecard.dev/viewer/?uri=github.com/narwhal-inference/Narwhal"><img src="https://api.scorecard.dev/projects/github.com/narwhal-inference/Narwhal/badge" alt="OpenSSF Scorecard"></a>
   <a href="https://docs.narwhal-inference.com/"><img src="https://img.shields.io/badge/Documentation-0f766e" alt="Documentation"></a>
 </p>
 
@@ -17,7 +17,7 @@
 Narwhal is a disaggregated inference framework. It hot-swaps prefill and decode roles as demand changes, without reloading model weights. It runs on a [single GPU](https://docs.narwhal-inference.com/deploy/local/) or across [multi-node deployments](https://docs.narwhal-inference.com/deploy/).
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/athrael-soju/Narwhal/main/docs/assets/demo/narwhal-dev-roles.gif" alt="The live view of narwhal dev demo on four llama.cpp engines, two prefill and two decode. Under long replies one engine moves from prefill to decode. When long prompts arrive, two engines move to prefill, which leaves three prefill engines and one decode engine after five role switches" width="100%">
+  <img src="https://raw.githubusercontent.com/narwhal-inference/Narwhal/main/docs/assets/demo/narwhal-dev-roles.gif" alt="The live view of narwhal dev demo on four llama.cpp engines, two prefill and two decode. Under long replies one engine moves from prefill to decode. When long prompts arrive, two engines move to prefill, which leaves three prefill engines and one decode engine after five role switches" width="100%">
 </p>
 
 ## Try it out
@@ -32,7 +32,7 @@ narwhal dev demo
 `demo` downloads the engine and a model under one billion parameters (0.3 GB on the CPU, 1.0 GB with CUDA 12) and starts four llama.cpp engines and a router. It sends long replies for 30 seconds, then long prompts for 30 seconds, and its live view shows engines changing roles as the workload shifts.
 
 <p align="center">
-  <a href="https://codespaces.new/athrael-soju/Narwhal?quickstart=1"><img src="https://github.com/codespaces/badge.svg" alt="Open in GitHub Codespaces"></a>
+  <a href="https://codespaces.new/narwhal-inference/Narwhal?quickstart=1"><img src="https://github.com/codespaces/badge.svg" alt="Open in GitHub Codespaces"></a>
 </p>
 
 Or skip the install: the button opens a codespace with Narwhal installed, where the same command runs on the CPU.
@@ -46,7 +46,7 @@ narwhal deploy down --target local --delete
 
 To run vLLM, SGLang or TensorRT-LLM engines on one NVIDIA GPU instead, see [Installed templates](https://docs.narwhal-inference.com/reference/configuration/local/#installed-templates).
 
-If you found Narwhal useful, [drop a star](https://github.com/athrael-soju/Narwhal)!
+If you found Narwhal useful, [drop a star](https://github.com/narwhal-inference/Narwhal)!
 
 ## How it compares
 
@@ -139,7 +139,7 @@ The role controller scores the current role split and each split that differs fr
   <a href="https://docs.narwhal-inference.com/concepts/role-control/"><img src="https://img.shields.io/badge/docs-Role%20control%20and%20capacity%20floors-0f766e" alt="Role control and capacity floors documentation"></a>
 </p>
 
-![Role controller changing engine roles with weights resident.](https://raw.githubusercontent.com/athrael-soju/Narwhal/main/docs/assets/architectures/hotswap.svg)
+![Role controller changing engine roles with weights resident.](https://raw.githubusercontent.com/narwhal-inference/Narwhal/main/docs/assets/architectures/hotswap.svg)
 
 ## Installing
 
@@ -160,15 +160,15 @@ The wheel installs `narwhal`, `narwhal-engine`, `narwhal-serve`, `narwhal-attest
 On SSH hosts, `narwhal deploy init` writes a NarwhalFleet file from the hosts and the model. From a management workstation, `narwhal deploy run` deploys a fleet to those hosts. On Kubernetes, the narwhal chart's controller runs the stages that apply to a cluster from one NarwhalFleet resource. [Get started](https://docs.narwhal-inference.com/get-started/) walks through both, and the [documentation site](https://docs.narwhal-inference.com/) has the rest.
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/athrael-soju/Narwhal/main/docs/assets/demo/narwhal-deploy.gif" alt="A terminal session in fast forward. python -m pip install narwhal-inference installs Narwhal 0.50.0. On a cleared screen, narwhal deploy run takes a fleet of eight engines on one SSH host, node-1, through every stage from Discover to Serve and measure. Its live view is replayed with the stage timings of a real run, which took 8 minutes 31 seconds. The view keeps one height and heads it with the host checks. The summary says first-fleet is serving and gives the router, Prometheus and Grafana addresses and the derived SLO targets, with the note that the fleet runs one router under it. The last part is a live recording of narwhal fleet watch on a fleet of eight engines from the start of a load run, with four prefill and four decode engines at first, played at about three times its speed. Within the first 40 seconds the controller switches three engines from prefill to decode, which the role column, the role history and the role switches line show. It ends with one prefill and seven decode engines, requests in flight on each decode engine and about 14 requests per second" width="100%">
+  <img src="https://raw.githubusercontent.com/narwhal-inference/Narwhal/main/docs/assets/demo/narwhal-deploy.gif" alt="A terminal session in fast forward. python -m pip install narwhal-inference installs Narwhal 0.50.0. On a cleared screen, narwhal deploy run takes a fleet of eight engines on one SSH host, node-1, through every stage from Discover to Serve and measure. Its live view is replayed with the stage timings of a real run, which took 8 minutes 31 seconds. The view keeps one height and heads it with the host checks. The summary says first-fleet is serving and gives the router, Prometheus and Grafana addresses and the derived SLO targets, with the note that the fleet runs one router under it. The last part is a live recording of narwhal fleet watch on a fleet of eight engines from the start of a load run, with four prefill and four decode engines at first, played at about three times its speed. Within the first 40 seconds the controller switches three engines from prefill to decode, which the role column, the role history and the role switches line show. It ends with one prefill and seven decode engines, requests in flight on each decode engine and about 14 requests per second" width="100%">
 </p>
 
 ## Contributing
 
 <p align="center">
-  <a href="https://github.com/athrael-soju/Narwhal/blob/main/CONTRIBUTING.md"><img src="https://img.shields.io/badge/community-Contributing-0f766e" alt="Contributing"></a>
-  <a href="https://github.com/athrael-soju/Narwhal/blob/main/CODE_OF_CONDUCT.md"><img src="https://img.shields.io/badge/community-Code%20of%20conduct-0f766e" alt="Code of conduct"></a>
-  <a href="https://github.com/athrael-soju/Narwhal/blob/main/SECURITY.md"><img src="https://img.shields.io/badge/community-Security%20policy-0f766e" alt="Security policy"></a>
+  <a href="https://github.com/narwhal-inference/Narwhal/blob/main/CONTRIBUTING.md"><img src="https://img.shields.io/badge/community-Contributing-0f766e" alt="Contributing"></a>
+  <a href="https://github.com/narwhal-inference/Narwhal/blob/main/CODE_OF_CONDUCT.md"><img src="https://img.shields.io/badge/community-Code%20of%20conduct-0f766e" alt="Code of conduct"></a>
+  <a href="https://github.com/narwhal-inference/Narwhal/blob/main/SECURITY.md"><img src="https://img.shields.io/badge/community-Security%20policy-0f766e" alt="Security policy"></a>
 </p>
 
 ## Sponsors
@@ -177,14 +177,4 @@ Sponsor Narwhal on [GitHub Sponsors](https://github.com/sponsors/athrael-soju) t
 
 <p align="center">
   <a href="https://github.com/sponsors/athrael-soju"><img src="https://img.shields.io/badge/sponsor-GitHub%20Sponsors-0f766e" alt="Sponsor Narwhal on GitHub Sponsors"></a>
-</p>
-
-## Inspired by Arrow
-
-Narwhal's scheduling algorithms are inspired by Arrow: Adaptive Scheduling Mechanisms for Disaggregated LLM Inference Architecture by Wu et al. (2025).
-
-<p align="center">
-  <a href="https://arxiv.org/abs/2505.11916"><img src="https://img.shields.io/badge/paper-Arrow%20%C2%B7%20arXiv%202505.11916-0f766e" alt="Arrow paper on arXiv"></a>
-  <a href="https://github.com/athrael-soju/Narwhal/blob/main/CITATION.cff"><img src="https://img.shields.io/badge/cite-CITATION.cff-0f766e" alt="Citation metadata for Arrow and Narwhal"></a>
-  <a href="https://github.com/athrael-soju/Narwhal/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-0f766e" alt="Apache-2.0 license"></a>
 </p>
