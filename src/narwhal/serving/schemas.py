@@ -1091,7 +1091,7 @@ class EngineSpecIn(BaseModel):
 
 
 class PairPrefillIn(EngineSpecIn):
-    """Engine entry of the prefill engine of a pair join."""
+    """Prefill engine entry for a pair join."""
 
     role: Literal["prefill", "decode"] = Field(
         default="prefill", description="Role of the engine. The router accepts only `prefill`"
@@ -1099,7 +1099,7 @@ class PairPrefillIn(EngineSpecIn):
 
 
 class PairDecodeIn(EngineSpecIn):
-    """Engine entry of the decode engine of a pair join."""
+    """Decode engine entry for a pair join."""
 
     role: Literal["prefill", "decode"] = Field(
         default="decode", description="Role of the engine. The router accepts only `decode`"
@@ -1107,7 +1107,7 @@ class PairDecodeIn(EngineSpecIn):
 
 
 class EnginePairIn(BaseModel):
-    """Prefill and decode engines of the next engine build that join as a pair."""
+    """Prefill and decode engines of the next build that join as a pair."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -1176,9 +1176,9 @@ class MembershipOut(BaseModel):
     )
     pair: list[JoinOut] | None = Field(
         default=None,
-        description="Result of each engine of a pair join: the prefill engine, then the decode "
-        "engine. Null on the other requests, on HTTP 422 for an entry, and on HTTP 503 before "
-        "the router checks the entries",
+        description="Per-engine results of a pair join (prefill first, then decode). Null on "
+        "other requests, on HTTP 422 for an entry, and on HTTP 503 before the router checks "
+        "the entries",
     )
 
 
@@ -1629,8 +1629,8 @@ class FirstTokenCalibrationOut(BaseModel):
     )
     engines: dict[str, Literal["measured", "reused", "uncalibrated"]] = Field(
         description="`measured`, `reused` or `uncalibrated` for each engine, by engine ID. "
-        "The router labels a next-build engine `uncalibrated` while the calibration file lacks "
-        "the next build's document, or that document lacks the engine"
+        "The router labels a next-build engine `uncalibrated` when the calibration file has no "
+        "entry for the next build or omits the engine"
     )
 
 

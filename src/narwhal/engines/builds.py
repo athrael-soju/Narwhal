@@ -11,7 +11,6 @@ from .attestation import read_contract
 
 CURRENT = "current"
 NEXT = "next"
-# Contract fields of the model and of the KV cache geometry, which every accepted build shares.
 FIXED_FIELDS = (
     "model_architecture",
     "model_dtype",

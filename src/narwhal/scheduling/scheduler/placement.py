@@ -433,12 +433,7 @@ class GlobalScheduler:
         return load / (engines or len(doing)) if doing else 0.0
 
     def decode_exclusion(self, request: Request, exclude: Collection[str] = ()) -> set[str]:
-        """Decode engines to exclude for a request while another decode engine remains.
-
-        These are its prefill engine, the engines with a stale handoff path from it, and the
-        engines that missed a first-token deadline and still have a leg awaiting its first token.
-        While the router accepts two builds, the set always holds the engines of the other build.
-        """
+        """Decode engines to exclude: other builds, plus prefill, stale, or stalled peers."""
         if request.phase is not Phase.DECODE:
             return set()
         producer = request.prefill_instance

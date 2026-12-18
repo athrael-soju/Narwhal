@@ -103,10 +103,10 @@ An SGLang engine stores its own role, and a decode engine keeps a transfer endpo
 
 The router tracks this with a generation for each prefill engine, which it advances at each entry into prefill. A handoff path is stale when the decode engine last received from an earlier generation of the prefill engine.
 
-- Placement avoids a stale pair while a decode engine with a fresh path is available, even one at its seat limit.
+- The scheduler avoids a stale pair while a decode engine with a fresh path is available, even one at its seat limit.
 - The `transfer_refresh` stage of the monitoring loop refreshes one idle decode engine with a stale path at a time. A refresh switches the engine to prefill and back to decode.
 - When a prefill engine has no decode engine with a fresh path, the router keeps the least loaded stale decode engine out of placement until it is idle, then refreshes it.
-- SGLang refuses to switch a decode engine that still holds KV memory for aborted transfers. The router keeps the engine out of placement and retries the switch for up to 45 s. If SGLang still holds the memory after 45 s, the refresh fails and a later pass tries again.
+- SGLang refuses to switch a decode engine that still holds KV memory for aborted transfers. The router keeps the engine out of placement and retries the switch for up to 45 s. If SGLang still holds the memory after 45 s, the refresh fails and the router retries on a later pass.
 
 Backends with router-assigned roles have no stale paths.
 

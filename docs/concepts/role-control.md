@@ -116,7 +116,7 @@ The controller records in `eligibility_rule` the first rule whose condition is m
 | `early_decode_recovery` | An urgent evaluation responds to a request that was refused for decode slot wait. |
 | `mixed_pressure` | For a move to prefill, the observed prefill load is at or above `controller.thresholds.expand` and the decode ratio after the move is above `controller.thresholds.shrink`. For a move to decode outside a leading departure, the decode ratio is at or above `expand` and the TTFT ratio after the move is above `shrink`. |
 | `settled_departure` | The move is the first move of a [departure](#recent-demand). Later moves of the same departure record `source_shrink`. |
-| `steady_demand` | The losing role's projected ratio is above `shrink` and at most `expand`, the demand evidence is closed, and recent demand has matched the window demand for `controller.reactive.evidence_span_s`. |
+| `steady_demand` | Demand evidence is closed, and recent demand has matched window demand for `controller.reactive.evidence_span_s`. The losing role's projected ratio is above `shrink` and at most `expand`. |
 | `source_shrink` | No other rule applies. |
 
 The losing role's pressure limit is a projected ratio of at most `shrink`, or `expand` for later departure moves. The controller lifts the limit for `mixed_pressure` and `steady_demand` moves, and in a surge. A `mixed_pressure` move needs a profile for every available engine and an objective that improves by more than zero. The controller also lifts the limit for a later departure move that qualifies as `mixed_pressure` on recent demand, in either direction.

@@ -742,17 +742,16 @@ CONTROL = Page(
         Route(
             "POST",
             "/narwhal/engine-builds/pair",
-            "Validates a prefill and a decode engine of the next engine build and adds both to "
-            "the fleet in one generation, or neither. "
+            "Validates a prefill and a decode engine of the next build and adds both to the "
+            "fleet in one generation, or neither. "
             + BODY_REFUSALS
             + " Every other response carries the membership document, with `error` set on a "
             "refusal. The router reports the checks that each engine passed and failed in "
             "`pair`, the prefill engine first.",
-            "Each entry is an engine entry of the router fleet file, without environment "
-            "variable references. Both engines must be bound to the accepted next build and "
-            "attest it. The router runs the join checks on both engines and a fabric check from "
-            "the prefill engine to the decode engine. See [Engine "
-            "builds](../../concepts/engine-lifecycle.md#engine-builds).\n\n"
+            "Each entry matches a router fleet file engine entry, without environment variable "
+            "references. Both engines must be bound to the accepted next build and attest it. "
+            "The router runs the join checks on both engines and a fabric check from prefill to "
+            "decode. See [Engine builds](../../concepts/engine-lifecycle.md#engine-builds).\n\n"
             + table(
                 STATUS,
                 ("Both engines joined", "200"),

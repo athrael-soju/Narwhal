@@ -276,7 +276,6 @@ async def test_transfer_refresh_keeps_last_decode_engine_of_serving_build(
     await make_stale(router, engines, ("p2", "d1"))
     for iid in ("p0", "p2"):
         router.scheduler.eject(iid, "liveness")
-    # A readmission of p2 that found its path to d1 stale waits for d1's refresh.
     router.transfer_refresh.waiting.add("p2")
     router.monitor.instances["d1"].decode["r0"] = Request("r0", 8)
 

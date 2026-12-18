@@ -126,7 +126,7 @@ Membership document: generation, engines and the result of the request.
 | `leaving` | list of strings | Engines that leave the membership once drained, sorted. |
 | `error` | string | Reason the request failed. Empty on success. |
 | `join` | object or null | Result of a join request. Null on the other requests, and on a join rejected with HTTP 422 for its body or with HTTP 503 before the router checked the entry. |
-| `pair` | list of objects or null | Result of each engine of a pair join: the prefill engine, then the decode engine. Null on the other requests, on HTTP 422 for an entry, and on HTTP 503 before the router checks the entries. |
+| `pair` | list of objects or null | Per-engine results of a pair join (prefill first, then decode). Null on other requests, on HTTP 422 for an entry, and on HTTP 503 before the router checks the entries. |
 
 #### `engines[]`
 
@@ -346,11 +346,11 @@ The response has the fields of `GET /narwhal/engine-builds`.
 
 ## `POST /narwhal/engine-builds/pair`
 
-Validates a prefill and a decode engine of the next engine build and adds both to the fleet in one generation, or neither. HTTP 401 carries the `unauthenticated` error object. The router answers a body that does not match the request fields with HTTP 422 and a `{"detail": [...]}` body. Every other response carries the membership document, with `error` set on a refusal. The router reports the checks that each engine passed and failed in `pair`, the prefill engine first.
+Validates a prefill and a decode engine of the next build and adds both to the fleet in one generation, or neither. HTTP 401 carries the `unauthenticated` error object. The router answers a body that does not match the request fields with HTTP 422 and a `{"detail": [...]}` body. Every other response carries the membership document, with `error` set on a refusal. The router reports the checks that each engine passed and failed in `pair`, the prefill engine first.
 
 ### Request body
 
-Prefill and decode engines of the next engine build that join as a pair.
+Prefill and decode engines of the next build that join as a pair.
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
@@ -359,7 +359,7 @@ Prefill and decode engines of the next engine build that join as a pair.
 
 #### `prefill`
 
-Engine entry of the prefill engine of a pair join.
+Prefill engine entry for a pair join.
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
@@ -383,7 +383,7 @@ GPU share of an engine that runs on a shared device.
 
 #### `decode`
 
-Engine entry of the decode engine of a pair join.
+Decode engine entry for a pair join.
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
@@ -409,7 +409,7 @@ GPU share of an engine that runs on a shared device.
 
 The response has the fields of `GET /narwhal/engines`.
 
-Each entry is an engine entry of the router fleet file, without environment variable references. Both engines must be bound to the accepted next build and attest it. The router runs the join checks on both engines and a fabric check from the prefill engine to the decode engine. See [Engine builds](../../concepts/engine-lifecycle.md#engine-builds).
+Each entry matches a router fleet file engine entry, without environment variable references. Both engines must be bound to the accepted next build and attest it. The router runs the join checks on both engines and a fabric check from prefill to decode. See [Engine builds](../../concepts/engine-lifecycle.md#engine-builds).
 
 | Outcome | Status |
 | --- | :---: |

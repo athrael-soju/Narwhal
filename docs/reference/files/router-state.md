@@ -1,5 +1,5 @@
 ---
-description: Fields of the state handoff, the lease file, the witness state file, the lease fence file, the residency state file and the lifecycle, membership and engine builds documents.
+description: Fields of the state handoff, lease, witness state, lease fence, and residency state files, plus lifecycle, membership, and engine builds documents.
 type: reference
 ---
 
@@ -248,7 +248,7 @@ Each entry of `engines` has these fields:
 | `leaving` | list of strings | Engines whose drain removes them, sorted. |
 | `error` | string | Error of the request. |
 | `join` | object or null | Result of a join request: `iid`, `joined`, `checks` and `failures`. Null on other requests. |
-| `pair` | list or null | Result of each engine of a pair join, with the fields of `join`: the prefill engine, then the decode engine. Null on other requests. |
+| `pair` | list or null | Per-engine results of a pair join (prefill first, then decode), using the fields of `join`. Null on other requests. |
 
 For joins and leaves, see [Engine lifecycle and membership](../../concepts/engine-lifecycle.md).
 
