@@ -26,7 +26,7 @@ FALLBACK_PREFILL_ATTENTION_BACKEND = "flashinfer"
 OVERLAP_RELEASE = (0, 5, 23)
 PAGED_RELEASE = (1, 0, 0)
 RELEASE_PAGE_SIZE = 64
-# SGLang runs trtllm_mha on compute capability 10 GPUs only: B100, B200, GB200, B300 and GB300.
+# SGLang picks trtllm_mha itself only on compute capability 10: B100, B200, GB200, B300, GB300.
 BLACKWELL = re.compile(r"\bG?B[123]00\b")
 
 IMAGE_PACKAGES = "sglang|torch|" + "|".join(
