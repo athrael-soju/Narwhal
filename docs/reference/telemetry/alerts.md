@@ -7,7 +7,7 @@ description: "Every shipped Prometheus alert rule: expression, duration, severit
 
 `NarwhalWatchdog` fires all the time by design. Route it to a dead man's switch: when the receiver stops getting it, Prometheus or its host is down, and no other Narwhal alert can fire. Check that the watchdog arrives before reading silence from the other rules as a healthy fleet. Every other rule fires on a fault.
 
-The monitoring stack and the Helm chart load the same rules. The table groups them by what failed, and a section for each rule explains its meaning and its expression. For sending the alerts to an Alertmanager, see [Setting up monitoring](../../observe/monitoring.md).
+The monitoring stack and the Helm chart load the same rules. The table groups them by what failed, and a section for each rule explains its meaning and its expression. For sending the alerts to an Alertmanager, see [Prometheus Operator and DCGM](../../integrations/monitoring.md#send-alerts-to-alertmanager).
 
 | Area | Alert | Severity | For | Summary |
 | --- | --- | --- | --- | --- |

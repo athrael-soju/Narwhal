@@ -170,7 +170,7 @@ The controller runs HAProxy in front of the routers: one pod for each node the e
 - `httpRoute`: the route's backend is the Service `haproxy`.
 - `inferencePool`: the route's backend is the `InferencePool` `<release>` (`inference.networking.k8s.io/v1`), which selects the router pods on port 8000. Its endpoint picker, the Deployment and Service `<release>-endpoint-picker`, sends each request to the router that holds the Lease `narwhal-router`, while that router's pod is Ready. While none is, it holds the request for up to `gateway.endpointPicker.holdSeconds`, then answers 503. The pool's `failureMode` is `FailClose`. The picker runs `python -m narwhal.gateway.cli` from `images.narwhal`. Its NetworkPolicy admits `gateway.peers` to its gRPC port, 9002, and monitoring to its metrics port, 9090, and the routers' NetworkPolicy admits `gateway.peers` to port 8000. With `monitoring.serviceMonitors.enabled`, the PodMonitor `<release>-endpoint-picker` scrapes it.
 
-Tested with Istio 1.32.0 on the Gateway API v1.7.0 standard-channel CRDs and the Inference Extension v1.6.2 `InferencePool` CRD. [Serving through a gateway](https://athrael-soju.github.io/Narwhal/deploy/gateway/) gives the setup of each mode and routing by model name.
+Tested with Istio 1.32.0 on the Gateway API v1.7.0 standard-channel CRDs and the Inference Extension v1.6.2 `InferencePool` CRD. [Gateway API and Istio](https://docs.narwhal-inference.com/integrations/gateway/) gives the setup of each mode and routing by model name.
 
 | Value | Meaning |
 | --- | --- |
@@ -215,7 +215,7 @@ Prometheus keeps 30 days of samples. A changed configuration or dashboard restar
 
 ### The cluster's Prometheus and Grafana
 
-On a cluster that already runs the Prometheus Operator and Grafana, such as kube-prometheus-stack, the chart can use them instead of deploying its own. The tested setup is kube-prometheus-stack 94.2.2, installed as the release `kps` as [Use the cluster's Prometheus and Grafana](https://athrael-soju.github.io/Narwhal/observe/monitoring/#use-the-clusters-prometheus-and-grafana) shows. Install the narwhal chart with labels that match its release, and admit the `monitoring` namespace to the routers in `networkPolicy.monitoring`:
+On a cluster that already runs the Prometheus Operator and Grafana, such as kube-prometheus-stack, the chart can use them instead of deploying its own. The tested setup is kube-prometheus-stack 94.2.2, installed as the release `kps` as [Use the cluster's Prometheus and Grafana](https://docs.narwhal-inference.com/integrations/monitoring/#use-the-clusters-prometheus-and-grafana) shows. Install the narwhal chart with labels that match its release, and admit the `monitoring` namespace to the routers in `networkPolicy.monitoring`:
 
 ```bash
 helm upgrade --install narwhal oci://ghcr.io/athrael-soju/charts/narwhal --version <version> \

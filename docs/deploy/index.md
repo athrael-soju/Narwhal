@@ -36,11 +36,11 @@ The other guides cover a deployed fleet and its release:
 
     Run `transfer-measure`, `cache-groups` and `fabric` alone and read their verdicts.
 
--   [Serving through a gateway](gateway.md)
+-   [Gateway API and Istio](../integrations/gateway.md)
 
     ---
 
-    Register the routers as a Gateway API Inference Extension pool.
+    Expose a Kubernetes fleet with an `HTTPRoute` or a Gateway API Inference Extension pool.
 
 -   [Verifying a release](release.md)
 
