@@ -16,7 +16,7 @@ Choose by whether the question is about the fleet now or about a time range:
 | What does the fleet do right now? Which role does each engine have, how loaded is it, and did a role just change? | [Live view](live-view.md) | The workstation and a local fleet or a fleet on SSH hosts. No monitoring stack. The view keeps nothing after it exits |
 | How did latency move over a time range? Did the fleet stay within the SLO, which alerts fired, and what do the engines' own metrics show? | [Dashboard](dashboard.md) | The monitoring stack. It is also the view for a Kubernetes fleet, which the live view does not reach |
 
-To reach Grafana, send alerts to an Alertmanager, or run the stack for a local fleet or a manually started fleet, see [Setting up monitoring](monitoring.md). To check the state of a fleet with a command, see [Checking fleet state](../operate/state.md). To collect logs and state for a report, see [Collecting diagnostics](../operate/diagnostics.md).
+To reach Grafana or run Narwhal's bundled stack for a local or manually started fleet, see [Setting up monitoring](monitoring.md). To connect Prometheus Operator, Alertmanager, or NVIDIA DCGM GPU metrics, see [Prometheus Operator and DCGM](../integrations/monitoring.md). To check the state of a fleet with a command, see [Checking fleet state](../operate/state.md). To collect logs and state for a report, see [Collecting diagnostics](../operate/diagnostics.md).
 
 <div class="grid cards" markdown>
 
