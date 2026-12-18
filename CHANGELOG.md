@@ -6,6 +6,33 @@ All notable changes to Narwhal are documented in this file. Releases after 0.52.
 
 <!-- towncrier release notes start -->
 
+## [0.61.0] - 2026-12-18
+
+### Highlights
+
+- **Next engine builds:** The router accepts, promotes, and withdraws a next engine build through `/narwhal/engine-builds` to replace engines without stopping traffic, pairing prefill and decode engines within one build.
+- **Steadier role control:** Fixed-interval steps, exact demand-window cutoffs, and objective-improving departure moves keep role evaluations on schedule and settle phase changes up to about 70 s sooner.
+- **Sidecar recovery and decode resilience:** Restarted vLLM sidecars restore their prefix index (2.4 s under load on an 8-GPU B200 fleet), while the router retries SGLang transfer refreshes, prefers fresh decode paths, and lets queued decode legs wait up to 3x their first-token limit.
+- **New GitHub organization and registry:** Narwhal moved to `github.com/narwhal-inference/Narwhal` and publishes new container images and the Helm chart to `ghcr.io/narwhal-inference`. Releases signed under the old owner still verify.
+
+### Added
+
+- The router accepts, promotes, and withdraws a next [engine build](https://docs.narwhal-inference.com/concepts/engine-lifecycle/#engine-builds) through `PUT /narwhal/engine-builds`, `POST /narwhal/engine-builds/promote`, and `DELETE /narwhal/engine-builds`. With two builds accepted, it pairs prefill and decode engines within one build, refuses role changes, and joins next-build pairs through `POST /narwhal/engine-builds/pair`.
+
+### Changed
+
+- The repository moved to `github.com/narwhal-inference/Narwhal`. New images and the Helm chart publish to `ghcr.io/narwhal-inference`. Releases signed under the old owner still pass the signature check.
+
+### Fixed
+
+- The router picks a full SGLang decode engine with a fresh handoff path over a free one with a [stale path](https://docs.narwhal-inference.com/concepts/kv-handoff/#stale-handoff-paths). With `serving.queue_capacity` above zero, the decode leg waits for a seat on the fresh engine.
+- `narwhal deploy` starts each attestation sidecar with `narwhal-attest --residency-state` to save the [prefix residency index](https://docs.narwhal-inference.com/concepts/prefix-residency/#restart-of-the-sidecar) every 10 seconds. If a sidecar restarts on a running vLLM engine, it reloads the index and replays any missed batches still buffered.
+- The role controller schedules each `controller.reactive.step_s` step from the previous step's start unless a monitoring pass runs late. When a pass arrives early, the controller delays only that evaluation by one `controller.monitor_interval_s` and keeps later steps on schedule.
+- The role controller counts only arrivals inside each demand window, regardless of when `controller.monitor_interval_s` starts it. Load ratios a few percent below `controller.thresholds.expand` stay below the threshold, and the controller settles phase changes up to about 70 s sooner.
+- The router retries an SGLang decode engine's transfer state refresh for up to 45 seconds while the engine holds KV memory for aborted transfers. The engine stays out of placement until the refresh ends, so requests avoid its [stale handoff path](https://docs.narwhal-inference.com/concepts/kv-handoff/#stale-handoff-paths).
+- During a leading departure, the role controller allows later moves that leave the losing role above `controller.thresholds.expand` if they lower the projected objective. It checks these moves with the [`mixed_pressure`](https://docs.narwhal-inference.com/concepts/role-control/#rules-that-admit-a-move) rule and records them as `source_shrink`.
+- A decode leg queued behind other requests on its engine waits up to three times its [first-token limit](https://docs.narwhal-inference.com/concepts/kv-handoff/#first-token-limit) instead of failing with HTTP 504. It still fails once a leg that started later on that engine gets its first token.
+
 ## [0.60.1] - 2026-12-18
 
 ### Highlights
@@ -711,7 +738,8 @@ Narwhal's initial public release routes LLM inference across prefill and decode 
 
 See the configuration reference for defaults and the measurement guide for deployment requirements.
 
-[Unreleased]: https://github.com/athrael-soju/Narwhal/compare/v0.60.1...HEAD
+[Unreleased]: https://github.com/narwhal-inference/Narwhal/compare/v0.61.0...HEAD
+[0.61.0]: https://github.com/narwhal-inference/Narwhal/compare/v0.60.1...v0.61.0
 [0.60.1]: https://github.com/athrael-soju/Narwhal/compare/v0.60.0...v0.60.1
 [0.60.0]: https://github.com/athrael-soju/Narwhal/compare/v0.59.0...v0.60.0
 [0.59.0]: https://github.com/athrael-soju/Narwhal/compare/v0.58.0...v0.59.0

@@ -4,7 +4,7 @@ message: >-
   algorithms the scheduling core implements.
 title: narwhal
 type: software
-version: 0.60.1
+version: 0.61.0
 license: Apache-2.0
 repository-code: https://github.com/narwhal-inference/Narwhal
 url: https://narwhal-inference.com

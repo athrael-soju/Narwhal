@@ -1,1 +1,0 @@
-**Steadier role control:** Fixed-interval steps, exact demand-window cutoffs, and objective-improving departure moves keep role evaluations on schedule and settle phase changes up to about 70 s sooner.
