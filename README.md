@@ -178,13 +178,3 @@ Sponsor Narwhal on [GitHub Sponsors](https://github.com/sponsors/athrael-soju) t
 <p align="center">
   <a href="https://github.com/sponsors/athrael-soju"><img src="https://img.shields.io/badge/sponsor-GitHub%20Sponsors-0f766e" alt="Sponsor Narwhal on GitHub Sponsors"></a>
 </p>
-
-## Inspired by Arrow
-
-Narwhal's scheduling algorithms are inspired by Arrow: Adaptive Scheduling Mechanisms for Disaggregated LLM Inference Architecture by Wu et al. (2025).
-
-<p align="center">
-  <a href="https://arxiv.org/abs/2505.11916"><img src="https://img.shields.io/badge/paper-Arrow%20%C2%B7%20arXiv%202505.11916-0f766e" alt="Arrow paper on arXiv"></a>
-  <a href="https://github.com/narwhal-inference/Narwhal/blob/main/CITATION.cff"><img src="https://img.shields.io/badge/cite-CITATION.cff-0f766e" alt="Citation metadata for Arrow and Narwhal"></a>
-  <a href="https://github.com/narwhal-inference/Narwhal/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-0f766e" alt="Apache-2.0 license"></a>
-</p>
