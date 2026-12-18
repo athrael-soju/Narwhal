@@ -6,6 +6,19 @@ All notable changes to Narwhal are documented in this file. Releases after 0.52.
 
 <!-- towncrier release notes start -->
 
+## [0.60.1] - 2026-12-18
+
+### Highlights
+
+- **Longer idle client keep-alive:** The router keeps idle client connections open for 620 s instead of 5 s, so clients such as AIPerf (300 s default) can reuse sockets without dropped requests.
+- **Live role floors and urgent prefill recovery:** The role controller counts only live engines against role floors, and can move a decode engine to prefill on a projected `slo.ttft_s` miss during a departure toward decode.
+
+### Fixed
+
+- During a departure toward decode, the role controller can move a decode engine to prefill on a [projected `slo.ttft_s` miss](https://docs.narwhal-inference.com/concepts/role-control/#projected-ttft). The controller still enforces demand-evidence gates, and the departure continues afterward.
+- The role controller counts only engines available for placement against [role floors](https://docs.narwhal-inference.com/concepts/role-control/#role-floors) (`controller.min_prefill` and `controller.min_decode`). With an engine ejected, the controller holds a move that would take decode below `controller.min_decode` and records the reason `min_decode blocks the adjacent split`.
+- The router keeps idle client connections open for 620 s after a response instead of uvicorn's 5 s default. Clients reusing a connection within 620 s, such as AIPerf (300 s default), reach the router before it closes the socket.
+
 ## [0.60.0] - 2026-12-17
 
 ### Highlights
@@ -698,7 +711,8 @@ Narwhal's initial public release routes LLM inference across prefill and decode 
 
 See the configuration reference for defaults and the measurement guide for deployment requirements.
 
-[Unreleased]: https://github.com/athrael-soju/Narwhal/compare/v0.60.0...HEAD
+[Unreleased]: https://github.com/athrael-soju/Narwhal/compare/v0.60.1...HEAD
+[0.60.1]: https://github.com/athrael-soju/Narwhal/compare/v0.60.0...v0.60.1
 [0.60.0]: https://github.com/athrael-soju/Narwhal/compare/v0.59.0...v0.60.0
 [0.59.0]: https://github.com/athrael-soju/Narwhal/compare/v0.58.0...v0.59.0
 [0.58.0]: https://github.com/athrael-soju/Narwhal/compare/v0.57.0...v0.58.0
