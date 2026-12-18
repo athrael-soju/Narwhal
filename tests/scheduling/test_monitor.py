@@ -1,4 +1,4 @@
-"""Tests for request residency, decode timing and the decode correction."""
+"""Tests for request residency, decode timing and the decode and prefill corrections."""
 
 from __future__ import annotations
 
@@ -8,6 +8,7 @@ from itertools import pairwise
 import pytest
 
 from narwhal.scheduling.monitor import InstanceMonitor
+from narwhal.scheduling.prefill import prefill_seconds
 from narwhal.types import Instance, Request, Role
 
 
@@ -154,6 +155,74 @@ def test_prefill_on_the_decode_engine_holds_the_correction(monitor, stream, requ
     monitor.roll_interval()
 
     assert monitor.decode_correction("d1") == 1.0
+
+
+def test_prefill_correction_moves_toward_the_served_to_priced_ratio(monitor, serve_prefill):
+    serve_prefill(monitor, "p0", 1.3)
+
+    monitor.roll_interval()
+
+    assert monitor.prefill_correction("p0") == pytest.approx(1.06)
+
+
+def test_prefill_correction_moves_only_after_the_minimum_legs(monitor, serve_prefill):
+    serve_prefill(monitor, "p0", 1.3, legs=7)
+    monitor.roll_interval()
+    assert monitor.prefill_correction("p0") == 1.0
+
+    serve_prefill(monitor, "p0", 1.3, legs=1)
+    monitor.roll_interval()
+
+    assert monitor.prefill_correction("p0") == pytest.approx(1.06)
+
+
+@pytest.mark.parametrize(("ratio", "bound"), [(3.0, 2.0), (0.5, 1.0)], ids=["cap", "floor"])
+def test_prefill_correction_stays_within_its_bounds(monitor, serve_prefill, ratio, bound):
+    seen = []
+    for _ in range(100):
+        serve_prefill(monitor, "p0", ratio)
+        monitor.roll_interval()
+        seen.append(monitor.prefill_correction("p0"))
+
+    assert 1.0 <= min(seen) <= max(seen) <= 2.0
+    assert seen[-1] == pytest.approx(bound)
+
+
+@pytest.mark.parametrize(
+    ("case", "correction"),
+    [
+        ("alone", 1.06),
+        ("queued", 1.0),
+        ("joined", 1.0),
+        ("decoding", 1.0),
+        ("retried", 1.0),
+        ("borrowed", 1.0),
+    ],
+)
+def test_only_first_attempts_alone_on_their_engine_move_the_prefill_correction(
+    monitor, request_for, case, correction
+):
+    profile = monitor.profiles.get("p0")
+    for n in range(8):
+        leg = request_for(f"r{n}", 1000, borrowed=case == "borrowed")
+        other = request_for(f"o{n}", 1000, "decode" if case == "decoding" else "prefill")
+        monitor.dispatched("p0", leg)
+        if case in ("queued", "decoding"):
+            monitor.dispatched("p0", other)
+        if case == "queued":
+            monitor.prefill_sent("p0", other.rid)
+        monitor.prefill_sent("p0", leg.rid)
+        if case == "joined":
+            monitor.dispatched("p0", other)
+            monitor.prefill_sent("p0", other.rid)
+        served_s = 1.3 * prefill_seconds(profile, leg)
+        monitor.prefill_served("p0", leg.rid, served_s, attempt=2 if case == "retried" else 1)
+        monitor.first_token("p0", leg.rid)
+        monitor.finished("p0", other.rid)
+
+    monitor.roll_interval()
+
+    assert monitor.prefill_correction("p0") == pytest.approx(correction)
 
 
 def test_decode_gaps_after_a_prefill_boundary_are_eligible_again(

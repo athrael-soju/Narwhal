@@ -77,7 +77,7 @@ budget = slo.ttft_s * (1 + serving.admission_margin)
 
 The router records one of three refusal causes:
 
-- **`prompt`**: The prompt is too long for the TTFT budget on every live prefill engine.
+- **`prompt`**: The prompt is too long for the TTFT budget on every live prefill engine, at each engine's [corrected prefill price](placement.md#prefill-correction).
 - **`queue`**: The prompt fits, and the work ahead of it does not.
 - **`aggregate_unpriced`**: No engine has the prefill role, and every candidate carries decode work. The profile has no prefill price for an engine in that state.
 

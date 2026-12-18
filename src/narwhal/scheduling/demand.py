@@ -204,6 +204,14 @@ class DemandModel:
         ]
         return median(values) if values else 1.0
 
+    def _prefill_correction(self) -> float:
+        values = [
+            self.monitor.prefill_correction(inst.iid)
+            for inst in self.monitor.instances.values()
+            if inst.role is Role.PREFILL
+        ]
+        return median(values) if values else 1.0
+
     def estimate(
         self,
         now: float,
@@ -330,7 +338,7 @@ class DemandModel:
             expected_decode += expected_row.count / (span * capacity)
         scale = (parsed + unsized) / parsed if parsed else 1.0
         return Demand(
-            prefill_engines=prefill * scale,
+            prefill_engines=prefill * scale * self._prefill_correction(),
             decode_engines=max(resident, expected_decode * scale),
             arrivals=arrivals,
             output_observations=observations,

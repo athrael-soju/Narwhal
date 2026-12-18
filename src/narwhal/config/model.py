@@ -174,6 +174,10 @@ class FleetConfig:
     reactive_decode_correction_max: float = 2.0
     reactive_decode_correction_alpha: float = 0.2
     reactive_decode_correction_min_samples: int = 8
+    reactive_prefill_correction_min: float = 1.0
+    reactive_prefill_correction_max: float = 2.0
+    reactive_prefill_correction_alpha: float = 0.2
+    reactive_prefill_correction_min_samples: int = 8
     reactive_decode_recovery: bool = False
     eject_after: int = 3
     readmit_every: int = 10
@@ -321,6 +325,9 @@ _FINITE_FLOAT_FIELDS = (
     "reactive_decode_correction_min",
     "reactive_decode_correction_max",
     "reactive_decode_correction_alpha",
+    "reactive_prefill_correction_min",
+    "reactive_prefill_correction_max",
+    "reactive_prefill_correction_alpha",
     "tokenize_timeout_s",
     "pool_timeout_s",
     "connect_timeout_s",

@@ -959,6 +959,35 @@ def test_project_prefill_projects_fifo_completion_on_the_live_prefill_pool(queue
     assert projection.ratio == pytest.approx(3.52)
 
 
+def test_a_prefill_correction_raises_role_controls_prefill_pressure_by_its_ratio(
+    queued, serve_prefill, request_for, clock
+):
+    queued.monitor.dispatched("p0", request_for("r", 100))
+
+    def pressures():
+        projection = queued.scorer.project_prefill(clock())
+        snapshot = queued.scorer.capture(
+            clock(), queued.last_demand, utilization=0.8, observed_load=(0.0, 0.0)
+        )
+        demand, _ = queued.demand.estimate(clock(), window_s=60.0, step_s=1.0)
+        return (
+            projection.projected_ttft_s - 0.5,
+            projection.queued_prefill_s,
+            snapshot.resident_prefill_s,
+            snapshot.queued_prefill_s,
+            demand,
+            queued.scheduler.pool_load(Role.PREFILL),
+        )
+
+    uncorrected = pressures()
+    queued.monitor.prefill_correction_alpha = 1.0
+    serve_prefill(queued.monitor, "p0", 1.3)
+    queued.monitor.roll_interval()
+
+    assert queued.monitor.prefill_correction("p0") == pytest.approx(1.3)
+    assert pressures() == pytest.approx(tuple(1.3 * value for value in uncorrected))
+
+
 @pytest.mark.parametrize(
     ("resident", "queued_s"),
     [
