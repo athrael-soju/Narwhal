@@ -921,6 +921,29 @@ class _Choice:
             and row[1] <= self.th.expand
         )
 
+    def mixed_departure_move(self, row: Evaluation) -> bool:
+        """Whether a later departure move under mixed pressure lowers the objective."""
+        return (
+            self.departure is not None
+            and self.departure.moved
+            and row[0].prefill in self.departure_moves
+            and row[2] > 0.0
+            and self.snapshot.profiles_complete
+            and self.mixed_pressure(row[0])
+        )
+
+    def mixed_pressure(self, candidate: SplitScore) -> bool:
+        """Whether the role that gains an engine needs it and the losing role ends above shrink."""
+        th = self.th
+        if candidate.prefill > self.current_p:
+            return max(candidate.tpot_ratio, candidate.decode_queue_ratio) > th.shrink and (
+                self.recovery_prefill >= th.expand or self.urgent_ready
+            )
+        return (
+            candidate.ttft_ratio > th.shrink
+            or th.shrink < self.short_ttft.get(candidate.prefill, 0.0) <= th.expand
+        ) and (self.decode_need >= th.expand or self.decode_ready)
+
     def demand_ratios(self, prefill: int) -> tuple[float, float]:
         """TTFT and TPOT ratios of a split on recent demand, without the work on the engines."""
         decode = self.snapshot.current_prefill + self.snapshot.current_decode - prefill
@@ -951,7 +974,7 @@ class _Choice:
 
     def evaluate(self, candidate: SplitScore, base: SplitScore) -> Evaluation:
         """Guard results and improvement of a candidate split against a base score."""
-        current_p, th = self.current_p, self.th
+        current_p = self.current_p
         return (
             candidate,
             (
@@ -968,21 +991,11 @@ class _Choice:
             candidate.decode_profile_covered,
             base is self.current
             and (
-                (
-                    candidate.prefill > current_p
-                    and max(candidate.tpot_ratio, candidate.decode_queue_ratio) > th.shrink
-                    and (self.recovery_prefill >= th.expand or self.urgent_ready)
-                )
-                or (
-                    (self.departure is None or not self.departure.leading)
-                    and candidate.prefill < current_p
-                    and (
-                        candidate.ttft_ratio > th.shrink
-                        or th.shrink < self.short_ttft.get(candidate.prefill, 0.0) <= th.expand
-                    )
-                    and (self.decode_need >= th.expand or self.decode_ready)
-                )
-            ),
+                candidate.prefill > current_p
+                or self.departure is None
+                or not self.departure.leading
+            )
+            and self.mixed_pressure(candidate),
             self.controller.within_floors(candidate.prefill),
         )
 
@@ -1011,6 +1024,7 @@ class _Choice:
             or self.rule(row) == "steady_demand"
             or self.surge_lifts_limit(row)
             or self.later_departure_move(row)
+            or self.mixed_departure_move(row)
         )
 
     def reverses_early_decode(self, row: Evaluation) -> bool:
