@@ -324,14 +324,14 @@ class InstanceMonitor:
         }
 
     def running_prefill_seconds(self, iid: str, waiting: set[str] | None = None) -> float:
-        """Resident prefill time of an engine, without the requests that wait for a decode seat."""
+        """Corrected resident prefill time of an engine, without requests that wait for a seat."""
         profile = self.profiles.get(iid) if self.profiles is not None else None
         prefill = self.instances[iid].prefill
         if profile is None or not prefill:
             return 0.0
         waiting = self.seat_waiting() if waiting is None else waiting
         running = (r for r in prefill.values() if r.rid not in waiting)
-        return queued_prefill_seconds(profile, running)
+        return queued_prefill_seconds(profile, running) * self.prefill_correction(iid)
 
     def _reprice_prefill(self, request: Request) -> None:
         iid = request.prefill_instance

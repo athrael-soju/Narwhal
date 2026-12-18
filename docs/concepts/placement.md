@@ -50,8 +50,9 @@ For each engine, the router keeps a smoothed ratio of served time to priced time
 - The prompt's own prefill in a `prompt` refusal. See [Admission](admission.md#ttft-check).
 - Prefill seats and the decode-slot projection.
 - Prefill that a decode engine lends, and the decode wait behind it.
+- The role controller's resident and queued prefill seconds, its projected TTFT and the observed prefill load. See [Role control](role-control.md).
 
-The role controller's projections and demand estimate use the profile without the correction.
+The role controller's prefill work uses the median correction of the prefill engines.
 
 The router updates the ratio at the end of a monitoring interval, set by `controller.monitor_interval_s`, once the engine has `controller.reactive.prefill_correction_min_samples` counted calls since the last update. Until then, the calls carry over to the next interval. The observed ratio is the total served time of those calls over their total price, so long prompts weigh the most. `controller.reactive.prefill_correction_alpha` sets the share of the gap to that ratio that each update closes.
 
