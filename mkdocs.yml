@@ -51,6 +51,8 @@ plugins:
           - get-started/*.md
         Deploy:
           - deploy/*.md
+        Integrations:
+          - integrations/*.md
         Measure:
           - measure/*.md
         Observe:
@@ -113,6 +115,7 @@ plugins:
         deploy/05-Attest.md: concepts/attestation.md
         deploy/06-Profile-and-Preflight.md: measure/preflight.md
         deploy/07-Serve-and-Measure.md: deploy/ssh.md
+        deploy/gateway.md: integrations/gateway.md
         deploy/API-Group.md: concepts/kubernetes-controller.md
         deploy/Getting-Started.md: get-started/index.md
         deploy/Kubernetes.md: deploy/kubernetes.md
@@ -196,9 +199,20 @@ nav:
     - Deploying to Kubernetes: deploy/kubernetes.md
     - Rerunning a deployment: deploy/rerun.md
     - Qualifying the transfer fabric: deploy/fabric.md
-    - Serving through a gateway: deploy/gateway.md
     - Verifying a release: deploy/release.md
     - Running a router with existing engines: deploy/manual.md
+  - Integrations:
+    - integrations/index.md
+    - Inference engines:
+      - vLLM: integrations/vllm.md
+      - SGLang: integrations/sglang.md
+      - TensorRT-LLM: integrations/trtllm.md
+      - llama.cpp: integrations/llamacpp.md
+    - KV transfer and fabrics: integrations/kv-transfer.md
+    - OpenAI-compatible clients: integrations/clients.md
+    - Gateway API and Istio: integrations/gateway.md
+    - Prometheus Operator and DCGM: integrations/monitoring.md
+    - Model storage: integrations/model-storage.md
   - Measure:
     - measure/index.md
     - Profiling engines: measure/profiling.md

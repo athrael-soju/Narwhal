@@ -1072,7 +1072,7 @@ PAGES: tuple[Page, ...] = (
                 "narwhal.gateway.cli:parser",
                 intro=(
                     "The Helm chart runs this command in the endpoint picker Deployment. For "
-                    "the task, see [Serving through a gateway](../../deploy/gateway.md)."
+                    "the task, see [Gateway API and Istio](../../integrations/gateway.md)."
                 ),
                 rules=(
                     (

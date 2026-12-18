@@ -22,7 +22,7 @@ To report a vulnerability, open a [GitHub security advisory](https://github.com/
 
 `POST /v1/completions`, `POST /v1/chat/completions`, `GET /v1/models`, `GET /health` and `GET /ready` need no client credential. Every other route needs the control token. Put an ingress in front of the routers that does the following:
 
-- Terminates TLS and authenticates the client. HAProxy on SSH hosts and a Gateway on Kubernetes can terminate TLS: see [Serve over TLS](../deploy/ssh.md#serve-over-tls) and [Create the Gateway](../deploy/gateway.md#create-the-gateway). Neither authenticates the client.
+- Terminates TLS and authenticates the client. HAProxy on SSH hosts and a Gateway on Kubernetes can terminate TLS: see [Serve over TLS](../deploy/ssh.md#serve-over-tls) and [Create the Gateway](../integrations/gateway.md#create-the-gateway). Neither authenticates the client.
 - Removes the credentials and the internal request IDs that the client sent, and sets the trusted values.
 - Forwards only the completion routes. `/narwhal/*`, `/metrics`, the engine APIs and the attestation sidecars stay on the private network. HAProxy's TLS listener and the chart's HTTPRoute also forward `GET /v1/models`, `GET /health` and `GET /ready`; an ingress that needs them private must deny them.
 

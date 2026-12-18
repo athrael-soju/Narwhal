@@ -15,7 +15,7 @@ Start with the question that brought the reader to the page, and pick the matchi
 
 | Type | What the reader needs | Location under `docs/` | Word limit |
 | --- | --- | --- | ---: |
-| `guide` | Steps to complete a task | `index.md`, `get-started/`, `deploy/`, `measure/`, `observe/`, `operate/`, and `contribute/` | 2,100 |
+| `guide` | Steps to complete a task | `index.md`, `get-started/`, `deploy/`, `integrations/`, `measure/`, `observe/`, `operate/`, and `contribute/` | 2,100 |
 | `concept` | How something works and why | `concepts/` | 3,000 |
 | `troubleshooting` | The cause of a symptom and how to recover | `troubleshooting/` | 2,800 |
 | `reference` | Details of a command, field, route, metric, or file | Hand-written pages in `reference/` | 2,400 |

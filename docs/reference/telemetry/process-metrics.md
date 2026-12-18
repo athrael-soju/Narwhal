@@ -60,7 +60,7 @@ The router and the attestation sidecar report `narwhal_supervisor_restarts` at `
 
 ## Endpoint picker
 
-The endpoint picker serves these metrics at `/metrics` on its `--metrics-port`, 9090 by default. For the picker, see [Serving through a gateway](../../deploy/gateway.md).
+The endpoint picker serves these metrics at `/metrics` on its `--metrics-port`, 9090 by default. For the picker, see [Gateway API and Istio](../../integrations/gateway.md).
 
 | Metric | Type | Labels | Description |
 | --- | --- | --- | --- |
