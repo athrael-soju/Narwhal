@@ -6,6 +6,7 @@ import pytest
 
 from narwhal.backends import load
 from narwhal.backends.sglang.discovery import at_least
+from narwhal.deployment.launch_engine.plan import option
 
 PIN = "cd" * 32
 PACKAGES = {
@@ -16,6 +17,7 @@ PACKAGES = {
 CONNECTORS = {"vllm": "nixl", "sglang": "mooncake", "trtllm": "ucx"}
 POLICY = {"DECODE_CUDA_GRAPH_MEMORY_GB": "2"}
 DECODE = ["--decode-attention-backend", "flashinfer"]
+PREFILL = "--prefill-attention-backend"
 
 
 def discover(name, setting, values=POLICY, **observed):
@@ -143,7 +145,7 @@ def test_sglang_discovery_requires_the_decode_cuda_graph_budget(setting):
         pytest.param("0.5.23", POLICY, True, DECODE, id="current"),
         pytest.param("0.5.23", {**POLICY, "ENGINE_ARGS": '["--decode-attention-backend", "x"]'},
                      False, ["--decode-attention-backend", "x"], id="current-chosen-backend"),
-        pytest.param("1.0.0", POLICY, True, [*DECODE, "--prefill-attention-backend", "flashinfer"],
+        pytest.param("1.0.0", POLICY, True, [*DECODE, "--prefill-attention-backend", "trtllm_mha"],
                      id="prefill-release"),
         pytest.param("1.0.0", {**POLICY, "ENGINE_ARGS": '["--prefill-attention-backend", "x"]'},
                      False, ["--prefill-attention-backend", "x", *DECODE],
@@ -165,6 +167,49 @@ def test_sglang_discovery_adds_the_scheduler_settings_of_its_release(
 
     load("sglang").engine_launcher().validate_runtime(record)
     assert record["extra_args"] == added
+
+
+@pytest.mark.parametrize(
+    ("version", "values", "page", "prefill"),
+    [
+        pytest.param("1.0.0", POLICY, 64, "trtllm_mha", id="release"),
+        pytest.param("1.0.0", {**POLICY, "BLOCK_SIZE": "128"}, 128, "trtllm_mha", id="page-128"),
+        pytest.param("1.0.0", {**POLICY, "BLOCK_SIZE": "1"}, 1, "flashinfer", id="page-1"),
+        pytest.param("1.0.0", {**POLICY, "ENGINE_ARGS": f'["{PREFILL}", "triton"]'}, 64, "triton",
+                     id="chosen-backend"),
+        pytest.param("1.0.0rc1", POLICY, None, None, id="pre-release"),
+        pytest.param("0.5.23", POLICY, None, None, id="earlier"),
+    ],
+)  # fmt: skip
+def test_sglang_discovery_sets_the_page_size_of_its_release(
+    setting, version, values, page, prefill
+):
+    packages = {**PACKAGES["sglang"], "sglang": version}
+
+    record = discover("sglang", setting, values, packages=packages)
+
+    load("sglang").engine_launcher().validate_runtime(record)
+    assert record.get("block_size") == page
+    assert option(record["extra_args"], PREFILL) == prefill
+
+
+@pytest.mark.parametrize(
+    ("version", "values", "problem"),
+    [
+        pytest.param("1.0.0", {**POLICY, "BLOCK_SIZE": "1",
+                               "ENGINE_ARGS": f'["{PREFILL}", "trtllm_mha"]'},
+                     "page size 64 instead of 1", id="chosen-backend"),
+        pytest.param("0.5.22", {**POLICY, "BLOCK_SIZE": "64"}, "no_buffer needs", id="no-buffer"),
+    ],
+)  # fmt: skip
+def test_sglang_discovery_record_refuses_a_page_size_sglang_would_change(
+    setting, version, values, problem
+):
+    packages = {**PACKAGES["sglang"], "sglang": version}
+    record = discover("sglang", setting, values, packages=packages, conv_state_layers=True)
+
+    with pytest.raises(ValueError, match=problem):
+        load("sglang").engine_launcher().validate_runtime(record)
 
 
 @pytest.mark.parametrize(

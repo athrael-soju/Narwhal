@@ -341,14 +341,16 @@ def container_context(tmp_path, server, plan):
 def sglang_context(tmp_path):
     """Function that writes the SGLang captures and returns their attestation context."""
 
-    def write(server=SGLANG_INFO, log="max_running_requests=8\n", chosen=None, requested="8"):
+    def write(
+        server=SGLANG_INFO, log="max_running_requests=8\n", chosen=None, requested="8", page="1"
+    ):
         transfer = {
             "transfer_backend": "mooncake",
             "role_switch": True,
             "decode_cuda_graph_memory_gb": 2,
             **({} if chosen is None else {"max_running_requests_set": chosen}),
         }
-        args = ["--page-size", "1", "--decode-attention-backend", "flashinfer"]
+        args = ["--page-size", page, "--decode-attention-backend", "flashinfer"]
         args += ["--prefill-attention-backend", "flashinfer"]
         cap = [] if requested is None else ["--max-running-requests", requested]
         plan = {"connector": transfer, "args": [*args, *cap]}
@@ -407,6 +409,7 @@ def test_sglang_evidence_records_the_served_request_limit(sglang_context, change
     ("change", "problem"),
     [
         ({"server": {**SGLANG_INFO, "page_size": 16}}, "page size"),
+        ({"page": "64"}, "page size"),
         (
             {"server": {**SGLANG_INFO, "disaggregation_transfer_backend": "nixl"}},
             "transfer backend",
@@ -427,6 +430,12 @@ def test_sglang_evidence_rejects_a_live_engine_that_differs_from_the_plan(
 ):
     with pytest.raises(ValueError, match=problem):
         launcher("sglang").attestation_evidence(sglang_context(**change))
+
+
+def test_sglang_evidence_accepts_the_planned_page_size(sglang_context):
+    context = sglang_context(page="64", server={**SGLANG_INFO, "page_size": 64})
+
+    assert launcher("sglang").attestation_evidence(context).engine_version == "0.5.23"
 
 
 def test_sglang_evidence_leaves_out_an_unflagged_and_unlogged_limit(sglang_context):

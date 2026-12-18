@@ -156,6 +156,17 @@ def test_derive_refuses_a_transfer_record_of_another_launch(discovery, tmp_path)
         derive(config, {}, transfers, package, tmp_path / "out")
 
 
+def test_derive_refuses_a_transfer_record_measured_at_another_page_size(discovery, tmp_path):
+    config, transfers, package = discovery("sglang")
+    for role in ROLES:
+        edit(config, lambda d, role=role: d["engines"][role]["runtime"].update(block_size=64))
+    for packaged in package.glob("*/engine-launch.*.json"):
+        edit(packaged, lambda d: d["runtime"].update(block_size=64))
+
+    with pytest.raises(ValueError, match="engine-1: the transfer record was measured"):
+        derive(config, {}, transfers, package, tmp_path / "out")
+
+
 def test_derive_keeps_the_evidence_of_an_earlier_derivation(discovery, tmp_path):
     config, layouts, package = discovery()
     derive(config, layouts, {}, package, tmp_path / "out")
