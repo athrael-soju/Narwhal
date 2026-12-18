@@ -50,7 +50,7 @@ If you found Narwhal useful, [drop a star](https://github.com/athrael-soju/Narwh
 
 ## How it compares
 
-The [evaluation](https://athrael.net/posts/evaluating-narwhal/) ran Narwhal v0.1.0, Dynamo Planner and Ray Serve LLM on identical six-engine hardware, under two request schedules whose mix changes quickly.
+The [evaluation](https://athrael.net/posts/evaluating-narwhal/) ran Narwhal v0.1.0, Dynamo Planner and Ray Serve LLM on identical six-engine hardware, under rapidly changing workloads.
 
 <table width="100%">
   <thead>
