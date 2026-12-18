@@ -790,6 +790,14 @@ async def _decode_attempt(
         rendezvous=handoff.rendezvous,
         prefill=handoff.task,
         lost=lambda: prepared.decode.iid in router.scheduler.availability.lost,
+        queued=(
+            None
+            if single
+            else lambda: (
+                prepared.decode.iid not in router.scheduler.availability.lost
+                and router.monitor.queued(prepared.decode.iid, state.rid)
+            )
+        ),
         leg_label=leg,
     )
     metadata: list[str] = []

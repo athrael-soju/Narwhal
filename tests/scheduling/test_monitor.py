@@ -559,6 +559,40 @@ def test_an_engine_that_missed_a_first_token_stalls_until_one_of_its_legs_stream
     assert monitor.decode_stalled("d1") is False
 
 
+def _decode_leg(monitor, clock, request_for, rid, on="d1"):
+    monitor.dispatched(on, request_for(rid, phase="decode", prefill_instance="p0"))
+    monitor.leg_started(on, rid, 1.0)
+    clock.advance(0.1)
+
+
+def test_a_leg_on_a_busy_engine_is_queued_until_a_later_leg_has_its_first_token(
+    monitor, clock, request_for
+):
+    _decode_leg(monitor, clock, request_for, "earlier")
+    _decode_leg(monitor, clock, request_for, "r1")
+    monitor.output_token("d1", "earlier")
+    assert monitor.queued("d1", "r1") is True
+
+    _decode_leg(monitor, clock, request_for, "later")
+    monitor.output_token("d1", "later")
+
+    assert monitor.queued("d1", "r1") is False
+
+
+@pytest.mark.parametrize("case", ["alone", "other-engine", "streaming", "finished"])
+def test_a_leg_is_not_queued(monitor, clock, request_for, case):
+    _decode_leg(monitor, clock, request_for, "r1")
+    if case != "alone":
+        on = "d2" if case == "other-engine" else "d1"
+        _decode_leg(monitor, clock, request_for, "other", on=on)
+    if case == "streaming":
+        monitor.output_token("d1", "r1")
+    if case == "finished":
+        monitor.finished("d1", "r1")
+
+    assert monitor.queued("d1", "r1") is False
+
+
 def test_a_stalled_engine_with_no_leg_awaiting_a_first_token_takes_one_more(monitor, request_for):
     monitor.dispatched("d1", request_for("r1", phase="decode", prefill_instance="p0"))
     monitor.missed_first_token("d1")

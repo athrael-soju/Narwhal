@@ -104,6 +104,9 @@ class _GapBoundStream(httpx.AsyncByteStream):
 
 
 FIRST_OUTPUT_DETAIL = "no first token within"
+# A queued decode leg waits up to this many first-token limits, and rechecks its queue this often.
+QUEUED_LIMITS = 3.0
+QUEUED_RECHECK_S = 0.1
 STREAM_SILENCE_DETAIL = "engine went silent between tokens"
 STREAM_UNTERMINATED_DETAIL = "stream ended before the [DONE] terminator"
 STREAM_EMPTY_DETAIL = "stream ended with [DONE] before any token arrived"
@@ -726,9 +729,14 @@ class EngineClient:
         trailer: bool = False,
         prefill: asyncio.Future[Any] | None = None,
         lost: Callable[[], bool] | None = None,
+        queued: Callable[[], bool] | None = None,
         leg_label: str = "decode",
     ) -> AsyncGenerator[list[SseEvent], None]:
-        """Stream a decode leg or a one-token call as batches of SSE events."""
+        """Stream a decode leg or a one-token call as batches of SSE events.
+
+        Past its first-token limit, a leg for which `queued` returns true keeps waiting, up to
+        `QUEUED_LIMITS` limits in all.
+        """
         try:
             leg = self.kv.decode_body(
                 body, result=kv_params, rendezvous=rendezvous, url=url, endpoint=endpoint
@@ -743,6 +751,9 @@ class EngineClient:
             deadline = loop.time() + wait_s if wait_s > 0 else None
         else:
             deadline = loop.time() + budget_s if budget_s > 0 else None
+        queue_end = (
+            None if waiting or deadline is None else deadline + (QUEUED_LIMITS - 1) * budget_s
+        )
         first = True
 
         def check_prefill(leg: asyncio.Future[Any]) -> None:
@@ -750,10 +761,20 @@ class EngineClient:
                 raise EngineError(leg_label, url, 502, PREFILL_FAILED_DETAIL)
 
         def prefill_finished(leg: asyncio.Future[Any]) -> None:
-            nonlocal waiting, deadline
+            nonlocal waiting, deadline, queue_end
             check_prefill(leg)
             waiting = False
             deadline = loop.time() + budget_s if budget_s > 0 else None
+            queue_end = None if deadline is None else deadline + (QUEUED_LIMITS - 1) * budget_s
+
+        def extend() -> bool:
+            """Move a queued leg's deadline on, or return False to time the leg out."""
+            nonlocal deadline
+            now = loop.time()
+            if waiting or queued is None or queue_end is None or now >= queue_end or not queued():
+                return False
+            deadline = min(queue_end, now + QUEUED_RECHECK_S)
+            return True
 
         async def first_batch(batches: AsyncIterator[list[SseEvent]]) -> list[SseEvent]:
             pending = asyncio.ensure_future(anext(batches))
@@ -761,7 +782,9 @@ class EngineClient:
                 while True:
                     remaining = None if deadline is None else deadline - loop.time()
                     if remaining is not None and remaining <= 0:
-                        raise TimeoutError
+                        if not extend():
+                            raise TimeoutError
+                        continue
                     watched: set[asyncio.Future[Any]] = {pending}
                     if waiting and prefill is not None:
                         watched.add(prefill)
@@ -831,14 +854,24 @@ class EngineClient:
                 )
             )
             try:
-                remaining = (
-                    max(0.0, deadline - asyncio.get_running_loop().time()) if deadline else None
-                )
-
                 # On Python 3.11, asyncio.wait_for can suppress a cancellation.
                 async def connect() -> WireResponse:
-                    async with asyncio.timeout(remaining):
-                        return await opening
+                    task = asyncio.ensure_future(opening)
+                    try:
+                        while True:
+                            remaining = None if deadline is None else deadline - loop.time()
+                            if remaining is not None and remaining <= 0:
+                                if not extend():
+                                    raise TimeoutError
+                                continue
+                            await asyncio.wait({task}, timeout=remaining)
+                            if task.done():
+                                return task.result()
+                    finally:
+                        if not task.done():
+                            task.cancel()
+                            with suppress(asyncio.CancelledError, httpx.HTTPError):
+                                await task
 
                 with self._watched(url):
                     opened = asyncio.ensure_future(connect())

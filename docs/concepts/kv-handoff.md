@@ -91,7 +91,7 @@ When a decode leg's first token arrives past its calibrated limit during a seat-
 
 Both extensions delay stall detection on a decode engine. Lent prefill can add up to about `slo.ttft_s`, because engines only lend within the TTFT budget. A seat-wait extension can also approach the TTFT budget if prefill finishes faster than projected, because the decode leg starts earlier while the projected seat timestamp stays fixed.
 
-A decode leg that misses the limit fails the attempt. The router also records the event as a risk for the role controller, which then collects demand evidence again before it moves a decode engine to prefill. See [Role control](role-control.md#demand-evidence).
+A decode leg that misses the limit fails the attempt unless it is queued: other requests decode on its engine, and no leg that started there later has had its first token. A queued leg waits up to three times its limit. It fails as soon as a later leg on its engine gets a first token, or when the engine is lost. The router records each failed attempt as a risk for the role controller, which then collects demand evidence again before it moves a decode engine to prefill. See [Role control](role-control.md#demand-evidence).
 
 A deployment calibrates `engine.first_token_timeout_s` from measured handoffs. See [Running preflight and calibration](../measure/preflight.md).
 
