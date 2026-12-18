@@ -22,6 +22,7 @@ from ...types import RoleModel
 from ..launch_engine import checkpoint as checkpoint_manifest
 from ..launch_engine.accelerators import HCA_COUNTERS_MISSING, hca_counter_errors
 from ..launch_engine.backend import EngineLauncher, ModelFormats, engine_backend
+from ..launch_engine.plan import option
 from ..pipeline.commands import Shell
 from ..spec import router_settings, topology
 from ..spec.hosts import SSH, Host, load_hosts, parallel
@@ -106,6 +107,22 @@ print(
 def value(env: Mapping[str, str], node: int, field: str, default: str = "") -> str:
     """Setting of an engine node, from its own variable or from the fleet-wide one."""
     return env.get(f"NARWHAL_NODE_{node}_{field}", env.get(f"NARWHAL_{field}", default))
+
+
+def nccl_port(env: Mapping[str, str], node: int, default: str = "") -> str | None:
+    """NCCL port of an engine from its engine arguments or its own, None for another backend."""
+    try:
+        flag = engine_backend(env.get("NARWHAL_ENGINE_BACKEND")).engine_launcher().nccl_port_flag
+    except ValueError:
+        return None
+    if flag is None:
+        return None
+    try:
+        args = json.loads(value(env, node, "ENGINE_ARGS", "[]"))
+    except json.JSONDecodeError:
+        args = []
+    chosen = option(args, flag) if isinstance(args, list) else None
+    return chosen or value(env, node, "NCCL_PORT", default)
 
 
 def rdma_ports(env: Mapping[str, str], node: int) -> list[str]:

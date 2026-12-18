@@ -154,12 +154,15 @@ def _ports_free(selected: list[tuple[Path, dict]]) -> None:
         endpoint = urlsplit(plan["endpoint"])
         host, port = endpoint.hostname, endpoint.port
         assert host is not None and port is not None
-        try:
-            backend.fabric.check_engine_bind(host, port)
-        except OSError as error:
-            raise ValueError(
-                f"{plan['role']}: engine port {port} is unavailable at {host}: {error}"
-            ) from error
+        for label, number in (("engine", port), ("NCCL", plan.get("nccl_port"))):
+            if number is None:
+                continue
+            try:
+                backend.fabric.check_engine_bind(host, number)
+            except OSError as error:
+                raise ValueError(
+                    f"{plan['role']}: {label} port {number} is unavailable at {host}: {error}"
+                ) from error
         host, port = engine.side_channel_address(_environment(run, plan))
         try:
             backend.fabric.check_engine_bind(host, port, fabric=True)

@@ -16,7 +16,7 @@ A fleet on one workstation, from a dev template that pins the model, the runtime
 | `local.template` | | Path, 1 to 1024 characters | The dev template: an installed template's file name, such as `direct-ernie45-03b-v1.json`, or a template file's path, relative to the fleet file. Required. |
 | `local.templateSha256` | | 64 lower-case hex digits | The template file's SHA-256, which init writes; plan and run refuse a template that differs. |
 | `local.engineCount` | | 2 to 8 | Engines; the template's own count by default. |
-| `local.portBase` | | 1 to 65535 | The router's port. Engine HTTP ports start at +1, and for engines the template launches attestation ports at +101 and KV side-channel ports at +201. |
+| `local.portBase` | | 1 to 65535 | The router's port. Engine HTTP ports start at +1, and for engines the template launches attestation ports at +101, KV side-channel ports at +201 and, for a backend that takes them, NCCL ports at +301. |
 | `local.accelerator` | | Build name, at most 32 characters | For a template that starts its engines directly, the engine build: auto selects by the host's devices, none keeps the model on the CPU, and another value selects a build the template pins. Default auto. |
 | `local.engineBinary` | | Path, 1 to 4096 characters | For a template that starts its engines directly, an engine server executable of the pinned build, in place of the one run downloads. |
 | `local.model` | | Path, 1 to 4096 characters | The model on the workstation, matching the template's checksums: a GGUF file, or a checkpoint directory. Default: the Hugging Face cache's copy, or one run downloads. |
@@ -120,7 +120,7 @@ A dev template is a JSON document. A template whose `start` is `direct` download
 | `ports.router` | TCP port of the router. |
 | `ports.engine_first` | HTTP port of the first engine. Engine n uses this port plus n - 1. |
 | `ports.attestation_first` | Attestation sidecar port of the first engine. |
-| `ports.side_channel_first` | KV side-channel port of the first engine. |
+| `ports.side_channel_first` | KV side-channel port of the first engine. Each SGLang engine takes the NCCL port 100 above its KV side-channel port. |
 | `ports.ucx_range` | `LOW-HIGH` ports of the UCX TCP listeners. |
 | `slo.<name>` | `slo` section of the fleet file the template writes. |
 | `controller.<name>` | `controller` section of the fleet file the template writes. |

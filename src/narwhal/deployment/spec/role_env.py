@@ -15,7 +15,7 @@ from narwhal.files import write_private
 
 from ...runtime.control_token import ROUTER_TOKEN_ENV
 from ..launch_engine.backend import EngineLauncher, cache_capture, launcher, transfer_measurement
-from ..launch_engine.settings import KV_SIDE_CHANNEL_PORT_ENV
+from ..launch_engine.settings import KV_SIDE_CHANNEL_PORT_ENV, NCCL_PORT_ENV
 
 ENGINE_FIELDS = (
     "ENGINE_IMAGE",
@@ -150,10 +150,14 @@ def select_values(
     elif role == "engine":
         if node is None or node < 1:
             raise ValueError("engine export requires a positive node number")
-        for helper in helpers(launcher(fleet.get("engine", {}).get("backend"))):
+        engine = launcher(fleet.get("engine", {}).get("backend"))
+        for helper in helpers(engine):
             values[helper.path_env] = f"{HELPER_DIRECTORY}/{helper.name}"
         values["NARWHAL_ENGINE_LAUNCH_CONFIG"] = f"config/engine-launch.engine-{node}.json"
-        for field in ENGINE_FIELDS:
+        fields: tuple[str, ...] = ENGINE_FIELDS
+        if engine.nccl_port_flag is not None:
+            fields = (*fields, NCCL_PORT_ENV.removeprefix("NARWHAL_"))
+        for field in fields:
             name = f"NARWHAL_{field}"
             override = f"NARWHAL_NODE_{node}_{field}"
             include(name, override if override in env else name)

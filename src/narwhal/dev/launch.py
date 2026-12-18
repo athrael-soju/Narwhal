@@ -25,7 +25,7 @@ from narwhal.deployment.attestation_contract.capture import PUBLISHED, published
 from narwhal.deployment.attestation_contract.fleet import finalize_fleet
 from narwhal.deployment.launch_engine.backend import cache_capture, launcher
 from narwhal.deployment.launch_engine.plan import prepare
-from narwhal.deployment.launch_engine.settings import KV_SIDE_CHANNEL_PORT_ENV
+from narwhal.deployment.launch_engine.settings import KV_SIDE_CHANNEL_PORT_ENV, NCCL_PORT_ENV
 from narwhal.deployment.launch_engine.start import READY_SECONDS
 from narwhal.deployment.pipeline import target_stages
 from narwhal.deployment.pipeline.graph import StageGraph
@@ -61,7 +61,7 @@ from narwhal.runtime.control_token import headers as token_headers
 
 from . import direct, lifecycle
 from .graph import DIRECT_GRAPH, ENGINE, LAUNCHED_GRAPH
-from .template import _check_free_ports, starts_directly
+from .template import NCCL_ABOVE_SIDE_CHANNEL, _check_free_ports, starts_directly
 
 RECORD = "launch"
 _IDENTITY = ("pid", "boot_id", "start_ticks")
@@ -626,6 +626,7 @@ class _Launch:
             "NARWHAL_ENGINE_PORT": str(ports["engine_first"] + index),
             "NARWHAL_ATTEST_PORT": str(ports["attestation_first"] + index),
             KV_SIDE_CHANNEL_PORT_ENV: str(ports["side_channel_first"] + index),
+            NCCL_PORT_ENV: str(ports["side_channel_first"] + NCCL_ABOVE_SIDE_CHANNEL + index),
             "NARWHAL_UCX_TCP_PORT_RANGE": self.config["ucx_range"],
             f"NARWHAL_NODE_{number}_IP": self.config["fabric_address"],
             f"NARWHAL_NODE_{number}_URL": engine["url"],

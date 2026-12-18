@@ -182,6 +182,40 @@ def test_port_problems_accepts_engines_on_one_node_with_their_own_ports():
     assert inputs.port_problems(env, {"engine-1": "a", "engine-2": "a"}) == []
 
 
+SGLANG_PORTS = {
+    **PORTS,
+    "NARWHAL_ENGINE_BACKEND": "sglang",
+    "NARWHAL_NODE_1_NCCL_PORT": "5701",
+    "NARWHAL_NODE_2_NCCL_PORT": "5702",
+    "NARWHAL_NODE_2_ENGINE_PORT": "8100",
+    "NARWHAL_NODE_2_ATTEST_PORT": "8110",
+    "NARWHAL_NODE_2_KV_SIDE_CHANNEL_PORT": "5610",
+    "NARWHAL_NODE_2_UCX_TCP_PORT_RANGE": "21000-21100",
+}
+
+
+def test_port_problems_accepts_sglang_engines_on_one_node_with_their_own_nccl_ports():
+    assert inputs.port_problems(SGLANG_PORTS, {"engine-1": "a", "engine-2": "a"}) == []
+
+
+@pytest.mark.parametrize(
+    ("change", "cause"),
+    [
+        (
+            {"NARWHAL_ENGINE_ARGS": '["--nccl-port", "29000"]'},
+            "engine-2's NCCL port overlaps engine-1's NCCL port",
+        ),
+        ({"NARWHAL_NODE_1_NCCL_PORT": "5600"}, "side channel and NCCL ports must differ"),
+        ({"NARWHAL_NODE_2_NCCL_PORT": ""}, "NARWHAL_NODE_2_NCCL_PORT"),
+    ],
+    ids=["shared", "same-engine", "unset"],
+)
+def test_port_problems_names_an_sglang_nccl_port_an_engine_pod_cannot_bind(change, cause):
+    found = inputs.port_problems({**SGLANG_PORTS, **change}, {"engine-1": "a", "engine-2": "a"})
+
+    assert any(cause in problem for problem in found)
+
+
 @pytest.mark.parametrize(
     ("env", "cause"),
     [

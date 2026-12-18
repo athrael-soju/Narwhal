@@ -162,6 +162,16 @@ def test_select_values_gives_an_engine_its_node_values_before_the_shared_ones():
     assert "NARWHAL_ROUTER_TOKEN" not in values
 
 
+def test_select_values_gives_an_sglang_engine_its_own_nccl_port():
+    fleet = {**FLEET, "engine": {**FLEET["engine"], "backend": "sglang"}}
+    env = {**ENGINE_ENV, "NARWHAL_NCCL_PORT": "5700", "NARWHAL_NODE_2_NCCL_PORT": "5702"}
+
+    assert role_env.select_values("engine", 2, fleet, env)["NARWHAL_NCCL_PORT"] == "5702"
+    with pytest.raises(ValueError, match="NARWHAL_NCCL_PORT is unset or empty"):
+        role_env.select_values("engine", 2, fleet, ENGINE_ENV)
+    assert "NARWHAL_NCCL_PORT" not in role_env.select_values("engine", 2, FLEET, env)
+
+
 def test_select_values_gives_the_router_its_token_and_the_engine_urls_it_references():
     values = role_env.select_values("router", None, FLEET, ENGINE_ENV)
 

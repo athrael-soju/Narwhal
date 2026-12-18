@@ -101,6 +101,7 @@ def launch_env(tmp_path: Path, model_dir: Path) -> dict[str, str]:
         "NARWHAL_ENGINE_IMAGE": IMAGE_ID,
         "NARWHAL_ENGINE_PORT": "8000",
         "NARWHAL_KV_SIDE_CHANNEL_PORT": "5600",
+        "NARWHAL_NCCL_PORT": "5700",
         "NARWHAL_ATTEST_PORT": "8010",
         "NARWHAL_NODE_1_IP": "10.0.0.11",
         "NARWHAL_NODE_1_URL": "http://10.0.0.11:8000",
@@ -114,6 +115,24 @@ def launch_env(tmp_path: Path, model_dir: Path) -> dict[str, str]:
         "NARWHAL_CACHE_CAPTURE_HOOK_SHA256": digest(hook),
         "NARWHAL_MODEL_REVISION": "f" * 40,
     }
+
+
+@pytest.fixture
+def sglang_record(record: Document) -> Document:
+    """Launch record of an SGLang engine."""
+    return with_settings(
+        record,
+        {
+            "runtime": {
+                "backend": "sglang",
+                "expected_packages": {"sglang": "0.5.0", "mooncake-transfer-engine": "0.3.0"},
+                "model_dtype": "bfloat16",
+                "kv_cache_dtype": "auto",
+                "kv_events": False,
+                "decode_cuda_graph_memory_gb": 2,
+            }
+        },
+    )
 
 
 @pytest.fixture

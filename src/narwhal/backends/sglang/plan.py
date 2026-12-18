@@ -25,6 +25,7 @@ ATTENTION_BACKEND = "triton"
 MAX_RUNNING_REQUESTS = 256
 KV_CACHE_DTYPES = ("auto", "fp8_e4m3")
 BOOTSTRAP_TIMEOUT_S = 30
+NCCL_PORT_FLAG = "--nccl-port"
 VALUE_OPTIONS = {
     "--mem-fraction-static",
     "--chunked-prefill-size",
@@ -38,6 +39,7 @@ VALUE_OPTIONS = {
     "--max-mamba-cache-size",
     "--mamba-radix-cache-strategy",
     "--decode-attention-backend",
+    NCCL_PORT_FLAG,
 }
 FLAG_OPTIONS = {
     "--trust-remote-code",
@@ -125,6 +127,9 @@ def validate_runtime(runtime: dict) -> None:
     )
     if repeated:
         raise ValueError(f"runtime.extra_args repeats {', '.join(repeated)}")
+    nccl = option(args, NCCL_PORT_FLAG)
+    if nccl is not None and not (nccl.isdecimal() and 1 <= int(nccl) <= 65535):
+        raise ValueError(f"runtime.extra_args sets {NCCL_PORT_FLAG} to {nccl}, not a TCP port")
     check_environment(runtime.get("environment", {}), MANAGED_ENV, ENV_PREFIXES)
 
 

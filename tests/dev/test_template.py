@@ -9,7 +9,7 @@ from importlib import metadata
 
 import pytest
 
-from narwhal.dev import template
+from narwhal.dev import target, template
 
 from .conftest import sha256, write_json
 
@@ -189,6 +189,34 @@ def test_materialize_refuses_ports_that_collide(materialize, launched_template, 
 
     with pytest.raises(ValueError, match=f"ports collide at {port_base + 2}"):
         materialize()
+
+
+def sglang_template():
+    """Installed SGLang template."""
+    return copy.deepcopy(target.installed()["small-cuda-sglang-v1.json"])
+
+
+def test_port_layout_holds_an_nccl_port_100_above_each_sglang_side_channel_port():
+    spec = sglang_template()
+    spec["ports"]["side_channel_first"] = 5701
+
+    assert {5801, 5802} <= template._port_layout(spec, 2)[1]
+
+
+def test_port_layout_refuses_an_sglang_nccl_port_that_collides():
+    spec = sglang_template()
+    spec["ports"]["attestation_first"] = spec["ports"]["side_channel_first"] + 101
+
+    with pytest.raises(ValueError, match="ports collide"):
+        template._port_layout(spec, 2)
+
+
+def test_port_layout_refuses_an_nccl_port_in_the_sglang_engine_arguments():
+    spec = sglang_template()
+    spec["runtime"]["extra_args"] = [*spec["runtime"].get("extra_args", []), "--nccl-port", "1"]
+
+    with pytest.raises(ValueError, match="must not set --nccl-port"):
+        template._port_layout(spec, 2)
 
 
 def test_materialize_refuses_a_model_path_that_is_no_file(materialize, tmp_path):

@@ -31,7 +31,14 @@ SERVER_FIELDS = (
     "max_running_requests",
 )
 LAUNCH_VARYING_FLAGS = frozenset(
-    ("--host", "--port", "--served-model-name", "--kv-events-config", "--model-path")
+    (
+        "--host",
+        "--port",
+        "--served-model-name",
+        "--kv-events-config",
+        "--model-path",
+        "--nccl-port",
+    )
 )
 
 

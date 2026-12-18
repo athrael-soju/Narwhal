@@ -69,10 +69,11 @@ What discover reads to place the engines on nodes and GPUs, and the interface, p
 | `engines.rdma` | | Object | The RDMA port settings of every `ucx_rdma` engine, unless its entry of nodes sets its own. Without either, discover derives each engine's from its HCA port. |
 | `engines.rdma.gidIndex` | | 0 to 255 | The global identifier (GID) index of the HCA port. By default, discover selects the GID for RDMA over Converged Ethernet (RoCE) v2 that matches the fabric address, or GID 0 of an InfiniBand port. |
 | `engines.rdma.roceMode` | | `v2`, `v1` or `infiniband` | `v2` or `v1` for RoCE, or `infiniband` for a native InfiniBand port. |
-| `engines.ports` | | Object | The ports every engine serves on, unless its entry of nodes sets its own. Engine n, the first being 1, uses by default engine port 8000+n, attestation port 9000+n, side channel port 5600+n and the UCX TCP ports from 20000+100(n-1) for 100 ports, so engines that share a host never share a port. |
+| `engines.ports` | | Object | The ports every engine serves on, unless its entry of nodes sets its own. Engine n, the first being 1, uses by default engine port 8000+n, attestation port 9000+n, side channel port 5600+n, NCCL port 5700+n and the UCX TCP ports from 20000+100(n-1) for 100 ports, so engines that share a host never share a port. |
 | `engines.ports.engine` | | 1 to 65535 | The engine's HTTP port. |
 | `engines.ports.attestation` | | 1 to 65535 | The attestation sidecar's HTTP port. |
 | `engines.ports.sideChannel` | | 1 to 65535 | The port the engine's KV connector listens on for its peers' handshakes. |
+| `engines.ports.nccl` | | 1 to 65535 | The port the engine's processes meet on to set up NCCL, for an engine backend that takes one. |
 | `engines.ports.ucxTcpPortRange` | | `LOW-HIGH` port range | LOW-HIGH, the ports UCX TCP listeners take. |
 | `engines.nodes` | | List of 2 to 64 | The engines, one entry each, in place of the engines discover derives from the hosts or nodes. Without it, every host in `ssh.hosts`, or on Kubernetes the nodes `nodeCount` and `nodeSelector` choose, runs the fewest engines each that give the fleet two, and on Kubernetes keep two through the loss of any one node where their GPUs allow, each engine with an equal share of the GPUs. With `gpusPerEngine` on Kubernetes, each node runs as many engines as its GPUs allow. |
 | `engines.nodes[].node` | | DNS subdomain name, at most 253 characters | On SSH hosts, the name of the engine's host in `spec.ssh.hosts`; on Kubernetes, the node its pod runs on. Required. |
@@ -84,6 +85,7 @@ What discover reads to place the engines on nodes and GPUs, and the interface, p
 | `engines.nodes[].ports.engine` | | 1 to 65535 | The engine's HTTP port. |
 | `engines.nodes[].ports.attestation` | | 1 to 65535 | The attestation sidecar's HTTP port. |
 | `engines.nodes[].ports.sideChannel` | | 1 to 65535 | The port the engine's KV connector listens on for its peers' handshakes. |
+| `engines.nodes[].ports.nccl` | | 1 to 65535 | The port the engine's processes meet on to set up NCCL, for an engine backend that takes one. |
 | `engines.nodes[].ports.ucxTcpPortRange` | | `LOW-HIGH` port range | LOW-HIGH, the ports UCX TCP listeners take. |
 | `engines.gpusPerEngine` | | 1 to 64 | Number of GPUs each engine uses, which sets each engine pod's GPU request on Kubernetes. Without it, each engine takes an equal share of its host's or node's GPUs. On Kubernetes without nodes, it must divide each node's GPUs, and each node runs as many engines as its GPUs allow. On SSH hosts it needs nodes, and each host needs that many GPUs for each engine nodes places there. |
 | `engines.nodeCount` | | 1 to 64 | How many nodes the engines run on: the first, by name, of the Ready, schedulable nodes that offer the GPU resource and match `nodeSelector`. Every such node by default. Kubernetes only. |
@@ -102,10 +104,10 @@ What discover reads to place the engines on nodes and GPUs, and the interface, p
 - `engines.resources`: `gpu` and `rdma` must name two resources.
 - `engines.resources.gpu`: the `kubernetes.io` and `k8s.io` domains are reserved.
 - `engines.resources.rdma`: the `kubernetes.io` and `k8s.io` domains are reserved.
-- `engines.ports`: the engine, attestation and side channel ports must differ.
-- `engines.ports`: the engine, attestation and side channel ports must lie outside the UCX TCP port range.
-- `engines.nodes[].ports`: the engine, attestation and side channel ports must differ.
-- `engines.nodes[].ports`: the engine, attestation and side channel ports must lie outside the UCX TCP port range.
+- `engines.ports`: the engine, attestation, side channel and NCCL ports must differ.
+- `engines.ports`: the engine, attestation, side channel and NCCL ports must lie outside the UCX TCP port range.
+- `engines.nodes[].ports`: the engine, attestation, side channel and NCCL ports must differ.
+- `engines.nodes[].ports`: the engine, attestation, side channel and NCCL ports must lie outside the UCX TCP port range.
 - `engines.nodeSelector`: a label key holds at most 317 characters.
 - `engines.tolerations[]`: a toleration without a `key` needs `operator` `Exists`.
 - `engines.tolerations[]`: `operator` `Exists` matches no `value`, so leave `value` out.

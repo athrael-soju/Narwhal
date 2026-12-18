@@ -294,6 +294,7 @@ def distinct_roles_and_ports(selected: list[tuple[Path, dict]]) -> None:
             ("engine", urlsplit(plan["endpoint"]).port),
             ("attestation", plan["attestation_port"]),
             (plan_launcher(plan).side_channel, plan["side_channel_port"]),
+            *([("NCCL", plan["nccl_port"])] if "nccl_port" in plan else []),
         ):
             if port in ports:
                 raise ValueError(f"{role} {label} port {port} collides with {ports[port]}")

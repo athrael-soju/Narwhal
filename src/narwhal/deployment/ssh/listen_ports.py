@@ -39,7 +39,7 @@ from ..capacity.fabric_budget import TEST_PORT
 from ..model_fetch import SOURCE_ENV
 from ..pipeline import run_record, supervision
 from ..provision import images
-from ..provision.discovery import value
+from ..provision.discovery import nccl_port, value
 from ..spec.hosts import SSH, Host
 from ..spec.topology import default_ports
 
@@ -156,6 +156,9 @@ def wanted(env: Mapping[str, str], hosts: Sequence[Host]) -> dict[str, list[Port
                                 process.format(role=role, n=n),
                             )
                         )
+                nccl = nccl_port(env, n, defaults["NCCL_PORT"])
+                if nccl is not None and nccl.isdecimal():
+                    ports.append(Port(int(nccl), f"{role}'s NCCL rendezvous", role))
                 continue
             url = {
                 "router": "NARWHAL_ROUTER_URL",

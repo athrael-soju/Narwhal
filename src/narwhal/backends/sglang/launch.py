@@ -36,6 +36,7 @@ class SglangLauncher(EngineLauncher, TransferMeasurement):
     prefix_cache_name = "The radix cache"
     launch_varying_flags = attestation.LAUNCH_VARYING_FLAGS
     intra_host_environment = policy.INTRA_HOST_ENV
+    nccl_port_flag = policy.NCCL_PORT_FLAG
     probe_reader: ClassVar[ModuleType] = probe_reader
     attestation: ClassVar[ModuleType] = attestation
     dev: ClassVar[ModuleType] = dev

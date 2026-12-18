@@ -46,6 +46,9 @@ class EngineLauncher(ABC):
     fleet_settings: ClassVar[frozenset[str]] = frozenset({"KV_CACHE_DTYPE"})
     kv_cache_dtypes: ClassVar[tuple[str, ...]]
     intra_host_environment: ClassVar[Mapping[str, str]] = {}
+    # Engine flag that sets the port the engine binds to set up NCCL, or None for an engine
+    # without one. The launch plan and the port checks include the NCCL port only with a flag.
+    nccl_port_flag: ClassVar[str | None] = None
     attestation: ClassVar[ModuleType]
     dev: ClassVar[ModuleType]
 

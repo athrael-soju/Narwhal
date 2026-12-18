@@ -338,7 +338,7 @@ REFUSED: dict[str, Refusal] = {
     "a side channel on the engine port": _rule(
         lambda d: _engines(d)["ports"].update(sideChannel=8100),
         "spec.engines.ports",
-        "the engine, attestation and side channel ports must differ",
+        fleet_resource_engines.PORTS_DIFFER,
     ),
     "a UCX port range that is no range": Refusal(
         lambda d: _engines(d)["ports"].update(ucxTcpPortRange="20000"),
@@ -357,6 +357,23 @@ REFUSED: dict[str, Refusal] = {
         "spec.engines.nodes[1].ports",
         fleet_resource_engines.PORTS_IN_RANGE,
     ),
+    "an NCCL port on the side channel port": _rule(
+        lambda d: _engines(d)["ports"].update(nccl=5600),
+        "spec.engines.ports",
+        fleet_resource_engines.PORTS_DIFFER,
+    ),
+    "an NCCL port in its own UCX port range": _rule(
+        lambda d: _engines(d)["nodes"][1].update(
+            ports={"nccl": 20050, "ucxTcpPortRange": "20000-20099"}
+        ),
+        "spec.engines.nodes[1].ports",
+        fleet_resource_engines.PORTS_IN_RANGE,
+    ),
+    "an NCCL port in the launch inputs": _rule(
+        _launch("NARWHAL_NODE_2_NCCL_PORT", "5702"),
+        "spec.engines.launch[2].name",
+        _LAUNCH_SET,
+    ),
     "a side channel port in the launch inputs": _rule(
         _launch("NARWHAL_NODE_2_KV_SIDE_CHANNEL_PORT", "5602"),
         "spec.engines.launch[2].name",
@@ -365,7 +382,7 @@ REFUSED: dict[str, Refusal] = {
     "one port for engine and sidecar": _rule(
         lambda d: _engines(d)["ports"].update(attestation=8100),
         "spec.engines.ports",
-        "the engine, attestation and side channel ports must differ",
+        fleet_resource_engines.PORTS_DIFFER,
     ),
     "a model file without its digest": _rule(
         lambda d: _engines(d)["model"].update(file="model.gguf"),
