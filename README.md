@@ -50,14 +50,37 @@ If you found Narwhal useful, [drop a star](https://github.com/athrael-soju/Narwh
 
 ## How it compares
 
-The [evaluation](https://athrael.net/posts/evaluating-narwhal/) ran Narwhal v0.1.0, Dynamo Planner and Ray Serve LLM on identical six-engine hardware, under two request schedules whose mix changes quickly. The table shows the share of offered requests that met the SLO, with prefix caching on: a first token within 2.1 s and at most 45 ms per output token.
+The [evaluation](https://athrael.net/posts/evaluating-narwhal/) ran Narwhal v0.1.0, Dynamo Planner and Ray Serve LLM on identical six-engine hardware, under rapidly changing workloads.
 
-| Workload | Narwhal | Dynamo Planner | Ray Serve LLM |
-| --- | --- | --- | --- |
-| Chat and documents | **76.2%** | 56.8% | 51.7% |
-| Mixed | **45.6%** | 21.7% | 37.1% |
-
-On mixed traffic, Narwhal's 95th-percentile time to first token was 11.3 s against 1.2 s for Ray Serve LLM.
+<table width="100%">
+  <thead>
+    <tr>
+      <th align="left" width="40%">Workload</th>
+      <th align="left" width="20%">Narwhal</th>
+      <th align="left" width="20%">Dynamo Planner</th>
+      <th align="left" width="20%">Ray Serve LLM</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>Chat and documents</td>
+      <td><b>76.2%</b></td>
+      <td>56.8%</td>
+      <td>51.7%</td>
+    </tr>
+    <tr>
+      <td>Mixed</td>
+      <td><b>45.6%</b></td>
+      <td>21.7%</td>
+      <td>37.1%</td>
+    </tr>
+  </tbody>
+  <tfoot>
+    <tr>
+      <td colspan="4">Share of offered requests that met the SLO, with prefix caching on: a first token within 2.1 s and at most 45 ms per output token.</td>
+    </tr>
+  </tfoot>
+</table>
 
 ## What it does
 
