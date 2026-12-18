@@ -25,7 +25,7 @@ FILE_NAME = "narwhal-release-manifest.json"
 BUNDLE_NAME = FILE_NAME + ".sigstore.json"
 RELEASES = "https://github.com/narwhal-inference/Narwhal/releases/download"
 MAX_BYTES = 1 << 20
-# Releases up to the repository's move to narwhal-inference were signed under athrael-soju.
+# Releases published before the move to narwhal-inference were signed under athrael-soju.
 CERTIFICATE_IDENTITY_REGEXP = (
     r"^https://github\.com/(?:athrael-soju|narwhal-inference)/Narwhal/"
     r"\.github/workflows/release\.yml@refs/heads/main$"
