@@ -540,7 +540,7 @@ ONE_HOST_ENV = ENV | {"NARWHAL_NODE_2_SSH": "a"}
 
 
 def calibration(*groups: tuple[int, int, float]) -> dict:
-    """Calibration whose groups hold the given target lengths, longest inputs and deadlines."""
+    """Calibration payload built from (target_tokens, max_input_tokens, deadline_s) tuples."""
     return {
         "groups": [
             {

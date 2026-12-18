@@ -38,10 +38,8 @@ server_log = logging.getLogger("uvicorn.error")
 log = logging.getLogger("narwhal.server")
 
 SHUTDOWN_DRAIN_S = 0.5
-# Seconds that an idle client connection stays open after a response. A client loses a request
-# that it sends as the router closes the connection, so this exceeds the idle time for which
-# clients such as AIPerf reuse a connection (300 s by default) and the 600 s for which the
-# shipped HAProxy keeps an idle connection to a router (`timeout server 10m`).
+# Exceeds AIPerf's 300 s reuse default and HAProxy's 600 s idle limit (`timeout server 10m`).
+# A client that sends a request as the router closes an idle socket loses that request.
 KEEP_ALIVE_S = 620
 STARTUP_FAILED_EXIT = 1
 # macOS can report an unlimited hard limit of open files, but refuses a soft limit above

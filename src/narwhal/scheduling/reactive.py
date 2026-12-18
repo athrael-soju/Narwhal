@@ -903,7 +903,7 @@ class _Choice:
         return self.decode_surge and row[0].prefill < self.current_p and row[1] <= self.th.expand
 
     def surge_lifts_limit(self, row: Evaluation) -> bool:
-        """Whether a surge row lifts the source limit, after confirmation_s if settled_departure."""
+        """Whether a surge lifts the source limit (waiting confirmation_s on settled_departure)."""
         if (
             self.rule(row) == "settled_departure"
             and self.departure is not None

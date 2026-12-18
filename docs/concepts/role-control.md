@@ -138,7 +138,7 @@ A split is settled while every adjacent split improves the objective by less tha
 While a departure leads, the controller:
 
 - Scores the first move on recent demand, and later moves once one confirmation period passes (or at once if the departure reverses recent reactive moves).
-- Blocks the reverse move after the first move (except to prefill in a prefill surge or an [urgent evaluation](#projected-ttft)), with a reason such as `departure toward decode holds the reverse move`.
+- Blocks the reverse move after the first move, with a reason such as `departure toward decode holds the reverse move`. The controller still allows moves to prefill in a prefill surge or [projected TTFT](#projected-ttft) evaluation.
 
 A departure ends `controller.reactive.window_s` after it starts, or earlier if recent demand stops favoring its direction before the first move. After the first move, the departure keeps leading even with fewer than `controller.reactive.min_arrivals` recent arrivals. It stops leading once recent demand favors the reverse direction or matches window demand for `controller.reactive.step_s`.
 
@@ -216,7 +216,7 @@ In both urgent evaluations, the controller records `held` when an available engi
 
 When a request arrives, the controller projects its time to first token. The projection assigns each waiting request, oldest first, to the prefill engine that would finish it earliest, after the prefill work already on the engines. When the projection exceeds `slo.ttft_s`, the controller schedules an evaluation ahead of the next regular one.
 
-The urgent evaluation projects the worst waiting request again and runs only while that projection exceeds `slo.ttft_s`. It considers only a move of one decode engine to prefill. Inside or outside a [departure](#recent-demand), it admits the move after one evaluation when all of these are true:
+In the urgent evaluation, the controller projects the worst waiting request again and continues only while that projection exceeds `slo.ttft_s`. It considers moving one decode engine to prefill. Inside or outside a [departure](#recent-demand), the controller admits the move after one evaluation when all of these are true:
 
 - The projected TTFT is lower with the extra prefill engine, whichever decode engine moves.
 - The decode ratio after the move is at most `controller.thresholds.shrink`, or the objective improves.

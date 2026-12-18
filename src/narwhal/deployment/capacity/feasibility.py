@@ -495,8 +495,8 @@ def calibrated(
         worst[target] = (max(found[0], tokens), max(found[1], candidate))
     if len(worst) < 2 or max(worst) < max(lengths):
         return None
-    # Each point pairs a length's KV bytes with the first-token time whose terms() deadline,
-    # without settings.margin_s, equals the length's largest candidate deadline.
+    # Invert terms() (excluding settings.margin_s) to pair each length's KV bytes with its
+    # worst-case first-token time.
     points = [
         (shape.kv_bytes(tokens), (candidate - CANDIDATE_PAD_S) / P99_FACTOR)
         for tokens, candidate in worst.values()

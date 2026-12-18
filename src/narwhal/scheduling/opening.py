@@ -59,7 +59,7 @@ def _served_rps(profiles: Sequence[Profile], tpot_s: float, prompt: int) -> list
 def profiled_prefill(
     profiles: Sequence[Profile], tpot_s: float, *, low: int, high: int
 ) -> int | None:
-    """Prefill engine count from low to high whose worst shortfall from a prompt's best is least."""
+    """Prefill engine count in [low, high] with the highest worst-case throughput share."""
     engines = len(profiles)
     if not profiles or low > high or high >= engines or low < 1:
         return None

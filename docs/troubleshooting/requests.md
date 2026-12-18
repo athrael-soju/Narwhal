@@ -104,7 +104,7 @@ The last two count in `narwhal_failed_total{reason="no_engine"}`.
 The router ran out of file descriptors or memory while opening an engine connection, setting `error.type` to the failed phase and incrementing `narwhal_failed_total{reason="local_resource"}`. Affected engines stay in placement, and the router logs a rate-limited warning at most once every 10 seconds. If zero descriptors remain, new client connections close without a response, so some clients see a dropped connection instead of HTTP 503.
 
 1. Find the `open file limit` line in the router log. At startup, the router raises its soft open-file limit as close to the hard limit as the system allows.
-2. Compare the open descriptor count in `/proc/<pid>/fd` for the router process against that limit. Each active or queued request holds a client socket, and each engine leg holds another. The router also keeps the socket of an idle client connection for up to 620 s after its last response.
+2. Compare the open descriptor count in `/proc/<pid>/fd` for the router process against that limit. Each active or queued request holds a client socket, and each engine leg holds another. The router also keeps each idle client socket open for up to 620 s after its last response.
 3. Raise the hard open-file limit for the router process, or lower `narwhal-serve --max-concurrent` and `serving.queue_capacity`.
 4. If idle client connections hold most of the descriptors, lower the number of connections that each client keeps open.
 
