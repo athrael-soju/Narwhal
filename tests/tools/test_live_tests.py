@@ -373,3 +373,64 @@ def test_post_acceptance_prose_and_docstring_commits_keep_accepted_status(monkey
         lambda path, ref: "x = 1\n" if ref == "head1" else "x = 2\n",
     )
     assert acceptance_status(7, "head2", head_branch="batch-1") == "outdated"
+
+
+def test_merging_base_branch_changes_preserves_accepted_status(monkeypatch):
+    replies = {
+        "issues/7/timeline": [[labeled(20)]],
+        "actions/runs?head_sha=head2&": [{"workflow_runs": [{"created_at": at(30)}]}],
+        "actions/runs?branch=integration&": [
+            {
+                "workflow_runs": [
+                    {"created_at": at(10), "head_sha": "head1", "pull_requests": [{"number": 7}]},
+                    {"created_at": at(30), "head_sha": "head2", "pull_requests": [{"number": 7}]},
+                ]
+            }
+        ],
+    }
+    comparisons = {
+        "compare/head1...head2": {
+            "status": "ahead",
+            "files": [
+                {"filename": "deploy/helm/narwhal/Chart.yaml", "status": "modified"},
+                {"filename": "pyproject.toml", "status": "modified"},
+                {"filename": "DEVELOPMENT.md", "status": "modified"},
+                {"filename": "tools/measurement/router_benchmark/cli.py", "status": "modified"},
+            ],
+        },
+        "compare/head1...base2": {
+            "files": [
+                {"filename": "deploy/helm/narwhal/Chart.yaml", "status": "modified"},
+                {"filename": "pyproject.toml", "status": "modified"},
+            ]
+        },
+    }
+    monkeypatch.setattr(
+        live_tests,
+        "pages",
+        lambda path: next(reply for prefix, reply in replies.items() if path.startswith(prefix)),
+    )
+    monkeypatch.setattr(live_tests, "api", lambda path, *_: comparisons[path])
+    monkeypatch.setattr(live_tests, "file_source", lambda path, ref: f"# {ref}\nx = 1\n")
+    pr_paths = {
+        "src/narwhal/scheduling/reactive.py",
+        "DEVELOPMENT.md",
+        "tools/measurement/router_benchmark/cli.py",
+    }
+
+    assert (
+        acceptance_status(
+            7, "head2", head_branch="integration", base_sha="base2", pr_paths=pr_paths
+        )
+        == "accepted"
+    )
+    assert (
+        acceptance_status(
+            7,
+            "head2",
+            head_branch="integration",
+            base_sha="base2",
+            pr_paths=pr_paths | {"deploy/helm/narwhal/Chart.yaml"},
+        )
+        == "outdated"
+    )

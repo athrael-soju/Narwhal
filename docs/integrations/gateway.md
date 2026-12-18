@@ -3,15 +3,15 @@ description: Serve a Kubernetes fleet through a Gateway API Gateway, as an HTTPR
 type: guide
 ---
 
-# Serving through a gateway
+# Gateway API and Istio
 
 Use the Helm chart's `gateway` values to expose an existing Kubernetes fleet through a Gateway API Gateway that the cluster already runs. No deployment stage is required.
 
-For the fleet itself, see [Deploying to Kubernetes](kubernetes.md). For the complete `gateway` value reference, see [Helm chart values](../reference/configuration/helm-values.md).
+For the fleet itself, see [Deploying to Kubernetes](../deploy/kubernetes.md). For the complete `gateway` value reference, see [Helm chart values](../reference/configuration/helm-values.md).
 
 ## Prerequisites
 
-- Deploy a fleet that is ready to serve inference requests, as in [Deploying to Kubernetes](kubernetes.md).
+- Deploy a fleet that is ready to serve inference requests, as in [Deploying to Kubernetes](../deploy/kubernetes.md).
 - Run a Gateway API implementation in the cluster. The chart is tested with Istio 1.32.0, the Gateway API v1.7.0 standard-channel custom resource definitions (CRDs) and the Inference Extension v1.6.2 `InferencePool` CRD.
 - Use a workstation with `helm`, `kubectl` and, for Istio, `istioctl`.
 
