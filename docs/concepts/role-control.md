@@ -127,7 +127,7 @@ The losing role's pressure limit is a projected ratio of at most `shrink`, or `e
 
 Every `mixed_pressure` move needs profiles for all available engines and a positive objective improvement.
 
-A prefill surge occurs when the TTFT ratio exceeds `controller.thresholds.expand` on recent demand (or window demand outside a departure). When a decode leg misses its calibrated first-token limit, the controller blocks prefill surges under the `risk` gate. During a departure, two recent arrivals suffice if the window TTFT ratio exceeds `shrink`. A decode surge occurs when window or recent decode ratio exceeds `expand`. In either surge, the controller can expand the pressured role while the losing role stays at or below `expand`. For `settled_departure`, this applies after one confirmation period.
+A prefill surge occurs when the TTFT ratio exceeds `controller.thresholds.expand` on recent demand (or window demand outside a departure). When a decode leg misses its calibrated first-token limit, the controller blocks prefill surges under the `risk` gate. During a departure, two recent arrivals suffice if the window TTFT ratio exceeds `shrink`. A decode surge occurs when window or recent decode ratio exceeds `expand`. In either surge, the controller can expand the pressured role while the losing role stays at or below `expand`. For `settled_departure`, this applies after one confirmation period, unless the move leaves decode above `expand`.
 
 ### Recent demand
 
@@ -158,7 +158,7 @@ confirmations = max(controller.reactive.confirmations, controller.thresholds.sus
 
 Until then, the decision is `held` with the reason `waiting for sustained demand`. One evaluation is enough in these cases:
 
-- The rule is `projected_ttft_recovery` or `early_decode_recovery`, or `settled_departure` with the losing role at most `shrink`.
+- The rule is `projected_ttft_recovery` or `early_decode_recovery`, or `settled_departure` with the losing role at most `shrink` or decode above `expand` after the move.
 - The rule is `source_shrink` with complete demand, the losing role is at most `controller.thresholds.shrink`, and the gaining role is at or above `controller.thresholds.expand`.
 - The move is a later departure move at least one confirmation period plus `controller.reactive.step_s` into the departure. On recent demand alone, the controller must score the split past the target at least `controller.reactive.movement_margin` lower, with the losing role there at most `expand`.
 
