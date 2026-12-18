@@ -137,6 +137,16 @@ def test_decode_occupancy_counts_one_build(build, request_for):
     assert (upcoming.slots, upcoming.residents, len(upcoming.queued)) == (64, (), 1)
 
 
+def test_decode_occupancy_leaves_out_excluded_engines(build, request_for):
+    scheduler = build("PDD", unprofiled=("d2",))
+    scheduler.monitor.dispatched("d2", request_for("r0", 100, "decode", wanted_len=100))
+
+    occupancy = decode_occupancy(scheduler, 100, exclude={"d2"})
+
+    assert [inst.iid for inst in occupancy.engines] == ["d1"]
+    assert (occupancy.slots, occupancy.residents) == (64, ())
+
+
 def test_decode_occupancy_skips_single_leg_prefill(build, request_for):
     scheduler = build("PD", profile_fields={"tpot_slope": 0.0, "tpot_intercept": 0.01})
     scheduler.monitor.dispatched("p0", request_for("r1", 990, wanted_len=1, single_leg=True))
