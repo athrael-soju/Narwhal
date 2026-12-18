@@ -1723,7 +1723,7 @@ class StateOut(BaseModel):
     slo: SLOOut = Field(description="TTFT and TPOT targets and their origin")
     first_token_timeout_s: float = Field(
         description="Base timeout in seconds for a decode leg's first token, excluding lent "
-        "prefill and projected seat wait extensions, `engine.first_token_timeout_s`"
+        "prefill, projected seat wait and queue extensions, `engine.first_token_timeout_s`"
     )
     first_token_calibration: FirstTokenCalibrationOut = Field(
         description="First-token deadline calibration and its status on each engine"

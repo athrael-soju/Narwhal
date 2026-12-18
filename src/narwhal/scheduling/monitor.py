@@ -13,6 +13,9 @@ from ..profiling.store import ProfileStore
 from ..types import Instance, Phase, Request, Role
 from .prefill import queued_prefill_ends, queued_prefill_seconds
 
+# A decode leg counts as queued while another request on its engine had a token this recently.
+QUEUED_PROGRESS_S = 1.0
+
 
 @dataclass
 class _Window:
@@ -151,6 +154,8 @@ class InstanceMonitor:
         self._lent: dict[str, list[_LentWindow]] = {}
         self._first_token_due: dict[str, tuple[str, float]] = {}
         self._calibrated: dict[str, float] = {}
+        self._leg_began: dict[str, tuple[str, float]] = {}
+        self._served_began: dict[str, float] = {}
         self._prefill_sent: dict[str, set[str]] = {}
         self.requests_sent: dict[str, int] = {}
 
@@ -181,6 +186,9 @@ class InstanceMonitor:
         for rid in [rid for rid, (on, _) in self._first_token_due.items() if on == iid]:
             del self._first_token_due[rid]
             self._calibrated.pop(rid, None)
+        for rid in [rid for rid, (on, _) in self._leg_began.items() if on == iid]:
+            del self._leg_began[rid]
+        self._served_began.pop(iid, None)
         for table in (
             self._warm_at,
             self._windows,
@@ -386,6 +394,10 @@ class InstanceMonitor:
                 # KV transfers can overlap it) or by a decode slot wait (first token past the
                 # calibrated limit).
                 self._handoffs[iid].add(now - prev)
+        if rid not in self._decode_started:
+            began = self._leg_began.pop(rid, None)
+            if began is not None and began[0] == iid:
+                self._served_began[iid] = max(self._served_began.get(iid, -math.inf), began[1])
         if rid not in self._decode_started and iid in self._missed_first_token:
             self._missed_first_token.discard(iid)
             self.on_capacity_change()
@@ -417,6 +429,8 @@ class InstanceMonitor:
         if self._first_token_due.get(rid, (iid,))[0] == iid:
             self._first_token_due.pop(rid, None)
             self._calibrated.pop(rid, None)
+        if self._leg_began.get(rid, (iid,))[0] == iid:
+            self._leg_began.pop(rid, None)
         if inst is None:
             self._last_token.pop(rid, None)
             self._prefilled_at.pop(rid, None)
@@ -490,24 +504,44 @@ class InstanceMonitor:
     def leg_started(
         self, iid: str, rid: str, limit_s: float | None, *, calibrated_s: float | None = None
     ) -> None:
-        """Track a decode leg's first-token deadline and optional calibrated limit."""
+        """Track a decode leg's start, first-token deadline and optional calibrated limit."""
+        if rid not in self._decode_started:
+            self._leg_began[rid] = (iid, self._clock())
         if limit_s is not None and 0 < limit_s < float("inf") and rid not in self._decode_started:
             now = self._clock()
             self._first_token_due[rid] = (iid, now + limit_s)
             if calibrated_s is not None:
                 self._calibrated[rid] = now + calibrated_s
 
+    def queued(self, iid: str, rid: str) -> bool:
+        """Whether a decode leg without a first token waits behind other requests on its engine.
+
+        Another request on the engine had a token in the last `QUEUED_PROGRESS_S`, and no leg that
+        started there later has had its first token.
+        """
+        inst = self.instances.get(iid)
+        began = self._leg_began.get(rid)
+        if inst is None or began is None or began[0] != iid:
+            return False
+        since = max(began[1], self._clock() - QUEUED_PROGRESS_S)
+        return self._served_began.get(iid, -math.inf) <= began[1] and any(
+            other != rid
+            and other in self._decode_started
+            and self._last_token.get(other, -math.inf) >= since
+            for other in inst.decode
+        )
+
     def first_token_slack(self, iid: str) -> float:
         """Seconds left before the earliest calibrated first-token deadline on an engine."""
         now = self._clock()
-        # A leg past its deadline has failed or is about to; the stall check covers its engine.
-        # Ignore seat-wait extensions when computing slack so lent prefill stays within the
-        # calibrated limit.
+        # A leg past its deadline has no slack, whether it fails or waits as queued. Ignore
+        # seat-wait extensions when computing slack so lent prefill stays within the calibrated
+        # limit.
         return min(
             (
-                max(0.0, self._calibrated.get(rid, due) - now)
+                max(0.0, self._calibrated.get(rid, due) - now) if due > now else 0.0
                 for rid, (on, due) in self._first_token_due.items()
-                if on == iid and due > now
+                if on == iid
             ),
             default=float("inf"),
         )
