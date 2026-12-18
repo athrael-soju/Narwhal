@@ -345,8 +345,8 @@ PAGES = (
             Section(
                 "Endpoint picker",
                 "The endpoint picker serves these metrics at `/metrics` on its `--metrics-port`, "
-                "9090 by default. For the picker, see [Serving through a "
-                "gateway](../../deploy/gateway.md).",
+                "9090 by default. For the picker, see [Gateway API and "
+                "Istio](../../integrations/gateway.md).",
                 "picker",
             ),
             Section(
@@ -371,7 +371,8 @@ ALERTS = AlertPage(
         "rules as a healthy fleet. Every other rule fires on a fault.\n\nThe monitoring stack and "
         "the Helm chart load the same rules. The table groups them by what failed, and a section "
         "for each rule explains its meaning and its expression. For sending the alerts to an "
-        "Alertmanager, see [Setting up monitoring](../../observe/monitoring.md)."
+        "Alertmanager, see [Prometheus Operator and "
+        "DCGM](../../integrations/monitoring.md#send-alerts-to-alertmanager)."
     ),
     after="A rule without a duration fires on the first evaluation that matches.",
     groups=(

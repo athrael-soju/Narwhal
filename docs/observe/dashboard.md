@@ -133,7 +133,7 @@ For a stage that did not pass, see [Deployment stages](../troubleshooting/deploy
 
 ## Read the GPUs row
 
-The row is collapsed when the dashboard opens. Its panels plot each engine's GPUs from the NVIDIA DCGM exporter, and they stay empty until Prometheus scrapes one. See [Scrape the engine GPUs](monitoring.md#scrape-the-engine-gpus).
+The row is collapsed when the dashboard opens. Its panels plot each engine's GPUs from the NVIDIA DCGM exporter, and they stay empty until Prometheus scrapes one. See [Scrape the engine GPUs](../integrations/monitoring.md#scrape-the-engine-gpus).
 
 - **GPU busy**: How busy are the engine's GPUs? The panel plots their mean utilization.
 - **GPU memory**: How much GPU memory does the engine hold? The panel plots the memory in use on its GPUs.
