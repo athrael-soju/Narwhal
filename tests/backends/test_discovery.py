@@ -15,6 +15,7 @@ PACKAGES = {
 }
 CONNECTORS = {"vllm": "nixl", "sglang": "mooncake", "trtllm": "ucx"}
 POLICY = {"DECODE_CUDA_GRAPH_MEMORY_GB": "2"}
+DECODE = ["--decode-attention-backend", "flashinfer"]
 
 
 def discover(name, setting, values=POLICY, **observed):
@@ -139,10 +140,15 @@ def test_sglang_discovery_requires_the_decode_cuda_graph_budget(setting):
 @pytest.mark.parametrize(
     ("version", "values", "conv", "added"),
     [
-        pytest.param("0.5.23", POLICY, True, ["--decode-attention-backend", "flashinfer"],
-                     id="current"),
+        pytest.param("0.5.23", POLICY, True, DECODE, id="current"),
         pytest.param("0.5.23", {**POLICY, "ENGINE_ARGS": '["--decode-attention-backend", "x"]'},
                      False, ["--decode-attention-backend", "x"], id="current-chosen-backend"),
+        pytest.param("1.0.0", POLICY, True, [*DECODE, "--prefill-attention-backend", "flashinfer"],
+                     id="prefill-release"),
+        pytest.param("1.0.0", {**POLICY, "ENGINE_ARGS": '["--prefill-attention-backend", "x"]'},
+                     False, ["--prefill-attention-backend", "x", *DECODE],
+                     id="prefill-chosen-backend"),
+        pytest.param("1.0.0rc1", POLICY, False, DECODE, id="prefill-pre-release"),
         pytest.param("0.5.22", POLICY, True,
                      ["--mamba-radix-cache-strategy", "no_buffer", "--disable-overlap-schedule"],
                      id="earlier-ssm"),
@@ -157,6 +163,7 @@ def test_sglang_discovery_adds_the_scheduler_settings_of_its_release(
 
     record = discover("sglang", setting, values, packages=packages, conv_state_layers=conv)
 
+    load("sglang").engine_launcher().validate_runtime(record)
     assert record["extra_args"] == added
 
 

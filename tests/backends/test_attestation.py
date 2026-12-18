@@ -273,6 +273,7 @@ SGLANG_INFO = {
     "kv_cache_dtype": "auto",
     "attention_backend": "triton",
     "decode_attention_backend": "flashinfer",
+    "prefill_attention_backend": "flashinfer",
     "page_size": 1,
     "disaggregation_transfer_backend": "mooncake",
     "speculative_algorithm": None,
@@ -348,6 +349,7 @@ def sglang_context(tmp_path):
             **({} if chosen is None else {"max_running_requests_set": chosen}),
         }
         args = ["--page-size", "1", "--decode-attention-backend", "flashinfer"]
+        args += ["--prefill-attention-backend", "flashinfer"]
         cap = [] if requested is None else ["--max-running-requests", requested]
         plan = {"connector": transfer, "args": [*args, *cap]}
         context = container_context(tmp_path, server, plan)
@@ -410,6 +412,8 @@ def test_sglang_evidence_records_the_served_request_limit(sglang_context, change
             "transfer backend",
         ),
         ({"server": {**SGLANG_INFO, "decode_attention_backend": "triton"}}, "decode attention"),
+        ({"server": {**SGLANG_INFO, "prefill_attention_backend": "triton"}}, "prefill attention"),
+        ({"server": {**SGLANG_INFO, "prefill_attention_backend": None}}, "prefill attention"),
         ({"log": "max_running_requests=6\n"}, "serves at most 6"),
         ({"chosen": True, "log": "max_running_requests=6\n"}, "serves at most 6"),
         (

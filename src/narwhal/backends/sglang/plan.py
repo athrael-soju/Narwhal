@@ -38,6 +38,7 @@ VALUE_OPTIONS = {
     "--max-mamba-cache-size",
     "--mamba-radix-cache-strategy",
     "--decode-attention-backend",
+    "--prefill-attention-backend",
 }
 FLAG_OPTIONS = {
     "--trust-remote-code",

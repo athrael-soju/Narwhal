@@ -73,7 +73,15 @@ SGLang uses the concurrent `mooncake` connector: the router places prefill and d
 - **8-bit KV cache**: Set `NARWHAL_KV_CACHE_DTYPE` to `auto` or `fp8_e4m3`.
 - **Transfer measurement**: SGLang measures handoff payload sizes via `transfer-measure` instead of `cache-capture`. Each engine needs at least one peer with matching static launch settings. See [Qualifying the transfer fabric](../deploy/fabric.md).
 - **Profiling and calibration defaults**: First-token calibration subtracts a context shortfall of 6 tokens, and `narwhal-profile` defaults to 1 decode repeat unless `spec.profiling.decodeRepeats` overrides it.
-- **Automatic engine flags**: Discovery adds `--decode-attention-backend flashinfer` on SGLang 0.5.23 and later. On earlier SGLang versions with convolution or state-space models and prefix caching enabled, discovery adds `--mamba-radix-cache-strategy no_buffer` and `--disable-overlap-schedule`.
+- **Automatic engine flags**: Discovery adds `--decode-attention-backend flashinfer` on SGLang 0.5.23 and later, and `--prefill-attention-backend flashinfer` on SGLang 1.0.0 and later. On SGLang before 0.5.23, for convolution or state-space models with prefix caching enabled, discovery adds `--mamba-radix-cache-strategy no_buffer` and `--disable-overlap-schedule`.
+
+## Attention backends
+
+The launcher sets `--attention-backend triton` and `--page-size 1`. SGLang uses Triton for prefill or decode attention when `--prefill-attention-backend` or `--decode-attention-backend` is unset. On SGLang 1.0.0 and later, discovery sets each option to `flashinfer` unless `NARWHAL_ENGINE_ARGS` already sets it.
+
+On one B200 GPU serving Qwen3.8-27B, SGLang 1.0.0 prefilled an uncached 30,000-token prompt in 2.574 s with Triton and 1.833 s with FlashInfer. `trtllm_mha` took 1.460 s. All three backends produced the same greedy output. If `NARWHAL_ENGINE_ARGS` sets `--prefill-attention-backend trtllm_mha`, SGLang raises the page size to 64, and attestation fails because the live page size differs from `--page-size 1`.
+
+When both options name the same backend, SGLang reports it as the engine's `attention_backend`, which attestation records in the engine contract. Attestation fails when the live `prefill_attention_backend` or `decode_attention_backend` in `/server_info` differs from the launch arguments.
 
 ## Tool parsers and request limits
 

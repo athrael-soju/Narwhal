@@ -14,7 +14,9 @@ from ...deployment.launch_engine.settings import count
 from .plan import CUDA_BUILD_SUFFIX, MAX_RUNNING_REQUESTS, SETTINGS, TRANSFER_PACKAGES
 
 DECODE_ATTENTION_BACKEND = "flashinfer"
+PREFILL_ATTENTION_BACKEND = "flashinfer"
 OVERLAP_RELEASE = (0, 5, 23)
+PREFILL_ATTENTION_RELEASE = (1, 0, 0)
 
 IMAGE_PACKAGES = "sglang|torch|" + "|".join(
     f"{re.escape(name)}(?:{CUDA_BUILD_SUFFIX})?" for name in TRANSFER_PACKAGES.values()
@@ -27,9 +29,12 @@ def runtime(observed: dict, setting: Callable[[str, str], str], connector: str) 
     fields = discovered_launch_settings(setting)
     if observed.get("requires_trust_remote_code") and "--trust-remote-code" not in args:
         args.append("--trust-remote-code")
-    current = at_least(observed["packages"].get("sglang", ""), OVERLAP_RELEASE)
+    version = observed["packages"].get("sglang", "")
+    current = at_least(version, OVERLAP_RELEASE)
     if current and "--decode-attention-backend" not in args:
         args += ["--decode-attention-backend", DECODE_ATTENTION_BACKEND]
+    if at_least(version, PREFILL_ATTENTION_RELEASE) and "--prefill-attention-backend" not in args:
+        args += ["--prefill-attention-backend", PREFILL_ATTENTION_BACKEND]
     if (
         not current
         and observed.get("conv_state_layers")
