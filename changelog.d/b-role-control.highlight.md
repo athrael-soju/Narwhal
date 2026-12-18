@@ -1,0 +1,1 @@
+**Live role floors and urgent prefill recovery:** The role controller counts only live engines against role floors, and can move a decode engine to prefill on a projected `slo.ttft_s` miss during a departure toward decode.
