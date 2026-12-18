@@ -269,6 +269,27 @@ def test_media_domains_reach_launch(tmp_path):
         assert selected_launch(launches, role, {})["runtime"]["media_domains"] == ["a.example"]
 
 
+def test_sglang_runtime_follows_the_gpus_allocated_to_the_engine(tmp_path):
+    env = ENV | {
+        "NARWHAL_ENGINE_BACKEND": "sglang",
+        "NARWHAL_DECODE_CUDA_GRAPH_MEMORY_GB": "2",
+        "NARWHAL_GPU_IDS": "0",
+    }
+    observed = {}
+    for number, role in enumerate(OBSERVED, start=1):
+        host = inspected(f"10.0.0.{number}", ("0", "1"), name="NVIDIA B200")
+        host["gpus"][1]["name"] = "NVIDIA H100 80GB HBM3"
+        host["packages"] = {"sglang": "1.0.0", "mooncake-transfer-engine": "0.3.6"}
+        observed[role] = host
+
+    _, launches, _, _ = build_records(derive_hosts(env), env, observed, tmp_path / "discover")
+
+    for role in OBSERVED:
+        runtime = selected_launch(launches, role, {})["runtime"]
+        assert runtime["block_size"] == 64
+        assert "trtllm_mha" in runtime["extra_args"]
+
+
 def observing(role, **changes):
     """Observations of two engines with changes to one role."""
     observed = copy.deepcopy(OBSERVED)

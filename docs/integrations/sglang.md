@@ -73,19 +73,20 @@ SGLang uses the concurrent `mooncake` connector: the router places prefill and d
 - **8-bit KV cache**: Set `NARWHAL_KV_CACHE_DTYPE` to `auto` or `fp8_e4m3`.
 - **Transfer measurement**: SGLang measures handoff payload sizes via `transfer-measure` instead of `cache-capture`. Each engine needs at least one peer with matching static launch settings. See [Qualifying the transfer fabric](../deploy/fabric.md).
 - **Profiling and calibration defaults**: First-token calibration subtracts a context shortfall of 6 tokens, and `narwhal-profile` defaults to 1 decode repeat unless `spec.profiling.decodeRepeats` overrides it.
-- **Automatic engine flags**: Discovery adds `--decode-attention-backend flashinfer` on SGLang 0.5.23 and later. On SGLang 1.0.0 and later it also sets the page size to 64 and adds `--prefill-attention-backend trtllm_mha`, as [Attention backends and page size](#attention-backends-and-page-size) describes. On SGLang before 0.5.23, for convolution or state-space models with prefix caching enabled, discovery adds `--mamba-radix-cache-strategy no_buffer` and `--disable-overlap-schedule`.
+- **Automatic engine flags**: Discovery adds `--decode-attention-backend flashinfer` on SGLang 0.5.23 and later. On SGLang 1.0.0 and later it also adds `--prefill-attention-backend`, and on Blackwell GPUs it sets the page size to 64, as [Attention backends and page size](#attention-backends-and-page-size) describes. On SGLang before 0.5.23, for convolution or state-space models with prefix caching enabled, discovery adds `--mamba-radix-cache-strategy no_buffer` and `--disable-overlap-schedule`.
 
 ## Attention backends and page size
 
-The launcher sets `--attention-backend triton`. SGLang uses Triton for prefill or decode attention when `--prefill-attention-backend` or `--decode-attention-backend` is unset. Discovery chooses the page size and the two backend options from the SGLang release:
+The launcher sets `--attention-backend triton`. SGLang uses Triton for prefill or decode attention when `--prefill-attention-backend` or `--decode-attention-backend` is unset. Discovery chooses the page size and the two backend options from the SGLang release and the engine's GPUs:
 
 | SGLang release | Page size | Prefill attention | Decode attention |
 | --- | --- | --- | --- |
-| 1.0.0 and later | 64 | `trtllm_mha` | `flashinfer` |
+| 1.0.0 and later, on Blackwell GPUs | 64 | `trtllm_mha` | `flashinfer` |
+| 1.0.0 and later, on other GPUs | 1 | `flashinfer` | `flashinfer` |
 | 0.5.23 and later, before 1.0.0 | 1 | Triton | `flashinfer` |
 | Before 0.5.23 | 1 | Triton | Triton |
 
-Discovery counts a pre-release or development build as the release before it. `NARWHAL_BLOCK_SIZE` sets another page size, and `NARWHAL_ENGINE_ARGS` can set either backend option.
+Discovery reads the GPU name that `nvidia-smi` reports. Blackwell GPUs here are the B100, B200, GB200, B300 and GB300, because SGLang runs `trtllm_mha` only on GPUs of compute capability 10. Other Blackwell cards, such as the RTX PRO 6000, get page size 1. Discovery counts a pre-release or development build as the release before it. `NARWHAL_BLOCK_SIZE` sets another page size, and `NARWHAL_ENGINE_ARGS` can set either backend option.
 
 On one B200 GPU serving Qwen3.8-27B, SGLang 1.0.0 prefilled an uncached 30,000-token prompt in 2.574 s with Triton and 1.833 s with FlashInfer, both at page size 1. With `trtllm_mha` at page size 64 it took 1.460 s. All three backends produced the same greedy output.
 

@@ -18,6 +18,7 @@ CONNECTORS = {"vllm": "nixl", "sglang": "mooncake", "trtllm": "ucx"}
 POLICY = {"DECODE_CUDA_GRAPH_MEMORY_GB": "2"}
 DECODE = ["--decode-attention-backend", "flashinfer"]
 PREFILL = "--prefill-attention-backend"
+B200 = "NVIDIA B200"
 
 
 def discover(name, setting, values=POLICY, **observed):
@@ -145,7 +146,7 @@ def test_sglang_discovery_requires_the_decode_cuda_graph_budget(setting):
         pytest.param("0.5.23", POLICY, True, DECODE, id="current"),
         pytest.param("0.5.23", {**POLICY, "ENGINE_ARGS": '["--decode-attention-backend", "x"]'},
                      False, ["--decode-attention-backend", "x"], id="current-chosen-backend"),
-        pytest.param("1.0.0", POLICY, True, [*DECODE, "--prefill-attention-backend", "trtllm_mha"],
+        pytest.param("1.0.0", POLICY, True, [*DECODE, "--prefill-attention-backend", "flashinfer"],
                      id="prefill-release"),
         pytest.param("1.0.0", {**POLICY, "ENGINE_ARGS": '["--prefill-attention-backend", "x"]'},
                      False, ["--prefill-attention-backend", "x", *DECODE],
@@ -170,23 +171,33 @@ def test_sglang_discovery_adds_the_scheduler_settings_of_its_release(
 
 
 @pytest.mark.parametrize(
-    ("version", "values", "page", "prefill"),
+    ("version", "gpu", "values", "page", "prefill"),
     [
-        pytest.param("1.0.0", POLICY, 64, "trtllm_mha", id="release"),
-        pytest.param("1.0.0", {**POLICY, "BLOCK_SIZE": "128"}, 128, "trtllm_mha", id="page-128"),
-        pytest.param("1.0.0", {**POLICY, "BLOCK_SIZE": "1"}, 1, "flashinfer", id="page-1"),
-        pytest.param("1.0.0", {**POLICY, "ENGINE_ARGS": f'["{PREFILL}", "triton"]'}, 64, "triton",
-                     id="chosen-backend"),
-        pytest.param("1.0.0rc1", POLICY, None, None, id="pre-release"),
-        pytest.param("0.5.23", POLICY, None, None, id="earlier"),
+        pytest.param("1.0.0", B200, POLICY, 64, "trtllm_mha", id="b200"),
+        pytest.param("1.0.0", "NVIDIA GB200", POLICY, 64, "trtllm_mha", id="gb200"),
+        pytest.param("1.0.0", "NVIDIA B300 SXM6 AC", POLICY, 64, "trtllm_mha", id="b300"),
+        pytest.param("1.0.0", "NVIDIA H100 80GB HBM3", POLICY, None, "flashinfer", id="h100"),
+        pytest.param("1.0.0", "NVIDIA A100-SXM4-80GB", POLICY, None, "flashinfer", id="a100"),
+        pytest.param("1.0.0", "NVIDIA RTX PRO 6000 Blackwell Server Edition", POLICY, None,
+                     "flashinfer", id="sm120-blackwell"),
+        pytest.param("1.0.0", B200, {**POLICY, "BLOCK_SIZE": "128"}, 128, "trtllm_mha",
+                     id="b200-page-128"),
+        pytest.param("1.0.0", B200, {**POLICY, "BLOCK_SIZE": "1"}, 1, "flashinfer",
+                     id="b200-page-1"),
+        pytest.param("1.0.0", "NVIDIA H100 80GB HBM3", {**POLICY, "BLOCK_SIZE": "64"}, 64,
+                     "flashinfer", id="h100-page-64"),
+        pytest.param("1.0.0", B200, {**POLICY, "ENGINE_ARGS": f'["{PREFILL}", "triton"]'}, 64,
+                     "triton", id="chosen-backend"),
+        pytest.param("1.0.0rc1", B200, POLICY, None, None, id="pre-release"),
+        pytest.param("0.5.23", B200, POLICY, None, None, id="earlier"),
     ],
 )  # fmt: skip
-def test_sglang_discovery_sets_the_page_size_of_its_release(
-    setting, version, values, page, prefill
+def test_sglang_discovery_sets_the_page_size_of_its_release_and_gpu(
+    setting, version, gpu, values, page, prefill
 ):
     packages = {**PACKAGES["sglang"], "sglang": version}
 
-    record = discover("sglang", setting, values, packages=packages)
+    record = discover("sglang", setting, values, packages=packages, gpus=[{"name": gpu}])
 
     load("sglang").engine_launcher().validate_runtime(record)
     assert record.get("block_size") == page

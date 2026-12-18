@@ -368,7 +368,12 @@ def build_records(
             product = products.pop()
             shapes.add((product, len(selected), tp))
             try:
-                runtime = engine.discovered_runtime(observed, partial(value, env, node), connector)
+                # Only the engine's GPUs. The fleet has one GPU product, so every engine gets
+                # the same settings that depend on the GPU.
+                allocation = {**observed, "gpus": selected}
+                runtime = engine.discovered_runtime(
+                    allocation, partial(value, env, node), connector
+                )
             except ValueError as error:
                 raise ValueError(f"{role}: {error}") from None
             if domains := env.get(router_settings.MEDIA_ENV):
