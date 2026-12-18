@@ -495,7 +495,8 @@ TEMPLATE_FIELDS: dict[str, str] = {
     "ports.router": "TCP port of the router.",
     "ports.engine_first": "HTTP port of the first engine. Engine n uses this port plus n - 1.",
     "ports.attestation_first": "Attestation sidecar port of the first engine.",
-    "ports.side_channel_first": "KV side-channel port of the first engine.",
+    "ports.side_channel_first": "KV side-channel port of the first engine. Each SGLang "
+    "engine takes the NCCL port 100 above its KV side-channel port.",
     "ports.ucx_range": "`LOW-HIGH` ports of the UCX TCP listeners.",
     "slo.<name>": "`slo` section of the fleet file the template writes.",
     "controller.<name>": "`controller` section of the fleet file the template writes.",

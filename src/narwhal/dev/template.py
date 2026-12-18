@@ -25,6 +25,8 @@ from narwhal.files import digest, write_private
 from narwhal.runtime.listeners import check_engine_bind
 
 _PORT_RANGE_OFFSETS = {"engine_first": 1, "attestation_first": 101, "side_channel_first": 201}
+# Distance from an engine's KV side-channel port to its NCCL port, for a backend that takes one.
+NCCL_ABOVE_SIDE_CHANNEL = 100
 
 
 def reference() -> dict:
@@ -156,8 +158,20 @@ def _port_layout(template: dict, count: int) -> tuple[dict[str, int], set[int]]:
     used = {ports["router"]}
     if not 1 <= ports["router"] <= 65535:
         raise ValueError("router port is invalid")
-    for key in _PORT_RANGE_OFFSETS:
-        first = ports[key]
+    firsts = {key: ports[key] for key in _PORT_RANGE_OFFSETS}
+    flag = launcher(template["runtime"].get("backend")).nccl_port_flag
+    if flag is not None:
+        if flag in template["runtime"].get("extra_args", []):
+            raise ValueError(
+                f"runtime.extra_args must not set {flag}, which would give every engine the "
+                f"same port; each engine takes the NCCL port {NCCL_ABOVE_SIDE_CHANNEL} above its "
+                "KV side-channel port"
+            )
+        side = ports["side_channel_first"]
+        if type(side) is int:
+            nccl = f"side_channel_first + {NCCL_ABOVE_SIDE_CHANNEL}"
+            firsts[nccl] = side + NCCL_ABOVE_SIDE_CHANNEL
+    for key, first in firsts.items():
         if type(first) is not int or not 1 <= first <= 65536 - count:
             raise ValueError(f"{key} cannot fit {count} engine ports")
         for port in range(first, first + count):

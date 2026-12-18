@@ -101,6 +101,7 @@ hf download "$MODEL_REPO_ID" --revision "$MODEL_REVISION" --local-dir "$MODEL_DI
 | Engine `n` | Its engine host | `8000 + n` |
 | Attestation sidecar of engine `n` | Its engine host | `9000 + n` |
 | KV side channel of engine `n` | Its engine host | `5600 + n` |
+| NCCL rendezvous of SGLang engine `n` | Its engine host | `5700 + n` |
 | UCX listeners of engine `n`, over `ucx_tcp` | Its engine host | `20000 + 100 (n - 1)` and the 99 ports above it |
 | Fabric test listener | Every engine host of a fleet with several | 5201 |
 | Router | Each router host | 8000 |
@@ -133,6 +134,8 @@ The example covers engines 1 and 2 with the default ranges. To keep the setting 
 | Clients | The load balancer host | The load balancer port. With `spec.ssh.loadBalancer.tls`, the TLS port only |
 | The primary router host | The load balancer host | The load balancer port, which the monitoring stack reads |
 | Router hosts | The witness host | The witness port, open to both router hosts only |
+
+The NCCL port of an SGLang engine needs no rule, because only the engine's own processes connect to it.
 
 ## Check the network interface
 

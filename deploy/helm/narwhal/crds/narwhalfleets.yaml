@@ -7,7 +7,7 @@ metadata:
     "app.kubernetes.io/name": "narwhal"
     "app.kubernetes.io/part-of": "narwhal"
   annotations:
-    "narwhal-inference.com/schema-sha256": "edbbf564a98e9d4c357786c323a830a05eb0ed7e94aa89a15862d9c608cb1c36"
+    "narwhal-inference.com/schema-sha256": "7804c5df6c6912b07c0d41650ca500217000bcd0b32277754ae10666b8c0d4cf"
 spec:
   group: "narwhal-inference.com"
   names:
@@ -323,7 +323,7 @@ spec:
                             - "infiniband"
                     ports:
                       type: "object"
-                      description: "The ports every engine serves on, unless its entry of nodes sets its own. Engine n, the first being 1, uses by default engine port 8000+n, attestation port 9000+n, side channel port 5600+n and the UCX TCP ports from 20000+100(n-1) for 100 ports, so engines that share a host never share a port"
+                      description: "The ports every engine serves on, unless its entry of nodes sets its own. Engine n, the first being 1, uses by default engine port 8000+n, attestation port 9000+n, side channel port 5600+n, NCCL port 5700+n and the UCX TCP ports from 20000+100(n-1) for 100 ports, so engines that share a host never share a port"
                       properties:
                         engine:
                           type: "integer"
@@ -340,16 +340,21 @@ spec:
                           description: "The port the engine's KV connector listens on for its peers' handshakes"
                           minimum: 1
                           maximum: 65535
+                        nccl:
+                          type: "integer"
+                          description: "The port the engine's processes meet on to set up NCCL, for an engine backend that takes one"
+                          minimum: 1
+                          maximum: 65535
                         ucxTcpPortRange:
                           type: "string"
                           description: "LOW-HIGH, the ports UCX TCP listeners take"
                           maxLength: 11
                           pattern: "^[0-9]{1,5}-[0-9]{1,5}$"
                       x-kubernetes-validations:
-                        - rule: "(!has(self.engine) || !has(self.attestation) || self.engine != self.attestation) && (!has(self.engine) || !has(self.sideChannel) || self.engine != self.sideChannel) && (!has(self.attestation) || !has(self.sideChannel) || self.attestation != self.sideChannel)"
-                          message: "the engine, attestation and side channel ports must differ"
-                        - rule: "!has(self.ucxTcpPortRange) || [has(self.engine) ? self.engine : -1, has(self.attestation) ? self.attestation : -1, has(self.sideChannel) ? self.sideChannel : -1].all(p, p < int(self.ucxTcpPortRange.split('-')[0]) || p > int(self.ucxTcpPortRange.split('-')[1]))"
-                          message: "the engine, attestation and side channel ports must lie outside the UCX TCP port range"
+                        - rule: "(!has(self.engine) || !has(self.attestation) || self.engine != self.attestation) && (!has(self.engine) || !has(self.sideChannel) || self.engine != self.sideChannel) && (!has(self.engine) || !has(self.nccl) || self.engine != self.nccl) && (!has(self.attestation) || !has(self.sideChannel) || self.attestation != self.sideChannel) && (!has(self.attestation) || !has(self.nccl) || self.attestation != self.nccl) && (!has(self.sideChannel) || !has(self.nccl) || self.sideChannel != self.nccl)"
+                          message: "the engine, attestation, side channel and NCCL ports must differ"
+                        - rule: "!has(self.ucxTcpPortRange) || [has(self.engine) ? self.engine : -1, has(self.attestation) ? self.attestation : -1, has(self.sideChannel) ? self.sideChannel : -1, has(self.nccl) ? self.nccl : -1].all(p, p < int(self.ucxTcpPortRange.split('-')[0]) || p > int(self.ucxTcpPortRange.split('-')[1]))"
+                          message: "the engine, attestation, side channel and NCCL ports must lie outside the UCX TCP port range"
                     nodes:
                       type: "array"
                       description: "The engines, one entry each, in place of the engines discover derives from the hosts or nodes. Without it, every host in ssh.hosts, or on Kubernetes the nodes nodeCount and nodeSelector choose, runs the fewest engines each that give the fleet two, and on Kubernetes keep two through the loss of any one node where their GPUs allow, each engine with an equal share of the GPUs. With gpusPerEngine on Kubernetes, each node runs as many engines as its GPUs allow"
@@ -403,16 +408,21 @@ spec:
                                 description: "The port the engine's KV connector listens on for its peers' handshakes"
                                 minimum: 1
                                 maximum: 65535
+                              nccl:
+                                type: "integer"
+                                description: "The port the engine's processes meet on to set up NCCL, for an engine backend that takes one"
+                                minimum: 1
+                                maximum: 65535
                               ucxTcpPortRange:
                                 type: "string"
                                 description: "LOW-HIGH, the ports UCX TCP listeners take"
                                 maxLength: 11
                                 pattern: "^[0-9]{1,5}-[0-9]{1,5}$"
                             x-kubernetes-validations:
-                              - rule: "(!has(self.engine) || !has(self.attestation) || self.engine != self.attestation) && (!has(self.engine) || !has(self.sideChannel) || self.engine != self.sideChannel) && (!has(self.attestation) || !has(self.sideChannel) || self.attestation != self.sideChannel)"
-                                message: "the engine, attestation and side channel ports must differ"
-                              - rule: "!has(self.ucxTcpPortRange) || [has(self.engine) ? self.engine : -1, has(self.attestation) ? self.attestation : -1, has(self.sideChannel) ? self.sideChannel : -1].all(p, p < int(self.ucxTcpPortRange.split('-')[0]) || p > int(self.ucxTcpPortRange.split('-')[1]))"
-                                message: "the engine, attestation and side channel ports must lie outside the UCX TCP port range"
+                              - rule: "(!has(self.engine) || !has(self.attestation) || self.engine != self.attestation) && (!has(self.engine) || !has(self.sideChannel) || self.engine != self.sideChannel) && (!has(self.engine) || !has(self.nccl) || self.engine != self.nccl) && (!has(self.attestation) || !has(self.sideChannel) || self.attestation != self.sideChannel) && (!has(self.attestation) || !has(self.nccl) || self.attestation != self.nccl) && (!has(self.sideChannel) || !has(self.nccl) || self.sideChannel != self.nccl)"
+                                message: "the engine, attestation, side channel and NCCL ports must differ"
+                              - rule: "!has(self.ucxTcpPortRange) || [has(self.engine) ? self.engine : -1, has(self.attestation) ? self.attestation : -1, has(self.sideChannel) ? self.sideChannel : -1, has(self.nccl) ? self.nccl : -1].all(p, p < int(self.ucxTcpPortRange.split('-')[0]) || p > int(self.ucxTcpPortRange.split('-')[1]))"
+                                message: "the engine, attestation, side channel and NCCL ports must lie outside the UCX TCP port range"
                         required:
                           - "node"
                       minItems: 2
@@ -515,7 +525,7 @@ spec:
                             maxLength: 128
                             pattern: "^NARWHAL_[A-Z0-9_]+$"
                             x-kubernetes-validations:
-                              - rule: "!self.matches(r'^NARWHAL_(NODE_[0-9]+_)?(KUBERNETES_.*|KUBECTL|HELM|ENGINE_(IMAGE|MODEL_NAME|PORT|LAUNCH_CONFIG)|ATTEST_PORT|KV_SIDE_CHANNEL_PORT|UCX_TCP_PORT_RANGE|MODEL_(TREE_SHA256|PATH|SHA256|DIR|SOURCE(_.*)?)|URL|ATTESTATION_URL|IP|FABRIC_.*|RDMA_.*|RUN_DIR|ROUTER_.*|TTFT_S|TPOT_S|FIRST_TOKEN_MARGIN_S|PROFILE_.*|CALIBRATION_.*|STAGE_.*|TRIAL_.*|SSH.*|HOSTS|FLEET(_.*)?|LAUNCH_CONFIG|WHEEL.*|REQUIREMENTS.*|TOOLS_COMMIT|DEPLOYMENT_.*|ROLE|POD_.*|NODE_NAME|GPUS_PER_ENGINE|MEDIA_DOMAINS|.*(SECRET|PASSWORD|PASSWD|CREDENTIAL|APIKEY).*|(.*_)?(TOKENS?|KEYS?|CREDS)(_.*)?)$')"
+                              - rule: "!self.matches(r'^NARWHAL_(NODE_[0-9]+_)?(KUBERNETES_.*|KUBECTL|HELM|ENGINE_(IMAGE|MODEL_NAME|PORT|LAUNCH_CONFIG)|ATTEST_PORT|KV_SIDE_CHANNEL_PORT|NCCL_PORT|UCX_TCP_PORT_RANGE|MODEL_(TREE_SHA256|PATH|SHA256|DIR|SOURCE(_.*)?)|URL|ATTESTATION_URL|IP|FABRIC_.*|RDMA_.*|RUN_DIR|ROUTER_.*|TTFT_S|TPOT_S|FIRST_TOKEN_MARGIN_S|PROFILE_.*|CALIBRATION_.*|STAGE_.*|TRIAL_.*|SSH.*|HOSTS|FLEET(_.*)?|LAUNCH_CONFIG|WHEEL.*|REQUIREMENTS.*|TOOLS_COMMIT|DEPLOYMENT_.*|ROLE|POD_.*|NODE_NAME|GPUS_PER_ENGINE|MEDIA_DOMAINS|.*(SECRET|PASSWORD|PASSWD|CREDENTIAL|APIKEY).*|(.*_)?(TOKENS?|KEYS?|CREDS)(_.*)?)$')"
                                 message: "must not name a variable that another fleet field sets, or look like a credential: put credentials in engines.apiKeySecret or controlTokenSecret"
                           value:
                             type: "string"

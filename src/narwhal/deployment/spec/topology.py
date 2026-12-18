@@ -16,7 +16,12 @@ from ..launch_engine.accelerators import gpu_inventory, hca_inventory
 TCP, RDMA = "ucx_tcp", "ucx_rdma"
 SERVING_ENGINES = 2
 GPUS_PER_ENGINE = "NARWHAL_GPUS_PER_ENGINE"
-PORT_BASES = {"ENGINE_PORT": 8000, "ATTEST_PORT": 9000, "KV_SIDE_CHANNEL_PORT": 5600}
+PORT_BASES = {
+    "ENGINE_PORT": 8000,
+    "ATTEST_PORT": 9000,
+    "KV_SIDE_CHANNEL_PORT": 5600,
+    "NCCL_PORT": 5700,
+}
 UCX_BASE, UCX_SPAN = 20000, 100
 
 PROBE = (

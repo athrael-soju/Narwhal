@@ -10,6 +10,7 @@ COUNTS = ("context_length", "max_sequences", "block_size")
 SWITCHES = ("prefix_caching", "kv_events")
 NAMES = (*COUNTS, *SWITCHES, "tokenizer")
 KV_SIDE_CHANNEL_PORT_ENV = "NARWHAL_KV_SIDE_CHANNEL_PORT"
+NCCL_PORT_ENV = "NARWHAL_NCCL_PORT"
 
 
 @dataclass(frozen=True)
