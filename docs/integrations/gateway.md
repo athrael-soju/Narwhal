@@ -105,7 +105,7 @@ Istio creates a Service of type `LoadBalancer` for the Gateway. On a cluster wit
 `gateway.parentRefs` lists the Gateways, or their listeners, that the route attaches to. This command upgrades the release `narwhal` with the `httpRoute` mode and keeps its other values:
 
 ```bash
-helm upgrade narwhal oci://ghcr.io/athrael-soju/charts/narwhal --version <version> \
+helm upgrade narwhal oci://ghcr.io/narwhal-inference/charts/narwhal --version <version> \
   --namespace narwhal --reset-then-reuse-values \
   --set gateway.mode=httpRoute \
   --set-json 'gateway.parentRefs=[{"name":"inference","namespace":"gateway"}]'
@@ -120,7 +120,7 @@ With `networkPolicy.enabled`, which is the default, the `inferencePool` mode als
 This command upgrades the release with the `inferencePool` mode and admits the pods of the Gateway `inference`:
 
 ```bash
-helm upgrade narwhal oci://ghcr.io/athrael-soju/charts/narwhal --version <version> \
+helm upgrade narwhal oci://ghcr.io/narwhal-inference/charts/narwhal --version <version> \
   --namespace narwhal --reset-then-reuse-values \
   --set gateway.mode=inferencePool \
   --set-json 'gateway.parentRefs=[{"name":"inference","namespace":"gateway"}]' \

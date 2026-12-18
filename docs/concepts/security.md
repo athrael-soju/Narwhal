@@ -16,7 +16,7 @@ Authenticate clients at an ingress in front of Narwhal's serving routes. Operato
 
 The control token and the engine key are the two credentials that callers present. The two values must differ, because every engine has the engine key: the router refuses to start when they are equal, `narwhal deploy` rejects equal values in the secrets file, and the NarwhalFleet schema rejects a `spec.controlTokenSecret` that names the same Secret and key as `spec.engines.apiKeySecret`.
 
-To report a vulnerability, open a [GitHub security advisory](https://github.com/athrael-soju/Narwhal/security/advisories/new).
+To report a vulnerability, open a [GitHub security advisory](https://github.com/narwhal-inference/Narwhal/security/advisories/new).
 
 ## Client requests
 

@@ -13,7 +13,7 @@ from pathlib import PurePosixPath
 from typing import Any
 from urllib.parse import quote
 
-REPOSITORY = "athrael-soju/Narwhal"
+REPOSITORY = "narwhal-inference/Narwhal"
 NONE = "test: CPU only"
 SINGLE_GPU = "test: local fleet on 1 GPU"
 FLEET = "test: deploy and split requests"

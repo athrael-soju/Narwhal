@@ -34,7 +34,7 @@ FLEET_FILE = "fleet.yaml"
 INSTANCE_FILES = ("instance.json", "template.json", "fleet.json", "engine-launch.json")
 SETTINGS = "fleet_settings"
 FLEET_PAGE = (
-    "https://athrael-soju.github.io/Narwhal/reference/configuration/narwhalfleet/#spec-sections"
+    "https://docs.narwhal-inference.com/reference/configuration/narwhalfleet/#spec-sections"
 )
 
 REFUSED = {

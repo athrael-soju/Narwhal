@@ -26,7 +26,7 @@ Install the `narwhal` chart, stage a checkpoint, deploy a fleet from one Narwhal
 Replace `<version>` with the Narwhal release that `narwhal --version` prints. This command installs the chart as the release `narwhal` in a new namespace `narwhal`:
 
 ```bash
-helm install narwhal oci://ghcr.io/athrael-soju/charts/narwhal --version <version> \
+helm install narwhal oci://ghcr.io/narwhal-inference/charts/narwhal --version <version> \
   --namespace narwhal --create-namespace
 ```
 

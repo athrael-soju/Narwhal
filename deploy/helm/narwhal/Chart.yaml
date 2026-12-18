@@ -5,7 +5,7 @@ description: >-
   admission policy, the router pair, monitoring, and optionally the NarwhalFleet
   itself.
 sources:
-  - https://github.com/athrael-soju/Narwhal
+  - https://github.com/narwhal-inference/Narwhal
 type: application
 version: 0.60.1
 appVersion: 0.60.1

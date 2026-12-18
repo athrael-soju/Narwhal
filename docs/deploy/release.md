@@ -21,11 +21,11 @@ Each GitHub release includes the Python wheel, the source distribution, the rele
 
 | Entry | Image |
 | --- | --- |
-| `images.narwhal` | The Narwhal image, `ghcr.io/athrael-soju/narwhal` |
-| `images.narwhal-host` | The host image, `ghcr.io/athrael-soju/narwhal-host` |
+| `images.narwhal` | The Narwhal image, `ghcr.io/narwhal-inference/narwhal` |
+| `images.narwhal-host` | The host image, `ghcr.io/narwhal-inference/narwhal-host` |
 | `images.haproxy`, `images.prometheus`, `images.grafana`, `images.grafana-image-renderer` | The upstream images the release runs |
 | `engines.<backend>` | The tested engine image of each backend that has one |
-| `charts.narwhal` | The Helm chart, `oci://ghcr.io/athrael-soju/charts/narwhal` at the release's version |
+| `charts.narwhal` | The Helm chart, `oci://ghcr.io/narwhal-inference/charts/narwhal` at the release's version |
 
 The release workflow signs the two Narwhal images, the chart and the manifest with keyless `cosign`, and attaches an SPDX SBOM and a build provenance attestation to each Narwhal image. It also publishes build provenance and SPDX SBOM attestations for both Python distributions, which it uploads to the GitHub release and to PyPI.
 
@@ -36,7 +36,7 @@ The release workflow signs the two Narwhal images, the chart and the manifest wi
 Download both files into one directory, with the release's version in place of `<version>`:
 
 ```bash
-gh release download v<version> --repo athrael-soju/Narwhal --pattern 'narwhal-release-manifest.json*'
+gh release download v<version> --repo narwhal-inference/Narwhal --pattern 'narwhal-release-manifest.json*'
 ```
 
 ### Verify the manifest
@@ -46,7 +46,7 @@ gh release download v<version> --repo athrael-soju/Narwhal --pattern 'narwhal-re
 ```bash
 cosign verify-blob narwhal-release-manifest.json \
   --bundle narwhal-release-manifest.json.sigstore.json \
-  --certificate-identity-regexp '^https://github\.com/athrael-soju/Narwhal/\.github/workflows/release\.yml@refs/heads/main$' \
+  --certificate-identity-regexp '^https://github\.com/(?:athrael-soju|narwhal-inference)/Narwhal/\.github/workflows/release\.yml@refs/heads/main$' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
 
@@ -74,26 +74,26 @@ On SSH hosts, `narwhal deploy init` writes both fields from the manifest. See [P
 Read the digest of an image or of the chart from the verified manifest, then check its signature with the same two identity options. This command verifies the Narwhal image:
 
 ```bash
-cosign verify ghcr.io/athrael-soju/narwhal@sha256:<digest> \
-  --certificate-identity-regexp '^https://github\.com/athrael-soju/Narwhal/\.github/workflows/release\.yml@refs/heads/main$' \
+cosign verify ghcr.io/narwhal-inference/narwhal@sha256:<digest> \
+  --certificate-identity-regexp '^https://github\.com/(?:athrael-soju|narwhal-inference)/Narwhal/\.github/workflows/release\.yml@refs/heads/main$' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
 
-Repeat the command for `ghcr.io/athrael-soju/narwhal-host@sha256:<digest>` and for `ghcr.io/athrael-soju/charts/narwhal@sha256:<digest>`.
+Repeat the command for `ghcr.io/narwhal-inference/narwhal-host@sha256:<digest>` and for `ghcr.io/narwhal-inference/charts/narwhal@sha256:<digest>`.
 
 `cosign verify-attestation` checks the SBOM of a Narwhal image, with the same identity options:
 
 ```bash
-cosign verify-attestation --type spdxjson ghcr.io/athrael-soju/narwhal@sha256:<digest> \
-  --certificate-identity-regexp '^https://github\.com/athrael-soju/Narwhal/\.github/workflows/release\.yml@refs/heads/main$' \
+cosign verify-attestation --type spdxjson ghcr.io/narwhal-inference/narwhal@sha256:<digest> \
+  --certificate-identity-regexp '^https://github\.com/(?:athrael-soju|narwhal-inference)/Narwhal/\.github/workflows/release\.yml@refs/heads/main$' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
 
 `gh attestation verify` checks the build provenance of a Narwhal image against the identity of the release workflow:
 
 ```bash
-gh attestation verify oci://ghcr.io/athrael-soju/narwhal@sha256:<digest> --repo athrael-soju/Narwhal \
-  --cert-identity-regex '^https://github\.com/athrael-soju/Narwhal/\.github/workflows/release\.yml@refs/heads/main$'
+gh attestation verify oci://ghcr.io/narwhal-inference/narwhal@sha256:<digest> --repo narwhal-inference/Narwhal \
+  --cert-identity-regex '^https://github\.com/(?:athrael-soju|narwhal-inference)/Narwhal/\.github/workflows/release\.yml@refs/heads/main$'
 ```
 
 ### Verify the wheel and the source archive
@@ -101,16 +101,16 @@ gh attestation verify oci://ghcr.io/athrael-soju/narwhal@sha256:<digest> --repo 
 The wheel and the source archive each carry SLSA build provenance and an SPDX SBOM. The SBOM lists the packages that the wheel installs with the `constraints-dev.txt` pins on CPython 3.12, so a fresh `pip install` can resolve other versions. Download both files from the GitHub release:
 
 ```bash
-gh release download v<version> --repo athrael-soju/Narwhal --pattern 'narwhal_inference-*'
+gh release download v<version> --repo narwhal-inference/Narwhal --pattern 'narwhal_inference-*'
 ```
 
 Check the build provenance and the SBOM of the wheel:
 
 ```bash
-gh attestation verify narwhal_inference-<version>-py3-none-any.whl --repo athrael-soju/Narwhal \
-  --cert-identity-regex '^https://github\.com/athrael-soju/Narwhal/\.github/workflows/release\.yml@refs/heads/main$'
-gh attestation verify narwhal_inference-<version>-py3-none-any.whl --repo athrael-soju/Narwhal \
-  --cert-identity-regex '^https://github\.com/athrael-soju/Narwhal/\.github/workflows/release\.yml@refs/heads/main$' \
+gh attestation verify narwhal_inference-<version>-py3-none-any.whl --repo narwhal-inference/Narwhal \
+  --cert-identity-regex '^https://github\.com/(?:athrael-soju|narwhal-inference)/Narwhal/\.github/workflows/release\.yml@refs/heads/main$'
+gh attestation verify narwhal_inference-<version>-py3-none-any.whl --repo narwhal-inference/Narwhal \
+  --cert-identity-regex '^https://github\.com/(?:athrael-soju|narwhal-inference)/Narwhal/\.github/workflows/release\.yml@refs/heads/main$' \
   --predicate-type https://spdx.dev/Document/v2.3
 ```
 
@@ -121,14 +121,14 @@ Repeat both commands for `narwhal_inference-<version>.tar.gz`. PyPI publishes it
 `narwhal-inference.intoto.jsonl` contains the signed build provenance for the wheel and source archive as a single Sigstore bundle. With `--bundle`, `gh attestation verify` reads the provenance from this file instead of from GitHub's attestation store. Download the file into the directory that holds the distributions:
 
 ```bash
-gh release download v<version> --repo athrael-soju/Narwhal --pattern narwhal-inference.intoto.jsonl
+gh release download v<version> --repo narwhal-inference/Narwhal --pattern narwhal-inference.intoto.jsonl
 ```
 
 Check the wheel against the file:
 
 ```bash
-gh attestation verify narwhal_inference-<version>-py3-none-any.whl --repo athrael-soju/Narwhal \
-  --cert-identity-regex '^https://github\.com/athrael-soju/Narwhal/\.github/workflows/release\.yml@refs/heads/main$' \
+gh attestation verify narwhal_inference-<version>-py3-none-any.whl --repo narwhal-inference/Narwhal \
+  --cert-identity-regex '^https://github\.com/(?:athrael-soju|narwhal-inference)/Narwhal/\.github/workflows/release\.yml@refs/heads/main$' \
   --bundle narwhal-inference.intoto.jsonl
 ```
 
