@@ -12,7 +12,7 @@ A release manifest pins the container images and the Helm chart of one Narwhal r
 | Schema | `narwhal.release-manifest`, version 1 |
 | File name | `narwhal-release-manifest.json` |
 | Signature bundle | `narwhal-release-manifest.json.sigstore.json` |
-| Published at | `https://github.com/athrael-soju/Narwhal/releases/download/v<version>/` |
+| Published at | `https://github.com/narwhal-inference/Narwhal/releases/download/v<version>/` |
 | Size limit | 1 MiB for the manifest and for the bundle |
 
 `narwhal deploy plan` and `narwhal deploy run` read the manifest from the GitHub release of `spec.release.version` over HTTPS, or from the `--release-manifest` file. The download refuses a redirect to a URL that is not HTTPS. On Kubernetes, the controller reads the manifest from the chart value `releaseManifest`.
@@ -23,7 +23,7 @@ Trust in an image starts at the manifest file and ends at the image on a host. T
 
 ```json
 "narwhal": {
-  "reference": "ghcr.io/athrael-soju/narwhal@sha256:<digest>",
+  "reference": "ghcr.io/narwhal-inference/narwhal@sha256:<digest>",
   "digest": "sha256:<digest>",
   "platforms": {
     "linux/amd64": {
@@ -113,7 +113,7 @@ The command runs `cosign` from `PATH` on a private copy of the two files, with a
 ```bash
 cosign verify-blob narwhal-release-manifest.json \
   --bundle narwhal-release-manifest.json.sigstore.json \
-  --certificate-identity-regexp '^https://github\.com/athrael-soju/Narwhal/\.github/workflows/release\.yml@refs/heads/main$' \
+  --certificate-identity-regexp '^https://github\.com/(?:athrael-soju|narwhal-inference)/Narwhal/\.github/workflows/release\.yml@refs/heads/main$' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
 

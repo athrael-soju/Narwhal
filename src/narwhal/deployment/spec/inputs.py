@@ -25,7 +25,7 @@ from ..pipeline.runner.context import StageContext
 from . import router_settings
 from .role_env import ROUTER_OPTIONAL
 
-DOCS = "https://athrael-soju.github.io/Narwhal/"
+DOCS = "https://docs.narwhal-inference.com/"
 _LIST = re.compile(r"[1-9][0-9]*(?:,[1-9][0-9]*)*")
 
 SLO = ("NARWHAL_TTFT_S", "NARWHAL_TPOT_S", "NARWHAL_ROUTER_OVERHEAD_S")

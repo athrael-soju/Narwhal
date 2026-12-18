@@ -16,7 +16,7 @@ concurrency:
 jobs:
   inspect:
     if: >-
-      github.repository == 'athrael-soju/Narwhal' &&
+      github.repository == 'narwhal-inference/Narwhal' &&
       github.ref == 'refs/heads/main' &&
       !github.event.repository.private &&
       vars.NARWHAL_RELEASES_ENABLED == 'true'
@@ -193,8 +193,8 @@ jobs:
       contents: read
       packages: write
     env:
-      IMAGE: ghcr.io/athrael-soju/narwhal
-      HOST_IMAGE: ghcr.io/athrael-soju/narwhal-host
+      IMAGE: ghcr.io/narwhal-inference/narwhal
+      HOST_IMAGE: ghcr.io/narwhal-inference/narwhal-host
       VERSION: ${{ needs.inspect.outputs.version }}
       SHA: ${{ needs.inspect.outputs.sha }}
     outputs:
@@ -242,9 +242,9 @@ jobs:
       contents: read
       packages: write
     env:
-      IMAGE: ghcr.io/athrael-soju/narwhal
-      HOST_IMAGE: ghcr.io/athrael-soju/narwhal-host
-      CHARTS: oci://ghcr.io/athrael-soju/charts
+      IMAGE: ghcr.io/narwhal-inference/narwhal
+      HOST_IMAGE: ghcr.io/narwhal-inference/narwhal-host
+      CHARTS: oci://ghcr.io/narwhal-inference/charts
       VERSION: ${{ needs.inspect.outputs.version }}
       DIGEST: ${{ needs.image.outputs.digest }}
       HOST_DIGEST: ${{ needs.image.outputs.host-digest }}
@@ -325,9 +325,9 @@ jobs:
       contents: read
       packages: read
     env:
-      IMAGE: ghcr.io/athrael-soju/narwhal
-      HOST_IMAGE: ghcr.io/athrael-soju/narwhal-host
-      CHARTS: oci://ghcr.io/athrael-soju/charts
+      IMAGE: ghcr.io/narwhal-inference/narwhal
+      HOST_IMAGE: ghcr.io/narwhal-inference/narwhal-host
+      CHARTS: oci://ghcr.io/narwhal-inference/charts
       VERSION: ${{ needs.inspect.outputs.version }}
       DIGEST: ${{ needs.image.outputs.digest }}
       HOST_DIGEST: ${{ needs.image.outputs.host-digest }}
@@ -371,14 +371,14 @@ jobs:
       id-token: write
       attestations: write
     env:
-      IMAGE: ghcr.io/athrael-soju/narwhal
-      HOST_IMAGE: ghcr.io/athrael-soju/narwhal-host
-      CHARTS: ghcr.io/athrael-soju/charts
+      IMAGE: ghcr.io/narwhal-inference/narwhal
+      HOST_IMAGE: ghcr.io/narwhal-inference/narwhal-host
+      CHARTS: ghcr.io/narwhal-inference/charts
       VERSION: ${{ needs.inspect.outputs.version }}
       DIGEST: ${{ needs.image.outputs.digest }}
       HOST_DIGEST: ${{ needs.image.outputs.host-digest }}
       NARWHAL_CHART_DIGEST: ${{ needs.charts.outputs.narwhal }}
-      CERTIFICATE_IDENTITY_REGEXP: '^https://github\.com/athrael-soju/Narwhal/\.github/workflows/release\.yml@refs/heads/main$'
+      CERTIFICATE_IDENTITY_REGEXP: '^https://github\.com/(?:athrael-soju|narwhal-inference)/Narwhal/\.github/workflows/release\.yml@refs/heads/main$'
       CERTIFICATE_OIDC_ISSUER: https://token.actions.githubusercontent.com
       DISTRIBUTION_SBOM_TYPE: https://spdx.dev/Document/v2.3
     steps:
@@ -463,13 +463,13 @@ jobs:
       - name: Attest the narwhal image's build provenance
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          subject-name: ghcr.io/athrael-soju/narwhal
+          subject-name: ghcr.io/narwhal-inference/narwhal
           subject-digest: ${{ needs.image.outputs.digest }}
           push-to-registry: true
       - name: Attest the narwhal-host image's build provenance
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          subject-name: ghcr.io/athrael-soju/narwhal-host
+          subject-name: ghcr.io/narwhal-inference/narwhal-host
           subject-digest: ${{ needs.image.outputs.host-digest }}
           push-to-registry: true
       - name: Attest the distributions' build provenance
