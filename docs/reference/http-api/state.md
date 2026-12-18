@@ -111,7 +111,7 @@ One role controller decision with the measurements behind it.
 | `at` | number | Router monotonic clock reading at the decision, in seconds. |
 | `prefill` | integer | Prefill engines of the split that the decision proposes. A hold reports the best-scoring adjacent split, or the current count when it scored none. An urgent evaluation held before scoring reports the current count plus or minus 1. |
 | `decode` | integer | Decode engines of the split that the decision proposes. A hold reports the best-scoring adjacent split, or the current count when it scored none. An urgent evaluation held before scoring reports the current count plus or minus 1. |
-| `by` | string | Caller: `reactive` for an evaluation, `decode_floor` or `floor_recovery` for a role floor restoration, `opening` for the opening split. |
+| `by` | string | Caller: `reactive` for an evaluation, `decode_floor` or `floor_recovery` for a role floor restoration, or `opening` for the opening split. |
 | `reason` | string | Reason the controller moved, held or blocked, such as `waiting for sustained demand`. |
 | `result` | string | `applied`, `held`, `blocked` or `advisory`. |
 | `applied` | boolean | Whether `result` is `applied`, so an engine changed role. |
@@ -170,7 +170,7 @@ One role controller decision with the measurements behind it.
 | `candidate_decode_ratio` | number or null | Worse of the TPOT ratio and the decode wait ratio of the proposed split. Null unless a decode slot wait recovery scored the move. |
 | `projected_decode_improvement` | number or null | `current_decode_ratio` minus `candidate_decode_ratio`. Null unless a decode slot wait recovery scored the move. |
 | `decode_capacity_safe` | boolean or null | Whether the decode tokens per engine fit the KV capacity of the profiles. True for a move to decode and when no KV capacity is known. Null when no split was scored. |
-| `role_floors_safe` | boolean or null | Whether the proposed split keeps `controller.min_prefill` and `controller.min_decode`. Null when the decision scored no split. |
+| `role_floors_safe` | boolean or null | Whether the proposed split keeps `controller.min_prefill` and `controller.min_decode` among available engines. Null when the decision scored no split. |
 | `source_pressure_safe` | boolean or null | Whether the role that loses the engine stays within its pressure limit. Null when the decision scored no split. |
 | `evidence_span_s` | number or null | `span_s` of the demand evidence. Null unless the decision scored a move to prefill. |
 | `evidence_arrivals` | integer or null | `arrivals` of the demand evidence. Null unless the decision scored a move to prefill. |

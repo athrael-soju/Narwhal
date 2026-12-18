@@ -386,7 +386,7 @@ class _ReleasedLease:
 
 
 class _BlipLease:
-    """Lease whose first renewal fails while it stays with its holder, and whose next one stops."""
+    """Lease that fails renewal while keeping its holder and stops the router on the second try."""
 
     def __init__(self, router, while_fenced: Callable[[], None]) -> None:
         self.owned, self.epoch, self.holder, self.ttl_s = True, 1, "router-a:1", 5.0
@@ -418,7 +418,7 @@ async def test_router_fenced_at_start_opens_once_it_serves(make_router, write_pr
 
     await lease_renew_loop(router, 0.0)
     assert router.scheduler.roles.flips == []
-    # The lease set stopping only to end the renewal loop.
+    # _BlipLease sets stopping only to end the renewal loop.
     router.stopping = False
     await monitor_once(router)
     router.scheduler.roles.flip(Role.DECODE, "test", bypass_cooldown=True, bypass_dwell=True)

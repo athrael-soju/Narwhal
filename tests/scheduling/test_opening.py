@@ -35,7 +35,7 @@ def test_slower_decode_opens_more_decode_engines(make_profile):
     assert profiled_prefill(slow, 0.05, low=1, high=7) == 2
 
 
-def test_batch_constant_leaves_the_opening(make_profile):
+def test_opening_ignores_batch_constant(make_profile):
     profiles = [make_profile(f"e{n}", **FAST_PREFILL, ttft_c=1.0) for n in range(8)]
 
     assert profiled_prefill(profiles, 0.05, low=1, high=7) == 4
@@ -107,7 +107,7 @@ def test_reference_prompts_span_shared_measured_range(make_profile):
     assert reference_prompts(profiles) == (1024, 2048, 4096)
 
 
-def test_unmeasured_range_prices_the_reference_prompt(make_profile):
+def test_reference_prompts_keep_default_for_unmeasured_range(make_profile):
     profiles = [
         make_profile("e0", prefill_min_tokens=512, prefill_max_tokens=8192),
         make_profile("e1"),
@@ -136,7 +136,7 @@ def test_disjoint_measured_ranges_keep_roles(make_profile):
     ],
     ids=["within", "above-engines", "min-decode", "only-adds-prefill"],
 )
-def test_configured_opening_within_bounds(build, roles, kwargs, configured, expected):
+def test_configured_opening_stays_within_bounds(build, roles, kwargs, configured, expected):
     scheduler = build(roles, **kwargs)
 
     assert opening_target(scheduler, configured) == (expected, "configured")

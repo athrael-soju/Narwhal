@@ -527,7 +527,7 @@ async def test_queued_prefill_starts_before_earliest_first_token(build, make_con
     assert start_by == pytest.approx(now + 2.0 - 0.02, abs=0.01)
 
 
-async def test_an_invalid_one_token_request_is_no_single_leg(build, connect, make_config, journal):
+async def test_invalid_one_token_request_is_not_single_leg(build, connect, make_config, journal):
     client = await connect(build(make_config(**TRTLLM)))
 
     response = await client.post("/v1/completions", json={**PROMPT, "max_tokens": 1, "n": 2})
@@ -562,7 +562,9 @@ async def test_one_token_skips_the_decode_seat_check(
     assert response.status_code == 200
 
 
-async def test_one_token_prices_no_handoff(build, connect, make_config, engines, journal):
+async def test_one_token_price_skips_handoff_and_decode_wait(
+    build, connect, make_config, engines, journal
+):
     engines.queue("p0", (200, one_token()))
     app = build(trtllm_predictive(make_config))
     app.state.router.scheduler.handoff_s = lambda: 10.0

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -12,9 +14,11 @@ from types import SimpleNamespace
 import httpx
 import pytest
 
+from narwhal.config import FleetConfig, serialization
 from tools.maintenance import chart_e2e, chart_live
 from tools.measurement import benchmark_runner, takeover_check
 from tools.measurement.router_benchmark import cli, cpus, run, scale
+from tools.measurement.simulated_engine import SIMULATED_VERSION
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -29,8 +33,7 @@ def test_a_sweep_exits_1_when_the_router_stops(tmp_path, monkeypatch, command):
             raise httpx.ConnectError("connection refused")
         return {"client_exit": {}, "drain": "idle"}
 
-    for module in (run, scale):
-        monkeypatch.setattr(module, "write_fleet", lambda *_: None)
+    monkeypatch.setattr(run.Run, "write_fleet", lambda *_: None)
     for owner, name, stand_in in (
         (run.Run, "start_engines", started),
         (run.Run, "start_router", started),
@@ -53,6 +56,75 @@ def test_a_sweep_exits_1_when_the_router_stops(tmp_path, monkeypatch, command):
         )
 
     assert asyncio.run(sweep.execute()) == 1
+
+
+@pytest.fixture
+def sweep_source(tmp_path, monkeypatch):
+    """Function that sweeps a router source with stand-in engines, router and load."""
+    fleets: list[FleetConfig] = []
+
+    async def engines(self):
+        self.engines = [
+            {
+                "iid": f"e{index}",
+                "url": f"http://127.0.0.1:{9000 + index}",
+                "version": SIMULATED_VERSION,
+                "process_start_time_seconds": 1.0,
+            }
+            for index in range(self.args.engines)
+        ]
+
+    async def router(self, http):
+        fleets.append(FleetConfig.load(self.out / "fleet.json"))
+        return "sha256:x"
+
+    async def offer(*_, sampled=True):
+        if sampled:
+            raise httpx.ConnectError("connection refused")
+        return {"client_exit": {}, "drain": "idle"}
+
+    for name, stand_in in (("start_engines", engines), ("start_router", router), ("offer", offer)):
+        monkeypatch.setattr(run.Run, name, stand_in)
+
+    def sweep(source: Path) -> FleetConfig:
+        options = ["--cpus", "0-31", "--rates", "1", "--out", str(tmp_path / "out")]
+        args = cli.parser_for().parse_args(["run", "--router-src", str(source), *options])
+        allocation = cpus.allocate(args.cpus, [], args.clients, args.engines)
+        asyncio.run(run.Run(args, args.router_src, args.label, args.out, allocation).execute())
+        return fleets[-1]
+
+    return sweep
+
+
+def test_a_router_loads_a_fleet_file_written_by_its_own_source(sweep_source, monkeypatch):
+    written = serialization.document
+
+    def branch(config):
+        document = written(config)
+        document["controller"]["branch_only"] = 1
+        return document
+
+    monkeypatch.setattr(serialization, "document", branch)
+
+    fleet = sweep_source(ROOT / "src")
+
+    roles = [engine.role.value for engine in fleet.engines]
+    assert roles == ["prefill"] * 2 + ["decode"] * 6
+    assert (fleet.advisory, fleet.max_connections) == (True, 4096)
+
+
+def test_a_source_without_a_benchmark_setting_stops_before_its_router(sweep_source, tmp_path):
+    source = tmp_path / "base"
+    shutil.copytree(ROOT / "src" / "narwhal", source / "narwhal")
+    model = source / "narwhal" / "config" / "model.py"
+    text, count = re.subn(r"\n    max_connections: .*", "", model.read_text())
+    assert count == 1
+    model.write_text(text)
+
+    with pytest.raises(RuntimeError, match="unexpected keyword argument 'max_connections'"):
+        sweep_source(source)
+
+    assert not (tmp_path / "out" / "fleet.json").exists()
 
 
 def test_an_interrupted_benchmark_stops_its_client(tmp_path, monkeypatch):

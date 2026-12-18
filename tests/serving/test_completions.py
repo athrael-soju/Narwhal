@@ -296,7 +296,9 @@ async def test_one_token_engine_error_is_an_inference_failure(build, connect, ma
     assert (failures[LEG_INFERENCE_STATUS]["p0"], failures[LEG_TIMEOUT]["p0"]) == (1, 0)
 
 
-async def test_one_token_stream_failure_records_no_producer(build, connect, make_config, engines):
+async def test_one_token_stream_failure_suspects_engine_without_producer(
+    build, connect, make_config, engines
+):
     engines.queue("p0", (200, [sse(chunk("A", 5), done=False), HANG]))
     fields = {"decode_read_timeout_s": 0.05, **TRTLLM}
     app = build(make_config(serving=_serving(max_attempts=1), **fields))
@@ -380,7 +382,7 @@ async def test_borrowed_one_token_journals_the_lender_role(borrowed_one_token, j
     assert (row["prefill_iid"], row["prefill_role"]) == (borrowed_one_token.lender, "decode")
 
 
-async def test_borrowed_one_token_sets_no_first_token_deadline(borrowed_one_token):
+async def test_borrowed_one_token_has_unlimited_first_token_slack(borrowed_one_token):
     monitor = borrowed_one_token.router.monitor
 
     assert monitor.first_token_slack(borrowed_one_token.lender) == math.inf

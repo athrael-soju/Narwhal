@@ -530,7 +530,7 @@ class ControllerDecisionOut(BaseModel):
     )
     by: str = Field(
         description="Caller: `reactive` for an evaluation, `decode_floor` or `floor_recovery` "
-        "for a role floor restoration, `opening` for the opening split"
+        "for a role floor restoration, or `opening` for the opening split"
     )
     reason: str = Field(
         description="Reason the controller moved, held or blocked, such as `waiting for sustained "
@@ -842,7 +842,7 @@ class ControllerDecisionOut(BaseModel):
     role_floors_safe: bool | None = Field(
         default=None,
         description="Whether the proposed split keeps `controller.min_prefill` and "
-        "`controller.min_decode`. Null when the decision scored no split",
+        "`controller.min_decode` among available engines. Null when the decision scored no split",
     )
     source_pressure_safe: bool | None = Field(
         default=None,

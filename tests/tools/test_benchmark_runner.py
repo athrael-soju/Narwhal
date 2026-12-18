@@ -361,7 +361,7 @@ def test_evidence_accepts_gpu_exporters(tmp_path, benchmark_identity, exporters)
     assert benchmark_runner.load_plan(path)["evidence"]["gpu_metrics"] == exporters
 
 
-def test_router_run_gives_the_evidence_collector_the_attainment_slo(
+def test_router_run_passes_attainment_slo_to_evidence_collector(
     tmp_path, serve, monkeypatch, benchmark_identity
 ):
     slos = []

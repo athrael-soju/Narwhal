@@ -131,13 +131,13 @@ def test_new_prefill_engine_with_stalled_streams_keeps_role(prefill_heavy, reque
 
 @pytest.fixture
 def required() -> list[int]:
-    """Confirmations that each move of the phases replay required."""
+    """Required confirmation count of each move in the phases replay."""
     return []
 
 
 @pytest.fixture
 def phases(build, controller_for, clock, required):
-    """Replay of arrival phases through a controller of eight engines, returning its moves."""
+    """Function that replays arrival phases on eight engines and returns the controller's moves."""
     scheduler = build("PDDDDDDD", thresholds=Thresholds(cooldown_s=10.0, sustained_intervals=3))
     controller = controller_for(
         scheduler,
@@ -165,7 +165,7 @@ def phases(build, controller_for, clock, required):
     return run
 
 
-CHAT = (8, 100, 1000)
+CHAT = (8, 95, 1000)
 LONG = (3, 1000, 500)
 DOCUMENTS = (5, 1200, 150)
 REASONING = (6, 200, 800)
@@ -175,9 +175,9 @@ REASONING = (6, 200, 800)
     ("earlier", "phase", "pass_s", "headings", "counts"),
     [
         ((), LONG, 1.0, [1, 1, 1], [3, 1, 3]),
-        ((LONG,), (4, 400, 1000), 1.0, [-1, -1], [3, 3]),
+        ((LONG,), (4, 380, 1000), 1.0, [-1, -1], [3, 3]),
         ((LONG,), (5, 300, 800), 1.0, [-1], [3]),
-        ((LONG,), REASONING, 1.0, [-1, -1], [3, 3]),
+        ((LONG,), (6, 210, 800), 1.0, [-1, -1], [3, 3]),
         ((DOCUMENTS,), CHAT, 1.0, [-1] * 5, [1, 1, 1, 1, 3]),
         # With 0.999 s passes, the controller evaluates on every sixth pass, as under monitor lag.
         ((), (4, 1200, 300), 0.999, [1, 1, 1, 1], [1, 1, 1, 3]),
@@ -212,13 +212,17 @@ def test_phase_change_holds_split_both_roles_need(phases):
     assert phases(120, 4, 700, 1000) == []
 
 
-@pytest.mark.parametrize("after", [CHAT, REASONING], ids=["chat", "reasoning"])
-def test_long_prompt_burst_end_releases_prefill_engine(phases, after):
+@pytest.mark.parametrize(
+    ("after", "headings"),
+    [(CHAT, [1, 1, -1, -1]), (REASONING, [1, 1, -1])],
+    ids=["chat", "reasoning"],
+)
+def test_long_prompt_burst_end_releases_prefill_engine(phases, after, headings):
     phases(300, *CHAT)
 
     moves = phases(40, *LONG) + phases(120, *after)
 
-    assert [heading for _, heading in moves] == [1, 1, -1]
+    assert [heading for _, heading in moves] == headings
 
 
 @pytest.mark.parametrize(
@@ -394,6 +398,42 @@ def test_decode_pressure_below_expand_keeps_prefill_engine(fleet, offer):
     assert decision["reason"] == "projected prefill pressure blocks consolidation"
 
 
+# Four 1,000-token prompts in the 10 s since the controller started are 0.4 engines of prefill
+# work, a TTFT ratio of exactly 0.5 on one prefill engine at 0.8 utilization.
+@pytest.mark.parametrize(
+    ("input_len", "role"),
+    [(1000, Role.DECODE), (1010, None)],
+    ids=["at-shrink", "above-shrink"],
+)
+def test_move_to_decode_needs_prefill_ratio_at_most_shrink(fleet, clock, input_len, role):
+    controller = fleet("PPDD")
+    for _ in range(4):
+        controller.saw_arrival(input_len, wanted_len=1500, at=clock() - 5.0)
+
+    moved = controller.step()
+
+    assert (moved.role if moved else None) is role
+    assert last_decision(controller)["eligibility_rule"] == "source_shrink"
+
+
+# Four 200-token prompts in the last second are 0.8 engines of recent prefill work, a TTFT ratio
+# of exactly 1.0 on one prefill engine at 0.8 utilization.
+@pytest.mark.parametrize(
+    ("input_len", "role"),
+    [(200, Role.DECODE), (202, None)],
+    ids=["at-expand", "above-expand"],
+)
+def test_later_departure_move_needs_prefill_ratio_at_most_expand(fleet, clock, input_len, role):
+    controller = fleet("PPDD")
+    for _ in range(4):
+        controller.saw_arrival(input_len, wanted_len=700, at=clock() - 0.5)
+    controller.reactive.departure = Departure(-1, clock() - 30.0, moved=True)
+
+    moved = controller.step()
+
+    assert (moved.role if moved else None) is role
+
+
 def test_advisory_control_records_the_move_without_making_it(fleet, offer):
     controller = fleet("PDDD", advisory=True)
     offer(controller, 30, 1000, 10)
@@ -461,7 +501,7 @@ def test_an_evaluation_restores_the_prefill_floor_first(fleet):
     assert controller.within_floors(4) is False
 
 
-def test_later_departure_move_with_ejected_engine_moves(fleet, offer, clock):
+def test_later_departure_move_ignores_ejected_engine(fleet, offer, clock):
     controller = fleet("PPDDD")
     controller.scheduler.eject("d4", "drift")
     offer(controller, 30, 1000, 10)
@@ -473,6 +513,29 @@ def test_later_departure_move_with_ejected_engine_moves(fleet, offer, clock):
     live = controller.scheduler.live_instances
     assert (len(live(Role.PREFILL)), len(live(Role.DECODE))) == (3, 1)
     assert last_decision(controller)["eligibility_rule"] == "source_shrink"
+
+
+@pytest.mark.parametrize(
+    ("roles", "ejected"),
+    [
+        pytest.param("PPDDD", "d4", id="decode-ejected"),
+        pytest.param("PPPDD", "p2", id="prefill-ejected"),
+    ],
+)
+def test_min_decode_counts_only_live_engines(fleet, offer, roles, ejected):
+    controller = fleet(roles, min_decode=2)
+    controller.scheduler.eject(ejected, "drift")
+    offer(controller, 30, 1000, 10)
+
+    assert controller.step() is None
+    decision = last_decision(controller)
+    assert (decision["result"], decision["reason"]) == (
+        "held",
+        "min_decode blocks the adjacent split",
+    )
+    assert decision["role_floors_safe"] is False
+    assert controller.scheduler.roles.control_snapshot()["flips_refused"] == 0
+    assert len(controller.scheduler.live_instances(Role.DECODE)) == 2
 
 
 @pytest.fixture
@@ -498,6 +561,27 @@ def test_a_projected_ttft_breach_moves_a_decode_engine_to_prefill_at_once(queued
     assert (decision["trigger_rid"], decision["urgent_signals"]) == ("q2", 2)
     assert decision["projected_ttft_s"] == pytest.approx(3.52)
     assert queued.prefill_risk_pending is True
+
+
+def test_a_projected_ttft_breach_moves_to_prefill_in_a_decode_departure(queued, clock):
+    departure = Departure(-1, clock() - 30.0, moved=True)
+    queued.reactive.departure = departure
+    queued.note_prefill_risk(queued.monitor.waiting["q2"])
+
+    moved = queued.step(urgent=True)
+
+    assert (moved.role if moved else None) is Role.PREFILL
+    assert last_decision(queued)["eligibility_rule"] == "projected_ttft_recovery"
+    assert queued.reactive.departure == departure
+
+
+def test_a_slot_wait_refusal_in_a_prefill_departure_holds(refused, clock):
+    controller = refused()
+    controller.reactive.departure = Departure(1, clock() - 30.0, moved=True)
+    assert controller.note_slot_refusal() is True
+
+    assert controller.step(urgent=True) is None
+    assert last_decision(controller)["reason"] == "departure toward prefill holds the reverse move"
 
 
 def test_surge_releases_held_reverse_on_incomplete_demand(queued, clock):

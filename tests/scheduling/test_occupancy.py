@@ -123,7 +123,7 @@ def test_decode_occupancy_projects_residents_and_queued_handoffs(build, request_
     assert occupancy.ends == {("d1", "r0"): pytest.approx(1.0)}
 
 
-def test_a_single_leg_prefill_projects_no_handoff(build, request_for):
+def test_decode_occupancy_skips_single_leg_prefill(build, request_for):
     scheduler = build("PD", profile_fields={"tpot_slope": 0.0, "tpot_intercept": 0.01})
     scheduler.monitor.dispatched("p0", request_for("r1", 990, wanted_len=1, single_leg=True))
 
