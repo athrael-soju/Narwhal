@@ -83,6 +83,7 @@ The router writes one request row when a client request ends, whatever its outco
 | `decode_tpot_s` | float or null | Time from the first to the last output token, divided by `output_len - 1`. Null for fewer than two output tokens. |
 | `queue_wait_s` | float | Time waited in all queues. |
 | `queue_waits` | object | Time waited in each of the `admission`, `prefill` and `decode` queues. A stage the request never waited in is null. |
+| `queued_past_limit_s` | float | Time that decode legs waited past their [first-token limit](../../concepts/kv-handoff.md#first-token-limit) because they were queued on a busy engine, summed across attempts. `0.0` when no leg waited past its limit. |
 | `admission_price` | object or null | Latest TTFT price that admission computed. See [Admission price](#admission-price). |
 | `duration_s` | float | Time from arrival to the end of the request. |
 | `attempts` | integer | Dispatch attempts. |
@@ -158,6 +159,7 @@ For the status codes and error types of each outcome, see [Completion routes](..
 | `status` | integer or null | HTTP status of the engine error. |
 | `transient` | boolean | Whether the error is retryable. |
 | `output_started` | boolean | Whether the client had received output. |
+| `queued_past_limit_s` | float | Time that the attempt's decode leg waited past its first-token limit because it was queued. `0.0` when it did not. |
 | `retry_scheduled` | boolean | Whether the router scheduled a retry. |
 | `backoff_s` | float or null | Delay before the retry. |
 | `retry_reason` | string | `allowed`, or why no retry followed: `not_dispatched`, `output_started`, `attempt_limit`, `non_transient`, `original_deadline` or `shared_budget`. |
