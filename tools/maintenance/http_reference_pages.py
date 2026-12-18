@@ -77,7 +77,7 @@ AUTHENTICATION = "[Authentication](control.md#authentication)"
 LIFECYCLE_DOCUMENT = "[lifecycle document](../files/router-state.md#lifecycle-document)"
 MEMBERSHIP_ERRORS = "Every response carries the membership document. A refusal sets `error`."
 BUILDS_DOCUMENT = "[engine builds document](../files/router-state.md#engine-builds-document)"
-BUILD_ERRORS = f"Every response carries the {BUILDS_DOCUMENT}, with `error` set on a refusal."
+BUILD_ERRORS = f"Every response returns the {BUILDS_DOCUMENT}, with `error` set if refused."
 BODY_REFUSALS = (
     "HTTP 401 returns the `unauthenticated` error object. The router rejects a mismatched "
     'request body with HTTP 422 and `{"detail": [...]}`.'
@@ -671,10 +671,10 @@ CONTROL = Page(
         Route(
             "PUT",
             "/narwhal/engine-builds",
-            "Accepts a next engine build bound to the listed engines. Only bound engines may "
+            "Accepts a next engine build bound to the listed engines. Only bound engines can "
             "attest it. "
             + BODY_REFUSALS
-            + f" Other responses carry the {BUILDS_DOCUMENT}, with `error` set on refusal.",
+            + f" All other responses return the {BUILDS_DOCUMENT}, with `error` set if refused.",
             "The router validates `contract` against the fleet file's `engine_contract` rules and "
             "requires every attested backend field. Model and cache-geometry fields must stay "
             "unchanged (`model_architecture`, `model_dtype`, `kv_heads`, `head_size`, "
@@ -687,9 +687,9 @@ CONTROL = Page(
                 ("The router accepted the build", "200"),
                 ("No control token", "401"),
                 (
-                    "The fleet file lacks a complete `engine_contract`, the contract or engine "
-                    "list breaks a rule of this route, or the router refused the build. See "
-                    "[Engine builds](../../concepts/engine-lifecycle.md#engine-builds)",
+                    "The fleet file is missing a complete `engine_contract`, the contract or "
+                    "engine list is not allowed, or the router refused the build. See [Engine "
+                    "builds](../../concepts/engine-lifecycle.md#engine-builds)",
                     "409",
                 ),
                 (
@@ -741,12 +741,12 @@ CONTROL = Page(
             "POST",
             "/narwhal/engine-builds/pair",
             "Validates a bound prefill and decode engine against the next build and adds both in "
-            "one generation, or neither. "
+            "one generation, or rejects both. "
             + BODY_REFUSALS
-            + " Other responses carry the membership document, with `error` set on refusal.",
-            "Each object uses the router fleet file's engine schema without environment variable "
-            "references. The router runs join checks on both engines and a fabric check from "
-            "prefill to decode. See [Engine "
+            + " All other responses return the membership document, with `error` set if refused.",
+            "Each object uses the same fields as a fleet-file engine entry, without environment "
+            "variable references. The router runs join checks on both engines and a fabric check "
+            "from prefill to decode. See [Engine "
             "builds](../../concepts/engine-lifecycle.md#engine-builds).\n\n"
             + table(
                 STATUS,

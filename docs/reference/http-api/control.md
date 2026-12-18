@@ -126,7 +126,7 @@ Membership document: generation, engines and the result of the request.
 | `leaving` | list of strings | Engines that leave the membership once drained, sorted. |
 | `error` | string | Reason the request failed. Empty on success. |
 | `join` | object or null | Result of a join request. Null on the other requests, and on a join rejected with HTTP 422 for its body or with HTTP 503 before the router checked the entry. |
-| `pair` | list of objects or null | Per-engine results of a pair join (prefill first, then decode). Null on other requests, on HTTP 422 for an entry, and on HTTP 503 before the router checks the entries. |
+| `pair` | list of objects or null | Join results for both engines in a pair join (prefill first, then decode). Null on other requests, on HTTP 422 for an entry, and on HTTP 503 before the router checks the entries. |
 
 #### `engines[]`
 
@@ -289,7 +289,7 @@ Engine contract of the next build and the engines bound to it.
 
 ## `PUT /narwhal/engine-builds`
 
-Accepts a next engine build bound to the listed engines. Only bound engines may attest it. HTTP 401 returns the `unauthenticated` error object. The router rejects a mismatched request body with HTTP 422 and `{"detail": [...]}`. Other responses carry the [engine builds document](../files/router-state.md#engine-builds-document), with `error` set on refusal.
+Accepts a next engine build bound to the listed engines. Only bound engines can attest it. HTTP 401 returns the `unauthenticated` error object. The router rejects a mismatched request body with HTTP 422 and `{"detail": [...]}`. All other responses return the [engine builds document](../files/router-state.md#engine-builds-document), with `error` set if refused.
 
 ### Request body
 
@@ -310,13 +310,13 @@ The router validates `contract` against the fleet file's `engine_contract` rules
 | --- | :---: |
 | The router accepted the build | 200 |
 | No control token | 401 |
-| The fleet file lacks a complete `engine_contract`, the contract or engine list breaks a rule of this route, or the router refused the build. See [Engine builds](../../concepts/engine-lifecycle.md#engine-builds) | 409 |
+| The fleet file is missing a complete `engine_contract`, the contract or engine list is not allowed, or the router refused the build. See [Engine builds](../../concepts/engine-lifecycle.md#engine-builds) | 409 |
 | The body does not match the request fields, or its contract or engine IDs are invalid | 422 |
 | The router does not control the fleet | 503 |
 
 ## `POST /narwhal/engine-builds/promote`
 
-Promotes the next build to current once every member runs it, then attests all engines against the new contract. Every response carries the [engine builds document](../files/router-state.md#engine-builds-document), with `error` set on a refusal.
+Promotes the next build to current once every member runs it, then attests all engines against the new contract. Every response returns the [engine builds document](../files/router-state.md#engine-builds-document), with `error` set if refused.
 
 ### Response
 
@@ -331,7 +331,7 @@ The response has the fields of `GET /narwhal/engine-builds`.
 
 ## `DELETE /narwhal/engine-builds`
 
-Withdraws the next build when every member still runs the current build. Every response carries the [engine builds document](../files/router-state.md#engine-builds-document), with `error` set on a refusal.
+Withdraws the next build when every member still runs the current build. Every response returns the [engine builds document](../files/router-state.md#engine-builds-document), with `error` set if refused.
 
 ### Response
 
@@ -346,7 +346,7 @@ The response has the fields of `GET /narwhal/engine-builds`.
 
 ## `POST /narwhal/engine-builds/pair`
 
-Validates a bound prefill and decode engine against the next build and adds both in one generation, or neither. HTTP 401 returns the `unauthenticated` error object. The router rejects a mismatched request body with HTTP 422 and `{"detail": [...]}`. Other responses carry the membership document, with `error` set on refusal.
+Validates a bound prefill and decode engine against the next build and adds both in one generation, or rejects both. HTTP 401 returns the `unauthenticated` error object. The router rejects a mismatched request body with HTTP 422 and `{"detail": [...]}`. All other responses return the membership document, with `error` set if refused.
 
 ### Request body
 
@@ -409,7 +409,7 @@ GPU share of an engine that runs on a shared device.
 
 The response has the fields of `GET /narwhal/engines`.
 
-Each object uses the router fleet file's engine schema without environment variable references. The router runs join checks on both engines and a fabric check from prefill to decode. See [Engine builds](../../concepts/engine-lifecycle.md#engine-builds).
+Each object uses the same fields as a fleet-file engine entry, without environment variable references. The router runs join checks on both engines and a fabric check from prefill to decode. See [Engine builds](../../concepts/engine-lifecycle.md#engine-builds).
 
 | Outcome | Status |
 | --- | :---: |

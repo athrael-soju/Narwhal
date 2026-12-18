@@ -78,7 +78,7 @@ The router writes a temporary file in the directory of the state path and atomic
 | `on_next` | list of strings | Bound engines whose latest attestation matched the next build, sorted. |
 | `origin` | string or null | Contract fingerprint from the writing router's fleet file. |
 
-A router adopts `builds` (and uses `current` as its contract) when its fleet file's `engine_contract` matches `origin` or `current`. It ignores `builds` if `current` or `next` changes a model or cache-geometry field. A router with a lease or standby peer drops `next` and `bound` and logs a warning.
+On resume, the router uses `builds` and sets its contract to `current` when the fleet file's `engine_contract` matches `origin` or `current`. It ignores `builds` if `current` or `next` changes a model or cache-geometry field. A router with a lease or standby peer drops `next` and `bound` and logs a warning.
 
 ### Drain record
 
@@ -175,7 +175,7 @@ For how the routers use it, see [Engine-side fence](../../concepts/router-failov
 | | |
 | --- | --- |
 | Schema | `narwhal.residency-state`, version 1 |
-| Path | `narwhal-attest --residency-state`. `narwhal deploy` places `residency-state.msgpack` beside the [lease fence file](#lease-fence-file). |
+| Path | `narwhal-attest --residency-state`. `narwhal deploy` saves `residency-state.msgpack` in the same directory as the [lease fence file](#lease-fence-file). |
 | Written by | The engine's attestation sidecar |
 
 The sidecar writes this MessagePack file with owner-only permissions while its index is known. On startup, it removes temporary files from unfinished writes. For recovery behavior, see [Restart of the sidecar](../../concepts/prefix-residency.md#restart-of-the-sidecar).
@@ -243,7 +243,7 @@ Each entry of `engines` has these fields:
 | `leaving` | list of strings | Engines whose drain removes them, sorted. |
 | `error` | string | Error of the request. |
 | `join` | object or null | Result of a join request: `iid`, `joined`, `checks` and `failures`. Null on other requests. |
-| `pair` | list or null | Per-engine results of a pair join (prefill first, then decode), using the fields of `join`. Null on other requests. |
+| `pair` | list or null | Join results for both engines in a pair join (prefill first, then decode), using the same fields as `join`. Null on other requests. |
 
 For joins and leaves, see [Engine lifecycle and membership](../../concepts/engine-lifecycle.md).
 

@@ -40,7 +40,7 @@ The attestation sidecar of an engine subscribes to the cache events of that engi
 - A removed-blocks event removes identities.
 - A cleared event empties the index.
 
-Each event batch has a sequence number. When the sidecar starts, it asks the engine to replay every batch from sequence 0. A sidecar with a saved index asks only for the later batches, as in [Restart of the sidecar](#restart-of-the-sidecar). When the sidecar sees a gap, it asks for the missing batches. A vLLM engine keeps its last 1,000 batches for replay.
+Each event batch has a sequence number. On startup, the sidecar replays all batches from sequence 0, or only newer batches when it loads a saved index. See [Restart of the sidecar](#restart-of-the-sidecar). If it sees a gap, it requests the missing batches. A vLLM engine keeps its last 1,000 batches for replay.
 
 The index is `known` only while the sidecar has applied every batch since the cache was last empty. It becomes unknown, with a `reason`, when:
 
@@ -62,14 +62,14 @@ The sidecar serves the index on two routes:
 
 ### Restart of the sidecar
 
-When a sidecar restarts beside a running engine (after a crash or container replacement), it can recover its index from disk. `narwhal deploy` passes `--residency-state` so the sidecar saves its known index every 10 seconds while it changes, and again on shutdown. If a write takes over 0.5 seconds, the sidecar waits 20 times that duration before the next write. For the file's format, permissions, and contents, see [Residency state file](../reference/files/router-state.md#residency-state-file).
+When a sidecar restarts on a running engine, such as after a crash or container replacement, it can recover its index from disk. `narwhal deploy` passes `--residency-state` so the sidecar saves its known index every 10 seconds when it changes, and again on shutdown. If a write takes over 0.5 seconds, the sidecar waits 20 times as long before writing again. See [Residency state file](../reference/files/router-state.md#residency-state-file) for file format, permissions, and contents.
 
-On startup, the sidecar checks that the saved file matches the attested engine process, served model, and engine contract. If any differ, it ignores the file and replays from sequence 0, because a new engine process restarts batch numbering at 0. Otherwise it loads the saved index and requests all batches after the saved sequence:
+On startup, the sidecar checks that the saved file matches the running engine process, served model, and contract. If anything differs, it ignores the file and replays from sequence 0, because a new engine process resets batch numbers to 0. Otherwise, it loads the saved index and requests all batches after the saved sequence:
 
-- If the engine still holds those batches (within vLLM's 1,000-batch buffer), the sidecar applies them and marks the index `known` (`restored at sequence <n>`).
+- If those batches are still in the engine's replay buffer (1,000 batches on vLLM), the sidecar applies them and marks the index `known` (`restored at sequence <n>`).
 - If the engine dropped any batches, the sidecar marks the index unknown (`sequence gap after <n>`).
 
-The engine keeps serving while the sidecar recovers. Until the router reads a known snapshot with the sidecar's new `epoch`, it prices prefill on that engine as cold. A liveness sweep that runs while the sidecar is down still ejects the engine. See [Verification by the router](attestation.md#verification-by-the-router).
+The engine keeps serving while the sidecar recovers. Until the router reads a known snapshot under the sidecar's new `epoch`, it prices prefill on that engine as cold. If a liveness sweep runs while the sidecar is down, the router still ejects the engine. See [Verification by the router](attestation.md#verification-by-the-router).
 
 ## Cache views of the router
 
@@ -101,4 +101,4 @@ A cache can change while a request waits. The router matches the request against
 
 - `residency` in `GET /narwhal/state` reports each view: `known`, `reason`, `epoch`, `sequence`, `block_size`, the resident blocks of each cache group and the number of full snapshots in `resyncs`. See [State route](../reference/http-api/state.md).
 - A request's journal row has `cached_tokens` for each engine and `cache_placement` for the choice. See [Request journal](../reference/files/journal.md).
-- On startup, the sidecar logs `narwhal-attest: restored the residency index at sequence <n> from <path>` after loading a saved index, or `narwhal-attest: ignored the residency index in <path>: <reason>` when skipping it. When a save fails, it logs `cannot save the residency index to <path>: <error>` once until a later write succeeds.
+- On startup, the sidecar logs `narwhal-attest: restored the residency index at sequence <n> from <path>` when it loads a saved index, or `narwhal-attest: ignored the residency index in <path>: <reason>` when it skips the file. If saving fails, it logs `cannot save the residency index to <path>: <error>` once until a later write succeeds.

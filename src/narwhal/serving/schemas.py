@@ -1174,9 +1174,9 @@ class MembershipOut(BaseModel):
     )
     pair: list[JoinOut] | None = Field(
         default=None,
-        description="Per-engine results of a pair join (prefill first, then decode). Null on "
-        "other requests, on HTTP 422 for an entry, and on HTTP 503 before the router checks "
-        "the entries",
+        description="Join results for both engines in a pair join (prefill first, then decode). "
+        "Null on other requests, on HTTP 422 for an entry, and on HTTP 503 before the router "
+        "checks the entries",
     )
 
 
