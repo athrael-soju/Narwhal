@@ -86,7 +86,7 @@ The launcher sets `--attention-backend triton`. SGLang uses Triton for prefill o
 | 0.5.23 and later, before 1.0.0 | 1 | Triton | `flashinfer` |
 | Before 0.5.23 | 1 | Triton | Triton |
 
-Discovery reads the GPU name that `nvidia-smi` reports. Blackwell GPUs here are the B100, B200, GB200, B300 and GB300, because SGLang runs `trtllm_mha` only on GPUs of compute capability 10. Other Blackwell cards, such as the RTX PRO 6000, get page size 1. Discovery counts a pre-release or development build as the release before it. `NARWHAL_BLOCK_SIZE` sets another page size, and `NARWHAL_ENGINE_ARGS` can set either backend option.
+Discovery reads the GPU name that `nvidia-smi` reports. Blackwell GPUs here are the B100, B200, GB200, B300 and GB300, the compute capability 10 GPUs where SGLang defaults to `trtllm_mha`. Other Blackwell cards, such as the RTX PRO 6000, get page size 1. Discovery counts a pre-release or development build as the release before it. `NARWHAL_BLOCK_SIZE` sets another page size, and `NARWHAL_ENGINE_ARGS` can set either backend option.
 
 On one B200 GPU serving Qwen3.8-27B, SGLang 1.0.0 prefilled an uncached 30,000-token prompt in 2.574 s with Triton and 1.833 s with FlashInfer, both at page size 1. With `trtllm_mha` at page size 64 it took 1.460 s. All three backends produced the same greedy output.
 
