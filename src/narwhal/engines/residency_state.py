@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import contextlib
 import logging
 from pathlib import Path
 
 import msgpack  # type: ignore[import-untyped]
 
 from ..contracts import RESIDENCY_STATE, validate_document, versioned
-from ..files import replace_private
+from ..files import pending_names, replace_private
 from .attestation import EngineIdentity
 from .residency import ResidencyIndex
 
@@ -29,7 +30,15 @@ class ResidencyState:
         self.failing = False
 
     def restore(self, index: ResidencyIndex) -> bool:
-        """Load the saved index of the same engine process into an empty index."""
+        """Load the saved index of the same engine process into an empty index.
+
+        It first deletes the temporary files of writes that a stopped sidecar left unfinished.
+        """
+        pending = pending_names(self.path.name)
+        with contextlib.suppress(OSError):
+            for stale in self.path.parent.iterdir():
+                if pending.fullmatch(stale.name):
+                    stale.unlink(missing_ok=True)
         try:
             raw = self.path.read_bytes()
         except FileNotFoundError:
@@ -38,6 +47,7 @@ class ResidencyState:
             document = msgpack.unpackb(raw, raw=False, strict_map_key=False)
         except (ValueError, TypeError, msgpack.UnpackException) as exc:
             raise ValueError(f"unreadable msgpack: {exc}") from exc
+        del raw  # frees the file contents before the index is rebuilt from the decoded copy
         validate_document(document, RESIDENCY_STATE)
         if document.get("engine") != self.engine:
             raise ValueError("it belongs to another engine process")

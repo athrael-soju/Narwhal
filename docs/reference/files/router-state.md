@@ -183,7 +183,9 @@ For how the routers use it, see [Engine-side fence](../../concepts/router-failov
 | Path | `narwhal-attest --residency-state`. `narwhal deploy` sets it to `residency-state.msgpack` in the directory of the [lease fence file](#lease-fence-file). |
 | Written by | The attestation sidecar of the engine |
 
-The sidecar writes the file in MessagePack while its residency index is known. A sidecar that starts beside the same engine process loads it. See [Restart of the sidecar](../../concepts/prefix-residency.md#restart-of-the-sidecar).
+The sidecar writes the file in MessagePack, with owner-only permissions, while its residency index is known. A sidecar that starts beside the same engine process loads it, and deletes the temporary files of writes that a stopped sidecar left unfinished. See [Restart of the sidecar](../../concepts/prefix-residency.md#restart-of-the-sidecar).
+
+For SGLang, `index` holds the token IDs of each cached page, so the file contains cached prompts as token IDs. Diagnostic bundles leave the file out.
 
 | Field | Type | Meaning |
 | --- | --- | --- |

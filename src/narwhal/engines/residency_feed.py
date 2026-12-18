@@ -70,7 +70,8 @@ class ResidencyFeed:
         self._stop.set()
         self._thread.join(timeout=5)
         self._context.term()
-        if self.state is not None:
+        # A thread that is still running could apply an event while the index is copied.
+        if self.state is not None and not self._thread.is_alive():
             self.state.save(self.index)
 
     def _save(self) -> None:

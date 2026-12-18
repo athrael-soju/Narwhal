@@ -82,3 +82,16 @@ def test_a_failed_save_warns_once_and_leaves_the_index_known(tmp_path, caplog):
 
     warnings = [r for r in caplog.records if "cannot save the residency index" in r.getMessage()]
     assert (len(warnings), state.saved, found.snapshot()["known"]) == (1, None, True)
+
+
+@pytest.mark.parametrize("saved", [True, False], ids=["saved", "first-write-unfinished"])
+def test_restore_deletes_the_temporary_files_of_unfinished_writes(path, saved):
+    if saved:
+        ResidencyState(path, ENGINE).save(known(0))
+    stale = path.with_name(f".{path.name}.4242.{'0' * 16}")
+    stale.write_bytes(b"partial")
+    other = path.with_name(f".{path.name}.notes")
+    other.write_bytes(b"kept")
+
+    assert ResidencyState(path, ENGINE).restore(ResidencyIndex("m", "t")) is saved
+    assert (stale.exists(), other.exists()) == (False, True)

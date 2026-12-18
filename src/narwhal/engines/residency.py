@@ -43,6 +43,10 @@ def _records(value: Any, width: int, name: str) -> list[list[Any]]:
     return value
 
 
+def _shared(shared: dict[Any, Any], value: Any) -> Any:
+    return shared.setdefault(value, value)
+
+
 def _count(value: Any, name: str) -> int:
     if _typed(value, int, name) < 1:
         raise ValueError(f"saved {name} must be positive")
@@ -102,6 +106,12 @@ class PageRuns:
         """Forget every tracked page."""
         self._pages.clear()
 
+    def copy(self) -> PageRuns:
+        """Runs that track the same pages in a map of their own."""
+        runs = PageRuns(self.min_tokens)
+        runs._pages = self._pages.copy()
+        return runs
+
     def state(self) -> list[list[Any]]:
         """Tracked pages as plain lists, in the form that `restore` reads."""
         return [
@@ -117,17 +127,21 @@ class PageRuns:
             for key, page in self._pages.items()
         ]
 
-    def restore(self, saved: Any) -> None:
-        """Replace the tracked pages with pages that `state` returned."""
+    def restore(self, saved: Any, shared: dict[Any, Any] | None = None) -> None:
+        """Replace the tracked pages with pages that `state` returned.
+
+        `shared` maps each decoded hash to the one object that the restored contents keep.
+        """
+        shared = {} if shared is None else shared
         pages: dict[Hashable, _Page] = {}
         for key, parent, tokens, offset, run_parent, extras, copies in _records(saved, 7, "pages"):
             if not isinstance(tokens, list) or not all(type(t) is int for t in tokens):
                 raise ValueError("saved page tokens must be integers")
-            pages[_typed(key, (bytes, int), "page hash")] = _Page(
-                _typed(parent, (bytes, int), "page parent", optional=True),
+            pages[_shared(shared, _typed(key, (bytes, int), "page hash"))] = _Page(
+                _shared(shared, _typed(parent, (bytes, int), "page parent", optional=True)),
                 tuple(tokens),
                 _typed(offset, int, "page offset"),
-                _typed(run_parent, (bytes, int), "run parent", optional=True),
+                _shared(shared, _typed(run_parent, (bytes, int), "run parent", optional=True)),
                 None if extras is None else tuple(_typed(extras, list, "page extras")),
                 _count(copies, "page copies"),
             )
@@ -352,22 +366,31 @@ class ResidencyIndex:
                 self.sequence = -1
 
     def state(self) -> dict[str, Any] | None:
-        """Contents of the index as plain values for `restore`, or None while they are unknown."""
+        """Contents of the index as plain values for `restore`, or None while they are unknown.
+
+        Only the thread that applies events may call it. The lock covers shallow copies of the
+        maps, and the lists are built from the copies after the lock is released.
+        """
         with self._lock:
             if not self.known or self.sequence is None:
                 return None
-            return {
+            head = {
                 "model": self.model,
                 "tokenizer": self.tokenizer,
                 "sequence": self.sequence,
                 "block_size": self.block_size,
-                "groups": [
-                    [key, group.kind, group.window, [[h, *e] for h, e in group.blocks.items()]]
-                    for key, group in self._groups.items()
-                ],
-                "named": [[h, identity] for h, identity in self._named.items()],
-                "pages": None if self._runs is None else self._runs.state(),
             }
+            groups = [(key, g.kind, g.window, g.blocks.copy()) for key, g in self._groups.items()]
+            named = self._named.copy()
+            runs = None if self._runs is None else self._runs.copy()
+        return head | {
+            "groups": [
+                [key, kind, window, [[h, *e] for h, e in blocks.items()]]
+                for key, kind, window, blocks in groups
+            ],
+            "named": [[h, identity] for h, identity in named.items()],
+            "pages": None if runs is None else runs.state(),
+        }
 
     def restore(self, state: Any) -> None:
         """Load contents that `state` returned for the same engine, before any event applies."""
@@ -383,6 +406,8 @@ class ResidencyIndex:
         block_size = state.get("block_size")
         if block_size is not None:
             _count(block_size, "block size")
+        # Decoding makes an object for each occurrence of a hash, and the index keeps one per value.
+        shared: dict[Any, Any] = {}
         groups: dict[int | None, _Group] = {}
         for key, kind, window, blocks in _records(state.get("groups"), 4, "groups"):
             group = _Group(
@@ -390,8 +415,8 @@ class ResidencyIndex:
                 _typed(window, int, "sliding window", optional=True),
             )
             for block_hash, identity, copies in _records(blocks, 3, "blocks"):
-                identity = _typed(identity, bytes, "identity", optional=True)
-                group.blocks[_typed(block_hash, (bytes, int), "block hash")] = [
+                identity = _shared(shared, _typed(identity, bytes, "identity", optional=True))
+                group.blocks[_shared(shared, _typed(block_hash, (bytes, int), "block hash"))] = [
                     identity,
                     _count(copies, "block copies"),
                 ]
@@ -401,14 +426,16 @@ class ResidencyIndex:
         if sum(len(group.blocks) for group in groups.values()) > self.max_blocks:
             raise ValueError(f"saved index has more than {self.max_blocks} resident blocks")
         named = {
-            _typed(block_hash, (bytes, int), "block hash"): _typed(identity, bytes, "identity")
+            _shared(shared, _typed(block_hash, (bytes, int), "block hash")): _shared(
+                shared, _typed(identity, bytes, "identity")
+            )
             for block_hash, identity in _records(state.get("named"), 2, "names")
         }
         with self._lock:
             if self.sequence is not None:
                 raise ValueError("the index has applied cache events")
             if self._runs is not None:
-                self._runs.restore(state["pages"])
+                self._runs.restore(state["pages"], shared)
                 if len(self._runs) > self.max_pages:
                     self._runs.clear()
                     raise ValueError(f"saved index tracks more than {self.max_pages} cache pages")

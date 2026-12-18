@@ -416,6 +416,44 @@ def test_main_fails_with_status_2_for_a_weak_attestation_key(document, tmp_path,
     assert str(weak) in capsys.readouterr().err
 
 
+def test_main_restores_the_saved_index_before_it_starts_the_feed(
+    document, identity, tmp_path, attestation_key, monkeypatch, capsys
+):
+    path = tmp_path / "residency-state.msgpack"
+    saved = ResidencyIndex("m", document.contract.fingerprint())
+    saved.apply(0, [StoredBlocks((1,), None, (5, 6), 2)])
+    saved.apply(1, [StoredBlocks((2,), 1, (7, 8), 2)])
+    ResidencyState(path, identity).save(saved)
+    feeds: list[tuple[ResidencyIndex, ResidencyState]] = []
+
+    class Feed:
+        def __init__(self, index, *endpoints, state, **options) -> None:
+            feeds.append((index, state))
+
+        def start(self) -> None:
+            """Start nothing."""
+
+        def stop(self) -> None:
+            """Stop nothing."""
+
+    async def engine_identity(*args, **kwargs) -> EngineIdentity:
+        return identity
+
+    monkeypatch.setattr(attestation_server, "fetch_engine_identity", engine_identity)
+    monkeypatch.setattr(attestation_server, "ResidencyFeed", Feed)
+    monkeypatch.setattr(attestation_server.uvicorn, "run", lambda app, **options: None)
+    argv = [
+        *base_argv(written_document(document, tmp_path), attestation_key),
+        *("--kv-events", str(tmp_path), "--model", "m", "--residency-state", str(path)),
+    ]
+
+    assert main(argv) == 0
+    ((index, state),) = feeds
+    assert (index.snapshot()["known"], index.reason) == (True, "restored at sequence 1")
+    assert (state.path, state.saved) == (path, 1)
+    assert "restored the residency index at sequence 1" in capsys.readouterr().err
+
+
 def test_main_fails_with_status_1_when_the_engine_process_is_unreadable(
     document, tmp_path, attestation_key, capsys
 ):

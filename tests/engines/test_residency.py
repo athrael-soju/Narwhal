@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import threading
+
 import pytest
 
 from narwhal.engines.kv_events import CacheCleared, RemovedBlocks, StoredBlocks
 from narwhal.engines.prefix import CacheNamespace, block_identities
-from narwhal.engines.residency import ResidencyIndex, cached_prefix_blocks
+from narwhal.engines.residency import PageRuns, ResidencyIndex, cached_prefix_blocks
 
 NAMESPACE = CacheNamespace("m", "t")
 TOKENS = (1, 2, 3, 4)
@@ -310,6 +312,35 @@ def test_only_a_known_index_saves_and_only_an_empty_index_restores():
     assert (ResidencyIndex("m", "t").state(), lost.state()) == (None, None)
     with pytest.raises(ValueError, match="applied cache events"):
         index([store()]).restore(index([store()]).state())
+
+
+def test_a_reader_waits_only_while_the_saved_contents_are_copied(monkeypatch):
+    found = index([store((1, 2, 3, 4), (1, 2, 3, 4, 5, 6, 7, 8), size=2)], min_block_tokens=4)
+    building, release = threading.Event(), threading.Event()
+    build = PageRuns.state
+
+    def paused(runs: PageRuns) -> list:
+        building.set()
+        release.wait(5)
+        return build(runs)
+
+    monkeypatch.setattr(PageRuns, "state", paused)
+    saved: list[dict | None] = []
+    saver = threading.Thread(target=lambda: saved.append(found.state()))
+    saver.start()
+    building.wait(5)
+    reader = threading.Thread(target=found.snapshot)
+    reader.start()
+    reader.join(1)
+    blocked = reader.is_alive()
+    release.set()
+    saver.join(5)
+    reader.join(5)
+    restored = ResidencyIndex("m", "t", min_block_tokens=4)
+    restored.restore(saved[0])
+
+    assert blocked is False
+    assert sorted(resident(restored)) == sorted(resident(found))
 
 
 A, B, C, D = b"a", b"b", b"c", b"d"

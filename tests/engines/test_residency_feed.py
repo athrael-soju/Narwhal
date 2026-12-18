@@ -6,10 +6,12 @@ import threading
 from collections import deque
 
 import msgpack
+import pytest
 import zmq
 
 from narwhal.backends.vllm.kv_events import VllmKvEvents
 from narwhal.engines.attestation import EngineIdentity
+from narwhal.engines.kv_events import StoredBlocks
 from narwhal.engines.prefix import CacheNamespace, block_identities
 from narwhal.engines.residency import ResidencyIndex
 from narwhal.engines.residency_feed import ResidencyFeed
@@ -212,3 +214,35 @@ def test_a_running_feed_saves_the_index_before_it_stops(replay, tmp_path):
     feed.stop()
 
     assert (written, restored, saved.snapshot()["sequence"]) == (True, True, 2)
+
+
+class Thread:
+    """Feed thread that is or is not still running after its join timeout."""
+
+    def __init__(self, alive: bool) -> None:
+        self.alive = alive
+
+    def join(self, timeout: float | None = None) -> None:
+        """Return at once, as a join that timed out does."""
+
+    def is_alive(self) -> bool:
+        """Whether the thread still runs."""
+        return self.alive
+
+
+@pytest.mark.parametrize(("alive", "written"), [(False, True), (True, False)])
+def test_stop_saves_the_index_only_after_the_feed_thread_ends(tmp_path, alive, written):
+    index = ResidencyIndex("m", "t")
+    index.apply(0, [StoredBlocks((11,), None, (1, 2), 2)])
+    feed = ResidencyFeed(
+        index,
+        "tcp://127.0.0.1:1",
+        None,
+        decoder=VllmKvEvents(),
+        state=ResidencyState(tmp_path / "state", ENGINE),
+    )
+    feed._thread = Thread(alive)  # type: ignore[assignment]
+
+    feed.stop()
+
+    assert (tmp_path / "state").exists() is written
