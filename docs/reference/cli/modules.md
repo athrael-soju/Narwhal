@@ -227,7 +227,7 @@ python -m narwhal.deployment.attestation_contract.cli finalize-fleet [-h] --flee
 
 Serve the endpoint picker that sends each request of a Gateway API Inference Extension pool to the router that holds the router Lease.
 
-The Helm chart runs this command in the endpoint picker Deployment. For the task, see [Serving through a gateway](../../deploy/gateway.md).
+The Helm chart runs this command in the endpoint picker Deployment. For the task, see [Gateway API and Istio](../../integrations/gateway.md).
 
 ```text
 python -m narwhal.gateway.cli [-h] [--lease LEASE] --pod POD [--router-port ROUTER_PORT]

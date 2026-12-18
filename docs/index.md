@@ -65,6 +65,12 @@ It runs on an NVIDIA GPU, an Apple silicon GPU, or the CPU alone. The [local qui
 
     Take each target from nothing to a running fleet, rerun a deployment and verify a release.
 
+-   [Integrations](integrations/index.md)
+
+    ---
+
+    Configure vLLM, SGLang, TensorRT-LLM, llama.cpp, KV transports, OpenAI clients, gateways, monitoring, and model storage.
+
 -   [Measure](measure/index.md)
 
     ---
