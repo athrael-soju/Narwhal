@@ -6,7 +6,7 @@ import asyncio
 import json
 import math
 from collections.abc import AsyncGenerator, Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, TypeVar
 
 import httpx
@@ -346,6 +346,10 @@ def _decode_slot_check(
     headroom = router.scheduler.slot_headroom.seconds(SLOT_HEADROOM_SHARE * router.cfg.slo.ttft_s)
     ready_s = router.scheduler.prefill_ready_s(req, prefill)
     builds = router.scheduler.builds
+    # Placement skips decode engines with a stale path from this prefill engine even when every
+    # fresh one is full, so admission must not count their seats.
+    leg = replace(req, phase=Phase.DECODE, prefill_instance=prefill.iid)
+    stale = router.scheduler.stale_decode_engines(leg, state.failed_engines["decode"])
     check = decode_check(
         router.scheduler,
         req,
@@ -357,6 +361,7 @@ def _decode_slot_check(
         post_seat_s=own if own is not None and router.engines.kv.concurrent else 0.0,
         slot_headroom_s=headroom,
         build=None if builds is None else builds.get(prefill.iid),
+        exclude=stale,
     )
     if state.admission_price is not None:
         state.admission_price["slot_wait_s"] = check.slot_wait_s
