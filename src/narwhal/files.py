@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import os
 import re
 import secrets
 import stat
+from collections.abc import Iterator
 from pathlib import Path
+from typing import BinaryIO
 
 FLAGS = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
 
@@ -37,17 +40,24 @@ def write_once(path: Path, data: bytes | str, mismatch: str) -> None:
 
 
 def pending_names(name: str) -> re.Pattern[str]:
-    """Filename pattern for temporary files created by `replace_private`."""
+    """Filename pattern for temporary files created by `private_replacement`."""
     return re.compile(rf"\.{re.escape(name)}\.\d+\.[0-9a-f]{{16}}")
 
 
 def replace_private(path: Path, data: bytes | str) -> None:
     """Replace a file atomically with private content that is synced to disk."""
+    with private_replacement(path) as stream:
+        stream.write(_encoded(data))
+
+
+@contextlib.contextmanager
+def private_replacement(path: Path) -> Iterator[BinaryIO]:
+    """Stream whose private content replaces a file atomically when the block ends without error."""
     pending = path.with_name(f".{path.name}.{os.getpid()}.{secrets.token_hex(8)}")
     try:
         descriptor = os.open(pending, FLAGS, 0o600)
         with os.fdopen(descriptor, "wb") as stream:
-            stream.write(_encoded(data))
+            yield stream
             stream.flush()
             os.fsync(stream.fileno())
         os.replace(pending, path)

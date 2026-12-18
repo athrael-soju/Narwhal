@@ -243,7 +243,7 @@ REASONING = (6, 200, 800)
     ("earlier", "phase", "pass_s", "headings", "counts"),
     [
         ((), LONG, 1.0, [1, 1, 1], [3, 1, 3]),
-        ((LONG,), (4, 380, 1000), 1.0, [-1, -1], [3, 3]),
+        ((LONG,), (4, 380, 1000), 1.0, [-1, -1], [1, 3]),
         ((LONG,), (5, 300, 800), 1.0, [-1], [3]),
         ((LONG,), (6, 210, 800), 1.0, [-1, -1], [3, 3]),
         ((DOCUMENTS,), CHAT, 1.0, [-1] * 5, [1, 1, 1, 1, 3]),
@@ -271,6 +271,20 @@ def test_phase_change_settles_within_60_s(
     assert [heading for _, heading in moves] == headings
     assert required[-len(moves) :] == counts
     assert moves[-1][0] - shifted <= 60.0
+
+
+# Ten seconds into the code phase, recent demand leaves four prefill engines at a TTFT ratio of
+# 0.75, above shrink, and four decode engines at a TPOT ratio of 1.80, above expand.
+def test_decode_surge_at_phase_change_moves_to_decode_at_once(phases, clock, required):
+    phases(300, *CHAT)
+    phases(300, 4, 1200, 300)
+    shifted = clock()
+
+    moves = phases(30, 4, 600, 1000)
+
+    assert moves[0][1] == -1
+    assert round(moves[0][0] - shifted, 3) == 15.0
+    assert required[-len(moves)] == 1
 
 
 def test_phase_change_holds_split_both_roles_need(phases):
@@ -376,20 +390,21 @@ def test_single_long_prompt_holds_reverse_of_decode_departure(phases):
 
 
 @pytest.mark.parametrize(
-    ("steady", "burst", "seconds", "heading"),
-    [(DOCUMENTS, (4, 700, 1000), 30, -1), (CHAT, DOCUMENTS, 15, 1)],
+    ("steady", "burst", "seconds", "expected"),
+    [
+        # The burst leaves three decode engines above expand, so the first move comes 10 s in.
+        (DOCUMENTS, (4, 700, 1000), 30, [(-1, True), (-1, True), (1, False), (1, False)]),
+        (CHAT, DOCUMENTS, 15, [(1, True), (-1, False)]),
+    ],
     ids=["decode-30-s", "prefill-15-s"],
 )
-def test_burst_departure_stops_when_burst_ends(phases, clock, steady, burst, seconds, heading):
+def test_burst_departure_stops_when_burst_ends(phases, clock, steady, burst, seconds, expected):
     phases(300, *steady)
     started = clock()
 
     moves = phases(seconds, *burst) + phases(200, *steady)
 
-    assert [(move, at - started <= seconds) for at, move in moves] == [
-        (heading, True),
-        (-heading, False),
-    ]
+    assert [(move, at - started <= seconds) for at, move in moves] == expected
 
 
 def test_move_into_favored_split_waits_confirmation_period(phases, required):
@@ -489,7 +504,7 @@ def test_monitor_stall_keeps_moves_to_decode_one_cooldown_apart(phases, clock):
 
 @pytest.mark.parametrize(
     ("long_s", "after_s"),
-    [(36, 24.975), (120, 40.959), (124, 16.983)],
+    [(36, 24.975), (120, 40.959), (124, 11.988)],
     ids=["lead", "unsettled", "settled"],
 )
 def test_early_monitor_passes_keep_reverse_move_time(phases, clock, long_s, after_s):

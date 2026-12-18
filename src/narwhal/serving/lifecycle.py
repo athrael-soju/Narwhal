@@ -52,6 +52,8 @@ class RequestLifecycle:
         self.retry_credited = False
         self.phase = "admission"
         self.queue_waits: dict[str, float] = {}
+        self.queued_past_limit_s = 0.0
+        self.attempt_queued_s = 0.0
         self.admission_price: dict[str, Any] | None = None
         self.slot_wait_first_s: float | None = None
         self.decode_seat_at: float | None = None
@@ -161,6 +163,11 @@ class RequestLifecycle:
         """Add queue wait time to a stage."""
         self.queue_waits[stage] = self.queue_waits.get(stage, 0.0) + seconds
 
+    def waited_past_limit(self, seconds: float) -> None:
+        """Add time that a queued decode leg waited past its first-token limit."""
+        self.queued_past_limit_s += seconds
+        self.attempt_queued_s += seconds
+
     def begin_attempt(self) -> None:
         """Start a dispatch attempt and clear the timings of the previous one."""
         self.attempts += 1
@@ -206,9 +213,11 @@ class RequestLifecycle:
             "status": getattr(exc, "status", None),
             "transient": retryable,
             "output_started": self.output_started,
+            "queued_past_limit_s": self.attempt_queued_s,
             "retry_scheduled": False,
             "backoff_s": None,
         }
+        self.attempt_queued_s = 0.0
         self.attempt_failures.append(failure)
         router.attempt_failures[self.phase, reason] += 1
         if not self.dispatched:
@@ -372,6 +381,7 @@ class RequestLifecycle:
             "decode_tpot_s": decode_tpot_s,
             "queue_wait_s": self.queue_wait_s,
             "queue_waits": {stage: self.queue_waits.get(stage) for stage in QUEUE_STAGES},
+            "queued_past_limit_s": self.queued_past_limit_s,
             "admission_price": self.admission_price,
             "duration_s": router._clock() - self.arrived,
             "attempts": self.attempts,
