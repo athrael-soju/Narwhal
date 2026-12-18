@@ -239,6 +239,8 @@ class PageRuns:
         for block_hash in event.block_hashes:
             page = self._pages.get(block_hash)
             if page is None:
+                # A page of at least min_tokens passed through _store untracked as its own block.
+                ends.append(block_hash)
                 continue
             page.copies -= 1
             if page.copies == 0:

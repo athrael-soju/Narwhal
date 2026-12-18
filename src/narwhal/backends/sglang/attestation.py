@@ -25,6 +25,7 @@ SERVER_FIELDS = (
     "kv_cache_dtype",
     "attention_backend",
     "decode_attention_backend",
+    "prefill_attention_backend",
     "page_size",
     "disaggregation_transfer_backend",
     "speculative_algorithm",
@@ -102,6 +103,10 @@ def attestation_evidence(context: AttestationContext) -> AttestationEvidence:
         raise ValueError("Live page size differs from the launch plan")
     if server.get("decode_attention_backend") != option(plan["args"], "--decode-attention-backend"):
         raise ValueError("Live decode attention backend differs from the launch plan")
+    if server.get("prefill_attention_backend") != option(
+        plan["args"], "--prefill-attention-backend"
+    ):
+        raise ValueError("Live prefill attention backend differs from the launch plan")
     env = engine_environment(run, plan, context.identity)
     contract = {
         "connector_version": 0,

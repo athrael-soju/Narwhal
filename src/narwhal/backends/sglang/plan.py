@@ -12,7 +12,13 @@ from ...deployment.launch_engine.plan import (
     check_versions_and_dtype,
     option,
 )
-from ...deployment.launch_engine.settings import LaunchSettings, Setting, check_settings, switch
+from ...deployment.launch_engine.settings import (
+    LaunchSettings,
+    Setting,
+    check_settings,
+    count,
+    switch,
+)
 from ...deployment.launch_engine.settings import serve_args as render
 
 CONNECTORS = ("mooncake",)
@@ -21,6 +27,15 @@ TRANSFER_PACKAGES = {"mooncake": "mooncake-transfer-engine"}
 CUDA_BUILD_SUFFIX = r"-cu(?:da)?[0-9]+"
 _CUDA_BUILD = re.compile(CUDA_BUILD_SUFFIX)
 PAGE_SIZE = 1
+PAGE_SIZES = (1, 16, 32, 64, 128)
+# SGLang 1.0.0 launches these backends at page size 64 when the launch asks for another size.
+BACKEND_PAGE_SIZES = {
+    "trtllm_mha": (16, 32, 64, 128),
+    "trtllm_mla": (32, 64),
+    "cutedsl_mla": (32, 64),
+    "flashmla": (64,),
+    "hpc_ops": (64,),
+}
 ATTENTION_BACKEND = "triton"
 MAX_RUNNING_REQUESTS = 256
 KV_CACHE_DTYPES = ("auto", "fp8_e4m3")
@@ -38,6 +53,7 @@ VALUE_OPTIONS = {
     "--max-mamba-cache-size",
     "--mamba-radix-cache-strategy",
     "--decode-attention-backend",
+    "--prefill-attention-backend",
 }
 FLAG_OPTIONS = {
     "--trust-remote-code",
@@ -72,7 +88,7 @@ SETTINGS = LaunchSettings(
     remote_code_flag="--trust-remote-code",
     kv_events_fields={"buffer_steps": 1000},
     settings={
-        "block_size": Setting(flag="--page-size", fixed=PAGE_SIZE),
+        "block_size": Setting(flag="--page-size", default=PAGE_SIZE),
         "max_sequences": Setting(
             flag="--max-running-requests",
             default=MAX_RUNNING_REQUESTS,
@@ -125,7 +141,43 @@ def validate_runtime(runtime: dict) -> None:
     )
     if repeated:
         raise ValueError(f"runtime.extra_args repeats {', '.join(repeated)}")
+    check_page_size(args, count(runtime, SETTINGS, "block_size") or PAGE_SIZE)
     check_environment(runtime.get("environment", {}), MANAGED_ENV, ENV_PREFIXES)
+
+
+def check_page_size(args: list[str], page: int) -> None:
+    """Reject a page size and engine arguments that SGLang refuses or launches at another size."""
+    if page not in PAGE_SIZES:
+        raise ValueError(f"runtime.block_size must be {sizes(PAGE_SIZES)}")
+    for flag in ("--prefill-attention-backend", "--decode-attention-backend"):
+        backend = option(args, flag)
+        allowed = BACKEND_PAGE_SIZES.get(backend or "")
+        if allowed is not None and page not in allowed:
+            raise ValueError(
+                f"{flag} {backend} needs runtime.block_size {sizes(allowed)}. SGLang would launch "
+                f"it at page size 64 instead of {page}, and the engine would fail attestation"
+            )
+    chunk = option(args, "--chunked-prefill-size")
+    if chunk is not None:
+        if not re.fullmatch(r"-?[0-9]+", chunk):
+            raise ValueError("--chunked-prefill-size must be an integer")
+        if int(chunk) > 0 and int(chunk) % page:
+            raise ValueError(
+                f"--chunked-prefill-size {chunk} must be a multiple of runtime.block_size {page}, "
+                "because SGLang refuses to start a prefill engine otherwise"
+            )
+    if option(args, "--mamba-radix-cache-strategy") == "no_buffer" and page != 1:
+        raise ValueError(
+            f"--mamba-radix-cache-strategy no_buffer needs runtime.block_size 1, because SGLang "
+            f"refuses that strategy at page size {page}"
+        )
+
+
+def sizes(values: tuple[int, ...]) -> str:
+    """Page sizes listed for a message."""
+    if len(values) == 1:
+        return str(values[0])
+    return ", ".join(str(value) for value in values[:-1]) + f" or {values[-1]}"
 
 
 def transfer_package(connector_name: str, packages: dict) -> str | None:

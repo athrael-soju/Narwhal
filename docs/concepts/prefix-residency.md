@@ -53,7 +53,7 @@ The index stays unknown until the engine clears its cache. Narwhal never clears 
 
 While the sidecar replays missed batches, it reports the index as unknown with the reason `replaying buffered history`. Its snapshot lists no cached blocks until replay finishes, so the router prices prefill on that engine as cold.
 
-SGLang publishes events for pages smaller than 64 tokens. The index merges them into runs of at least 64 tokens and tracks the runs as blocks.
+SGLang publishes an event for each page. When pages hold fewer than 64 tokens, the index merges them into runs of at least 64 tokens and tracks the runs as blocks. It tracks a page of 64 tokens or more as one block.
 
 The sidecar serves the index on two routes:
 

@@ -195,6 +195,16 @@ def test_sglang_serve_launches_every_engine_as_a_switchable_prefill_engine(runti
     assert launcher("sglang").memory_fraction(args) == "0.5"
 
 
+def test_sglang_serve_launches_the_page_size_of_the_runtime(runtime):
+    paged = ["--prefill-attention-backend", "trtllm_mha"]
+    record = runtime("sglang", block_size=64, extra_args=paged)
+    launcher("sglang").validate_runtime(record)
+
+    args, _ = serve("sglang", record)
+
+    assert values(args, {"--page-size": ""}) == {"--page-size": "64"}
+
+
 def test_sglang_serve_records_an_operator_set_cap(runtime):
     args, transfer = serve("sglang", runtime("sglang", max_sequences=59))
 
