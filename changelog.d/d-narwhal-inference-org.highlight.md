@@ -1,0 +1,1 @@
+**New GitHub organization and registry:** Narwhal moved to `github.com/narwhal-inference/Narwhal` and publishes new container images and the Helm chart to `ghcr.io/narwhal-inference`. Releases signed under the old owner still verify.

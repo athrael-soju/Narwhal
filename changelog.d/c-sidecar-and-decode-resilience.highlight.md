@@ -1,0 +1,1 @@
+**Sidecar recovery and decode resilience:** Restarted vLLM sidecars restore their prefix index (2.4 s under load on an 8-GPU B200 fleet), while the router retries SGLang transfer refreshes, prefers fresh decode paths, and lets queued decode legs wait up to 3x their first-token limit.

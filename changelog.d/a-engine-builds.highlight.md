@@ -1,0 +1,1 @@
+**Next engine builds:** The router accepts, promotes, and withdraws a next engine build through `/narwhal/engine-builds` to replace engines without stopping traffic, pairing prefill and decode engines within one build.
