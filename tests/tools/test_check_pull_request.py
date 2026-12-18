@@ -154,11 +154,20 @@ def test_other_changes_need_no_review_context_issue_or_changelog_entry(title):
 
 
 @pytest.mark.parametrize(
-    ("kind", "labels", "skipped"),
-    [("Bot", [], True), ("User", ["guide-exempt"], True), ("User", ["bug"], False)],
+    ("kind", "labels", "merged", "skipped"),
+    [
+        ("Bot", [], False, True),
+        ("User", ["guide-exempt"], False, True),
+        ("User", ["bug"], True, True),
+        ("User", ["bug"], False, False),
+    ],
 )
-def test_bots_and_the_exempt_label_skip_the_check(kind, labels, skipped):
-    pull = {"user": {"type": kind}, "labels": [{"name": name} for name in labels]}
+def test_merged_pulls_bots_and_the_exempt_label_skip_the_check(kind, labels, merged, skipped):
+    pull = {
+        "user": {"type": kind},
+        "labels": [{"name": name} for name in labels],
+        "merged": merged,
+    }
 
     assert (exemption(pull) is not None) is skipped
 
