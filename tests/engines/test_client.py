@@ -6,6 +6,7 @@ import asyncio
 import errno
 import json
 import socket
+import threading
 from typing import Any, ClassVar
 
 import anyio
@@ -203,6 +204,30 @@ async def test_a_prefill_past_its_deadline_times_out(make_client, engine):
 
     with pytest.raises(httpx.ReadTimeout):
         await make_client(prefill_timeout_s=0.02).prefill(URL, "/v1/completions", {}, {})
+
+
+class Paused(socket.socket):
+    """Client socket that holds the event loop for 50 ms after each send, as a long GC pass does."""
+
+    def send(self, data: Any, *args: Any) -> int:
+        """Send and then hold the loop."""
+        sent = super().send(data, *args)
+        threading.Event().wait(0.05)
+        return sent
+
+
+async def test_a_prefill_whose_deadline_passes_before_it_reads_the_reply_times_out(
+    make_client, engine
+):
+    async def paused(host: str, port: int) -> socket.socket:
+        return Paused(fileno=(await engine.dial(host, port)).detach())
+
+    engine.reply(http(200, chunks=[], end=False))
+
+    with pytest.raises(httpx.ReadTimeout):
+        await make_client(prefill_timeout_s=0.02, dial=paused).prefill(
+            URL, "/v1/completions", {}, {}
+        )
 
 
 @pytest.mark.parametrize(

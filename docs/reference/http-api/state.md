@@ -63,7 +63,7 @@ Current router and scheduler state.
 | `load` | object | Observed load of the prefill and the decode role. |
 | `thresholds` | object | Role control thresholds from the configuration. |
 | `slo` | object | TTFT and TPOT targets and their origin. |
-| `first_token_timeout_s` | number | Base timeout in seconds for a decode leg's first token, excluding lent prefill and projected seat wait extensions, `engine.first_token_timeout_s`. |
+| `first_token_timeout_s` | number | Base timeout in seconds for a decode leg's first token, excluding lent prefill, projected seat wait and queue extensions, `engine.first_token_timeout_s`. |
 | `first_token_calibration` | object | First-token deadline calibration and its status on each engine. |
 | `resident` | map of objects | Legs resident on each engine in each phase, by engine ID. |
 | `pinned` | list of strings | Engines that keep their role because `pin` is set. |
@@ -298,6 +298,7 @@ Membership generation and counts of join and leave outcomes.
 | `generation` | integer | Membership generation. It starts at 0, each join or leave adds 1, and the state handoff carries it to the next router. |
 | `joins` | map of integers | Join requests that this router process handled, counted by outcome: `joined` or `refused`. |
 | `leaves` | map of integers | Leave requests that this router process handled, counted by outcome: `left`, `refused` or `cancelled`. |
+| `builds` | map of `current` or `next` | Engine build that each member last attested, by engine ID: `current` or `next`. |
 
 #### `admission`
 
@@ -440,10 +441,10 @@ First-token deadline calibration and its status on each engine.
 
 | Field | Type | Description |
 | --- | --- | --- |
-| `status` | `measured`, `reused` or `uncalibrated` | `measured` when every engine runs the calibrated process, `reused` when an engine restarted since the capture, `uncalibrated` without a calibration. |
-| `captured_at_unix` | number or null | Unix time of the calibration capture. Null when uncalibrated. |
-| `candidate_deadline_s` | number or null | Largest candidate first-token deadline of the calibration, in seconds. Null when uncalibrated. |
-| `engines` | map of `measured` or `reused` | `measured` or `reused` for each engine, by engine ID. |
+| `status` | `measured`, `reused` or `uncalibrated` | `measured` when every engine runs the calibrated process, `reused` when an engine restarted since the capture. `uncalibrated` without a calibration or with an `uncalibrated` engine. |
+| `captured_at_unix` | number or null | Unix time of the earliest calibration capture. Null when every engine is uncalibrated. |
+| `candidate_deadline_s` | number or null | Largest candidate first-token deadline of the calibration, in seconds. Null when every engine is uncalibrated. |
+| `engines` | map of `measured`, `reused` or `uncalibrated` | `measured`, `reused` or `uncalibrated` for each engine, by engine ID. The router labels a next-build engine `uncalibrated` when the calibration file has no entry for the next build or omits the engine. |
 
 #### `resident.*`
 

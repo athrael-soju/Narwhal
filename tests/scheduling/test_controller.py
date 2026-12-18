@@ -109,6 +109,64 @@ def test_lapsed_urgent_wakeup_returns_early(decode_heavy, clock):
     assert controller.step().iid == "p0"
 
 
+def evaluated_passes(controller, clock, passes: int, pass_s: float) -> list[int]:
+    """Numbers, from 1, of the monitor passes on which the controller recorded a decision."""
+    evaluated = []
+    for number in range(1, passes + 1):
+        clock.advance(pass_s)
+        decisions = controller.scheduler.roles.control_snapshot()["decisions"]
+        controller.step()
+        if controller.scheduler.roles.control_snapshot()["decisions"] != decisions:
+            evaluated.append(number)
+    return evaluated
+
+
+def test_early_monitor_passes_keep_evaluations_on_step_grid(fleet, clock):
+    controller = fleet("PDDD", controller={"step_s": 5.0})
+    controller.step()
+
+    assert evaluated_passes(controller, clock, 30, 0.999) == [6, 11, 16, 21, 26]
+
+
+@pytest.mark.parametrize(("late_s", "evaluated"), [(1.2, [1, 5]), (1.6, [1, 6])])
+def test_late_monitor_pass_keeps_step_grid_within_one_and_a_half_intervals(
+    fleet, clock, late_s, evaluated
+):
+    controller = fleet("PDDD", controller={"step_s": 5.0, "monitor_interval_s": 1.0})
+    controller.step()
+    clock.advance(4.0 + late_s)
+
+    assert evaluated_passes(controller, clock, 6, 1.0) == evaluated
+
+
+def test_monitor_pass_a_whole_step_late_restarts_step_grid(fleet, clock):
+    controller = fleet("PDDD", controller={"step_s": 5.0, "monitor_interval_s": 4.0})
+    clock.advance(0.5)
+    controller.step()
+
+    assert evaluated_passes(controller, clock, 2, 4.0) == [2]
+
+
+def test_long_gap_resumes_evaluations_without_catch_up(fleet, clock):
+    controller = fleet("PDDD", controller={"step_s": 5.0})
+    controller.step()
+    clock.advance(62.5)
+
+    assert evaluated_passes(controller, clock, 12, 1.0) == [1, 6, 11]
+
+
+@pytest.mark.parametrize(("offset", "evaluated"), [(0.5, [1]), (1.0, [2])])
+def test_urgent_evaluation_takes_a_step_only_when_due(queued, clock, offset, evaluated):
+    queued.step()
+    clock.advance(offset)
+    queued.note_prefill_risk(queued.monitor.waiting["q2"])
+    queued.step(urgent=True, scheduled=True)
+    queued.clear_prefill_risk()
+
+    assert last_decision(queued)["decision_basis"] == "projected_ttft_recovery"
+    assert evaluated_passes(queued, clock, 2, 0.5) == evaluated
+
+
 def test_new_prefill_engine_with_stalled_streams_keeps_role(prefill_heavy, request_for, clock):
     monitor = prefill_heavy.monitor
     for iid in ("d1", "d2", "d3"):
@@ -147,18 +205,28 @@ def phases(build, controller_for, clock, required):
         evidence_span_s=60.0,
         evidence_max_span_s=120.0,
     )
+    flip = scheduler.roles.flip
+
+    def slow_flip(*args, **kwargs):
+        """Move an engine 2 ms after the evaluation reads the clock, as a router does."""
+        clock.advance(0.002)
+        return flip(*args, **kwargs)
+
+    scheduler.roles.flip = slow_flip
 
     def run(
         seconds: int, rate: int, input_len: int, wanted_len: int, *, pass_s: float = 1.0
     ) -> list[tuple[float, int]]:
         moves = []
+        at = clock()
         for _ in range(seconds):
             for n in range(rate):
-                controller.saw_arrival(input_len, wanted_len=wanted_len, at=clock() + n / rate)
-            clock.advance(pass_s)
+                controller.saw_arrival(input_len, wanted_len=wanted_len, at=at + n / rate)
+            at += pass_s
+            clock.now = at
             scheduler.monitor.roll_interval()
             if (moved := controller.step()) is not None:
-                moves.append((clock(), 1 if moved.role is Role.PREFILL else -1))
+                moves.append((at, 1 if moved.role is Role.PREFILL else -1))
                 required.append(last_decision(controller)["required_confirmations"])
         return moves
 
@@ -179,7 +247,7 @@ REASONING = (6, 200, 800)
         ((LONG,), (5, 300, 800), 1.0, [-1], [3]),
         ((LONG,), (6, 210, 800), 1.0, [-1, -1], [3, 3]),
         ((DOCUMENTS,), CHAT, 1.0, [-1] * 5, [1, 1, 1, 1, 3]),
-        # With 0.999 s passes, the controller evaluates on every sixth pass, as under monitor lag.
+        # With 0.999 s passes, the monitor passes run ahead of the controller's steps.
         ((), (4, 1200, 300), 0.999, [1, 1, 1, 1], [1, 1, 1, 3]),
     ],
     ids=[
@@ -188,7 +256,7 @@ REASONING = (6, 200, 800)
         "long-to-mixed",
         "long-to-reasoning",
         "documents-to-chat",
-        "chat-to-long-documents-slipped",
+        "chat-to-long-documents-early-passes",
     ],
 )
 def test_phase_change_settles_within_60_s(
@@ -212,6 +280,18 @@ def test_phase_change_holds_split_both_roles_need(phases):
     assert phases(120, 4, 700, 1000) == []
 
 
+def test_documents_to_chat_settles_on_time_with_slipped_passes(phases, clock, required):
+    phases(300, *CHAT, pass_s=0.999)
+    phases(300, *DOCUMENTS, pass_s=0.999)
+    shifted = clock()
+
+    moves = phases(300, *CHAT, pass_s=0.999)
+
+    assert [heading for _, heading in moves] == [-1] * 5
+    assert moves[-1][0] - shifted <= 60.0 + 0.999
+    assert required[-len(moves) :] == [1, 1, 1, 1, 3]
+
+
 @pytest.mark.parametrize(
     ("after", "headings"),
     [(CHAT, [1, 1, -1, -1]), (REASONING, [1, 1, -1])],
@@ -220,7 +300,7 @@ def test_phase_change_holds_split_both_roles_need(phases):
 def test_long_prompt_burst_end_releases_prefill_engine(phases, after, headings):
     phases(300, *CHAT)
 
-    moves = phases(40, *LONG) + phases(120, *after)
+    moves = phases(40, *LONG) + phases(150, *after)
 
     assert [heading for _, heading in moves] == headings
 
@@ -359,6 +439,81 @@ def test_later_departure_move_keeps_decode_within_expand(phases):
     assert [heading for _, heading in phases(120, 8, 2000, 200)] == [1]
 
 
+# With 101-token prompts, one prefill engine has a TTFT ratio of 1.01 and seven decode engines a
+# TPOT ratio of 1.13. Two prefill engines leave the six decode engines at a TPOT ratio of 1.32.
+def test_later_departure_move_lowers_objective_above_expand(phases, clock, required):
+    phases(300, *CHAT)
+    phases(300, *DOCUMENTS)
+    shifted = clock()
+
+    moves = phases(300, 8, 101, 1000)
+
+    assert [heading for _, heading in moves] == [-1] * 5
+    assert required[-1] == 3
+    assert moves[-1][0] - shifted <= 65.0
+
+
+@pytest.mark.parametrize("pass_s", [1.0, 0.999])
+def test_early_monitor_passes_keep_phase_change_settle_time(phases, clock, pass_s):
+    phases(300, *CHAT, pass_s=pass_s)
+    shifted = clock()
+
+    moves = phases(300, 4, 1200, 300, pass_s=pass_s)
+
+    assert [heading for _, heading in moves] == [1, 1, 1, 1]
+    assert moves[-1][0] - shifted < 46.0
+
+
+def test_early_monitor_passes_keep_moves_to_decode_one_cooldown_apart_on_grid(phases):
+    for phase in (CHAT, DOCUMENTS):
+        phases(300, *phase, pass_s=0.999)
+
+    moves = phases(300, *REASONING, pass_s=0.999)
+
+    assert [heading for _, heading in moves] == [-1, -1, -1, -1]
+    first, second, third, _ = (at for at, _ in moves)
+    assert (round(second - first, 3), round(third - second, 3)) == (9.99, 9.99)
+
+
+def test_monitor_stall_keeps_moves_to_decode_one_cooldown_apart(phases, clock):
+    for phase in (CHAT, DOCUMENTS):
+        phases(300, *phase)
+    moves = phases(21, *CHAT)
+    clock.advance(7.0)
+
+    moves += phases(15, *CHAT)
+
+    assert [heading for _, heading in moves] == [-1, -1, -1]
+    assert moves[2][0] - moves[1][0] >= 9.0
+
+
+@pytest.mark.parametrize(
+    ("long_s", "after_s"),
+    [(36, 24.975), (120, 40.959), (124, 16.983)],
+    ids=["lead", "unsettled", "settled"],
+)
+def test_early_monitor_passes_keep_reverse_move_time(phases, clock, long_s, after_s):
+    phases(300, *CHAT, pass_s=0.999)
+    phases(long_s, *LONG, pass_s=0.999)
+    resumed = clock()
+
+    moves = phases(60, *CHAT, pass_s=0.999)
+
+    assert moves[0][1] == -1
+    assert round(moves[0][0] - resumed, 3) == after_s
+
+
+def test_early_monitor_passes_keep_steady_demand_move_time(phases, clock):
+    phases(300, *CHAT, pass_s=0.999)
+    phases(20, *LONG, pass_s=0.999)
+    resumed = clock()
+
+    moves = phases(120, 5, 300, 800, pass_s=0.999)
+
+    assert [heading for _, heading in moves] == [1, 1]
+    assert round(moves[-1][0] - resumed, 3) == 105.894
+
+
 def test_window_prefill_surge_lifts_decode_limit(fleet, clock):
     controller = fleet("PDDD")
     for n in range(30):
@@ -417,13 +572,10 @@ def test_move_to_decode_needs_prefill_ratio_at_most_shrink(fleet, clock, input_l
 
 
 # Four 200-token prompts in the last second are 0.8 engines of recent prefill work, a TTFT ratio
-# of exactly 1.0 on one prefill engine at 0.8 utilization.
-@pytest.mark.parametrize(
-    ("input_len", "role"),
-    [(200, Role.DECODE), (202, None)],
-    ids=["at-expand", "above-expand"],
-)
-def test_later_departure_move_needs_prefill_ratio_at_most_expand(fleet, clock, input_len, role):
+# of exactly 1.0 on one prefill engine at 0.8 utilization. Two decode engines have a TPOT ratio
+# of 1.315, so the move lowers the objective with either prompt length.
+@pytest.mark.parametrize("input_len", [200, 202], ids=["at-expand", "above-expand"])
+def test_later_departure_move_to_decode_lowers_objective(fleet, clock, input_len):
     controller = fleet("PPDD")
     for _ in range(4):
         controller.saw_arrival(input_len, wanted_len=700, at=clock() - 0.5)
@@ -431,7 +583,34 @@ def test_later_departure_move_needs_prefill_ratio_at_most_expand(fleet, clock, i
 
     moved = controller.step()
 
+    assert moved.role is Role.DECODE
+    decision = last_decision(controller)
+    assert decision["projected_ttft_ratio"] == input_len / 200
+    assert decision["objective"] + decision["objective_delta"] == pytest.approx(1.315, abs=1e-3)
+
+
+# Four 400-token prompts in the last second leave two decode engines at a TPOT ratio of 1.76,
+# and the move lowers the objective. Three waiting 1000-token prompts raise the prefill load.
+@pytest.mark.parametrize(
+    ("waiting", "role"), [(0, None), (3, Role.PREFILL)], ids=["idle", "loaded"]
+)
+def test_later_departure_move_to_prefill_above_expand_needs_prefill_load(
+    fleet, clock, request_for, waiting, role
+):
+    controller = fleet("PDDD")
+    for _ in range(4):
+        controller.saw_arrival(400, wanted_len=700, at=clock() - 0.5)
+    for n in range(waiting):
+        request = request_for(f"q{n}", 1000, arrived_at=clock() - 0.5, wanted_len=10)
+        controller.monitor.waiting[request.rid] = request
+    controller.reactive.departure = Departure(1, clock() - 30.0, moved=True)
+
+    moved = controller.step()
+
     assert (moved.role if moved else None) is role
+    decision = last_decision(controller)
+    assert decision["projected_tpot_ratio"] == pytest.approx(1.761, abs=1e-3)
+    assert decision["objective_delta"] > 0.05
 
 
 def test_advisory_control_records_the_move_without_making_it(fleet, offer):

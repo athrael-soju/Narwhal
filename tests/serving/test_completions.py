@@ -949,6 +949,50 @@ async def test_decode_leg_waits_for_lent_prefill(
     assert response.status_code == status
 
 
+@pytest.mark.parametrize(
+    ("busy", "overtaken", "status"),
+    [
+        pytest.param(True, False, 200, id="queued-behind-others"),
+        pytest.param(False, False, 504, id="alone-on-its-engine"),
+        pytest.param(True, True, 504, id="a-later-leg-went-first"),
+    ],
+)
+async def test_a_decode_leg_queued_on_a_busy_engine_waits_past_its_limit(
+    build, connect, make_config, engines, monkeypatch, busy, overtaken, status
+):
+    app = build(make_config(serving=_serving(max_attempts=1), first_token_timeout_s=0.1))
+    client = await connect(app)
+    monitor = app.state.router.monitor
+    loop = asyncio.get_running_loop()
+    late = asyncio.Event()
+    leg_started = monitor.leg_started
+
+    def later_leg_streams() -> None:
+        monitor.dispatched("d0", Request("later", 100, Phase.DECODE))
+        leg_started("d0", "later", None)
+        monitor.output_token("d0", "later")
+
+    def started(iid, rid, *args, **kwargs):
+        # Time the engine's other requests and its late reply from the leg's own start.
+        leg_started(iid, rid, *args, **kwargs)
+        loop.call_later(0.2, late.set)
+        if busy:
+            for at in (0.05, 0.1, 0.15):
+                loop.call_later(at, monitor.output_token, "d0", "busy")
+        if overtaken:
+            loop.call_later(0.05, later_leg_streams)
+
+    monkeypatch.setattr(monitor, "leg_started", started)
+    if busy:
+        monitor.dispatched("d0", Request("busy", 100, Phase.DECODE))
+        monitor.output_token("d0", "busy")
+    engines.queue("d0", late)
+
+    response = await client.post("/v1/completions", json=PROMPT)
+
+    assert response.status_code == status
+
+
 def _priced_seat_waits(monkeypatch, *waits_s):
     waits = iter(waits_s)
     monkeypatch.setattr(

@@ -158,7 +158,8 @@ async def release_round(
     shift = 0 if only is None else 1
 
     async def probe(index: int, consumer_iid: str, url: str) -> str:
-        others = [inst for inst in producers if inst.iid != consumer_iid]
+        apart = {consumer_iid, *router.scheduler.other_builds(consumer_iid)}
+        others = [inst for inst in producers if inst.iid not in apart]
         if not others:
             return "no producer"
         producer = others[(index + shift) % len(others)]

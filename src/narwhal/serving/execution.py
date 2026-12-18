@@ -36,6 +36,7 @@ from .lifecycle import RequestLifecycle
 from .media import has_media
 from .outcomes import (
     CLIENT_ERROR_TYPES,
+    NoBuildDecode,
     NoEngine,
     RequestExpired,
     ResponseLimitExceeded,
@@ -180,10 +181,12 @@ async def _place(
 
     def lost_decode() -> None:
         scheduler = router.scheduler
+        if scheduler.builds is not None:
+            _check_build_decode(state)
+            return
         out = scheduler.ejected.keys() | scheduler.draining
-        if all(
-            inst.iid in out for inst in router.monitor.pool(Role.DECODE)
-        ) and scheduler.roles.busy_donors(Role.DECODE):
+        pool = router.monitor.pool(Role.DECODE)
+        if all(inst.iid in out for inst in pool) and scheduler.roles.busy_donors(Role.DECODE):
             raise NoEngine("no schedulable engines for the decode role")
 
     hold = placement_hold(router, phase)
@@ -191,6 +194,10 @@ async def _place(
         raise RouterHeld(hold)
     req.phase = phase
     failed = state.failed_engines["prefill" if prefill else "decode"]
+
+    def excluded() -> set[str]:
+        return (failed | _stranded(state)) if prefill else set(failed)
+
     if router.cfg.serving.queue_capacity:
         state.phase = "queue"
         began = router._clock()
@@ -205,7 +212,7 @@ async def _place(
                     req,
                     deadline=deadline,
                     claim=claim,
-                    exclude=failed,
+                    exclude=excluded,
                     wait_s=wait_s,
                     check=(lambda: price_waiting(state)) if prefill else lost_decode,
                 )
@@ -222,8 +229,10 @@ async def _place(
             raise
         finally:
             state.waited("prefill" if prefill else "decode", router._clock() - began)
-    exclude = set(failed)
+    exclude = excluded()
     if not prefill:
+        _check_build_decode(state)
+        exclude |= router.scheduler.stale_decode_engines(req, exclude)
         exclude |= _seated_decode_engines(router, req, exclude)
     try:
         inst = router.scheduler.schedule(req, exclude=exclude)
@@ -235,11 +244,34 @@ async def _place(
     return inst
 
 
+def _stranded(state: RequestLifecycle) -> set[str]:
+    """Engines of each build whose decode engines are all out of service or failed for a request."""
+    router = state.router
+    scheduler = router.scheduler
+    builds = scheduler.builds
+    if builds is None:
+        return set()
+    pool = scheduler.live_instances(Role.DECODE, exclude=state.failed_engines["decode"])
+    served = {builds.get(inst.iid) for inst in pool}
+    return {iid for iid in router.monitor.instances if builds.get(iid) not in served}
+
+
+def _check_build_decode(state: RequestLifecycle) -> None:
+    """Fail a decode leg if every decode engine of its build is out of service or failed for it."""
+    # Roles hold while two builds are accepted, so a role change cannot add a decode engine.
+    if state.request.prefill_instance in _stranded(state):
+        raise NoBuildDecode("no schedulable engines of its build for the decode role")
+
+
 def _seated_decode_engines(router: NarwhalRouter, request: Request, exclude: set[str]) -> set[str]:
     """Decode engines with no free seat, less the first to free one when all are full.
 
     Engines that tie, as when no output length is known, are ordered by the legs past their seats.
     """
+    builds = router.scheduler.builds
+    build = None if builds is None else builds.get(request.prefill_instance or "")
+    if build is not None:
+        exclude = exclude | router.scheduler.other_builds(request.prefill_instance)
     pool = router.scheduler.live_instances(Role.DECODE, exclude=exclude)
     seats = {inst.iid: decode_seats(router, inst.iid) for inst in pool}
     full = {inst.iid for inst in pool if seats[inst.iid] and len(inst.decode) >= seats[inst.iid]}
@@ -251,6 +283,7 @@ def _seated_decode_engines(router: NarwhalRouter, request: Request, exclude: set
         seats=decode_seat_map(router),
         expected_output=router.controller.demand.output_estimator(),
         queue_unattested=True,
+        build=build,
     )
     if occupancy is None:
         return set()
@@ -312,6 +345,7 @@ def _decode_slot_check(
     own = (state.admission_price or {}).get("own_prefill_s")
     headroom = router.scheduler.slot_headroom.seconds(SLOT_HEADROOM_SHARE * router.cfg.slo.ttft_s)
     ready_s = router.scheduler.prefill_ready_s(req, prefill)
+    builds = router.scheduler.builds
     check = decode_check(
         router.scheduler,
         req,
@@ -322,6 +356,7 @@ def _decode_slot_check(
         expected_output=router.controller.demand.output_estimator(),
         post_seat_s=own if own is not None and router.engines.kv.concurrent else 0.0,
         slot_headroom_s=headroom,
+        build=None if builds is None else builds.get(prefill.iid),
     )
     if state.admission_price is not None:
         state.admission_price["slot_wait_s"] = check.slot_wait_s
@@ -755,6 +790,14 @@ async def _decode_attempt(
         rendezvous=handoff.rendezvous,
         prefill=handoff.task,
         lost=lambda: prepared.decode.iid in router.scheduler.availability.lost,
+        queued=(
+            None
+            if single
+            else lambda: (
+                prepared.decode.iid not in router.scheduler.availability.lost
+                and router.monitor.queued(prepared.decode.iid, state.rid)
+            )
+        ),
         leg_label=leg,
     )
     metadata: list[str] = []

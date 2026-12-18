@@ -29,6 +29,12 @@ class NoEngine(Exception):
     pass
 
 
+class NoBuildDecode(NoEngine):
+    """Lack of a schedulable decode engine in the engine build of a request's prefill engine."""
+
+    pass
+
+
 class RouterHeld(Exception):
     """Hold on placement while the router is not ready."""
 

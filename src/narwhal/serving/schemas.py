@@ -993,6 +993,11 @@ class MembershipStateOut(BaseModel):
         description="Leave requests that this router process handled, counted by outcome: "
         "`left`, `refused` or `cancelled`",
     )
+    builds: dict[str, Literal["current", "next"]] = Field(
+        default_factory=dict,
+        description="Engine build that each member last attested, by engine ID: `current` or "
+        "`next`",
+    )
 
 
 class HAOut(BaseModel):
@@ -1085,6 +1090,33 @@ class EngineSpecIn(BaseModel):
     )
 
 
+class PairPrefillIn(EngineSpecIn):
+    """Prefill engine entry for a pair join."""
+
+    role: Literal["prefill", "decode"] = Field(
+        default="prefill", description="Role of the engine. The router accepts only `prefill`"
+    )
+
+
+class PairDecodeIn(EngineSpecIn):
+    """Decode engine entry for a pair join."""
+
+    role: Literal["prefill", "decode"] = Field(
+        default="decode", description="Role of the engine. The router accepts only `decode`"
+    )
+
+
+class EnginePairIn(BaseModel):
+    """Prefill and decode engines of the next build that join as a pair."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    prefill: PairPrefillIn = Field(
+        description="Prefill engine entry (`role` defaults to `prefill`)"
+    )
+    decode: PairDecodeIn = Field(description="Decode engine entry (`role` defaults to `decode`)")
+
+
 class EngineSpecOut(BaseModel):
     """Engine entry in the membership."""
 
@@ -1107,7 +1139,7 @@ class EngineSpecOut(BaseModel):
 
 
 class JoinOut(BaseModel):
-    """Result of a join request, with the checks passed and failed."""
+    """Result of one engine's join, with the checks passed and failed."""
 
     iid: str = Field(description="Engine ID of the candidate")
     joined: bool = Field(description="Whether the candidate joined the membership")
@@ -1140,6 +1172,60 @@ class MembershipOut(BaseModel):
         "rejected with HTTP 422 for its body or with HTTP 503 before the router checked the "
         "entry",
     )
+    pair: list[JoinOut] | None = Field(
+        default=None,
+        description="Join results for both engines in a pair join (prefill first, then decode). "
+        "Null on other requests, on HTTP 422 for an entry, and on HTTP 503 before the router "
+        "checks the entries",
+    )
+
+
+class EngineBuildIn(BaseModel):
+    """Next engine build and the engines that may attest it."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    contract: dict[str, Any] = Field(
+        description="Next build contract, with every field of the fleet file's `engine_contract`"
+    )
+    engines: list[str] = Field(description="Engine IDs allowed to attest the next build")
+
+
+class CurrentBuildOut(BaseModel):
+    """Current engine build and its contract fingerprint."""
+
+    fingerprint: str = Field(
+        description="Fingerprint of the contract: 16 hexadecimal digits of its SHA-256 digest"
+    )
+    contract: dict[str, Any] = Field(description="Engine contract fields")
+
+
+class NextBuildOut(CurrentBuildOut):
+    """Engine contract of the next build and the engines bound to it."""
+
+    engines: list[str] = Field(description="Engine IDs that may attest the next build")
+
+
+class EngineBuildsOut(BaseModel):
+    """Engine builds document: accepted builds, the build of each member and the request result."""
+
+    model_config = ConfigDict(serialize_by_alias=True)
+
+    schema_id: Literal["narwhal.engine-builds"] = Field(
+        alias="schema", description="Contract name, `narwhal.engine-builds`"
+    )
+    schema_version: Literal[1] = Field(description="Contract version of the document")
+    current: CurrentBuildOut | None = Field(
+        description="Current build. Null without an `engine_contract` in the fleet file"
+    )
+    next: NextBuildOut | None = Field(
+        description="Next build. Null until the router accepts a next build, and after the router "
+        "promotes or withdraws it"
+    )
+    engines: dict[str, Literal["current", "next"]] = Field(
+        description="Engine build that each member last attested, by engine ID"
+    )
+    error: str = Field(default="", description="Reason the request failed. Empty on success")
 
 
 class ReadmitIn(BaseModel):
@@ -1524,17 +1610,21 @@ class FirstTokenCalibrationOut(BaseModel):
 
     status: Literal["measured", "reused", "uncalibrated"] = Field(
         description="`measured` when every engine runs the calibrated process, `reused` when an"
-        " engine restarted since the capture, `uncalibrated` without a calibration"
+        " engine restarted since the capture. `uncalibrated` without a calibration or with an"
+        " `uncalibrated` engine"
     )
     captured_at_unix: float | None = Field(
-        description="Unix time of the calibration capture. Null when uncalibrated"
+        description="Unix time of the earliest calibration capture. Null when every engine is "
+        "uncalibrated"
     )
     candidate_deadline_s: float | None = Field(
         description="Largest candidate first-token deadline of the calibration, in seconds. "
-        "Null when uncalibrated"
+        "Null when every engine is uncalibrated"
     )
-    engines: dict[str, Literal["measured", "reused"]] = Field(
-        description="`measured` or `reused` for each engine, by engine ID"
+    engines: dict[str, Literal["measured", "reused", "uncalibrated"]] = Field(
+        description="`measured`, `reused` or `uncalibrated` for each engine, by engine ID. "
+        "The router labels a next-build engine `uncalibrated` when the calibration file has no "
+        "entry for the next build or omits the engine"
     )
 
 
@@ -1627,7 +1717,7 @@ class StateOut(BaseModel):
     slo: SLOOut = Field(description="TTFT and TPOT targets and their origin")
     first_token_timeout_s: float = Field(
         description="Base timeout in seconds for a decode leg's first token, excluding lent "
-        "prefill and projected seat wait extensions, `engine.first_token_timeout_s`"
+        "prefill, projected seat wait and queue extensions, `engine.first_token_timeout_s`"
     )
     first_token_calibration: FirstTokenCalibrationOut = Field(
         description="First-token deadline calibration and its status on each engine"

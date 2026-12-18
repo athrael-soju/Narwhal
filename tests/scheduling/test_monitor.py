@@ -559,6 +559,44 @@ def test_an_engine_that_missed_a_first_token_stalls_until_one_of_its_legs_stream
     assert monitor.decode_stalled("d1") is False
 
 
+def _decode_leg(monitor, clock, request_for, rid, on="d1"):
+    monitor.dispatched(on, request_for(rid, phase="decode", prefill_instance="p0"))
+    monitor.leg_started(on, rid, 1.0)
+    clock.advance(0.1)
+
+
+def test_a_leg_on_a_busy_engine_is_queued_until_a_later_leg_has_its_first_token(
+    monitor, clock, request_for
+):
+    _decode_leg(monitor, clock, request_for, "earlier")
+    _decode_leg(monitor, clock, request_for, "r1")
+    monitor.output_token("d1", "earlier")
+    assert monitor.queued("d1", "r1") is True
+    clock.advance(1.5)
+    assert monitor.queued("d1", "r1") is False
+    monitor.output_token("d1", "earlier")
+    assert monitor.queued("d1", "r1") is True
+
+    _decode_leg(monitor, clock, request_for, "later")
+    monitor.output_token("d1", "later")
+
+    assert monitor.queued("d1", "r1") is False
+
+
+@pytest.mark.parametrize("case", ["alone", "other-engine", "other-waits", "streaming", "finished"])
+def test_a_leg_is_not_queued(monitor, clock, request_for, case):
+    _decode_leg(monitor, clock, request_for, "r1")
+    if case != "alone":
+        on = "d2" if case == "other-engine" else "d1"
+        _decode_leg(monitor, clock, request_for, "other", on=on)
+    if case == "streaming":
+        monitor.output_token("d1", "r1")
+    if case == "finished":
+        monitor.finished("d1", "r1")
+
+    assert monitor.queued("d1", "r1") is False
+
+
 def test_a_stalled_engine_with_no_leg_awaiting_a_first_token_takes_one_more(monitor, request_for):
     monitor.dispatched("d1", request_for("r1", phase="decode", prefill_instance="p0"))
     monitor.missed_first_token("d1")
@@ -684,11 +722,14 @@ def test_decode_leg_keeps_deadline_until_first_token(monitor, request_for, clock
     assert monitor.awaiting_first_token("d1") == 0
 
 
-def test_expired_deadline_ignored_in_first_token_slack(monitor, request_for, clock):
+def test_an_overdue_leg_leaves_its_engine_no_first_token_slack(monitor, request_for, clock):
     for rid, limit_s in (("x", 0.5), ("y", 2.0)):
         monitor.dispatched("d1", request_for(rid, 100, "decode", prefill_instance="p0"))
         monitor.leg_started("d1", rid, limit_s)
     clock.advance(1.0)
+    assert monitor.first_token_slack("d1") == 0.0
+
+    monitor.finished("d1", "x")
 
     assert monitor.first_token_slack("d1") == pytest.approx(1.0)
 

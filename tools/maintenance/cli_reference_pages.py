@@ -874,6 +874,7 @@ PAGES: tuple[Page, ...] = (
                         "A backend whose engine does not report its process start requires one "
                         "of `--engine-container`, `--engine-pid` and `--engine-pod-container`.",
                         "`--kv-events` requires `--model`.",
+                        "`--residency-state` requires `--kv-events`.",
                         "`--hca` is `DEVICE:PORT`, with a port from 1 to 999.",
                         "`--hca-host` requires `--hca` and is not blank.",
                         "`--pod` is `NAMESPACE/NAME`.",

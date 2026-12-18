@@ -36,10 +36,23 @@ ENGINE_SPEC_SCHEMA = {
 }
 
 
+def _join_row(join: JoinOutcome) -> dict[str, Any]:
+    return {
+        "iid": join.iid,
+        "joined": join.joined,
+        "checks": list(join.checks),
+        "failures": list(join.failures),
+    }
+
+
 def membership_document(
-    router: NarwhalRouter, *, error: str = "", join: JoinOutcome | None = None
+    router: NarwhalRouter,
+    *,
+    error: str = "",
+    join: JoinOutcome | None = None,
+    pair: list[JoinOutcome] | None = None,
 ) -> dict[str, Any]:
-    """Versioned membership document, with an error and a join result when given."""
+    """Versioned membership document, with an error and a join or pair join result when given."""
     membership = router.membership
     return versioned(
         MEMBERSHIP,
@@ -50,16 +63,8 @@ def membership_document(
                 iid for iid, record in router.lifecycle.records.items() if record.leaving
             ),
             "error": error,
-            "join": (
-                None
-                if join is None
-                else {
-                    "iid": join.iid,
-                    "joined": join.joined,
-                    "checks": list(join.checks),
-                    "failures": list(join.failures),
-                }
-            ),
+            "join": None if join is None else _join_row(join),
+            "pair": None if pair is None else [_join_row(row) for row in pair],
         },
     )
 
@@ -77,13 +82,14 @@ def _reply(
     )
 
 
-def _candidate(body: object) -> EngineSpec | str:
+def candidate_spec(body: object, label: str = "engine") -> EngineSpec | str:
+    """Engine entry of a joining engine read from a request body, or the problem with it."""
     if not isinstance(body, dict):
         return "the request body must be one engine entry object"
     if "${" in json.dumps(body):
         return "engine entries sent over HTTP cannot reference environment variables"
     try:
-        spec = read_engine_spec(body, "engine")
+        spec = read_engine_spec(body, label)
     except ValueError as exc:
         return str(exc)
     return spec_problem(spec) or spec
@@ -131,7 +137,7 @@ def add_engine_routes(
             body = await request.json()
         except ValueError:
             return _reply(router, 422, error="the request body must be JSON")
-        candidate = _candidate(body)
+        candidate = candidate_spec(body)
         if isinstance(candidate, str):
             return _reply(router, 422, error=candidate)
         async with router.lifecycle.lock:

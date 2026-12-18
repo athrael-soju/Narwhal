@@ -21,7 +21,7 @@ narwhal-attest [-h] [--version] --document DOCUMENT --engine-base ENGINE_BASE --
                --attestation-url ATTESTATION_URL [--engine-url ENGINE_URL]
                [--backend {llamacpp,sglang,trtllm,vllm}] [--host HOST] [--port PORT]
                [--timeout-s TIMEOUT_S] [--engine-key-env NAME] [--kv-events KV_EVENTS]
-               [--model MODEL] [--hca DEVICE:PORT] [--hca-host HCA_HOST]
+               [--model MODEL] [--residency-state FILE] [--hca DEVICE:PORT] [--hca-host HCA_HOST]
                [--engine-container ENGINE_CONTAINER | --engine-pid ENGINE_PID | --engine-pod-container ENGINE_POD_CONTAINER]
                [--pod NAMESPACE/NAME] [--fence-state FILE]
 ```
@@ -41,6 +41,7 @@ narwhal-attest [-h] [--version] --document DOCUMENT --engine-base ENGINE_BASE --
 | `--engine-key-env` | string | | Environment variable that contains the engine API key. The sidecar sends the key as a bearer token when it reads the identity and the metrics of an engine that requires it. |
 | `--kv-events` | path | | Directory of the engine's cache-event sockets, events.sock and replay.sock. The residency routes respond only when it is set. |
 | `--model` | string | | Served model name of the residency routes. Required with `--kv-events`. |
+| `--residency-state` | path | | File where the sidecar saves its residency index. On restart, a sidecar attached to the same engine process reloads this file. Requires `--kv-events`. |
 | `--hca` | string | | HCA port that the engine uses for KV transfers, such as mlx5_0:1. The HCA counter route responds only when it is set. |
 | `--hca-host` | string | | Name of the engine's host, such as its Kubernetes node. The HCA counter route reports it. |
 | `--engine-container` | string | | Engine container whose start time identifies the engine process. |
@@ -53,6 +54,7 @@ narwhal-attest [-h] [--version] --document DOCUMENT --engine-base ENGINE_BASE --
 - `--engine-container`, `--engine-pid` and `--engine-pod-container` exclude each other.
 - A backend whose engine does not report its process start requires one of `--engine-container`, `--engine-pid` and `--engine-pod-container`.
 - `--kv-events` requires `--model`.
+- `--residency-state` requires `--kv-events`.
 - `--hca` is `DEVICE:PORT`, with a port from 1 to 999.
 - `--hca-host` requires `--hca` and is not blank.
 - `--pod` is `NAMESPACE/NAME`.

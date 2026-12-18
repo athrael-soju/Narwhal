@@ -77,6 +77,33 @@ def test_a_decode_leg_avoids_a_consumer_with_a_stale_handoff(build, request_for)
     assert scheduler.has_fresh_consumer("p0", scheduler.live_instances(Role.DECODE)) is True
 
 
+def test_decode_leg_stays_in_producer_build(build, request_for):
+    scheduler = build("PPDD")
+    scheduler.builds = {"p0": "current", "p1": "next", "d2": "current", "d3": "next"}
+    scheduler.monitor.dispatched("d3", request_for("r0", 5000, "decode"))
+
+    leg = request_for("r1", phase="decode", prefill_instance="p1")
+
+    assert scheduler.schedule(leg).iid == "d3"
+
+
+def test_prefill_avoids_producer_with_only_other_build_fresh(build, request_for):
+    scheduler = build("PPDD")
+    scheduler.builds = {"p0": "current", "p1": "next", "d2": "current", "d3": "next"}
+    scheduler.stale_handoff = lambda producer, consumer: (producer, consumer) == ("p1", "d3")
+    scheduler.monitor.dispatched("p0", request_for("r0", 500))
+
+    assert scheduler.schedule(request_for("r1")).iid == "p0"
+
+
+def test_lone_next_build_engine_stays_out_of_placement(build, request_for):
+    scheduler = build("PPD")
+    scheduler.builds = {"p0": "current", "p1": "next", "d2": "current"}
+    scheduler.monitor.dispatched("p0", request_for("r0", 500))
+
+    assert scheduler.schedule(request_for("r1")).iid == "p0"
+
+
 def test_a_decode_leg_avoids_an_engine_stalled_on_a_missed_first_token(build, request_for):
     scheduler = build("PDD")
     scheduler.monitor.dispatched("d2", request_for("r0", 5000, "decode"))
@@ -456,6 +483,20 @@ def test_stalled_decode_engine_does_not_lend(lending, request_for):
 
     assert lending.borrows(request, lending.monitor.instances["d1"]) is False
     assert lending.schedule(request).iid == "d2"
+
+
+def test_only_decode_engine_of_build_does_not_lend(build, request_for):
+    scheduler = build("PPDDD", prefill_on_decode=True, profile_fields=LENDER)
+    scheduler.builds = {"p0": "current", "d2": "current", "d3": "current"}
+    scheduler.builds |= {"p1": "next", "d4": "next"}
+    request = request_for("r1", 100)
+
+    lends = {
+        iid: scheduler.borrows(request, scheduler.monitor.instances[iid])
+        for iid in ("d2", "d3", "d4")
+    }
+
+    assert lends == {"d2": True, "d3": True, "d4": False}
 
 
 def test_probation_decode_engine_does_not_lend(build, request_for, clock):

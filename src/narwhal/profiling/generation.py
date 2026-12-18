@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, Any
 import httpx
 
 from ..backends import load as load_backend
-from ..config.model import EngineSpec, FleetConfig
+from ..config.model import EngineContract, EngineSpec, FleetConfig
 from ..contracts import canonical_digest
 from ..engines.attestation import EngineIdentity, attest_spec, fetch_spec_identity
 
@@ -60,6 +60,7 @@ async def read_generation(
     transport: httpx.AsyncBaseTransport | None = None,
     key: EngineKey | None = None,
     signed: bool = False,
+    alternate: EngineContract | None = None,
 ) -> GenerationEvidence:
     """Generation evidence read from a running engine, attested when the fleet has a contract.
 
@@ -80,7 +81,13 @@ async def read_generation(
     if not spec.attestation_url:
         raise ValueError(f"{spec.iid}: attestation_url is required for profile generation")
     attested = await attest_spec(
-        cfg, spec, timeout_s=timeout_s, transport=transport, identify=identify, signed=signed
+        cfg,
+        spec,
+        timeout_s=timeout_s,
+        transport=transport,
+        identify=identify,
+        signed=signed,
+        alternate=alternate,
     )
     if attested.failures:
         raise AttestationMismatch(f"{spec.iid}: attestation: {'; '.join(attested.failures)}")

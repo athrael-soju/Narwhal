@@ -123,6 +123,20 @@ def test_decode_occupancy_projects_residents_and_queued_handoffs(build, request_
     assert occupancy.ends == {("d1", "r0"): pytest.approx(1.0)}
 
 
+def test_decode_occupancy_counts_one_build(build, request_for):
+    scheduler = build("PPDD", profile_fields={"tpot_slope": 0.0, "tpot_intercept": 0.01})
+    scheduler.builds = {"p0": "current", "p1": "next", "d2": "current", "d3": "next"}
+    scheduler.monitor.dispatched("d2", request_for("r0", 100, "decode", wanted_len=100))
+    scheduler.monitor.dispatched("p0", request_for("r1", 990, wanted_len=50))
+    scheduler.monitor.waiting["w0"] = request_for("w0", 100, "decode", prefill_instance="p1")
+
+    current = decode_occupancy(scheduler, 100, build="current")
+    upcoming = decode_occupancy(scheduler, 100, build="next")
+
+    assert (current.slots, len(current.residents), len(current.queued)) == (64, 1, 1)
+    assert (upcoming.slots, upcoming.residents, len(upcoming.queued)) == (64, (), 1)
+
+
 def test_decode_occupancy_skips_single_leg_prefill(build, request_for):
     scheduler = build("PD", profile_fields={"tpot_slope": 0.0, "tpot_intercept": 0.01})
     scheduler.monitor.dispatched("p0", request_for("r1", 990, wanted_len=1, single_leg=True))

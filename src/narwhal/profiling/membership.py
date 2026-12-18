@@ -8,6 +8,7 @@ from dataclasses import dataclass
 import httpx
 
 from ..config import EngineSpec, FleetConfig
+from ..engines.builds import EngineBuilds
 from .calibration import CalibrationCheck, verify_calibration
 from .generation import bound_profiles, generation_problem, nominal_problem, read_generation
 from .store import ProfileStore
@@ -43,6 +44,7 @@ async def generation_problems(
     engines: Sequence[EngineSpec],
     *,
     transport: httpx.AsyncBaseTransport | None = None,
+    builds: EngineBuilds | None = None,
 ) -> list[str]:
     """Problems with stored profiles whose generation differs from the running engines."""
     problems: list[str] = []
@@ -54,7 +56,12 @@ async def generation_problems(
         if not profiles:
             continue
         try:
-            generation = await read_generation(cfg, spec, transport=transport)
+            generation = await read_generation(
+                cfg,
+                spec,
+                transport=transport,
+                alternate=None if builds is None else builds.alternate(spec.iid),
+            )
         except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError) as exc:
             problems.append(
                 f"{spec.iid} profile generation unreadable: {exc}; "
@@ -83,6 +90,7 @@ async def check_engine_set(
     *,
     live: Collection[str] | None = None,
     transport: httpx.AsyncBaseTransport | None = None,
+    builds: EngineBuilds | None = None,
 ) -> EngineSetEvidence:
     """Profile and calibration evidence for a proposed engine set, with every problem found."""
     ids = [spec.iid for spec in engines]
@@ -98,9 +106,13 @@ async def check_engine_set(
     if problem := engine_set_problem(store, ids, "proposed", exact=False):
         problems.append(problem)
     checked = [spec for spec in engines if live is None or spec.iid in live]
-    problems.extend(await generation_problems(cfg, store, checked, transport=transport))
+    problems.extend(
+        await generation_problems(cfg, store, checked, transport=transport, builds=builds)
+    )
     try:
-        calibration = await verify_calibration(cfg, engines=engines, live=live, transport=transport)
+        calibration = await verify_calibration(
+            cfg, engines=engines, live=live, transport=transport, builds=builds
+        )
     except Exception as exc:
         calibration = CalibrationCheck(
             "rejected", problems=(f"calibration check failed: {type(exc).__name__}: {exc}",)

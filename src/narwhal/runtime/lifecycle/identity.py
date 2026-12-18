@@ -67,10 +67,13 @@ async def attest_member(
         trusted_start=router.trust.start(spec.url),
         identify=fetch_spec_identity if identify is None else identify,
         nonce=nonce,
+        alternate=router.builds.alternate(spec.iid),
     )
     start = attested.identity.process_start_time_seconds
     if attested.failures or not router.trust.observe(spec.url, start):
         router.trust.revoke(spec.url)
+    if not attested.failures:
+        router.record_build(spec.iid, attested.payload)
     return attested
 
 

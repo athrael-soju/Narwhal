@@ -15,6 +15,7 @@ PROFILES = "profiles"
 HANDOFF = "handoff"
 LEASE = "lease"
 LEASE_FENCE = "lease_fence"
+RESIDENCY_STATE = "residency_state"
 WITNESS = "witness"
 LIFECYCLE = "lifecycle"
 JOURNAL = "journal"
@@ -25,6 +26,7 @@ CLI = "cli"
 COMMAND_RESULT = "command_result"
 DIAGNOSTIC_BUNDLE = "diagnostic_bundle"
 MEMBERSHIP = "membership"
+ENGINE_BUILDS = "engine_builds"
 DEPLOYMENT_RUN = "deployment_run"
 DEPLOYMENT_STATUS = "deployment_status"
 TRIAL = "trial"
@@ -55,9 +57,11 @@ CONTRACTS: dict[str, Contract] = {
     HANDOFF: Contract("narwhal.handoff", 3, older=(2,)),
     LEASE: Contract("narwhal.router-lease"),
     LEASE_FENCE: Contract("narwhal.lease-fence"),
+    RESIDENCY_STATE: Contract("narwhal.residency-state"),
     WITNESS: Contract("narwhal.witness-lease"),
     LIFECYCLE: Contract("narwhal.lifecycle"),
     MEMBERSHIP: Contract("narwhal.membership"),
+    ENGINE_BUILDS: Contract("narwhal.engine-builds"),
     JOURNAL: Contract("narwhal.journal"),
     STATE: Contract("narwhal.state"),
     METRICS: Contract("narwhal.metrics", 4),

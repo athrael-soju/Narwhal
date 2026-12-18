@@ -5,11 +5,14 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 
+import anyio
+import httpx
 import pytest
 
 from narwhal.profiling.store import ProfileStore
+from narwhal.serving.policy import ServingPolicy
 from narwhal.serving.seats import prefill_seats
-from narwhal.types import Role
+from narwhal.types import Request, Role
 
 from .conftest import MODEL, profile
 
@@ -57,3 +60,30 @@ def test_prefill_seats_follow_queue_price(build, make_config, queue, seats):
     router.input_lengths.add(1000)
 
     assert prefill_seats(router, "p0") == seats
+
+
+@pytest.mark.parametrize("queued", [False, True], ids=["unqueued", "queued"])
+async def test_a_decode_leg_takes_a_full_fresh_engine_over_a_stale_one(
+    build, make_config, connect, engines, queued
+):
+    serving = ServingPolicy(queue_capacity=4, queue_timeout_s=60.0) if queued else ServingPolicy()
+    app = build(make_config(FLEET, backend="sglang", connector="mooncake", serving=serving))
+    client, router = await connect(app), app.state.router
+    router.lifecycle_transport = httpx.MockTransport(engines.http)
+    engines.queue("d0/pd_role_switch", *[(200, {"success": True})] * 2)
+    assert await router.refresh_transfer_state("d0") is None
+    router.role_switch.forget("http://d1:8000")
+    engines.requests.clear()
+    router.sequence_limits["d0"] = 1
+    resident = router.monitor.instances["d0"].decode
+    resident["r0"] = Request("r0", 8)
+
+    request = asyncio.create_task(client.post("/v1/completions", json={"prompt": "hi"}))
+    if queued:
+        await anyio.wait_all_tasks_blocked()
+        assert not request.done()
+        resident.clear()
+        router.dispatcher.notify()
+
+    assert (await request).status_code == 200
+    assert [host for host, path, _ in engines.requests if host != "p0"] == ["d0"]

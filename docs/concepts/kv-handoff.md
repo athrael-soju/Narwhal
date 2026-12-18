@@ -91,7 +91,7 @@ When a decode leg's first token arrives past its calibrated limit during a seat-
 
 Both extensions delay stall detection on a decode engine. Lent prefill can add up to about `slo.ttft_s`, because engines only lend within the TTFT budget. A seat-wait extension can also approach the TTFT budget if prefill finishes faster than projected, because the decode leg starts earlier while the projected seat timestamp stays fixed.
 
-A decode leg that misses the limit fails the attempt. The router also records the event as a risk for the role controller, which then collects demand evidence again before it moves a decode engine to prefill. See [Role control](role-control.md#demand-evidence).
+A decode leg that misses the limit fails the attempt unless it is queued: another request on its engine had a token in the last second, and no leg that started there later has had its first token. A queued leg waits up to three times its limit. It fails as soon as a later leg on its engine gets a first token, or when the engine is lost. The router records each failed attempt as a risk for the role controller, which then collects demand evidence again before it moves a decode engine to prefill. See [Role control](role-control.md#demand-evidence).
 
 A deployment calibrates `engine.first_token_timeout_s` from measured handoffs. See [Running preflight and calibration](../measure/preflight.md).
 
@@ -103,9 +103,10 @@ An SGLang engine stores its own role, and a decode engine keeps a transfer endpo
 
 The router tracks this with a generation for each prefill engine, which it advances at each entry into prefill. A handoff path is stale when the decode engine last received from an earlier generation of the prefill engine.
 
-- Placement avoids a stale pair when a fresh one exists.
-- The `transfer_refresh` stage of the monitoring loop refreshes one idle decode engine with a stale path in each pass. A refresh switches the engine to prefill and back to decode.
+- The scheduler avoids a stale pair while a decode engine with a fresh path is available, even one at its seat limit.
+- The `transfer_refresh` stage of the monitoring loop refreshes one idle decode engine with a stale path at a time. A refresh switches the engine to prefill and back to decode.
 - When a prefill engine has no decode engine with a fresh path, the router keeps the least loaded stale decode engine out of placement until it is idle, then refreshes it.
+- SGLang rejects role switches while a decode engine still holds KV memory from aborted transfers. The router keeps the engine out of placement and retries for up to 45 s. If the switch still fails, the router tries again on a later pass.
 
 Backends with router-assigned roles have no stale paths.
 

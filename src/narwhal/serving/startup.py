@@ -29,9 +29,16 @@ async def check_startup(router: NarwhalRouter, *, standby: bool) -> None:
             if cfg.engine_contract is not None and cfg.state_path.exists():
                 router.lifecycle.require_restart_wave(f"handoff rejected: {handoff.why}")
     calibration = await verify_calibration(
-        cfg, engines=router.membership.specs, transport=transport
+        cfg, engines=router.membership.specs, transport=transport, builds=router.builds
     )
-    if calibration.status == "uncalibrated":
+    if calibration.engines and calibration.status == "uncalibrated":
+        log.warning(
+            "first-token calibration %s lacks the next engine build of %s: calibrate those "
+            "engines and add their document to builds",
+            calibration.path,
+            ", ".join(iid for iid, label in calibration.engines.items() if label == "uncalibrated"),
+        )
+    elif calibration.status == "uncalibrated":
         log.warning(
             "first-token deadline is uncalibrated; run narwhal-check "
             "--calibrate-first-token and set engine.first_token_calibration_path"
@@ -55,7 +62,7 @@ async def check_startup(router: NarwhalRouter, *, standby: bool) -> None:
     router.checked_engines = tuple(router.membership.ids)
     router.checked_exact = exact or not extra
     failures = await generation_problems(
-        cfg, router.profiles, router.membership.specs, transport=transport
+        cfg, router.profiles, router.membership.specs, transport=transport, builds=router.builds
     )
     if failures:
         raise RuntimeError("; ".join(failures))

@@ -94,6 +94,8 @@ class EngineAvailability:
     ) -> None:
         self.monitor = monitor
         self.pinned = pinned
+        # Build of each engine while the router accepts two engine builds, else None.
+        self.builds: dict[str, str] | None = None
         self._clock = clock
         self.eject_after = eject_after
         self.refresh_floor_state = on_change
@@ -337,6 +339,12 @@ class EngineAvailability:
         if inst is None:
             return True
         others = self.live_instances(exclude={iid})
+        builds = self.builds
+        if builds is not None:
+            # Placement takes prefill engines only from a build with a live decode engine.
+            decoding = {builds.get(other.iid) for other in others if other.role is Role.DECODE}
+            served = [other for other in others if builds.get(other.iid) in decoding]
+            return bool(self.role_pool(Role.PREFILL, served))
         return all(
             self.role_pool(role, others)
             for role in Role

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import contextlib
+from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any
 
 import httpx
@@ -16,10 +18,12 @@ from ...engines.attestation import (
     new_nonce,
     read_attestation,
 )
+from ...engines.builds import NEXT
 from ...engines.client import EngineError
 from ...engines.stream import sse_token_count
 from ...engines.validation import recovery_pairs, validation_pairs
 from ...engines.wire import LocalFailure, local_failure
+from ...profiling.calibration import next_build_problem
 from ...profiling.generation import binding_digest, profile_generation_problems
 from ...profiling.store import ProfileStore
 from ...types import Instance, Role
@@ -69,11 +73,11 @@ async def validate_readmission(
     *,
     wave: bool,
     transport: httpx.AsyncBaseTransport | None = None,
-    candidate: EngineSpec | None = None,
+    candidates: Sequence[EngineSpec] = (),
     profiles: ProfileStore | None = None,
 ) -> ValidationOutcome:
-    """Run the readmission checks on engines and return what each passed and failed."""
-    gates = _Readmission(router, engines, wave, transport, candidate, profiles)
+    """Run the readmission checks on members or joining candidates and return each result."""
+    gates = _Readmission(router, engines, wave, transport, tuple(candidates), profiles)
     return await gates.run()
 
 
@@ -86,14 +90,15 @@ class _Readmission:
         engines: list[str],
         wave: bool,
         transport: httpx.AsyncBaseTransport | None,
-        candidate: EngineSpec | None,
+        candidates: tuple[EngineSpec, ...],
         profiles: ProfileStore | None,
     ) -> None:
         self.router = router
         self.engines = engines
         self.wave = wave
         self.transport = transport
-        self.candidate = candidate
+        self.candidates = candidates
+        self.candidate_ids = {spec.iid for spec in candidates}
         self.store = router.profiles if profiles is None else profiles
         self.cfg: FleetConfig = router.cfg
         self.outcome = ValidationOutcome()
@@ -105,8 +110,22 @@ class _Readmission:
         self.fingerprint = ""
 
     async def run(self) -> ValidationOutcome:
+        """Run the checks, and restore the build recorded for each engine if one fails."""
+        builds = self.router.builds
+        earlier = {iid: builds.contract(builds.build(iid)) for iid in self.engines}
+        outcome = await self._validate()
+        if not outcome.passed:
+            restored = [builds.record(iid, contract) for iid, contract in earlier.items()]
+            if any(restored):
+                self.router.sync_builds()
+        return outcome
+
+    async def _validate(self) -> ValidationOutcome:
         outcome = self.outcome
-        if not self._policy_allows() or not self._plan():
+        if not self._policy_allows():
+            return outcome
+        await self._learn_build()
+        if (not self.wave and not self._next_build_covered()) or not self._plan():
             return outcome
         for spec in self.targets:
             self.router.trust.revoke(spec.url)
@@ -125,7 +144,7 @@ class _Readmission:
                 raise
             for iid in self.engines:
                 outcome.fail_local(iid, f"validation could not start: {exc}")
-        if outcome.failures:
+        if outcome.failures or not self._next_build_covered() or not self._wave_paired():
             return outcome
         body = {
             "model": self.cfg.model,
@@ -134,7 +153,7 @@ class _Readmission:
             "temperature": 0.0,
             **self.router.engines.dialect.decode_probe_extras(2),
         }
-        if not self._fabric_pairs():
+        if not self._fabric_pairs() or not self._same_build_pairs():
             return outcome
         for source, target in self.pairs:
             if not await self._handoff(source, target, body):
@@ -176,23 +195,58 @@ class _Readmission:
         self.fingerprint = contract.fingerprint()
         return True
 
+    async def _learn_build(self) -> None:
+        """Attest a bound member first, so the router picks fabric check peers of its build."""
+        router = self.router
+        if self.wave or self.candidates or router.builds.next is None:
+            return
+        for iid in self.engines:
+            if iid in router.membership and router.builds.alternate(iid) is not None:
+                spec = router.membership.spec(iid)
+                router.trust.revoke(spec.url)
+                # _attest attests the engine again and reports its failures.
+                with contextlib.suppress(*READ_ERRORS):
+                    await attest_member(router, spec, transport=self.transport)
+
+    def _next_build_covered(self) -> bool:
+        """Whether the calibration covers the next build, failing each target on that build."""
+        builds = self.router.builds
+        if builds.next is None:
+            return True
+        upgraded = [iid for iid in self.engines if builds.build(iid) == NEXT]
+        if not upgraded:
+            return True
+        specs = builds.running([*self.router.membership.specs, *self.candidates], NEXT)
+        problem = next_build_problem(self.cfg, builds.next, specs)
+        for iid in upgraded if problem else ():
+            self.outcome.fail(iid, problem)
+        return not problem
+
     def _plan(self) -> bool:
-        router, engines, candidate = self.router, self.engines, self.candidate
+        router, engines, candidates = self.router, self.engines, self.candidates
         by_id = self.by_id = router.membership.by_id()
-        if candidate is not None:
-            if self.wave or engines != [candidate.iid]:
-                raise LifecycleError("a joining engine is validated alone")
-            by_id[candidate.iid] = candidate
+        if candidates:
+            if self.wave or engines != [spec.iid for spec in candidates]:
+                raise LifecycleError("joining engines are validated alone or as one pair")
+            by_id.update((spec.iid, spec) for spec in candidates)
         targets = self.targets = [by_id[iid] for iid in engines]
+        builds = router.builds
         if self.wave:
             self.participants = targets
-            self.pairs = validation_pairs(self.participants)
+            self.pairs = self._wave_pairs()
+        elif len(candidates) == 2:
+            producer, consumer = sorted(candidates, key=lambda spec: spec.role is not Role.PREFILL)
+            self.participants = targets
+            self.pairs = [(producer.iid, consumer.iid)]
         else:
             live = router.scheduler.live_instances(exclude=set(engines))
+            if builds.next is not None:
+                own = builds.build(targets[0].iid)
+                live = [peer for peer in live if builds.build(peer.iid) == own]
             if router.scheduler.availability.roles_bound:
                 role = (
-                    candidate.role
-                    if candidate is not None
+                    candidates[0].role
+                    if candidates
                     else router.monitor.instances[targets[0].iid].role
                 )
                 target = targets[0].iid
@@ -215,11 +269,31 @@ class _Readmission:
             peer_ids = {iid for pair in self.pairs for iid in pair} - set(engines)
             self.participants = targets + [by_id[iid] for iid in sorted(peer_ids)]
         participant_ids = {spec.iid for spec in self.participants}
-        if len(router.membership) == 1 and candidate is None:
+        if len(router.membership) == 1 and not candidates:
             self.outcome.ok(engines[0], "fabric not applicable: single-engine fleet")
         elif len(participant_ids) < 2 or not self.pairs:
             return self._fail_all("fabric validation requires an eligible peer")
         return True
+
+    def _wave_pairs(self) -> list[tuple[str, str]]:
+        """Fabric check pairs among the engines of a wave, within each build."""
+        builds = self.router.builds
+        groups: dict[str, list[EngineSpec]] = {}
+        for spec in self.participants:
+            groups.setdefault(builds.build(spec.iid), []).append(spec)
+        return [pair for group in groups.values() for pair in validation_pairs(group)]
+
+    def _wave_paired(self) -> bool:
+        """Whether each engine of a wave has a peer of the build that it attested."""
+        router = self.router
+        if not self.wave or router.builds.next is None or len(router.membership) == 1:
+            return True
+        self.pairs = self._wave_pairs()
+        paired = {iid for pair in self.pairs for iid in pair}
+        for iid in self.engines:
+            if iid not in paired:
+                self.outcome.fail(iid, "fabric validation requires a peer of its build in the wave")
+        return paired.issuperset(self.engines)
 
     async def _attest(
         self, client: httpx.AsyncClient, spec: EngineSpec, loaded: dict[str, dict[str, Any]]
@@ -285,11 +359,12 @@ class _Readmission:
             return
         if spec.iid in engines or spec.iid not in router.scheduler.ejected:
             router.trust.grant(spec.url, identity.process_start_time_seconds)
-        outcome.ok(spec.iid, f"attestation {self.fingerprint}")
+        built = router.builds.contract(router.builds.build(spec.iid))
+        outcome.ok(spec.iid, f"attestation {built.fingerprint() if built else self.fingerprint}")
         if spec.iid in engines:
             loaded[spec.iid] = model_identity(attested_launch(payload))
-        router.attested(spec.iid, payload, candidate=spec is self.candidate)
-        if spec is self.candidate:
+        router.attested(spec.iid, payload, candidate=spec.iid in self.candidate_ids)
+        if spec.iid in self.candidate_ids:
             switched = await router.switch_spec_role(spec, spec.role)
         elif spec.iid in engines:
             switched = await router.resume_role(spec.iid)
@@ -437,7 +512,11 @@ class _Readmission:
                     spec.iid,
                     f"identity changed or unavailable during validation: {type(exc).__name__}",
                 )
-                if self.candidate is None or spec is self.candidate or isinstance(exc, _Changed):
+                if (
+                    not self.candidates
+                    or spec.iid in self.candidate_ids
+                    or isinstance(exc, _Changed)
+                ):
                     router.scheduler.eject(spec.iid, "process_identity")
         if identity_failed and cfg.engine_restart_policy == "whole_wave":
             router.lifecycle.require_restart_wave(
@@ -450,8 +529,7 @@ class _Readmission:
         if not router.scheduler.availability.roles_bound:
             return True
         roles = {iid: inst.role for iid, inst in router.monitor.instances.items()}
-        if self.candidate is not None:
-            roles[self.candidate.iid] = self.candidate.role
+        roles.update((spec.iid, spec.role) for spec in self.candidates)
         self.pairs = [
             (source, target)
             for source, target in self.pairs
@@ -460,6 +538,19 @@ class _Readmission:
         if not self.pairs:
             return self._fail_all("fabric validation requires a peer in the opposite role")
         return True
+
+    def _same_build_pairs(self) -> bool:
+        builds = self.router.builds
+        crossed = [
+            (source, target)
+            for source, target in self.pairs
+            if builds.build(source) != builds.build(target)
+        ]
+        for source, target in crossed:
+            detail = f"fabric {source}->{target}: the engines run different builds"
+            self.outcome.fail(source, detail)
+            self.outcome.fail(target, detail)
+        return not crossed
 
     async def _refresh_path(self, source: str, target: str) -> str | None:
         router = self.router
