@@ -78,7 +78,7 @@ Live tests run on GPUs. Each `test:` label defines the minimum setup and pass cr
 | `test: deploy and split requests` | `deploy/`, `Dockerfile`, and other paths in `src/` | Two engines per backend, on SSH hosts or Kubernetes | A fresh deployment passes its checks and returns valid output for split requests |
 | `test: benchmark before and after` | Any, set by a maintainer | Fleet and load from the issue | Results on the pull request's head meet the issue's target, listed beside the last recorded results for the same fleet and load |
 
-For `test: benchmark before and after`, run the benchmark once, on the pull request's head. Use the results that the last merged pull request for the same fleet and load lists under `Live test results` as the before results, rather than measuring the base branch again. Fleets match when they have the same GPU model and count, host count, backend, engine image, model, KV cache type, KV transfer connector, tensor-parallel size, and engine count. For the first benchmark of a fleet and load, list the head results alone.
+For `test: benchmark before and after`, run the benchmark once on the pull request's head without measuring the base branch again. Take the before results from `Live test results` on the last merged pull request for the same fleet and load. Two fleets match when they share the same GPU model, GPU count, host count, backend, and engine image. They must also match on model, KV cache type, KV transfer connector, tensor-parallel size, and engine count. For the first benchmark of a fleet and load, list the head results alone.
 
 Additional requirements apply for these areas:
 
