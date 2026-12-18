@@ -26,7 +26,6 @@ METHOD_VERSION = 1
 
 SCHEMA = "narwhal.first-token-calibration"
 RECALIBRATE = "recalibrate with narwhal-check --calibrate-first-token"
-# Key of the map from a contract fingerprint to the calibration document of that engine build.
 BUILDS = "builds"
 EngineLabel = Literal["measured", "reused", "uncalibrated"]
 

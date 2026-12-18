@@ -41,7 +41,7 @@ narwhal-attest [-h] [--version] --document DOCUMENT --engine-base ENGINE_BASE --
 | `--engine-key-env` | string | | Environment variable that contains the engine API key. The sidecar sends the key as a bearer token when it reads the identity and the metrics of an engine that requires it. |
 | `--kv-events` | path | | Directory of the engine's cache-event sockets, events.sock and replay.sock. The residency routes respond only when it is set. |
 | `--model` | string | | Served model name of the residency routes. Required with `--kv-events`. |
-| `--residency-state` | path | | File in which the sidecar saves its residency index. A sidecar that restarts beside the same engine process loads the index from it. Requires `--kv-events`. |
+| `--residency-state` | path | | File where the sidecar saves its residency index. On restart, a sidecar attached to the same engine process reloads this file. Requires `--kv-events`. |
 | `--hca` | string | | HCA port that the engine uses for KV transfers, such as mlx5_0:1. The HCA counter route responds only when it is set. |
 | `--hca-host` | string | | Name of the engine's host, such as its Kubernetes node. The HCA counter route reports it. |
 | `--engine-container` | string | | Engine container whose start time identifies the engine process. |

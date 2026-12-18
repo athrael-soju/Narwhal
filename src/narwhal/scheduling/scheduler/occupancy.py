@@ -207,12 +207,7 @@ def decode_occupancy(
     queue_unattested: bool = False,
     build: str | None = None,
 ) -> DecodeOccupancy | None:
-    """Projected occupancy of the live decode engines, or None when one has no request limit.
-
-    With `queue_unattested`, legs past the request limit of an engine with no attested sequence
-    limit wait for a seat. With a build, decode_occupancy counts only the engines and requests
-    of that build.
-    """
+    """Projected occupancy of live decode engines (or one build), or None without request limits."""
     builds = scheduler.builds if build is not None else None
     engines = tuple(scheduler.live_instances(Role.DECODE))
     if builds is not None:

@@ -101,7 +101,7 @@ Each engine has a seat limit for each phase:
 
 An engine whose limit for a phase is unknown has no seat limit in that phase. The prefill limit is unknown before the window has a prompt.
 
-With `serving.queue_capacity` above zero, a request waits in a queue for its phase until a candidate has a free seat. Each queue serves its requests in arrival order. With no queue, the scheduler places the prefill leg at once. It places the decode leg on an engine with a free seat, or on the engine that frees a seat first when every candidate is full.
+With `serving.queue_capacity` above zero, a request waits in a queue for its phase until a candidate has a free seat. Each queue serves requests in arrival order. Without a queue, the scheduler places the prefill leg immediately. It places the decode leg on a candidate with a free seat. If all candidates are full, it picks the one that frees a seat first.
 
 The `seats` object in the state reports the limits of each engine and the mean prompt length.
 

@@ -531,8 +531,8 @@ def build_parser() -> argparse.ArgumentParser:
         "--residency-state",
         type=Path,
         metavar="FILE",
-        help="file in which the sidecar saves its residency index. A sidecar that restarts beside "
-        "the same engine process loads the index from it. Requires --kv-events",
+        help="file where the sidecar saves its residency index. On restart, a sidecar attached to "
+        "the same engine process reloads this file. Requires --kv-events",
     )
     parser.add_argument(
         "--hca",

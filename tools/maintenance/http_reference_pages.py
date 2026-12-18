@@ -77,10 +77,10 @@ AUTHENTICATION = "[Authentication](control.md#authentication)"
 LIFECYCLE_DOCUMENT = "[lifecycle document](../files/router-state.md#lifecycle-document)"
 MEMBERSHIP_ERRORS = "Every response carries the membership document. A refusal sets `error`."
 BUILDS_DOCUMENT = "[engine builds document](../files/router-state.md#engine-builds-document)"
-BUILD_ERRORS = f"Every response carries the {BUILDS_DOCUMENT}, with `error` set on a refusal."
+BUILD_ERRORS = f"Every response returns the {BUILDS_DOCUMENT}, with `error` set if refused."
 BODY_REFUSALS = (
-    "HTTP 401 carries the `unauthenticated` error object. The router answers a body that does not "
-    'match the request fields with HTTP 422 and a `{"detail": [...]}` body.'
+    "HTTP 401 returns the `unauthenticated` error object. The router rejects a mismatched "
+    'request body with HTTP 422 and `{"detail": [...]}`.'
 )
 
 COMPLETIONS = Page(
@@ -671,27 +671,25 @@ CONTROL = Page(
         Route(
             "PUT",
             "/narwhal/engine-builds",
-            "Accepts a next engine build alongside the current one, bound to the listed engines. "
-            "Only a bound engine may attest the next build. "
+            "Accepts a next engine build bound to the listed engines. Only bound engines can "
+            "attest it. "
             + BODY_REFUSALS
-            + f" Every other response carries the {BUILDS_DOCUMENT}, with `error` set on a "
-            "refusal.",
-            "The router checks `contract` under the rules of the fleet file's `engine_contract` "
-            "and requires every field that the backend attests. Any field may differ from the "
-            "current build except the model and cache-geometry fields: `model_architecture`, "
-            "`model_dtype`, `kv_heads`, `head_size`, `hidden_layers` and `kv_cache_dtype`. The "
-            "router names the changed field in its refusal and refuses a contract equal to the "
-            "current build. It accepts one next build at a time. For a repeated request with the "
-            "same contract, the router replaces the bound engines. It refuses to unbind an "
-            "engine that runs the next build.\n\n"
+            + f" All other responses return the {BUILDS_DOCUMENT}, with `error` set if refused.",
+            "The router validates `contract` against the fleet file's `engine_contract` rules and "
+            "requires every attested backend field. Model and cache-geometry fields must stay "
+            "unchanged (`model_architecture`, `model_dtype`, `kv_heads`, `head_size`, "
+            "`hidden_layers`, `kv_cache_dtype`). The router rejects a contract identical to the "
+            "current build and names any disallowed field in `error`. Only one next build can be "
+            "active at a time. Repeating the same contract replaces `engines`, though the router "
+            "refuses to unbind an engine already running the next build.\n\n"
             + table(
                 STATUS,
                 ("The router accepted the build", "200"),
                 ("No control token", "401"),
                 (
-                    "The fleet file lacks a complete `engine_contract`, the contract or engine "
-                    "list breaks a rule of this route, or the router refused the build. See "
-                    "[Engine builds](../../concepts/engine-lifecycle.md#engine-builds)",
+                    "The fleet file is missing a complete `engine_contract`, the contract or "
+                    "engine list is not allowed, or the router refused the build. See [Engine "
+                    "builds](../../concepts/engine-lifecycle.md#engine-builds)",
                     "409",
                 ),
                 (
@@ -706,8 +704,8 @@ CONTROL = Page(
         Route(
             "POST",
             "/narwhal/engine-builds/promote",
-            "Makes the next engine build the current one if every member runs it. From then "
-            "on, the router attests every engine against the promoted contract. " + BUILD_ERRORS,
+            "Promotes the next build to current once every member runs it, then attests all "
+            "engines against the new contract. " + BUILD_ERRORS,
             table(
                 STATUS,
                 ("The router promoted the build", "200"),
@@ -725,7 +723,7 @@ CONTROL = Page(
         Route(
             "DELETE",
             "/narwhal/engine-builds",
-            "Withdraws the next engine build if every member runs the current build. "
+            "Withdraws the next build when every member still runs the current build. "
             + BUILD_ERRORS,
             table(
                 STATUS,
@@ -742,16 +740,13 @@ CONTROL = Page(
         Route(
             "POST",
             "/narwhal/engine-builds/pair",
-            "Validates a prefill and a decode engine of the next engine build and adds both to "
-            "the fleet in one generation, or neither. "
+            "Validates a bound prefill and decode engine against the next build and adds both in "
+            "one generation, or rejects both. "
             + BODY_REFUSALS
-            + " Every other response carries the membership document, with `error` set on a "
-            "refusal. The router reports the checks that each engine passed and failed in "
-            "`pair`, the prefill engine first.",
-            "Each entry is an engine entry of the router fleet file, without environment "
-            "variable references. Both engines must be bound to the accepted next build and "
-            "attest it. The router runs the join checks on both engines and a fabric check from "
-            "the prefill engine to the decode engine. See [Engine "
+            + " All other responses return the membership document, with `error` set if refused.",
+            "Each object uses the same fields as a fleet-file engine entry, without environment "
+            "variable references. The router runs join checks on both engines and a fabric check "
+            "from prefill to decode. See [Engine "
             "builds](../../concepts/engine-lifecycle.md#engine-builds).\n\n"
             + table(
                 STATUS,
