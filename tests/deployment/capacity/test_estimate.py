@@ -16,6 +16,8 @@ from narwhal.deployment.pipeline.deploy_graph import DEPLOY_GRAPH
 from narwhal.deployment.pipeline.runner.contract import Input
 from narwhal.files import regular_file_digest
 from narwhal.profiling.calibration import SCHEMA
+from narwhal.profiling.model import nominal_profile
+from narwhal.profiling.store import ProfileStore
 from tests.deployment.capacity.test_feasibility import CONFIG, ENV, ONE_HOST_ENV, calibration
 
 
@@ -191,13 +193,13 @@ FLEET_FILE = f"{ATTEMPT}/host/fleet.json"
 DIGEST = "sha256:" + "0" * 64
 
 
-def record(entry, target):
-    """Run record body whose only stage is the given calibrate entry."""
+def record(entry, target, name="calibrate"):
+    """Run record body whose only stage is the given entry of a stage, calibrate by default."""
     lists = ("live_outputs", "processes", "jobs", "stale_jobs", "reasons")
     stage = {name: [] for name in lists}
     stage |= {"products": {}, "observed_at": {}, "job_uids": {}, "scope": "W", "instance": ""}
     stage |= dict.fromkeys(("command", "failure", "invalidation", "reused"), None)
-    stage |= {"stage": "calibrate", "status": "passed", "attempt": 1}
+    stage |= {"stage": name, "status": "passed", "attempt": 1}
     stage |= {"started_at": 1.0, "ended_at": 2.0}
     return {
         "run_id": "a" * 32,
@@ -211,7 +213,7 @@ def record(entry, target):
         "stale_locks": [],
         "inputs": {},
         "until": None,
-        "stages": {"calibrate": stage | entry},
+        "stages": {name: stage | entry},
     }
 
 
@@ -386,6 +388,93 @@ def test_one_host_estimate_keeps_constant_if_runner_would_recalibrate(
 
 def test_one_host_estimate_without_run_record_keeps_constant(tmp_path):
     assert one_host(tmp_path) == CONSTANT
+
+
+PROFILES_FILE = "stages/profile/attempt-1/host/profiles.json"
+PROFILE_INPUTS = {
+    name: Input.value(name, "test")
+    for name in ("destinations", "discovery", "profile_method", "profiling")
+}
+# Seconds per prompt token of each engine's profile.
+PREFILL_TOKEN_S = {"n1": 1e-4, "n2": 2e-4}
+
+
+@pytest.fixture
+def profiled_run(tmp_path):
+    """Function that writes a run directory whose profile stage left profiles of some engines."""
+
+    def write(iids=("n1", "n2")):
+        secret = run_record.salt(tmp_path)
+        path = tmp_path / PROFILES_FILE
+        store = ProfileStore(path)
+        for iid in iids:
+            store.put(
+                nominal_profile(
+                    iid,
+                    prefill_token_s=PREFILL_TOKEN_S[iid],
+                    token_interval_s=0.02,
+                    kv_capacity_tokens=100000,
+                    max_requests=8,
+                )
+            )
+        path.chmod(0o600)
+        digest = run_record.keyed(secret, "sha256:" + regular_file_digest(path))
+        output = {"path": PROFILES_FILE, "hmac_sha256": digest, "size": path.stat().st_size}
+        recorded = {
+            "directory": "stages/profile/attempt-1",
+            "definition": DEPLOY_GRAPH.definition("profile"),
+            "input_digests": {
+                name: run_record.keyed(secret, found.digest)
+                for name, found in PROFILE_INPUTS.items()
+            },
+            "outputs": [output | {"mode": "0600"}],
+        }
+        run_record.write(tmp_path, record(recorded, "ssh", "profile"))
+        return tmp_path
+
+    return write
+
+
+def profiled(directory, inputs=PROFILE_INPUTS):
+    """Estimate data of a B200 fleet for a run directory."""
+    arguments = argparse.Namespace(run=directory)
+    return estimate(arguments, ENV, CONFIG, "no model", inputs=inputs, gpu="NVIDIA B200").data
+
+
+def test_an_estimate_prices_prefill_with_the_profiles_the_runner_would_reuse(profiled_run):
+    found = profiled(profiled_run())
+
+    assert found["prefill_source"] == "profile"
+    assert found["prefill_s"] == pytest.approx(2048 * PREFILL_TOKEN_S["n2"])
+
+
+@pytest.mark.parametrize(
+    ("iids", "inputs", "change"),
+    [
+        pytest.param(("n1",), PROFILE_INPUTS, None, id="engine-without-profile"),
+        pytest.param(
+            ("n1", "n2"),
+            PROFILE_INPUTS | {"profiling": Input.value(0, "test")},
+            None,
+            id="changed-input",
+        ),
+        pytest.param(("n1", "n2"), None, None, id="no-inputs"),
+        pytest.param(
+            ("n1", "n2"),
+            PROFILE_INPUTS,
+            lambda run: (run / PROFILES_FILE).write_text("{}"),
+            id="edited-file",
+        ),
+    ],
+)
+def test_an_estimate_without_profiles_to_reuse_prices_prefill_for_the_gpu(
+    profiled_run, iids, inputs, change
+):
+    directory = profiled_run(iids)
+    if change is not None:
+        change(directory)
+
+    assert profiled(directory, inputs)["prefill_source"] == "gpu_model"
 
 
 @pytest.mark.parametrize(

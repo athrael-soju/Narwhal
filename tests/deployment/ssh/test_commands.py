@@ -17,6 +17,7 @@ from narwhal.deployment.pipeline import run_record
 from narwhal.deployment.pipeline.commands import RemoteError
 from narwhal.deployment.pipeline.deploy_graph import DEPLOY_GRAPH
 from narwhal.deployment.pipeline.graph import INPUT
+from narwhal.deployment.spec import topology
 from narwhal.deployment.spec.hosts import Host
 from narwhal.deployment.ssh import commands as ssh_commands
 from tests.backends.test_discovery import CONNECTORS, PACKAGES
@@ -352,8 +353,7 @@ def test_plan_estimates_from_the_model_option_without_reading_the_host(
 def test_plan_and_run_pass_calibrate_inputs_to_estimate(
     fleet_file, deploy, checked, monkeypatch, action, named
 ):
-    if not named:
-        checked(config=None)
+    checked(config=None)
     monkeypatch.setattr(ssh_commands.feasibility, "named", lambda env: named)
     given = []
     monkeypatch.setattr(
@@ -374,6 +374,33 @@ def test_plan_and_run_pass_calibrate_inputs_to_estimate(
     }
     for inputs in given:
         assert named_inputs <= set(inputs)
+
+
+@pytest.mark.parametrize("action", ["plan", "run"])
+@pytest.mark.parametrize("named", [True, False], ids=["named", "derived"])
+def test_plan_and_run_estimate_with_the_gpu_product_that_inspection_finds(
+    fleet_file, deploy, checked, monkeypatch, action, named
+):
+    checked(config=None)
+    monkeypatch.setattr(ssh_commands.feasibility, "named", lambda env: named)
+    monkeypatch.setattr(
+        ssh_commands.stage_run,
+        "planned_topology",
+        lambda env, ssh, manifest: topology.Derived(gpu_product="NVIDIA B200"),
+    )
+    given = []
+    monkeypatch.setattr(
+        ssh_commands,
+        "estimate",
+        lambda *args, **options: (
+            given.append(options.get("gpu")) or ssh_commands.Estimated(None, [], 1)
+        ),
+    )
+    monkeypatch.setattr(ssh_commands, "_fetched_config", lambda env: (json.loads(CONFIG), "cfg"))
+
+    status, _ = deploy(action, "--fleet", str(fleet_file), *RELEASE)
+
+    assert (status, given) == (1, ["NVIDIA B200"])
 
 
 def test_plan_notes_a_router_on_a_public_address(fleet_file, deploy, checked):

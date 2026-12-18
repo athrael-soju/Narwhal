@@ -366,6 +366,16 @@ def test_derive_topology_refuses_engines_on_hosts_that_share_a_gpu(env, refused)
         assert len(found.engines) == 2
 
 
+def test_derive_topology_records_the_gpu_product_of_the_engines():
+    env = ENV | {"NARWHAL_TRANSFER_TRANSPORT": "ucx_tcp"}
+    env |= {"NARWHAL_NODE_1_GPU_IDS": "0", "NARWHAL_NODE_2_GPU_IDS": "1"}
+    del env["NARWHAL_FABRIC_INTERFACE"]
+
+    found = derive_topology(env, derive_hosts(env), SharedGpuShell())
+
+    assert found.gpu_product == "H100"
+
+
 @pytest.mark.parametrize(("loader", "refused"), [(1, True), (0, False)], ids=["no-cat", "cat"])
 def test_the_probe_refuses_an_image_without_the_shell_of_the_credential_loader(
     tmp_path, loader, refused

@@ -192,7 +192,21 @@ The estimator checks for the following signs of recurrence.
 
 The prefill estimate depends on the layer type. Full attention counts every prompt token. Sliding-window and chunked attention count at most the window or chunk size. Compressed attention counts the window contribution plus one entry per compression-ratio group of tokens. Linear-attention and Mamba layers contribute no token-attention term.
 
-The estimate assumes a prefill rate of 100 TFLOPS for each GPU of the engine with the fewest GPUs, and a KV transfer rate by transport:
+The estimate prices prefill from the first of these sources that applies. Its message names the source, and the command result records it in `prefill_source`:
+
+- **`profile`**: For the SSH target, the profiles that the run's `profile` stage wrote. The stage must have passed. Its definition, its output files and the run inputs that the runner checks before reuse must be unchanged. Every engine of the fleet needs a profile, and the estimate uses the slowest engine's prefill time at that length.
+- **`gpu_model`**: For the SSH target, a rate for each GPU of the engine with the fewest GPUs. The rate depends on the GPU product that the command reads from the engine hosts in the release's host image.
+- **`default`**: 100 TFLOPS for each GPU of the engine with the fewest GPUs. The estimate uses it for the Kubernetes target, when the command reads no GPU product, and for a product that the table below does not list.
+
+The rate for a GPU product is 40% of the dense BF16 peak of the slowest variant of its model. B200 engines prefilled a 16,382-token prompt of a 27B hybrid model at 38% to 44% of the B200 peak.
+
+| Model in the GPU product name | Dense BF16 peak | Prefill rate for each GPU |
+| --- | --- | --- |
+| `B200` or `GB200` | 2,250 TFLOPS | 900 TFLOPS |
+| `H100`, `H200` or `GH200` | 756 TFLOPS | 302.4 TFLOPS |
+| `A100` | 312 TFLOPS | 124.8 TFLOPS |
+
+The estimate prices the KV transfer by transport:
 
 | Transfer path | Fixed delay | Rate |
 | --- | :---: | --- |
@@ -216,7 +230,7 @@ The command compares the budget with `spec.slo.ttftS`:
 
 When `spec.slo.ttftS` is unset, the verdict is `derived`: the command makes no comparison and reports the target that `fleet-limits` will derive, about 1.25 times the estimate.
 
-Measured budgets fell between the estimate divided by 1.25 and the estimate. For a large model whose prefill dominates the budget, the estimate was more than 25% above the measured budget.
+Measured budgets fell between the estimate divided by 1.25 and the estimate. For a large model whose prefill dominates the budget, the default prefill rate put the estimate more than 25% above the measured budget.
 
 ## Derived SLO targets
 

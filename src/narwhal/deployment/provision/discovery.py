@@ -536,7 +536,7 @@ def derive_topology(env: Mapping[str, str], hosts: Sequence[Host], ssh: Shell) -
 
 
 def _one_product(found: topology.Derived, observed: Mapping[str, Mapping[str, Any]]) -> None:
-    """Check that the GPUs of every engine, and of the whole fleet, are of one product."""
+    """Check that every engine's GPUs, and the fleet's, are of one product, and record it."""
     products: dict[str, tuple[str, str]] = {}
     for engine in found.engines:
         role, host = engine["role"], engine["machine"]
@@ -567,6 +567,7 @@ def _one_product(found: topology.Derived, observed: Mapping[str, Mapping[str, An
             "of one product with its spec.engines.launch entry NARWHAL_NODE_<n>_GPU_IDS, or "
             "leave the hosts of the other product out of the fleet"
         )
+    found.gpu_product = next((name for name, _ in products.values()), "")
 
 
 def discover(env: Mapping[str, str], out: Path, shell: Callable[[SSH], Any] | None = None) -> Path:

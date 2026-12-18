@@ -10,6 +10,7 @@ from narwhal.deployment.capacity.feasibility import (
     HEADROOM,
     ONE_HOST_TCP,
     PREFILL_FLOPS_PER_GPU,
+    Measured,
     MissingField,
     ModelShape,
     calibrated,
@@ -693,6 +694,118 @@ def test_estimate_without_a_target_derives_it_with_the_headroom():
 
     assert found.verdict == "derived"
     assert "<NARWHAL_TTFT_S> is not set" in found.message
+
+
+# The layout of Qwen3.5-27B: three linear-attention layers to each full-attention layer.
+HYBRID_27B = {
+    "hidden_size": 5120,
+    "intermediate_size": 17408,
+    "num_hidden_layers": 64,
+    "num_attention_heads": 24,
+    "num_key_value_heads": 4,
+    "head_dim": 256,
+    "layer_types": ["linear_attention"] * 3 + ["full_attention"],
+    "linear_num_key_heads": 16,
+    "linear_num_value_heads": 48,
+    "linear_key_head_dim": 128,
+    "linear_value_head_dim": 128,
+    "linear_conv_kernel_dim": 4,
+    "max_position_embeddings": 262144,
+    "dtype": "bfloat16",
+}
+HYBRID_27B["layer_types"] = HYBRID_27B["layer_types"] * 16
+# One SSH host of TP1 engines with a 2.1 s TTFT target, whose margin and router overhead sum
+# to 0.15 s.
+B200_FLEET = ONE_HOST_ENV | {
+    "NARWHAL_TTFT_S": "2.1",
+    "NARWHAL_FIRST_TOKEN_MARGIN_S": "0.15",
+    "NARWHAL_CALIBRATION_INPUT_TOKENS": "1024,16382,30720",
+}
+
+
+@pytest.mark.parametrize("gpu", ["NVIDIA B200", "NVIDIA GB200"])
+def test_a_b200_prices_prefill_near_the_time_its_engines_serve(gpu):
+    found = estimate(ModelShape.of(HYBRID_27B), replace(settings(B200_FLEET), gpu=gpu))
+    prefill = terms(ModelShape.of(HYBRID_27B), found.settings, 16382).prefill_s
+
+    # Engines served a 16,382-token prompt of this model in 0.77 to 0.90 s.
+    assert prefill == pytest.approx(0.8, rel=0.3)
+    assert found.data()["prefill_source"] == "gpu_model"
+    assert f"at 900 TFLOPS for each {gpu}" in found.message
+
+
+@pytest.mark.parametrize(
+    ("gpu", "rate"),
+    [
+        ("NVIDIA H100 80GB HBM3", 302.4e12),
+        ("NVIDIA H200", 302.4e12),
+        ("NVIDIA GH200 480GB", 302.4e12),
+        ("NVIDIA A100-SXM4-80GB", 124.8e12),
+        ("NVIDIA L40S", None),
+        ("NVIDIA RTX A1000", None),
+        ("", None),
+    ],
+)
+def test_the_prefill_rate_is_a_share_of_the_peak_of_the_gpu_model(gpu, rate):
+    assert replace(settings(ENV), gpu=gpu).prefill_rate() == (
+        None if rate is None else pytest.approx(rate)
+    )
+
+
+@pytest.mark.parametrize("gpu", ["", "NVIDIA L40S"])
+def test_an_unknown_gpu_keeps_the_default_prefill_rate(gpu):
+    shape = ModelShape.of(HYBRID_27B)
+
+    found = estimate(shape, replace(settings(B200_FLEET), gpu=gpu))
+
+    assert found.data()["prefill_s"] == pytest.approx(15.256, abs=1e-3)
+    assert terms(shape, found.settings, 16382).prefill_s == pytest.approx(7.674, abs=1e-3)
+    assert found.data()["prefill_source"] == "default"
+    assert "at the default 100 TFLOPS for each GPU" in found.message
+    assert found.longest_fit == 2838
+
+
+def test_a_b200_fleet_fits_longer_calibration_lengths_than_the_default_rate():
+    shape = ModelShape.of(HYBRID_27B)
+    found = replace(settings(B200_FLEET), gpu="NVIDIA B200")
+
+    assert estimate(shape, settings(B200_FLEET)).longest_fit == 2838
+    assert longest_fit(shape, found) == shape.context - MIN_OUTPUT_TOKENS == 16382
+
+
+def test_a_b200_fleet_with_a_calibrated_transfer_no_longer_exceeds_at_30720_tokens():
+    shape = ModelShape.of(HYBRID_27B)
+    # A transfer between the GPUs of one host, measured up to 30,720 tokens.
+    measured = replace(settings(B200_FLEET), measured=Measured(0.05, 50e9, 30720))
+
+    assert estimate(shape, measured).verdict == "exceeds"
+    assert estimate(shape, replace(measured, gpu="NVIDIA B200")).verdict in ("fits", "close")
+
+
+def test_engine_profiles_price_prefill_with_the_slowest_engines_curve():
+    shape = ModelShape.of(HYBRID_27B)
+    fast, slow = (
+        replace(
+            nominal_profile(
+                iid,
+                prefill_token_s=token_s,
+                token_interval_s=0.02,
+                kv_capacity_tokens=100000,
+                max_requests=8,
+            ),
+            ttft_a=2e-10,
+            ttft_c=0.03,
+        )
+        for iid, token_s in (("n1", 4.0e-5), ("n2", 4.4e-5))
+    )
+    found = replace(settings(B200_FLEET), gpu="NVIDIA B200", profiles=(fast, slow))
+
+    estimated = estimate(shape, found)
+
+    assert estimated.data()["prefill_s"] == pytest.approx(slow.prefill_time(30720))
+    assert terms(shape, found, 16382).prefill_s == pytest.approx(0.8, rel=0.3)
+    assert estimated.data()["prefill_source"] == "profile"
+    assert "from the profile of the slowest engine" in estimated.message
 
 
 @pytest.mark.parametrize(

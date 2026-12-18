@@ -606,7 +606,8 @@ def _host_checks(
         config, source = workstation_config(model), str(config_path(model))
     else:
         config, source = _fetched_config(env)
-    if config is not None and not derives:
+    # On SSH hosts, the estimate waits for the inspection, which names the GPU product.
+    if config is not None and args.target != "ssh":
         estimated = estimate(
             args, env, config, missing, estimate_field, action=action, source=source, inputs=inputs
         )
@@ -615,7 +616,7 @@ def _host_checks(
     problems: dict[str, list[str]] = {}
     refused: list[str] = []
     unchecked = ""
-    priced, basis = dict(env), ""
+    priced, basis, gpu = dict(env), "", ""
     if args.target == "ssh":
         ssh = SSH(env, access_logs())
         hosts = discovery.derive_hosts(env)
@@ -664,6 +665,7 @@ def _host_checks(
                 problems.setdefault(name, []).append(problem)
         derived = inspected.derived if inspected is not None else None
         values = topology.overlay(env, derived.values) if derived is not None else env
+        gpu = derived.gpu_product if derived is not None else ""
         tcp = _tcp_engines(values, hosts)
         for host in hosts:
             found = listen_ports.ucx_problems(values, host, ports[host.id], local[host.id], tcp)
@@ -682,7 +684,7 @@ def _host_checks(
         refused.append(refusal)
     if estimated is None:
         estimated = estimate(
-            args, priced, config, missing, estimate_field, basis, action, source, inputs
+            args, priced, config, missing, estimate_field, basis, action, source, inputs, gpu=gpu
         )
     return _Checked(problems, estimated, refused, unchecked)
 

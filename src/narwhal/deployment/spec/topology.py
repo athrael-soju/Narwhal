@@ -716,12 +716,13 @@ def product(record: Mapping[str, Any]) -> dict[str, Any]:
 
 @dataclass
 class Derived:
-    """Values derived by discovery for each engine, with their sources."""
+    """Values derived by discovery for each engine, with their sources and the GPU product."""
 
     values: dict[str, str] = field(default_factory=dict)
     sources: dict[str, str] = field(default_factory=dict)
     engines: list[dict[str, Any]] = field(default_factory=list)
     fallback: dict[str, str] = field(default_factory=dict)
+    gpu_product: str = ""
 
     def put(self, env: Mapping[str, str], n: int, name: str, value: str, source: str) -> None:
         """Record a derived value for an engine unless the fleet sets it."""
