@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import threading
 from collections import Counter, deque
-from collections.abc import Collection, Hashable, Iterable, Sequence
+from collections.abc import Callable, Collection, Hashable, Iterable, Iterator, Sequence
 from dataclasses import dataclass, field
 from typing import Any, cast
 
@@ -53,6 +53,32 @@ def _count(value: Any, name: str) -> int:
     return int(value)
 
 
+class Records:
+    """Entries of one map of an index, copied as references and built into lists when read."""
+
+    def __init__(self, entries: dict[Any, Any], build: Callable[[Any, Any], list[Any]]) -> None:
+        # Two lists of references take about a third of the memory of a copy of the map.
+        self._keys = list(entries)
+        self._values = list(entries.values())
+        self._build = build
+
+    def __len__(self) -> int:
+        return len(self._keys)
+
+    def __iter__(self) -> Iterator[list[Any]]:
+        return map(self._build, self._keys, self._values)
+
+
+def _plain(value: Any) -> Any:
+    if isinstance(value, Records):
+        return list(value)
+    if isinstance(value, dict):
+        return {key: _plain(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_plain(item) for item in value]
+    return value
+
+
 @dataclass
 class _Group:
     kind: str | None
@@ -92,6 +118,11 @@ class _Page:
     copies: int = 1
 
 
+def _page_record(key: Hashable, page: _Page) -> list[Any]:
+    extras = None if page.extras is None else list(page.extras)
+    return [key, page.parent, list(page.tokens), page.offset, page.run_parent, extras, page.copies]
+
+
 class PageRuns:
     """Merger of small cache pages into runs of a minimum token count."""
 
@@ -106,29 +137,12 @@ class PageRuns:
         """Forget every tracked page."""
         self._pages.clear()
 
-    def copy(self) -> PageRuns:
-        """Runs that track the same pages in a map of their own."""
-        runs = PageRuns(self.min_tokens)
-        runs._pages = self._pages.copy()
-        return runs
-
-    def state(self) -> list[list[Any]]:
-        """Tracked pages as plain lists, in the form that `restore` reads."""
-        return [
-            [
-                key,
-                page.parent,
-                list(page.tokens),
-                page.offset,
-                page.run_parent,
-                None if page.extras is None else list(page.extras),
-                page.copies,
-            ]
-            for key, page in self._pages.items()
-        ]
+    def records(self) -> Records:
+        """Tracked pages as records in the form that `restore` reads."""
+        return Records(self._pages, _page_record)
 
     def restore(self, saved: Any, shared: dict[Any, Any] | None = None) -> None:
-        """Replace the tracked pages with pages that `state` returned."""
+        """Replace the tracked pages with pages that `records` returned."""
         # `shared` maps each decoded hash to the one object that the restored contents keep.
         shared = {} if shared is None else shared
         pages: dict[Hashable, _Page] = {}
@@ -232,6 +246,14 @@ class PageRuns:
             if page.offset == -(-self.min_tokens // len(page.tokens)):
                 ends.append(block_hash)
         return [RemovedBlocks(tuple(ends), event.group, event.medium)] if ends else []
+
+
+def _block_record(block_hash: Hashable, entry: list[Any]) -> list[Any]:
+    return [block_hash, *entry]
+
+
+def _named_record(block_hash: Hashable, identity: bytes) -> list[Any]:
+    return [block_hash, identity]
 
 
 @dataclass(frozen=True)
@@ -363,30 +385,30 @@ class ResidencyIndex:
                 self._reset("no cache events published")
                 self.sequence = -1
 
-    def state(self) -> dict[str, Any] | None:
-        """Contents of the index as plain values for `restore`, or None while they are unknown."""
-        # Only the thread that applies events may call this. The lock covers shallow copies of the
-        # maps, and the lists are built from the copies after the lock is released.
+    def contents(self) -> dict[str, Any] | None:
+        """Contents of the index with a `Records` for each map, or None while they are unknown."""
+        # Only the thread that applies events may call this, and it reads the records before it
+        # applies the next batch. The lock covers only the copies of the map references.
         with self._lock:
             if not self.known or self.sequence is None:
                 return None
-            head = {
+            return {
                 "model": self.model,
                 "tokenizer": self.tokenizer,
                 "sequence": self.sequence,
                 "block_size": self.block_size,
+                "groups": [
+                    [key, g.kind, g.window, Records(g.blocks, _block_record)]
+                    for key, g in self._groups.items()
+                ],
+                "named": Records(self._named, _named_record),
+                "pages": None if self._runs is None else self._runs.records(),
             }
-            groups = [(key, g.kind, g.window, g.blocks.copy()) for key, g in self._groups.items()]
-            named = self._named.copy()
-            runs = None if self._runs is None else self._runs.copy()
-        return head | {
-            "groups": [
-                [key, kind, window, [[h, *e] for h, e in blocks.items()]]
-                for key, kind, window, blocks in groups
-            ],
-            "named": [[h, identity] for h, identity in named.items()],
-            "pages": None if runs is None else runs.state(),
-        }
+
+    def state(self) -> dict[str, Any] | None:
+        """Contents of the index as plain values for `restore`, or None while they are unknown."""
+        contents = self.contents()
+        return None if contents is None else _plain(contents)
 
     def restore(self, state: Any) -> None:
         """Load contents that `state` returned for the same engine, before any event applies."""
