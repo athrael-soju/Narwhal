@@ -149,7 +149,7 @@ spec:
 If you set `spec.controlTokenSecret`, point `monitoring.controlTokenSecret` in the chart at the same Secret and key so Prometheus can scrape the routers. Replace `<version>` with the installed chart version:
 
 ```bash
-helm upgrade narwhal oci://ghcr.io/athrael-soju/charts/narwhal --version <version> \
+helm upgrade narwhal oci://ghcr.io/narwhal-inference/charts/narwhal --version <version> \
   --namespace narwhal --reset-then-reuse-values \
   --set monitoring.controlTokenSecret.name=<secret> \
   --set monitoring.controlTokenSecret.key=<key>

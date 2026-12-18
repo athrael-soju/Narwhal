@@ -30,7 +30,7 @@ DESCRIPTION = (
     "distributions. title checks the PR title for a conventional commit prefix."
 )
 
-REPOSITORY = "athrael-soju/Narwhal"
+REPOSITORY = "narwhal-inference/Narwhal"
 RELEASE_BRANCH = "release-please--branches--main"
 INITIAL_RELEASE_BRANCH = "release/v0.1.0"
 VERSION = r"(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)"

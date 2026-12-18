@@ -109,7 +109,7 @@ Use bullet lists for unordered items, and tables when readers need to scan flags
 
 Link to other documentation pages using a relative path with the file extension, plus a heading anchor when pointing to a specific section (`../operate/drain.md#set-the-deadline`). Use link text that makes sense on its own, such as the destination title ("Set the deadline").
 
-For repository files outside `docs/`, use the GitHub URL under `https://github.com/athrael-soju/Narwhal/blob/main/` since relative paths outside `docs/` break on the published site.
+For repository files outside `docs/`, use the GitHub URL under `https://github.com/narwhal-inference/Narwhal/blob/main/` since relative paths outside `docs/` break on the published site.
 
 When you rename a heading, update links to its anchor. If an external site or released command links to the old anchor, keep it working with `<a id="old-anchor"></a>` above the new heading.
 
@@ -152,4 +152,4 @@ make links docs-lint docs-build
 | Filler | `it is important to note`, `this ensures that`, `in order to`, and `as part of this effort` |
 | Generic headings | `Outcome`, `What changes`, `Outstanding work`, and `Key takeaways` |
 
-Before requesting review, verify every command, default, and field name against the code, and run any commands you changed. For local site preview instructions, see [Documentation preview](https://github.com/athrael-soju/Narwhal/blob/main/DEVELOPMENT.md#documentation-preview).
+Before requesting review, verify every command, default, and field name against the code, and run any commands you changed. For local site preview instructions, see [Documentation preview](https://github.com/narwhal-inference/Narwhal/blob/main/DEVELOPMENT.md#documentation-preview).

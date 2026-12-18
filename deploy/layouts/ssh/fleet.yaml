@@ -1,9 +1,9 @@
 # The reference layout for SSH hosts, which
-# https://athrael-soju.github.io/Narwhal/get-started/ssh-quick-start/ deploys.
+# https://docs.narwhal-inference.com/get-started/ssh-quick-start/ deploys.
 # It is the fleet narwhal deploy init --engine-key writes for two hosts with two GPUs and an ACTIVE
 # HCA port each, word for word. Run init on your own hosts rather than copying it: init reads every
 # value here from them and the release.
-# Every field: https://athrael-soju.github.io/Narwhal/reference/configuration/narwhalfleet/
+# Every field: https://docs.narwhal-inference.com/reference/configuration/narwhalfleet/
 
 apiVersion: "narwhal-inference.com/v1alpha1"
 kind: "NarwhalFleet"
@@ -85,4 +85,4 @@ spec:
     # From: the installed Narwhal's release
     version: "1.0.0"
     # From: the SHA-256 of the release manifest
-    manifestSha256: "37bc5ffea56911ac3f3f30ae661f5cc0b15a2ef86ad253d15f1f9ffd647dadf8"
+    manifestSha256: "d4417e420dc51feaa56f00270961fa84c3746e3d065b2707f6c2536dbb3b3ef8"

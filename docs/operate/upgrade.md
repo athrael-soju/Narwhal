@@ -88,7 +88,7 @@ Helm installs CRDs but does not upgrade existing CRDs. Apply the new CRD before 
 ### Apply the CRD of the new release
 
 ```bash
-helm show crds oci://ghcr.io/athrael-soju/charts/narwhal --version <version> \
+helm show crds oci://ghcr.io/narwhal-inference/charts/narwhal --version <version> \
   | kubectl apply --server-side --force-conflicts -f -
 ```
 
@@ -101,7 +101,7 @@ helm show crds oci://ghcr.io/athrael-soju/charts/narwhal --version <version> \
 `--reset-then-reuse-values` takes the defaults of the new chart, which include the image digests of the new release, and then applies the values the release was installed with:
 
 ```bash
-helm upgrade narwhal oci://ghcr.io/athrael-soju/charts/narwhal --version <version> \
+helm upgrade narwhal oci://ghcr.io/narwhal-inference/charts/narwhal --version <version> \
   --namespace <namespace> --reset-then-reuse-values
 ```
 
@@ -131,7 +131,7 @@ narwhal deploy status --target kubernetes
 
 ## Upgrade across the control token on read routes
 
-If you are upgrading from a release before 0.52.0, HAProxy and the active router briefly disagree on health checks during the upgrade. Starting in 0.52.0, routers require the control token on `GET /narwhal/targets` and report `controls_fleet` on `/ready`, which HAProxy uses for health checks. Pre-0.52.0 HAProxy instances probe `/narwhal/targets` without a token and pre-0.52.0 routers omit `controls_fleet`, so HAProxy takes the active router out of rotation while the two run different versions. `narwhal deploy` upgrades both in one run, and client requests wait until both processes are replaced. For other breaking changes, see the [changelog](https://github.com/athrael-soju/Narwhal/blob/main/CHANGELOG.md).
+If you are upgrading from a release before 0.52.0, HAProxy and the active router briefly disagree on health checks during the upgrade. Starting in 0.52.0, routers require the control token on `GET /narwhal/targets` and report `controls_fleet` on `/ready`, which HAProxy uses for health checks. Pre-0.52.0 HAProxy instances probe `/narwhal/targets` without a token and pre-0.52.0 routers omit `controls_fleet`, so HAProxy takes the active router out of rotation while the two run different versions. `narwhal deploy` upgrades both in one run, and client requests wait until both processes are replaced. For other breaking changes, see the [changelog](https://github.com/narwhal-inference/Narwhal/blob/main/CHANGELOG.md).
 
 ## Give an SSH fleet its own attestation key
 

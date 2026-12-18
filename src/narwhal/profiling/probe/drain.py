@@ -13,7 +13,7 @@ from ...config import EngineSpec
 from ...contracts import LIFECYCLE, MEMBERSHIP, validate_document
 from ...runtime.control_token import headers, read_token
 
-DRAIN_PAGE = "https://athrael-soju.github.io/Narwhal/concepts/engine-lifecycle/#drain"
+DRAIN_PAGE = "https://docs.narwhal-inference.com/concepts/engine-lifecycle/#drain"
 
 
 async def _endpoints(url: str, timeout_s: float) -> set[tuple[str, int]]:

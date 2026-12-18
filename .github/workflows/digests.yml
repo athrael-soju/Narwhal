@@ -10,7 +10,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   refresh:
-    if: github.repository == 'athrael-soju/Narwhal'
+    if: github.repository == 'narwhal-inference/Narwhal'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
