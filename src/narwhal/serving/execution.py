@@ -232,6 +232,7 @@ async def _place(
     exclude = excluded()
     if not prefill:
         _check_build_decode(state)
+        exclude |= router.scheduler.stale_decode_engines(req, exclude)
         exclude |= _seated_decode_engines(router, req, exclude)
     try:
         inst = router.scheduler.schedule(req, exclude=exclude)

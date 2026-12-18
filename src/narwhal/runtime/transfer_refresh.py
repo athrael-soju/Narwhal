@@ -45,10 +45,12 @@ def stale_consumers(router: NarwhalRouter) -> dict[str, list[str]]:
     return stale
 
 
-async def _refresh(router: NarwhalRouter, iid: str, producers: list[str]) -> None:
+async def _refresh(
+    router: NarwhalRouter, iid: str, producers: list[str], *, wait_releases: bool = False
+) -> None:
     state = router.transfer_refresh
     try:
-        error = await router.refresh_transfer_state(iid)
+        error = await router.refresh_transfer_state(iid, wait_releases=wait_releases)
     finally:
         if state.held == iid:
             state.held = None
@@ -71,7 +73,9 @@ def refresh_consumers(router: NarwhalRouter) -> None:
     idle = [iid for iid in stale if not instances[iid].prefill and not instances[iid].decode]
     if idle:
         iid = state.held if state.held in idle else idle[0]
-        task = asyncio.create_task(_refresh(router, iid, stale[iid]))
+        # A refused refresh returns the engine to placement with its stale path, so the refresh
+        # waits while SGLang holds KV memory for aborted transfers.
+        task = asyncio.create_task(_refresh(router, iid, stale[iid], wait_releases=True))
         state.tasks.add(task)
         task.add_done_callback(state.tasks.discard)
         return

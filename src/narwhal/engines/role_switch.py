@@ -69,6 +69,8 @@ class RoleSwitcher(ABC):
         base: str,
         role: Role,
         launch: Mapping[str, Any] | None = None,
+        *,
+        wait_releases: bool = False,
     ) -> None:
         """Apply an engine's role again so that it reconnects to its producers."""
         return None
@@ -190,13 +192,15 @@ class EngineHeldRoles(RoleSwitcher):
         base: str,
         role: Role,
         launch: Mapping[str, Any] | None = None,
+        *,
+        wait_releases: bool = False,
     ) -> None:
-        """Switch an engine to the other role and back."""
+        """Switch an engine to the other role and back, optionally after it releases KV memory."""
         other = Role.DECODE if role is Role.PREFILL else Role.PREFILL
-        await self.switch(client, base, other, launch)
+        await self.switch(client, base, other, launch, wait_releases=wait_releases)
         # Forget the old paths first so that an interrupted refresh runs again.
         self._received.pop(base.rstrip("/"), None)
-        await self.switch(client, base, role, launch)
+        await self.switch(client, base, role, launch, wait_releases=wait_releases)
 
 
 async def current_roles(
