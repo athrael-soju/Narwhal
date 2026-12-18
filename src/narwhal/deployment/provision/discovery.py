@@ -532,6 +532,7 @@ def derive_topology(env: Mapping[str, str], hosts: Sequence[Host], ssh: Shell) -
             topology.network(machine, observed[host.id], False)
     found = topology.derive(env, machines, engines)
     _one_product(found, observed)
+    found.nvlink = topology.nvlink_mesh(machines, engines, env)
     return found
 
 

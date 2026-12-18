@@ -99,6 +99,7 @@ def estimate(
     inputs: Mapping[str, Input] | None = None,
     *,
     gpu: str = "",
+    nvlink: bool = False,
 ) -> Estimated:
     """Estimate the first-token budget against the TTFT target and record a gate that fails."""
     if config is None:
@@ -108,7 +109,7 @@ def estimate(
         shape = feasibility.ModelShape.of(dict(config), width)
     except feasibility.MissingField as error:
         return Estimated(None, [f"no first-token budget estimate: {source} has no {error.field}"])
-    settings = dataclasses.replace(feasibility.settings(env), gpu=gpu)
+    settings = dataclasses.replace(feasibility.settings(env), gpu=gpu, nvlink=nvlink)
     run = getattr(args, "run", None)
     if isinstance(run, Path) and inputs is not None:
         settings = dataclasses.replace(settings, profiles=profiles(run, env, inputs))

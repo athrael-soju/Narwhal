@@ -656,18 +656,41 @@ def no_hca(machine: Machine) -> str:
     return "" if machine.hca is not None else machine.hca_source or "no HCA port was inspected"
 
 
-def nvlink_mesh(machines: Sequence[Machine], engines: Sequence[Engine]) -> bool:
-    """Whether the engines share one machine with NVLink from each engine's GPUs to the others'."""
+def nvlink_mesh(
+    machines: Sequence[Machine], engines: Sequence[Engine], env: Mapping[str, str] | None = None
+) -> bool:
+    """Whether the engines share one machine with NVLink from each engine's GPUs to the others'.
+
+    An engine's GPU_IDS in `env`, as indices or UUIDs, replaces the GPUs of its placement.
+    """
     used = {engine.machine for engine in engines}
     if len(used) != 1:
         return False
-    gpus = {gpu["id"]: gpu for gpu in machines[used.pop()].observed.get("gpus") or []}
-    for engine in engines:
-        own = [gpus.get(gpu) for gpu in engine.gpu_ids]
+    gpus = {
+        name: gpu
+        for gpu in machines[used.pop()].observed.get("gpus") or []
+        for name in (str(gpu["id"]), gpu.get("uuid"))
+        if name
+    }
+    owned = [
+        [
+            gpus.get(gpu)
+            for gpu in _value(env or {}, engine.n, "GPU_IDS", ",".join(engine.gpu_ids)).split(",")
+            if gpu
+        ]
+        for engine in engines
+    ]
+    for own in owned:
         if not own or any(gpu is None or "nvlink" not in gpu for gpu in own):
             return False
         reached = set.intersection(*(set(gpu["nvlink"]) for gpu in own if gpu is not None))
-        others = {gpu for other in engines if other is not engine for gpu in other.gpu_ids}
+        others = {
+            str(gpu["id"])
+            for other in owned
+            if other is not own
+            for gpu in other
+            if gpu is not None
+        }
         if not others <= reached:
             return False
     return True
@@ -716,13 +739,14 @@ def product(record: Mapping[str, Any]) -> dict[str, Any]:
 
 @dataclass
 class Derived:
-    """Values derived by discovery for each engine, with their sources and the GPU product."""
+    """Values derived by discovery for each engine, with their sources, GPU product and NVLink."""
 
     values: dict[str, str] = field(default_factory=dict)
     sources: dict[str, str] = field(default_factory=dict)
     engines: list[dict[str, Any]] = field(default_factory=list)
     fallback: dict[str, str] = field(default_factory=dict)
     gpu_product: str = ""
+    nvlink: bool = False
 
     def put(self, env: Mapping[str, str], n: int, name: str, value: str, source: str) -> None:
         """Record a derived value for an engine unless the fleet sets it."""

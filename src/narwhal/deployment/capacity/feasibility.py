@@ -27,6 +27,13 @@ TRANSFER: dict[str, tuple[float, float]] = {
     "ucx_rdma": (0.05, 10e9),
 }
 ONE_HOST_TCP = (0.05, 3e9)
+# One SSH host with NVLink between the GPUs of every engine. The values come from the
+# first-token calibrations of 29 one-host 8x B200 fleets, from 2026-12-16 to 2026-12-18. vLLM
+# over NIXL fitted delays up to 0.037 s and rates down to 12.9 GB/s. SGLang over Mooncake
+# nvlink_intra fitted up to 0.014 s and down to 324 GB/s. The fits leave out each engine pair's
+# first transfer, which took up to 0.17 s. The default rounds the largest delay up and the
+# slowest rate down.
+ONE_HOST_NVLINK = (0.04, 12e9)
 ONE_HOST, NETWORK = "one host", "network"
 PREFILL_FLOPS_PER_GPU = 100e12
 # Share of a GPU's dense BF16 peak that the estimate expects prefill to reach. B200 engines
@@ -288,7 +295,8 @@ class ModelShape:
     it keeps. `windows` holds the window and the KV bytes per token of each layer that keeps a
     window. `kv_fixed_bytes` holds the recurrent states. `every_layer` is set when the config
     names a layout the estimate does not read, so the KV counts every layer as full attention,
-    and `states_left_out` when that config may also name recurrent layers.
+    and `states_left_out` when that config may also name recurrent layers. `context` is the
+    context length that the config declares.
     """
 
     full_layers: float
@@ -366,7 +374,7 @@ class ModelShape:
             head_dim,
             found.per_token,
             active,
-            min(model_context_length(dict(config)), MAX_DISCOVERED_CONTEXT),
+            model_context_length(dict(config)),
             found.fixed,
             found.windows,
             every_layer,
@@ -433,6 +441,7 @@ class Settings:
     measured: Measured | None = None
     gpu: str = ""
     profiles: tuple[Profile, ...] = ()
+    nvlink: bool = False
 
     def prefill_rate(self) -> float | None:
         """Effective prefill FLOP/s of each GPU of the observed model, or None for another model."""
@@ -468,7 +477,7 @@ class Settings:
         if self.transport == "ucx_tcp" and self.path == ONE_HOST:
             if self.measured is not None:
                 return self.measured.fixed_s, self.measured.bytes_per_s
-            return ONE_HOST_TCP
+            return ONE_HOST_NVLINK if self.nvlink else ONE_HOST_TCP
         return TRANSFER[self.transport]
 
     def kv_path(self) -> str:
@@ -479,9 +488,10 @@ class Settings:
                     "moves between the GPUs of one host before the first token, with the delay "
                     "and rate that narwhal fits to the run's first-token calibration"
                 )
+            link = " over NVLink" if self.nvlink else ""
             return (
-                "moves between the GPUs of one host before the first token, at the default "
-                f"{ONE_HOST_TCP[1] / 1e9:g} GB/s"
+                f"moves between the GPUs of one host{link} before the first token, at the default "
+                f"{self.transfer()[1] / 1e9:g} GB/s"
             )
         return f"crosses {self.transport} before the first token"
 
@@ -504,6 +514,7 @@ class Estimate:
             "transport": self.settings.transport,
             "path": self.settings.path,
             "gpus": self.settings.gpus,
+            "nvlink": self.settings.nvlink,
             "prefill_source": self.settings.prefill_source(),
             "deadline_s": round(self.terms.deadline_s, 6),
             "prefill_s": round(self.terms.prefill_s, 6),
@@ -563,7 +574,8 @@ def longest_fit(shape: ModelShape, settings: Settings) -> int | None:
     target = settings.ttft_s
     if target is None:
         return None
-    context = min(settings.context or shape.context, shape.context)
+    # Without a fleet context length, the launch caps the model's context.
+    context = min(settings.context or MAX_DISCOVERED_CONTEXT, shape.context)
     high = context - MIN_OUTPUT_TOKENS
     if settings.measured is not None:
         high = min(high, settings.measured.tokens)

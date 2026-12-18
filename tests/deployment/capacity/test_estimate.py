@@ -18,13 +18,31 @@ from narwhal.files import regular_file_digest
 from narwhal.profiling.calibration import SCHEMA
 from narwhal.profiling.model import nominal_profile
 from narwhal.profiling.store import ProfileStore
-from tests.deployment.capacity.test_feasibility import CONFIG, ENV, ONE_HOST_ENV, calibration
+from tests.deployment.capacity.test_feasibility import (
+    B200_FLEET,
+    CONFIG,
+    ENV,
+    HYBRID_27B,
+    ONE_HOST_ENV,
+    calibration,
+)
 
 
 def run(ttft, config=CONFIG, basis=""):
     """Estimate of the test configuration against a TTFT target."""
     arguments = argparse.Namespace(run=None)
     return estimate(arguments, ENV | {"NARWHAL_TTFT_S": ttft}, config, "no model", basis=basis)
+
+
+@pytest.mark.parametrize(("nvlink", "verdict"), [(False, "exceeds"), (True, "close")])
+def test_a_first_plan_of_a_b200_fleet_prices_the_kv_transfer_of_its_host(tmp_path, nvlink, verdict):
+    arguments = argparse.Namespace(run=tmp_path)
+
+    found = estimate(
+        arguments, B200_FLEET, HYBRID_27B, "no model", gpu="NVIDIA B200", nvlink=nvlink
+    )
+
+    assert (found.data["verdict"], found.data["nvlink"]) == (verdict, nvlink)
 
 
 def test_a_fitting_estimate_notes_its_message_and_basis(capsys):

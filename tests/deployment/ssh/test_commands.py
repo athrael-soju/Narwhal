@@ -378,7 +378,7 @@ def test_plan_and_run_pass_calibrate_inputs_to_estimate(
 
 @pytest.mark.parametrize("action", ["plan", "run"])
 @pytest.mark.parametrize("named", [True, False], ids=["named", "derived"])
-def test_plan_and_run_estimate_with_the_gpu_product_that_inspection_finds(
+def test_plan_and_run_estimate_with_the_gpu_product_and_nvlink_that_inspection_finds(
     fleet_file, deploy, checked, monkeypatch, action, named
 ):
     checked(config=None)
@@ -386,21 +386,22 @@ def test_plan_and_run_estimate_with_the_gpu_product_that_inspection_finds(
     monkeypatch.setattr(
         ssh_commands.stage_run,
         "planned_topology",
-        lambda env, ssh, manifest: topology.Derived(gpu_product="NVIDIA B200"),
+        lambda env, ssh, manifest: topology.Derived(gpu_product="NVIDIA B200", nvlink=True),
     )
     given = []
     monkeypatch.setattr(
         ssh_commands,
         "estimate",
         lambda *args, **options: (
-            given.append(options.get("gpu")) or ssh_commands.Estimated(None, [], 1)
+            given.append((options.get("gpu"), options.get("nvlink")))
+            or ssh_commands.Estimated(None, [], 1)
         ),
     )
     monkeypatch.setattr(ssh_commands, "_fetched_config", lambda env: (json.loads(CONFIG), "cfg"))
 
     status, _ = deploy(action, "--fleet", str(fleet_file), *RELEASE)
 
-    assert (status, given) == (1, ["NVIDIA B200"])
+    assert (status, given) == (1, [("NVIDIA B200", True)])
 
 
 def test_plan_notes_a_router_on_a_public_address(fleet_file, deploy, checked):

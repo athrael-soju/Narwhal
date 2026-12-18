@@ -376,6 +376,31 @@ def test_derive_topology_records_the_gpu_product_of_the_engines():
     assert found.gpu_product == "H100"
 
 
+class NvlinkShell:
+    """Shell whose hosts report two GPUs, joined by NVLink when asked."""
+
+    def __init__(self, nvlink: bool) -> None:
+        self.nvlink = nvlink
+
+    def run(self, host: Host, stage: str, operation: str, script: str, **_: object) -> str:
+        """Observation of the host."""
+        return json.dumps(observed(f"10.0.0.{host.id[-1]}", nvlink=self.nvlink))
+
+
+@pytest.mark.parametrize(
+    ("node_2", "nvlink", "expected"),
+    [("user@a", True, True), ("user@a", False, False), ("user@b", True, False)],
+    ids=["one-nvlink-host", "one-host", "two-hosts"],
+)
+def test_derive_topology_records_nvlink_between_the_engines_of_one_host(node_2, nvlink, expected):
+    env = ENV | {"NARWHAL_NODE_2_SSH": node_2, "NARWHAL_TRANSFER_TRANSPORT": "ucx_tcp"}
+    del env["NARWHAL_FABRIC_INTERFACE"]
+
+    found = derive_topology(env, derive_hosts(env), NvlinkShell(nvlink))
+
+    assert found.nvlink is expected
+
+
 @pytest.mark.parametrize(("loader", "refused"), [(1, True), (0, False)], ids=["no-cat", "cat"])
 def test_the_probe_refuses_an_image_without_the_shell_of_the_credential_loader(
     tmp_path, loader, refused

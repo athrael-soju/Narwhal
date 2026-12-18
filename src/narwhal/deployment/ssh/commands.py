@@ -616,7 +616,7 @@ def _host_checks(
     problems: dict[str, list[str]] = {}
     refused: list[str] = []
     unchecked = ""
-    priced, basis, gpu = dict(env), "", ""
+    priced, basis, gpu, nvlink = dict(env), "", "", False
     if args.target == "ssh":
         ssh = SSH(env, access_logs())
         hosts = discovery.derive_hosts(env)
@@ -666,6 +666,7 @@ def _host_checks(
         derived = inspected.derived if inspected is not None else None
         values = topology.overlay(env, derived.values) if derived is not None else env
         gpu = derived.gpu_product if derived is not None else ""
+        nvlink = derived is not None and derived.nvlink
         tcp = _tcp_engines(values, hosts)
         for host in hosts:
             found = listen_ports.ucx_problems(values, host, ports[host.id], local[host.id], tcp)
@@ -684,7 +685,17 @@ def _host_checks(
         refused.append(refusal)
     if estimated is None:
         estimated = estimate(
-            args, priced, config, missing, estimate_field, basis, action, source, inputs, gpu=gpu
+            args,
+            priced,
+            config,
+            missing,
+            estimate_field,
+            basis,
+            action,
+            source,
+            inputs,
+            gpu=gpu,
+            nvlink=nvlink,
         )
     return _Checked(problems, estimated, refused, unchecked)
 

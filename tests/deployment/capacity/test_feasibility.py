@@ -8,8 +8,10 @@ import pytest
 
 from narwhal.deployment.capacity.feasibility import (
     HEADROOM,
+    ONE_HOST_NVLINK,
     ONE_HOST_TCP,
     PREFILL_FLOPS_PER_GPU,
+    TRANSFER,
     Measured,
     MissingField,
     ModelShape,
@@ -23,6 +25,7 @@ from narwhal.deployment.capacity.feasibility import (
     slo_targets,
     terms,
 )
+from narwhal.deployment.launch_engine.plan import MAX_DISCOVERED_CONTEXT
 from narwhal.profiling.calibration import CANDIDATE_PAD_S, MIN_OUTPUT_TOKENS, P99_FACTOR
 from narwhal.profiling.model import nominal_profile
 from narwhal.profiling.store import ProfileStore
@@ -646,16 +649,26 @@ def test_one_host_estimate_prices_the_measured_term_up_to_its_longest_length():
 
 
 @pytest.mark.parametrize(
-    ("env", "measured", "path"),
+    ("env", "measured", "nvlink", "path"),
     [
         pytest.param(
             ONE_HOST_ENV,
+            False,
             False,
             "moves between the GPUs of one host before the first token, at the default 3 GB/s",
             id="one-host",
         ),
         pytest.param(
             ONE_HOST_ENV,
+            False,
+            True,
+            "moves between the GPUs of one host over NVLink before the first token, at the "
+            "default 12 GB/s",
+            id="one-nvlink-host",
+        ),
+        pytest.param(
+            ONE_HOST_ENV,
+            True,
             True,
             "moves between the GPUs of one host before the first token, with the delay and rate "
             "that narwhal fits to the run's first-token calibration",
@@ -664,20 +677,23 @@ def test_one_host_estimate_prices_the_measured_term_up_to_its_longest_length():
         pytest.param(
             ONE_HOST_ENV | {"NARWHAL_TRANSFER_TRANSPORT": "ucx_rdma"},
             False,
+            True,
             "crosses ucx_rdma before the first token",
             id="one-host-rdma",
         ),
         pytest.param(
             ENV | {"NARWHAL_TRANSFER_TRANSPORT": "ucx_tcp"},
             False,
+            True,
             "crosses ucx_tcp before the first token",
             id="network",
         ),
     ],
 )
-def test_unmet_deadline_names_kv_path(env, measured, path):
+def test_unmet_deadline_names_kv_path(env, measured, nvlink, path):
     shape = ModelShape.of(CONFIG)
-    found = settings(env | {"NARWHAL_TENSOR_PARALLEL_SIZE": "8", "NARWHAL_TTFT_S": "0.5"})
+    found = settings(env | {"NARWHAL_TENSOR_PARALLEL_SIZE": "8", "NARWHAL_TTFT_S": "0.4"})
+    found = replace(found, nvlink=nvlink)
     if measured:
         document = calibration((256, 256, 0.9), (2048, 2048, 1.2))
         found = replace(found, measured=calibrated(shape, document, found.lengths))
@@ -770,7 +786,58 @@ def test_a_b200_fleet_fits_longer_calibration_lengths_than_the_default_rate():
     found = replace(settings(B200_FLEET), gpu="NVIDIA B200")
 
     assert estimate(shape, settings(B200_FLEET)).longest_fit == 2838
-    assert longest_fit(shape, found) == shape.context - MIN_OUTPUT_TOKENS == 16382
+    assert longest_fit(shape, found) == MAX_DISCOVERED_CONTEXT - MIN_OUTPUT_TOKENS == 16382
+
+
+@pytest.mark.parametrize(
+    ("measured", "transfer"),
+    [
+        pytest.param(None, ONE_HOST_NVLINK, id="default"),
+        pytest.param(Measured(0.01, 500e9, 4096), (0.01, 500e9), id="calibrated"),
+    ],
+)
+def test_one_host_with_nvlink_prices_the_kv_transfer_from_the_nvlink_fits(measured, transfer):
+    found = replace(settings(ONE_HOST_ENV), measured=measured)
+
+    assert found.transfer() == (ONE_HOST_TCP if measured is None else transfer)
+    assert replace(found, nvlink=True).transfer() == transfer
+    for env in (ENV, ONE_HOST_ENV | {"NARWHAL_TRANSFER_TRANSPORT": "ucx_rdma"}):
+        priced = settings(env)
+        assert replace(priced, nvlink=True).transfer() == TRANSFER[priced.transport]
+
+
+def test_a_b200_fleet_on_one_nvlink_host_no_longer_exceeds_at_30720_tokens_on_a_first_plan():
+    shape = ModelShape.of(HYBRID_27B)
+    found = replace(settings(B200_FLEET), gpu="NVIDIA B200")
+
+    without, linked = estimate(shape, found), estimate(shape, replace(found, nvlink=True))
+
+    assert without.verdict == "exceeds"
+    # Today's 3 GB/s transfer: 1.2 * (0.05 + 2.167 GB / 3 GB/s) + 0.5 + 0.15.
+    assert without.data()["deadline_s"] == pytest.approx(1.577, abs=1e-3)
+    assert (without.data()["nvlink"], linked.data()["nvlink"]) == (False, True)
+    assert linked.verdict in ("fits", "close")
+
+
+@pytest.mark.parametrize(
+    ("context", "fit"),
+    [
+        pytest.param({}, MAX_DISCOVERED_CONTEXT - MIN_OUTPUT_TOKENS, id="launch-default"),
+        pytest.param({"NARWHAL_CONTEXT_LENGTH": "8192"}, 8192 - MIN_OUTPUT_TOKENS, id="shorter"),
+        pytest.param({"NARWHAL_CONTEXT_LENGTH": "32768"}, None, id="longer"),
+    ],
+)
+def test_the_fleet_context_length_bounds_the_longest_fit(context, fit):
+    shape = ModelShape.of(HYBRID_27B)
+    found = replace(settings(B200_FLEET | context), gpu="NVIDIA B200", nvlink=True)
+
+    longest = longest_fit(shape, found)
+
+    if fit is None:
+        assert MAX_DISCOVERED_CONTEXT < longest < max(found.lengths)
+        assert terms(shape, found, longest).total_s <= found.ttft_s
+    else:
+        assert longest == fit
 
 
 def test_a_b200_fleet_with_a_calibrated_transfer_no_longer_exceeds_at_30720_tokens():

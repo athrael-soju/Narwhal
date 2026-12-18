@@ -213,6 +213,9 @@ The estimate prices the KV transfer by transport:
 | `ucx_rdma` | 0.05 s | 10 GB/s |
 | `ucx_tcp` | 0.3 s | 1.6 GB/s |
 | `ucx_tcp`, every engine on one SSH host | 0.05 s | 3 GB/s |
+| `ucx_tcp`, every engine on one SSH host with NVLink between their GPUs | 0.04 s | 12 GB/s |
+
+For the SSH target, the command reads NVLink from the engine hosts, as `discover` does, and records in `nvlink` whether it joins the engines. The NVLink row comes from first-token calibrations of one-host B200 fleets on vLLM and SGLang. It rounds up the largest delay that they fitted and rounds down the slowest rate. The fits leave out each engine pair's first transfer, which took up to 0.17 s.
 
 With `ucx_tcp` on one SSH host, the command prices the transfer from the run's [first-token calibration](#first-token-calibration) instead when all of these are true:
 
@@ -227,6 +230,8 @@ The command compares the budget with `spec.slo.ttftS`:
 - **`fits`**: The budget is at or below the target.
 - **`close`**: The budget is above the target by 25% or less. The command prints a warning and continues.
 - **`exceeds`**: The budget is above the target by more than 25%. The command fails and reports the longest calibration length that fits.
+
+The longest fitting length leaves 2 output tokens in the engine context. That context is the fleet's [`CONTEXT_LENGTH`](../reference/configuration/engine-launch.md#launch-inputs), or the model's context up to 16,384 tokens without it.
 
 When `spec.slo.ttftS` is unset, the verdict is `derived`: the command makes no comparison and reports the target that `fleet-limits` will derive, about 1.25 times the estimate.
 
