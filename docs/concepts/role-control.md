@@ -105,7 +105,7 @@ A regular evaluation admits a move to an adjacent split that passes all these ch
 - The decode profiles cover the work of the split.
 - For a move to prefill, the tokens on each remaining decode engine fit the KV capacity in the profiles.
 - The objective improves by at least `controller.reactive.movement_margin`.
-- The role that loses the engine stays within its pressure limit.
+- The losing role stays within its pressure limit.
 - For a move to prefill, the [demand evidence](#demand-evidence) allows it.
 
 The controller records in `eligibility_rule` the first rule whose condition is met:
@@ -116,10 +116,10 @@ The controller records in `eligibility_rule` the first rule whose condition is m
 | `early_decode_recovery` | An urgent evaluation responds to a request that was refused for decode slot wait. |
 | `mixed_pressure` | For a move to prefill, the observed prefill load is at or above `controller.thresholds.expand` and the decode ratio after the move is above `controller.thresholds.shrink`. For a move to decode outside a leading departure, the decode ratio is at or above `expand` and the TTFT ratio after the move is above `shrink`. |
 | `settled_departure` | The move is the first move of a [departure](#recent-demand). Later moves of the same departure record `source_shrink`. |
-| `steady_demand` | The projected ratio of the role that loses the engine is above `shrink` and at most `expand`, the demand evidence is closed, and recent demand has matched the window demand for `controller.reactive.evidence_span_s`. |
+| `steady_demand` | The losing role's projected ratio is above `shrink` and at most `expand`, the demand evidence is closed, and recent demand has matched the window demand for `controller.reactive.evidence_span_s`. |
 | `source_shrink` | No other rule applies. |
 
-The pressure limit of the role that loses the engine is a projected ratio of at most `shrink`, or `expand` for later departure moves. The controller lifts the limit for the rules `mixed_pressure` and `steady_demand`, and in a surge. A `mixed_pressure` move needs a profile for every available engine and an objective that improves by more than zero.
+The losing role's pressure limit is a projected ratio of at most `shrink`, or `expand` for later departure moves. The controller lifts the limit for `mixed_pressure` and `steady_demand` moves, and in a surge. A `mixed_pressure` move needs a profile for every available engine and an objective that improves by more than zero. The controller also lifts the limit for a later departure move that qualifies as `mixed_pressure` on recent demand, in either direction.
 
 A prefill surge occurs when the TTFT ratio exceeds `controller.thresholds.expand` on recent demand (or window demand outside a departure). When a decode leg misses its calibrated first-token limit, the controller blocks prefill surges under the `risk` gate. During a departure, two recent arrivals suffice if the window TTFT ratio exceeds `shrink`. A decode surge occurs when window or recent decode ratio exceeds `expand`. In either surge, the controller can expand the pressured role while the losing role stays at or below `expand`. For `settled_departure`, this applies after one confirmation period.
 

@@ -68,15 +68,19 @@ from .pod_engine import (
 POD_POLL_S = 5.0
 POD_LAUNCH = "launch"
 FENCE_STATE = "lease-fence.json"
+RESIDENCY_STATE = "residency-state.msgpack"
 
 
-def residency_arguments(plan: dict, checked: dict) -> list[str]:
+def residency_arguments(plan: dict, checked: dict, state: Path) -> list[str]:
     """Sidecar arguments for KV events, when the checked engine has prefix caching and KV events."""
     events = plan.get("kv_events")
     if events is None or not checked.get("prefix_caching") or not checked.get("kv_events"):
         return []
     model = plan["args"][plan["args"].index("--served-model-name") + 1]
-    return ["--kv-events", events["socket_dir"], "--model", model]
+    return [
+        *("--kv-events", events["socket_dir"], "--model", model),
+        *("--residency-state", str(state / RESIDENCY_STATE)),
+    ]
 
 
 def attestation_url(plan: dict) -> tuple[SplitResult, str, int]:
@@ -388,7 +392,7 @@ def serve(run: Path, key_file: Path, pod_evidence: Path | None = None) -> int:
         arguments += process
     return attest_main(
         arguments
-        + residency_arguments(plan, checked)
+        + residency_arguments(plan, checked, pod_evidence or run)
         + hca_arguments(run, plan, pod_engine, "" if pod_engine else host),
         engine_headers=launch_headers(run, plan) or {},
         evidence=evidence,
