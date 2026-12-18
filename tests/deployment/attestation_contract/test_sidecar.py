@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 import json
 import urllib.error
+from pathlib import Path
 
 import pytest
 
@@ -19,10 +20,15 @@ HCA_ENV = "UCX_TLS=rc,cuda_copy\nUCX_SHM_DEVICES=none\nUCX_NET_DEVICES=mlx5_0:1\
 def test_residency_arguments_follow_the_kv_events_the_check_saw():
     plan = {"kv_events": {"socket_dir": "/run/kv"}, "args": ["--served-model-name", "served"]}
 
-    found = sidecar.residency_arguments(plan, {"prefix_caching": True, "kv_events": True})
+    found = sidecar.residency_arguments(
+        plan, {"prefix_caching": True, "kv_events": True}, Path("/narwhal-state")
+    )
 
-    assert found == ["--kv-events", "/run/kv", "--model", "served"]
-    assert sidecar.residency_arguments(plan, {"prefix_caching": False}) == []
+    assert found == [
+        *("--kv-events", "/run/kv", "--model", "served"),
+        *("--residency-state", "/narwhal-state/residency-state.msgpack"),
+    ]
+    assert sidecar.residency_arguments(plan, {"prefix_caching": False}, Path("/s")) == []
 
 
 def test_attestation_url_reads_the_role_variable_or_the_pod_plan(monkeypatch):
