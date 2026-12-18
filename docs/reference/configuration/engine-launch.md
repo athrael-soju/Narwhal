@@ -68,7 +68,7 @@ into `runtime.context_length` of every engine as a number:
 | `KV_CACHE_DTYPE` | `auto` | All | `auto`, `fp8` or `fp8_e4m3` on vLLM, `auto` or `fp8_e4m3` on SGLang, `auto` or `fp8` on TensorRT-LLM. Fleet-wide only. |
 | `CONTEXT_LENGTH` | `max_position_embeddings` of the checkpoint, at most 16384 | All | Context length in tokens. |
 | `MAX_SEQUENCES` | `64` for vLLM. Unset for SGLang and TensorRT-LLM | All | Value of `runtime.max_sequences`. |
-| `BLOCK_SIZE` | `128` for vLLM. `64` for SGLang 1.0.0 and later, unset for earlier SGLang | vLLM, SGLang | Value of `runtime.block_size`. |
+| `BLOCK_SIZE` | `128` for vLLM. `64` for SGLang 1.0.0 and later on Blackwell GPUs, otherwise unset | vLLM, SGLang | Value of `runtime.block_size`. |
 | `PREFIX_CACHING` | Unset | All | `true` or `false`. Value of `runtime.prefix_caching`. |
 | `KV_EVENTS` | Unset | vLLM, SGLang | `true` or `false`. Value of `runtime.kv_events`. TensorRT-LLM accepts only `false`. |
 | `TOKENIZER` | Unset. `/model` for a GGUF model on vLLM | All | Value of `runtime.tokenizer`. |
@@ -85,7 +85,7 @@ into `runtime.context_length` of every engine as a number:
 
 The number of IDs in a `GPU_IDS` entry must equal `spec.engines.gpusPerEngine` when the fleet sets that field. The GPUs of one engine must be the same product, and the engines of a host must not share a GPU.
 
-Discovery adds the flag that trusts remote code when the model or tokenizer configuration uses custom code. For a GGUF model on vLLM it adds `--load-format gguf` and `--hf-config-path /model`. From SGLang 0.5.23 it adds `--decode-attention-backend flashinfer`, and from SGLang 1.0.0 `--prefill-attention-backend trtllm_mha`, or `flashinfer` when `BLOCK_SIZE` is `1`. For a model with convolution or state-space layers, vLLM gets `VLLM_SSM_CONV_STATE_LAYOUT=DS` in `runtime.environment`. On SGLang before 0.5.23, the same model gets `--mamba-radix-cache-strategy no_buffer` and `--disable-overlap-schedule` unless prefix caching is off.
+Discovery adds the flag that trusts remote code when the model or tokenizer configuration uses custom code. For a GGUF model on vLLM it adds `--load-format gguf` and `--hf-config-path /model`. From SGLang 0.5.23 it adds `--decode-attention-backend flashinfer`, and from SGLang 1.0.0 `--prefill-attention-backend trtllm_mha` on [Blackwell GPUs](../../integrations/sglang.md#attention-backends-and-page-size), or `flashinfer` on other GPUs or at `BLOCK_SIZE` 1. For a model with convolution or state-space layers, vLLM gets `VLLM_SSM_CONV_STATE_LAYOUT=DS` in `runtime.environment`. On SGLang before 0.5.23, the same model gets `--mamba-radix-cache-strategy no_buffer` and `--disable-overlap-schedule` unless prefix caching is off.
 
 The fleet refuses an entry in these cases:
 
@@ -229,7 +229,7 @@ SGLang can cap running requests below `max_sequences`. See [Sequence limit](../.
 
 Each option appears at most once. Environment prefixes: `SGLANG_`, `MOONCAKE_`, `MC_`, `UCX_`, `NIXL_`, `NCCL_`, `PYTORCH_` and `SAFETENSORS_`. The launcher also owns `SGLANG_HOST_IP`, `SGLANG_DISAGGREGATION_BOOTSTRAP_TIMEOUT`, `NARWHAL_SGLANG_BOOTSTRAP_HOST`, `NARWHAL_SGLANG_BOOTSTRAP_PORT` and `NARWHAL_SGLANG_API_KEY`.
 
-`--chunked-prefill-size` must be a multiple of `block_size`, and `--mamba-radix-cache-strategy no_buffer` needs `block_size` 1. SGLang refuses to start an engine that breaks either rule. Validation also refuses an attention backend option that SGLang would launch at another page size, such as `trtllm_mha` at `block_size` 1.
+`--chunked-prefill-size` must be a multiple of `block_size`, and `--mamba-radix-cache-strategy no_buffer` needs `block_size` 1. SGLang refuses to start an engine that breaks either rule. Validation also refuses an attention backend that SGLang would launch at another page size, such as `trtllm_mha` at `block_size` 1.
 
 An SGLang engine takes a model directory. A model file is refused.
 

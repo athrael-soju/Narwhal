@@ -26,6 +26,8 @@ FALLBACK_PREFILL_ATTENTION_BACKEND = "flashinfer"
 OVERLAP_RELEASE = (0, 5, 23)
 PAGED_RELEASE = (1, 0, 0)
 RELEASE_PAGE_SIZE = 64
+# SGLang runs trtllm_mha on compute capability 10 GPUs only: B100, B200, GB200, B300 and GB300.
+BLACKWELL = re.compile(r"\bG?B[123]00\b")
 
 IMAGE_PACKAGES = "sglang|torch|" + "|".join(
     f"{re.escape(name)}(?:{CUDA_BUILD_SUFFIX})?" for name in TRANSFER_PACKAGES.values()
@@ -41,13 +43,15 @@ def runtime(observed: dict, setting: Callable[[str, str], str], connector: str) 
     version = observed["packages"].get("sglang", "")
     current = at_least(version, OVERLAP_RELEASE)
     paged = at_least(version, PAGED_RELEASE)
-    block = setting("BLOCK_SIZE", str(RELEASE_PAGE_SIZE) if paged else "")
+    gpus = observed.get("gpus") or ()
+    blackwell = bool(gpus) and all(BLACKWELL.search(str(gpu.get("name", ""))) for gpu in gpus)
+    block = setting("BLOCK_SIZE", str(RELEASE_PAGE_SIZE) if paged and blackwell else "")
     page = int(block) if block else PAGE_SIZE
     if current and "--decode-attention-backend" not in args:
         args += ["--decode-attention-backend", DECODE_ATTENTION_BACKEND]
     if paged and "--prefill-attention-backend" not in args:
         backend = PREFILL_ATTENTION_BACKEND
-        if page not in BACKEND_PAGE_SIZES[backend]:
+        if not blackwell or page not in BACKEND_PAGE_SIZES[backend]:
             backend = FALLBACK_PREFILL_ATTENTION_BACKEND
         args += ["--prefill-attention-backend", backend]
     if (
