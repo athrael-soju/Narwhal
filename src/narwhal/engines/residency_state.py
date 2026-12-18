@@ -30,10 +30,8 @@ class ResidencyState:
         self.failing = False
 
     def restore(self, index: ResidencyIndex) -> bool:
-        """Load the saved index of the same engine process into an empty index.
-
-        It first deletes the temporary files of writes that a stopped sidecar left unfinished.
-        """
+        """Load the saved index of the same engine process into an empty index."""
+        # First delete the temporary files of writes that a stopped sidecar left unfinished.
         pending = pending_names(self.path.name)
         with contextlib.suppress(OSError):
             for stale in self.path.parent.iterdir():

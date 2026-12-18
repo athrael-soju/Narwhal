@@ -51,7 +51,7 @@ The index is `known` only while the sidecar has applied every batch since the ca
 
 The index stays unknown until the engine clears its cache. Narwhal does not clear the cache of a serving engine, and vLLM serves its cache reset route, `POST /reset_prefix_cache`, only with `VLLM_SERVER_DEV_MODE=1`. To make an unknown index known again, restart the engine as in [Restarting engines](../operate/restart-engines.md).
 
-While the sidecar requests and applies missed batches, its snapshot reports the index as unknown with the reason `replaying buffered history`. An unknown index reports no cached blocks, and the router prices prefill on that engine as cold.
+While the sidecar requests and applies missed batches, the sidecar reports the index as unknown, with the reason `replaying buffered history`, in its snapshot. An unknown index reports no cached blocks, and the router prices prefill on that engine as cold.
 
 SGLang publishes events for pages smaller than 64 tokens. The index merges them into runs of at least 64 tokens and tracks the runs as blocks.
 

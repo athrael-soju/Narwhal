@@ -128,10 +128,8 @@ class PageRuns:
         ]
 
     def restore(self, saved: Any, shared: dict[Any, Any] | None = None) -> None:
-        """Replace the tracked pages with pages that `state` returned.
-
-        `shared` maps each decoded hash to the one object that the restored contents keep.
-        """
+        """Replace the tracked pages with pages that `state` returned."""
+        # `shared` maps each decoded hash to the one object that the restored contents keep.
         shared = {} if shared is None else shared
         pages: dict[Hashable, _Page] = {}
         for key, parent, tokens, offset, run_parent, extras, copies in _records(saved, 7, "pages"):
@@ -366,11 +364,9 @@ class ResidencyIndex:
                 self.sequence = -1
 
     def state(self) -> dict[str, Any] | None:
-        """Contents of the index as plain values for `restore`, or None while they are unknown.
-
-        Only the thread that applies events may call it. The lock covers shallow copies of the
-        maps, and the lists are built from the copies after the lock is released.
-        """
+        """Contents of the index as plain values for `restore`, or None while they are unknown."""
+        # Only the thread that applies events may call this. The lock covers shallow copies of the
+        # maps, and the lists are built from the copies after the lock is released.
         with self._lock:
             if not self.known or self.sequence is None:
                 return None
