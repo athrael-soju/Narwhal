@@ -5,9 +5,13 @@ from __future__ import annotations
 import copy
 import re
 import sys
+import tomllib
 from importlib import metadata
+from pathlib import Path
 
 import pytest
+from packaging.requirements import Requirement
+from packaging.utils import canonicalize_name
 
 from narwhal.dev import template
 
@@ -15,6 +19,23 @@ from .conftest import sha256, write_json
 
 TOKENIZER = b'{"architectures": []}'
 A, B = "GPU-a", "GPU-b"
+ROOT = Path(__file__).resolve().parents[2]
+# Versions in the vllm/vllm-openai:v0.30.0 image, which deploy/vllm-gguf extends, of the packages
+# that Narwhal requires.
+VLLM_IMAGE = {
+    "fastapi": "0.136.3",
+    "httptools": "0.8.0",
+    "httpx": "0.28.1",
+    "httpx2": "2.13.0",
+    "msgpack": "1.2.2",
+    "prometheus-client": "0.24.1",
+    "pydantic": "2.13.5",
+    "pyyaml": "6.0.3",
+    "pyzmq": "27.2.0",
+    "rich": "15.0.0",
+    "uvicorn": "0.53.0",
+    "uvloop": "0.22.1",
+}
 
 
 @pytest.fixture
@@ -298,6 +319,20 @@ def test_materialize_refuses_a_runtime_without_the_pinned_packages(
 
     with pytest.raises(ValueError, match=named):
         materialize()
+
+
+def test_narwhal_requires_no_newer_package_than_the_vllm_templates_image_holds():
+    project = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]
+    requirements = [Requirement(line) for line in project["dependencies"]]
+
+    refused = {
+        name: str(requirement.specifier)
+        for requirement in requirements
+        if (name := canonicalize_name(requirement.name)) in VLLM_IMAGE
+        and not requirement.specifier.contains(VLLM_IMAGE[name])
+    }
+
+    assert refused == {}
 
 
 @pytest.mark.parametrize(
