@@ -449,15 +449,21 @@ class GlobalScheduler:
         pool = self.role_pool(Role.DECODE, self.live_instances(exclude=set(exclude)))
         excluded = {producer} if producer is not None and len(pool) > 1 else set()
         excluded &= {inst.iid for inst in pool}
-        stale = self.stale_handoff
-        if stale is not None and producer is not None:
-            held = {inst.iid for inst in pool if stale(producer, inst.iid)}
-            if any(inst.iid not in excluded | held for inst in pool):
-                excluded |= held
+        excluded |= self.stale_decode_engines(request, exclude)
         stalled = {inst.iid for inst in pool if self.monitor.decode_stalled(inst.iid)}
         if any(inst.iid not in excluded | stalled for inst in pool):
             excluded |= stalled
         return excluded if builds is None else excluded | other
+
+    def stale_decode_engines(self, request: Request, exclude: Collection[str] = ()) -> set[str]:
+        """Engines with a stale path from a request's prefill engine, while a fresh one remains."""
+        stale, producer = self.stale_handoff, request.prefill_instance
+        if stale is None or producer is None or request.phase is not Phase.DECODE:
+            return set()
+        exclude = {*exclude, *self.other_builds(producer)}
+        pool = self.role_pool(Role.DECODE, self.live_instances(exclude=exclude))
+        held = {inst.iid for inst in pool if stale(producer, inst.iid)}
+        return held if any(inst.iid not in held | {producer} for inst in pool) else set()
 
     def has_fresh_consumer(self, producer: str, decodes: list[Instance]) -> bool:
         """Whether another decode engine has a fresh handoff from a prefill engine."""

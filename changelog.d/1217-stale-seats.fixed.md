@@ -1,0 +1,1 @@
+The router picks a full SGLang decode engine with a fresh handoff path over a free one with a [stale path](https://docs.narwhal-inference.com/concepts/kv-handoff/#stale-handoff-paths). With `serving.queue_capacity` set, the decode leg waits for a seat on the fresh engine.
