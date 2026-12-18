@@ -1,7 +1,5 @@
 cff-version: 1.2.0
-message: >-
-  If you use narwhal, cite the software below. Cite the Arrow paper for the
-  algorithms the scheduling core implements.
+message: If you use narwhal, cite it as below.
 title: narwhal
 type: software
 version: 0.61.0
@@ -15,32 +13,3 @@ keywords:
   - inference
   - disaggregation
   - scheduling
-references:
-  - type: article
-    title: >-
-      Arrow: Adaptive Scheduling Mechanisms for Disaggregated LLM Inference
-      Architecture
-    year: 2025
-    authors:
-      - family-names: Wu
-        given-names: Yu
-      - family-names: Liu
-        given-names: Tongxuan
-      - family-names: Zeng
-        given-names: Yuting
-      - family-names: Wu
-        given-names: Siyu
-      - family-names: Xiong
-        given-names: Jun
-      - family-names: Dong
-        given-names: Xianzhe
-      - family-names: Yang
-        given-names: Hailong
-      - family-names: Zhang
-        given-names: Ke
-      - family-names: Li
-        given-names: Jing
-    identifiers:
-      - type: other
-        value: arXiv:2505.11916
-        description: arXiv preprint
