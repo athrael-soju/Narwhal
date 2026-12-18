@@ -2,7 +2,7 @@
 
 ## Reporting a vulnerability
 
-Report suspected vulnerabilities privately through [GitHub security advisories](https://github.com/athrael-soju/Narwhal/security/advisories/new), or by email to athrael.soju@gmail.com. Include the affected version or commit, reproduction steps, and the impact you observe. Maintainers review each report, develop a fix, and publish an advisory with the release that contains the fix.
+Report suspected vulnerabilities privately through [GitHub security advisories](https://github.com/narwhal-inference/Narwhal/security/advisories/new), or by email to athrael.soju@gmail.com. Include the affected version or commit, reproduction steps, and the impact you observe. Maintainers review each report, develop a fix, and publish an advisory with the release that contains the fix.
 
 ## Scope
 

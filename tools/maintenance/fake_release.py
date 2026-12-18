@@ -25,8 +25,8 @@ def entry(reference: str) -> dict:
 def document(version: str = "1.2.3") -> dict:
     """Release manifest of a version with the Narwhal images, the upstream images and the charts."""
     references = {
-        "narwhal": f"ghcr.io/athrael-soju/narwhal@{INDEX}",
-        "narwhal-host": f"ghcr.io/athrael-soju/narwhal-host@{INDEX}",
+        "narwhal": f"ghcr.io/narwhal-inference/narwhal@{INDEX}",
+        "narwhal-host": f"ghcr.io/narwhal-inference/narwhal-host@{INDEX}",
         **release_manifest.UPSTREAM,
     }
     return {
@@ -37,7 +37,7 @@ def document(version: str = "1.2.3") -> dict:
         "engines": {},
         "charts": {
             name: {
-                "reference": f"oci://ghcr.io/athrael-soju/charts/{name}:{version}",
+                "reference": f"oci://ghcr.io/narwhal-inference/charts/{name}:{version}",
                 "digest": CHART,
             }
             for name in release_manifest.CHARTS

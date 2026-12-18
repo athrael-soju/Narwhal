@@ -23,13 +23,15 @@ SCHEMA = "narwhal.release-manifest"
 SCHEMA_VERSION = 1
 FILE_NAME = "narwhal-release-manifest.json"
 BUNDLE_NAME = FILE_NAME + ".sigstore.json"
-RELEASES = "https://github.com/athrael-soju/Narwhal/releases/download"
+RELEASES = "https://github.com/narwhal-inference/Narwhal/releases/download"
 MAX_BYTES = 1 << 20
+# Releases published before the move to narwhal-inference were signed under athrael-soju.
 CERTIFICATE_IDENTITY_REGEXP = (
-    r"^https://github\.com/athrael-soju/Narwhal/\.github/workflows/release\.yml@refs/heads/main$"
+    r"^https://github\.com/(?:athrael-soju|narwhal-inference)/Narwhal/"
+    r"\.github/workflows/release\.yml@refs/heads/main$"
 )
 CERTIFICATE_OIDC_ISSUER = "https://token.actions.githubusercontent.com"
-RELEASE_PAGE = "https://athrael-soju.github.io/Narwhal/deploy/release/"
+RELEASE_PAGE = "https://docs.narwhal-inference.com/deploy/release/"
 PREREQUISITES = RELEASE_PAGE + "#prerequisites"
 SIGNATURE_PAGE = RELEASE_PAGE + "#verify-the-manifest"
 DOWNLOAD_PAGE = RELEASE_PAGE + "#download-the-manifest-and-its-bundle"
@@ -283,7 +285,9 @@ def fetch_bundle(version: str) -> bytes:
 
 def _download(version: str) -> str:
     """Command that downloads the manifest and its bundle from a release."""
-    return f"gh release download v{version} --repo athrael-soju/Narwhal --pattern '{FILE_NAME}*'"
+    return (
+        f"gh release download v{version} --repo narwhal-inference/Narwhal --pattern '{FILE_NAME}*'"
+    )
 
 
 def verify(data: bytes, bundle: bytes, version: str) -> None:

@@ -29,7 +29,7 @@ The engine pods run on the host network and add the `IPC_LOCK` capability, which
 
 ### Verify the release
 
-Each release publishes the chart to `oci://ghcr.io/athrael-soju/charts/narwhal` at the version of the release. The image defaults of the published chart are the images of the release manifest, so the chart installs with no images in the values. To check the signatures of the chart and the images first, see [Verifying a release](release.md).
+Each release publishes the chart to `oci://ghcr.io/narwhal-inference/charts/narwhal` at the version of the release. The image defaults of the published chart are the images of the release manifest, so the chart installs with no images in the values. To check the signatures of the chart and the images first, see [Verifying a release](release.md).
 
 ### Label the namespace
 
@@ -85,7 +85,7 @@ A pod in the namespace may use only a RuntimeClass that `runtimeClassNames` list
 This command installs the release `narwhal` in the namespace `narwhal` with the default values:
 
 ```bash
-helm install narwhal oci://ghcr.io/athrael-soju/charts/narwhal --version <version> \
+helm install narwhal oci://ghcr.io/narwhal-inference/charts/narwhal --version <version> \
   --namespace narwhal --create-namespace
 ```
 
@@ -135,9 +135,9 @@ kubectl create rolebinding fleet-editors --namespace narwhal \
 Helm never upgrades a CustomResourceDefinition. Apply the CustomResourceDefinition of the new release first, then upgrade the release:
 
 ```bash
-helm show crds oci://ghcr.io/athrael-soju/charts/narwhal --version <version> \
+helm show crds oci://ghcr.io/narwhal-inference/charts/narwhal --version <version> \
   | kubectl apply --server-side --force-conflicts -f -
-helm upgrade narwhal oci://ghcr.io/athrael-soju/charts/narwhal --version <version> \
+helm upgrade narwhal oci://ghcr.io/narwhal-inference/charts/narwhal --version <version> \
   --namespace narwhal --reset-then-reuse-values
 ```
 

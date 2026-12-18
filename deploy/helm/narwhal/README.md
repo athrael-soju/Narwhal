@@ -12,16 +12,16 @@ The chart installs the fleet controller for one namespace and the resources the 
 - an `HTTPRoute`, and for an `InferencePool` the endpoint picker, when you set [`gateway.mode`](#gateway)
 - or [direct engines](#direct-engines) that run on CPUs without attestation
 
-[Deploying to Kubernetes](https://athrael-soju.github.io/Narwhal/deploy/kubernetes/) takes a fleet through the controller from install to recovery. [Kubernetes quick start](https://athrael-soju.github.io/Narwhal/get-started/kubernetes-quick-start/) starts a first fleet from the reference layout. The controller creates the engines, the gate Jobs, the router pair and HAProxy from the namespace's `NarwhalFleet` and owns them through owner references. The chart renders none of them. The cluster needs Kubernetes 1.35 or later and the GPU and RDMA device plugins the fleet names. It also needs a default StorageClass that offers ReadWriteMany for the state claim, or `state.storageClassName` naming one that does. Install each release in a namespace of its own, which runs nothing else. See [Who may write the fleet](#who-may-write-the-fleet).
+[Deploying to Kubernetes](https://docs.narwhal-inference.com/deploy/kubernetes/) takes a fleet through the controller from install to recovery. [Kubernetes quick start](https://docs.narwhal-inference.com/get-started/kubernetes-quick-start/) starts a first fleet from the reference layout. The controller creates the engines, the gate Jobs, the router pair and HAProxy from the namespace's `NarwhalFleet` and owns them through owner references. The chart renders none of them. The cluster needs Kubernetes 1.35 or later and the GPU and RDMA device plugins the fleet names. It also needs a default StorageClass that offers ReadWriteMany for the state claim, or `state.storageClassName` naming one that does. Install each release in a namespace of its own, which runs nothing else. See [Who may write the fleet](#who-may-write-the-fleet).
 
-Each release publishes the chart to `oci://ghcr.io/athrael-soju/charts/narwhal` at the release's version. It publishes the Narwhal and narwhal-host images to `ghcr.io/athrael-soju/narwhal` and `ghcr.io/athrael-soju/narwhal-host`. It also publishes a [release manifest](https://athrael-soju.github.io/Narwhal/reference/files/release-manifest/) that names every image by digest. The published chart's image defaults are the manifest's images, so it installs with no images in the values. The release workflow signs the images, the chart and the manifest keylessly, and [Verifying a release](https://athrael-soju.github.io/Narwhal/deploy/release/#verify-the-images-and-the-chart) shows how to verify them. In the repository's `deploy/helm/narwhal`, `images.narwhal` and `images.host` are empty. The chart refuses to render until you set `images.narwhal`. The fabric Jobs need `images.host` or the fleet's `spec.images.host`, as for images you [build yourself](https://athrael-soju.github.io/Narwhal/deploy/release/#deploy-custom-images).
+Each release publishes the chart to `oci://ghcr.io/narwhal-inference/charts/narwhal` at the release's version. It publishes the Narwhal and narwhal-host images to `ghcr.io/narwhal-inference/narwhal` and `ghcr.io/narwhal-inference/narwhal-host`. It also publishes a [release manifest](https://docs.narwhal-inference.com/reference/files/release-manifest/) that names every image by digest. The published chart's image defaults are the manifest's images, so it installs with no images in the values. The release workflow signs the images, the chart and the manifest keylessly, and [Verifying a release](https://docs.narwhal-inference.com/deploy/release/#verify-the-images-and-the-chart) shows how to verify them. In the repository's `deploy/helm/narwhal`, `images.narwhal` and `images.host` are empty. The chart refuses to render until you set `images.narwhal`. The fabric Jobs need `images.host` or the fleet's `spec.images.host`, as for images you [build yourself](https://docs.narwhal-inference.com/deploy/release/#deploy-custom-images).
 
 ## Installing and upgrading
 
 The released chart installs with no values file:
 
 ```bash
-helm install narwhal oci://ghcr.io/athrael-soju/charts/narwhal --version <version> \
+helm install narwhal oci://ghcr.io/narwhal-inference/charts/narwhal --version <version> \
   --namespace narwhal --create-namespace
 ```
 
@@ -30,13 +30,13 @@ By default, the state claim requests 200Gi from the cluster's default StorageCla
 Helm installs the CRD from `crds/` before the chart's templates, but never upgrades or deletes it. Apply the new release's CRD server-side before each upgrade:
 
 ```bash
-helm show crds oci://ghcr.io/athrael-soju/charts/narwhal --version <version> \
+helm show crds oci://ghcr.io/narwhal-inference/charts/narwhal --version <version> \
   | kubectl apply --server-side --force-conflicts -f -
-helm upgrade narwhal oci://ghcr.io/athrael-soju/charts/narwhal --version <version> \
+helm upgrade narwhal oci://ghcr.io/narwhal-inference/charts/narwhal --version <version> \
   --namespace narwhal --reset-then-reuse-values
 ```
 
-[Upgrading a fleet](https://athrael-soju.github.io/Narwhal/operate/upgrade/#upgrade-the-chart) explains the flags. Until the CRD matches the controller's schema, the fleet is `Stalled` with reason `SchemaStale`. `kubectl delete crd narwhalfleets.narwhal-inference.com` deletes the CRD and every fleet of every namespace.
+[Upgrading a fleet](https://docs.narwhal-inference.com/operate/upgrade/#upgrade-the-chart) explains the flags. Until the CRD matches the controller's schema, the fleet is `Stalled` with reason `SchemaStale`. `kubectl delete crd narwhalfleets.narwhal-inference.com` deletes the CRD and every fleet of every namespace.
 
 ## Controller
 
@@ -58,7 +58,7 @@ Its Role in the namespace grants:
 | `secrets` | create |
 | `secrets` named `narwhal-router-token`, `narwhal-engine-key` and `narwhal-attestation-key` only | get |
 
-The other Roles are in [What the chart installs](https://athrael-soju.github.io/Narwhal/deploy/helm-chart/#what-the-chart-installs).
+The other Roles are in [What the chart installs](https://docs.narwhal-inference.com/deploy/helm-chart/#what-the-chart-installs).
 The controller has no verb on RBAC objects or `pods/exec`. It copies the fleet's `apiKeySecret` and `controlTokenSecret` references into the pods that need them and never reads a Secret the fleet names.
 
 The controller generates up to four Secrets:
@@ -157,7 +157,7 @@ The released chart needs none of these. Keep any values file you write in the ig
 
 The controller runs the router pair, `router-0` and `router-1` in the headless Service `routers`, from the fleet's `routers` settings.
 
-The router holding the `narwhal-router` Lease is the primary. See [Kubernetes Lease](https://athrael-soju.github.io/Narwhal/concepts/router-failover/#kubernetes-lease). Because Kubernetes RBAC does not limit `create` to one resource name, the chart creates the Lease with the `narwhal-router` ServiceAccount, Role, and RoleBinding, granting only `get` and `update` on the Lease. If you delete the Lease, run `helm upgrade` to recreate it.
+The router holding the `narwhal-router` Lease is the primary. See [Kubernetes Lease](https://docs.narwhal-inference.com/concepts/router-failover/#kubernetes-lease). Because Kubernetes RBAC does not limit `create` to one resource name, the chart creates the Lease with the `narwhal-router` ServiceAccount, Role, and RoleBinding, granting only `get` and `update` on the Lease. If you delete the Lease, run `helm upgrade` to recreate it.
 
 Router pods run as UID 10001 on a read-only root filesystem, and only the router container mounts the ServiceAccount token. Routers read their fleet file, profiles, and calibration from a ConfigMap instead of mounting the state claim, and write only to `/tmp` and `/narwhal-router`. Set `routers.storageClassName` to use a PersistentVolumeClaim for `/narwhal-router` instead of the default `emptyDir`.
 
@@ -218,7 +218,7 @@ Prometheus keeps 30 days of samples. A changed configuration or dashboard restar
 On a cluster that already runs the Prometheus Operator and Grafana, such as kube-prometheus-stack, the chart can use them instead of deploying its own. The tested setup is kube-prometheus-stack 94.2.2, installed as the release `kps` as [Use the cluster's Prometheus and Grafana](https://docs.narwhal-inference.com/integrations/monitoring/#use-the-clusters-prometheus-and-grafana) shows. Install the narwhal chart with labels that match its release, and admit the `monitoring` namespace to the routers in `networkPolicy.monitoring`:
 
 ```bash
-helm upgrade --install narwhal oci://ghcr.io/athrael-soju/charts/narwhal --version <version> \
+helm upgrade --install narwhal oci://ghcr.io/narwhal-inference/charts/narwhal --version <version> \
   --namespace <namespace> --reset-then-reuse-values \
   --set monitoring.serviceMonitors.enabled=true \
   --set monitoring.serviceMonitors.labels.release=kps \
