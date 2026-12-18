@@ -6,6 +6,7 @@ import asyncio
 import json
 import os
 import socket
+import threading
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -96,7 +97,11 @@ class Engine:
         return ours
 
     def _answer(self, peer: socket.socket, buffer: bytearray) -> None:
-        data = peer.recv(1 << 20)
+        try:
+            data = peer.recv(1 << 20)
+        except ConnectionResetError:
+            # A client that closes before it reads the reply, such as after a deadline, resets it.
+            data = b""
         if not data:
             asyncio.get_running_loop().remove_reader(peer)
             return
@@ -125,6 +130,14 @@ class Engine:
             if self._loop is not None and not self._loop.is_closed():
                 self._loop.remove_reader(peer)
             peer.close()
+
+
+@pytest.fixture(autouse=True)
+def _feeds_stop() -> Any:
+    """Fail a test that leaves a residency feed thread running."""
+    yield
+    running = [t.name for t in threading.enumerate() if t.name == "residency-feed"]
+    assert running == [], "a residency feed thread outlived its test"
 
 
 @pytest.fixture
