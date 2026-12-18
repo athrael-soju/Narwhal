@@ -136,7 +136,8 @@ For the status codes and error types of each outcome, see [Completion routes](..
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `attempt` | integer | Attempt that the price belongs to. |
-| `own_prefill_s` | float or null | Prefill time of this prompt alone on the cheapest engine. |
+| `own_prefill_s` | float or null | Prefill time of this prompt alone on the cheapest engine, times `prefill_correction`. |
+| `prefill_correction` | float | [Prefill correction](../../concepts/placement.md#prefill-correction) of that engine. `1.0` until it has served enough prefill calls alone. |
 | `backlog_s` | float or null | Priced placement minus `own_prefill_s`. |
 | `elapsed_s` | float | Time since arrival when the router priced the request. |
 | `handoff_s` | float | KV handoff time that the scheduler adds. `0.0` when the prefill engine serves the request alone. |
@@ -173,8 +174,9 @@ For the retry rules, see [Admission and retries](../../concepts/admission.md).
 | `placed_iid` | string | Engine that the request was placed on. |
 | `placed_cached_tokens` | integer | Prompt tokens resident on that engine. |
 | `evidence_sequence` | integer or null | Sequence number of the residency evidence used. |
-| `predicted_prefill_s` | float | Prefill time predicted with the resident prefix. |
-| `cold_prefill_s` | float | Prefill time predicted without it. |
+| `predicted_prefill_s` | float | Prefill time predicted with the resident prefix, times `prefill_correction`. |
+| `cold_prefill_s` | float | Prefill time predicted without it, times `prefill_correction`. |
+| `prefill_correction` | float | [Prefill correction](../../concepts/placement.md#prefill-correction) of the placed engine. |
 | `cold_choice_iid` | string | Engine that the request would get without residency evidence. |
 
 For how placement uses resident prefixes, see [Prefix residency](../../concepts/prefix-residency.md).

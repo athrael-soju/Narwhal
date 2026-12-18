@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 from collections.abc import Callable
 from pathlib import Path
 
@@ -13,6 +14,7 @@ from narwhal.provenance import stamp
 from narwhal.scheduling.control import SLO
 from narwhal.scheduling.controller import ReactiveController
 from narwhal.scheduling.monitor import InstanceMonitor
+from narwhal.scheduling.prefill import prefill_seconds
 from narwhal.scheduling.scheduler.placement import GlobalScheduler
 from narwhal.types import Instance, Phase, Request, Role
 
@@ -98,6 +100,29 @@ def request_for() -> Callable[..., Request]:
         return Request(rid, input_len, Phase(phase), **fields)
 
     return make
+
+
+@pytest.fixture
+def serve_prefill(
+    request_for: Callable[..., Request],
+) -> Callable[..., None]:
+    """Server of prefill legs that run alone on an engine and take a ratio of their price."""
+    rids = itertools.count()
+
+    def serve(
+        monitor: InstanceMonitor, iid: str, ratio: float, legs: int = 8, *, attempt: int = 1
+    ) -> None:
+        profile = monitor.profiles.get(iid) if monitor.profiles is not None else None
+        assert profile is not None
+        for _ in range(legs):
+            leg = request_for(f"served{next(rids)}", 1000)
+            monitor.dispatched(iid, leg)
+            monitor.prefill_sent(iid, leg.rid)
+            served_s = ratio * prefill_seconds(profile, leg)
+            monitor.prefill_served(iid, leg.rid, served_s, attempt=attempt)
+            monitor.first_token(iid, leg.rid)
+
+    return serve
 
 
 @pytest.fixture

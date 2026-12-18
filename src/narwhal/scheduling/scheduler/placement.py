@@ -383,12 +383,14 @@ class GlobalScheduler:
         profile = self.profiles.get(inst.iid)
         if profile is None:
             return 0.0
-        return appended_prefill_seconds(profile, inst, request)
+        return appended_prefill_seconds(profile, inst, request) * self.monitor.prefill_correction(
+            inst.iid
+        )
 
     def cheapest_own_prefill(self, request: Request) -> float | None:
         """Shortest prefill time of a request alone on a prefill engine."""
         floors = [
-            prefill_seconds(profile, request)
+            prefill_seconds(profile, request) * self.monitor.prefill_correction(inst.iid)
             for inst in self._prefill_candidates()
             if (profile := self.profiles.get(inst.iid)) is not None
         ]
@@ -402,8 +404,9 @@ class GlobalScheduler:
             if iid in self.pinned and inst.role is not Role.PREFILL:
                 continue
             profiles = self.profiles.profiles_for_engine(iid)
+            correction = self.monitor.prefill_correction(iid)
             if not profiles or any(
-                prefill_seconds(profile, request) <= budget_s
+                prefill_seconds(profile, request) * correction <= budget_s
                 or (iid in unknown_caches and profile.cached_ttft_a is not None)
                 for profile in profiles
             ):
@@ -588,7 +591,8 @@ class GlobalScheduler:
         profile = self.profiles.get(inst.iid)
         if profile is None or profile.decode_prefill_slowdown is None:
             return False
-        added = max(0.0, price_s - resident_prefill_seconds(profile, inst, warm=False))
+        resident = resident_prefill_seconds(profile, inst, warm=False)
+        added = max(0.0, price_s - resident * self.monitor.prefill_correction(inst.iid))
         awaiting = self.monitor.awaiting_first_token(inst.iid)
         decoding = len(inst.decode) - awaiting
         delay = added * (profile.decode_prefill_slowdown * decoding + awaiting)
@@ -791,12 +795,14 @@ class GlobalScheduler:
         profile = self.profiles.get(chosen.iid)
         if profile is None:
             return None
+        correction = self.monitor.prefill_correction(chosen.iid)
         return {
             "placed_iid": chosen.iid,
             "placed_cached_tokens": request.cached_tokens.get(chosen.iid, 0),
             "evidence_sequence": request.cache_sequences.get(chosen.iid),
-            "predicted_prefill_s": prefill_seconds(profile, request),
-            "cold_prefill_s": profile.prefill_time(request.input_len),
+            "predicted_prefill_s": prefill_seconds(profile, request) * correction,
+            "cold_prefill_s": profile.prefill_time(request.input_len) * correction,
+            "prefill_correction": correction,
             "cold_choice_iid": self._cold_choice(request, candidates, prices, probation, borrowed),
         }
 

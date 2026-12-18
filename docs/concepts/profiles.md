@@ -11,7 +11,7 @@ Profile estimates guide request placement and role changes. The scheduler uses t
 
 ## Prefill curve
 
-The prefill curve predicts how many seconds an engine needs to prefill a prompt of a given length. The scheduler combines the predicted prefill duration with the engine's existing prefill workload to calculate the prefill price.
+The prefill curve predicts how many seconds an engine needs to prefill a prompt of a given length. The scheduler combines the predicted prefill duration with the engine's existing prefill workload, and scales the sum by the engine's [prefill correction](placement.md#prefill-correction) to calculate the prefill price.
 
 `narwhal-profile` measures cold prefill time at several prompt lengths and fits a quadratic to the median time at each length. Every coefficient is zero or greater:
 

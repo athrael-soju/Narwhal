@@ -133,6 +133,10 @@ class NarwhalRouter:
             decode_correction_max=cfg.reactive_decode_correction_max,
             decode_correction_alpha=cfg.reactive_decode_correction_alpha,
             decode_correction_min_samples=cfg.reactive_decode_correction_min_samples,
+            prefill_correction_min=cfg.reactive_prefill_correction_min,
+            prefill_correction_max=cfg.reactive_prefill_correction_max,
+            prefill_correction_alpha=cfg.reactive_prefill_correction_alpha,
+            prefill_correction_min_samples=cfg.reactive_prefill_correction_min_samples,
         )
         for spec in self.membership:
             self.monitor.add(Instance(iid=spec.iid, url=spec.url, role=spec.role))

@@ -248,16 +248,19 @@ def decode_occupancy(
         if builds is not None and builds.get(inst.iid) != build:
             continue
         prefill_profile = scheduler.profiles.get(inst.iid)
+        correction = scheduler.monitor.prefill_correction(inst.iid)
         queue: list[Request] = []
         for r in inst.prefill.values():
             if r.rid in gated:
                 own_prefill[r.rid] = (
-                    prefill_seconds(prefill_profile, r) if prefill_profile is not None else 0.0
+                    prefill_seconds(prefill_profile, r) * correction
+                    if prefill_profile is not None
+                    else 0.0
                 )
             else:
                 queue.append(r)
         prefill_ends = (
-            queued_prefill_ends(prefill_profile, queue)
+            [end * correction for end in queued_prefill_ends(prefill_profile, queue)]
             if prefill_profile is not None
             else [0.0] * len(queue)
         )

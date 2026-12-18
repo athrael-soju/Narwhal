@@ -9,6 +9,7 @@ import json
 import pytest
 
 from narwhal.profiling.store import ProfileStore
+from narwhal.scheduling.prefill import prefill_seconds
 from narwhal.serving.admission import PlacementRefused, QueueExpired
 from narwhal.serving.execution import price_waiting
 from narwhal.serving.lifecycle import RequestLifecycle
@@ -345,6 +346,78 @@ async def test_predictive_admission_serves_a_request_inside_the_budget(
     price = journal()[0]["admission_price"]
     assert price["own_prefill_s"] == pytest.approx(0.0101)
     assert price["decode_wait_s"] == 0.0
+
+
+@pytest.mark.parametrize(
+    ("pin", "status", "advice"),
+    [(True, 400, "shorten the prompt"), (False, 429, "another engine is available")],
+    ids=["every-engine", "unpinned-decode-engine"],
+)
+async def test_a_prompt_past_the_budget_at_its_corrected_price_is_refused(
+    build, connect, make_config, journal, pin, status, advice
+):
+    cfg = make_config(
+        admission="predictive",
+        pin=pin,
+        reactive_prefill_correction_alpha=1.0,
+        reactive_prefill_correction_min_samples=1,
+    )
+    slow = dataclasses.replace(profile("p0"), ttft_c=1.8)
+    ProfileStore(cfg.profiles_path).put(slow)
+    app = build(cfg)
+    client = await connect(app)
+    admitted = await client.post("/v1/completions", json=PROMPT)
+    monitor = app.state.router.monitor
+    monitor.roll_interval()
+    leg = Request("served", 1)
+    monitor.dispatched("p0", leg)
+    monitor.prefill_sent("p0", leg.rid)
+    monitor.prefill_served("p0", leg.rid, 1.2 * prefill_seconds(slow, leg), attempt=1)
+    monitor.first_token("p0", leg.rid)
+    monitor.roll_interval()
+
+    refused = await client.post("/v1/completions", json=PROMPT)
+
+    assert admitted.status_code == 200
+    assert (refused.status_code, refused.json()["error"]["type"]) == (
+        status,
+        "invalid_request_error" if status == 400 else "server_overloaded_error",
+    )
+    assert advice in refused.json()["error"]["message"]
+    row = journal()[-1]
+    assert (row["terminal"], row["reason"], row["status"]) == ("refused", "prompt", status)
+    assert row["admission_price"]["prefill_correction"] == pytest.approx(1.2)
+    assert row["admission_price"]["own_prefill_s"] == pytest.approx(1.2 * 1.8001)
+
+
+@pytest.mark.parametrize(
+    ("fault", "corrections"),
+    [(False, (2.0, 1.0)), (True, (1.0, 1.0))],
+    ids=["first-attempt", "retried"],
+)
+async def test_a_slow_first_attempt_prefill_raises_its_engines_prefill_correction(
+    build, connect, make_config, engines, fault, corrections
+):
+    cfg = make_config(
+        [("p0", Role.PREFILL), ("p1", Role.PREFILL), ("d0", Role.DECODE)],
+        serving=ServingPolicy(retry_base_s=0.001, retry_cap_s=0.001),
+        reactive_prefill_correction_alpha=1.0,
+        reactive_prefill_correction_min_samples=1,
+    )
+    app = build(cfg)
+    client = await connect(app)
+    gate = asyncio.Event()
+    if fault:
+        engines.queue("p0", (503, "busy"))
+    engines.queue("p1" if fault else "p0", gate)
+    asyncio.get_running_loop().call_later(0.1, gate.set)
+
+    response = await client.post("/v1/completions", json=PROMPT)
+
+    monitor = app.state.router.monitor
+    monitor.roll_interval()
+    assert response.status_code == 200
+    assert (monitor.prefill_correction("p0"), monitor.prefill_correction("p1")) == corrections
 
 
 async def test_predictive_admission_prices_queued_prefills_with_one_curve_constant(

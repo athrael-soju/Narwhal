@@ -67,4 +67,8 @@ A router that starts or takes over without a state handoff moves decode engines 
 | `controller.reactive.decodeCorrectionMax` | `controller.reactive.decode_correction_max` | `2.0` | At least `decode_correction_min` | Highest decode profile correction. |
 | `controller.reactive.decodeCorrectionAlpha` | `controller.reactive.decode_correction_alpha` | `0.2` | Greater than 0, at most 1 | Smoothing of the decode profile correction. |
 | `controller.reactive.decodeCorrectionMinSamples` | `controller.reactive.decode_correction_min_samples` | `8` | 1 or greater | Samples before the decode correction applies. |
+| `controller.reactive.prefillCorrectionMin` | `controller.reactive.prefill_correction_min` | `1.0` | Greater than 0 | Lowest prefill profile correction. |
+| `controller.reactive.prefillCorrectionMax` | `controller.reactive.prefill_correction_max` | `2.0` | At least `prefill_correction_min` | Highest prefill profile correction. |
+| `controller.reactive.prefillCorrectionAlpha` | `controller.reactive.prefill_correction_alpha` | `0.2` | Greater than 0, at most 1 | Smoothing of the prefill profile correction. |
+| `controller.reactive.prefillCorrectionMinSamples` | `controller.reactive.prefill_correction_min_samples` | `8` | 1 or greater | Prefill legs that each prefill correction update needs. |
 | `controller.reactive.decodeRecovery` | `controller.reactive.decode_recovery` | `false` | `true` or `false` | Move engines back to decode when decode recovers. |

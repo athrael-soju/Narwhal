@@ -7,7 +7,7 @@ metadata:
     "app.kubernetes.io/name": "narwhal"
     "app.kubernetes.io/part-of": "narwhal"
   annotations:
-    "narwhal-inference.com/schema-sha256": "f59144cd2c85d12554e21f78068306470afd673c2643571b5dca254dd9f8aef4"
+    "narwhal-inference.com/schema-sha256": "edbbf564a98e9d4c357786c323a830a05eb0ed7e94aa89a15862d9c608cb1c36"
 spec:
   group: "narwhal-inference.com"
   names:
@@ -726,6 +726,26 @@ spec:
                         decodeCorrectionMinSamples:
                           type: "integer"
                           description: "Samples before the decode correction applies. Default 8"
+                          minimum: 0
+                          maximum: 2147483647
+                        prefillCorrectionMin:
+                          type: "string"
+                          description: "Lowest prefill profile correction. Default \"1.0\""
+                          maxLength: 16
+                          pattern: "^(0|[1-9][0-9]{0,6})(\\.[0-9]{1,6})?$"
+                        prefillCorrectionMax:
+                          type: "string"
+                          description: "Highest prefill profile correction. Default \"2.0\""
+                          maxLength: 16
+                          pattern: "^(0|[1-9][0-9]{0,6})(\\.[0-9]{1,6})?$"
+                        prefillCorrectionAlpha:
+                          type: "string"
+                          description: "Smoothing of the prefill profile correction. Default \"0.2\""
+                          maxLength: 16
+                          pattern: "^(0|[1-9][0-9]{0,6})(\\.[0-9]{1,6})?$"
+                        prefillCorrectionMinSamples:
+                          type: "integer"
+                          description: "Prefill legs that each prefill correction update needs. Default 8"
                           minimum: 0
                           maximum: 2147483647
                         decodeRecovery:

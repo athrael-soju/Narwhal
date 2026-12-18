@@ -188,11 +188,12 @@ class RequestLifecycle:
         """Request id sent to an engine for one leg of the current attempt."""
         return f"{self.rid}-a{self.attempts}-{phase}"
 
-    def record_upstream_time(self, phase: str, began: float) -> None:
-        """Add the time spent in an engine call to the totals of its phase."""
+    def record_upstream_time(self, phase: str, began: float) -> float:
+        """Add the time spent in an engine call to the totals of its phase, and return it."""
         elapsed = max(0.0, self.router._clock() - began)
         self.upstream_seconds[phase] += elapsed
         self.router.upstream_seconds[phase] += elapsed
+        return elapsed
 
     async def retry(self, exc: BaseException) -> bool:
         """Record a failed attempt, then back off and return True when a retry is allowed."""
