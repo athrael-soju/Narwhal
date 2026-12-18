@@ -14,7 +14,7 @@ import httpx
 from . import provenance
 from .observability.tools import METRICS_URL_ENV, listen_address
 
-SITE = "https://athrael-soju.github.io/Narwhal/"
+SITE = "https://docs.narwhal-inference.com/"
 
 
 def documentation(page: str) -> str:

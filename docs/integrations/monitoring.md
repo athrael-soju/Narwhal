@@ -24,7 +24,7 @@ The tested setup is kube-prometheus-stack 94.2.2 with Prometheus v3.16.0 and Gra
 This command upgrades a narwhal release for a kube-prometheus-stack release named `kps` in the namespace `monitoring`:
 
 ```bash
-helm upgrade --install narwhal oci://ghcr.io/athrael-soju/charts/narwhal --version <version> \
+helm upgrade --install narwhal oci://ghcr.io/narwhal-inference/charts/narwhal --version <version> \
   --namespace <namespace> --reset-then-reuse-values \
   --set monitoring.serviceMonitors.enabled=true \
   --set monitoring.serviceMonitors.labels.release=kps \

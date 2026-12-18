@@ -38,7 +38,7 @@ from .fleet_resource import identity as fleet_resource
 from .hosts import SSH, Host, parallel
 from .topology import PROBE, RDMA, SERVING_ENGINES, TCP, Engine, Machine, host_machine, layout
 
-DOCS = "https://athrael-soju.github.io/Narwhal/"
+DOCS = "https://docs.narwhal-inference.com/"
 FLEET_PAGE = DOCS + "reference/configuration/narwhalfleet/"
 FETCHED = ("hf://", "s3://")
 SHORT_CALIBRATION = 256

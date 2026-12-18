@@ -8,7 +8,7 @@ from tools.maintenance import check_links
 from tools.maintenance.check_links import anchors, dangling
 
 TARGET = "# Target\n\n## Section two\n\ntext\n"
-CANONICAL = "https://github.com/athrael-soju/Narwhal"
+CANONICAL = "https://github.com/narwhal-inference/Narwhal"
 SITE = "https://docs.narwhal-inference.com"
 
 
@@ -44,7 +44,7 @@ def check(tree):
         '<a href="target.md#target">t</a>',
         "<img src='dir/file.txt'>",
         f"[t]({CANONICAL}/blob/main/target.md#section-two)",
-        "[t](https://GitHub.com/athrael-soju/Narwhal/tree/main/dir)",
+        "[t](https://GitHub.com/narwhal-inference/Narwhal/tree/main/dir)",
         f"[t]({CANONICAL}/issues/1)",
         f"[t]({SITE}/)",
         f"[t]({SITE}/guide/page/#section-two)",

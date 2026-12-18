@@ -28,7 +28,7 @@ A run directory serves one target. The runner rejects a directory that contains 
 ```text
 preflight[node-1]: failed, attempt 8, <run directory>/stages/preflight/node-1/attempt-8
   node-1: run preflight exited 1: 8 gate(s) failed, 0 skipped; inspect <run directory>/stages/preflight/node-1/attempt-8/logs/node-1.log
-  Recovery: https://athrael-soju.github.io/Narwhal/measure/preflight/#run-preflight
+  Recovery: https://docs.narwhal-inference.com/measure/preflight/#run-preflight
 ```
 
 The line comes from this entry of `stages` in `run.json`, shown here with only the fields that the line uses:
