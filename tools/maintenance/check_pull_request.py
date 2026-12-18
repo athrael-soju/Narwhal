@@ -171,6 +171,8 @@ def live_problems(
 
 def exemption(pull: dict[str, Any]) -> str | None:
     """Reason to skip a pull request, or None to check it."""
+    if pull.get("merged"):
+        return "it is already merged"
     if pull["user"]["type"] == "Bot":
         return "a bot opened it"
     if EXEMPT in {label["name"] for label in pull["labels"]}:
@@ -209,7 +211,13 @@ def main() -> int:
             head_branch = pull.get("head", {}).get("ref", "")
             acceptance = (
                 (
-                    live_tests.acceptance_status(number, head_sha, head_branch=head_branch)
+                    live_tests.acceptance_status(
+                        number,
+                        head_sha,
+                        head_branch=head_branch,
+                        base_sha=base_sha,
+                        pr_paths=live_tests.paths(files),
+                    )
                     if head_branch
                     else live_tests.acceptance_status(number, head_sha)
                 )

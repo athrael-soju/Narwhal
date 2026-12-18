@@ -193,13 +193,20 @@ def file_source(path: str, ref: str) -> str | None:
         return None
 
 
-def _doc_only_python(file: dict[str, Any], base_sha: str, head_sha: str) -> bool:
+def _doc_only_python(
+    file: dict[str, Any], base_sha: str, head_sha: str, *, include_non_src: bool = False
+) -> bool:
     name = file.get("filename", "")
+    in_scope = (
+        name.endswith(".py")
+        if include_non_src
+        else (name.startswith("src/") and name.endswith(".py"))
+    )
     if (
         not (base_sha and head_sha)
         or file.get("status") != "modified"
         or file.get("previous_filename")
-        or not (name.startswith("src/") and name.endswith(".py"))
+        or not in_scope
     ):
         return False
     before = file_source(name, base_sha)
@@ -208,14 +215,19 @@ def _doc_only_python(file: dict[str, Any], base_sha: str, head_sha: str) -> bool
 
 
 def runtime_paths(
-    files: Iterable[dict[str, Any]], *, base_sha: str = "", head_sha: str = ""
+    files: Iterable[dict[str, Any]],
+    *,
+    base_sha: str = "",
+    head_sha: str = "",
+    include_non_src: bool = False,
 ) -> set[str]:
-    """Changed file paths excluding modified src/ Python files with identical runtime ASTs."""
+    """Changed file paths excluding modified Python files with identical runtime ASTs."""
     entries = list(files)
     ignored = {
         file["filename"]
         for file in entries
-        if file.get("filename") and _doc_only_python(file, base_sha, head_sha)
+        if file.get("filename")
+        and _doc_only_python(file, base_sha, head_sha, include_non_src=include_non_src)
     }
     return {
         file[key]
@@ -267,7 +279,28 @@ def label_changes(
     return wanted - current, current & {NONE, *FLEET_ENGINES} - wanted
 
 
-def _unchanged_since_accepted(number: int, sha: str, accepted: str, head_branch: str) -> bool:
+def _base_synced_paths(accepted_sha: str, base_sha: str, pr_paths: Collection[str]) -> set[str]:
+    try:
+        base_cmp = api(f"compare/{quote(accepted_sha, safe='')}...{quote(base_sha, safe='')}")
+    except subprocess.CalledProcessError:
+        return set()
+    if not isinstance(base_cmp, dict):
+        return set()
+    base_files = base_cmp.get("files")
+    if not isinstance(base_files, list) or len(base_files) >= 300:
+        return set()
+    return paths(base_files) - set(pr_paths)
+
+
+def _unchanged_since_accepted(
+    number: int,
+    sha: str,
+    accepted: str,
+    head_branch: str,
+    *,
+    base_sha: str = "",
+    pr_paths: Collection[str] | None = None,
+) -> bool:
     if not head_branch:
         return False
     prior = [
@@ -296,13 +329,26 @@ def _unchanged_since_accepted(number: int, sha: str, accepted: str, head_branch:
     files = comparison.get("files")
     if not isinstance(files, list) or len(files) >= 300:
         return False
-    active = runtime_paths(files, base_sha=accepted_sha, head_sha=sha)
+    synced = (
+        _base_synced_paths(accepted_sha, base_sha, pr_paths)
+        if base_sha and pr_paths is not None
+        else set()
+    )
+    branch_files = [file for file in files if not (paths([file]) <= synced)]
+    active = runtime_paths(branch_files, base_sha=accepted_sha, head_sha=sha, include_non_src=True)
     return all(
         name.startswith(("docs/", "changelog.d/")) or name.endswith(".md") for name in active
     )
 
 
-def acceptance_status(number: int, sha: str, *, head_branch: str = "") -> str:
+def acceptance_status(
+    number: int,
+    sha: str,
+    *,
+    head_branch: str = "",
+    base_sha: str = "",
+    pr_paths: Collection[str] | None = None,
+) -> str:
     """Acceptance status of live test results for the head commit."""
     events = [event for page in pages(f"issues/{number}/timeline?per_page=100") for event in page]
     accepted = max(
@@ -329,7 +375,9 @@ def acceptance_status(number: int, sha: str, *, head_branch: str = "") -> str:
     if not runs:
         return "no_run"
     if min(runs) >= accepted:
-        if _unchanged_since_accepted(number, sha, accepted, head_branch):
+        if _unchanged_since_accepted(
+            number, sha, accepted, head_branch, base_sha=base_sha, pr_paths=pr_paths
+        ):
             return "accepted"
         return "outdated"
     return "accepted"
