@@ -104,6 +104,33 @@ async def test_switch_fails_when_the_engine_refuses_it(engine_client, reply):
 BUSY = "instance is not idle; drain all requests"
 
 
+@pytest.fixture
+def refusing(monkeypatch):
+    """Factory for clients of a decode engine that refuses role switches until set times."""
+    now = 0.0
+
+    async def sleep(seconds):
+        nonlocal now
+        now += seconds
+
+    monkeypatch.setattr(role_switch, "time", SimpleNamespace(monotonic=lambda: now))
+    monkeypatch.setattr(role_switch, "asyncio", SimpleNamespace(sleep=sleep))
+
+    def client(refusals, roles):
+        def answer(request):
+            if request.url.path == "/server_info":
+                return httpx.Response(200, json=info(roles[-1] if roles else "decode"))
+            for until, refusal in refusals:
+                if now < until:
+                    return httpx.Response(400, json={"success": False, "message": refusal})
+            roles.append(json.loads(request.content)["new_role"])
+            return httpx.Response(200, json={"success": True})
+
+        return httpx.AsyncClient(transport=httpx.MockTransport(answer))
+
+    return client
+
+
 @pytest.mark.parametrize(
     ("refusals", "wait_releases", "switched"),
     [
@@ -116,25 +143,30 @@ BUSY = "instance is not idle; drain all requests"
 )
 @pytest.mark.anyio
 async def test_a_controller_switch_outlasts_the_kv_releases_that_an_engine_holds(
-    monkeypatch, refusals, wait_releases, switched
+    refusing, refusals, wait_releases, switched
 ):
-    now = 0.0
-
-    async def sleep(seconds):
-        nonlocal now
-        now += seconds
-
-    def answer(request):
-        if request.url.path == "/server_info":
-            return httpx.Response(200, json=info("decode"))
-        for until, refusal in refusals:
-            if now < until:
-                return httpx.Response(400, json={"success": False, "message": refusal})
-        return httpx.Response(200, json={"success": True})
-
-    monkeypatch.setattr(role_switch, "time", SimpleNamespace(monotonic=lambda: now))
-    monkeypatch.setattr(role_switch, "asyncio", SimpleNamespace(sleep=sleep))
-    async with httpx.AsyncClient(transport=httpx.MockTransport(answer)) as client:
+    async with refusing(refusals, []) as client:
         change = SglangRoleSwitch().switch(client, BASE, Role.PREFILL, wait_releases=wait_releases)
         with contextlib.nullcontext() if switched else pytest.raises(httpx.HTTPStatusError):
             await change
+
+
+@pytest.mark.parametrize(
+    ("until", "wait_releases", "switched"),
+    [
+        pytest.param(30.0, True, ["prefill", "decode"], id="releases-end"),
+        pytest.param(60.0, True, [], id="releases-stay"),
+        pytest.param(30.0, False, [], id="releases-at-startup"),
+    ],
+)
+@pytest.mark.anyio
+async def test_a_refresh_outlasts_the_kv_releases_that_a_decode_engine_holds(
+    refusing, until, wait_releases, switched
+):
+    roles: list[str] = []
+    async with refusing([(until, PENDING_RELEASES)], roles) as client:
+        refresh = SglangRoleSwitch().refresh(client, BASE, Role.DECODE, wait_releases=wait_releases)
+        with contextlib.nullcontext() if switched else pytest.raises(httpx.HTTPStatusError):
+            await refresh
+
+    assert roles == switched

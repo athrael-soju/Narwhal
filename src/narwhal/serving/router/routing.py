@@ -562,12 +562,14 @@ class NarwhalRouter:
             return "engine left the fleet"
         return await self.switch_role(iid, instance.role)
 
-    async def refresh_transfer_state(self, iid: str) -> str | None:
+    async def refresh_transfer_state(self, iid: str, *, wait_releases: bool = False) -> str | None:
         """Refresh the transfer state of an engine and return the error, if any."""
         instance = self.monitor.instances.get(iid)
         if instance is None:
             return "engine left the fleet"
-        return await self._engine_side(iid, instance.role, refresh=True)
+        return await self._engine_side(
+            iid, instance.role, refresh=True, wait_releases=wait_releases
+        )
 
     async def _engine_side(
         self,
@@ -599,7 +601,7 @@ class NarwhalRouter:
             ) as client:
                 launch = self.launches.get(iid)
                 if refresh:
-                    await switcher.refresh(client, url, role, launch)
+                    await switcher.refresh(client, url, role, launch, wait_releases=wait_releases)
                 else:
                     await switcher.switch(client, url, role, launch, wait_releases=wait_releases)
         except StaleLeaseEpoch as exc:
