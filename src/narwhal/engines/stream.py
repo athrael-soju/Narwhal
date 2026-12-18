@@ -243,9 +243,9 @@ def sse_token_bearing(event: SseEvent, dialect: EngineDialect, endpoint: str | N
         return ids is None or bool(ids)
     if sse_token_count(event) > 0:
         return True
-    # TensorRT-LLM sends a chunk at each decoding step. The text is empty for some tokens, such as
-    # a token that holds part of a multi-byte character or one whose text a tool parser holds
-    # back. SGLang sends empty chat chunks when logprobs are on.
+    # TensorRT-LLM sends a chunk at each decoding step, with empty text for partial multi-byte
+    # characters or tokens buffered by a tool parser. SGLang sends empty chat chunks when logprobs
+    # are enabled.
     if not sse_finished(event):
         chat = _chat_deltas(event, role=False)
         if dialect.empty_token_chunks and (chat or _completion_text(event)):
