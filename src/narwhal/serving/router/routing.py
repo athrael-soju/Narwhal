@@ -17,7 +17,8 @@ from prometheus_client import Histogram
 from ...backends import load as load_backend
 from ...config import EngineSpec, FleetConfig
 from ...contracts import STATE, versioned
-from ...engines.attestation import attested_launch
+from ...engines.attestation import attested_contract, attested_launch
+from ...engines.builds import EngineBuilds
 from ...engines.client import EngineClient, client_options
 from ...engines.fence import StaleLeaseEpoch
 from ...engines.role_switch import ROLE_SWITCH_TIMEOUT_S
@@ -100,6 +101,7 @@ class NarwhalRouter:
                 f"{cfg.max_connections}: admission would outrun the dispatch pool"
             )
         self.standby = False
+        self.standby_peer: str | None = None
         self.stopping = False
         self.primary_seen = False
         self.taking_over = False
@@ -199,6 +201,7 @@ class NarwhalRouter:
             configured=(spec.url for spec in self.membership),
         )
         self.attested_specs: dict[str, EngineSpec] = {}
+        self.builds = EngineBuilds.of_fleet(cfg.engine_contract)
         self.process_client: httpx.AsyncClient | None = None
         self.engine_key = cfg.resolve_engine_key()
         self.engines = EngineClient(
@@ -277,6 +280,7 @@ class NarwhalRouter:
             demand_floor=cfg.reactive_demand_floor,
             movement_margin=cfg.reactive_movement_margin,
             step_s=cfg.reactive_step_s,
+            monitor_interval_s=cfg.monitor_interval_s,
             evidence_span_s=cfg.reactive_evidence_span_s,
             evidence_max_span_s=cfg.reactive_evidence_max_span_s,
             evidence_min_arrivals=cfg.reactive_evidence_min_arrivals,
@@ -395,6 +399,7 @@ class NarwhalRouter:
         self.residency.sync(membership.specs)
         self.shared_members = self._shared_members()
         self.scheduler.pinned = self._pinned()
+        self.scheduler.builds = self.builds.placement(membership.ids)
         self.scheduler.refresh_floor_state()
         self.controller.membership_changed()
         self.monitor.on_capacity_change()
@@ -408,6 +413,7 @@ class NarwhalRouter:
         self.sizer.backoff.pop(iid, None)
         self.peer_release.forget(iid)
         self.lifecycle.forget(iid)
+        self.builds.forget(iid)
         for table in (self.sequence_limits, self.kv_leases, self.launches):
             table.pop(iid, None)
         self.role_switch.forget(spec.url)
@@ -638,6 +644,17 @@ class NarwhalRouter:
             else:
                 values[iid] = value
 
+    def record_build(self, iid: str, payload: Any) -> None:
+        """Record the build that an engine attests in a verified attestation payload."""
+        if self.builds.record(iid, attested_contract(payload)) and iid in self.membership:
+            self.sync_builds()
+
+    def sync_builds(self) -> None:
+        """Give the scheduler the build of each member while two builds are accepted."""
+        self.scheduler.builds = self.builds.placement(self.membership.ids)
+        self.scheduler.refresh_floor_state()
+        self.monitor.on_capacity_change()
+
     def _token_accounting(self) -> str:
         dialect = self.engines.dialect
         if dialect.token_ids:
@@ -773,6 +790,7 @@ class NarwhalRouter:
                 "generation": self.membership.generation,
                 "joins": dict(self.lifecycle.membership_counts.joins),
                 "leaves": dict(self.lifecycle.membership_counts.leaves),
+                "builds": {iid: self.builds.build(iid) for iid in self.membership.ids},
             },
             "admission": {
                 "inflight": self.inflight,

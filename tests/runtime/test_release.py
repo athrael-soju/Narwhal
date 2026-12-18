@@ -1,11 +1,13 @@
-"""Tests for the schedule of peer release rounds."""
+"""Tests for the schedule of peer release rounds and the producers that they probe through."""
 
 from __future__ import annotations
 
 import pytest
 
+from narwhal.config import EngineSpec
 from narwhal.engines.fabric import FabricLifecycle
-from narwhal.runtime.release import PeerRelease, released_engines
+from narwhal.runtime.release import PeerRelease, release_round, released_engines
+from narwhal.types import Role
 
 
 class Fabric(FabricLifecycle):
@@ -70,3 +72,23 @@ def test_released_engines_name_ejected_and_held_engines(router):
     router.lifecycle.record_old_identity("d0", 1500.0)
 
     assert released_engines(router) == {"d1": "ejected", "d0": "drained"}
+
+
+@pytest.mark.anyio
+async def test_release_round_probes_consumer_through_producer_of_its_build(
+    make_router, upgrade, two_builds, monkeypatch
+):
+    pinned = [("p0", Role.PREFILL), ("p1", Role.PREFILL), ("d0", Role.DECODE), ("d1", Role.DECODE)]
+    engines = [EngineSpec(iid, f"http://{iid}:8000", role, pin=True) for iid, role in pinned]
+    router = make_router(engines=engines)
+    two_builds(router, ["p0", "d1"], upgrade)
+    probes: dict[str, str | None] = {}
+
+    async def probe_inference(url, *, prefill_url=None, **options):
+        probes[url] = prefill_url
+
+    monkeypatch.setattr(router.engines, "probe_inference", probe_inference)
+
+    await release_round(router, ["d9"])
+
+    assert probes == {"http://d0:8000": "http://p1:8000", "http://d1:8000": "http://p0:8000"}

@@ -23,6 +23,7 @@ from typing import TYPE_CHECKING, Any
 from ..config.loading import read_engine_spec
 from ..config.serialization import engine_row
 from ..contracts import CONTRACTS, HANDOFF, current, validate_document, versioned
+from ..engines.builds import EngineBuilds, fixed_change
 from ..profiling.membership import engine_set_problem
 from ..profiling.store import ProfileStore
 from ..types import Role
@@ -93,6 +94,7 @@ def snapshot(router: NarwhalRouter, nonce: str | None = None) -> dict[str, Any]:
             terminal: dict(counts) for terminal, counts in router.outcome_reasons.items()
         },
         "lifecycle": router.lifecycle.handoff(),
+        "builds": router.builds.handoff(),
         "demand_risk": (controller.safety.risk_handoff() if controller is not None else None),
     }
     return versioned(HANDOFF, out)
@@ -222,6 +224,8 @@ def validate(doc: Any) -> dict[str, Any]:
     membership = doc.get("membership")
     if membership is not None:
         _validate_membership(membership)
+    if doc.get("builds") is not None:
+        EngineBuilds.restore(doc["builds"])
     lifecycle = doc.get("lifecycle")
     if not isinstance(lifecycle, dict):
         raise ValueError("handoff requires lifecycle state")
@@ -477,6 +481,32 @@ def _restore_reasons(router: NarwhalRouter, saved: Any) -> None:
             counts["unclassified"] += missing
 
 
+def _adopt_builds(router: NarwhalRouter, raw: Any) -> None:
+    """Adopt saved engine builds whose origin or current build matches the fleet file's contract."""
+    if raw is None:
+        return
+    saved = EngineBuilds.restore(raw)
+    origin = router.builds.origin
+    if origin not in (saved.origin, saved.current and saved.current.fingerprint()):
+        log.info("handoff engine builds dropped: the fleet file sets another engine_contract")
+        return
+    fleet = router.cfg.engine_contract
+    for build in (saved.current, saved.next):
+        if fleet is not None and build is not None and (change := fixed_change(fleet, build)):
+            log.info("handoff engine builds dropped: %s", change)
+            return
+    if saved.next is not None and (router.standby_peer or router.lease is not None):
+        log.warning(
+            "handoff next engine build dropped: a router with a lease or a standby peer accepts "
+            "only the current build"
+        )
+        saved.withdraw()
+    saved.origin = origin
+    router.builds = saved
+    router.cfg.engine_contract = saved.current
+    router.sync_builds()
+
+
 def apply(router: NarwhalRouter, doc: dict[str, Any] | None) -> HandoffReport:
     """Restore the router state saved in a handoff and report what was applied."""
     now_wall = time.time()
@@ -516,6 +546,7 @@ def apply(router: NarwhalRouter, doc: dict[str, Any] | None) -> HandoffReport:
                 applied=False, why="handoff lacks an available engine's process identity"
             )
     adopted = saved is not None and store is not None
+    _adopt_builds(router, doc.get("builds"))
     if saved is not None and store is not None:
         router.adopt_membership(saved)
         router.profiles.adopt(store)

@@ -17,6 +17,7 @@ FLEET_READS = [
     "/narwhal/handoff",
     "/narwhal/lifecycle",
     "/narwhal/engines",
+    "/narwhal/engine-builds",
     "/narwhal/targets",
     "/metrics",
 ]

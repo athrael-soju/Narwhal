@@ -11,7 +11,7 @@ from ..types import RoleModel
 from .model import CONTRACT_INT_FIELDS, checks_handshake
 
 if TYPE_CHECKING:
-    from .model import FleetConfig, SharedDeviceAllocation
+    from .model import EngineContract, FleetConfig, SharedDeviceAllocation
 
 
 def validate(config: FleetConfig, source: str = "config") -> None:
@@ -323,35 +323,40 @@ def _check_contract(config: FleetConfig, problems: list[str]) -> None:
                 "recovery.engine_restart_policy whole_wave requires recovery.liveness_every > 0"
             )
     if config.engine_contract is not None:
-        contract = config.engine_contract
-        if not contract.engine_version:
-            problems.append("engine_contract.engine_version is required")
-        if not contract.connector:
-            problems.append("engine_contract.connector is required")
-        attested = config.attested_fields()
-        if checks_handshake(attested) and contract.enforce_handshake_compat is not True:
-            problems.append(
-                "engine_contract.enforce_handshake_compat must stay true; "
-                "disabling the connector's compatibility check permits silent corruption"
-            )
-        if attested is not None:
-            problems.extend(
-                f"engine_contract.{name} is not attested by backend {config.backend!r}; "
-                "leave it unset"
-                for name, value in contract.fields().items()
-                if name not in attested and value not in (None, "", 0)
-            )
-        if contract.image_digest and not re.fullmatch(
-            r"sha256:[0-9a-f]{64}", contract.image_digest
-        ):
-            problems.append(
-                "engine_contract.image_digest must be an immutable sha256:<64 hex> digest"
-            )
         problems.extend(
-            f"engine_contract.{name} must be nonnegative"
-            for name in CONTRACT_INT_FIELDS
-            if getattr(contract, name) < 0
+            contract_problems(config.engine_contract, config.attested_fields(), config.backend)
         )
+
+
+def contract_problems(
+    contract: EngineContract, attested: frozenset[str] | None, backend: str, label: str = ""
+) -> list[str]:
+    """Problems with the fields of an engine contract for the engines of a backend."""
+    label = label or "engine_contract"
+    problems = []
+    if not contract.engine_version:
+        problems.append(f"{label}.engine_version is required")
+    if not contract.connector:
+        problems.append(f"{label}.connector is required")
+    if checks_handshake(attested) and contract.enforce_handshake_compat is not True:
+        problems.append(
+            f"{label}.enforce_handshake_compat must stay true; "
+            "disabling the connector's compatibility check permits silent corruption"
+        )
+    if attested is not None:
+        problems.extend(
+            f"{label}.{name} is not attested by backend {backend!r}; leave it unset"
+            for name, value in contract.fields().items()
+            if name not in attested and value not in (None, "", 0)
+        )
+    if contract.image_digest and not re.fullmatch(r"sha256:[0-9a-f]{64}", contract.image_digest):
+        problems.append(f"{label}.image_digest must be an immutable sha256:<64 hex> digest")
+    problems.extend(
+        f"{label}.{name} must be nonnegative"
+        for name in CONTRACT_INT_FIELDS
+        if getattr(contract, name) < 0
+    )
+    return problems
 
 
 def _check_hardware(config: FleetConfig, problems: list[str]) -> None:

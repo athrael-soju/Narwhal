@@ -197,7 +197,8 @@ class SuspectVerifier:
         scheduler = self.router.scheduler
         if not recorded and not scheduler.availability.roles_bound:
             return [""]
-        live = scheduler.role_pool(Role.PREFILL, scheduler.live_instances(exclude={iid}))
+        apart = {iid, *scheduler.other_builds(iid)}
+        live = scheduler.role_pool(Role.PREFILL, scheduler.live_instances(exclude=apart))
         order = [recorded] if any(inst.iid == recorded for inst in live) else []
         others = sorted(
             (inst for inst in live if inst.iid != recorded),
@@ -247,8 +248,9 @@ class SuspectVerifier:
 
     async def _verify_producer(self, iid: str, url: str) -> bool:
         scheduler = self.router.scheduler
+        apart = {iid, *scheduler.other_builds(iid)}
         consumers = sorted(
-            scheduler.role_pool(Role.DECODE, scheduler.live_instances(exclude={iid})),
+            scheduler.role_pool(Role.DECODE, scheduler.live_instances(exclude=apart)),
             key=lambda inst: (
                 self.router.stale_handoff(iid, inst.iid),
                 len(inst.decode),

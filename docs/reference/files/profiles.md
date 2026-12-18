@@ -141,7 +141,7 @@ Each entry of `engines` has these fields:
 | `calibration_base` | string or null | Earlier calibration whose groups this run reused. |
 | `status` | string | `complete` or `incomplete`. |
 | `model` | string | Served model name. |
-| `contract_fingerprint` | string or null | Fingerprint of the engine contract of the fleet. |
+| `contract_fingerprint` | string or null | Fingerprint of the engine contract that the top-level document calibrates. |
 | `engine_urls` | object | URL of each engine, by engine ID. |
 | `generations` | object | Process generation digest of each engine at the start. |
 | `process_starts` | object | Process start time of each engine. |
@@ -155,6 +155,7 @@ Each entry of `engines` has these fields:
 | `groups` | list | One summary for each producer, consumer and prompt length. |
 | `unmeasured_groups` | list | Groups that were not measured, each a list of producer, consumer and prompt length. |
 | `attempts` | list | Every attempt. |
+| `builds` | object | Optional. Calibration document of another engine build, by the contract fingerprint of that build. Each document has the top-level fields, and its `contract_fingerprint` equals its key. |
 
 Each entry of `groups` has `producer`, `consumer`, `target_input_tokens`, `actual_input_tokens_min`, `actual_input_tokens_max`, `completed`, `failed` and `captured_at_unix`. A group with a completed attempt also has `p99_seconds`, `maximum_seconds` and `candidate_deadline_s`:
 
@@ -167,6 +168,8 @@ Each entry of `attempts` has `producer`, `consumer`, `target_input_tokens`, `req
 `status` is `complete` when `samples_per_group` is at least 10, no group is unmeasured, every attempt of every group completed, no engine process changed, every generation was read, and the candidate deadline is below `serving.request_timeout_s`.
 
 A reader accepts the file when it is `complete`, its model, contract fingerprint and engine URLs match the fleet, it covers every directed pair at every prompt length, its group values match its attempts, and `engine.first_token_timeout_s` is above `candidate_deadline_s`. The router and `narwhal-check` also require the process generation of each running engine to equal its entry in `generations`.
+
+The router reads the document of each engine build from the top level when its `contract_fingerprint` matches that build. Otherwise it reads the entry of `builds` under the build's fingerprint, so a promoted build keeps its calibration. While the router accepts a next build, it checks the engines of each build against the document of that build. Each document covers the pairs within its build, and the router takes the larger candidate deadline of the two. The router labels a next-build engine `uncalibrated` in `first_token_calibration` of `GET /narwhal/state` while the next build's document is missing or lacks it. Before a pair join, a promotion, or a next-build join or readmission, the router runs the reader checks on the next build's document. It refuses the request when a check fails for any engine of that build. See [Engine builds](../../concepts/engine-lifecycle.md#engine-builds).
 
 ## `profiling-limits.json`
 

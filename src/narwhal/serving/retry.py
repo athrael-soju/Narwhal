@@ -12,11 +12,12 @@ import httpx
 from ..engines.client import EngineError
 from ..engines.connector import HandoffExpired
 from ..engines.wire import local_resource_failure
+from .outcomes import NoBuildDecode
 
 
 def transient(exc: BaseException) -> bool:
     """Whether a failure may succeed on another attempt."""
-    if isinstance(exc, HandoffExpired):
+    if isinstance(exc, HandoffExpired | NoBuildDecode):
         return True
     if local_resource_failure(exc):
         return False

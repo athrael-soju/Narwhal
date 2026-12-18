@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import dataclasses
 import hashlib
 import hmac
 import json
@@ -10,6 +11,7 @@ import json
 import pytest
 
 from narwhal.runtime import state
+from narwhal.runtime.lifecycle.builds import accept_build, promote_build
 from narwhal.types import Role
 
 
@@ -127,6 +129,7 @@ def test_apply_refuses_a_membership_that_differs_from_its_engine_list(doc, repla
         pytest.param(("demand_risk",), {"kind": "k", "events": {"e": -1}}, "events", id="events"),
         pytest.param(("membership", "generation"), -1, "generation", id="generation"),
         pytest.param(("membership",), {"generation": 1}, "membership", id="membership-engines"),
+        pytest.param(("builds",), {"current": None}, "handoff builds", id="builds"),
     ],
 )
 def test_validate_names_the_field_a_handoff_breaks(doc, path, value, match):
@@ -331,3 +334,91 @@ def test_persist_survives_an_unwritable_state_path(make_router, tmp_path):
     state.persist(router)
 
     assert (tmp_path / "blocked").is_file()
+
+
+@pytest.fixture
+def upgrading(make_router, contract, upgrade, two_builds):
+    """Router with a next build that d1 runs, and process identities for its engines."""
+    router = make_router(engine_contract=contract)
+    two_builds(router, ["d1"], upgrade)
+    router.lifecycle.process_starts.update(dict.fromkeys(router.membership.ids, 1.0))
+    return router
+
+
+def test_apply_restores_accepted_builds(upgrading, make_router, contract):
+    replacement = make_router(engine_contract=contract)
+
+    report = state.apply(replacement, json.loads(json.dumps(state.snapshot(upgrading))))
+
+    assert report.applied
+    assert replacement.builds == upgrading.builds
+    assert replacement.scheduler.builds == {"p0": "current", "d0": "current", "d1": "next"}
+
+
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [("standby_peer", "http://peer:8000"), ("lease", object())],
+    ids=["standby-peer", "lease"],
+)
+def test_apply_drops_next_build_on_router_pair(
+    upgrading, make_router, contract, caplog, name, value
+):
+    replacement = make_router(engine_contract=contract)
+    setattr(replacement, name, value)
+
+    assert state.apply(replacement, state.snapshot(upgrading)).applied
+
+    assert (replacement.builds.current, replacement.builds.next) == (contract, None)
+    assert (replacement.builds.bound, replacement.builds.on_next) == ((), set())
+    assert replacement.scheduler.builds is None
+    assert "handoff next engine build dropped" in caplog.text
+
+
+def test_apply_keeps_promoted_build(upgrading, make_router, contract, bind_members):
+    bind_members(upgrading)
+    promote_build(upgrading)
+    replacement = make_router(engine_contract=contract)
+
+    assert state.apply(replacement, state.snapshot(upgrading)).applied
+
+    assert replacement.cfg.engine_contract == upgrading.cfg.engine_contract
+    assert replacement.scheduler.builds is None
+
+
+def test_apply_keeps_next_build_after_fleet_file_edit(
+    upgrading, make_router, upgrade, bind_members
+):
+    bind_members(upgrading)
+    promote_build(upgrading)
+    second = dataclasses.replace(upgrade, engine_version="0.3")
+    accept_build(upgrading, second, ["d1"])
+    upgrading.builds.record("d1", second)
+    edited = make_router(engine_contract=upgrade)
+
+    assert state.apply(edited, state.snapshot(upgrading)).applied
+
+    assert (edited.builds.current, edited.builds.next) == (upgrade, second)
+    assert edited.builds.origin == upgrade.fingerprint()
+    assert edited.scheduler.builds == {"p0": "current", "d0": "current", "d1": "next"}
+
+
+@pytest.mark.parametrize("build", ["current", "next"])
+def test_apply_drops_builds_with_another_cache_geometry(upgrading, make_router, contract, build):
+    doc = copy.deepcopy(state.snapshot(upgrading))
+    doc["builds"][build]["kv_heads"] = 4
+    replacement = make_router(engine_contract=contract)
+
+    assert state.apply(replacement, doc).applied
+
+    assert (replacement.builds.current, replacement.builds.next) == (contract, None)
+    assert replacement.scheduler.builds is None
+
+
+def test_apply_keeps_changed_fleet_file_contract(upgrading, make_router, contract):
+    changed = dataclasses.replace(contract, engine_version="0.3")
+    replacement = make_router(engine_contract=changed)
+
+    assert state.apply(replacement, state.snapshot(upgrading)).applied
+
+    assert replacement.cfg.engine_contract == changed
+    assert replacement.builds.next is None

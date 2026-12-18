@@ -42,6 +42,7 @@ from ..runtime.standby import (
     ready,
 )
 from ..runtime.transfer_refresh import refresh_idle_consumers
+from .builds_api import add_build_routes
 from .completion import completion_body_error
 from .engines_api import add_engine_routes
 from .ingress import (
@@ -152,6 +153,7 @@ def create_app(
     )
     router = NarwhalRouter(cfg, journal, max_concurrent=max_concurrent)
     router.lifecycle_transport = lifecycle_transport
+    router.standby_peer = standby_of
     router.lease = lease
     router.lease_epoch = 0
     router.lease_holder = ""
@@ -387,6 +389,8 @@ def create_app(
         return router.state()
 
     add_engine_routes(app, router, controlled, authenticated)
+
+    add_build_routes(app, router, controlled, authenticated)
 
     add_lifecycle_routes(app, router, authenticated, diagnosable)
 

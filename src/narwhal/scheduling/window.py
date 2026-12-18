@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Callable, Hashable, Iterator
+from array import array
+from bisect import bisect_left, insort
+from collections.abc import Callable, Hashable, Iterator, Sequence
 from dataclasses import dataclass
 from typing import Generic, TypeVar
 
@@ -19,7 +21,16 @@ class Cohort(Generic[T]):
     last: float
     count: int = 1
     overflow: bool = False
-    last_certain: bool = True
+    # Observation times in ascending order, kept once the cohort holds a second observation.
+    # Each retained observation adds about 8 bytes, so memory grows with the arrival rate.
+    times: array[float] | None = None
+
+
+def _since(row: Cohort[T], cutoff: float) -> Cohort[T]:
+    """Copy of a cohort last seen since a time, without its observations before that time."""
+    times: Sequence[float] = (row.first,) if row.times is None else row.times
+    start = bisect_left(times, cutoff)
+    return Cohort(row.value, times[start], row.last, row.count - start, row.overflow)
 
 
 class DemandWindow(Generic[T]):
@@ -85,9 +96,13 @@ class DemandWindow(Generic[T]):
                 return row
             row.value = self._merge(row.value, value)
         row.count += 1
-        row.first = min(row.first, seen)
+        if row.times is None:
+            row.times = array("d", (row.first,))
         if seen >= row.last:
-            row.last_certain = True
+            row.times.append(seen)
+        else:
+            insort(row.times, seen)
+        row.first = min(row.first, seen)
         row.last = max(row.last, seen)
         return row
 
@@ -105,26 +120,37 @@ class DemandWindow(Generic[T]):
             return row
         row.count -= 1
         self._totals[index] -= 1
-        if at == row.last:
-            row.last_certain = False
         if not row.count:
             if row.overflow:
                 del self._overflow[index]
             else:
                 del bucket[row.value]
+        elif row.times is not None:
+            del row.times[min(bisect_left(row.times, at), row.count)]
+            row.first, row.last = row.times[0], row.times[-1]
         return self.add(value, at=at)
 
+    def _cut(self, index: int, cutoff: float) -> Iterator[Cohort[T]]:
+        """Cohorts of one bucket without their observations before a time."""
+        for row in self._buckets[index].values():
+            if row.last >= cutoff:
+                yield row if row.first >= cutoff else _since(row, cutoff)
+        overflow = self._overflow.get(index)
+        if overflow is not None and overflow.last >= cutoff:
+            yield overflow if overflow.first >= cutoff else _since(overflow, cutoff)
+
     def rows(self, since: float | None = None) -> Iterator[Cohort[T]]:
-        """Cohorts last seen since a time."""
+        """Cohorts of the observations since a time."""
         self.prune()
         cutoff = self._clock() - self.retained_s if since is None else since
+        position = cutoff / self.bucket_s
         for index, bucket in self._buckets.items():
-            for row in bucket.values():
-                if row.last >= cutoff:
-                    yield row
-            overflow = self._overflow.get(index)
-            if overflow is not None and overflow.last >= cutoff:
-                yield overflow
+            if index > position:
+                yield from bucket.values()
+                if (overflow := self._overflow.get(index)) is not None:
+                    yield overflow
+            elif index + 1 > position:
+                yield from self._cut(index, cutoff)
 
     def count(self, since: float | None = None) -> int:
         """Number of observations since a time."""
@@ -134,26 +160,14 @@ class DemandWindow(Generic[T]):
             return sum(row.count for row in self.rows(since))
         edge = math.floor(cutoff / self.bucket_s)
         total = sum(count for index, count in self._totals.items() if index > edge)
-        bucket = self._buckets.get(edge)
-        if bucket is not None:
-            total += sum(row.count for row in bucket.values() if row.last >= cutoff)
-        overflow = self._overflow.get(edge)
-        if overflow is not None and overflow.last >= cutoff:
-            total += overflow.count
+        if edge in self._buckets:
+            total += sum(row.count for row in self._cut(edge, cutoff))
         return total
 
     def evidence(self, since: float) -> tuple[int, float | None]:
-        """Number and earliest time of the observations certain to fall at or after a time."""
-        count = 0
-        oldest: float | None = None
-        for row in self.rows(since):
-            whole = row.first >= since
-            if not whole and not row.last_certain:
-                continue
-            count += row.count if whole else 1
-            seen = row.first if whole else row.last
-            oldest = seen if oldest is None else min(oldest, seen)
-        return count, oldest
+        """Number and earliest time of the observations at or after a time."""
+        rows = list(self.rows(since))
+        return sum(row.count for row in rows), min((row.first for row in rows), default=None)
 
     def clear(self) -> None:
         """Remove every observation."""

@@ -25,12 +25,15 @@ class RecoveryGroup:
 
 
 def serving_pairs(router: NarwhalRouter, engines: list[str]) -> list[RecoveryGroup]:
-    """Engine pairs for prefill and decode."""
+    """Engine pairs of one build for prefill and decode."""
     specs = router.membership.by_id()
     instances = router.monitor.instances
     bound = router.scheduler.availability.roles_bound
     pairs: dict[tuple[str, ...], RecoveryGroup] = {}
+    builds = router.builds
     for source, target in permutations(engines, 2):
+        if builds.build(source) != builds.build(target):
+            continue
         roles = {}
         if bound:
             wanted = {source: Role.PREFILL, target: Role.DECODE}

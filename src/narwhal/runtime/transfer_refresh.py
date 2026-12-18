@@ -24,7 +24,7 @@ class TransferRefresh:
 
 
 def stale_consumers(router: NarwhalRouter) -> dict[str, list[str]]:
-    """Decode engines with a stale handoff path, each with the prefill engines on that path."""
+    """Decode engines with a stale handoff path, each with the producers of its stale paths."""
     held = router.transfer_refresh.held
     live = router.scheduler.live_instances()
     if held is not None and held in router.monitor.instances:
@@ -39,7 +39,8 @@ def stale_consumers(router: NarwhalRouter) -> dict[str, list[str]]:
     for inst in live:
         if inst.role is not Role.DECODE:
             continue
-        if owed := [p for p in producers if router.stale_handoff(p, inst.iid)]:
+        other = router.scheduler.other_builds(inst.iid)
+        if owed := [p for p in producers if p not in other and router.stale_handoff(p, inst.iid)]:
             stale[inst.iid] = owed
     return stale
 
@@ -76,14 +77,22 @@ def refresh_consumers(router: NarwhalRouter) -> None:
         return
     if state.held is not None:
         return
-    decodes = router.scheduler.role_pool(Role.DECODE, router.scheduler.live_instances())
-    owed = {p for producers in stale.values() for p in producers}
-    serving = {inst.iid for inst in router.scheduler.live_instances(Role.PREFILL)}
-    if serving and len(decodes) < 2:
-        owed &= serving
-    starved = any(not router.scheduler.has_fresh_consumer(p, decodes) for p in owed)
+    scheduler = router.scheduler
+    decodes = scheduler.role_pool(Role.DECODE, scheduler.live_instances())
+    serving = {inst.iid for inst in scheduler.live_instances(Role.PREFILL)}
+    starved = set()
+    for p in {p for producers in stale.values() for p in producers}:
+        other = scheduler.other_builds(p)
+        own = [inst for inst in decodes if inst.iid not in other]
+        # Never hold the last decode engine of a build for a producer out of service while
+        # another producer of that build serves.
+        if len(own) < 2 and p not in serving and serving - other:
+            continue
+        if not scheduler.has_fresh_consumer(p, own):
+            starved.add(p)
     if starved:
-        held = min(stale, key=lambda iid: (len(instances[iid].decode), iid))
+        owing = [iid for iid in stale if starved.intersection(stale[iid])]
+        held = min(owing, key=lambda iid: (len(instances[iid].decode), iid))
         router.scheduler.availability.switching.add(held)
         state.held = held
         log.info("holding %s out of placement to refresh its transfer state", held)
