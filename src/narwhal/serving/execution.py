@@ -798,6 +798,7 @@ async def _decode_attempt(
                 and router.monitor.queued(prepared.decode.iid, state.rid)
             )
         ),
+        on_queued_wait=state.waited_past_limit,
         leg_label=leg,
     )
     metadata: list[str] = []
