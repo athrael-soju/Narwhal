@@ -70,7 +70,7 @@ SETTINGS = LaunchSettings(
     tensor_parallel_flag="--tp-size",
     kv_events_flag="--kv-events-config",
     remote_code_flag="--trust-remote-code",
-    kv_events_fields={},
+    kv_events_fields={"buffer_steps": 1000},
     settings={
         "block_size": Setting(flag="--page-size", fixed=PAGE_SIZE),
         "max_sequences": Setting(
