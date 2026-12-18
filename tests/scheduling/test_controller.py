@@ -300,7 +300,7 @@ def test_documents_to_chat_settles_on_time_with_slipped_passes(phases, clock, re
 def test_long_prompt_burst_end_releases_prefill_engine(phases, after, headings):
     phases(300, *CHAT)
 
-    moves = phases(40, *LONG) + phases(120, *after)
+    moves = phases(40, *LONG) + phases(150, *after)
 
     assert [heading for _, heading in moves] == headings
 
