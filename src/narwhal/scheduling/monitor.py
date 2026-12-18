@@ -381,11 +381,12 @@ class InstanceMonitor:
         self._share_prefill(iid, sent)
         profile = self.profiles.get(iid) if self.profiles is not None else None
         leg = legs[rid]
-        # A borrowed leg runs beside the lender's decode streams, which its price leaves out.
+        # A borrowed leg runs beside the lender's decode streams, which its price leaves out. A
+        # leg whose decode leg waits for a sequence seat sends a prompt that waits for that seat.
         self._prefill_legs[rid] = _PrefillLeg(
             iid,
             None if profile is None or leg.borrowed else prefill_seconds(profile, leg),
-            alone=not sent and not inst.decode,
+            alone=not sent and not inst.decode and rid not in self.seat_waiting(),
         )
         if leg.borrowed:
             self._relend(iid)

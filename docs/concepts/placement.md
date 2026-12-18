@@ -56,7 +56,7 @@ The role controller's prefill work uses the median correction of the prefill eng
 
 The router updates the ratio at the end of a monitoring interval, set by `controller.monitor_interval_s`, once the engine has `controller.reactive.prefill_correction_min_samples` counted calls since the last update. Until then, the calls carry over to the next interval. The observed ratio is the total served time of those calls over their total price, so long prompts weigh the most. `controller.reactive.prefill_correction_alpha` sets the share of the gap to that ratio that each update closes.
 
-`controller.reactive.prefill_correction_min` and `controller.reactive.prefill_correction_max` bound the observed ratio, at 1.0 and 2.0 by default. The floor keeps the router from pricing prefill below the profile, for example after a prefix hit that the router did not know about. The cap limits how far a run of slow calls can raise prices. Calls that queued behind other prompts on their engine do not count, so the router's own queue cannot raise the correction.
+`controller.reactive.prefill_correction_min` and `controller.reactive.prefill_correction_max` bound the observed ratio, at 1.0 and 2.0 by default. The floor keeps the router from pricing prefill below the profile, for example after a prefix hit that the router did not know about. The cap limits how far a run of slow calls can raise prices. Calls that queued behind other prompts on their engine do not count, and neither do calls whose decode leg waited for a sequence seat. The router's own queues therefore cannot raise the correction.
 
 `admission_price.prefill_correction` in each journal row records the correction of the priced engine. See [Request journal](../reference/files/journal.md#admission-price).
 
