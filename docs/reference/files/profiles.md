@@ -155,7 +155,7 @@ Each entry of `engines` has these fields:
 | `groups` | list | One summary for each producer, consumer and prompt length. |
 | `unmeasured_groups` | list | Groups that were not measured, each a list of producer, consumer and prompt length. |
 | `attempts` | list | Every attempt. |
-| `builds` | object | Optional. Calibration document of another engine build, by the contract fingerprint of that build. Each document has the top-level fields, and its `contract_fingerprint` equals its key. |
+| `builds` | object | Optional. Calibration documents for other engine builds, keyed by contract fingerprint. Each entry uses the top-level fields, with `contract_fingerprint` matching its key. |
 
 Each entry of `groups` has `producer`, `consumer`, `target_input_tokens`, `actual_input_tokens_min`, `actual_input_tokens_max`, `completed`, `failed` and `captured_at_unix`. A group with a completed attempt also has `p99_seconds`, `maximum_seconds` and `candidate_deadline_s`:
 
@@ -171,7 +171,7 @@ A reader accepts the file when it is `complete`, its model, contract fingerprint
 
 For each engine build, the router reads the top-level document when `contract_fingerprint` matches it. Otherwise it reads `builds[<fingerprint>]`, so a promoted build keeps its calibration.
 
-While accepting a next build, the router checks each build's engines against that build's document. Each document covers pairs within its build, and the router uses the larger `candidate_deadline_s`. In `GET /narwhal/state`, it labels a next-build engine `uncalibrated` under `first_token_calibration` if that document is missing or omits the engine. Before a pair join, promotion, or next-build join or readmission, the router runs the reader checks on the next build's document. It refuses the request if a check fails for any engine of that build. See [Engine builds](../../concepts/engine-lifecycle.md#engine-builds).
+While the router accepts a next build, it checks each build's engines against that build's document. Each document covers pairs within its build, and the router uses the larger `candidate_deadline_s`. In `GET /narwhal/state`, it labels a next-build engine `uncalibrated` under `first_token_calibration` if that document is missing or omits the engine. Before a pair join, promotion, or next-build join or readmission, the router runs the reader checks on the next build's document. It refuses the request if a check fails for any engine of that build. See [Engine builds](../../concepts/engine-lifecycle.md#engine-builds).
 
 ## `profiling-limits.json`
 

@@ -79,8 +79,8 @@ MEMBERSHIP_ERRORS = "Every response carries the membership document. A refusal s
 BUILDS_DOCUMENT = "[engine builds document](../files/router-state.md#engine-builds-document)"
 BUILD_ERRORS = f"Every response carries the {BUILDS_DOCUMENT}, with `error` set on a refusal."
 BODY_REFUSALS = (
-    "HTTP 401 carries the `unauthenticated` error object. The router answers a body that does not "
-    'match the request fields with HTTP 422 and a `{"detail": [...]}` body.'
+    "HTTP 401 returns the `unauthenticated` error object. The router rejects a mismatched "
+    'request body with HTTP 422 and `{"detail": [...]}`.'
 )
 
 COMPLETIONS = Page(
@@ -676,14 +676,13 @@ CONTROL = Page(
             + BODY_REFUSALS
             + f" Every other response carries the {BUILDS_DOCUMENT}, with `error` set on a "
             "refusal.",
-            "The router checks `contract` under the rules of the fleet file's `engine_contract` "
-            "and requires every field that the backend attests. Any field may differ from the "
-            "current build except the model and cache-geometry fields: `model_architecture`, "
-            "`model_dtype`, `kv_heads`, `head_size`, `hidden_layers` and `kv_cache_dtype`. The "
-            "router names the changed field in its refusal and refuses a contract equal to the "
-            "current build. It accepts one next build at a time. For a repeated request with the "
-            "same contract, the router replaces the bound engines. It refuses to unbind an "
-            "engine that runs the next build.\n\n"
+            "The router validates `contract` against the fleet file's `engine_contract` rules and "
+            "requires every field the backend attests. Any field may differ from the current build "
+            "except model and cache geometry: `model_architecture`, `model_dtype`, `kv_heads`, "
+            "`head_size`, `hidden_layers`, and `kv_cache_dtype`. The router names any disallowed "
+            "field in `error` and rejects a contract equal to the current build. Only one next "
+            "build can be active at a time. Repeating the same contract replaces the bound engine "
+            "list, though the router refuses to unbind an engine running the next build.\n\n"
             + table(
                 STATUS,
                 ("The router accepted the build", "200"),
@@ -748,7 +747,7 @@ CONTROL = Page(
             + " Every other response carries the membership document, with `error` set on a "
             "refusal. The router reports the checks that each engine passed and failed in "
             "`pair`, the prefill engine first.",
-            "Each entry matches a router fleet file engine entry, without environment variable "
+            "Each object uses the router fleet file's engine schema without environment variable "
             "references. Both engines must be bound to the accepted next build and attest it. "
             "The router runs the join checks on both engines and a fabric check from prefill to "
             "decode. See [Engine builds](../../concepts/engine-lifecycle.md#engine-builds).\n\n"

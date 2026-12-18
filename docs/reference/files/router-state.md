@@ -15,7 +15,7 @@ The files on this page serve two purposes. The state handoff persists router sta
 | [Lease fence file](#lease-fence-file) | Highest router lease epoch that the attestation sidecar accepted | The attestation sidecar of an engine | The same sidecar, when it starts |
 | [Residency state file](#residency-state-file) | Saved residency index of the attestation sidecar | The attestation sidecar of an engine | The same sidecar, when it starts |
 
-The page also lists the fields of the lifecycle, membership and engine builds documents that the control routes return. For how the lease and the handoff work together, see [Router lease and failover](../../concepts/router-failover.md).
+Control routes also return lifecycle, membership, and engine builds documents. For how the lease and the handoff work together, see [Router lease and failover](../../concepts/router-failover.md).
 
 Every document on this page starts with `schema` and `schema_version`. For the versions that this build writes and reads, see [Command results and contract versions](command-results.md).
 
@@ -76,9 +76,9 @@ The router writes a temporary file in the directory of the state path and atomic
 | `next` | object or null | Engine contract fields of the accepted next build. Null when the router accepts one build. |
 | `bound` | list of strings | Engines that may attest the next build. |
 | `on_next` | list of strings | Bound engines whose latest attestation matched the next build, sorted. |
-| `origin` | string or null | Fingerprint of the `engine_contract` in the fleet file of the router that wrote the handoff. |
+| `origin` | string or null | Contract fingerprint from the writing router's fleet file. |
 
-A router adopts the saved builds when the `engine_contract` of its fleet file has the fingerprint in `origin` or equals `current`. It then makes the saved `current` its engine contract. The router drops the saved builds and keeps its fleet file's contract in these cases:
+A router adopts the saved builds when its fleet file's `engine_contract` matches `origin` or `current`. It then uses the saved `current` as its engine contract. The router drops the saved builds and keeps its fleet file's contract in these cases:
 
 - The fleet file sets another `engine_contract`.
 - `current` or `next` differs from the fleet file's contract in a model or cache-geometry field.
@@ -180,12 +180,12 @@ For how the routers use it, see [Engine-side fence](../../concepts/router-failov
 | | |
 | --- | --- |
 | Schema | `narwhal.residency-state`, version 1 |
-| Path | `narwhal-attest --residency-state`. `narwhal deploy` sets it to `residency-state.msgpack` in the directory of the [lease fence file](#lease-fence-file). |
-| Written by | The attestation sidecar of the engine |
+| Path | `narwhal-attest --residency-state`. `narwhal deploy` places `residency-state.msgpack` beside the [lease fence file](#lease-fence-file). |
+| Written by | The engine's attestation sidecar |
 
-The sidecar writes the file in MessagePack, with owner-only permissions, while its residency index is known. A starting sidecar deletes the temporary files of unfinished writes and loads the file when it belongs to the same engine process. See [Restart of the sidecar](../../concepts/prefix-residency.md#restart-of-the-sidecar).
+The sidecar writes the file in MessagePack with owner-only permissions while its residency index is known. On startup, it deletes temporary files from unfinished writes and loads the file if it matches the running engine process. See [Restart of the sidecar](../../concepts/prefix-residency.md#restart-of-the-sidecar).
 
-For SGLang, `index` holds the token IDs of each cached page, so the file contains cached prompts as token IDs. `narwhal diagnostics collect` leaves the file out of diagnostic bundles.
+For SGLang, `index` stores each cached page's token IDs, so the file holds cached prompts. `narwhal diagnostics collect` omits the file from diagnostic bundles.
 
 | Field | Type | Meaning |
 | --- | --- | --- |

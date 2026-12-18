@@ -289,7 +289,7 @@ Engine contract of the next build and the engines bound to it.
 
 ## `PUT /narwhal/engine-builds`
 
-Accepts a next engine build alongside the current one, bound to the listed engines. Only a bound engine may attest the next build. HTTP 401 carries the `unauthenticated` error object. The router answers a body that does not match the request fields with HTTP 422 and a `{"detail": [...]}` body. Every other response carries the [engine builds document](../files/router-state.md#engine-builds-document), with `error` set on a refusal.
+Accepts a next engine build alongside the current one, bound to the listed engines. Only a bound engine may attest the next build. HTTP 401 returns the `unauthenticated` error object. The router rejects a mismatched request body with HTTP 422 and `{"detail": [...]}`. Every other response carries the [engine builds document](../files/router-state.md#engine-builds-document), with `error` set on a refusal.
 
 ### Request body
 
@@ -304,7 +304,7 @@ Next engine build and the engines that may attest it.
 
 The response has the fields of `GET /narwhal/engine-builds`.
 
-The router checks `contract` under the rules of the fleet file's `engine_contract` and requires every field that the backend attests. Any field may differ from the current build except the model and cache-geometry fields: `model_architecture`, `model_dtype`, `kv_heads`, `head_size`, `hidden_layers` and `kv_cache_dtype`. The router names the changed field in its refusal and refuses a contract equal to the current build. It accepts one next build at a time. For a repeated request with the same contract, the router replaces the bound engines. It refuses to unbind an engine that runs the next build.
+The router validates `contract` against the fleet file's `engine_contract` rules and requires every field the backend attests. Any field may differ from the current build except model and cache geometry: `model_architecture`, `model_dtype`, `kv_heads`, `head_size`, `hidden_layers`, and `kv_cache_dtype`. The router names any disallowed field in `error` and rejects a contract equal to the current build. Only one next build can be active at a time. Repeating the same contract replaces the bound engine list, though the router refuses to unbind an engine running the next build.
 
 | Outcome | Status |
 | --- | :---: |
@@ -346,7 +346,7 @@ The response has the fields of `GET /narwhal/engine-builds`.
 
 ## `POST /narwhal/engine-builds/pair`
 
-Validates a prefill and a decode engine of the next build and adds both to the fleet in one generation, or neither. HTTP 401 carries the `unauthenticated` error object. The router answers a body that does not match the request fields with HTTP 422 and a `{"detail": [...]}` body. Every other response carries the membership document, with `error` set on a refusal. The router reports the checks that each engine passed and failed in `pair`, the prefill engine first.
+Validates a prefill and a decode engine of the next build and adds both to the fleet in one generation, or neither. HTTP 401 returns the `unauthenticated` error object. The router rejects a mismatched request body with HTTP 422 and `{"detail": [...]}`. Every other response carries the membership document, with `error` set on a refusal. The router reports the checks that each engine passed and failed in `pair`, the prefill engine first.
 
 ### Request body
 
@@ -409,7 +409,7 @@ GPU share of an engine that runs on a shared device.
 
 The response has the fields of `GET /narwhal/engines`.
 
-Each entry matches a router fleet file engine entry, without environment variable references. Both engines must be bound to the accepted next build and attest it. The router runs the join checks on both engines and a fabric check from prefill to decode. See [Engine builds](../../concepts/engine-lifecycle.md#engine-builds).
+Each object uses the router fleet file's engine schema without environment variable references. Both engines must be bound to the accepted next build and attest it. The router runs the join checks on both engines and a fabric check from prefill to decode. See [Engine builds](../../concepts/engine-lifecycle.md#engine-builds).
 
 | Outcome | Status |
 | --- | :---: |
