@@ -22,6 +22,8 @@ The profile of the engine predicts the prefill time in seconds from the prompt l
 
 An engine prefills resident prompts in shared batches. To estimate their total prefill time, the scheduler subtracts each prompt's constant from its predicted time, sums the results and adds back the largest constant once. The constant is `cached_ttft_c` for a warm prefill and `ttft_c` otherwise. The scheduler then adds the full predicted time of the incoming request. The decode-slot projection, role control and [prefill on decode engines](#prefill-on-decode-engines) use the same estimate.
 
+The profile predicts that a prompt below its shortest swept length, `prefill_min_tokens`, takes as long alone as a prompt of that length. The scheduler sums only the curve's length terms at the prompt's own length and treats the rest of its predicted time as its constant. With a sweep from 1,024 tokens, a 73-token prompt queued behind another short prompt adds the time of 73 tokens. Behind only longer prompts, its constant becomes the largest, and it adds the time of 1,024 tokens.
+
 Suppose two resident prompts have predicted prefill times of 0.25 s and 0.20 s, each with a 0.05 s constant. Together they account for (0.25 - 0.05) + (0.20 - 0.05) + 0.05 = 0.40 s. The incoming prompt adds 0.30 s. With a [prefill correction](#prefill-correction) of 1.0 and no probation penalty, the total is 0.70 s.
 
 ### Queue time

@@ -553,12 +553,12 @@ def derive_topology(env: Mapping[str, str], hosts: Sequence[Host], ssh: Shell) -
         for machine, host in zip(machines, engine_hosts, strict=True):
             topology.network(machine, observed[host.id], False)
     found = topology.derive(env, machines, engines)
-    _one_product(found, observed)
+    one_product(found, observed)
     found.nvlink = topology.nvlink_mesh(machines, engines, env)
     return found
 
 
-def _one_product(found: topology.Derived, observed: Mapping[str, Mapping[str, Any]]) -> None:
+def one_product(found: topology.Derived, observed: Mapping[str, Mapping[str, Any]]) -> None:
     """Check that every engine's GPUs, and the fleet's, are of one product, and record it."""
     products: dict[str, tuple[str, str]] = {}
     for engine in found.engines:

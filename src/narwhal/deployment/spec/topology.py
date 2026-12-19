@@ -11,7 +11,12 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-from ..launch_engine.accelerators import gpu_inventory, hca_inventory
+from ..launch_engine.accelerators import (
+    gpu_inventory,
+    hca_inventory,
+    nvidia_gpus,
+    nvlink_matrix_peers,
+)
 
 TCP, RDMA = "ucx_tcp", "ucx_rdma"
 SERVING_ENGINES = 2
@@ -25,7 +30,9 @@ PORT_BASES = {
 UCX_BASE, UCX_SPAN = 20000, 100
 
 PROBE = (
-    inspect.getsource(gpu_inventory)
+    inspect.getsource(nvidia_gpus)
+    + inspect.getsource(nvlink_matrix_peers)
+    + inspect.getsource(gpu_inventory)
     + inspect.getsource(hca_inventory)
     + r"""
 import json, subprocess, sys

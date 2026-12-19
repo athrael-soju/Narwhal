@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import posixpath
+import re
 import shlex
 import time
 from collections.abc import Callable, Mapping, Sequence
@@ -16,7 +17,9 @@ from narwhal.files import write_private
 
 from ... import remote
 from ...capacity import cache_groups, fabric
+from ...launch_engine.accelerators import nvidia_gpus, nvlink_matrix_peers
 from ...pipeline import progress, target_stages
+from ...pipeline.commands import RemoteError, RemoteTimeout
 from ...pipeline.deploy_graph import (
     DEPLOY_GRAPH,
     EDGE,
@@ -107,6 +110,82 @@ def planned_topology(
     ids = {host.id: found for host, found in parallel(ssh, held, engine_hosts, 6)}
     shell = ImageShell(ssh, lambda host: Container(ids[host.id], images.DEPLOY_ROOT, gpus="auto"))
     return discovery.derive_topology(env, hosts, shell)
+
+
+# The two nvidia-smi outputs that discovery reads in the host image. Like discovery, the script
+# accepts a matrix that nvidia-smi cannot print.
+GPU_TOPOLOGY = (
+    "nvidia-smi --query-gpu=index,name,uuid,pci.bus_id --format=csv,noheader && printf '\\0' "
+    "&& { nvidia-smi topo -p2p n 2> /dev/null || true; }"
+)
+TRANSPORT = re.compile(r"NARWHAL_(NODE_[0-9]+_)?TRANSFER_TRANSPORT")
+
+
+def nvidia_smi_topology(
+    env: Mapping[str, str], ssh: SSH, hosts: Sequence[Host]
+) -> topology.Derived:
+    """Engine topology that plan derives without the host image, from nvidia-smi on the hosts."""
+    found = topology.Derived()
+    if not any(TRANSPORT.fullmatch(name) for name in env):
+        # Discover picks ucx_rdma only when every engine host has an active HCA port, which
+        # nvidia-smi does not show.
+        found.values["NARWHAL_TRANSFER_TRANSPORT"] = topology.TCP
+        found.sources["NARWHAL_TRANSFER_TRANSPORT"] = "plan: nvidia-smi shows no HCA port"
+    engine_hosts = [host for host in hosts if any(r.startswith("engine-") for r in host.roles)]
+
+    def read(host: Host) -> str | None:
+        try:
+            return ssh.run(host, "access", "read the GPUs with nvidia-smi", GPU_TOPOLOGY)
+        except (RemoteError, RemoteTimeout):
+            return None
+
+    outputs = list(parallel(ssh, read, engine_hosts, 6))
+    observed: dict[str, dict[str, Any]] = {}
+    machines = []
+    layout = topology.Derived()
+    try:
+        for host, output in outputs:
+            if output is None:
+                return found
+            rows, _, matrix = output.partition("\0")
+            listed, peers = nvidia_gpus(rows), nvlink_matrix_peers(matrix)
+            gpus = [
+                {"id": index, "name": name, "uuid": uuid}
+                | ({} if peers is None else {"nvlink": peers.get(index, [])})
+                for index, name, uuid, _ in listed
+            ]
+            observed[host.id] = {"gpus": gpus}
+            ids = [index for index, _, _, _ in listed]
+            machines.append(topology.Machine(host.id, host.id, ids, observed=observed[host.id]))
+        places = {
+            node_number(role): index
+            for index, host in enumerate(engine_hosts)
+            for role in host.roles
+            if role.startswith("engine-")
+        }
+        if sorted(places) != list(range(1, len(places) + 1)):
+            return found
+        per_engine = topology.gpus_per_engine(env)
+        engines = topology.assign(machines, [places[n] for n in sorted(places)], per_engine)
+        for engine in engines:
+            machine, gpu_ids = machines[engine.machine], ",".join(engine.gpu_ids)
+            share = f"nvidia-smi: share {engine.slot + 1} of the GPUs of {machine.label}"
+            layout.put(env, engine.n, "GPU_IDS", gpu_ids, share)
+            layout.engines.append(
+                {
+                    "role": f"engine-{engine.n}",
+                    "machine": machine.name,
+                    "gpu_ids": discovery.value(env, engine.n, "GPU_IDS", gpu_ids),
+                }
+            )
+        discovery.one_product(layout, observed)
+    except (RuntimeError, ValueError):
+        return found
+    found.values.update(layout.values)
+    found.sources.update(layout.sources)
+    found.engines, found.gpu_product = layout.engines, layout.gpu_product
+    found.nvlink = topology.nvlink_mesh(machines, engines, env)
+    return found
 
 
 def refused_images(

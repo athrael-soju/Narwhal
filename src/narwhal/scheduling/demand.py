@@ -87,7 +87,7 @@ class DemandModel:
             ],
         ] = {}
         self._capacities: dict[
-            tuple[tuple[int, ...], float, float],
+            tuple[tuple[int, ...], float, float, float],
             tuple[tuple[Profile, ...], dict[tuple[int, int], float | None]],
         ] = {}
         self._decode_shapes: tuple[
@@ -301,7 +301,8 @@ class DemandModel:
                 beyond += row.count
         expected_decode = 0.0
         correction = self._decode_correction() if correction is None else correction
-        capacities = self._capacities_for(profiles, correction)
+        handoff = round(self.scheduler.handoff_s(), 3)
+        capacities = self._capacities_for(profiles, correction, handoff)
         buckets = self._shapes_for(estimates)
         for expected_row in self.expected_decode.rows(h0):
             input_len, wanted_len = expected_row.value
@@ -326,11 +327,11 @@ class DemandModel:
                 continue
             key, exact = shapes
             if key not in capacities:
-                capacities[key] = self._shape_capacity(profiles, key, correction)
+                capacities[key] = self._shape_capacity(profiles, key, correction, handoff)
             capacity = capacities[key]
             if not capacity:
                 if exact not in capacities:
-                    capacities[exact] = self._shape_capacity(profiles, exact, correction)
+                    capacities[exact] = self._shape_capacity(profiles, exact, correction, handoff)
                 capacity = capacities[exact]
             if not capacity:
                 demand_complete = False
@@ -370,11 +371,11 @@ class DemandModel:
         return self._decode_shapes[1]
 
     def _capacities_for(
-        self, profiles: tuple[Profile, ...], correction: float
+        self, profiles: tuple[Profile, ...], correction: float, handoff_s: float
     ) -> dict[tuple[int, int], float | None]:
         # The controller reprices the same profiles and correction several times per step.
         # Keeping the profile tuple in the cache prevents Python from recycling profile ids.
-        key = (tuple(id(p) for p in profiles), correction, self.scheduler.slo.tpot_s)
+        key = (tuple(id(p) for p in profiles), correction, self.scheduler.slo.tpot_s, handoff_s)
         if key not in self._capacities and len(self._capacities) >= _CAPACITY_SETS:
             self._capacities.clear()
         capacities = self._capacities.setdefault(key, (profiles, {}))[1]
@@ -383,7 +384,11 @@ class DemandModel:
         return capacities
 
     def _shape_capacity(
-        self, profiles: tuple[Profile, ...], key: tuple[int, int], correction: float
+        self,
+        profiles: tuple[Profile, ...],
+        key: tuple[int, int],
+        correction: float,
+        handoff_s: float,
     ) -> float | None:
         input_len, output_len = key
         context = input_len + output_len / 2.0
@@ -393,6 +398,7 @@ class DemandModel:
                 context,
                 output_len,
                 correction=correction,
+                handoff_s=handoff_s,
             )
             for p in profiles
         ]

@@ -2,16 +2,20 @@
 
 from __future__ import annotations
 
+import ast
 from pathlib import Path
 
 import pytest
 
+from narwhal.deployment.kubernetes import jobs
 from narwhal.deployment.launch_engine.accelerators import (
     HCA_COUNTERS_MISSING,
     driver_identity,
     gpu_inventory,
     hca_counter_errors,
 )
+from narwhal.deployment.provision import discovery
+from narwhal.deployment.spec.topology import PROBE
 
 pytestmark = pytest.mark.skipif(
     Path("/dev/kfd").exists() or Path("/proc/driver/nvidia").exists(),
@@ -40,6 +44,33 @@ def test_gpu_inventory_refuses_gpus_it_cannot_map_to_device_nodes(rows, cause):
 
     with pytest.raises(RuntimeError, match=cause):
         gpu_inventory(run)
+
+
+def defined(probe):
+    """Functions that a probe source defines, without the script that calls them."""
+    tree = ast.parse(probe)
+    tree.body = [node for node in tree.body if isinstance(node, ast.FunctionDef)]
+    namespace: dict = {}
+    exec(compile(tree, "probe", "exec"), namespace)
+    return namespace
+
+
+# gpu_inventory reads /dev/kfd and /proc/driver/nvidia, so this test needs the module's skip.
+@pytest.mark.parametrize(
+    "probe", [PROBE, discovery.PROBE, jobs.POD_PROBE], ids=["topology", "discovery", "pod"]
+)
+@pytest.mark.parametrize(
+    ("rows", "cause"),
+    [("0, Test GPU, GPU-0\n", "without its PCI bus ID"), ("", "empty allocation")],
+    ids=["no-bus", "no-gpu"],
+)
+def test_each_probe_defines_the_parsers_its_gpu_inventory_calls(probe, rows, cause):
+    run = commands(
+        {"nvidia-smi --query-gpu=index,name,uuid,pci.bus_id": rows, "nvidia-smi topo": ""}
+    )
+
+    with pytest.raises(RuntimeError, match=cause):
+        defined(probe)["gpu_inventory"](run)
 
 
 @pytest.fixture

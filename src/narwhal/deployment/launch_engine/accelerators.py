@@ -5,6 +5,32 @@ from collections.abc import Callable
 HCA_COUNTERS_MISSING = "missing"
 
 
+def nvidia_gpus(rows: str) -> "list[tuple[str, str, str, str]]":
+    """Index, name, UUID and PCI bus ID of each GPU in nvidia-smi --query-gpu output."""
+    found = []
+    for row in rows.splitlines():
+        parts = [part.strip() for part in row.split(",")]
+        if len(parts) < 4:
+            raise RuntimeError("nvidia-smi returned a GPU row without its PCI bus ID")
+        found.append((parts[0], ",".join(parts[1:-2]), parts[-2], parts[-1]))
+    return found
+
+
+def nvlink_matrix_peers(matrix: str) -> "dict[str, list[str]] | None":
+    """GPU indices that each GPU reaches over NVLink in nvidia-smi topo -p2p n output, or None."""
+    import re
+
+    lines = [line.split() for line in re.sub(r"\x1b\[[0-9;]*m", "", matrix).splitlines()]
+    header = next((cells for cells in lines if cells and cells[0] == "GPU0"), [])
+    columns = [cell[3:] for cell in header if re.fullmatch(r"GPU[0-9]+", cell)]
+    peers = {
+        cells[0][3:]: [c for c, mark in zip(columns, cells[1:], strict=False) if mark == "OK"]
+        for cells in lines
+        if len(cells) == len(columns) + 1 and re.fullmatch(r"GPU[0-9]+", cells[0])
+    }
+    return peers if columns and set(peers) == set(columns) else None
+
+
 def gpu_inventory(
     command: "Callable[[list[str]], str]",
 ) -> "tuple[str, list[dict], list[str]]":
@@ -47,12 +73,8 @@ def gpu_inventory(
         runtime = "cuda"
         rows = command(
             ["nvidia-smi", "--query-gpu=index,name,uuid,pci.bus_id", "--format=csv,noheader"]
-        ).splitlines()
-        for row in rows:
-            parts = [part.strip() for part in row.split(",")]
-            if len(parts) < 4:
-                raise RuntimeError("nvidia-smi returned a GPU row without its PCI bus ID")
-            ordinal, product, uuid, bus = parts[0], ",".join(parts[1:-2]), parts[-2], parts[-1]
+        )
+        for ordinal, product, uuid, bus in nvidia_gpus(rows):
             domain, _, slot = bus.partition(":")
             folder = f"{int(domain, 16):04x}:{slot.lower()}"
             information = Path("/proc/driver/nvidia/gpus", folder, "information")
@@ -69,18 +91,11 @@ def gpu_inventory(
                 {"id": ordinal, "name": product, "uuid": uuid, "device": "/dev/nvidia" + found[1]}
             )
         try:
-            matrix = re.sub(r"\x1b\[[0-9;]*m", "", command(["nvidia-smi", "topo", "-p2p", "n"]))
+            matrix = command(["nvidia-smi", "topo", "-p2p", "n"])
         except (OSError, RuntimeError):
             matrix = ""
-        lines = [line.split() for line in matrix.splitlines()]
-        header = next((cells for cells in lines if cells and cells[0] == "GPU0"), [])
-        columns = [cell[3:] for cell in header if re.fullmatch(r"GPU[0-9]+", cell)]
-        peers = {
-            cells[0][3:]: [c for c, mark in zip(columns, cells[1:], strict=False) if mark == "OK"]
-            for cells in lines
-            if len(cells) == len(columns) + 1 and re.fullmatch(r"GPU[0-9]+", cells[0])
-        }
-        if columns and set(peers) == set(columns):
+        peers = nvlink_matrix_peers(matrix)
+        if peers is not None:
             for gpu in gpus:
                 gpu["nvlink"] = peers.get(gpu["id"], [])
         common_devices = [
