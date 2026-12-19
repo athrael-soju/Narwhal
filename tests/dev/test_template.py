@@ -5,23 +5,50 @@ from __future__ import annotations
 import copy
 import re
 import sys
+import tomllib
 from importlib import metadata
+from pathlib import Path
 
 import pytest
+from packaging.requirements import Requirement
+from packaging.utils import canonicalize_name
 
-from narwhal.dev import template
+from narwhal.dev import target, template
 
 from .conftest import sha256, write_json
 
 TOKENIZER = b'{"architectures": []}'
+PROJECTOR = b"GGUF test projector"
 A, B = "GPU-a", "GPU-b"
+ROOT = Path(__file__).resolve().parents[2]
+# Versions in the vllm/vllm-openai:v0.30.0 image, which deploy/vllm-gguf extends, of the packages
+# that Narwhal requires.
+VLLM_IMAGE = {
+    "fastapi": "0.136.3",
+    "httptools": "0.8.0",
+    "httpx": "0.28.1",
+    "httpx2": "2.13.0",
+    "msgpack": "1.2.2",
+    "prometheus-client": "0.24.1",
+    "pydantic": "2.13.5",
+    "pyyaml": "6.0.3",
+    "pyzmq": "27.2.0",
+    "rich": "15.0.0",
+    "uvicorn": "0.53.0",
+    "uvloop": "0.22.1",
+}
 
 
 @pytest.fixture
 def launched_template(model_bytes, port_base):
     """Template that launches its engines, with the test model, tokenizer and free ports."""
     spec = copy.deepcopy(template.default_template())
-    spec["model"].update(filename="tiny.gguf", sha256=sha256(model_bytes))
+    spec["model"].update(
+        filename="tiny.gguf",
+        sha256=sha256(model_bytes),
+        mm_proj_filename="mmproj-F16.gguf",
+        mm_proj_sha256=sha256(PROJECTOR),
+    )
     spec["model"]["tokenizer_sha256"] = {"config.json": sha256(TOKENIZER)}
     spec["runtime"]["expected_packages"] = {"httpx": metadata.version("httpx")}
     for name in ("gguf_plugin_python_sha256", "gguf_plugin_extension_sha256"):
@@ -58,6 +85,7 @@ def materialize(tmp_path, launched_template, model_bytes, fp):
     model = tmp_path / "model" / "tiny.gguf"
     model.parent.mkdir()
     model.write_bytes(model_bytes)
+    (model.parent / "mmproj-F16.gguf").write_bytes(PROJECTOR)
     tokenizer = tmp_path / "tokenizer"
     tokenizer.mkdir()
     (tokenizer / "config.json").write_bytes(TOKENIZER)
@@ -163,13 +191,25 @@ def test_materialize_refuses_a_gpu_list_it_cannot_use(materialize, uuids, named)
     [
         ({"model": {"sha256": "0" * 64}}, "GGUF file SHA-256 differs"),
         ({"model": {"filename": "other.gguf"}}, "template requires other.gguf"),
+        ({"model": {"mm_proj_sha256": "0" * 64}}, "mmproj-F16.gguf SHA-256 differs"),
+        ({"model": {"mm_proj_filename": "mmproj-BF16.gguf"}}, "mmproj-BF16.gguf beside tiny.gguf"),
         ({"model": {"tokenizer_sha256": {"config.json": "0" * 64}}}, "tokenizer file config.json"),
         ({"allocation": {"engine_count": 9}}, "2 to 8 engines"),
         ({"ports": {"attestation_first": 0}}, "attestation_first cannot fit"),
         ({"ports": {"side_channel_first": 0}}, "side_channel_first cannot fit"),
         ({"schema_version": 2}, "schema version 1"),
     ],
-    ids=["model-digest", "model-name", "tokenizer", "count", "port", "port-range", "schema"],
+    ids=[
+        "model-digest",
+        "model-name",
+        "projector-digest",
+        "projector-missing",
+        "tokenizer",
+        "count",
+        "port",
+        "port-range",
+        "schema",
+    ],
 )
 def test_materialize_refuses_a_template_its_files_do_not_match(
     materialize, launched_template, change, named
@@ -189,6 +229,34 @@ def test_materialize_refuses_ports_that_collide(materialize, launched_template, 
 
     with pytest.raises(ValueError, match=f"ports collide at {port_base + 2}"):
         materialize()
+
+
+def sglang_template():
+    """Installed SGLang template."""
+    return copy.deepcopy(target.installed()["small-cuda-sglang-v1.json"])
+
+
+def test_port_layout_holds_an_nccl_port_100_above_each_sglang_side_channel_port():
+    spec = sglang_template()
+    spec["ports"]["side_channel_first"] = 5701
+
+    assert {5801, 5802} <= template._port_layout(spec, 2)[1]
+
+
+def test_port_layout_refuses_an_sglang_nccl_port_that_collides():
+    spec = sglang_template()
+    spec["ports"]["attestation_first"] = spec["ports"]["side_channel_first"] + 101
+
+    with pytest.raises(ValueError, match="ports collide"):
+        template._port_layout(spec, 2)
+
+
+def test_port_layout_refuses_an_nccl_port_in_the_sglang_engine_arguments():
+    spec = sglang_template()
+    spec["runtime"]["extra_args"] = [*spec["runtime"].get("extra_args", []), "--nccl-port", "1"]
+
+    with pytest.raises(ValueError, match="must not set --nccl-port"):
+        template._port_layout(spec, 2)
 
 
 def test_materialize_refuses_a_model_path_that_is_no_file(materialize, tmp_path):
@@ -298,6 +366,20 @@ def test_materialize_refuses_a_runtime_without_the_pinned_packages(
 
     with pytest.raises(ValueError, match=named):
         materialize()
+
+
+def test_narwhal_requires_no_newer_package_than_the_vllm_templates_image_holds():
+    project = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]
+    requirements = [Requirement(line) for line in project["dependencies"]]
+
+    refused = {
+        name: str(requirement.specifier)
+        for requirement in requirements
+        if (name := canonicalize_name(requirement.name)) in VLLM_IMAGE
+        and not requirement.specifier.contains(VLLM_IMAGE[name])
+    }
+
+    assert refused == {}
 
 
 @pytest.mark.parametrize(

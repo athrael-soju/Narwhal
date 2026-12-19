@@ -730,12 +730,14 @@ class EngineClient:
         prefill: asyncio.Future[Any] | None = None,
         lost: Callable[[], bool] | None = None,
         queued: Callable[[], bool] | None = None,
+        on_queued_wait: Callable[[float], None] | None = None,
         leg_label: str = "decode",
     ) -> AsyncGenerator[list[SseEvent], None]:
         """Stream a decode leg or a one-token call as batches of SSE events.
 
         Past its first-token limit, a leg for which `queued` returns true keeps waiting, up to
-        `QUEUED_LIMITS` limits in all.
+        `QUEUED_LIMITS` limits in all. `on_queued_wait` then receives the seconds that the leg
+        waited past its limit, once its first output arrives or the leg ends.
         """
         try:
             leg = self.kv.decode_body(
@@ -755,6 +757,7 @@ class EngineClient:
             None if waiting or deadline is None else deadline + (QUEUED_LIMITS - 1) * budget_s
         )
         first = True
+        limit_at: float | None = None
 
         def check_prefill(leg: asyncio.Future[Any]) -> None:
             if leg.cancelled() or leg.exception() is not None:
@@ -769,12 +772,20 @@ class EngineClient:
 
         def extend() -> bool:
             """Move a queued leg's deadline on, or return False to time the leg out."""
-            nonlocal deadline
+            nonlocal deadline, limit_at
             now = loop.time()
             if waiting or queued is None or queue_end is None or now >= queue_end or not queued():
                 return False
+            if limit_at is None:
+                limit_at = deadline
             deadline = min(queue_end, now + QUEUED_RECHECK_S)
             return True
+
+        def end_queued_wait() -> None:
+            nonlocal limit_at
+            if limit_at is not None and on_queued_wait is not None:
+                on_queued_wait(loop.time() - limit_at)
+            limit_at = None
 
         async def first_batch(batches: AsyncIterator[list[SseEvent]]) -> list[SseEvent]:
             pending = asyncio.ensure_future(anext(batches))
@@ -826,6 +837,7 @@ class EngineClient:
                         await pending
 
         async with AsyncExitStack() as stack:
+            stack.callback(end_queued_wait)
             if self.kv.staged:
                 try:
                     seat = await self._staged_step(
@@ -960,12 +972,14 @@ class EngineClient:
                     if first:
                         if sse_token_bearing(event, self.dialect, endpoint):
                             first = False
+                            end_queued_wait()
                         else:
                             metadata += 1
                             ended = sse_finish_reason(event) or ended
                             # SGLang tool parsers can hold back text after this chunk.
                             if self.dialect.role_chunk_with_output and sse_role_chunk(event):
                                 started, waiting, deadline = True, False, None
+                                end_queued_wait()
                     relayed.append(event)
                 yield relayed
 

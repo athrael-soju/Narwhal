@@ -258,6 +258,23 @@ def test_distinct_roles_and_ports_refuses_a_repeated_port():
         distinct_roles_and_ports([(None, plan) for plan in plans])
 
 
+def test_distinct_roles_and_ports_refuses_an_nccl_port_two_plans_share():
+    plans = [
+        {
+            "role": f"engine-{n}",
+            "engine": "sglang",
+            "endpoint": f"http://h:{8000 + n}",
+            "attestation_port": 9000 + n,
+            "side_channel_port": 5600 + n,
+            "nccl_port": 29000,
+        }
+        for n in (1, 2)
+    ]
+
+    with pytest.raises(ValueError, match="engine-2 NCCL port 29000 collides with engine-1 NCCL"):
+        distinct_roles_and_ports([(None, plan) for plan in plans])
+
+
 def test_distinct_roles_and_ports_refuses_a_repeated_role():
     plan = {"role": "engine-1", "endpoint": "http://h:1", "attestation_port": 2}
     plan["side_channel_port"] = 3

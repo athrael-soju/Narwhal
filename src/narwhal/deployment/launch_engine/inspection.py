@@ -375,7 +375,7 @@ class _Inspection:
         ]
 
     def ports(self, observed: dict) -> None:
-        """Check that the engine, side channel and attestation ports are free."""
+        """Check that the engine, side channel, attestation and NCCL ports are free."""
         plan, node = self.inputs.plan, self.inputs.node
         fabric = engine_backend(plan.get("engine")).fabric
         endpoint = urlsplit(plan["endpoint"])
@@ -402,6 +402,8 @@ class _Inspection:
                 lambda: check_http_bind(attest_host, attest_port),
             ),
         ]
+        if (nccl := plan.get("nccl_port")) is not None:
+            listeners.append(("NCCL", host, nccl, lambda: fabric.check_engine_bind(host, nccl)))
         problems = []
         observed["listeners"] = []
         for label, address, number, bind in listeners:

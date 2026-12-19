@@ -648,6 +648,8 @@ class Nodes:
         for name, what in _ENGINE_PORTS:
             bound = int(discovery.value(env, n, name))
             wanted[what] = range(bound, bound + 1)
+        if nccl := discovery.nccl_port(env, n):
+            wanted["NCCL port"] = range(int(nccl), int(nccl) + 1)
         low, high = discovery.value(env, n, "UCX_TCP_PORT_RANGE").split("-")
         wanted["UCX TCP port range"] = range(int(low), int(high) + 1)
         busy = [

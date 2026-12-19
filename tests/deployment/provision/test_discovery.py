@@ -269,6 +269,27 @@ def test_media_domains_reach_launch(tmp_path):
         assert selected_launch(launches, role, {})["runtime"]["media_domains"] == ["a.example"]
 
 
+def test_sglang_runtime_follows_the_gpus_allocated_to_the_engine(tmp_path):
+    env = ENV | {
+        "NARWHAL_ENGINE_BACKEND": "sglang",
+        "NARWHAL_DECODE_CUDA_GRAPH_MEMORY_GB": "2",
+        "NARWHAL_GPU_IDS": "0",
+    }
+    observed = {}
+    for number, role in enumerate(OBSERVED, start=1):
+        host = inspected(f"10.0.0.{number}", ("0", "1"), name="NVIDIA B200")
+        host["gpus"][1]["name"] = "NVIDIA H100 80GB HBM3"
+        host["packages"] = {"sglang": "1.0.0", "mooncake-transfer-engine": "0.3.6"}
+        observed[role] = host
+
+    _, launches, _, _ = build_records(derive_hosts(env), env, observed, tmp_path / "discover")
+
+    for role in OBSERVED:
+        runtime = selected_launch(launches, role, {})["runtime"]
+        assert runtime["block_size"] == 64
+        assert "trtllm_mha" in runtime["extra_args"]
+
+
 def observing(role, **changes):
     """Observations of two engines with changes to one role."""
     observed = copy.deepcopy(OBSERVED)
@@ -364,6 +385,41 @@ def test_derive_topology_refuses_engines_on_hosts_that_share_a_gpu(env, refused)
     else:
         found = derive_topology(env, hosts, SharedGpuShell())
         assert len(found.engines) == 2
+
+
+def test_derive_topology_records_the_gpu_product_of_the_engines():
+    env = ENV | {"NARWHAL_TRANSFER_TRANSPORT": "ucx_tcp"}
+    env |= {"NARWHAL_NODE_1_GPU_IDS": "0", "NARWHAL_NODE_2_GPU_IDS": "1"}
+    del env["NARWHAL_FABRIC_INTERFACE"]
+
+    found = derive_topology(env, derive_hosts(env), SharedGpuShell())
+
+    assert found.gpu_product == "H100"
+
+
+class NvlinkShell:
+    """Shell whose hosts report two GPUs, joined by NVLink when asked."""
+
+    def __init__(self, nvlink: bool) -> None:
+        self.nvlink = nvlink
+
+    def run(self, host: Host, stage: str, operation: str, script: str, **_: object) -> str:
+        """Observation of the host."""
+        return json.dumps(observed(f"10.0.0.{host.id[-1]}", nvlink=self.nvlink))
+
+
+@pytest.mark.parametrize(
+    ("node_2", "nvlink", "expected"),
+    [("user@a", True, True), ("user@a", False, False), ("user@b", True, False)],
+    ids=["one-nvlink-host", "one-host", "two-hosts"],
+)
+def test_derive_topology_records_nvlink_between_the_engines_of_one_host(node_2, nvlink, expected):
+    env = ENV | {"NARWHAL_NODE_2_SSH": node_2, "NARWHAL_TRANSFER_TRANSPORT": "ucx_tcp"}
+    del env["NARWHAL_FABRIC_INTERFACE"]
+
+    found = derive_topology(env, derive_hosts(env), NvlinkShell(nvlink))
+
+    assert found.nvlink is expected
 
 
 @pytest.mark.parametrize(("loader", "refused"), [(1, True), (0, False)], ids=["no-cat", "cat"])

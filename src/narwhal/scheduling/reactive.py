@@ -541,7 +541,10 @@ class ReactivePolicy:
             1
             if choice.urgent_ready
             or choice.decode_ready
-            or (eligibility_rule == "settled_departure" and chosen[1] <= th.shrink)
+            or (
+                eligibility_rule == "settled_departure"
+                and (chosen[1] <= th.shrink or choice.decode_overflow_move(chosen))
+            )
             or choice.onward_move(chosen)
             or (
                 not recovery
@@ -902,12 +905,17 @@ class _Choice:
         """Whether a move to decode, in a decode surge, keeps the prefill ratio at most expand."""
         return self.decode_surge and row[0].prefill < self.current_p and row[1] <= self.th.expand
 
+    def decode_overflow_move(self, row: Evaluation) -> bool:
+        """Whether a decode surge move leaves the decode ratio above expand."""
+        return self.decode_surge_move(row) and _decode_ratio(row[0]) > self.th.expand
+
     def surge_lifts_limit(self, row: Evaluation) -> bool:
-        """Whether a surge lifts the source limit (waiting confirmation_s on settled_departure)."""
+        """Whether a surge lifts the source limit, after confirmation_s on settled_departure."""
         if (
             self.rule(row) == "settled_departure"
             and self.departure is not None
             and self.now - self.departure.started_at < self.confirmation_s
+            and not self.decode_overflow_move(row)
         ):
             return False
         return self.surge_move(row) or self.decode_surge_move(row)

@@ -11,10 +11,23 @@ from ...deployment.launch_engine.plan import (
     discovered_settings,
 )
 from ...deployment.launch_engine.settings import count
-from .plan import CUDA_BUILD_SUFFIX, MAX_RUNNING_REQUESTS, SETTINGS, TRANSFER_PACKAGES
+from .plan import (
+    BACKEND_PAGE_SIZES,
+    CUDA_BUILD_SUFFIX,
+    MAX_RUNNING_REQUESTS,
+    PAGE_SIZE,
+    SETTINGS,
+    TRANSFER_PACKAGES,
+)
 
 DECODE_ATTENTION_BACKEND = "flashinfer"
+PREFILL_ATTENTION_BACKEND = "trtllm_mha"
+FALLBACK_PREFILL_ATTENTION_BACKEND = "flashinfer"
 OVERLAP_RELEASE = (0, 5, 23)
+PAGED_RELEASE = (1, 0, 0)
+RELEASE_PAGE_SIZE = 64
+# SGLang picks trtllm_mha itself only on compute capability 10: B100, B200, GB200, B300, GB300.
+BLACKWELL = re.compile(r"\bG?B[123]00\b")
 
 IMAGE_PACKAGES = "sglang|torch|" + "|".join(
     f"{re.escape(name)}(?:{CUDA_BUILD_SUFFIX})?" for name in TRANSFER_PACKAGES.values()
@@ -27,9 +40,20 @@ def runtime(observed: dict, setting: Callable[[str, str], str], connector: str) 
     fields = discovered_launch_settings(setting)
     if observed.get("requires_trust_remote_code") and "--trust-remote-code" not in args:
         args.append("--trust-remote-code")
-    current = at_least(observed["packages"].get("sglang", ""), OVERLAP_RELEASE)
+    version = observed["packages"].get("sglang", "")
+    current = at_least(version, OVERLAP_RELEASE)
+    paged = at_least(version, PAGED_RELEASE)
+    gpus = observed.get("gpus") or ()
+    blackwell = bool(gpus) and all(BLACKWELL.search(str(gpu.get("name", ""))) for gpu in gpus)
+    block = setting("BLOCK_SIZE", str(RELEASE_PAGE_SIZE) if paged and blackwell else "")
+    page = int(block) if block else PAGE_SIZE
     if current and "--decode-attention-backend" not in args:
         args += ["--decode-attention-backend", DECODE_ATTENTION_BACKEND]
+    if paged and "--prefill-attention-backend" not in args:
+        backend = PREFILL_ATTENTION_BACKEND
+        if not blackwell or page not in BACKEND_PAGE_SIZES[backend]:
+            backend = FALLBACK_PREFILL_ATTENTION_BACKEND
+        args += ["--prefill-attention-backend", backend]
     if (
         not current
         and observed.get("conv_state_layers")
@@ -42,6 +66,8 @@ def runtime(observed: dict, setting: Callable[[str, str], str], connector: str) 
     record = discovered_record(
         "sglang", connector, observed, dtype, context_length, fields, setting
     )
+    if block:
+        record["block_size"] = page
     memory = setting("DECODE_CUDA_GRAPH_MEMORY_GB", "")
     if not memory:
         raise ValueError(

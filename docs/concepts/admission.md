@@ -77,13 +77,15 @@ budget = slo.ttft_s * (1 + serving.admission_margin)
 
 The router records one of three refusal causes:
 
-- **`prompt`**: The prompt is too long for the TTFT budget on every live prefill engine.
+- **`prompt`**: The prompt is too long for the TTFT budget on every live prefill engine, at each engine's [corrected prefill price](placement.md#prefill-correction).
 - **`queue`**: The prompt fits, and the work ahead of it does not.
 - **`aggregate_unpriced`**: No engine has the prefill role, and every candidate carries decode work. The profile has no prefill price for an engine in that state.
 
 ### Decode checks
 
-The router then projects when each resident decode stream ends and when each request in prefill will need a decode slot. It excludes requests that the prefill engine serves alone from this projection and skips decode checks for them. It also skips these checks if any decode engine lacks a request limit in its profile. Otherwise, the router can refuse a request for three causes:
+The router then projects when each resident decode stream ends and when each request in prefill will need a decode slot. With SGLang, the scheduler skips decode engines with a [stale handoff path](kv-handoff.md#stale-handoff-paths) from the chosen prefill engine while one with a fresh path remains. The router leaves those engines out of the projection.
+
+The router excludes requests that the prefill engine serves alone from this projection and skips decode checks for them. It also skips these checks if any decode engine in the projection lacks a request limit in its profile. Otherwise, the router can refuse a request for three causes:
 
 - **`slot_wait`**: Every decode slot is taken when the prefill ends, and the wait for a slot moves the projected TTFT past the budget. The router adds a headroom to the wait. The headroom is the 99th percentile of how late first tokens arrived after such waits in the last 60 s, once 16 samples exist, and at most half of `slo.ttft_s`.
 - **`kv_capacity`**: The KV tokens of the streams that would run at the same time as the request exceed the decode token limits of the engines.

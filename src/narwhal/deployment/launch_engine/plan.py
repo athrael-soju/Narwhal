@@ -30,7 +30,7 @@ from .backend import (
 )
 from .checkpoint import checkpoint_status, file_status, inspect_checkpoint, json_digest
 from .runtime import KEYED, code_digest, keyed_digest, salt_file
-from .settings import KV_SIDE_CHANNEL_PORT_ENV, switch
+from .settings import KV_SIDE_CHANNEL_PORT_ENV, NCCL_PORT_ENV, switch
 
 BACKENDS = ("container", "kubernetes", "native")
 API_KEY_ENV = "NARWHAL_ENGINE_KEY"
@@ -242,6 +242,17 @@ def publishes_kv_events(engine: EngineLauncher, runtime: dict) -> bool:
 def side_channel_port(env: Mapping[str, str]) -> int:
     """KV side channel port in the deployment environment."""
     return int(env[KV_SIDE_CHANNEL_PORT_ENV])
+
+
+def nccl_port(engine: EngineLauncher, runtime: dict, env: Mapping[str, str]) -> int | None:
+    """NCCL port of an engine: the one its extra arguments set, else the planned one."""
+    flag = engine.nccl_port_flag
+    if flag is None:
+        return None
+    chosen = option(runtime.get("extra_args", []), flag) or env.get(NCCL_PORT_ENV)
+    if not chosen:
+        raise ValueError(f"set {NCCL_PORT_ENV}, or {flag} in runtime.extra_args")
+    return int(chosen)
 
 
 def kv_events_policy(
@@ -536,13 +547,13 @@ def build(
     port = int(env["NARWHAL_ENGINE_PORT"])
     side_port = side_channel_port(env)
     attest_port = int(env["NARWHAL_ATTEST_PORT"])
-    if (
-        any(not 1 <= p <= 65535 for p in (port, side_port, attest_port))
-        or len({port, side_port, attest_port}) != 3
-    ):
-        raise ValueError(
-            f"engine, attestation and {engine.side_channel} ports must be distinct valid TCP ports"
-        )
+    nccl = nccl_port(engine, runtime, env)
+    ports = [port, side_port, attest_port, *([] if nccl is None else [nccl])]
+    if any(not 1 <= p <= 65535 for p in ports) or len(set(ports)) != len(ports):
+        named = f"engine, attestation and {engine.side_channel}"
+        if nccl is not None:
+            named = f"engine, attestation, {engine.side_channel} and NCCL"
+        raise ValueError(f"{named} ports must be distinct valid TCP ports")
     source = POD_ADDRESS if pod else env[f"NARWHAL_NODE_{node}_IP"]
     endpoint = urlsplit(env[f"NARWHAL_NODE_{node}_URL"])
     if endpoint.scheme != "http" or endpoint.port != port or not endpoint.hostname:
@@ -637,6 +648,9 @@ def build(
         kv_events=kv_events,
         evict_peers=evict_peers,
     )
+    flag = engine.nccl_port_flag
+    if flag is not None and flag not in args:
+        args = [*args, flag, str(nccl)]
     config_files, config_args = engine.config_files(record, hook_root)
     reserved = sorted(HOOK_FILES)
     for file_name in config_files:
@@ -673,6 +687,7 @@ def build(
         "served_model_name": env["NARWHAL_ENGINE_MODEL_NAME"],
         "attestation_port": attest_port,
         "side_channel_port": side_port,
+        **({"nccl_port": nccl} if nccl is not None else {}),
         "ucx_tls": values["UCX_TLS"],
         "cuda_ipc_peers": ipc_peers,
         **({"shared_device": shared} if shared is not None else {}),

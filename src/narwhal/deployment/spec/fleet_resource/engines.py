@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 from typing import Any
 
 from ...launch_engine.kubernetes import MODEL_VOLUME_CHOICE, MODEL_VOLUME_SOURCES
@@ -153,6 +154,7 @@ PORT_FIELDS = (
     ("engine", "ENGINE_PORT"),
     ("attestation", "ATTEST_PORT"),
     ("sideChannel", "KV_SIDE_CHANNEL_PORT"),
+    ("nccl", "NCCL_PORT"),
     ("ucxTcpPortRange", "UCX_TCP_PORT_RANGE"),
 )
 
@@ -160,7 +162,7 @@ PORT_FIELDS = (
 _PORT_RANGE = r"^[0-9]{1,5}-[0-9]{1,5}$"
 
 
-_SINGLE_PORTS = ("engine", "attestation", "sideChannel")
+_SINGLE_PORTS = ("engine", "attestation", "sideChannel", "nccl")
 
 
 _OUTSIDE = (
@@ -169,8 +171,11 @@ _OUTSIDE = (
 )
 
 
+PORTS_DIFFER = "the engine, attestation, side channel and NCCL ports must differ"
+
+
 PORTS_IN_RANGE = (
-    "the engine, attestation and side channel ports must lie outside the UCX TCP port range"
+    "the engine, attestation, side channel and NCCL ports must lie outside the UCX TCP port range"
 )
 
 
@@ -185,8 +190,8 @@ def default_ports(engine: int) -> dict[str, Any]:
 
 _PORT_DEFAULTS = (
     "Engine n, the first being 1, uses by default engine port 8000+n, attestation port "
-    "9000+n, side channel port 5600+n and the UCX TCP ports from 20000+100(n-1) for 100 ports, "
-    "so engines that share a host never share a port"
+    "9000+n, side channel port 5600+n, NCCL port 5700+n and the UCX TCP ports from "
+    "20000+100(n-1) for 100 ports, so engines that share a host never share a port"
 )
 
 
@@ -199,20 +204,26 @@ def _ports(description: str) -> dict:
             1,
             65535,
         ),
+        "nccl": integer_field(
+            "The port the engine's processes meet on to set up NCCL, for an engine backend "
+            "that takes one",
+            1,
+            65535,
+        ),
         "ucxTcpPortRange": string_field(
             "LOW-HIGH, the ports UCX TCP listeners take", 11, pattern=_PORT_RANGE
         ),
     }
     held = ", ".join(f"has(self.{name}) ? self.{name} : -1" for name in _SINGLE_PORTS)
-    pairs = [("engine", "attestation"), ("engine", "sideChannel"), ("attestation", "sideChannel")]
     distinct = " && ".join(
-        f"(!has(self.{a}) || !has(self.{b}) || self.{a} != self.{b})" for a, b in pairs
+        f"(!has(self.{a}) || !has(self.{b}) || self.{a} != self.{b})"
+        for a, b in itertools.combinations(_SINGLE_PORTS, 2)
     )
     return object_field(
         description,
         fields,
         rules=[
-            cel_rule(distinct, "the engine, attestation and side channel ports must differ"),
+            cel_rule(distinct, PORTS_DIFFER),
             cel_rule(f"!has(self.ucxTcpPortRange) || [{held}].{_OUTSIDE}", PORTS_IN_RANGE),
         ],
     )

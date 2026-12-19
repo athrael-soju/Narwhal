@@ -100,6 +100,22 @@ def group_members(identity: dict) -> dict[int, int]:
     }
 
 
+def _unreaped_leader(identity: dict) -> bool:
+    """Whether the recorded leader has exited and its parent has not reaped it yet."""
+    try:
+        found = processes.stat(identity["pid"])
+    except (OSError, ValueError):
+        return False
+    # Until its parent reaps it, the exited leader keeps its PID, so no other process can lead
+    # a group with that ID.
+    return (
+        not found.running
+        and processes.boot_id() == identity["boot_id"]
+        and (found.group, found.session, found.start_ticks)
+        == (identity["pid"], identity["pid"], identity["start_ticks"])
+    )
+
+
 def _signal_members(members: dict[int, int], sig: signal.Signals) -> None:
     for pid, started in members.items():
         with contextlib.suppress(FileNotFoundError, ProcessLookupError):
@@ -154,12 +170,15 @@ def _ports_free(selected: list[tuple[Path, dict]]) -> None:
         endpoint = urlsplit(plan["endpoint"])
         host, port = endpoint.hostname, endpoint.port
         assert host is not None and port is not None
-        try:
-            backend.fabric.check_engine_bind(host, port)
-        except OSError as error:
-            raise ValueError(
-                f"{plan['role']}: engine port {port} is unavailable at {host}: {error}"
-            ) from error
+        for label, number in (("engine", port), ("NCCL", plan.get("nccl_port"))):
+            if number is None:
+                continue
+            try:
+                backend.fabric.check_engine_bind(host, number)
+            except OSError as error:
+                raise ValueError(
+                    f"{plan['role']}: {label} port {number} is unavailable at {host}: {error}"
+                ) from error
         host, port = engine.side_channel_address(_environment(run, plan))
         try:
             backend.fabric.check_engine_bind(host, port, fabric=True)
@@ -190,9 +209,13 @@ def _wait_ready(run: Path, plan: dict, identity: dict, seconds: int) -> None:
     deadline = time.monotonic() + seconds
     while time.monotonic() < deadline:
         if not owns_process(identity):
-            log = (run / "startup.log").read_text(errors="replace")
-            log = redact_secrets(log, credentials(run, plan))[-2000:]
-            raise ValueError(f"{plan['role']}: native engine exited before readiness: {log}")
+            path = run / "startup.log"
+            log = redact_secrets(path.read_text(errors="replace"), credentials(run, plan))
+            # A local fleet reports only the last line of this error, so the path ends it.
+            raise ValueError(
+                f"{plan['role']}: native engine exited before readiness: "
+                f"{log[-2000:].rstrip()}; inspect {path}"
+            )
         try:
             with urlopen(url, timeout=2) as response:
                 if response.status == 200:
@@ -206,7 +229,7 @@ def _wait_ready(run: Path, plan: dict, identity: dict, seconds: int) -> None:
 def terminate(identity: dict, grace_seconds: float = 10.0) -> None:
     """Stop every process in the group of a native engine, with SIGKILL after the grace period."""
     members = group_members(identity)
-    if not owns_process(identity):
+    if not owns_process(identity) and not _unreaped_leader(identity):
         detail = (
             f"; surviving group PIDs {sorted(members)} require operator inspection"
             if members

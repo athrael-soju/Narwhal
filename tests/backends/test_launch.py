@@ -108,12 +108,29 @@ def test_vllm_serve_passes_the_cache_event_configuration(runtime, fields, kv_eve
     assert json.loads(value(args, "--kv-events-config")) == config
 
 
-def test_vllm_launch_record_leaves_out_the_cache_event_configuration(runtime):
-    args, _ = serve("vllm", runtime("vllm"), kv_events=EVENTS)
+def test_sglang_serve_passes_the_cache_event_configuration(runtime):
+    args, _ = serve("sglang", runtime("sglang"), kv_events=EVENTS)
+
+    assert json.loads(value(args, "--kv-events-config")) == {
+        "buffer_steps": 1000,
+        "publisher": "zmq",
+        **EVENTS,
+    }
+
+
+@pytest.mark.parametrize(
+    ("name", "earlier_config"),
+    [
+        pytest.param("vllm", {"enable_kv_cache_events": True}, id="vllm"),
+        pytest.param("sglang", {"publisher": "zmq", **EVENTS}, id="sglang"),
+    ],
+)
+def test_launch_record_leaves_out_the_cache_event_configuration(runtime, name, earlier_config):
+    args, _ = serve(name, runtime(name), kv_events=EVENTS)
     index = args.index("--kv-events-config") + 1
-    earlier = [*args[:index], json.dumps({"enable_kv_cache_events": True}), *args[index + 1 :]]
+    earlier = [*args[:index], json.dumps(earlier_config), *args[index + 1 :]]
     plan = {
-        "engine": "vllm",
+        "engine": name,
         "expected_packages": {},
         "model_config_sha256": "",
         "model_tree_sha256": "",
@@ -176,6 +193,16 @@ def test_sglang_serve_launches_every_engine_as_a_switchable_prefill_engine(runti
     assert "--enable-pd-role-switch" in args
     assert "--disaggregation-decode-enable-radix-cache" in args
     assert launcher("sglang").memory_fraction(args) == "0.5"
+
+
+def test_sglang_serve_launches_the_page_size_of_the_runtime(runtime):
+    paged = ["--prefill-attention-backend", "trtllm_mha"]
+    record = runtime("sglang", block_size=64, extra_args=paged)
+    launcher("sglang").validate_runtime(record)
+
+    args, _ = serve("sglang", record)
+
+    assert values(args, {"--page-size": ""}) == {"--page-size": "64"}
 
 
 def test_sglang_serve_records_an_operator_set_cap(runtime):

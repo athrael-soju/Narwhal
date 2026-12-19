@@ -285,7 +285,8 @@ LOCAL = object_field(
         "engineCount": integer_field("Engines; the template's own count by default", 2, 8),
         "portBase": integer_field(
             "The router's port. Engine HTTP ports start at +1, and for engines the template "
-            "launches attestation ports at +101 and KV side-channel ports at +201",
+            "launches attestation ports at +101, KV side-channel ports at +201 and, for a "
+            "backend that takes them, NCCL ports at +301",
             1,
             65535,
         ),
@@ -301,8 +302,9 @@ LOCAL = object_field(
             "the pinned build, in place of the one run downloads"
         ),
         "model": _path(
-            "The model on the workstation, matching the template's checksums: a GGUF file, or "
-            "a checkpoint directory. Default: the Hugging Face cache's copy, or one run downloads"
+            "The model on the workstation, matching the template's checksums: a GGUF file, with "
+            "any projector file the template pins beside it, or a checkpoint directory. Default: "
+            "the Hugging Face cache's copy, or one run downloads"
         ),
         "tokenizerDir": _path(
             "For a template that launches its engines, the directory with the tokenizer files "

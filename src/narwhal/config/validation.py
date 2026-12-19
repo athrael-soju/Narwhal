@@ -165,23 +165,22 @@ def _check_reactive(config: FleetConfig, problems: list[str]) -> None:
             f"{config.reactive_window_s}: a demand window shorter "
             "than the bounded evidence lookback cannot collect it"
         )
-    if config.reactive_decode_correction_min <= 0:
-        problems.append(
-            "controller.reactive.decode_correction_min must be positive, got "
-            f"{config.reactive_decode_correction_min}"
-        )
-    if config.reactive_decode_correction_max < config.reactive_decode_correction_min:
-        problems.append(
-            "controller.reactive.decode_correction_max must be at least "
-            "controller.reactive.decode_correction_min"
-        )
-    if not 0 < config.reactive_decode_correction_alpha <= 1:
-        problems.append(
-            "controller.reactive.decode_correction_alpha must be in (0, 1], got "
-            f"{config.reactive_decode_correction_alpha}"
-        )
-    if config.reactive_decode_correction_min_samples < 1:
-        problems.append("controller.reactive.decode_correction_min_samples must be at least 1")
+    _check_correction(
+        "decode",
+        config.reactive_decode_correction_min,
+        config.reactive_decode_correction_max,
+        config.reactive_decode_correction_alpha,
+        config.reactive_decode_correction_min_samples,
+        problems,
+    )
+    _check_correction(
+        "prefill",
+        config.reactive_prefill_correction_min,
+        config.reactive_prefill_correction_max,
+        config.reactive_prefill_correction_alpha,
+        config.reactive_prefill_correction_min_samples,
+        problems,
+    )
     if config.thresholds.shrink >= config.thresholds.expand:
         problems.append(
             f"controller.thresholds.shrink {config.thresholds.shrink} must be below "
@@ -189,6 +188,20 @@ def _check_reactive(config: FleetConfig, problems: list[str]) -> None:
             f"{config.thresholds.expand}: the band between them is where the "
             f"pool holds still"
         )
+
+
+def _check_correction(
+    phase: str, low: float, high: float, alpha: float, samples: int, problems: list[str]
+) -> None:
+    name = f"controller.reactive.{phase}_correction"
+    if low <= 0:
+        problems.append(f"{name}_min must be positive, got {low}")
+    if high < low:
+        problems.append(f"{name}_max must be at least {name}_min")
+    if not 0 < alpha <= 1:
+        problems.append(f"{name}_alpha must be in (0, 1], got {alpha}")
+    if samples < 1:
+        problems.append(f"{name}_min_samples must be at least 1")
 
 
 def _check_health(config: FleetConfig, problems: list[str]) -> None:

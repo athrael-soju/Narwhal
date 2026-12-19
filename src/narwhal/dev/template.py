@@ -25,6 +25,8 @@ from narwhal.files import digest, write_private
 from narwhal.runtime.listeners import check_engine_bind
 
 _PORT_RANGE_OFFSETS = {"engine_first": 1, "attestation_first": 101, "side_channel_first": 201}
+# Distance from an engine's KV side-channel port to its NCCL port, for a backend that takes one.
+NCCL_ABOVE_SIDE_CHANNEL = 100
 
 
 def reference() -> dict:
@@ -141,11 +143,20 @@ def _check_packages(packages: dict[str, str]) -> None:
             raise ValueError(f"native runtime requires {name}=={expected}; found {found}")
 
 
+def pinned_model_files(model: dict) -> dict[str, str]:
+    """Pinned SHA-256 of each model file, keyed by its name in the model's directory."""
+    if "filename" not in model:
+        return dict(model["files_sha256"])
+    files = {model["filename"]: model["sha256"]}
+    if "mm_proj_filename" in model:
+        files[model["mm_proj_filename"]] = model["mm_proj_sha256"]
+    return files
+
+
 def model_files(model: dict, model_path: Path) -> dict[Path, str]:
     """Pinned SHA-256 of each model file, keyed by path."""
-    if "filename" in model:
-        return {model_path: model["sha256"]}
-    return {model_path / name: expected for name, expected in model["files_sha256"].items()}
+    directory = model_path.parent if "filename" in model else model_path
+    return {directory / name: expected for name, expected in pinned_model_files(model).items()}
 
 
 def _port_layout(template: dict, count: int) -> tuple[dict[str, int], set[int]]:
@@ -156,8 +167,20 @@ def _port_layout(template: dict, count: int) -> tuple[dict[str, int], set[int]]:
     used = {ports["router"]}
     if not 1 <= ports["router"] <= 65535:
         raise ValueError("router port is invalid")
-    for key in _PORT_RANGE_OFFSETS:
-        first = ports[key]
+    firsts = {key: ports[key] for key in _PORT_RANGE_OFFSETS}
+    flag = launcher(template["runtime"].get("backend")).nccl_port_flag
+    if flag is not None:
+        if flag in template["runtime"].get("extra_args", []):
+            raise ValueError(
+                f"runtime.extra_args must not set {flag}, which would give every engine the "
+                f"same port; each engine takes the NCCL port {NCCL_ABOVE_SIDE_CHANNEL} above its "
+                "KV side-channel port"
+            )
+        side = ports["side_channel_first"]
+        if type(side) is int:
+            nccl = f"side_channel_first + {NCCL_ABOVE_SIDE_CHANNEL}"
+            firsts[nccl] = side + NCCL_ABOVE_SIDE_CHANNEL
+    for key, first in firsts.items():
         if type(first) is not int or not 1 <= first <= 65536 - count:
             raise ValueError(f"{key} cannot fit {count} engine ports")
         for port in range(first, first + count):
@@ -449,6 +472,12 @@ def _check_model(
         raise ValueError(f"template requires {model['filename']}")
     elif digest(model_path) != model["sha256"]:
         raise ValueError("GGUF file SHA-256 differs from the pinned model revision")
+    elif "mm_proj_filename" in model:
+        projector = model_path.parent / model["mm_proj_filename"]
+        if not projector.is_file():
+            raise ValueError(f"template requires {projector.name} beside {model_path.name}")
+        if digest(projector) != model["mm_proj_sha256"]:
+            raise ValueError(f"{projector.name} SHA-256 differs from the pinned model revision")
     config_path = model_dir / "config.json"
     if not config_path.is_file():
         raise ValueError("model directory requires config.json")

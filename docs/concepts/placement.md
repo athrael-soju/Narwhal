@@ -14,14 +14,15 @@ A price is the estimated cost of the request on one engine, in the unit of the l
 The prefill price of a request on an engine is the predicted time until that engine finishes the prefill:
 
 ```text
-prefill price = resident prefill seconds + prefill seconds of the request + probation penalty
+prefill price = (resident prefill seconds + prefill seconds of the request) * prefill correction
+                + probation penalty
 ```
 
 The profile of the engine predicts the prefill time in seconds from the prompt length. When the engine caches a prefix of the prompt, the profile predicts the shorter time of a prefill that reuses the prefix. See [Prefix residency](prefix-residency.md) and [Profiles and cost models](profiles.md).
 
 An engine prefills resident prompts in shared batches. To estimate their total prefill time, the scheduler subtracts each prompt's constant from its predicted time, sums the results and adds back the largest constant once. The constant is `cached_ttft_c` for a warm prefill and `ttft_c` otherwise. The scheduler then adds the full predicted time of the incoming request. The decode-slot projection, role control and [prefill on decode engines](#prefill-on-decode-engines) use the same estimate.
 
-Suppose two resident prompts have predicted prefill times of 0.25 s and 0.20 s, each with a 0.05 s constant. Together they account for (0.25 - 0.05) + (0.20 - 0.05) + 0.05 = 0.40 s. The incoming prompt adds 0.30 s. With no probation penalty, the total is 0.70 s.
+Suppose two resident prompts have predicted prefill times of 0.25 s and 0.20 s, each with a 0.05 s constant. Together they account for (0.25 - 0.05) + (0.20 - 0.05) + 0.05 = 0.40 s. The incoming prompt adds 0.30 s. With a [prefill correction](#prefill-correction) of 1.0 and no probation penalty, the total is 0.70 s.
 
 ### Queue time
 
@@ -36,6 +37,28 @@ The incoming request joins the queue on the same terms, and the scheduler uses t
 In the example, with a queue time of 0.05 s for each prompt, the queue of three prompts takes 0.20 + 0.15 + 0.25 + 0.05 + 2 * 0.05 = 0.75 s. That exceeds 0.70 s, so the price is 0.75 s. With a queue time of 0.01 s, the queue would take 0.67 s, so the price stays 0.70 s.
 
 Prefill seats and the role controller's projection of waiting prompts apply the same queue time to every prompt after the first on an engine. The role controller's demand estimate adds queue time to every arriving prompt because it does not track which engine each prompt joins.
+
+### Prefill correction
+
+Profiling times each prefill with one request in flight and an idle decode engine. In serving, a prefill call can take longer. With SGLang, the call also waits for its decode engine to take the KV cache.
+
+The router compares the time each counted prefill call takes with the profile's price for that prompt alone on its engine. A call counts when it belongs to the first attempt of its request and runs alone on its engine. No other prefill call or decode leg may run there from its start to its end. Prefill that a decode engine lends does not count.
+
+For each engine, the router keeps a smoothed ratio of served time to priced time and multiplies the engine's prefill prices by it. The correction applies to these prices:
+
+- The prefill price, including the resident prompts ahead of the request.
+- The prompt's own prefill in a `prompt` refusal. See [Admission](admission.md#ttft-check).
+- Prefill seats and the decode-slot projection.
+- Prefill that a decode engine lends, and the decode wait behind it.
+- The role controller's resident and queued prefill seconds, its projected TTFT and the observed prefill load. See [Role control](role-control.md).
+
+The role controller's prefill work uses the median correction of the prefill engines.
+
+The router updates the ratio at the end of a monitoring interval, set by `controller.monitor_interval_s`, once the engine has `controller.reactive.prefill_correction_min_samples` counted calls since the last update. Until then, the calls carry over to the next interval. The observed ratio is the total served time of those calls over their total price, so long prompts weigh the most. `controller.reactive.prefill_correction_alpha` sets the share of the gap to that ratio that each update closes.
+
+`controller.reactive.prefill_correction_min` and `controller.reactive.prefill_correction_max` bound the observed ratio, at 1.0 and 2.0 by default. The floor keeps the router from pricing prefill below the profile, for example after a prefix hit that the router did not know about. The cap limits how far a run of slow calls can raise prices. Calls that queued behind other prompts on their engine do not count, and neither do calls whose decode leg waited for a sequence seat. The router's own queues therefore cannot raise the correction.
+
+`admission_price.prefill_correction` in each journal row records the correction of the priced engine. See [Request journal](../reference/files/journal.md#admission-price).
 
 ### Projected first token
 
@@ -133,5 +156,5 @@ Decode legs starting on a lending engine add the remaining resident lent prefill
 
 ## What the operator observes
 
-- Each request's journal row has `prefill_iid`, `decode_iid` and `admission_price`. For a request with a cached prefix, `cache_placement` records the chosen engine, its cached tokens, the predicted and the cold prefill time, and the engine the scheduler would have chosen without the cache. See [Request journal](../reference/files/journal.md).
+- Each request's journal row has `prefill_iid`, `decode_iid` and `admission_price`. For a request with a cached prefix, `cache_placement` records the chosen engine, its cached tokens, the predicted and the cold prefill time with the engine's prefill correction, and the engine the scheduler would have chosen without the cache. See [Request journal](../reference/files/journal.md).
 - `resident`, `load`, `seats` and `unserved` in `GET /narwhal/state` report the requests on each engine, the load of each role, the seat limits and the placements that met no budget. See [State route](../reference/http-api/state.md).

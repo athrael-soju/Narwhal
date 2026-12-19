@@ -189,6 +189,29 @@ def test_clashes_name_a_port_two_of_the_fleets_processes_take(env):
     assert found[0].startswith("port 8000: engine-1's HTTP server and the router")
 
 
+def test_wanted_lists_the_nccl_port_of_each_sglang_engine(env):
+    env["NARWHAL_ENGINE_BACKEND"] = "sglang"
+    env["NARWHAL_NODE_2_NCCL_PORT"] = "5712"
+
+    found = wanted(env, derive_hosts(env))
+
+    assert Port(5701, "engine-1's NCCL rendezvous", "engine-1") in found["node-1"]
+    assert Port(5712, "engine-2's NCCL rendezvous", "engine-2") in found["node-2"]
+
+
+def test_clashes_name_an_nccl_port_two_sglang_engines_on_one_host_take(env):
+    env["NARWHAL_ENGINE_BACKEND"] = "sglang"
+    env["NARWHAL_NODE_2_SSH"] = "deploy@host-a"
+    env["NARWHAL_ENGINE_ARGS"] = json.dumps(["--nccl-port", "29000"])
+
+    found = clashes(wanted(env, derive_hosts(env))["node-1"])
+
+    assert len(found) == 1
+    assert found[0].startswith(
+        "port 29000: engine-1's NCCL rendezvous and engine-2's NCCL rendezvous"
+    )
+
+
 def test_ucx_problems_name_a_port_inside_an_engines_ucx_range(env):
     env["NARWHAL_NODE_1_ATTEST_PORT"] = "20050"
     host = node(env, "node-1")

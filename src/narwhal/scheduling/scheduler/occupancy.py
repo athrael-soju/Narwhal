@@ -6,7 +6,7 @@ import heapq
 import math
 import time
 from collections import deque
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass, replace
 from functools import cached_property
 from typing import TYPE_CHECKING
@@ -206,10 +206,11 @@ def decode_occupancy(
     expected_output: Callable[[Request], int] | None = None,
     queue_unattested: bool = False,
     build: str | None = None,
+    exclude: Collection[str] = (),
 ) -> DecodeOccupancy | None:
     """Projected occupancy of live decode engines (or one build), or None without request limits."""
     builds = scheduler.builds if build is not None else None
-    engines = tuple(scheduler.live_instances(Role.DECODE))
+    engines = tuple(scheduler.live_instances(Role.DECODE, exclude=frozenset(exclude)))
     if builds is not None:
         engines = tuple(inst for inst in engines if builds.get(inst.iid) == build)
     if not engines:
@@ -247,16 +248,19 @@ def decode_occupancy(
         if builds is not None and builds.get(inst.iid) != build:
             continue
         prefill_profile = scheduler.profiles.get(inst.iid)
+        correction = scheduler.monitor.prefill_correction(inst.iid)
         queue: list[Request] = []
         for r in inst.prefill.values():
             if r.rid in gated:
                 own_prefill[r.rid] = (
-                    prefill_seconds(prefill_profile, r) if prefill_profile is not None else 0.0
+                    prefill_seconds(prefill_profile, r) * correction
+                    if prefill_profile is not None
+                    else 0.0
                 )
             else:
                 queue.append(r)
         prefill_ends = (
-            queued_prefill_ends(prefill_profile, queue)
+            [end * correction for end in queued_prefill_ends(prefill_profile, queue)]
             if prefill_profile is not None
             else [0.0] * len(queue)
         )
@@ -386,6 +390,7 @@ def decode_check(
     post_seat_s: float = 0.0,
     slot_headroom_s: float = 0.0,
     build: str | None = None,
+    exclude: Collection[str] = (),
 ) -> DecodeCheck:
     """Decode admission check of a request against slot wait, KV capacity and TPOT."""
     estimate = expected_output or (lambda r: r.wanted_len)
@@ -395,6 +400,7 @@ def decode_check(
         seats=seats,
         expected_output=estimate,
         build=build,
+        exclude=exclude,
     )
     if occupancy is None:
         return DecodeCheck(None)

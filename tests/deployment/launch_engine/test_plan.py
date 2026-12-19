@@ -21,9 +21,11 @@ from narwhal.deployment.launch_engine.plan import (
     launch_headers,
     load,
     model_file_changed,
+    option,
     read_env,
     serving_command,
 )
+from narwhal.deployment.spec.topology import default_ports
 from narwhal.files import digest
 
 
@@ -250,6 +252,73 @@ def test_prepare_refuses_an_invalid_launch_input(
         prepared(record_settings=record_settings, env_settings=env_settings)
 
     assert not (tmp_path / "run").exists()
+
+
+def test_eight_sglang_engines_on_one_host_take_distinct_nccl_ports(prepared, sglang_record):
+    planned = []
+    for n in range(1, 9):
+        ports = default_ports(n)
+        address = "10.0.0.11"
+        run = prepared(
+            base=sglang_record,
+            name=f"engine-{n}",
+            record_settings={"role": f"engine-{n}"},
+            env_settings={
+                **{f"NARWHAL_{name}": value for name, value in ports.items()},
+                f"NARWHAL_NODE_{n}_IP": address,
+                f"NARWHAL_NODE_{n}_URL": f"http://{address}:{ports['ENGINE_PORT']}",
+            },
+        )
+        bootstrap = read_env(run / "container.env")["NARWHAL_SGLANG_BOOTSTRAP_PORT"]
+        planned.append((load(run), int(bootstrap)))
+
+    nccl = [int(option(plan["args"], "--nccl-port") or 0) for plan, _ in planned]
+    http = {int(option(plan["args"], "--port") or 0) for plan, _ in planned}
+    bootstrap = {port for _, port in planned}
+    attestation = {plan["attestation_port"] for plan, _ in planned}
+    assert nccl == [5701, 5702, 5703, 5704, 5705, 5706, 5707, 5708]
+    assert [plan["nccl_port"] for plan, _ in planned] == nccl
+    assert http == set(range(8001, 8009))
+    assert bootstrap == set(range(5601, 5609))
+    assert not set(nccl) & (http | bootstrap | attestation)
+
+
+def test_an_nccl_port_in_the_engine_arguments_wins_over_the_planned_one(prepared, sglang_record):
+    run = prepared(
+        base=sglang_record, record_settings={"runtime.extra_args": ["--nccl-port", "29000"]}
+    )
+
+    plan = load(run)
+    assert plan["args"].count("--nccl-port") == 1
+    assert option(plan["args"], "--nccl-port") == "29000"
+    assert plan["nccl_port"] == 29000
+
+
+@pytest.mark.parametrize(
+    ("record_settings", "env_settings", "cause"),
+    [
+        ({"runtime.extra_args": ["--nccl-port", "8000"]}, {}, "and NCCL ports must be distinct"),
+        ({}, {"NARWHAL_NCCL_PORT": "5600"}, "and NCCL ports must be distinct"),
+        ({"runtime.extra_args": ["--nccl-port", "port"]}, {}, "not a TCP port"),
+        ({"runtime.extra_args": ["--nccl-port", "70000"]}, {}, "not a TCP port"),
+        ({}, {"NARWHAL_NCCL_PORT": None}, "set NARWHAL_NCCL_PORT"),
+    ],
+    ids=["engine-port", "bootstrap-port", "not-a-number", "out-of-range", "unset"],
+)
+def test_prepare_refuses_an_sglang_nccl_port_it_cannot_use(
+    prepared, sglang_record, tmp_path, record_settings, env_settings, cause
+):
+    with pytest.raises(ValueError, match=cause):
+        prepared(base=sglang_record, record_settings=record_settings, env_settings=env_settings)
+
+    assert not (tmp_path / "run").exists()
+
+
+def test_a_vllm_plan_sets_no_nccl_port(prepared):
+    plan = load(prepared())
+
+    assert "--nccl-port" not in plan["args"]
+    assert "nccl_port" not in plan
 
 
 def test_build_refuses_an_unknown_backend(record, launch_env, tmp_path):

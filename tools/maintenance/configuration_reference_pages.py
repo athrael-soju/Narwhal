@@ -171,6 +171,10 @@ SETTING_VALUES: dict[str, str] = {
     "controller.reactive.decode_correction_max": "At least `decode_correction_min`",
     "controller.reactive.decode_correction_alpha": "Greater than 0, at most 1",
     "controller.reactive.decode_correction_min_samples": "1 or greater",
+    "controller.reactive.prefill_correction_min": "Greater than 0",
+    "controller.reactive.prefill_correction_max": "At least `prefill_correction_min`",
+    "controller.reactive.prefill_correction_alpha": "Greater than 0, at most 1",
+    "controller.reactive.prefill_correction_min_samples": "1 or greater",
     "serving.admission_margin": "0 or greater",
     "serving.max_connections": "1 or greater",
     "serving.queue_capacity": "0 or greater",
@@ -440,6 +444,10 @@ TEMPLATE_FIELDS: dict[str, str] = {
     "model.filename": "GGUF file of the model in the repository. A template without it serves "
     "a checkpoint directory.",
     "model.sha256": "SHA-256 of `model.filename`.",
+    "model.mm_proj_filename": "Multimodal projector GGUF file in the repository. `narwhal deploy "
+    "init --target local` downloads it beside `model.filename`, where the vLLM GGUF plugin looks "
+    "for it.",
+    "model.mm_proj_sha256": "SHA-256 of `model.mm_proj_filename`.",
     "model.files_sha256.<name>": "SHA-256 of each file of a checkpoint directory.",
     "model.served_name": "Model name that the router and the engines serve.",
     "model.quantization": "Quantization of the GGUF file.",
@@ -491,7 +499,8 @@ TEMPLATE_FIELDS: dict[str, str] = {
     "ports.router": "TCP port of the router.",
     "ports.engine_first": "HTTP port of the first engine. Engine n uses this port plus n - 1.",
     "ports.attestation_first": "Attestation sidecar port of the first engine.",
-    "ports.side_channel_first": "KV side-channel port of the first engine.",
+    "ports.side_channel_first": "KV side-channel port of the first engine. Each SGLang "
+    "engine takes the NCCL port 100 above its KV side-channel port.",
     "ports.ucx_range": "`LOW-HIGH` ports of the UCX TCP listeners.",
     "slo.<name>": "`slo` section of the fleet file the template writes.",
     "controller.<name>": "`controller` section of the fleet file the template writes.",

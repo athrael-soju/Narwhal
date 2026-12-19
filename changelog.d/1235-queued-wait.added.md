@@ -1,0 +1,1 @@
+Each [request journal row](https://docs.narwhal-inference.com/reference/files/journal/#request-row) records `queued_past_limit_s`, the time that decode legs waited past their first-token limit because their engine was busy. Each attempt failure records the same field for its own leg.
