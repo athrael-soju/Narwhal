@@ -92,7 +92,7 @@ vLLM is the only backend that loads single-file `.gguf` checkpoints alongside a 
 
 1. Set `spec.engines.model.file` to the relative `.gguf` path and `spec.engines.model.fileSha256` to its SHA-256 digest.
 2. Include `vllm-gguf-plugin` in the engine image and pin its hashes in `spec.engines.launch` with `NARWHAL_GGUF_PLUGIN_PYTHON_SHA256` and `NARWHAL_GGUF_PLUGIN_EXTENSION_SHA256`.
-3. For a multimodal GGUF checkpoint where you want vision disabled, discovery adds `--language-model-only` unless `NARWHAL_LANGUAGE_MODEL_ONLY` is `"false"`.
+3. For a multimodal GGUF checkpoint where you want vision disabled, discovery adds `--language-model-only` unless `NARWHAL_LANGUAGE_MODEL_ONLY` is `"false"`. Place the checkpoint's projector file (`mmproj-*.gguf`) in the same directory as the `.gguf` file. The GGUF plugin loads it from there even when vision is disabled.
 
 Discovery automatically supplies `--load-format gguf`, `--hf-config-path /model`, `--tokenizer /model`, and `"--enforce-eager"`.
 
