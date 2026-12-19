@@ -122,6 +122,25 @@ def test_decode_demand_grows_with_expected_output(model, clock):
     assert model.last_demand.complete is True
 
 
+def test_a_measured_handoff_raises_decode_demand_for_short_outputs(model, clock, request_for):
+    monitor = model.monitor
+    for n, delay in enumerate((0.0, 0.25)):
+        monitor.dispatched("d2", request_for(f"r{n}", phase="decode"))
+        monitor.first_token("p0", f"r{n}")
+        clock.advance(delay)
+        monitor.output_token("d2", f"r{n}")
+    monitor.roll_interval()
+    for _ in range(100):
+        model.saw_arrival(100, wanted_len=4)
+
+    _, measured = price(model, clock)
+    monitor.roll_interval()
+    _, unmeasured = price(model, clock)
+
+    assert model.scheduler.handoff_s() == 0.0
+    assert measured > 4 * unmeasured > 0.0
+
+
 def test_decode_demand_is_incomplete_without_an_output_estimate(model, clock):
     model.saw_arrival(100, wanted_len=0)
 

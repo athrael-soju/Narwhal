@@ -73,7 +73,7 @@ The time between output tokens grows with the work in the decode batch. `narwhal
 token_interval = tpot_slope * kv_tokens + tpot_request_slope * requests + tpot_intercept
 ```
 
-From the plane and `slo.tpot_s`, the scheduler computes the largest batch that an engine decodes within the TPOT target, which is the decode headroom of [Placement](placement.md#decode-price), and from that the request rate that the engine sustains.
+From the plane and `slo.tpot_s`, the scheduler computes the largest batch that an engine decodes within the TPOT target, which is the decode headroom of [Placement](placement.md#decode-price). The engine's request rate is the lower of that batch over the output's generation time and the [request limit](#measured-domain) over the slot time. A decode leg also holds its slot during the KV handoff, so the slot time is the generation time plus the mean [handoff delay](admission.md#ttft-check).
 
 With `serving.prefill_on_decode` set, the sweep also measures decode under concurrent prefill, and the profile carries `decode_prefill_slowdown`, the decode time that each second of prefill on the engine adds to its streams. `decode_prefill_max_share` is the largest share of time in prefill that the sweep measured.
 
