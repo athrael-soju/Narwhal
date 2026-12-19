@@ -171,6 +171,10 @@ def test_vllm_validate_runtime_rejects_a_record_vllm_cannot_launch(runtime, fiel
 
 
 MOONCAKE = "mooncake-transfer-engine"
+PREFILL = "--prefill-attention-backend"
+DECODE = "--decode-attention-backend"
+CHUNK = "--chunked-prefill-size"
+MAMBA = "--mamba-radix-cache-strategy"
 
 
 @pytest.mark.parametrize(
@@ -184,7 +188,16 @@ MOONCAKE = "mooncake-transfer-engine"
         pytest.param({"decode_cuda_graph_memory_gb": 0}, "graph_memory", id="zero-graphs"),
         pytest.param({"decode_cuda_graph_memory_gb": True}, "graph_memory", id="bool-graphs"),
         pytest.param({"decode_cuda_graph_memory_gb": float("nan")}, "graph_memory", id="nan"),
-        pytest.param({"block_size": 16}, "block_size must be 1", id="page-size"),
+        pytest.param({"block_size": 24}, "block_size must be 1, 16, 32, 64 or 128", id="page-size"),
+        pytest.param({"extra_args": [PREFILL, "trtllm_mha"]}, "page size 64 instead of 1",
+                     id="backend-page"),
+        pytest.param({"block_size": 32, "extra_args": [DECODE, "hpc_ops"]},
+                     r"needs runtime\.block_size 64\.", id="decode-backend-page"),
+        pytest.param({"block_size": 64, "extra_args": [CHUNK, "1000"]}, "multiple of runtime",
+                     id="chunk-page"),
+        pytest.param({"extra_args": [CHUNK, "8k"]}, "must be an integer", id="chunk-text"),
+        pytest.param({"block_size": 64, "extra_args": [MAMBA, "no_buffer"]},
+                     "no_buffer needs runtime.block_size 1", id="no-buffer-page"),
         pytest.param({"max_sequences": 257}, "from 1 to 256", id="max-requests"),
         pytest.param({"extra_args": ["--enable-mixed-chunk"] * 2}, "repeats", id="repeated-flag"),
         pytest.param({"environment": {"SGLANG_HOST_IP": "h"}}, "SGLANG_HOST_IP", id="managed"),
@@ -193,6 +206,20 @@ MOONCAKE = "mooncake-transfer-engine"
 def test_sglang_validate_runtime_rejects_a_record_sglang_cannot_launch(runtime, fields, problem):
     with pytest.raises(ValueError, match=problem):
         validate("sglang", runtime("sglang", **fields))
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        pytest.param({"block_size": 64, "extra_args": [PREFILL, "trtllm_mha", CHUNK, "16384"]},
+                     id="release"),
+        pytest.param({"block_size": 128, "extra_args": [DECODE, "trtllm_mha"]},
+                     id="decode-backend"),
+        pytest.param({"extra_args": [PREFILL, "flashinfer", CHUNK, "-1"]}, id="page-1"),
+    ],
+)  # fmt: skip
+def test_sglang_validate_runtime_accepts_a_page_size_its_backends_support(runtime, fields):
+    validate("sglang", runtime("sglang", **fields))
 
 
 SHARE = "--free_gpu_memory_fraction"

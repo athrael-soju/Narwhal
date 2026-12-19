@@ -15,6 +15,8 @@ from typing import Any
 
 from ... import command_results as results
 from ...profiling import calibration as first_token
+from ...profiling.model import Profile
+from ...profiling.store import ProfileStore
 from ..pipeline import run_record
 from ..pipeline.deploy_graph import DEPLOY_GRAPH
 from ..pipeline.graph import INPUT
@@ -95,6 +97,9 @@ def estimate(
     action: str = "plan",
     source: str = "the model's config.json",
     inputs: Mapping[str, Input] | None = None,
+    *,
+    gpu: str = "",
+    nvlink: bool = False,
 ) -> Estimated:
     """Estimate the first-token budget against the TTFT target and record a gate that fails."""
     if config is None:
@@ -104,8 +109,10 @@ def estimate(
         shape = feasibility.ModelShape.of(dict(config), width)
     except feasibility.MissingField as error:
         return Estimated(None, [f"no first-token budget estimate: {source} has no {error.field}"])
-    settings = feasibility.settings(env)
+    settings = dataclasses.replace(feasibility.settings(env), gpu=gpu, nvlink=nvlink)
     run = getattr(args, "run", None)
+    if isinstance(run, Path) and inputs is not None:
+        settings = dataclasses.replace(settings, profiles=profiles(run, env, inputs))
     if (
         settings.transport == "ucx_tcp"
         and settings.path == feasibility.ONE_HOST
@@ -155,25 +162,34 @@ def estimate(
     return Estimated(found.data(), [found.message, *basis_notes])
 
 
+def reused(
+    directory: Path, stage: str, name: str, inputs: Mapping[str, Input]
+) -> tuple[Path, bytes] | None:
+    """Path and content of a host file of a stage that the runner would reuse, or None."""
+    secret = run_record.find_salt(directory)
+    record = run_record.read(directory)
+    entry = record["stages"].get(stage)
+    if secret is None or record["target"] != "ssh" or not current(entry, secret, inputs, stage):
+        return None
+    path = f"{entry['directory']}/host/{name}"
+    checked = [
+        (output["path"], unchanged(directory, secret, output)) for output in entry["outputs"]
+    ]
+    content = dict(checked).get(path)
+    if content is None or any(found is None for _, found in checked):
+        return None
+    return directory / path, content
+
+
 def calibration(
     run: Path, env: Mapping[str, str], inputs: Mapping[str, Input]
 ) -> dict[str, Any] | None:
     """First-token calibration that the runner would reuse for a run's engines, or None."""
     try:
-        directory = run.resolve()
-        secret = run_record.find_salt(directory)
-        record = run_record.read(directory)
-        entry = record["stages"].get("calibrate")
-        if secret is None or record["target"] != "ssh" or not current(entry, secret, inputs):
+        found = reused(run.resolve(), "calibrate", "first-token-calibration.json", inputs)
+        if found is None:
             return None
-        path = f"{entry['directory']}/host/first-token-calibration.json"
-        checked = [
-            (output["path"], unchanged(directory, secret, output)) for output in entry["outputs"]
-        ]
-        content = dict(checked).get(path)
-        if content is None or any(found is None for _, found in checked):
-            return None
-        document = json.loads(content)
+        document = json.loads(found[1])
     except (OSError, ValueError, KeyError):
         return None
     if not isinstance(document, dict) or not isinstance(document.get("engine_urls"), dict):
@@ -189,6 +205,18 @@ def calibration(
     ):
         return None
     return document
+
+
+def profiles(run: Path, env: Mapping[str, str], inputs: Mapping[str, Input]) -> tuple[Profile, ...]:
+    """Profiles of every engine that the runner would reuse for a run, or none."""
+    try:
+        found = reused(run.resolve(), "profile", "profiles.json", inputs)
+        rows = () if found is None else ProfileStore(found[0]).all_profiles()
+    except (OSError, ValueError, KeyError):
+        return ()
+    engines = {f"n{number}" for number in feasibility.engines(env)}
+    kept = tuple(row for row in rows if row.iid in engines)
+    return kept if engines and {row.iid for row in kept} == engines else ()
 
 
 def unchanged(directory: Path, secret: bytes, output: Mapping[str, Any]) -> bytes | None:
@@ -210,13 +238,13 @@ def unchanged(directory: Path, secret: bytes, output: Mapping[str, Any]) -> byte
     return content if found == (output["size"], output["mode"], output["hmac_sha256"]) else None
 
 
-def current(entry: Any, secret: bytes, inputs: Mapping[str, Input]) -> bool:
-    """Whether a calibrate entry passed and still matches the stage definition and run inputs."""
+def current(entry: Any, secret: bytes, inputs: Mapping[str, Input], stage: str) -> bool:
+    """Whether a stage entry passed and still matches the stage definition and run inputs."""
     if not isinstance(entry, dict) or entry.get("status") != run_record.PASSED:
         return False
-    if entry.get("definition") != DEPLOY_GRAPH.definition("calibrate"):
+    if entry.get("definition") != DEPLOY_GRAPH.definition(stage):
         return False
-    named = {fact.name for fact, _ in DEPLOY_GRAPH.reruns_of("calibrate") if fact.kind == INPUT}
+    named = {fact.name for fact, _ in DEPLOY_GRAPH.reruns_of(stage) if fact.kind == INPUT}
     recorded = entry["input_digests"]
     return bool(named) and all(
         name in inputs

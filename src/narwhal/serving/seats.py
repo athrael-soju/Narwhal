@@ -56,7 +56,8 @@ def prefill_seats(router: NarwhalRouter, iid: str) -> int:
     mean = router.input_lengths.mean()
     if profile is None or mean is None:
         return 0
-    seconds = profile.prefill_time(max(1, round(mean)))
+    correction = router.monitor.prefill_correction(iid)
+    seconds = profile.prefill_time(max(1, round(mean))) * correction
     if seconds <= 0:
         return 0
     ttft_s = router.cfg.slo.ttft_s
@@ -66,7 +67,7 @@ def prefill_seats(router: NarwhalRouter, iid: str) -> int:
     # Each prompt after the first adds its time without the curve constant, plus the queue
     # time, as in the prefill price. A measured queue time only ever lowers the seat count.
     length = max(1, round(mean))
-    step = batched_prefill_seconds(profile, length)
+    step = batched_prefill_seconds(profile, length) * correction
     if step <= 0:
         return seats
     return min(seats, max(1, 1 + math.floor((ttft_s - seconds) / step)))

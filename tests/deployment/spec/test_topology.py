@@ -323,7 +323,11 @@ def test_transport_follows_the_fleet_then_the_machines(machines):
 def nvlinked(peers: dict[str, list[str]]) -> Machine:
     """Machine whose probe lists the NVLink peers of each GPU."""
     machine = Machine("a", "a", sorted(peers))
-    machine.observed = {"gpus": [{"id": gpu, "nvlink": linked} for gpu, linked in peers.items()]}
+    machine.observed = {
+        "gpus": [
+            {"id": gpu, "uuid": f"GPU-{gpu}", "nvlink": linked} for gpu, linked in peers.items()
+        ]
+    }
     return machine
 
 
@@ -345,6 +349,17 @@ SINGLES = [topology.Engine(n, 0, n, (str(n),)) for n in (0, 1)]
 )
 def test_nvlink_mesh_needs_one_machine_and_nvlink_between_every_engine(found, engines, linked):
     assert topology.nvlink_mesh(found, engines) is linked
+
+
+def test_nvlink_mesh_reads_the_gpu_ids_that_the_fleet_names():
+    found = [nvlinked({**MESH, "1": ["0"]})]
+    named = {"NARWHAL_NODE_1_GPU_IDS": "0", "NARWHAL_NODE_2_GPU_IDS": "GPU-2"}
+
+    assert not topology.nvlink_mesh(found, PAIRS)
+    assert topology.nvlink_mesh(found, PAIRS, named)
+    assert not topology.nvlink_mesh(
+        found, PAIRS, {"NARWHAL_NODE_1_GPU_IDS": "2", "NARWHAL_NODE_2_GPU_IDS": "GPU-1"}
+    )
 
 
 def test_derive_gives_each_engine_its_gpus_ports_and_hca_over_rdma(machines):

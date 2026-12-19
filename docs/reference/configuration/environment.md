@@ -78,6 +78,7 @@ The command sets `NARWHAL_PROMETHEUS_URL`, `NARWHAL_GRAFANA_URL`, `NARWHAL_GRAFA
 | `NARWHAL_ENGINE_PORT` | Yes | TCP port of the engine. |
 | `NARWHAL_ATTEST_PORT` | Yes | TCP port of the attestation sidecar. |
 | `NARWHAL_KV_SIDE_CHANNEL_PORT` | Yes | TCP port of the KV side channel. The three ports are distinct. |
+| `NARWHAL_NCCL_PORT` | SGLang engines | Port passed to SGLang as `--nccl-port`, where the engine's processes meet to set up NCCL. It differs from the engine's other ports. A `--nccl-port` in the engine arguments takes its place. |
 | `NARWHAL_UCX_TCP_PORT_RANGE` | Yes | Value of `UCX_TCP_PORT_RANGE` of the engine. |
 | `NARWHAL_NODE_<n>_URL` | Yes | Engine URL. It is an `http` URL whose port is `NARWHAL_ENGINE_PORT`. |
 | `NARWHAL_NODE_<n>_IP` | `inspect-host`, container and native plans | Address of the engine on the transfer fabric. `inspect-host` requires an IP address. |
@@ -129,6 +130,7 @@ For an SGLang engine, `narwhal deploy` also sets `NARWHAL_TRANSFER_MEASURE_TOOL`
 | `NARWHAL_ENGINE_PORT`, `NARWHAL_NODE_<n>_ENGINE_PORT` | `spec.engines.ports.engine`, `spec.engines.nodes[<n-1>].ports.engine` |
 | `NARWHAL_ATTEST_PORT`, `NARWHAL_NODE_<n>_ATTEST_PORT` | `spec.engines.ports.attestation`, `spec.engines.nodes[<n-1>].ports.attestation` |
 | `NARWHAL_KV_SIDE_CHANNEL_PORT`, `NARWHAL_NODE_<n>_KV_SIDE_CHANNEL_PORT` | `spec.engines.ports.sideChannel`, `spec.engines.nodes[<n-1>].ports.sideChannel` |
+| `NARWHAL_NCCL_PORT`, `NARWHAL_NODE_<n>_NCCL_PORT` | `spec.engines.ports.nccl`, `spec.engines.nodes[<n-1>].ports.nccl` |
 | `NARWHAL_UCX_TCP_PORT_RANGE`, `NARWHAL_NODE_<n>_UCX_TCP_PORT_RANGE` | `spec.engines.ports.ucxTcpPortRange`, `spec.engines.nodes[<n-1>].ports.ucxTcpPortRange` |
 | `NARWHAL_FABRIC_INTERFACE`, `NARWHAL_NODE_<n>_FABRIC_INTERFACE` | `spec.engines.fabricInterface`, `spec.engines.nodes[<n-1>].fabricInterface` |
 | `NARWHAL_RDMA_GID_INDEX`, `NARWHAL_NODE_<n>_RDMA_GID_INDEX` | `spec.engines.rdma.gidIndex`, `spec.engines.nodes[<n-1>].rdma.gidIndex` |
@@ -160,7 +162,7 @@ For an SGLang engine, `narwhal deploy` also sets `NARWHAL_TRANSFER_MEASURE_TOOL`
 | `NARWHAL_STAGE_<STAGE>_TIMEOUT_SECONDS` | `spec.timeouts.stages.<stage>` |
 | A launch input, such as `NARWHAL_ENGINE_BACKEND` or `NARWHAL_NODE_<n>_GPU_IDS` | The `spec.engines.launch` entry of that name |
 
-When the fleet sets no port for an engine, `narwhal deploy` assigns engine `<n>` the engine port `8000 + n`, the attestation port `9000 + n`, the side channel port `5600 + n` and a UCX TCP port range of 100 ports that starts at `20000 + 100 × (n - 1)`.
+When the fleet sets no port for an engine, `narwhal deploy` assigns engine `<n>` the engine port `8000 + n`, the attestation port `9000 + n`, the side channel port `5600 + n`, the NCCL port `5700 + n` and a UCX TCP port range of 100 ports that starts at `20000 + 100 × (n - 1)`. Only SGLang engines use the NCCL port.
 
 ### SSH target
 

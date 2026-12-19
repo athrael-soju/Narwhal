@@ -68,7 +68,7 @@ into `runtime.context_length` of every engine as a number:
 | `KV_CACHE_DTYPE` | `auto` | All | `auto`, `fp8` or `fp8_e4m3` on vLLM, `auto` or `fp8_e4m3` on SGLang, `auto` or `fp8` on TensorRT-LLM. Fleet-wide only. |
 | `CONTEXT_LENGTH` | `max_position_embeddings` of the checkpoint, at most 16384 | All | Context length in tokens. |
 | `MAX_SEQUENCES` | `64` for vLLM. Unset for SGLang and TensorRT-LLM | All | Value of `runtime.max_sequences`. |
-| `BLOCK_SIZE` | `128` | vLLM | Value of `runtime.block_size`. |
+| `BLOCK_SIZE` | `128` for vLLM. `64` for SGLang 1.0.0 and later on Blackwell GPUs, otherwise unset | vLLM, SGLang | Value of `runtime.block_size`. |
 | `PREFIX_CACHING` | Unset | All | `true` or `false`. Value of `runtime.prefix_caching`. |
 | `KV_EVENTS` | Unset | vLLM, SGLang | `true` or `false`. Value of `runtime.kv_events`. TensorRT-LLM accepts only `false`. |
 | `TOKENIZER` | Unset. `/model` for a GGUF model on vLLM | All | Value of `runtime.tokenizer`. |
@@ -85,7 +85,7 @@ into `runtime.context_length` of every engine as a number:
 
 The number of IDs in a `GPU_IDS` entry must equal `spec.engines.gpusPerEngine` when the fleet sets that field. The GPUs of one engine must be the same product, and the engines of a host must not share a GPU.
 
-Discovery adds some engine arguments. It adds the flag that trusts remote code when the model or tokenizer configuration uses custom code. For a GGUF model on vLLM it adds `--load-format gguf` and `--hf-config-path /model`. For SGLang 0.5.23 and later it adds `--decode-attention-backend flashinfer`. For a model with convolution or state-space layers, vLLM gets `VLLM_SSM_CONV_STATE_LAYOUT=DS` in `runtime.environment`. On SGLang before 0.5.23, the same model gets `--mamba-radix-cache-strategy no_buffer` and `--disable-overlap-schedule` unless prefix caching is off.
+Discovery adds the flag that trusts remote code when the model or tokenizer configuration uses custom code. For a GGUF model on vLLM it adds `--load-format gguf` and `--hf-config-path /model`. From SGLang 0.5.23 it adds `--decode-attention-backend flashinfer`, and from SGLang 1.0.0 `--prefill-attention-backend trtllm_mha` on [Blackwell GPUs](../../integrations/sglang.md#attention-backends-and-page-size), or `flashinfer` on other GPUs or at `BLOCK_SIZE` 1. For a model with convolution or state-space layers, vLLM gets `VLLM_SSM_CONV_STATE_LAYOUT=DS` in `runtime.environment`. On SGLang before 0.5.23, the same model gets `--mamba-radix-cache-strategy no_buffer` and `--disable-overlap-schedule` unless prefix caching is off.
 
 The fleet refuses an entry in these cases:
 
@@ -202,7 +202,7 @@ From 0.34.0, vLLM grows its KV cache after warm-up when the engine process can o
 
 Environment prefixes: `VLLM_`, `UCX_`, `NIXL_`, `ROCM_`, `HIP_`, `HSA_`, `AITER_`, `PYTORCH_` and `SAFETENSORS_`. A name that contains `SKIP_COMPAT` is refused. The launcher also owns `NIXL_HOST_IP`, `VLLM_NIXL_SIDE_CHANNEL_HOST`, `VLLM_NIXL_SIDE_CHANNEL_PORT`, `VLLM_API_KEY`, `VLLM_MEDIA_CONNECTOR` and `VLLM_MEDIA_URL_ALLOW_REDIRECTS`.
 
-Discovery sets `media_domains` from `spec.serving.mediaDomains`. In a document written by hand, use the same hosts as `serving.media_domains` in the router fleet file. The launcher sets `VLLM_MEDIA_URL_ALLOW_REDIRECTS=0`, so an allowed host cannot redirect an engine to another host, and `VLLM_MEDIA_CONNECTOR=http`, the connector that checks the list. See [Media URLs](../../concepts/security.md#media-urls).
+Discovery sets `media_domains` from `spec.serving.mediaDomains`. In a document written by hand, copy the hosts from `serving.media_domains` in the router fleet file. The launcher sets `VLLM_MEDIA_URL_ALLOW_REDIRECTS=0`, so an allowed host cannot redirect an engine to another host, and `VLLM_MEDIA_CONNECTOR=http`, the connector that checks the list. See [Media URLs](../../concepts/security.md#media-urls).
 
 A model file must be a `.gguf` file, and `expected_packages` must then include `vllm-gguf-plugin`.
 
@@ -213,27 +213,27 @@ A model file must be a `.gguf` file, and `expected_packages` must then include `
 | Field | Default | Values | Launch flag |
 | --- | --- | --- | --- |
 | `decode_cuda_graph_memory_gb` | Required | Above 0 | Memory in GB that an engine reserves when it switches to decode |
-| `block_size` | `1` | `1` | `--page-size` |
+| `block_size` | `1` | `1`, `16`, `32`, `64` or `128` | `--page-size` |
 | `max_sequences` | `256` | From 1 to 256 | `--max-running-requests` |
 | `context_length` | The engine's own | At least 1 | `--context-length` |
 | `tokenizer` | The engine's own | Path | `--tokenizer-path` |
 | `prefix_caching` | On | `true` or `false` | `--disable-radix-cache` when `false` |
-| `kv_events` | On | `true` or `false` | `--kv-events-config` |
+| `kv_events` | On | `true` or `false` | `--kv-events-config`, with `buffer_steps` set to `1000` when `true` |
 
 SGLang can cap running requests below `max_sequences`. See [Sequence limit](../../concepts/attestation.md#sequence-limit).
 
 | `extra_args` | Options |
 | --- | --- |
-| With a value | `--mem-fraction-static`, `--chunked-prefill-size`, `--max-total-tokens`, `--max-prefill-tokens`, `--reasoning-parser`, `--tool-call-parser`, `--load-format`, `--disaggregation-ib-device`, `--mamba-ssm-dtype`, `--max-mamba-cache-size`, `--mamba-radix-cache-strategy`, `--decode-attention-backend` |
+| With a value | `--mem-fraction-static`, `--chunked-prefill-size`, `--max-total-tokens`, `--max-prefill-tokens`, `--reasoning-parser`, `--tool-call-parser`, `--load-format`, `--disaggregation-ib-device`, `--mamba-ssm-dtype`, `--max-mamba-cache-size`, `--mamba-radix-cache-strategy`, `--decode-attention-backend`, `--prefill-attention-backend`, `--nccl-port` |
 | Flags | `--trust-remote-code`, `--disable-decode-cuda-graph`, `--disable-prefill-cuda-graph`, `--enable-mixed-chunk`, `--disable-overlap-schedule` |
 
 Each option appears at most once. Environment prefixes: `SGLANG_`, `MOONCAKE_`, `MC_`, `UCX_`, `NIXL_`, `NCCL_`, `PYTORCH_` and `SAFETENSORS_`. The launcher also owns `SGLANG_HOST_IP`, `SGLANG_DISAGGREGATION_BOOTSTRAP_TIMEOUT`, `NARWHAL_SGLANG_BOOTSTRAP_HOST`, `NARWHAL_SGLANG_BOOTSTRAP_PORT` and `NARWHAL_SGLANG_API_KEY`.
 
-Some SGLang tool parsers, such as `qwen3_coder`, `pythonic`, and `deepseekv3`, buffer output until an argument or the entire tool call is complete. For chat requests with `tools` (unless `tool_choice` is `none`), the router waits past `engine.decode_read_timeout_s`, up to `serving.request_timeout_s`. If the [liveness sweep](../../concepts/engine-health.md#liveness-sweep) ejects the engine, the router stops waiting at the next `engine.decode_read_timeout_s` interval. If the engine stops responding while draining, or if `recovery.liveness_every` or `engine.decode_read_timeout_s` is 0, the router waits until `serving.request_timeout_s`.
+`--chunked-prefill-size` must be a multiple of `block_size`, and `--mamba-radix-cache-strategy no_buffer` needs `block_size` 1. SGLang refuses to start an engine that breaks either rule. Validation also refuses an attention backend that SGLang would launch at another page size, such as `trtllm_mha` at `block_size` 1.
 
 An SGLang engine takes a model directory. A model file is refused.
 
-SGLang requires an admin key for requests that change an engine's role. Narwhal supplies the engine API key as both `--api-key` and `--admin-api-key`. On SSH hosts, set `engineKey` in the secrets file. On Kubernetes, the controller generates the key when `spec.engines.apiKeySecret` is unset.
+SGLang requires an admin key to change an engine's role. Narwhal supplies the engine API key as `--api-key` and `--admin-api-key`. On SSH hosts, set `engineKey` in the secrets file. On Kubernetes, the controller generates the key when `spec.engines.apiKeySecret` is unset.
 
 #### TensorRT-LLM
 
@@ -265,7 +265,7 @@ A TensorRT-LLM engine takes a model directory. A model file is refused.
 
 ## Launch record of one engine
 
-The launch record is output. `narwhal deploy` writes one for each engine from its entry in the document, and `narwhal-engine inspect-host` and `narwhal-engine prepare` read the record in `NARWHAL_ENGINE_LAUNCH_CONFIG`. The record has the fields of the launch entry and these additions:
+`narwhal deploy` writes a launch record for each engine from its document entry, and `narwhal-engine inspect-host` and `narwhal-engine prepare` read the record in `NARWHAL_ENGINE_LAUNCH_CONFIG`. The record has the fields of the launch entry and these additions:
 
 | Field | Meaning |
 | --- | --- |

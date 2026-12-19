@@ -38,6 +38,7 @@ def cost(
 
     if request.phase is Phase.PREFILL:
         prefill = appended_prefill_seconds(profile, inst, request, warm=warm)
+        prefill *= monitor.prefill_correction(inst.iid)
         return (float(inst.decode_tokens()), prefill + penalty)
 
     return (
@@ -151,7 +152,9 @@ def decode_engine_prefill(
         > profile.decode_max_kv_tokens
     ):
         return False
-    stall = appended_prefill_seconds(profile, inst, request, warm=False)
+    stall = appended_prefill_seconds(
+        profile, inst, request, warm=False
+    ) * monitor.prefill_correction(inst.iid)
     interval = profile.token_interval(
         inst.decode_tokens(), len(inst.decode)
     ) * monitor.decode_correction(inst.iid)

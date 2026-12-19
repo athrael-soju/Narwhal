@@ -21,12 +21,14 @@ def queue_prefill(
     loads: dict[str, float],
     constants: dict[str, float],
     prompts: dict[str, int],
+    corrections: Mapping[str, float] | None = None,
 ) -> list[tuple[float, float]]:
     """Queue waiting prefills in turn on the engine where each would finish first.
 
     `loads` holds the predicted prefill seconds of each engine, `constants` the largest curve
-    constant in that load and `prompts` the prompts in it; all three are updated. Returns the
-    predicted completion of each row and the seconds it adds to its engine.
+    constant in that load and `prompts` the prompts in it; all three are updated. `corrections`
+    holds the prefill correction of each engine. Returns the predicted completion of each row
+    and the seconds it adds to its engine.
     """
     queued: list[tuple[float, float]] = []
     for row in rows:
@@ -35,6 +37,8 @@ def queue_prefill(
             batched, constant = prefill_terms(profile, row)
             if prompts.get(iid, 0) > 0:
                 batched += queue_seconds(profile, row)
+            correction = 1.0 if corrections is None else corrections.get(iid, 1.0)
+            batched, constant = batched * correction, constant * correction
             choices.append((loads[iid] + batched + constant, iid, batched, constant))
         completion, iid, batched, constant = min(choices)
         added = batched + max(0.0, constant - constants[iid])
@@ -368,13 +372,15 @@ class SplitScorer:
         constants: dict[str, float] = {}
         prompts: dict[str, int] = {}
         resident_prefill = 0.0
+        corrections = {inst.iid: self.monitor.prefill_correction(inst.iid) for inst in pool}
         for inst in pool:
             profile = profiles[inst.iid]
-            resident = resident_prefill_seconds(profile, inst)
+            correction = corrections[inst.iid]
+            resident = resident_prefill_seconds(profile, inst) * correction
             penalty = health.penalty_s if health is not None and inst.iid in probation else 0.0
             loads[inst.iid] = resident + penalty
             prompts[inst.iid] = len(inst.prefill)
-            constants[inst.iid] = max(
+            constants[inst.iid] = correction * max(
                 (prefill_terms(profile, r)[1] for r in inst.prefill.values()), default=0.0
             )
             resident_prefill += resident
@@ -384,7 +390,7 @@ class SplitScorer:
         queued_prefill = 0.0
         for row, (completion, added) in zip(
             waiting,
-            queue_prefill(waiting, profiles, loads, constants, prompts),
+            queue_prefill(waiting, profiles, loads, constants, prompts, corrections),
             strict=True,
         ):
             queued_prefill += added
@@ -454,7 +460,7 @@ class SplitScorer:
             loads[inst.iid] = running + penalty
             prompts[inst.iid] = sum(1 for r in inst.prefill.values() if r.rid not in seat_waiting)
             if profile is not None:
-                constants[inst.iid] = max(
+                constants[inst.iid] = self.monitor.prefill_correction(inst.iid) * max(
                     (
                         prefill_terms(profile, r)[1]
                         for r in inst.prefill.values()
@@ -478,7 +484,10 @@ class SplitScorer:
                 (r for r in waiting if r.phase is Phase.PREFILL),
                 key=lambda r: r.arrived_at if r.arrived_at is not None else now,
             )
-            queue = queue_prefill(arrivals, prefill_profiles, loads, constants, prompts)
+            corrections = {iid: self.monitor.prefill_correction(iid) for iid in prefill_profiles}
+            queue = queue_prefill(
+                arrivals, prefill_profiles, loads, constants, prompts, corrections
+            )
             queued_prefill = math.fsum(added for _, added in queue)
             resident_prefill += queued_prefill
         pending = [r for inst in instances for r in inst.prefill.values()] + list(waiting)

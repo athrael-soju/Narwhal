@@ -22,6 +22,7 @@ from ...types import RoleModel
 from ..launch_engine import checkpoint as checkpoint_manifest
 from ..launch_engine.accelerators import HCA_COUNTERS_MISSING, hca_counter_errors
 from ..launch_engine.backend import EngineLauncher, ModelFormats, engine_backend
+from ..launch_engine.plan import option
 from ..pipeline.commands import Shell
 from ..spec import router_settings, topology
 from ..spec.hosts import SSH, Host, load_hosts, parallel
@@ -106,6 +107,22 @@ print(
 def value(env: Mapping[str, str], node: int, field: str, default: str = "") -> str:
     """Setting of an engine node, from its own variable or from the fleet-wide one."""
     return env.get(f"NARWHAL_NODE_{node}_{field}", env.get(f"NARWHAL_{field}", default))
+
+
+def nccl_port(env: Mapping[str, str], node: int, default: str = "") -> str | None:
+    """NCCL port of an engine from its engine arguments or its own, None for another backend."""
+    try:
+        flag = engine_backend(env.get("NARWHAL_ENGINE_BACKEND")).engine_launcher().nccl_port_flag
+    except ValueError:
+        return None
+    if flag is None:
+        return None
+    try:
+        args = json.loads(value(env, node, "ENGINE_ARGS", "[]"))
+    except json.JSONDecodeError:
+        args = []
+    chosen = option(args, flag) if isinstance(args, list) else None
+    return chosen or value(env, node, "NCCL_PORT", default)
 
 
 def rdma_ports(env: Mapping[str, str], node: int) -> list[str]:
@@ -368,7 +385,12 @@ def build_records(
             product = products.pop()
             shapes.add((product, len(selected), tp))
             try:
-                runtime = engine.discovered_runtime(observed, partial(value, env, node), connector)
+                # Only the engine's GPUs. The fleet has one GPU product, so every engine gets
+                # the same settings that depend on the GPU.
+                allocation = {**observed, "gpus": selected}
+                runtime = engine.discovered_runtime(
+                    allocation, partial(value, env, node), connector
+                )
             except ValueError as error:
                 raise ValueError(f"{role}: {error}") from None
             if domains := env.get(router_settings.MEDIA_ENV):
@@ -532,11 +554,12 @@ def derive_topology(env: Mapping[str, str], hosts: Sequence[Host], ssh: Shell) -
             topology.network(machine, observed[host.id], False)
     found = topology.derive(env, machines, engines)
     _one_product(found, observed)
+    found.nvlink = topology.nvlink_mesh(machines, engines, env)
     return found
 
 
 def _one_product(found: topology.Derived, observed: Mapping[str, Mapping[str, Any]]) -> None:
-    """Check that the GPUs of every engine, and of the whole fleet, are of one product."""
+    """Check that every engine's GPUs, and the fleet's, are of one product, and record it."""
     products: dict[str, tuple[str, str]] = {}
     for engine in found.engines:
         role, host = engine["role"], engine["machine"]
@@ -567,6 +590,7 @@ def _one_product(found: topology.Derived, observed: Mapping[str, Mapping[str, An
             "of one product with its spec.engines.launch entry NARWHAL_NODE_<n>_GPU_IDS, or "
             "leave the hosts of the other product out of the fleet"
         )
+    found.gpu_product = next((name for name, _ in products.values()), "")
 
 
 def discover(env: Mapping[str, str], out: Path, shell: Callable[[SSH], Any] | None = None) -> Path:

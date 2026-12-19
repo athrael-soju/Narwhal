@@ -371,6 +371,7 @@ def test_node_ports_takes_the_engine_own_ports_then_the_fleet_ports_then_the_def
         "engine": 7001,
         "attestation": 9100,
         "sideChannel": 5601,
+        "nccl": 5701,
         "ucxTcpPortRange": "20000-20099",
     }
     assert fleet_env.node_ports(engines, 2)["engine"] == 8002

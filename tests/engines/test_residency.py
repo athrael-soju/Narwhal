@@ -225,6 +225,18 @@ def test_short_pages_publish_as_blocks_of_the_minimum_token_count():
     assert len(resident(found)) == 1
 
 
+def test_an_evicted_page_of_the_minimum_token_count_leaves_the_index():
+    tokens = tuple(range(128))
+    ids = block_identities(NAMESPACE, tokens, 64)
+    found = index([store((1, 2), tokens, size=64, medium="GPU")], min_block_tokens=64)
+
+    found.apply(1, [RemovedBlocks((2,), medium="GPU")])
+
+    assert resident(found) == [ids[0].hex()]
+    assert found.changes_after(0).changes[0]["groups"]["None"]["removed"] == [ids[1].hex()]
+    assert found.cached_prefix_blocks(ids) == 1
+
+
 def test_pages_continue_a_run_across_store_events():
     first = store((1,), (1, 2), size=2)
     second = store((2, 3, 4), (3, 4, 5, 6, 7, 8), size=2, parent=1)

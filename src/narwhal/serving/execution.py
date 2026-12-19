@@ -305,12 +305,12 @@ def _price_admission(state: RequestLifecycle, prefill: Instance) -> float:
     elapsed = max(0.0, router._clock() - state.arrived)
     profile = router.profiles.get(prefill.iid)
     lends = scheduler.prefill_on_decode and prefill.role is Role.DECODE
+    correction = router.monitor.prefill_correction(prefill.iid)
     own = (
         None
         if profile is None
-        else profile.prefill_time(req.input_len)
-        if lends
-        else prefill_seconds(profile, req)
+        else correction
+        * (profile.prefill_time(req.input_len) if lends else prefill_seconds(profile, req))
     )
     waits = scheduler.lent_waits()
     finite = math.isfinite(placement)
@@ -324,6 +324,7 @@ def _price_admission(state: RequestLifecycle, prefill: Instance) -> float:
         "attempt": state.attempts + 1,
         "backlog_s": placement - own if finite and own is not None else None,
         "own_prefill_s": own,
+        "prefill_correction": correction,
         "elapsed_s": elapsed,
         "handoff_s": handoff,
         "decode_wait_s": decode_wait,
@@ -439,9 +440,10 @@ async def _run_prefill(
         _failed_leg(state, prefill, exc, decode=False)
         raise
     finally:
-        state.record_upstream_time("prefill", began)
+        served_s = state.record_upstream_time("prefill", began)
     state.prefilled_at = router._clock()
     router.scheduler.record_answer(prefill.iid, "prefill")
+    router.monitor.prefill_served(prefill.iid, state.request.rid, served_s, attempt=state.attempts)
     router.monitor.first_token(prefill.iid, state.request.rid)
     return result
 

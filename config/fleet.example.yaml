@@ -12,8 +12,9 @@ spec:
       name: served-model
       treeSha256: "0000000000000000000000000000000000000000000000000000000000000000"
     fabricInterface: eth1
-    # Engine n takes engine port 8000+n, attestation port 9000+n, side-channel port 5600+n and UCX
-    # TCP ports from 20000+100(n-1) unless engines.ports, or ports in its entry, sets them.
+    # Engine n takes engine port 8000+n, attestation port 9000+n, side-channel port 5600+n, NCCL
+    # port 5700+n (SGLang only) and UCX TCP ports from 20000+100(n-1) unless engines.ports, or
+    # ports in its entry, sets them.
     nodes:
       - node: host-a
       - node: host-b

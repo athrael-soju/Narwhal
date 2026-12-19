@@ -8,8 +8,11 @@ import pytest
 
 from narwhal.deployment.capacity.feasibility import (
     HEADROOM,
+    ONE_HOST_NVLINK,
     ONE_HOST_TCP,
     PREFILL_FLOPS_PER_GPU,
+    TRANSFER,
+    Measured,
     MissingField,
     ModelShape,
     calibrated,
@@ -22,6 +25,7 @@ from narwhal.deployment.capacity.feasibility import (
     slo_targets,
     terms,
 )
+from narwhal.deployment.launch_engine.plan import MAX_DISCOVERED_CONTEXT
 from narwhal.profiling.calibration import CANDIDATE_PAD_S, MIN_OUTPUT_TOKENS, P99_FACTOR
 from narwhal.profiling.model import nominal_profile
 from narwhal.profiling.store import ProfileStore
@@ -645,16 +649,26 @@ def test_one_host_estimate_prices_the_measured_term_up_to_its_longest_length():
 
 
 @pytest.mark.parametrize(
-    ("env", "measured", "path"),
+    ("env", "measured", "nvlink", "path"),
     [
         pytest.param(
             ONE_HOST_ENV,
+            False,
             False,
             "moves between the GPUs of one host before the first token, at the default 3 GB/s",
             id="one-host",
         ),
         pytest.param(
             ONE_HOST_ENV,
+            False,
+            True,
+            "moves between the GPUs of one host over NVLink before the first token, at the "
+            "default 12 GB/s",
+            id="one-nvlink-host",
+        ),
+        pytest.param(
+            ONE_HOST_ENV,
+            True,
             True,
             "moves between the GPUs of one host before the first token, with the delay and rate "
             "that narwhal fits to the run's first-token calibration",
@@ -663,20 +677,23 @@ def test_one_host_estimate_prices_the_measured_term_up_to_its_longest_length():
         pytest.param(
             ONE_HOST_ENV | {"NARWHAL_TRANSFER_TRANSPORT": "ucx_rdma"},
             False,
+            True,
             "crosses ucx_rdma before the first token",
             id="one-host-rdma",
         ),
         pytest.param(
             ENV | {"NARWHAL_TRANSFER_TRANSPORT": "ucx_tcp"},
             False,
+            True,
             "crosses ucx_tcp before the first token",
             id="network",
         ),
     ],
 )
-def test_unmet_deadline_names_kv_path(env, measured, path):
+def test_unmet_deadline_names_kv_path(env, measured, nvlink, path):
     shape = ModelShape.of(CONFIG)
-    found = settings(env | {"NARWHAL_TENSOR_PARALLEL_SIZE": "8", "NARWHAL_TTFT_S": "0.5"})
+    found = settings(env | {"NARWHAL_TENSOR_PARALLEL_SIZE": "8", "NARWHAL_TTFT_S": "0.4"})
+    found = replace(found, nvlink=nvlink)
     if measured:
         document = calibration((256, 256, 0.9), (2048, 2048, 1.2))
         found = replace(found, measured=calibrated(shape, document, found.lengths))
@@ -693,6 +710,169 @@ def test_estimate_without_a_target_derives_it_with_the_headroom():
 
     assert found.verdict == "derived"
     assert "<NARWHAL_TTFT_S> is not set" in found.message
+
+
+# The layout of Qwen3.5-27B: three linear-attention layers to each full-attention layer.
+HYBRID_27B = {
+    "hidden_size": 5120,
+    "intermediate_size": 17408,
+    "num_hidden_layers": 64,
+    "num_attention_heads": 24,
+    "num_key_value_heads": 4,
+    "head_dim": 256,
+    "layer_types": ["linear_attention"] * 3 + ["full_attention"],
+    "linear_num_key_heads": 16,
+    "linear_num_value_heads": 48,
+    "linear_key_head_dim": 128,
+    "linear_value_head_dim": 128,
+    "linear_conv_kernel_dim": 4,
+    "max_position_embeddings": 262144,
+    "dtype": "bfloat16",
+}
+HYBRID_27B["layer_types"] = HYBRID_27B["layer_types"] * 16
+# One SSH host of TP1 engines with a 2.1 s TTFT target, whose margin and router overhead sum
+# to 0.15 s.
+B200_FLEET = ONE_HOST_ENV | {
+    "NARWHAL_TTFT_S": "2.1",
+    "NARWHAL_FIRST_TOKEN_MARGIN_S": "0.15",
+    "NARWHAL_CALIBRATION_INPUT_TOKENS": "1024,16382,30720",
+}
+
+
+@pytest.mark.parametrize("gpu", ["NVIDIA B200", "NVIDIA GB200"])
+def test_a_b200_prices_prefill_near_the_time_its_engines_serve(gpu):
+    found = estimate(ModelShape.of(HYBRID_27B), replace(settings(B200_FLEET), gpu=gpu))
+    prefill = terms(ModelShape.of(HYBRID_27B), found.settings, 16382).prefill_s
+
+    # Engines served a 16,382-token prompt of this model in 0.77 to 0.90 s.
+    assert prefill == pytest.approx(0.8, rel=0.3)
+    assert found.data()["prefill_source"] == "gpu_model"
+    assert f"at 900 TFLOPS for each {gpu}" in found.message
+
+
+@pytest.mark.parametrize(
+    ("gpu", "rate"),
+    [
+        ("NVIDIA H100 80GB HBM3", 302.4e12),
+        ("NVIDIA H200", 302.4e12),
+        ("NVIDIA GH200 480GB", 302.4e12),
+        ("NVIDIA A100-SXM4-80GB", 124.8e12),
+        ("NVIDIA L40S", None),
+        ("NVIDIA RTX A1000", None),
+        ("", None),
+    ],
+)
+def test_the_prefill_rate_is_a_share_of_the_peak_of_the_gpu_model(gpu, rate):
+    assert replace(settings(ENV), gpu=gpu).prefill_rate() == (
+        None if rate is None else pytest.approx(rate)
+    )
+
+
+@pytest.mark.parametrize("gpu", ["", "NVIDIA L40S"])
+def test_an_unknown_gpu_keeps_the_default_prefill_rate(gpu):
+    shape = ModelShape.of(HYBRID_27B)
+
+    found = estimate(shape, replace(settings(B200_FLEET), gpu=gpu))
+
+    assert found.data()["prefill_s"] == pytest.approx(15.256, abs=1e-3)
+    assert terms(shape, found.settings, 16382).prefill_s == pytest.approx(7.674, abs=1e-3)
+    assert found.data()["prefill_source"] == "default"
+    assert "at the default 100 TFLOPS for each GPU" in found.message
+    assert found.longest_fit == 2838
+
+
+def test_a_b200_fleet_fits_longer_calibration_lengths_than_the_default_rate():
+    shape = ModelShape.of(HYBRID_27B)
+    found = replace(settings(B200_FLEET), gpu="NVIDIA B200")
+
+    assert estimate(shape, settings(B200_FLEET)).longest_fit == 2838
+    assert longest_fit(shape, found) == MAX_DISCOVERED_CONTEXT - MIN_OUTPUT_TOKENS == 16382
+
+
+@pytest.mark.parametrize(
+    ("measured", "transfer"),
+    [
+        pytest.param(None, ONE_HOST_NVLINK, id="default"),
+        pytest.param(Measured(0.01, 500e9, 4096), (0.01, 500e9), id="calibrated"),
+    ],
+)
+def test_one_host_with_nvlink_prices_the_kv_transfer_from_the_nvlink_fits(measured, transfer):
+    found = replace(settings(ONE_HOST_ENV), measured=measured)
+
+    assert found.transfer() == (ONE_HOST_TCP if measured is None else transfer)
+    assert replace(found, nvlink=True).transfer() == transfer
+    for env in (ENV, ONE_HOST_ENV | {"NARWHAL_TRANSFER_TRANSPORT": "ucx_rdma"}):
+        priced = settings(env)
+        assert replace(priced, nvlink=True).transfer() == TRANSFER[priced.transport]
+
+
+def test_a_b200_fleet_on_one_nvlink_host_no_longer_exceeds_at_30720_tokens_on_a_first_plan():
+    shape = ModelShape.of(HYBRID_27B)
+    found = replace(settings(B200_FLEET), gpu="NVIDIA B200")
+
+    without, linked = estimate(shape, found), estimate(shape, replace(found, nvlink=True))
+
+    assert without.verdict == "exceeds"
+    # Today's 3 GB/s transfer: 1.2 * (0.05 + 2.167 GB / 3 GB/s) + 0.5 + 0.15.
+    assert without.data()["deadline_s"] == pytest.approx(1.577, abs=1e-3)
+    assert (without.data()["nvlink"], linked.data()["nvlink"]) == (False, True)
+    assert linked.verdict in ("fits", "close")
+
+
+@pytest.mark.parametrize(
+    ("context", "fit"),
+    [
+        pytest.param({}, MAX_DISCOVERED_CONTEXT - MIN_OUTPUT_TOKENS, id="launch-default"),
+        pytest.param({"NARWHAL_CONTEXT_LENGTH": "8192"}, 8192 - MIN_OUTPUT_TOKENS, id="shorter"),
+        pytest.param({"NARWHAL_CONTEXT_LENGTH": "32768"}, None, id="longer"),
+    ],
+)
+def test_the_fleet_context_length_bounds_the_longest_fit(context, fit):
+    shape = ModelShape.of(HYBRID_27B)
+    found = replace(settings(B200_FLEET | context), gpu="NVIDIA B200", nvlink=True)
+
+    longest = longest_fit(shape, found)
+
+    if fit is None:
+        assert MAX_DISCOVERED_CONTEXT < longest < max(found.lengths)
+        assert terms(shape, found, longest).total_s <= found.ttft_s
+    else:
+        assert longest == fit
+
+
+def test_a_b200_fleet_with_a_calibrated_transfer_no_longer_exceeds_at_30720_tokens():
+    shape = ModelShape.of(HYBRID_27B)
+    # A transfer between the GPUs of one host, measured up to 30,720 tokens.
+    measured = replace(settings(B200_FLEET), measured=Measured(0.05, 50e9, 30720))
+
+    assert estimate(shape, measured).verdict == "exceeds"
+    assert estimate(shape, replace(measured, gpu="NVIDIA B200")).verdict in ("fits", "close")
+
+
+def test_engine_profiles_price_prefill_with_the_slowest_engines_curve():
+    shape = ModelShape.of(HYBRID_27B)
+    fast, slow = (
+        replace(
+            nominal_profile(
+                iid,
+                prefill_token_s=token_s,
+                token_interval_s=0.02,
+                kv_capacity_tokens=100000,
+                max_requests=8,
+            ),
+            ttft_a=2e-10,
+            ttft_c=0.03,
+        )
+        for iid, token_s in (("n1", 4.0e-5), ("n2", 4.4e-5))
+    )
+    found = replace(settings(B200_FLEET), gpu="NVIDIA B200", profiles=(fast, slow))
+
+    estimated = estimate(shape, found)
+
+    assert estimated.data()["prefill_s"] == pytest.approx(slow.prefill_time(30720))
+    assert terms(shape, found, 16382).prefill_s == pytest.approx(0.8, rel=0.3)
+    assert estimated.data()["prefill_source"] == "profile"
+    assert "from the profile of the slowest engine" in estimated.message
 
 
 @pytest.mark.parametrize(

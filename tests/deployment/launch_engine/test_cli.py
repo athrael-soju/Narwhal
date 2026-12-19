@@ -10,7 +10,7 @@ import pytest
 from narwhal.deployment.launch_engine.backend import CacheMeasurement
 from narwhal.deployment.launch_engine.cli import capture_backends, main
 
-from .conftest import with_settings, write_checked
+from .conftest import write_checked
 
 CID = "c" * 64
 
@@ -133,24 +133,6 @@ def test_json_format_reports_a_refused_check_as_invalid_input(prepared_kubernete
     result = json.loads(capsys.readouterr().out)
     assert (status, result["status"]) == (2, "invalid_input")
     assert "--pod-evidence" in result["errors"][0]["message"]
-
-
-@pytest.fixture
-def sglang_record(record):
-    """Launch record of an SGLang engine."""
-    return with_settings(
-        record,
-        {
-            "runtime": {
-                "backend": "sglang",
-                "expected_packages": {"sglang": "0.5.0", "mooncake-transfer-engine": "0.3.0"},
-                "model_dtype": "bfloat16",
-                "kv_cache_dtype": "auto",
-                "kv_events": False,
-                "decode_cuda_graph_memory_gb": 2,
-            }
-        },
-    )
 
 
 @pytest.mark.parametrize("action", ["measure-cache", "capture-cache"])

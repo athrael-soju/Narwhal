@@ -1,4 +1,4 @@
-"""Request residency and decode timing of each engine."""
+"""Request residency, decode timing and served prefill time of each engine."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ from itertools import islice
 from ..profiling.model import Profile
 from ..profiling.store import ProfileStore
 from ..types import Instance, Phase, Request, Role
-from .prefill import queued_prefill_ends, queued_prefill_seconds
+from .prefill import prefill_seconds, queued_prefill_ends, queued_prefill_seconds
 
 # A decode leg counts as queued while another request on its engine had a token this recently.
 QUEUED_PROGRESS_S = 1.0
@@ -62,6 +62,50 @@ class _Window:
 
 
 @dataclass
+class _PrefillWindow:
+    """Served and priced seconds of the prefill legs that ran alone, and the prefill correction."""
+
+    served_s: float = 0.0
+    priced_s: float = 0.0
+    count: int = 0
+    correction: float = 1.0
+
+    def add(self, served_s: float, priced_s: float) -> None:
+        self.served_s += served_s
+        self.priced_s += priced_s
+        self.count += 1
+
+    def roll(
+        self,
+        *,
+        correction_min: float,
+        correction_max: float,
+        correction_alpha: float,
+        correction_min_samples: int,
+    ) -> None:
+        # An engine serves far fewer prefill legs than output tokens, so the legs of an interval
+        # stay in the window until they reach the minimum count.
+        if self.count < correction_min_samples or self.priced_s <= 0.0:
+            return
+        # A ratio of sums weights each leg by its priced time, so the long prompts, which come
+        # nearest the TTFT budget, count the most.
+        observed = self.served_s / self.priced_s
+        bounded = max(correction_min, min(correction_max, observed))
+        self.correction += correction_alpha * (bounded - self.correction)
+        self.served_s = self.priced_s = 0.0
+        self.count = 0
+
+
+@dataclass
+class _PrefillLeg:
+    """Engine and profile price of a prefill leg in flight, and whether it runs alone there."""
+
+    iid: str
+    priced_s: float | None
+    alone: bool
+
+
+@dataclass
 class _LentWindow:
     """Time span in which a decode engine runs a borrowed prefill."""
 
@@ -94,7 +138,13 @@ class _PriceWindow:
 
 
 def _lent_spans(
-    profile: Profile, legs: list[Request], start: float, now: float, *, warm: bool = True
+    profile: Profile,
+    legs: list[Request],
+    start: float,
+    now: float,
+    *,
+    warm: bool = True,
+    correction: float = 1.0,
 ) -> list[tuple[float, float]]:
     """Spans in which a decode engine runs borrowed prefills, end to end in send order.
 
@@ -106,7 +156,8 @@ def _lent_spans(
     spans: list[tuple[float, float]] = []
     cursor = start
     before = 0.0
-    for end in queued_prefill_ends(profile, legs, warm=warm):
+    for predicted in queued_prefill_ends(profile, legs, warm=warm):
+        end = predicted * correction
         stop = cursor + end - before if spans else max(now, cursor + end - before)
         spans.append((cursor, stop))
         cursor, before = stop, end
@@ -114,7 +165,7 @@ def _lent_spans(
 
 
 class InstanceMonitor:
-    """Tracker of the requests on each engine and of observed decode timing."""
+    """Tracker of the requests on each engine and of observed decode and prefill timing."""
 
     def __init__(
         self,
@@ -125,6 +176,10 @@ class InstanceMonitor:
         decode_correction_max: float = 2.0,
         decode_correction_alpha: float = 0.2,
         decode_correction_min_samples: int = 8,
+        prefill_correction_min: float = 1.0,
+        prefill_correction_max: float = 2.0,
+        prefill_correction_alpha: float = 0.2,
+        prefill_correction_min_samples: int = 8,
     ) -> None:
         self._clock = clock
         self.profiles = profiles
@@ -132,12 +187,18 @@ class InstanceMonitor:
         self.decode_correction_max = decode_correction_max
         self.decode_correction_alpha = decode_correction_alpha
         self.decode_correction_min_samples = decode_correction_min_samples
+        self.prefill_correction_min = prefill_correction_min
+        self.prefill_correction_max = prefill_correction_max
+        self.prefill_correction_alpha = prefill_correction_alpha
+        self.prefill_correction_min_samples = prefill_correction_min_samples
         self.instances: dict[str, Instance] = {}
         self.waiting: dict[str, Request] = {}
         self.on_capacity_change: Callable[[], None] = lambda: None
         self.sequence_limit: Callable[[str], int] = lambda iid: 0
         self._windows: dict[str, _Window] = {}
         self._handoffs: dict[str, _Window] = {}
+        self._prefill_windows: dict[str, _PrefillWindow] = {}
+        self._prefill_legs: dict[str, _PrefillLeg] = {}
         self._decode_tokens: dict[str, int] = {}
         self._decoding: dict[str, list[int]] = {}
         self._decoding_on: dict[str, str] = {}
@@ -165,6 +226,7 @@ class InstanceMonitor:
         self.instances[instance.iid] = instance
         self._windows[instance.iid] = _Window()
         self._handoffs[instance.iid] = _Window()
+        self._prefill_windows[instance.iid] = _PrefillWindow()
         self._prices[instance.iid] = _PriceWindow(anchor=now, window_start=now)
         self._decode_tokens[instance.iid] = instance.decode_tokens()
         self._decoding[instance.iid] = [0, 0]
@@ -188,11 +250,14 @@ class InstanceMonitor:
             self._calibrated.pop(rid, None)
         for rid in [rid for rid, (on, _) in self._leg_began.items() if on == iid]:
             del self._leg_began[rid]
+        for rid in [rid for rid, leg in self._prefill_legs.items() if leg.iid == iid]:
+            del self._prefill_legs[rid]
         self._served_began.pop(iid, None)
         for table in (
             self._warm_at,
             self._windows,
             self._handoffs,
+            self._prefill_windows,
             self._prices,
             self._decode_tokens,
             self._decoding,
@@ -259,14 +324,14 @@ class InstanceMonitor:
         }
 
     def running_prefill_seconds(self, iid: str, waiting: set[str] | None = None) -> float:
-        """Resident prefill time of an engine, without the requests that wait for a decode seat."""
+        """Corrected resident prefill time of an engine, without requests that wait for a seat."""
         profile = self.profiles.get(iid) if self.profiles is not None else None
         prefill = self.instances[iid].prefill
         if profile is None or not prefill:
             return 0.0
         waiting = self.seat_waiting() if waiting is None else waiting
         running = (r for r in prefill.values() if r.rid not in waiting)
-        return queued_prefill_seconds(profile, running)
+        return queued_prefill_seconds(profile, running) * self.prefill_correction(iid)
 
     def _reprice_prefill(self, request: Request) -> None:
         iid = request.prefill_instance
@@ -280,6 +345,7 @@ class InstanceMonitor:
         self.sent(iid)
         if request.phase is Phase.PREFILL:
             self._prefill_sent.get(iid, set()).discard(request.rid)
+            self._prefill_legs.pop(request.rid, None)
             inst.prefill[request.rid] = request
             request.prefill_instance = iid
             if iid in self._lent:
@@ -291,6 +357,7 @@ class InstanceMonitor:
             if replaced is not None:
                 self._decode_tokens[iid] -= replaced.length
                 self._stop_decoding(iid, replaced)
+            self._share_prefill(iid, self._prefill_sent.get(iid, ()))
             inst.decode[request.rid] = request
             self._decode_tokens[iid] += request.length
             self._decode_ended.discard(request.rid)
@@ -311,11 +378,49 @@ class InstanceMonitor:
         inst.prefill.clear()
         inst.prefill.update(legs)
         self._prefill_sent[iid] = {*sent, rid}
-        if legs[rid].borrowed:
+        self._share_prefill(iid, sent)
+        profile = self.profiles.get(iid) if self.profiles is not None else None
+        leg = legs[rid]
+        # A borrowed leg runs beside the lender's decode streams, which its price leaves out. A
+        # leg whose decode leg waits for a sequence seat sends a prompt that waits for that seat.
+        self._prefill_legs[rid] = _PrefillLeg(
+            iid,
+            None if profile is None or leg.borrowed else prefill_seconds(profile, leg),
+            alone=not sent and not inst.decode and rid not in self.seat_waiting(),
+        )
+        if leg.borrowed:
             self._relend(iid)
+
+    def _share_prefill(self, iid: str, rids: Iterable[str]) -> None:
+        """Mark prefill legs in flight on an engine as sharing it with other work."""
+        for rid in rids:
+            leg = self._prefill_legs.get(rid)
+            if leg is not None and leg.iid == iid:
+                leg.alone = False
+
+    def prefill_served(self, iid: str, rid: str, served_s: float, *, attempt: int) -> None:
+        """Count a first-attempt prefill leg that ran alone on its engine toward its correction."""
+        leg = self._prefill_legs.pop(rid, None)
+        window = self._prefill_windows.get(iid)
+        if (
+            leg is None
+            or window is None
+            or leg.iid != iid
+            or not leg.alone
+            or attempt != 1
+            or not leg.priced_s
+        ):
+            return
+        window.add(served_s, leg.priced_s)
+
+    def prefill_correction(self, iid: str) -> float:
+        """Smoothed ratio of the served prefill time of an engine to its profile price."""
+        window = self._prefill_windows.get(iid)
+        return 1.0 if window is None else window.correction
 
     def first_token(self, iid: str, rid: str) -> None:
         """Record the first token of a request, which ends its prefill."""
+        self._prefill_legs.pop(rid, None)
         if iid not in self.instances:
             self._prefilled_at[rid] = self._last_token[rid] = self._clock()
             return
@@ -431,6 +536,9 @@ class InstanceMonitor:
             self._calibrated.pop(rid, None)
         if self._leg_began.get(rid, (iid,))[0] == iid:
             self._leg_began.pop(rid, None)
+        leg = self._prefill_legs.get(rid)
+        if leg is not None and leg.iid == iid:
+            del self._prefill_legs[rid]
         if inst is None:
             self._last_token.pop(rid, None)
             self._prefilled_at.pop(rid, None)
@@ -486,7 +594,7 @@ class InstanceMonitor:
         self._prune_lent(iid)
 
     def lent_prefill_s(self, iid: str, added: Request | None = None) -> float:
-        """Cold-priced seconds until an engine finishes its resident lent prefills (and `added`)."""
+        """Corrected cold-priced seconds until an engine's lent prefills (and `added`) finish."""
         inst = self.instances.get(iid)
         profile = self.profiles.get(iid) if self.profiles is not None else None
         if inst is None or profile is None:
@@ -499,7 +607,10 @@ class InstanceMonitor:
         now = self._clock()
         starts = {w.rid: w.start for w in self._lent.get(iid, ()) if w.rid is not None}
         start = min(starts.get(legs[0].rid, now), now)
-        return max(0.0, _lent_spans(profile, legs, start, now, warm=False)[-1][1] - now)
+        spans = _lent_spans(
+            profile, legs, start, now, warm=False, correction=self.prefill_correction(iid)
+        )
+        return max(0.0, spans[-1][1] - now)
 
     def leg_started(
         self, iid: str, rid: str, limit_s: float | None, *, calibrated_s: float | None = None
@@ -692,6 +803,13 @@ class InstanceMonitor:
                 correction_max=self.decode_correction_max,
                 correction_alpha=self.decode_correction_alpha,
                 correction_min_samples=self.decode_correction_min_samples,
+            )
+        for prefill in self._prefill_windows.values():
+            prefill.roll(
+                correction_min=self.prefill_correction_min,
+                correction_max=self.prefill_correction_max,
+                correction_alpha=self.prefill_correction_alpha,
+                correction_min_samples=self.prefill_correction_min_samples,
             )
         for h in self._handoffs.values():
             h.published = h.total_s / h.count if h.count else 0.0

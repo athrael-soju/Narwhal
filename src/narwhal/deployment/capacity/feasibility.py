@@ -11,6 +11,7 @@ from typing import Any
 
 from ...profiling.calibration import CANDIDATE_PAD_S, MIN_OUTPUT_TOKENS, P99_FACTOR, is_finite
 from ...profiling.fitting import MAX_PREFILL_FIT_MAPE
+from ...profiling.model import Profile
 from ...profiling.store import ProfileStore
 from ..launch_engine.plan import (
     DEFAULT_KV_CACHE_DTYPE,
@@ -26,8 +27,25 @@ TRANSFER: dict[str, tuple[float, float]] = {
     "ucx_rdma": (0.05, 10e9),
 }
 ONE_HOST_TCP = (0.05, 3e9)
+# One SSH host with NVLink between the GPUs of every engine. The values come from the
+# first-token calibrations of 29 one-host 8x B200 fleets, from 2026-12-16 to 2026-12-18. vLLM
+# over NIXL fitted delays up to 0.037 s and rates down to 12.9 GB/s. SGLang over Mooncake
+# nvlink_intra fitted up to 0.014 s and down to 324 GB/s. The fits leave out each engine pair's
+# first transfer, which took up to 0.17 s. The default rounds the largest delay up and the
+# slowest rate down.
+ONE_HOST_NVLINK = (0.04, 12e9)
 ONE_HOST, NETWORK = "one host", "network"
 PREFILL_FLOPS_PER_GPU = 100e12
+# Share of a GPU's dense BF16 peak that the estimate expects prefill to reach. B200 engines
+# prefilled a 16,382-token prompt of a 27B hybrid model at 38% to 44% of it.
+PREFILL_PEAK_SHARE = 0.4
+# Dense BF16 peak in FLOP/s of the slowest variant of each GPU model that a GPU name matches.
+DENSE_BF16_PEAKS = (
+    (re.compile(r"\bG?B200\b"), 2.25e15),
+    (re.compile(r"\bG?H[12]00\b"), 756e12),
+    (re.compile(r"\bA100\b"), 312e12),
+)
+PROFILE, GPU_MODEL, DEFAULT = "profile", "gpu_model", "default"
 MARGIN = 0.25
 HEADROOM = round(1 / (1 - MAX_PREFILL_FIT_MAPE), 6)
 CONFIGURED, DERIVED = "configured", "derived"
@@ -277,7 +295,8 @@ class ModelShape:
     it keeps. `windows` holds the window and the KV bytes per token of each layer that keeps a
     window. `kv_fixed_bytes` holds the recurrent states. `every_layer` is set when the config
     names a layout the estimate does not read, so the KV counts every layer as full attention,
-    and `states_left_out` when that config may also name recurrent layers.
+    and `states_left_out` when that config may also name recurrent layers. `context` is the
+    context length that the config declares.
     """
 
     full_layers: float
@@ -355,7 +374,7 @@ class ModelShape:
             head_dim,
             found.per_token,
             active,
-            min(model_context_length(dict(config)), MAX_DISCOVERED_CONTEXT),
+            model_context_length(dict(config)),
             found.fixed,
             found.windows,
             every_layer,
@@ -367,11 +386,11 @@ class ModelShape:
         windows = sum(min(tokens, window) * size for window, size in self.windows)
         return tokens * self.kv_bytes_per_token + windows + self.kv_fixed_bytes
 
-    def prefill_s(self, tokens: int, gpus: int) -> float:
-        """Estimated prefill time of a prompt on a number of GPUs."""
+    def prefill_s(self, tokens: int, gpus: int, rate: float = PREFILL_FLOPS_PER_GPU) -> float:
+        """Estimated prefill time of a prompt on a number of GPUs that each reach `rate` FLOP/s."""
         attended = self.full_layers * tokens + sum(min(tokens, w) for w, _ in self.windows)
         per_token = 2 * self.active_parameters + 2 * self.heads * self.head_dim * attended
-        return tokens * per_token / (PREFILL_FLOPS_PER_GPU * gpus)
+        return tokens * per_token / (rate * gpus)
 
 
 @dataclass(frozen=True)
@@ -382,6 +401,7 @@ class Terms:
     deadline_s: float
     prefill_s: float
     overhead_s: float
+    prefill_basis: str = ""
 
     @property
     def total_s(self) -> float:
@@ -392,8 +412,8 @@ class Terms:
         """The terms and their sum as one line."""
         return (
             f"first-token deadline {self.deadline_s:.3f}s + prefill of {self.tokens} tokens "
-            f"{self.prefill_s:.3f}s + router overhead {self.overhead_s:.3f}s = "
-            f"{self.total_s:.3f}s"
+            f"{self.prefill_s:.3f}s {self.prefill_basis} + router overhead "
+            f"{self.overhead_s:.3f}s = {self.total_s:.3f}s"
         )
 
 
@@ -419,13 +439,45 @@ class Settings:
     context: int | None
     path: str = NETWORK
     measured: Measured | None = None
+    gpu: str = ""
+    profiles: tuple[Profile, ...] = ()
+    nvlink: bool = False
+
+    def prefill_rate(self) -> float | None:
+        """Effective prefill FLOP/s of each GPU of the observed model, or None for another model."""
+        for pattern, peak in DENSE_BF16_PEAKS:
+            if pattern.search(self.gpu):
+                return PREFILL_PEAK_SHARE * peak
+        return None
+
+    def prefill_source(self) -> str:
+        """Source of the prefill term: the engine profiles, the GPU model or the default rate."""
+        if self.profiles:
+            return PROFILE
+        return DEFAULT if self.prefill_rate() is None else GPU_MODEL
+
+    def prefill_s(self, shape: ModelShape, tokens: int) -> float:
+        """Prefill time of a prompt on the slowest profiled engine, or from the model shape."""
+        if self.profiles:
+            return max(profile.prefill_time(tokens) for profile in self.profiles)
+        return shape.prefill_s(tokens, self.gpus, self.prefill_rate() or PREFILL_FLOPS_PER_GPU)
+
+    def prefill_basis(self) -> str:
+        """How the prefill term is priced, as a phrase."""
+        if self.profiles:
+            return "from the profile of the slowest engine"
+        rate = self.prefill_rate()
+        if rate is not None:
+            return f"at {rate / 1e12:g} TFLOPS for each {self.gpu}"
+        unknown = f", with no rate for the {self.gpu}" if self.gpu else ""
+        return f"at the default {PREFILL_FLOPS_PER_GPU / 1e12:g} TFLOPS for each GPU{unknown}"
 
     def transfer(self) -> tuple[float, float]:
         """Fixed delay and byte rate of the KV transfer path."""
         if self.transport == "ucx_tcp" and self.path == ONE_HOST:
             if self.measured is not None:
                 return self.measured.fixed_s, self.measured.bytes_per_s
-            return ONE_HOST_TCP
+            return ONE_HOST_NVLINK if self.nvlink else ONE_HOST_TCP
         return TRANSFER[self.transport]
 
     def kv_path(self) -> str:
@@ -436,9 +488,10 @@ class Settings:
                     "moves between the GPUs of one host before the first token, with the delay "
                     "and rate that narwhal fits to the run's first-token calibration"
                 )
+            link = " over NVLink" if self.nvlink else ""
             return (
-                "moves between the GPUs of one host before the first token, at the default "
-                f"{ONE_HOST_TCP[1] / 1e9:g} GB/s"
+                f"moves between the GPUs of one host{link} before the first token, at the default "
+                f"{self.transfer()[1] / 1e9:g} GB/s"
             )
         return f"crosses {self.transport} before the first token"
 
@@ -461,6 +514,8 @@ class Estimate:
             "transport": self.settings.transport,
             "path": self.settings.path,
             "gpus": self.settings.gpus,
+            "nvlink": self.settings.nvlink,
+            "prefill_source": self.settings.prefill_source(),
             "deadline_s": round(self.terms.deadline_s, 6),
             "prefill_s": round(self.terms.prefill_s, 6),
             "overhead_s": round(self.terms.overhead_s, 6),
@@ -476,7 +531,8 @@ def terms(shape: ModelShape, settings: Settings, tokens: int) -> Terms:
     fixed, rate = settings.transfer()
     first_token = fixed + shape.kv_bytes(tokens) / rate
     deadline = P99_FACTOR * first_token + CANDIDATE_PAD_S + settings.margin_s
-    return Terms(tokens, deadline, shape.prefill_s(tokens, settings.gpus), settings.overhead_s)
+    prefill = settings.prefill_s(shape, tokens)
+    return Terms(tokens, deadline, prefill, settings.overhead_s, settings.prefill_basis())
 
 
 def calibrated(
@@ -518,7 +574,8 @@ def longest_fit(shape: ModelShape, settings: Settings) -> int | None:
     target = settings.ttft_s
     if target is None:
         return None
-    context = min(settings.context or shape.context, shape.context)
+    # Without a fleet context length, the launch caps the model's context.
+    context = min(settings.context or MAX_DISCOVERED_CONTEXT, shape.context)
     high = context - MIN_OUTPUT_TOKENS
     if settings.measured is not None:
         high = min(high, settings.measured.tokens)

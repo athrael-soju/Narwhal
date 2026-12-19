@@ -163,6 +163,7 @@ def test_a_cached_prefix_places_warm_and_records_the_cold_choice(
         "evidence_sequence": 7,
         "predicted_prefill_s": pytest.approx(0.11),
         "cold_prefill_s": pytest.approx(1.01),
+        "prefill_correction": 1.0,
         "cold_choice_iid": "p0",
     }
 
@@ -308,6 +309,32 @@ def test_cheapest_own_prefill_prices_the_request_alone(build, request_for):
         pytest.approx(0.62)
     )
     assert scheduler.prefill_ready_s(request, scheduler.monitor.instances["p1"]) == 0.0
+
+
+@pytest.mark.parametrize(
+    ("ratio", "correction"), [(1.3, 1.3), (3.0, 2.0), (0.7, 1.0)], ids=["slower", "cap", "floor"]
+)
+def test_served_prefill_time_scales_the_next_prompts_prefill_prices(
+    build, request_for, serve_prefill, ratio, correction
+):
+    scheduler = build("PD")
+    p0 = scheduler.monitor.instances["p0"]
+    scheduler.monitor.dispatched("p0", request_for("queued", 500))
+    request = request_for("next", 1000)
+
+    def prices():
+        return [
+            scheduler.cost(request, p0)[1],
+            scheduler.prefill_ready_s(request, p0),
+            scheduler.cheapest_own_prefill(request),
+        ]
+
+    profiled = prices()
+    for _ in range(60):
+        serve_prefill(scheduler.monitor, "p0", ratio)
+        scheduler.monitor.roll_interval()
+
+    assert prices() == pytest.approx([correction * price for price in profiled], rel=1e-4)
 
 
 def test_prefill_borrows_idle_decode_before_busy_prefill(lending, request_for):

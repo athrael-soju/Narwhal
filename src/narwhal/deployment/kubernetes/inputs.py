@@ -308,16 +308,19 @@ def port_problems(
     for role, node in nodes.items():
         n = node_number(role)
         spans: list[tuple[str, range]] = []
-        for name, what in _ENGINE_PORTS:
-            value = discovery.value(env, n, name)
+        wanted = [(name, what, discovery.value(env, n, name)) for name, what in _ENGINE_PORTS]
+        differ = "engine, attestation and side channel"
+        nccl = discovery.nccl_port(env, n)
+        if nccl is not None:
+            wanted.append(("NCCL_PORT", "NCCL port", nccl))
+            differ = "engine, attestation, side channel and NCCL"
+        for name, what, value in wanted:
             if not value.isdecimal() or not 1 <= int(value) <= 65535:
                 problems.append(f"{role}: set NARWHAL_{name} or NARWHAL_NODE_{n}_{name} to a port")
                 continue
             port = int(value)
             if any(port in span for _, span in spans):
-                problems.append(
-                    f"{role}: its engine, attestation and side channel ports must differ"
-                )
+                problems.append(f"{role}: its {differ} ports must differ")
             spans.append((what, range(port, port + 1)))
         value = discovery.value(env, n, "UCX_TCP_PORT_RANGE")
         bounds = _PORT_RANGE.fullmatch(value)

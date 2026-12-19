@@ -180,7 +180,7 @@ For how the routers use it, see [Engine-side fence](../../concepts/router-failov
 
 The sidecar writes this MessagePack file with owner-only permissions while its index is known. On startup, it removes temporary files from unfinished writes. For recovery behavior, see [Restart of the sidecar](../../concepts/prefix-residency.md#restart-of-the-sidecar).
 
-For SGLang, `index` stores each cached page's token IDs, so the file holds cached prompts. `narwhal diagnostics collect` omits it from diagnostic bundles.
+For SGLang pages of fewer than 64 tokens, `index` stores each cached page's token IDs, so the file holds cached prompts. `narwhal diagnostics collect` omits it from diagnostic bundles.
 
 | Field | Type | Meaning |
 | --- | --- | --- |
