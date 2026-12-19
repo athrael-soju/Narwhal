@@ -166,6 +166,36 @@ def round_trip(listing: Callable[[Mapping[str, str]], str]) -> Callable[..., str
     return encode
 
 
+@pytest.fixture
+def smi() -> Callable[..., str]:
+    """Function that writes what the nvidia-smi read of a host prints: GPU rows, then a matrix."""
+
+    def write(
+        products: tuple[str, ...] = ("NVIDIA B200",) * 8,
+        unlinked: tuple[tuple[int, int], ...] = (),
+        matrix: str | None = None,
+    ) -> str:
+        rows = "".join(
+            f"{n}, {name}, GPU-{n}, 00000000:{n + 1:02X}:00.0\n" for n, name in enumerate(products)
+        )
+        if matrix is None:
+            count, cut = len(products), {frozenset(pair) for pair in unlinked}
+
+            def mark(n: int, m: int) -> str:
+                return "X" if m == n else "NS" if frozenset((n, m)) in cut else "OK"
+
+            header = " \t" + "\t".join(f"GPU{m}" for m in range(count)) + "\t\n"
+            body = "".join(
+                f" GPU{n}\t" + "\t".join(mark(n, m) for m in range(count)) + "\t\n"
+                for n in range(count)
+            )
+            legend = "\nLegend:\n\n  X    = Self\n  OK   = Status Ok\n  NS   = Not supported\n"
+            matrix = header + body + legend
+        return f"{rows}\0{matrix}"
+
+    return write
+
+
 # More stop commands than one test sends.
 STOPS = 100
 

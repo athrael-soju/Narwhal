@@ -195,7 +195,7 @@ The prefill estimate depends on the layer type. Full attention counts every prom
 The estimate prices prefill from the first of these sources that applies. Its message names the source, and the command result records it in `prefill_source`:
 
 - **`profile`**: For the SSH target, the profiles that the run's `profile` stage wrote. The stage must have passed. Its definition, its output files and the run inputs that the runner checks before reuse must be unchanged. Every engine of the fleet needs a profile, and the estimate uses the slowest engine's prefill time at that length.
-- **`gpu_model`**: For the SSH target, a rate for each GPU of the engine with the fewest GPUs. The rate depends on the GPU product that the command reads from the engine hosts in the release's host image. Until the hosts hold that image, the command takes the product from `nvidia-smi` on each engine host for a fleet that sets `spec.slo.ttftS`. If the hosts name several products, or a host names none, the estimate uses the default rate.
+- **`gpu_model`**: For the SSH target, a rate for each GPU of the engine with the fewest GPUs. The rate depends on the GPU product that the command reads from the engine hosts in the release's host image. Until the hosts hold that image, it reads the product and NVLink with `nvidia-smi`, as `discover` decides them, for a fleet that sets `spec.slo.ttftS`.
 - **`default`**: 100 TFLOPS for each GPU of the engine with the fewest GPUs. The estimate uses it for the Kubernetes target, when the command reads no GPU product, and for a product that the table below does not list.
 
 The rate for a GPU product is 40% of the dense BF16 peak of the slowest variant of its model. B200 engines prefilled a 16,382-token prompt of a 27B hybrid model at 38% to 44% of the B200 peak.
@@ -215,7 +215,7 @@ The estimate prices the KV transfer by transport:
 | `ucx_tcp`, every engine on one SSH host | 0.05 s | 3 GB/s |
 | `ucx_tcp`, every engine on one SSH host with NVLink between their GPUs | 0.04 s | 12 GB/s |
 
-For the SSH target, the command reads NVLink from the engine hosts, as `discover` does, and records in `nvlink` whether it joins the engines. The NVLink row comes from first-token calibrations of one-host B200 fleets on vLLM and SGLang. It rounds up the largest delay that they fitted and rounds down the slowest rate. The fits leave out each engine pair's first transfer, which took up to 0.17 s.
+For the SSH target, the command reads NVLink from the engine hosts, as `discover` does, and records in `nvlink` whether it joins the engines. If the command cannot read NVLink from `nvidia-smi`, it prices the transfer without NVLink. The NVLink row comes from first-token calibrations of one-host B200 fleets on vLLM and SGLang. It rounds up the largest delay that they fitted and rounds down the slowest rate. The fits leave out each engine pair's first transfer, which took up to 0.17 s.
 
 With `ucx_tcp` on one SSH host, the command prices the transfer from the run's [first-token calibration](#first-token-calibration) instead when all of these are true:
 

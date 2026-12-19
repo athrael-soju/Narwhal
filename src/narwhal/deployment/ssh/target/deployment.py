@@ -16,6 +16,7 @@ from narwhal.files import write_private
 
 from ... import remote
 from ...capacity import cache_groups, fabric
+from ...launch_engine.accelerators import nvidia_gpus, nvlink_peers
 from ...pipeline import progress, target_stages
 from ...pipeline.commands import RemoteError, RemoteTimeout
 from ...pipeline.deploy_graph import (
@@ -110,23 +111,67 @@ def planned_topology(
     return discovery.derive_topology(env, hosts, shell)
 
 
-GPU_NAMES = "nvidia-smi --query-gpu=name --format=csv,noheader"
+# The two nvidia-smi outputs that discovery reads in the host image. Like discovery, the script
+# accepts a matrix that nvidia-smi cannot print.
+GPU_TOPOLOGY = (
+    "nvidia-smi --query-gpu=index,name,uuid,pci.bus_id --format=csv,noheader && printf '\\0' "
+    "&& { nvidia-smi topo -p2p n 2> /dev/null || true; }"
+)
 
 
-def named_gpu_product(ssh: SSH, hosts: Sequence[Host]) -> str:
-    """GPU product that nvidia-smi names on every engine host, or an empty string."""
+def nvidia_smi_topology(
+    env: Mapping[str, str], ssh: SSH, hosts: Sequence[Host]
+) -> tuple[str, bool]:
+    """GPU product and NVLink of the engines from nvidia-smi on their hosts, as discover decides."""
     engine_hosts = [host for host in hosts if any(r.startswith("engine-") for r in host.roles)]
 
-    def names(host: Host) -> set[str]:
+    def read(host: Host) -> str | None:
         try:
-            output = ssh.run(host, "access", "read the GPU names with nvidia-smi", GPU_NAMES)
+            return ssh.run(host, "access", "read the GPUs with nvidia-smi", GPU_TOPOLOGY)
         except (RemoteError, RemoteTimeout):
-            return set()
-        return {line.strip() for line in output.splitlines() if line.strip()}
+            return None
 
-    found = [named for _, named in parallel(ssh, names, engine_hosts, 6)]
-    products = set().union(*found)
-    return products.pop() if len(products) == 1 and all(found) else ""
+    outputs = list(parallel(ssh, read, engine_hosts, 6))
+    observed: dict[str, dict[str, Any]] = {}
+    machines = []
+    try:
+        for host, output in outputs:
+            if output is None:
+                return "", False
+            rows, _, matrix = output.partition("\0")
+            listed, peers = nvidia_gpus(rows), nvlink_peers(matrix)
+            gpus = [
+                {"id": index, "name": name, "uuid": uuid}
+                | ({} if peers is None else {"nvlink": peers.get(index, [])})
+                for index, name, uuid, _ in listed
+            ]
+            observed[host.id] = {"gpus": gpus}
+            ids = [index for index, _, _, _ in listed]
+            machines.append(topology.Machine(host.id, host.id, ids, observed=observed[host.id]))
+        places = {
+            node_number(role): index
+            for index, host in enumerate(engine_hosts)
+            for role in host.roles
+            if role.startswith("engine-")
+        }
+        if sorted(places) != list(range(1, len(places) + 1)):
+            return "", False
+        per_engine = topology.gpus_per_engine(env)
+        engines = topology.assign(machines, [places[n] for n in sorted(places)], per_engine)
+        found = topology.Derived(
+            engines=[
+                {
+                    "role": f"engine-{engine.n}",
+                    "machine": machines[engine.machine].name,
+                    "gpu_ids": discovery.value(env, engine.n, "GPU_IDS", ",".join(engine.gpu_ids)),
+                }
+                for engine in engines
+            ]
+        )
+        discovery.one_product(found, observed)
+    except (RuntimeError, ValueError):
+        return "", False
+    return found.gpu_product, topology.nvlink_mesh(machines, engines, env)
 
 
 def refused_images(

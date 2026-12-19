@@ -30,8 +30,8 @@ CONFIG = json.dumps({"architectures": ["TestForCausalLM"]})
 PLATFORM = "narwhal-platform linux/amd64\n"
 # The script that reads the images a host holds, and not the one that pulls them.
 HELD = "(?s)(?!.*docker pull).*narwhal-platform.*"
-# The script that reads the GPU names of a host that holds no host image.
-GPU_NAMES = "(?s).*nvidia-smi --query-gpu=name .*"
+# The script that reads the GPUs of a host that holds no host image.
+GPU_READ = "(?s).*nvidia-smi --query-gpu=.*"
 # More reads of the host image than one test makes.
 READS = 100
 
@@ -45,7 +45,7 @@ def checked(fp, answer, round_trip):
         # on host B. Whether B's read ran by then depends on thread timing, so its answer must
         # not be the next one in the order of host B.
         fp.register(["ssh", fp.any(), B, fp.regex(HELD)], stdout=PLATFORM, occurrences=READS)
-        fp.register(["ssh", fp.any(), fp.regex(GPU_NAMES)], stdout=gpus, occurrences=READS)
+        fp.register(["ssh", fp.any(), fp.regex(GPU_READ)], stdout=gpus, occurrences=READS)
         answer(round_trip(a), destination=A)
         answer(round_trip(b), destination=B)
         if config is not None:
@@ -408,23 +408,28 @@ def test_plan_and_run_estimate_with_the_gpu_product_and_nvlink_that_inspection_f
     assert (status, given) == (1, [("NVIDIA B200", True)])
 
 
-B200_NAMES = "NVIDIA B200\n" * 8
 UNINSPECTED = "node-1 does not hold the release's host image yet"
 
 
-def targeted(fleet_file, ttft):
-    """Set spec.slo.ttftS and calibration lengths up to 16,384 tokens in the fleet file."""
+def targeted(fleet_file, ttft, longest=16384):
+    """Set spec.slo.ttftS and calibration lengths up to the longest in the fleet file."""
     targets = f'  slo:\n    ttftS: "{ttft}"\n    tpotS: "1"\n'
     text = fleet_file.read_text().replace("  slo:\n", targets, 1)
-    fleet_file.write_text(text.replace("[256, 8192]", "[1024, 16384]", 1))
+    fleet_file.write_text(text.replace("[256, 8192]", f"[1024, {longest}]", 1))
+
+
+def one_host(fleet_file):
+    """Leave node-2 out of the fleet file, so that both engines run on node-1."""
+    node = "      - name: node-2\n        destination: deploy@host-b\n"
+    fleet_file.write_text(fleet_file.read_text().replace(node, ""))
 
 
 @pytest.mark.parametrize("action", ["plan", "run"])
 def test_plan_and_run_price_prefill_from_nvidia_smi_without_the_host_image(
-    fleet_file, deploy, checked, answer, action
+    fleet_file, deploy, checked, answer, smi, action
 ):
     targeted(fleet_file, "2.1")
-    checked(config=json.dumps(HYBRID_27B), gpus=B200_NAMES)
+    checked(config=json.dumps(HYBRID_27B), gpus=smi())
     answer("host-a\n", destination=A)
     answer("host-b\n", destination=B)
 
@@ -440,16 +445,20 @@ def test_plan_and_run_price_prefill_from_nvidia_smi_without_the_host_image(
 @pytest.mark.parametrize(
     ("gpus", "ttft", "basis"),
     [
-        (B200_NAMES, "0.5", "at 900 TFLOPS for each NVIDIA B200"),
-        ("NVIDIA B200\nNVIDIA L40S\n", "2.1", "at the default 100 TFLOPS for each GPU"),
+        ({}, "0.5", "at 900 TFLOPS for each NVIDIA B200"),
+        (
+            {"products": ("NVIDIA B200", "NVIDIA L40S") * 4},
+            "2.1",
+            "at the default 100 TFLOPS for each GPU",
+        ),
     ],
     ids=["b200", "two-products"],
 )
 def test_plan_and_run_refuse_an_exceeding_budget_without_the_host_image(
-    fleet_file, deploy, checked, action, gpus, ttft, basis
+    fleet_file, deploy, checked, smi, action, gpus, ttft, basis
 ):
     targeted(fleet_file, ttft)
-    checked(config=json.dumps(HYBRID_27B), gpus=gpus)
+    checked(config=json.dumps(HYBRID_27B), gpus=smi(**gpus))
 
     status, result = deploy(action, "--fleet", str(fleet_file), *RELEASE)
 
@@ -459,10 +468,44 @@ def test_plan_and_run_refuse_an_exceeding_budget_without_the_host_image(
 
 
 @pytest.mark.parametrize("action", ["plan", "run"])
-def test_plan_and_run_without_a_ttft_target_read_no_gpu_names(
-    fleet_file, deploy, checked, answer, fp, action
+def test_plan_and_run_price_nvlink_from_nvidia_smi_without_the_host_image(
+    fleet_file, deploy, checked, answer, smi, action
 ):
-    checked(config=json.dumps(HYBRID_27B), gpus=B200_NAMES)
+    one_host(fleet_file)
+    targeted(fleet_file, "2.1", 30720)
+    checked(config=json.dumps(HYBRID_27B), gpus=smi())
+    answer("host-a\n", destination=A)
+
+    status, result = deploy(action, "--fleet", str(fleet_file), "--until", "access", *RELEASE)
+
+    assert status == 0, result["errors"]
+    estimate = result["data"]["estimate"]
+    assert (estimate["verdict"], estimate["nvlink"]) == ("close", True)
+
+
+@pytest.mark.parametrize("action", ["plan", "run"])
+@pytest.mark.parametrize("matrix", ["", "GPU0 GPU1\nGPU0 X\n"], ids=["absent", "unparsed"])
+def test_plan_and_run_without_an_nvlink_matrix_price_the_tcp_transfer_of_one_host(
+    fleet_file, deploy, checked, smi, action, matrix
+):
+    one_host(fleet_file)
+    targeted(fleet_file, "2.1", 30720)
+    checked(config=json.dumps(HYBRID_27B), gpus=smi(matrix=matrix))
+
+    status, result = deploy(action, "--fleet", str(fleet_file), *RELEASE)
+
+    assert (status, result["status"]) == (1, "failed_gate")
+    estimate = result["data"]["estimate"]
+    found = (estimate["path"], estimate["transport"], estimate["nvlink"])
+    assert found == ("one host", "ucx_tcp", False)
+    assert estimate["prefill_source"] == "gpu_model"
+
+
+@pytest.mark.parametrize("action", ["plan", "run"])
+def test_plan_and_run_without_a_ttft_target_read_no_gpu_names(
+    fleet_file, deploy, checked, answer, fp, smi, action
+):
+    checked(config=json.dumps(HYBRID_27B), gpus=smi())
     answer("host-a\n", destination=A)
     answer("host-b\n", destination=B)
 
