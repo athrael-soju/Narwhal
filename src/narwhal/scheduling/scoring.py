@@ -25,7 +25,7 @@ def queue_prefill(
 ) -> list[tuple[float, float]]:
     """Queue waiting prefills in turn on the engine where each would finish first.
 
-    `loads` holds the predicted prefill seconds of each engine, `constants` the largest curve
+    `loads` holds the predicted prefill seconds of each engine, `constants` the largest prompt
     constant in that load and `prompts` the prompts in it; all three are updated. `corrections`
     holds the prefill correction of each engine. Returns the predicted completion of each row
     and the seconds it adds to its engine.
