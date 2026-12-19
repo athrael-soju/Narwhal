@@ -557,12 +557,17 @@ def _derived_env(
     env: Mapping[str, str], inspected: _Inspected | None, read: topology.Derived | None = None
 ) -> tuple[dict[str, str], str]:
     """Environment that prices the estimate and the basis of that choice."""
-    if inspected is not None and read is not None:
+    if inspected is not None and read is not None and read.engines:
         priced = topology.overlay(env, read.values)
         return priced, f"{inspected.why}, so " + price_env(priced, "that nvidia-smi gives")
     if inspected is None or inspected.derived is None:
         why = inspected.why if inspected else "an engine host's Docker daemon gave no answer"
-        return dict(env), (
+        priced = dict(env)
+        if read is not None:
+            # Without the engines' GPUs, the read still prices an unset transport between hosts.
+            priced = topology.overlay(env, read.values)
+            why += ", and nvidia-smi gave no GPUs for the engines"
+        return priced, (
             f"the estimate prices the fleet's own variables, not the topology discover derives: "
             f"{why}; {UNDERIVED}"
         )
