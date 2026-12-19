@@ -16,7 +16,7 @@ def nvidia_gpus(rows: str) -> "list[tuple[str, str, str, str]]":
     return found
 
 
-def nvlink_peers(matrix: str) -> "dict[str, list[str]] | None":
+def nvlink_matrix_peers(matrix: str) -> "dict[str, list[str]] | None":
     """GPU indices that each GPU reaches over NVLink in nvidia-smi topo -p2p n output, or None."""
     import re
 
@@ -94,7 +94,7 @@ def gpu_inventory(
             matrix = command(["nvidia-smi", "topo", "-p2p", "n"])
         except (OSError, RuntimeError):
             matrix = ""
-        peers = nvlink_peers(matrix)
+        peers = nvlink_matrix_peers(matrix)
         if peers is not None:
             for gpu in gpus:
                 gpu["nvlink"] = peers.get(gpu["id"], [])

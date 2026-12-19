@@ -428,17 +428,34 @@ def one_host(fleet_file):
 def test_plan_and_run_price_prefill_from_nvidia_smi_without_the_host_image(
     fleet_file, deploy, checked, answer, smi, action
 ):
+    one_host(fleet_file)
     targeted(fleet_file, "2.1")
     checked(config=json.dumps(HYBRID_27B), gpus=smi())
     answer("host-a\n", destination=A)
-    answer("host-b\n", destination=B)
 
     status, result = deploy(action, "--fleet", str(fleet_file), "--until", "access", *RELEASE)
 
     assert status == 0, result["errors"]
     estimate = result["data"]["estimate"]
     assert (estimate["verdict"], estimate["prefill_source"]) == ("fits", "gpu_model")
+    # Discover gives each of the two engines half of the host's eight GPUs.
+    assert estimate["gpus"] == 4
     assert any(UNINSPECTED in note for note in result["data"]["notes"])
+
+
+@pytest.mark.parametrize("action", ["plan", "run"])
+def test_plan_and_run_price_an_unset_transport_between_hosts_as_tcp_without_the_host_image(
+    fleet_file, deploy, checked, smi, action
+):
+    targeted(fleet_file, "1.5")
+    checked(config=json.dumps(HYBRID_27B), gpus=smi())
+
+    status, result = deploy(action, "--fleet", str(fleet_file), *RELEASE)
+
+    assert (status, result["status"]) == (1, "failed_gate")
+    estimate = result["data"]["estimate"]
+    found = (estimate["path"], estimate["transport"], estimate["gpus"])
+    assert found == ("network", "ucx_tcp", 8)
 
 
 @pytest.mark.parametrize("action", ["plan", "run"])
@@ -472,7 +489,7 @@ def test_plan_and_run_price_nvlink_from_nvidia_smi_without_the_host_image(
     fleet_file, deploy, checked, answer, smi, action
 ):
     one_host(fleet_file)
-    targeted(fleet_file, "2.1", 30720)
+    targeted(fleet_file, "2.1", 65536)
     checked(config=json.dumps(HYBRID_27B), gpus=smi())
     answer("host-a\n", destination=A)
 
@@ -489,7 +506,7 @@ def test_plan_and_run_without_an_nvlink_matrix_price_the_tcp_transfer_of_one_hos
     fleet_file, deploy, checked, smi, action, matrix
 ):
     one_host(fleet_file)
-    targeted(fleet_file, "2.1", 30720)
+    targeted(fleet_file, "2.1", 65536)
     checked(config=json.dumps(HYBRID_27B), gpus=smi(matrix=matrix))
 
     status, result = deploy(action, "--fleet", str(fleet_file), *RELEASE)

@@ -554,9 +554,12 @@ def _inspect(args: argparse.Namespace, env: Mapping[str, str], ssh: SSH) -> _Ins
 
 
 def _derived_env(
-    env: Mapping[str, str], inspected: _Inspected | None
+    env: Mapping[str, str], inspected: _Inspected | None, read: topology.Derived | None = None
 ) -> tuple[dict[str, str], str]:
     """Environment that prices the estimate and the basis of that choice."""
+    if inspected is not None and read is not None:
+        priced = topology.overlay(env, read.values)
+        return priced, f"{inspected.why}, so " + price_env(priced, "that nvidia-smi gives")
     if inspected is None or inspected.derived is None:
         why = inspected.why if inspected else "an engine host's Docker daemon gave no answer"
         return dict(env), (
@@ -617,6 +620,7 @@ def _host_checks(
     refused: list[str] = []
     unchecked = ""
     priced, basis, gpu, nvlink = dict(env), "", "", False
+    read: topology.Derived | None = None
     if args.target == "ssh":
         ssh = SSH(env, access_logs())
         hosts = discovery.derive_hosts(env)
@@ -671,15 +675,16 @@ def _host_checks(
         if compared and inspected is not None and inspected.unchecked:
             # Plan cannot inspect the hosts before they hold the release's host image, as until
             # the images stage of a release upgrade pulls it. nvidia-smi on the engine hosts then
-            # gives the GPU product and NVLink.
-            gpu, nvlink = stage_run.nvidia_smi_topology(env, ssh, hosts)
+            # gives the GPU product, NVLink and each engine's GPUs.
+            read = stage_run.nvidia_smi_topology(env, ssh, hosts)
+            gpu, nvlink = read.gpu_product, read.nvlink
         tcp = _tcp_engines(values, hosts)
         for host in hosts:
             found = listen_ports.ucx_problems(values, host, ports[host.id], local[host.id], tcp)
             if found:
                 problems.setdefault(host.id, []).extend(map(fleet_spec.terms, found))
         if derives and config is not None:
-            priced, basis = _derived_env(env, inspected)
+            priced, basis = _derived_env(env, inspected, read)
         elif inspected is not None and inspected.unchecked:
             unchecked = (
                 "plan did not check that Docker passes each engine host's GPUs to a "

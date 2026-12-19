@@ -17,7 +17,7 @@ from narwhal.deployment.pipeline import run_record
 from narwhal.deployment.pipeline.deploy_graph import ENGINE, GROUP, HOST, ROUTER, ROUTER_PAIR
 from narwhal.deployment.pipeline.graph import INPUT
 from narwhal.deployment.pipeline.runner.contract import Input, Outcome, StageFailed
-from narwhal.deployment.provision.discovery import derive_hosts
+from narwhal.deployment.provision.discovery import derive_hosts, derive_topology
 from narwhal.deployment.provision.images import remote_dir
 from narwhal.deployment.spec.hosts import SSH
 from narwhal.deployment.ssh.inputs import DESTINATIONS, placed
@@ -34,6 +34,7 @@ from narwhal.deployment.ssh.target.deployment import (
     stranded,
 )
 from narwhal.deployment.ssh.target.engines import Engines
+from tests.deployment.spec.conftest import observed
 
 A, B = "deploy@host-a", "deploy@host-b"
 RUN_ID = "0123456789abcdef0123456789abcdef"
@@ -177,7 +178,8 @@ def test_images_without_a_release_tell_nothing(env):
 
 def read_gpus(env, tmp_path):
     """GPU product and NVLink that nvidia-smi gives for the engines of a fleet."""
-    return nvidia_smi_topology(env, SSH(env, tmp_path / "logs"), derive_hosts(env))
+    found = nvidia_smi_topology(env, SSH(env, tmp_path / "logs"), derive_hosts(env))
+    return found.gpu_product, found.nvlink
 
 
 MIXED = ("NVIDIA B200",) * 4 + ("NVIDIA H100 80GB HBM3",) * 4
@@ -221,6 +223,58 @@ def test_nvidia_smi_gives_no_nvlink_between_two_hosts(env, tmp_path, answer, smi
     answer(smi(), destination=B)
 
     assert read_gpus(env, tmp_path) == ("NVIDIA B200", False)
+
+
+class ProbeShell:
+    """Shell that answers discover's probe of a host with eight B200 GPUs and no HCA."""
+
+    def run(self, host, stage, operation, script, **_):
+        """Observation of the host."""
+        return json.dumps(observed(f"10.0.0.{host.id[-1]}", gpus=8, product="NVIDIA B200"))
+
+
+@pytest.mark.parametrize(
+    "change",
+    [{}, {"NARWHAL_GPUS_PER_ENGINE": "2"}, {"NARWHAL_NODE_1_GPU_IDS": "4,5"}],
+    ids=["shared", "gpus-per-engine", "fleet-gpu-ids"],
+)
+@pytest.mark.parametrize("node_2", [A, B], ids=["one-host", "two-hosts"])
+def test_nvidia_smi_gives_the_gpus_and_transport_that_discover_derives_without_an_hca(
+    env, tmp_path, answer, smi, change, node_2
+):
+    env = env | {"NARWHAL_NODE_2_SSH": node_2} | change
+    hosts = derive_hosts(env)
+    for host in hosts:
+        answer(smi(), destination=env[host.ssh_env])
+
+    found = nvidia_smi_topology(env, SSH(env, tmp_path / "logs"), hosts)
+
+    derived = derive_topology(env, hosts, ProbeShell()).values
+    priced = ("NARWHAL_TRANSFER_TRANSPORT", "NARWHAL_NODE_1_GPU_IDS", "NARWHAL_NODE_2_GPU_IDS")
+    assert {name: found.values.get(name) for name in priced} == {
+        name: derived.get(name) for name in priced
+    }
+
+
+@pytest.mark.parametrize(
+    ("change", "transport"),
+    [
+        ({}, "ucx_tcp"),
+        ({"NARWHAL_TRANSFER_TRANSPORT": "ucx_rdma"}, None),
+        ({"NARWHAL_NODE_2_TRANSFER_TRANSPORT": "ucx_rdma"}, None),
+    ],
+    ids=["unset", "fleet", "one-engine"],
+)
+def test_nvidia_smi_prices_an_unset_transport_between_hosts_as_ucx_tcp_when_the_read_fails(
+    env, tmp_path, answer, change, transport
+):
+    env |= change
+    answer("", destination=A, returncode=127)
+    answer("", destination=B, returncode=127)
+
+    found = nvidia_smi_topology(env, SSH(env, tmp_path / "logs"), derive_hosts(env))
+
+    assert found.values == ({} if transport is None else {"NARWHAL_TRANSFER_TRANSPORT": transport})
 
 
 @pytest.fixture

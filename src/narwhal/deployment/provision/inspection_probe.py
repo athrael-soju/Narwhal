@@ -4,7 +4,12 @@ from __future__ import annotations
 
 import inspect
 
-from ..launch_engine.accelerators import driver_identity, gpu_inventory, nvidia_gpus, nvlink_peers
+from ..launch_engine.accelerators import (
+    driver_identity,
+    gpu_inventory,
+    nvidia_gpus,
+    nvlink_matrix_peers,
+)
 from ..launch_engine.plan import (
     SECRET_WORDS,
     checkpoint_dtype,
@@ -25,7 +30,7 @@ SHARED = (
             model_facts,
             image_environment,
             nvidia_gpus,
-            nvlink_peers,
+            nvlink_matrix_peers,
             gpu_inventory,
             driver_identity,
         )
