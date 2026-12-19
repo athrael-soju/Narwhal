@@ -22,6 +22,7 @@ from narwhal.deployment.spec.hosts import Host
 from narwhal.deployment.ssh import commands as ssh_commands
 from tests.backends.test_discovery import CONNECTORS, PACKAGES
 from tests.deployment.capacity.test_feasibility import CONFIG as PRICED
+from tests.deployment.capacity.test_feasibility import HYBRID_27B
 
 A, B, C = "deploy@host-a", "deploy@host-b", "deploy@host-c"
 RELEASE = ("--release-manifest", "manifest.json", "--skip-signature-check")
@@ -29,6 +30,8 @@ CONFIG = json.dumps({"architectures": ["TestForCausalLM"]})
 PLATFORM = "narwhal-platform linux/amd64\n"
 # The script that reads the images a host holds, and not the one that pulls them.
 HELD = "(?s)(?!.*docker pull).*narwhal-platform.*"
+# The script that reads the GPU names of a host that holds no host image.
+GPU_NAMES = "(?s).*nvidia-smi --query-gpu=name .*"
 # More reads of the host image than one test makes.
 READS = 100
 
@@ -37,11 +40,12 @@ READS = 100
 def checked(fp, answer, round_trip):
     """Function that registers the host check answers of both hosts."""
 
-    def register(a=None, b=None, config=CONFIG, image=PLATFORM):
+    def register(a=None, b=None, config=CONFIG, image=PLATFORM, gpus=""):
         # Host A's read of the host image fails when A holds no image, which cancels the read
         # on host B. Whether B's read ran by then depends on thread timing, so its answer must
         # not be the next one in the order of host B.
         fp.register(["ssh", fp.any(), B, fp.regex(HELD)], stdout=PLATFORM, occurrences=READS)
+        fp.register(["ssh", fp.any(), fp.regex(GPU_NAMES)], stdout=gpus, occurrences=READS)
         answer(round_trip(a), destination=A)
         answer(round_trip(b), destination=B)
         if config is not None:
@@ -402,6 +406,72 @@ def test_plan_and_run_estimate_with_the_gpu_product_and_nvlink_that_inspection_f
     status, _ = deploy(action, "--fleet", str(fleet_file), *RELEASE)
 
     assert (status, given) == (1, [("NVIDIA B200", True)])
+
+
+B200_NAMES = "NVIDIA B200\n" * 8
+UNINSPECTED = "node-1 does not hold the release's host image yet"
+
+
+def targeted(fleet_file, ttft):
+    """Set spec.slo.ttftS and calibration lengths up to 16,384 tokens in the fleet file."""
+    targets = f'  slo:\n    ttftS: "{ttft}"\n    tpotS: "1"\n'
+    text = fleet_file.read_text().replace("  slo:\n", targets, 1)
+    fleet_file.write_text(text.replace("[256, 8192]", "[1024, 16384]", 1))
+
+
+@pytest.mark.parametrize("action", ["plan", "run"])
+def test_plan_and_run_price_prefill_from_nvidia_smi_without_the_host_image(
+    fleet_file, deploy, checked, answer, action
+):
+    targeted(fleet_file, "2.1")
+    checked(config=json.dumps(HYBRID_27B), gpus=B200_NAMES)
+    answer("host-a\n", destination=A)
+    answer("host-b\n", destination=B)
+
+    status, result = deploy(action, "--fleet", str(fleet_file), "--until", "access", *RELEASE)
+
+    assert status == 0, result["errors"]
+    estimate = result["data"]["estimate"]
+    assert (estimate["verdict"], estimate["prefill_source"]) == ("fits", "gpu_model")
+    assert any(UNINSPECTED in note for note in result["data"]["notes"])
+
+
+@pytest.mark.parametrize("action", ["plan", "run"])
+@pytest.mark.parametrize(
+    ("gpus", "ttft", "basis"),
+    [
+        (B200_NAMES, "0.5", "at 900 TFLOPS for each NVIDIA B200"),
+        ("NVIDIA B200\nNVIDIA L40S\n", "2.1", "at the default 100 TFLOPS for each GPU"),
+    ],
+    ids=["b200", "two-products"],
+)
+def test_plan_and_run_refuse_an_exceeding_budget_without_the_host_image(
+    fleet_file, deploy, checked, action, gpus, ttft, basis
+):
+    targeted(fleet_file, ttft)
+    checked(config=json.dumps(HYBRID_27B), gpus=gpus)
+
+    status, result = deploy(action, "--fleet", str(fleet_file), *RELEASE)
+
+    assert (status, result["status"]) == (1, "failed_gate")
+    assert basis in messages(result)[0]
+    assert not (fleet_file.parent / ".narwhal/runs/first-fleet").exists()
+
+
+@pytest.mark.parametrize("action", ["plan", "run"])
+def test_plan_and_run_without_a_ttft_target_read_no_gpu_names(
+    fleet_file, deploy, checked, answer, fp, action
+):
+    checked(config=json.dumps(HYBRID_27B), gpus=B200_NAMES)
+    answer("host-a\n", destination=A)
+    answer("host-b\n", destination=B)
+
+    status, result = deploy(action, "--fleet", str(fleet_file), "--until", "access", *RELEASE)
+
+    assert status == 0, result["errors"]
+    estimate = result["data"]["estimate"]
+    assert (estimate["verdict"], estimate["prefill_source"]) == ("derived", "default")
+    assert not any("nvidia-smi" in call[-1] for call in fp.calls)
 
 
 def test_plan_notes_a_router_on_a_public_address(fleet_file, deploy, checked):

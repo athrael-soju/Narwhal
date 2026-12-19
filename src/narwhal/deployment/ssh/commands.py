@@ -666,6 +666,11 @@ def _host_checks(
         derived = inspected.derived if inspected is not None else None
         values = topology.overlay(env, derived.values) if derived is not None else env
         gpu = derived.gpu_product if derived is not None else ""
+        compared = config is not None and bool(env.get("NARWHAL_TTFT_S"))
+        if compared and inspected is not None and inspected.unchecked:
+            # Plan cannot inspect the hosts before they hold the release's host image, as until
+            # the images stage of a release upgrade pulls it, so nvidia-smi names the GPU product.
+            gpu = stage_run.named_gpu_product(ssh, hosts)
         nvlink = derived is not None and derived.nvlink
         tcp = _tcp_engines(values, hosts)
         for host in hosts:

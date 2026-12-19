@@ -19,12 +19,14 @@ from narwhal.deployment.pipeline.graph import INPUT
 from narwhal.deployment.pipeline.runner.contract import Input, Outcome, StageFailed
 from narwhal.deployment.provision.discovery import derive_hosts
 from narwhal.deployment.provision.images import remote_dir
+from narwhal.deployment.spec.hosts import SSH
 from narwhal.deployment.ssh.inputs import DESTINATIONS, placed
 from narwhal.deployment.ssh.target.deployment import (
     Deployment,
     Topology,
     Unpassed,
     earlier_runs,
+    named_gpu_product,
     newest_earlier_run,
     pulled_engine_images,
     recorded_roles,
@@ -33,7 +35,7 @@ from narwhal.deployment.ssh.target.deployment import (
 )
 from narwhal.deployment.ssh.target.engines import Engines
 
-A = "deploy@host-a"
+A, B = "deploy@host-a", "deploy@host-b"
 RUN_ID = "0123456789abcdef0123456789abcdef"
 
 
@@ -171,6 +173,28 @@ def test_images_without_a_release_tell_nothing(env):
 
     assert refused_images(env, hosts, None) == {}
     assert pulled_engine_images(env, hosts, None) == {"node-1": None, "node-2": None}
+
+
+@pytest.mark.parametrize(
+    ("a", "b", "product"),
+    [
+        (("NVIDIA B200\n" * 8, 0), ("NVIDIA B200\n" * 8, 0), "NVIDIA B200"),
+        (("NVIDIA B200\nNVIDIA H100 80GB HBM3\n", 0), ("NVIDIA B200\n", 0), ""),
+        (("NVIDIA B200\n", 0), ("NVIDIA H200\n", 0), ""),
+        (("NVIDIA B200\n", 0), ("", 0), ""),
+        (("NVIDIA B200\n", 0), ("", 127), ""),
+    ],
+    ids=["one-product", "mixed-host", "two-products", "no-gpu", "no-nvidia-smi"],
+)
+def test_named_gpu_product_needs_one_product_on_every_engine_host(
+    env, tmp_path, answer, a, b, product
+):
+    answer(a[0], destination=A, returncode=a[1])
+    answer(b[0], destination=B, returncode=b[1])
+
+    found = named_gpu_product(SSH(env, tmp_path / "logs"), derive_hosts(env))
+
+    assert found == product
 
 
 @pytest.fixture

@@ -17,6 +17,7 @@ from narwhal.files import write_private
 from ... import remote
 from ...capacity import cache_groups, fabric
 from ...pipeline import progress, target_stages
+from ...pipeline.commands import RemoteError, RemoteTimeout
 from ...pipeline.deploy_graph import (
     DEPLOY_GRAPH,
     EDGE,
@@ -107,6 +108,25 @@ def planned_topology(
     ids = {host.id: found for host, found in parallel(ssh, held, engine_hosts, 6)}
     shell = ImageShell(ssh, lambda host: Container(ids[host.id], images.DEPLOY_ROOT, gpus="auto"))
     return discovery.derive_topology(env, hosts, shell)
+
+
+GPU_NAMES = "nvidia-smi --query-gpu=name --format=csv,noheader"
+
+
+def named_gpu_product(ssh: SSH, hosts: Sequence[Host]) -> str:
+    """GPU product that nvidia-smi names on every engine host, or an empty string."""
+    engine_hosts = [host for host in hosts if any(r.startswith("engine-") for r in host.roles)]
+
+    def names(host: Host) -> set[str]:
+        try:
+            output = ssh.run(host, "access", "read the GPU names with nvidia-smi", GPU_NAMES)
+        except (RemoteError, RemoteTimeout):
+            return set()
+        return {line.strip() for line in output.splitlines() if line.strip()}
+
+    found = [named for _, named in parallel(ssh, names, engine_hosts, 6)]
+    products = set().union(*found)
+    return products.pop() if len(products) == 1 and all(found) else ""
 
 
 def refused_images(
