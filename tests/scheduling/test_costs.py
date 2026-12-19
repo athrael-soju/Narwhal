@@ -165,6 +165,39 @@ def test_queued_prompt_adds_queue_time_to_demand(make_profile):
     assert batched_prefill_seconds(make_profile("e0"), 100) == pytest.approx(0.1)
 
 
+# A sweep from 1,024 tokens prices a lone 100-token prompt as 1,024 tokens: 1.024 s plus 10 ms.
+@pytest.mark.parametrize(
+    ("input_len", "terms"),
+    [
+        pytest.param(100, (0.1, 0.934), id="below-the-sweep"),
+        pytest.param(1024, (1.024, 0.01), id="shortest-swept"),
+        pytest.param(2000, (2.0, 0.01), id="inside-the-sweep"),
+    ],
+)
+def test_a_prompt_below_the_sweep_adds_its_own_tokens_to_a_shared_pass(
+    make_profile, request_for, input_len, terms
+):
+    profile = make_profile("e0", prefill_min_tokens=1024)
+
+    batched, constant = prefill_terms(profile, request_for("r", input_len))
+
+    assert (batched, constant) == pytest.approx(terms)
+    assert batched + constant == pytest.approx(profile.prefill_time(input_len))
+    assert batched_prefill_seconds(profile, input_len) == pytest.approx(batched)
+
+
+def test_a_queue_of_prompts_below_the_sweep_pays_the_lone_price_rest_once(
+    make_profile, request_for
+):
+    profile = make_profile("e0", prefill_min_tokens=1024, ttft_queue_b=0.0, ttft_queue_c=0.001)
+    inst = Instance("e0", "http://e0:8000")
+    inst.prefill = {f"r{i}": request_for(f"r{i}", 100) for i in range(3)}
+
+    # Each prompt adds its 0.1 s, every one after the first adds 1 ms of queue time, and the
+    # pass pays the other 0.934 s of the lone price once.
+    assert resident_prefill_seconds(profile, inst) == pytest.approx(0.3 + 0.002 + 0.934)
+
+
 def test_a_decode_engine_prices_its_borrowed_prefills_with_one_constant(build, request_for):
     # Alone, each 100-token prompt takes 0.2 s; the 50-token stream decodes for 0.5 s.
     scheduler = build(

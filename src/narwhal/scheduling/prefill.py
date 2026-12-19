@@ -35,15 +35,24 @@ def prefill_seconds(profile: Profile, request: Request) -> float:
     return profile.prefill_time(request.input_len)
 
 
+def _cold_terms(profile: Profile, input_len: int) -> tuple[float, float]:
+    """Cold prefill time of a prompt without the curve constant, and the rest of its time."""
+    alone, constant = profile.prefill_time(input_len), profile.ttft_c
+    if input_len < (profile.prefill_min_tokens or 0):
+        # The lone price of a prompt shorter than the sweep is that of the shortest swept prompt.
+        # In a shared pass the prompt adds only its own tokens, and the excess joins the constant.
+        batched = max(0.0, min(alone - constant, profile.prefill_length_time(input_len)))
+        return batched, alone - batched
+    return max(0.0, alone - constant), min(alone, constant)
+
+
 def prefill_terms(profile: Profile, request: Request, *, warm: bool = True) -> tuple[float, float]:
     """Predicted prefill time of a request without the curve constant, and that constant."""
     cached = request.cached_tokens.get(profile.iid, 0) if warm else 0
     hit = warm_prefill_time(profile, request.input_len, cached)
     if hit is not None and profile.cached_ttft_c is not None:
-        alone, constant = hit, profile.cached_ttft_c
-    else:
-        alone, constant = profile.prefill_time(request.input_len), profile.ttft_c
-    return max(0.0, alone - constant), min(alone, constant)
+        return max(0.0, hit - profile.cached_ttft_c), min(hit, profile.cached_ttft_c)
+    return _cold_terms(profile, request.input_len)
 
 
 def queue_seconds(profile: Profile, request: Request, *, warm: bool = True) -> float:
@@ -104,4 +113,4 @@ def batched_prefill_seconds(profile: Profile, input_len: int, cached: int = 0) -
         queue += (profile.ttft_queue_b or 0.0) * max(0, input_len - cached)
         return max(0.0, warm - profile.cached_ttft_c) + queue
     queue += (profile.ttft_queue_b or 0.0) * input_len
-    return max(0.0, profile.prefill_time(input_len) - profile.ttft_c) + queue
+    return _cold_terms(profile, input_len)[0] + queue
