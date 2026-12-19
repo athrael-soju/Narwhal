@@ -19,7 +19,7 @@ A fleet on one workstation, from a dev template that pins the model, the runtime
 | `local.portBase` | | 1 to 65535 | The router's port. Engine HTTP ports start at +1, and for engines the template launches attestation ports at +101, KV side-channel ports at +201 and, for a backend that takes them, NCCL ports at +301. |
 | `local.accelerator` | | Build name, at most 32 characters | For a template that starts its engines directly, the engine build: auto selects by the host's devices, none keeps the model on the CPU, and another value selects a build the template pins. Default auto. |
 | `local.engineBinary` | | Path, 1 to 4096 characters | For a template that starts its engines directly, an engine server executable of the pinned build, in place of the one run downloads. |
-| `local.model` | | Path, 1 to 4096 characters | The model on the workstation, matching the template's checksums: a GGUF file, or a checkpoint directory. Default: the Hugging Face cache's copy, or one run downloads. |
+| `local.model` | | Path, 1 to 4096 characters | The model on the workstation, matching the template's checksums: a GGUF file, with any projector file the template pins beside it, or a checkpoint directory. Default: the Hugging Face cache's copy, or one run downloads. |
 | `local.tokenizerDir` | | Path, 1 to 4096 characters | For a template that launches its engines, the directory with the tokenizer files and `config.json`. Default: the Hugging Face cache's copy, or one run downloads. |
 | `local.gpus` | | List of 1 to 8; each GPU UUID, `GPU-...`, at most 128 characters | For a template that launches its engines, physical GPU UUIDs. One entry is the GPU every engine shares; with several, engine n runs on the nth. Default: the only GPU nvidia-smi lists. |
 | `local.interface` | | Network interface name, 1 to 15 characters | For a template that launches its engines, the KV transfer interface. Default eth0. |
@@ -79,6 +79,8 @@ A dev template is a JSON document. A template whose `start` is `direct` download
 | `model.revision` | Commit of the model repository. |
 | `model.filename` | GGUF file of the model in the repository. A template without it serves a checkpoint directory. |
 | `model.sha256` | SHA-256 of `model.filename`. |
+| `model.mm_proj_filename` | Multimodal projector GGUF file in the repository. `narwhal deploy init --target local` downloads it beside `model.filename`, where the vLLM GGUF plugin looks for it. |
+| `model.mm_proj_sha256` | SHA-256 of `model.mm_proj_filename`. |
 | `model.files_sha256.<name>` | SHA-256 of each file of a checkpoint directory. |
 | `model.served_name` | Model name that the router and the engines serve. |
 | `model.quantization` | Quantization of the GGUF file. |

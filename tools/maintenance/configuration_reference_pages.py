@@ -444,6 +444,10 @@ TEMPLATE_FIELDS: dict[str, str] = {
     "model.filename": "GGUF file of the model in the repository. A template without it serves "
     "a checkpoint directory.",
     "model.sha256": "SHA-256 of `model.filename`.",
+    "model.mm_proj_filename": "Multimodal projector GGUF file in the repository. `narwhal deploy "
+    "init --target local` downloads it beside `model.filename`, where the vLLM GGUF plugin looks "
+    "for it.",
+    "model.mm_proj_sha256": "SHA-256 of `model.mm_proj_filename`.",
     "model.files_sha256.<name>": "SHA-256 of each file of a checkpoint directory.",
     "model.served_name": "Model name that the router and the engines serve.",
     "model.quantization": "Quantization of the GGUF file.",

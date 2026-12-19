@@ -302,8 +302,9 @@ LOCAL = object_field(
             "the pinned build, in place of the one run downloads"
         ),
         "model": _path(
-            "The model on the workstation, matching the template's checksums: a GGUF file, or "
-            "a checkpoint directory. Default: the Hugging Face cache's copy, or one run downloads"
+            "The model on the workstation, matching the template's checksums: a GGUF file, with "
+            "any projector file the template pins beside it, or a checkpoint directory. Default: "
+            "the Hugging Face cache's copy, or one run downloads"
         ),
         "tokenizerDir": _path(
             "For a template that launches its engines, the directory with the tokenizer files "
