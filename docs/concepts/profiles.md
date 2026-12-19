@@ -104,7 +104,7 @@ A profile describes one launch of an engine. Each measured profile carries a `ge
 - **With `engine_contract`**: The digest is the launch digest of the engine's attestation, or its attestation digest when the attestation has no launch record. See [Engine attestation](attestation.md).
 - **Without `engine_contract`**: The digest covers the engine's version and its process start time.
 
-The router compares each profile's digest with the running engine at start and before it readmits an engine, and refuses either when an engine has no profile or its profile carries another generation. Profile the engine again in that case. With `engine_contract`, the router also compares the digest on each attestation of an engine in service and ejects an engine that fails. See [Engine lifecycle and membership](engine-lifecycle.md).
+At start and before each readmission, the router compares each profile's digest with its running engine. It refuses either when an engine has no profile or its profile carries another generation. Profile the engine again in that case. With `engine_contract`, the router also compares the digest on each attestation of an engine in service and ejects an engine that fails. See [Engine lifecycle and membership](engine-lifecycle.md).
 
 A nominal profile is built from a few short requests and has no sweep and no generation. A local fleet whose engines start directly uses nominal profiles. A fleet with `engine_contract` rejects them.
 
