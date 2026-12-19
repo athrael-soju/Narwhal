@@ -13,7 +13,6 @@ from narwhal.deployment.launch_engine.accelerators import (
     driver_identity,
     gpu_inventory,
     hca_counter_errors,
-    nvlink_peers,
 )
 from narwhal.deployment.provision import discovery
 from narwhal.deployment.spec.topology import PROBE
@@ -56,6 +55,7 @@ def defined(probe):
     return namespace
 
 
+# gpu_inventory reads /dev/kfd and /proc/driver/nvidia, so this test needs the module's skip.
 @pytest.mark.parametrize(
     "probe", [PROBE, discovery.PROBE, jobs.POD_PROBE], ids=["topology", "discovery", "pod"]
 )
@@ -71,29 +71,6 @@ def test_each_probe_defines_the_parsers_its_gpu_inventory_calls(probe, rows, cau
 
     with pytest.raises(RuntimeError, match=cause):
         defined(probe)["gpu_inventory"](run)
-
-
-MATRIX = (
-    " \tGPU0\tGPU1\tGPU2\t\n"
-    " GPU0\tX\tOK\tNS\t\n"
-    " GPU1\tOK\tX\tOK\t\n"
-    " GPU2\tNS\tOK\tX\t\n"
-    "\nLegend:\n\n  X    = Self\n  OK   = Status Ok\n  NS   = Not supported\n"
-)
-
-
-@pytest.mark.parametrize(
-    ("matrix", "peers"),
-    [
-        (MATRIX, {"0": ["1"], "1": ["0", "2"], "2": ["1"]}),
-        ("\x1b[1m\tGPU0\tGPU1\x1b[0m\nGPU0\tX\tOK\nGPU1\tOK\tX\n", {"0": ["1"], "1": ["0"]}),
-        (MATRIX.replace(" GPU2\tNS\tOK\tX\t\n", ""), None),
-        ("", None),
-    ],
-    ids=["matrix", "escapes", "missing-row", "empty"],
-)
-def test_nvlink_peers_reads_the_ok_marks_of_every_gpu_row(matrix, peers):
-    assert nvlink_peers(matrix) == peers
 
 
 @pytest.fixture

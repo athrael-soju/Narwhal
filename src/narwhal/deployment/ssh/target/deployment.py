@@ -17,7 +17,7 @@ from narwhal.files import write_private
 
 from ... import remote
 from ...capacity import cache_groups, fabric
-from ...launch_engine.accelerators import nvidia_gpus, nvlink_peers
+from ...launch_engine.accelerators import nvidia_gpus, nvlink_matrix_peers
 from ...pipeline import progress, target_stages
 from ...pipeline.commands import RemoteError, RemoteTimeout
 from ...pipeline.deploy_graph import (
@@ -148,7 +148,7 @@ def nvidia_smi_topology(
             if output is None:
                 return found
             rows, _, matrix = output.partition("\0")
-            listed, peers = nvidia_gpus(rows), nvlink_peers(matrix)
+            listed, peers = nvidia_gpus(rows), nvlink_matrix_peers(matrix)
             gpus = [
                 {"id": index, "name": name, "uuid": uuid}
                 | ({} if peers is None else {"nvlink": peers.get(index, [])})
