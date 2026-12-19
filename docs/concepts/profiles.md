@@ -194,6 +194,7 @@ The prefill estimate depends on the layer type. Full attention counts every prom
 
 The estimate prices prefill from the first of these sources that applies. Its message names the source, and the command result records it in `prefill_source`:
 
+- **`profile`**: For the SSH target, the profiles that the run's `profile` stage wrote. The stage must have passed. Its definition, its output files and the run inputs that the runner checks before reuse must be unchanged. Every engine needs a profile, and the estimate uses the slowest engine's prefill time at that length.
 - **`gpu_model`**: For the SSH target, a rate for each GPU of the engine with the fewest GPUs. The rate depends on the GPU product that the command reads from the engine hosts in the release's host image. Without that image, for a fleet that sets `spec.slo.ttftS`, it reads the GPUs with `nvidia-smi` and prices an unset transport between hosts as `ucx_tcp`.
 - **`default`**: 100 TFLOPS for each GPU of the engine with the fewest GPUs. The estimate uses it for the Kubernetes target, when the command reads no GPU product, and for a product missing from the table below.
 
