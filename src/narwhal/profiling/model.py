@@ -336,8 +336,9 @@ class Profile:
         output_tokens: float,
         *,
         correction: float = 1.0,
+        handoff_s: float = 0.0,
     ) -> float:
-        """Decode request rate that the engine sustains within the TPOT target."""
+        """Decode request rate within the TPOT target and the engine's decode request limit."""
         if (
             context_tokens <= 0
             or output_tokens <= 0
@@ -368,7 +369,10 @@ class Profile:
         )
         if interval <= 0 or interval > tpot_slo_s:
             return 0.0
-        return best / (output_tokens * interval)
+        generation_s = output_tokens * interval
+        # A decode leg holds its seat from dispatch, through the KV handoff, to its last token.
+        seat_s = max(0.0, handoff_s) + generation_s
+        return min(best / generation_s, hi / seat_s)
 
 
 def nominal_profile(
