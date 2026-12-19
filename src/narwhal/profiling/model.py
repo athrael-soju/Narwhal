@@ -243,6 +243,12 @@ class Profile:
             0.0, self.ttft_a * x * x + self.ttft_b * x + self.ttft_c + self._split_step(tokens)
         )
 
+    def prefill_length_time(self, input_len: int) -> float:
+        """Prefill curve without its constant at the prompt's own length, below the sweep too."""
+        tokens = max(0, input_len)
+        x = float(tokens)
+        return max(0.0, self.ttft_a * x * x + self.ttft_b * x + self._split_step(tokens))
+
     def _split_step(self, tokens: int) -> float:
         return split_step(tokens, self.ttft_split, self.ttft_block_tokens)
 
