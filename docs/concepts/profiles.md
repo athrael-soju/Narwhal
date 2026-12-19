@@ -146,7 +146,7 @@ The estimate splits the KV of a prompt into three parts:
 - **`window_bytes`**: For each window layer, the estimator counts the tokens the layer retains, up to the prompt length. The limit is `sliding_window` for sliding-window and compressed layers and `attention_chunk_size` for chunked-attention layers. When configured, a sliding-window layer uses `swa_num_key_value_heads` KV heads, each with dimension `swa_head_dim`.
 - **`kv_fixed_bytes`**: The state of each linear-attention or Mamba layer, which does not grow with the prompt.
 
-`narwhal deploy plan` and `narwhal deploy run` price each KV element at 1 byte when `NARWHAL_KV_CACHE_DTYPE` in `spec.engines.launch` is `fp8` or `fp8_e4m3`. Under `auto`, they price each element at 2 bytes (matching `bfloat16` and `float16`), even if the checkpoint's `torch_dtype` is 8-bit. Both commands price index keys and `kv_fixed_bytes` the same way regardless of `NARWHAL_KV_CACHE_DTYPE`. Under `auto`, an engine can still use an 8-bit KV cache if `quantization_config` in `config.json` or `quantization` in `hf_quant_config.json` sets either field:
+`narwhal deploy plan` and `narwhal deploy run` price each KV element at 1 byte when `NARWHAL_KV_CACHE_DTYPE` in `spec.engines.launch` is `fp8` or `fp8_e4m3`. Under `auto`, they price each element at 2 bytes (matching `bfloat16` and `float16`), even if the checkpoint's `torch_dtype` is 8-bit. The price of index keys and `kv_fixed_bytes` doesn't depend on `NARWHAL_KV_CACHE_DTYPE`. Under `auto`, an engine can still use an 8-bit KV cache if `quantization_config` in `config.json` or `quantization` in `hf_quant_config.json` sets either field:
 
 - `kv_cache_quant_algo` is `FP8`.
 - `kv_cache_scheme` is `static`, or has a `num_bits` of 8.
@@ -223,7 +223,7 @@ With `ucx_tcp` on one SSH host, the command prices the transfer from the run's [
 - The calibration is complete, and its engines and model match the fleet file.
 - The calibration has at least two lengths, and its longest length is at least the longest in `spec.calibration.inputTokens`.
 
-The command takes the largest candidate deadline over the engine pairs at each calibrated length. It then fits one fixed delay and rate whose deadline covers every one of those candidates. The longest fitting length that the command reports is at most the longest calibrated length. After a change that the runner finds only during the run, such as a new GPU layout from `discover`, the command prices the transfer from the old calibration until the `calibrate` stage runs again.
+The command takes the largest candidate deadline over the engine pairs at each calibrated length. It then fits one fixed delay and rate whose deadline covers all of those candidates. The longest fitting length that the command reports is at most the longest calibrated length. After a change that the runner finds only during the run, such as a new GPU layout from `discover`, the command prices the transfer from the old calibration until the `calibrate` stage runs again.
 
 The command compares the budget with `spec.slo.ttftS`:
 
