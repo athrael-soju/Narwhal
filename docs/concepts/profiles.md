@@ -195,7 +195,7 @@ The prefill estimate depends on the layer type. Full attention counts every prom
 The estimate prices prefill from the first of these sources that applies. Its message names the source, and the command result records it in `prefill_source`:
 
 - **`profile`**: For the SSH target, the profiles that the run's `profile` stage wrote. The stage must have passed. Its definition, its output files and the run inputs that the runner checks before reuse must be unchanged. Every engine of the fleet needs a profile, and the estimate uses the slowest engine's prefill time at that length.
-- **`gpu_model`**: For the SSH target, a rate for each GPU of the engine with the fewest GPUs. The rate depends on the GPU product that the command reads from the engine hosts in the release's host image. Until the hosts hold that image, it reads the product and NVLink with `nvidia-smi`, as `discover` decides them, for a fleet that sets `spec.slo.ttftS`.
+- **`gpu_model`**: For the SSH target, a rate for each GPU of the engine with the fewest GPUs. The rate depends on the GPU product that the command reads from the engine hosts in the release's host image. Without that image, for a fleet that sets `spec.slo.ttftS`, it reads the GPUs with `nvidia-smi` and prices an unset transport between hosts as `ucx_tcp`.
 - **`default`**: 100 TFLOPS for each GPU of the engine with the fewest GPUs. The estimate uses it for the Kubernetes target, when the command reads no GPU product, and for a product that the table below does not list.
 
 The rate for a GPU product is 40% of the dense BF16 peak of the slowest variant of its model. B200 engines prefilled a 16,382-token prompt of a 27B hybrid model at 38% to 44% of the B200 peak.
