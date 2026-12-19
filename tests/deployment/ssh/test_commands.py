@@ -12,6 +12,7 @@ import pytest
 from narwhal import command
 from narwhal.backends import load
 from narwhal.deployment import cli as deploy_cli
+from narwhal.deployment.capacity.estimate import UNDERIVED
 from narwhal.deployment.capacity.feasibility import declares_eight_bit_kv
 from narwhal.deployment.pipeline import run_record
 from narwhal.deployment.pipeline.commands import RemoteError
@@ -441,6 +442,38 @@ def test_plan_and_run_price_prefill_from_nvidia_smi_without_the_host_image(
     # Discover gives each of the two engines half of the host's eight GPUs.
     assert estimate["gpus"] == 4
     assert any(UNINSPECTED in note for note in result["data"]["notes"])
+
+
+PULLED = f"{UNINSPECTED}, which init and the images stage pull"
+
+
+@pytest.mark.parametrize(
+    ("read", "note"),
+    [
+        (
+            False,
+            "the estimate prices the fleet's own variables, not the topology discover derives: "
+            f"{PULLED}, and nvidia-smi gave no GPUs for the engines; {UNDERIVED}",
+        ),
+        (
+            True,
+            f"{PULLED}, so in the estimate, narwhal prices the topology that nvidia-smi gives: "
+            "8 GPUs on the engine with the fewest, and KV over ucx_tcp",
+        ),
+    ],
+    ids=["failed-read", "read"],
+)
+def test_plan_notes_the_topology_that_nvidia_smi_gives_without_the_host_image(
+    fleet_file, deploy, checked, smi, read, note
+):
+    targeted(fleet_file, "12")
+    checked(config=json.dumps(HYBRID_27B), gpus=smi() if read else "")
+
+    status, result = deploy("plan", "--fleet", str(fleet_file), *RELEASE)
+
+    assert status == 0, result["errors"]
+    assert note in result["data"]["notes"]
+    assert result["data"]["estimate"]["transport"] == "ucx_tcp"
 
 
 @pytest.mark.parametrize("action", ["plan", "run"])
