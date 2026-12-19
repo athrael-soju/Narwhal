@@ -14,6 +14,7 @@ from narwhal.dev import template
 from .conftest import sha256, write_json
 
 TOKENIZER = b'{"architectures": []}'
+PROJECTOR = b"GGUF test projector"
 A, B = "GPU-a", "GPU-b"
 
 
@@ -21,7 +22,12 @@ A, B = "GPU-a", "GPU-b"
 def launched_template(model_bytes, port_base):
     """Template that launches its engines, with the test model, tokenizer and free ports."""
     spec = copy.deepcopy(template.default_template())
-    spec["model"].update(filename="tiny.gguf", sha256=sha256(model_bytes))
+    spec["model"].update(
+        filename="tiny.gguf",
+        sha256=sha256(model_bytes),
+        mm_proj_filename="mmproj-F16.gguf",
+        mm_proj_sha256=sha256(PROJECTOR),
+    )
     spec["model"]["tokenizer_sha256"] = {"config.json": sha256(TOKENIZER)}
     spec["runtime"]["expected_packages"] = {"httpx": metadata.version("httpx")}
     for name in ("gguf_plugin_python_sha256", "gguf_plugin_extension_sha256"):
@@ -58,6 +64,7 @@ def materialize(tmp_path, launched_template, model_bytes, fp):
     model = tmp_path / "model" / "tiny.gguf"
     model.parent.mkdir()
     model.write_bytes(model_bytes)
+    (model.parent / "mmproj-F16.gguf").write_bytes(PROJECTOR)
     tokenizer = tmp_path / "tokenizer"
     tokenizer.mkdir()
     (tokenizer / "config.json").write_bytes(TOKENIZER)
@@ -163,13 +170,25 @@ def test_materialize_refuses_a_gpu_list_it_cannot_use(materialize, uuids, named)
     [
         ({"model": {"sha256": "0" * 64}}, "GGUF file SHA-256 differs"),
         ({"model": {"filename": "other.gguf"}}, "template requires other.gguf"),
+        ({"model": {"mm_proj_sha256": "0" * 64}}, "mmproj-F16.gguf SHA-256 differs"),
+        ({"model": {"mm_proj_filename": "mmproj-BF16.gguf"}}, "mmproj-BF16.gguf beside tiny.gguf"),
         ({"model": {"tokenizer_sha256": {"config.json": "0" * 64}}}, "tokenizer file config.json"),
         ({"allocation": {"engine_count": 9}}, "2 to 8 engines"),
         ({"ports": {"attestation_first": 0}}, "attestation_first cannot fit"),
         ({"ports": {"side_channel_first": 0}}, "side_channel_first cannot fit"),
         ({"schema_version": 2}, "schema version 1"),
     ],
-    ids=["model-digest", "model-name", "tokenizer", "count", "port", "port-range", "schema"],
+    ids=[
+        "model-digest",
+        "model-name",
+        "projector-digest",
+        "projector-missing",
+        "tokenizer",
+        "count",
+        "port",
+        "port-range",
+        "schema",
+    ],
 )
 def test_materialize_refuses_a_template_its_files_do_not_match(
     materialize, launched_template, change, named

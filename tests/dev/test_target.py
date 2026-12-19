@@ -263,6 +263,41 @@ def test_the_vllm_templates_pin_the_processor_files_of_qwen35(name):
     assert {"preprocessor_config.json", "video_preprocessor_config.json"} <= pinned.keys()
 
 
+@pytest.mark.parametrize("name", ["reference-v1.json", "small-cuda-v1.json"])
+def test_fetch_downloads_the_projector_beside_the_gguf_file(
+    tmp_path, fleet_file, get, model_bytes, name
+):
+    root = tmp_path / "run"
+    template = copy.deepcopy(target.installed()[name])
+    template["model"].update(sha256=sha256(model_bytes), mm_proj_sha256=sha256(model_bytes))
+    fleet = target.load(fleet_file(root, template=template, tokenizerDir="tok"))
+
+    found = target.fetch(fleet, root, get)
+
+    # The vLLM GGUF plugin looks for *mmproj*.gguf beside the GGUF file that --model names.
+    model = found["sources"]["model_path"]
+    assert found["downloaded"] == ["Qwen3.5-0.8B-Q4_K_M.gguf", "mmproj-F16.gguf"]
+    assert list(model.parent.glob("*mmproj*.gguf")) == [model.parent / "mmproj-F16.gguf"]
+
+
+def test_fetch_checks_the_projector_against_its_pinned_sha256(
+    tmp_path, fleet_file, get, model_bytes
+):
+    root = tmp_path / "run"
+    template = copy.deepcopy(target.installed()["small-cuda-v1.json"])
+    template["model"]["sha256"] = sha256(model_bytes)
+    fleet = target.load(fleet_file(root, template=template, tokenizerDir="tok"))
+    pinned = "56e4c6cfe73b0c82e3e82bc518d7591997e61d81f723fc41a586f4fa69ea2453"
+
+    with pytest.raises(ValueError, match=f"mmproj-F16.gguf SHA-256 [0-9a-f]+ differs .* {pinned}"):
+        target.fetch(fleet, root, get)
+
+    assert get.urls[-1] == (
+        "https://huggingface.co/unsloth/Qwen3.5-0.8B-GGUF/resolve/"
+        "e524882462b3f2a9fe83be967c654c4322abb2f6/mmproj-F16.gguf"
+    )
+
+
 def test_prepare_writes_the_instance_from_the_fleet_file(tmp_path, prepared):
     fleet, found = prepared()
 

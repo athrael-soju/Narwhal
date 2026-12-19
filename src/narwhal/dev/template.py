@@ -141,11 +141,20 @@ def _check_packages(packages: dict[str, str]) -> None:
             raise ValueError(f"native runtime requires {name}=={expected}; found {found}")
 
 
+def pinned_model_files(model: dict) -> dict[str, str]:
+    """Pinned SHA-256 of each model file, keyed by its name in the model's directory."""
+    if "filename" not in model:
+        return dict(model["files_sha256"])
+    files = {model["filename"]: model["sha256"]}
+    if "mm_proj_filename" in model:
+        files[model["mm_proj_filename"]] = model["mm_proj_sha256"]
+    return files
+
+
 def model_files(model: dict, model_path: Path) -> dict[Path, str]:
     """Pinned SHA-256 of each model file, keyed by path."""
-    if "filename" in model:
-        return {model_path: model["sha256"]}
-    return {model_path / name: expected for name, expected in model["files_sha256"].items()}
+    directory = model_path.parent if "filename" in model else model_path
+    return {directory / name: expected for name, expected in pinned_model_files(model).items()}
 
 
 def _port_layout(template: dict, count: int) -> tuple[dict[str, int], set[int]]:
@@ -449,6 +458,12 @@ def _check_model(
         raise ValueError(f"template requires {model['filename']}")
     elif digest(model_path) != model["sha256"]:
         raise ValueError("GGUF file SHA-256 differs from the pinned model revision")
+    elif "mm_proj_filename" in model:
+        projector = model_path.parent / model["mm_proj_filename"]
+        if not projector.is_file():
+            raise ValueError(f"template requires {projector.name} beside {model_path.name}")
+        if digest(projector) != model["mm_proj_sha256"]:
+            raise ValueError(f"{projector.name} SHA-256 differs from the pinned model revision")
     config_path = model_dir / "config.json"
     if not config_path.is_file():
         raise ValueError("model directory requires config.json")

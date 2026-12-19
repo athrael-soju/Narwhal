@@ -406,13 +406,12 @@ def fetch(fleet: Fleet, root: Path, get: downloads.Fetch = downloads.fetch) -> d
         if "model" in local:
             model = _path(local["model"], base)
         else:
-            files = (
-                {pinned["filename"]: pinned["sha256"]}
-                if "filename" in pinned
-                else dict(pinned["files_sha256"])
-            )
             directory, found = downloads.pinned_tree(
-                pinned["repository"], pinned["revision"], files, assets, get
+                pinned["repository"],
+                pinned["revision"],
+                template.pinned_model_files(pinned),
+                assets,
+                get,
             )
             downloaded += found
             model = directory / pinned["filename"] if "filename" in pinned else directory
