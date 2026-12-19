@@ -48,9 +48,9 @@ The prediction adds `ttft_split` when the suffix ends inside a block. If the req
 
 Single-prompt curves do not capture the overhead each prompt adds when prompts queue on a busy engine. After the cold sweep, `narwhal-profile` measures concurrent bursts:
 
-- **Burst shape:** Sends `--prefill-repeats` bursts of 16 cold prompts simultaneously and times each burst until the last prompt finishes, using the shortest sweep length and the longest sweep length up to four times the shortest.
-- **KV capacity guard:** Runs a length only if the engine's reported KV capacity holds all 16 prompts (preventing preemption from inflating queue time). If capacity is unreported, only the shortest length runs.
-- **Unique prefixes:** Starts each prompt in a burst with distinct text so prompts do not share prefix cache hits.
+- **Burst shape:** Sends `--prefill-repeats` bursts of 16 cold prompts at once and times each until its last prompt finishes, using the shortest sweep length and the longest sweep length up to four times the shortest.
+- **KV capacity guard:** Runs a length only if the engine's reported KV capacity holds all 16 prompts, so preemption can't inflate queue time. Without a reported capacity, only the shortest length runs.
+- **Unique prefixes:** Each prompt in a burst starts with distinct text, so no prompt hits the prefix cache.
 
 From the median burst at each length, `narwhal-profile` fits the queue overhead each prompt after the first adds beyond its non-constant prefill time:
 
@@ -73,7 +73,7 @@ The time between output tokens grows with the work in the decode batch. `narwhal
 token_interval = tpot_slope * kv_tokens + tpot_request_slope * requests + tpot_intercept
 ```
 
-From the plane and `slo.tpot_s`, the scheduler computes the largest batch that an engine decodes within the TPOT target, which is the decode headroom of [Placement](placement.md#decode-price). The engine's request rate is the lower of that batch over the output's generation time and the [request limit](#measured-domain) over the slot time. A decode leg also holds its slot during the KV handoff, so the slot time is the generation time plus the mean [handoff delay](admission.md#ttft-check).
+From the plane and `slo.tpot_s`, the scheduler computes the largest batch that an engine decodes within the TPOT target, which is the decode headroom of [Placement](placement.md#decode-price). The engine's request rate is the lower of that batch over the generation time and the [request limit](#measured-domain) over the slot time, which adds the mean KV [handoff delay](admission.md#ttft-check).
 
 With `serving.prefill_on_decode` set, the sweep also measures decode under concurrent prefill, and the profile carries `decode_prefill_slowdown`, the decode time that each second of prefill on the engine adds to its streams. `decode_prefill_max_share` is the largest share of time in prefill that the sweep measured.
 
@@ -104,7 +104,7 @@ A profile describes one launch of an engine. Each measured profile carries a `ge
 - **With `engine_contract`**: The digest is the launch digest of the engine's attestation, or its attestation digest when the attestation has no launch record. See [Engine attestation](attestation.md).
 - **Without `engine_contract`**: The digest covers the engine's version and its process start time.
 
-The router compares the digest of every profile with the running engine when it starts and before it readmits an engine. It refuses to start, or refuses the readmission, when an engine has no profile or its profile carries another generation. Profile the engine again in that case. With `engine_contract`, the router also compares the digest on each attestation of an engine in service and ejects an engine that fails. See [Engine lifecycle and membership](engine-lifecycle.md).
+The router compares the digest of every profile with the running engine when it starts and before it readmits an engine, and refuses either when an engine has no profile or its profile carries another generation. Profile the engine again in that case. With `engine_contract`, the router also compares the digest on each attestation of an engine in service and ejects an engine that fails. See [Engine lifecycle and membership](engine-lifecycle.md).
 
 A nominal profile is built from a few short requests and has no sweep and no generation. A local fleet whose engines start directly uses nominal profiles. A fleet with `engine_contract` rejects them.
 
@@ -196,7 +196,7 @@ The estimate prices prefill from the first of these sources that applies. Its me
 
 - **`profile`**: For the SSH target, the profiles that the run's `profile` stage wrote. The stage must have passed. Its definition, its output files and the run inputs that the runner checks before reuse must be unchanged. Every engine of the fleet needs a profile, and the estimate uses the slowest engine's prefill time at that length.
 - **`gpu_model`**: For the SSH target, a rate for each GPU of the engine with the fewest GPUs. The rate depends on the GPU product that the command reads from the engine hosts in the release's host image.
-- **`default`**: 100 TFLOPS for each GPU of the engine with the fewest GPUs. The estimate uses it for the Kubernetes target, when the command reads no GPU product, and for a product that the table below does not list.
+- **`default`**: 100 TFLOPS for each GPU of the engine with the fewest GPUs. The estimate uses it for the Kubernetes target, when the command reads no GPU product, and for a product missing from the table below.
 
 The rate for a GPU product is 40% of the dense BF16 peak of the slowest variant of its model. B200 engines prefilled a 16,382-token prompt of a 27B hybrid model at 38% to 44% of the B200 peak.
 
