@@ -667,6 +667,12 @@ def _host_checks(
         values = topology.overlay(env, derived.values) if derived is not None else env
         gpu = derived.gpu_product if derived is not None else ""
         nvlink = derived is not None and derived.nvlink
+        compared = config is not None and bool(env.get("NARWHAL_TTFT_S"))
+        if compared and inspected is not None and inspected.unchecked:
+            # Plan cannot inspect the hosts before they hold the release's host image, as until
+            # the images stage of a release upgrade pulls it. nvidia-smi on the engine hosts then
+            # gives the GPU product and NVLink.
+            gpu, nvlink = stage_run.nvidia_smi_topology(env, ssh, hosts)
         tcp = _tcp_engines(values, hosts)
         for host in hosts:
             found = listen_ports.ucx_problems(values, host, ports[host.id], local[host.id], tcp)

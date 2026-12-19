@@ -19,6 +19,7 @@ from narwhal.deployment.pipeline.graph import INPUT
 from narwhal.deployment.pipeline.runner.contract import Input, Outcome, StageFailed
 from narwhal.deployment.provision.discovery import derive_hosts
 from narwhal.deployment.provision.images import remote_dir
+from narwhal.deployment.spec.hosts import SSH
 from narwhal.deployment.ssh.inputs import DESTINATIONS, placed
 from narwhal.deployment.ssh.target.deployment import (
     Deployment,
@@ -26,6 +27,7 @@ from narwhal.deployment.ssh.target.deployment import (
     Unpassed,
     earlier_runs,
     newest_earlier_run,
+    nvidia_smi_topology,
     pulled_engine_images,
     recorded_roles,
     refused_images,
@@ -33,7 +35,7 @@ from narwhal.deployment.ssh.target.deployment import (
 )
 from narwhal.deployment.ssh.target.engines import Engines
 
-A = "deploy@host-a"
+A, B = "deploy@host-a", "deploy@host-b"
 RUN_ID = "0123456789abcdef0123456789abcdef"
 
 
@@ -171,6 +173,54 @@ def test_images_without_a_release_tell_nothing(env):
 
     assert refused_images(env, hosts, None) == {}
     assert pulled_engine_images(env, hosts, None) == {"node-1": None, "node-2": None}
+
+
+def read_gpus(env, tmp_path):
+    """GPU product and NVLink that nvidia-smi gives for the engines of a fleet."""
+    return nvidia_smi_topology(env, SSH(env, tmp_path / "logs"), derive_hosts(env))
+
+
+MIXED = ("NVIDIA B200",) * 4 + ("NVIDIA H100 80GB HBM3",) * 4
+
+
+@pytest.mark.parametrize(
+    ("change", "found"),
+    [
+        ({}, ("NVIDIA B200", True)),
+        ({"unlinked": ((0, 7),)}, ("NVIDIA B200", False)),
+        ({"matrix": ""}, ("NVIDIA B200", False)),
+        ({"matrix": "GPU0 GPU1\nGPU0 X\n"}, ("NVIDIA B200", False)),
+        ({"products": MIXED}, ("", False)),
+        ({"products": ("NVIDIA B200",)}, ("", False)),
+    ],
+    ids=["mesh", "one-pair-unlinked", "no-matrix", "unparsed-matrix", "two-products", "one-gpu"],
+)
+def test_nvidia_smi_gives_the_product_and_nvlink_that_discover_derives(
+    env, tmp_path, answer, smi, change, found
+):
+    one_host = env | {"NARWHAL_NODE_2_SSH": A}
+    answer(smi(**change), destination=A)
+
+    assert read_gpus(one_host, tmp_path) == found
+
+
+@pytest.mark.parametrize(
+    ("output", "status"), [("", 127), ("0, NVIDIA B200\n", 0)], ids=["no-nvidia-smi", "no-bus"]
+)
+def test_nvidia_smi_without_gpu_rows_gives_no_product_or_nvlink(
+    env, tmp_path, answer, output, status
+):
+    one_host = env | {"NARWHAL_NODE_2_SSH": A}
+    answer(output, destination=A, returncode=status)
+
+    assert read_gpus(one_host, tmp_path) == ("", False)
+
+
+def test_nvidia_smi_gives_no_nvlink_between_two_hosts(env, tmp_path, answer, smi):
+    answer(smi(), destination=A)
+    answer(smi(), destination=B)
+
+    assert read_gpus(env, tmp_path) == ("NVIDIA B200", False)
 
 
 @pytest.fixture
