@@ -39,8 +39,12 @@ def test_a_completion_count_sends_the_prompt_and_its_special_token_flag():
         ({"count": 2, "tokens": [4, 5], "max_model_len": 8}, 2, [4, 5], 8),
         ({"count": 3, "tokens": [4, 5], "max_model_len": True}, 3, None, None),
         ({"count": "x", "tokens": [-1]}, None, None, None),
+        ({"count": True}, None, None, None),
+        ({"count": False}, None, None, None),
+        ({"count": 2.7}, None, None, None),
+        ({"count": -1}, None, None, None),
     ],
-    ids=["valid", "mismatch", "invalid"],
+    ids=["valid", "mismatch", "invalid", "bool-true", "bool-false", "fractional", "negative"],
 )
 def test_the_tokenize_reply_gives_the_count_ids_and_context_limit(payload, count, ids, limit):
     assert DIALECT.tokenize_response(payload) == count

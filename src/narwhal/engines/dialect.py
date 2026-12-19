@@ -114,10 +114,14 @@ class EngineDialect(ABC):
 
     def tokenize_response(self, payload: dict[str, Any]) -> int | None:
         """Token count in a tokenize response."""
-        try:
-            return int(payload["count"])
-        except (KeyError, TypeError, ValueError):
+        value = payload.get("count")
+        if isinstance(value, bool) or not isinstance(value, (int, str)):
             return None
+        try:
+            count = int(value)
+        except ValueError:
+            return None
+        return count if count >= 0 else None
 
     def context_limit(self, payload: dict[str, Any], model: str) -> int | None:
         """Context length of a model in the engine's reply."""
